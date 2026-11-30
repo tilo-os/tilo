@@ -582,7 +582,7 @@ pub(crate) async fn with_root_caller<F: std::future::Future>(
 fn device_answers(
     workspaces: &tilo_workspace_service::workspaces::Workspaces,
     devices: &tilo_workspace_service::workspaces::FollowedRecord,
-) -> tilo_peer_state::AnswersRecord {
+) -> tilo_capabilities::device_answers::AnswersRecord {
     use tilo_workspace_service::workspaces::person_workspace::device_answers::{
         DEVICE_ANSWERS, DeviceAnswers,
     };
@@ -613,19 +613,27 @@ fn device_answers(
     };
     let (person, devices) = (cert.user_public_key, devices.clone());
     let take_back = apply.clone();
-    tilo_peer_state::AnswersRecord {
-        cert,
+    tilo_capabilities::device_answers::AnswersRecord {
+        this_device: cert.device_public_key,
         kept: Arc::new(move || {
             answers
                 .state::<DeviceAnswers>()
                 .map(|kept| kept.kept())
                 .unwrap_or_default()
         }),
-        changes,
+        revision: Arc::new(move || *changes.borrow()),
         devices: Arc::new(move || {
             devices
                 .state::<Devices>()
-                .map(|kept| kept.certified_at(&person, tilo_clock::unix_now_ns()))
+                .map(|kept| {
+                    kept.certified_at(&person, tilo_clock::unix_now_ns())
+                        .into_iter()
+                        .map(|cert| tilo_capabilities::device_answers::AnsweringDevice {
+                            device: cert.device_public_key,
+                            label: cert.device_label,
+                        })
+                        .collect()
+                })
                 .unwrap_or_default()
         }),
         answer: Arc::new(move |answer| apply(DeviceAnswers::answering(&answer))),
@@ -6732,7 +6740,7 @@ async fn workspace_verb(
 ) -> Result<Value, ServerError> {
     let id = WorkspaceId::parse(workspace).ok_or(ServerError::NotFound)?;
     enter_the_key(workspaces, workspace, key).await;
-    let caller = tilo_peer_state::key_caller::caller_of_key_here(key.cert());
+    let caller = tilo_workspace_join::key_caller::caller_of_key_here(key.cert());
     let request = InvokeRequest {
         asks: false,
         invocation: tilo_actions::InvocationId::new(),

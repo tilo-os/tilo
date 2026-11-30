@@ -180,7 +180,7 @@ pub struct Apps {
     launching: Mutex<Vec<(Option<u32>, String, String)>>,
     /// The person's answers about this device's camera and microphone, kept in their own store
     /// once the runtime opened it.
-    device_grants: tilo_peer_state::DeviceGrants,
+    device_grants: tilo_capabilities::device_answers::DeviceGrants,
     /// What a launch into this profile's workspace is granted, once the
     /// workspace service that holds the person's grants is open. Reached by a weak reference: the
     /// service keeps this device's apps, and what it grants is read only while it runs.
@@ -358,7 +358,7 @@ impl Apps {
             launched,
             own: Mutex::default(),
             launching: Mutex::default(),
-            device_grants: tilo_peer_state::DeviceGrants::unkept(),
+            device_grants: tilo_capabilities::device_answers::DeviceGrants::unkept(),
             grants: OnceLock::new(),
             executor: executor::Executor::Local,
             #[cfg(target_os = "linux")]
@@ -477,7 +477,7 @@ impl Apps {
 
     /// The person's answers about this device's camera and microphone: what an app asks its
     /// launch with.
-    pub(crate) const fn device_grants(&self) -> &tilo_peer_state::DeviceGrants {
+    pub(crate) const fn device_grants(&self) -> &tilo_capabilities::device_answers::DeviceGrants {
         &self.device_grants
     }
 

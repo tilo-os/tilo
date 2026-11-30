@@ -1297,7 +1297,7 @@ impl ActionService {
         let caller = match &authority.acting.by {
             Actor::Member(MemberId::Agent { id: agent, .. }) => {
                 // The workspace's grants naming the agent reach it, as they reach a key that
-                // acts as its person ([`crate::key_caller::caller_of_key`]): a key its person's
+                // acts as its person ([`tilo_workspace_join::key_caller::caller_of_key`]): a key its person's
                 // root certified for an agent is decided by those grants, never by its person's.
                 let caller =
                     Caller::delegated_agent(agent.clone(), certificate.user_public_key, acting)
@@ -1314,8 +1314,8 @@ impl ActionService {
             }
             // A person on a device of theirs: the person. A key their certificate approves for an
             // agent is the agent, with the workspace's grants naming it, never its person
-            // ([`crate::key_caller::caller_of_key`]).
-            _ => crate::key_caller::caller_of_key(
+            // ([`tilo_workspace_join::key_caller::caller_of_key`]).
+            _ => tilo_workspace_join::key_caller::caller_of_key(
                 &certificate,
                 std::future::ready(Ok(authority.granted.clone())),
             )

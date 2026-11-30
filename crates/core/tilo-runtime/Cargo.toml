@@ -165,6 +165,8 @@ tilo-os-search = { path = "../../integrations/os-search" }
 # The native request an app hands a host search result back with.
 tilo-host-search = { path = "../../integrations/tilo-host-search" }
 tilo-peer-state = { path = "../tilo-peer-state" }
+# The caller a certificate's key acts as, as every host that admits a key builds it.
+tilo-workspace-join = { version = "0.1.0", path = "../workspace-join" }
 # The record commands Terminal's environments are read and written with.
 tilo-resource-store = { path = "../resource-store" }
 # The neighbour wire messages joined workspaces exchange.

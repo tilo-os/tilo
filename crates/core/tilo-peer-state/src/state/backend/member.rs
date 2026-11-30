@@ -161,7 +161,7 @@ fn current(
         // workspace alone — is the agent its key is
         // ([`tilo_member_types::key_agent_id`]), the id `approved_keys` gives that key's grant
         // and the one its caller acts as
-        // ([`crate::key_caller::caller_of_key`]). A server key is not an agent but its person
+        // ([`tilo_workspace_join::key_caller::caller_of_key`]). A server key is not an agent but its person
         // there ([`tilo_user_identity::DeviceCapabilities::own_key_grant`]).
         None => match cert.capabilities.agent.as_ref() {
             Some(scope) if !cert.capabilities.server_key => {

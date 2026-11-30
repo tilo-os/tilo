@@ -1,7 +1,7 @@
 use super::*;
 use collab_types::store::wire::Command;
 use tilo_action_policy::Answer;
-use tilo_peer_state::DeviceAnswer;
+use tilo_capabilities::device_answers::DeviceAnswer;
 use tilo_peer_state::join::Role;
 use tilo_user_identity::DeviceCapabilities;
 

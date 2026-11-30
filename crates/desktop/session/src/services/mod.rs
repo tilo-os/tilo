@@ -513,7 +513,10 @@ fn system_info(
     let path = launcher::services::socket_for(tilo_system_stats::SERVICE);
     let prompter: Arc<dyn Prompter> = match consents.or_else(|| {
         questions.map(|questions| {
-            tilo_portal::consent::Consents::new(questions, tilo_peer_state::DeviceGrants::unkept())
+            tilo_portal::consent::Consents::new(
+                questions,
+                tilo_capabilities::device_answers::DeviceGrants::unkept(),
+            )
         })
     }) {
         Some(consents) => Arc::new(ConsentsPrompter { consents }),

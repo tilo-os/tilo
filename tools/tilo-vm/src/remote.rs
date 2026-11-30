@@ -19,7 +19,7 @@ use tilo_device_identity::login::daemon::DeviceActions;
 use tilo_device_protocol::{
     Call, LayerImport, RpcError, Status, StatusResult, TreeFile, TreeManifest, TreeSymlink,
 };
-use tilo_peer_state::actions::REPLY_DEADLINE;
+use tilo_session_actions::REPLY_DEADLINE;
 
 use crate::config::DeviceRoute;
 use crate::error::CliError;

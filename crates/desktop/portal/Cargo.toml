@@ -13,8 +13,6 @@ tilo-action-types.workspace = true
 tilo-actions = { path = "../../core/actions" }
 # How long an answer stands: the lifetime every permission prompt offers.
 tilo-action-policy = { path = "../../core/action-policy" }
-# The person's device answers, kept in their own store, and the devices they name.
-tilo-peer-state = { path = "../../core/tilo-peer-state" }
 collab-types = { package = "tilo-collab-types", path = "../../core/collab-types" }
 tilo-clock = { path = "../../platform/tilo-clock" }
 tilo-service = { path = "../service" }

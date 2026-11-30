@@ -561,9 +561,8 @@ fn a_workspace_on_the_shell(
 }
 
 /// The person's own workspace founded on this computer, as the device that made their root
-/// founds it: placed on the device's own workspace service, which its daemon serves, and
-/// installed in the owner store the session's membership is read against. `ada`, a person the
-/// workspace admits as an editor, is the second answer: her device joined it here.
+/// founds it: placed on the device's own workspace service, which its daemon serves. `ada`, a
+/// person the workspace admits as an editor, is the second answer: her device joined it here.
 #[cfg(target_os = "linux")]
 fn founded_person_workspace(
     state: &std::path::Path,
@@ -572,10 +571,6 @@ fn founded_person_workspace(
 ) -> (WorkspaceId, String) {
     let workspace_id = crate::identity::persons_workspace(&hex::encode(cert.user_public_key))
         .expect("the person's own workspace id");
-    let owner = tilo_peer_state::owner::open_file(&tilo_peer_state::owner::owner_file_of(
-        &state.join("tilo").join("workspaces.json"),
-    ))
-    .expect("this device's workspaces");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -609,26 +604,10 @@ fn founded_person_workspace(
             )
             .await
             .expect("this device's own workspace service opens");
-        let invitation = service
+        service
             .place_own_workspace(&workspace_id.to_string(), "Home", cert)
             .await
             .expect("this device's service places the workspace");
-        let enrollment = tilo_peer_state::owner::enroll::prepare_and_complete(
-            tilo_peer_state::join_transport::WorkspaceJoinClient::local(
-                service.join_service(),
-                cert.device_public_key,
-            ),
-            tilo_identity::identity_store::DeviceIdentity::kept(cert.clone(), key.clone()),
-            workspace_id,
-            None,
-            invitation,
-            owner.clone(),
-        )
-        .await
-        .expect("this device's service admits it");
-        owner
-            .install(&enrollment, std::time::SystemTime::now())
-            .expect("the founding installs here");
         let (_her_key, her) = tilo_workspace_service::workspaces::fixtures::admit_device(
             service.workspaces(),
             &workspace_id.to_string(),

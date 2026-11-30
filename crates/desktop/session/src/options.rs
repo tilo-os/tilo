@@ -441,12 +441,12 @@ impl Default for Options {
 /// read from the record of the person's devices the session follows as `devices`.
 pub(crate) fn answers_record(
     daemon: &tilo_session_client::daemon_documents::DaemonShell,
-    cert: tilo_user_identity::DeviceCert,
+    cert: &tilo_user_identity::DeviceCert,
     devices: crate::followed_resource::SharedFollow<
         tilo_workspace_service::workspaces::person_workspace::devices::Devices,
     >,
     wake: tilo_service::Wake,
-) -> tilo_peer_state::AnswersRecord {
+) -> tilo_capabilities::device_answers::AnswersRecord {
     use tilo_workspace_service::workspaces::person_workspace::device_answers::{
         DEVICE_ANSWERS, DeviceAnswers,
     };
@@ -465,14 +465,21 @@ pub(crate) fn answers_record(
     let kept = record.clone();
     let answering = record.clone();
     let taking_back = record.clone();
-    tilo_peer_state::AnswersRecord {
-        cert,
+    let revisions = record.changes();
+    tilo_capabilities::device_answers::AnswersRecord {
+        this_device: cert.device_public_key,
         kept: std::sync::Arc::new(move || kept.get().kept()),
-        changes: record.changes(),
+        revision: std::sync::Arc::new(move || *revisions.borrow()),
         devices: std::sync::Arc::new(move || {
             devices
                 .get()
                 .certified_at(&person, tilo_clock::unix_now_ns())
+                .into_iter()
+                .map(|cert| tilo_capabilities::device_answers::AnsweringDevice {
+                    device: cert.device_public_key,
+                    label: cert.device_label,
+                })
+                .collect()
         }),
         answer: std::sync::Arc::new(move |answer| {
             answering.invoke_unwaited(&DeviceAnswers::answering(&answer), warn_unkept);

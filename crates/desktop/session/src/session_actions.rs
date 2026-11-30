@@ -937,9 +937,9 @@ mod tests {
         (env, root, hex::encode(cert.user_public_key))
     }
 
-    /// Found `workspace` on this computer's own workspace service, below the state home, and
-    /// install it in the owner store: the copy this device's daemon opens when it starts, and
-    /// holds from then on, and the workspace the shell's membership is read against.
+    /// Found `workspace` on this computer's own workspace service, below the state home: the
+    /// copy this device's daemon opens when it starts, and holds from then on, and the workspace
+    /// the shell's membership is read against.
     #[cfg(target_os = "linux")]
     fn workspace_held_here(
         state: &std::path::Path,
@@ -947,10 +947,6 @@ mod tests {
         cert: &tilo_user_identity::DeviceCert,
         key: &ed25519_dalek::SigningKey,
     ) {
-        let owner = tilo_peer_state::owner::open_file(&tilo_peer_state::owner::owner_file_of(
-            &state.join("tilo").join("workspaces.json"),
-        ))
-        .expect("an owner for this device's workspace");
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -992,26 +988,10 @@ mod tests {
             )
             .await
             .expect("this device founds its person's own workspace");
-            let invitation = service
+            service
                 .place_own_workspace(workspace, "Shell", cert)
                 .await
                 .expect("this device's service places the workspace");
-            let enrollment = tilo_peer_state::owner::enroll::prepare_and_complete(
-                tilo_peer_state::join_transport::WorkspaceJoinClient::local(
-                    service.join_service(),
-                    cert.device_public_key,
-                ),
-                tilo_identity::identity_store::DeviceIdentity::kept(cert.clone(), key.clone()),
-                tilo_desktop_model::WorkspaceId::parse(workspace).expect("a workspace id"),
-                None,
-                invitation,
-                owner.clone(),
-            )
-            .await
-            .expect("this device's service admits it");
-            owner
-                .install(&enrollment, std::time::SystemTime::now())
-                .expect("the founding installs here");
             drop(service);
             endpoint.close().await;
         });

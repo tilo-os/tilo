@@ -22,7 +22,8 @@ iroh.workspace = true
 tilo-actions = { path = "../../crates/core/actions" }
 tilo-device-identity = { path = "../../crates/core/tilo-device-identity" }
 tilo-identity = { path = "../../crates/core/tilo-identity" }
-tilo-peer-state = { path = "../../crates/core/tilo-peer-state" }
+# The deadline a device's reply is awaited within, the one its action service holds callers to.
+tilo-session-actions = { path = "../../crates/core/session-actions" }
 tilo-rt.workspace = true
 tilo-server-client = { path = "../../crates/core/tilo-server-client" }
 tilo-server-protocol = { path = "../../crates/core/tilo-server-protocol" }
@@ -54,7 +55,6 @@ libc.workspace = true
 [dev-dependencies]
 tilo-action-line-serve = { path = "../../crates/core/action-line-serve" }
 tilo-automerge-isolate.workspace = true
-tilo-peer-state = { path = "../../crates/core/tilo-peer-state", features = ["test-support"] }
 tilo-user-identity = { path = "../../crates/core/tilo-user-identity" }
 tilo-test-env = { path = "../test-env" }
 

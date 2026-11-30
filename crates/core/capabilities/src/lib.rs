@@ -14,6 +14,7 @@
 //! record from an app, do not grant it.
 
 use serde::{Deserialize, Serialize};
+pub mod device_answers;
 pub mod net;
 pub mod sandbox;
 

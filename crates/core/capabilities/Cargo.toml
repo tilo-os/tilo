@@ -18,6 +18,10 @@ tilo-member-types.workspace = true
 tilo-action-policy = { version = "0.1.0", path = "../action-policy" }
 # The capabilities are records of the workspace.
 tilo-resource = { version = "0.1.0", path = "../tilo-resource" }
+# Whether a kept answer still stands is read by one clock on every target.
+tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
+tilo-lock = { version = "0.1.0", path = "../../platform/tilo-lock" }
+hex = { workspace = true }
 serde.workspace = true
 thiserror.workspace = true
 tracing.workspace = true

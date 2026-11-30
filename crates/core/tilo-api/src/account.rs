@@ -1915,7 +1915,7 @@ async fn revoke_in(connection: &Connection, workspace: &str, grant: &str) -> Res
 /// the workspace's own verbs, and posted by the device that keeps it.
 async fn forwarded_webhooks(connection: &Connection, action: &WebhookAction) -> Outcome {
     let cert = connection.key.cert();
-    let caller = tilo_peer_state::key_caller::caller_of_certificate(cert);
+    let caller = tilo_workspace_join::key_caller::caller_of_certificate(cert);
     let named = match action {
         WebhookAction::List { workspace } => workspace
             .as_deref()

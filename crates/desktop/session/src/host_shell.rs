@@ -15,7 +15,7 @@ use std::time::Duration;
 use tilo_action_policy::Answer;
 use tilo_action_types::Lifetime;
 use tilo_capabilities::DeviceCap;
-use tilo_peer_state::DeviceGrants;
+use tilo_capabilities::device_answers::DeviceGrants;
 use tilo_portal::PortalCaller;
 use tilo_portal::consent::{AccessQuestion, Consents};
 use ui::floating_surface::FloatingSurfaceHostMessage;
@@ -126,7 +126,7 @@ impl HostShellAsks {
         let Some(grants) = services.consents().map(Consents::grants) else {
             return;
         };
-        let revision = grants.changes().map_or(0, |changes| *changes.borrow());
+        let revision = grants.revision().unwrap_or(0);
         if self.followed == Some(revision) {
             return;
         }

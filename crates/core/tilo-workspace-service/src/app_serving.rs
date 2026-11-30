@@ -1163,7 +1163,7 @@ impl ActionProvider for HostOperations {
             )));
         }
         // A call signed through an app is its person's through that app, decided so here.
-        let caller = tilo_peer_state::key_caller::caller_of_key_here(&certificate);
+        let caller = tilo_workspace_join::key_caller::caller_of_key_here(&certificate);
         let caller = match tilo_server_protocol::invocation::signed_app(&request) {
             Some(app) => caller.through_app(app),
             None => caller,

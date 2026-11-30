@@ -10,7 +10,6 @@
         reason = "a page's signer answers through a JavaScript promise, so the owner's write future, which awaits it while it holds the page's store, stays on the page's one thread"
     )
 )]
-pub mod device_answers;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fixture;
 mod frames;
@@ -21,8 +20,6 @@ pub mod join_log;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod join_transport;
 mod kept_states;
-/// Who a key is when it acts in a workspace that holds its certificate.
-pub mod key_caller;
 /// The access policy of the workspaces a device holds, as their state stands.
 pub mod key_directory;
 #[cfg(not(target_arch = "wasm32"))]
@@ -83,8 +80,6 @@ pub mod store;
 pub mod transport;
 mod verified_certificate;
 pub mod workspace;
-/// The person's answers about the devices of their machines, kept in their own workspace.
-pub use device_answers::{AnswersRecord, DeviceAnswer, DeviceGrants, Kept, Refusal};
 pub use state::CallGate;
 pub use state::ChangeRefused;
 pub use state::DocumentKeysBasis;

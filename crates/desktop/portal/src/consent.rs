@@ -16,8 +16,8 @@ use std::sync::{Arc, Mutex};
 use serde::{Deserialize, Serialize};
 use tilo_action_types::Lifetime;
 use tilo_capabilities::DeviceCap;
+use tilo_capabilities::device_answers::{DeviceGrants, Kept};
 use tilo_lock::MutexRecover as _;
-use tilo_peer_state::{DeviceGrants, Kept};
 use tilo_service::{Answer, AskSender, Question};
 
 use crate::PortalCaller;

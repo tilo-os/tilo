@@ -76,7 +76,7 @@ pub(crate) trait Sources {
     fn captures(&self) -> Vec<Capture>;
 
     /// The answers the person kept about the devices of theirs, on any of their devices.
-    fn answers(&self) -> Vec<tilo_peer_state::Kept>;
+    fn answers(&self) -> Vec<tilo_capabilities::device_answers::Kept>;
 
     /// What people call `app`, from the device's own lists.
     fn app_name(&self, app: &str) -> String;
@@ -242,7 +242,7 @@ impl Sources for ThisMachine {
             .unwrap_or_default()
     }
 
-    fn answers(&self) -> Vec<tilo_peer_state::Kept> {
+    fn answers(&self) -> Vec<tilo_capabilities::device_answers::Kept> {
         self.consents
             .as_ref()
             .map(tilo_portal::consent::Consents::standing)
@@ -797,7 +797,7 @@ mod tests {
         status: os_actions::PrivacyStatus,
         heard: Hearing,
         captures: Vec<Capture>,
-        answers: Vec<tilo_peer_state::Kept>,
+        answers: Vec<tilo_capabilities::device_answers::Kept>,
         secrets: SavedSecrets,
         security: Security,
     }
@@ -815,7 +815,7 @@ mod tests {
             self.captures.clone()
         }
 
-        fn answers(&self) -> Vec<tilo_peer_state::Kept> {
+        fn answers(&self) -> Vec<tilo_capabilities::device_answers::Kept> {
             self.answers.clone()
         }
 
@@ -836,9 +836,9 @@ mod tests {
         app: &str,
         cap: tilo_capabilities::DeviceCap,
         allowed: bool,
-    ) -> tilo_peer_state::Kept {
-        tilo_peer_state::Kept {
-            answer: tilo_peer_state::DeviceAnswer {
+    ) -> tilo_capabilities::device_answers::Kept {
+        tilo_capabilities::device_answers::Kept {
+            answer: tilo_capabilities::device_answers::DeviceAnswer {
                 device: "ab".into(),
                 app: app.into(),
                 cap,
@@ -1072,7 +1072,7 @@ mod tests {
             fn captures(&self) -> Vec<Capture> {
                 self.1.captures()
             }
-            fn answers(&self) -> Vec<tilo_peer_state::Kept> {
+            fn answers(&self) -> Vec<tilo_capabilities::device_answers::Kept> {
                 self.1.answers()
             }
             fn app_name(&self, app: &str) -> String {

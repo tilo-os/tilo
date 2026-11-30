@@ -1481,9 +1481,10 @@ impl Session {
                 .desktop
                 .as_ref()
                 .and_then(|desktop| desktop.consents())
-                .map_or_else(tilo_peer_state::DeviceGrants::unkept, |consents| {
-                    consents.grants().clone()
-                }),
+                .map_or_else(
+                    tilo_capabilities::device_answers::DeviceGrants::unkept,
+                    |consents| consents.grants().clone(),
+                ),
         );
         // Beside the harness's control socket: whether the loop still turns,
         // and where every thread stands when it does not. A session without
@@ -2056,7 +2057,7 @@ impl Session {
         ) {
             consents.grants().keep_in(crate::options::answers_record(
                 &daemon,
-                devices.cert().clone(),
+                devices.cert(),
                 devices.record().0.shared(),
                 options.wake.handle(),
             ));

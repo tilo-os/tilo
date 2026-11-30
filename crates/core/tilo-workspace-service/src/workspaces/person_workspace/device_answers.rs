@@ -1,10 +1,10 @@
 //! What the person answered about the devices of their machines that outlasts a session:
 //! "Recorder may use the camera on this laptop, always". One entry per device, app and
 //! capability, naming the device it is about: it answers only there, and any device of theirs
-//! may take it back. [`tilo_peer_state::DeviceGrants`] decides by it.
+//! may take it back. [`tilo_capabilities::device_answers::DeviceGrants`] decides by it.
 
 use tilo_capabilities::DeviceCap;
-use tilo_peer_state::DeviceAnswer;
+use tilo_capabilities::device_answers::DeviceAnswer;
 use tilo_resource::{Collection, Id, Model, Refusal, resource};
 
 /// The resource of the person's kept device answers in their own workspace.
@@ -108,7 +108,7 @@ impl DeviceAnswers {
         Self::TAKE_BACK.with((device.to_owned(), app.to_owned(), cap.name().to_owned()))
     }
 
-    /// Every answer kept, as [`tilo_peer_state::DeviceGrants`] reads them.
+    /// Every answer kept, as [`tilo_capabilities::device_answers::DeviceGrants`] reads them.
     #[must_use]
     pub fn kept(&self) -> Vec<DeviceAnswer> {
         self.answers

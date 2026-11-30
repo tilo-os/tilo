@@ -15,6 +15,7 @@
 
 pub mod delegation;
 pub mod invitations;
+pub mod key_caller;
 pub mod native;
 mod workspace_text;
 

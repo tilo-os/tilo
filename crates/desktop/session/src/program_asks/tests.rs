@@ -562,7 +562,10 @@ async fn a_portal_request_asks_and_is_answered() {
     use tilo_capabilities::DeviceCap;
     use tilo_portal::consent::{AccessQuestion, Consents};
     let (sender, device) = session();
-    let consents = Consents::new(sender, tilo_peer_state::DeviceGrants::unkept());
+    let consents = Consents::new(
+        sender,
+        tilo_capabilities::device_answers::DeviceGrants::unkept(),
+    );
     let caller = tilo_portal::PortalCaller::new("org.example.Recorder");
     let question = AccessQuestion {
         capability: "screencast".into(),

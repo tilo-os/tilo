@@ -550,7 +550,10 @@ impl Factory {
     #[must_use]
     pub(crate) fn new(sources: Sources) -> Self {
         let consents = sources.questions.clone().map(|questions| {
-            tilo_portal::consent::Consents::new(questions, tilo_peer_state::DeviceGrants::unkept())
+            tilo_portal::consent::Consents::new(
+                questions,
+                tilo_capabilities::device_answers::DeviceGrants::unkept(),
+            )
         });
         Self {
             sources: Arc::new(sources),

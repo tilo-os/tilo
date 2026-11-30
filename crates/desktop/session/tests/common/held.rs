@@ -4,14 +4,13 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use ed25519_dalek::SigningKey;
 use tilo_compositor::OutputConfig;
 use tilo_desktop_model::{Layout, Workspace, WorkspaceId};
 use tilo_device_identity::IdentityPaths;
 use tilo_identity::provisioning::{FILE_SECRETS_ENV, IdentityStorage};
-use tilo_peer_state::owner;
 use tilo_runtime::daemon::Running;
 use tilo_session::{Options, Session};
 use tilo_user_identity::{DeviceCapabilities, DeviceCert};
@@ -171,11 +170,6 @@ pub fn workspace_founded_on_this_device_then(
     key: &SigningKey,
     then: impl AsyncFnOnce(&tilo_workspace_service::service::WorkspaceService),
 ) {
-    let workspace_id = WorkspaceId::parse(workspace).expect("a workspace id");
-    let owner = owner::open_file(&owner::owner_file_of(
-        &state.join("tilo").join("workspaces.json"),
-    ))
-    .expect("an owner for this device's workspace");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -222,26 +216,10 @@ pub fn workspace_founded_on_this_device_then(
         )
         .await
         .expect("this device founds the person's own workspace");
-        let invitation = service
+        service
             .place_own_workspace(workspace, name, cert)
             .await
             .expect("this device's service places the workspace");
-        let enrollment = tilo_peer_state::owner::enroll::prepare_and_complete(
-            tilo_peer_state::join_transport::WorkspaceJoinClient::local(
-                service.join_service(),
-                cert.device_public_key,
-            ),
-            tilo_identity::identity_store::DeviceIdentity::kept(cert.clone(), key.clone()),
-            workspace_id,
-            None,
-            invitation,
-            owner.clone(),
-        )
-        .await
-        .expect("this device's service admits it");
-        owner
-            .install(&enrollment, SystemTime::now())
-            .expect("the founding installs here");
         then(&service).await;
         drop(service);
         endpoint.close().await;

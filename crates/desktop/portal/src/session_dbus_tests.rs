@@ -121,7 +121,7 @@ async fn bed_for(caller: impl Fn(&str) -> PortalCaller + Send + Sync + 'static) 
     )
     .with_consents(crate::consent::Consents::new(
         asks,
-        tilo_peer_state::DeviceGrants::unkept(),
+        tilo_capabilities::device_answers::DeviceGrants::unkept(),
     ))
     .with_streams(Arc::clone(&streams) as Arc<dyn CaptureStreams>)
     .with_input(Arc::clone(&seat) as Arc<dyn InputInjector>);

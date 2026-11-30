@@ -318,7 +318,7 @@ async fn bed() -> Bed {
     )
     .with_consents(crate::consent::Consents::new(
         asks,
-        tilo_peer_state::DeviceGrants::unkept(),
+        tilo_capabilities::device_answers::DeviceGrants::unkept(),
     ));
     let notifications = Notifications::new();
     serve_on(&portal, &backend, notifications.clone())

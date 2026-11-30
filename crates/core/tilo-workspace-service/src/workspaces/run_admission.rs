@@ -286,8 +286,8 @@ impl Workspaces {
         // so a listing names it. Any other grant is an agent's: it acts as its own member, never
         // as the person who delegated it, and every call of its run is decided by the grant its
         // person signed for it — the workspace's grants naming that agent
-        // ([`tilo_peer_state::key_caller::caller_of_key`]).
-        let caller = tilo_peer_state::key_caller::caller_of_key(key, async {
+        // ([`tilo_workspace_join::key_caller::caller_of_key`]).
+        let caller = tilo_workspace_join::key_caller::caller_of_key(key, async {
             let governed = held.lock().await;
             Ok(governed
                 .peer()

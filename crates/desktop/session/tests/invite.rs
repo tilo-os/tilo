@@ -11,14 +11,13 @@
     reason = "test fixtures: a failed step is the assertion"
 )]
 
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use ed25519_dalek::SigningKey;
 use tilo_compositor::InputEvent;
 use tilo_desktop_model::WorkspaceId;
-use tilo_network_actor::DeviceIdentity;
 use tilo_peer_state::join::Role;
-use tilo_peer_state::owner::{self, DeviceWorkspaces};
 use tilo_session::Session;
 use tilo_ui_base::a11y::Action as A11yAction;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert};
@@ -26,78 +25,92 @@ use tilo_user_identity::{DeviceCapabilities, DeviceCert};
 use crate::common::held::{certified, this_computer_with_an_identity};
 use crate::common::{HEIGHT, WIDTH};
 
-/// The identity of `cert` 's device, with no identity root of its own: what redeems a link is a
-/// device, and this one joins only what it is handed.
-fn identity(cert: &DeviceCert, key: &SigningKey) -> DeviceIdentity {
-    DeviceIdentity::kept(cert.clone(), key.clone())
-}
-
 fn settle(session: &mut Session) {
     for _ in 0..6 {
         session.step(Duration::from_millis(1)).expect("a frame");
     }
 }
 
-/// Who `owner` 's copy of `workspace` has in it, by person, in the part each holds.
-fn members(owner: &DeviceWorkspaces, workspace: WorkspaceId) -> Vec<(String, Option<Role>)> {
-    owner
-        .with_current(workspace, |view| {
-            let members = view
-                .peer()
-                .governance()
-                .member_list(SystemTime::now())?
-                .members;
-            Ok(members
-                .into_iter()
-                .map(|member| {
-                    (
-                        member.id.person_id().unwrap_or_default().to_owned(),
-                        member.role,
-                    )
-                })
-                .collect())
-        })
-        .expect("the workspace's people are readable")
+/// Her device, joined to the workspace the link names: its own workspace service on a store of
+/// its own, and the runtime that serves it.
+struct Joined {
+    runtime: tokio::runtime::Runtime,
+    opened: tilo_workspace_service::own_device::Opened,
+    _state: tempfile::TempDir,
 }
 
-/// Redeem `link` as `cert` 's device over this machine's own transport, and answer with the copy of
-/// the workspace it left here.
+/// Who her device's copy of `workspace` has in it, by person, in the part each holds.
+fn members(joined: &Joined, workspace: WorkspaceId) -> Vec<(String, Option<Role>)> {
+    joined.runtime.block_on(async {
+        let state = joined
+            .opened
+            .service
+            .workspaces()
+            .state(&workspace.to_string())
+            .await
+            .expect("her device holds the workspace");
+        let list = state
+            .governance()
+            .member_list(SystemTime::now())
+            .expect("the workspace's people are readable");
+        list.members
+            .into_iter()
+            .map(|member| {
+                (
+                    member.id.person_id().unwrap_or_default().to_owned(),
+                    member.role,
+                )
+            })
+            .collect()
+    })
+}
+
+/// Redeem `link` as `cert` 's device through its own workspace service, on this machine's own
+/// transport, and answer with the device that holds the copy.
 fn joins_with(
     link: &str,
     workspace: WorkspaceId,
     cert: &DeviceCert,
     key: &SigningKey,
-) -> Result<DeviceWorkspaces, String> {
+) -> Result<Joined, String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
         .build()
         .map_err(|error| error.to_string())?;
     let state = tempfile::tempdir().expect("her state directory");
-    let owner = owner::open_file(&state.path().join("owner.json")).expect("her owner opens");
-    runtime.block_on(async {
-        let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
-            .relay_mode(iroh::RelayMode::Disabled)
-            .secret_key(iroh::SecretKey::from_bytes(&key.to_bytes()))
-            .bind()
-            .await
-            .map_err(|error| error.to_string())?;
-        let enrollment = owner::enroll::prepare_and_complete(
-            tilo_peer_state::join_transport::WorkspaceJoinClient::new(endpoint),
-            identity(cert, key),
-            workspace,
-            // Her owner holds no copy of the workspace yet: the enrollment makes its own slot for
-            // it.
-            None,
-            link.to_owned(),
-            owner.clone(),
+    let opened = runtime.block_on(async {
+        let endpoint = tilo_workspace_service::workspaces::fixtures::loopback_endpoint(key).await;
+        let signer: Arc<dyn collab_types::signer::DeviceSigner> = Arc::new(key.clone());
+        let opened = tilo_workspace_service::own_device::open_in(
+            &state.path().join("device"),
+            tilo_workspace_service::own_device::Device {
+                cert,
+                signer: &signer,
+                itself: None,
+            },
+            tilo_workspace_service::own_device::vault_key(key),
+            endpoint,
+            Arc::new(tilo_workspace_keys::NoSealChecks),
+            |config| tilo_workspace_service::service::ServiceConfig {
+                reaching: tilo_endpoint_reachability::Reaching::WhenNeeded,
+                founding_registries: tilo_workspace_service::service::RegistriesFile::default(),
+                ..config
+            },
         )
-        .await?;
-        owner
-            .install(&enrollment, SystemTime::now())
-            .map_err(|error| error.to_string())
+        .await
+        .map_err(|error| error.to_string())?;
+        let joined = opened.service.workspaces().join_member(link).await?;
+        if joined != workspace {
+            return Err("her device joined another workspace".to_owned());
+        }
+        Ok(opened)
     })?;
-    Ok(owner)
+    Ok(Joined {
+        runtime,
+        opened,
+        _state: state,
+    })
 }
 
 /// Where the bar's invite control stands, when the person may invite here: the bar draws it
@@ -408,13 +421,26 @@ fn a_link_the_sheet_makes_admits_a_second_persons_device() {
     // The session that made the link serves the workspace on the direct connection as well: her device
     // dials it there, names the workspace, and is admitted as one of its devices — the same link
     // every workspace's devices sync on.
-    let (_, host_addr) = hers
-        .host_addr(workspace)
-        .expect("the workspace's host is named");
-    let her_link = tilo_peer_state::direct::DirectSync::over(
-        hers.replica(workspace).expect("her copy of the workspace"),
-        her_key.clone(),
-    );
+    let (_, host_addr) = hers.runtime.block_on(async {
+        let state = hers
+            .opened
+            .service
+            .workspaces()
+            .state(&workspace.to_string())
+            .await
+            .expect("her device holds the workspace");
+        tilo_workspace_service::workspaces::standing::keeping_device_elsewhere(
+            &state,
+            &her_key.verifying_key().to_bytes(),
+        )
+        .expect("the workspace's host is named")
+    });
+    let her_link = hers
+        .opened
+        .service
+        .workspaces()
+        .member_link(workspace)
+        .expect("her copy of the workspace serves a direct link");
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()

@@ -515,7 +515,7 @@ impl Session {
     ) -> Self {
         let id = uuid::Uuid::new_v4().simple().to_string();
         let person = hex::encode(cert.user_public_key);
-        let caller = tilo_peer_state::key_caller::caller_of_certificate(cert);
+        let caller = tilo_workspace_join::key_caller::caller_of_certificate(cert);
         let account = Account::new(server, grant.clone(), reach.clone(), caller.clone());
         let grant = grant.id.clone();
         let agent = tilo_member_types::key_agent_id(&cert.device_public_key);

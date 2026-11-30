@@ -55,6 +55,8 @@ tilo-mcp = { path = "../tilo-mcp" }
 # A workspace one of the person's devices keeps is asked of that device over its action
 # service (`actions::RemoteDevice`), signed by the key.
 tilo-peer-state = { path = "../tilo-peer-state" }
+# The caller a certificate's key acts as, as every host that admits a key builds it.
+tilo-workspace-join = { version = "0.1.0", path = "../workspace-join" }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 sha2.workspace = true

@@ -63,7 +63,7 @@ reason = "it is the sync engine, and everyone else acts on the workspace through
 
   [[rule.allow]]
   package = "tilo-session"
-  why = "the session is the person's local host and runs the engine beside the shell: it keeps each workspace's engine, takes in what a join brings here and publishes actions into it"
+  why = "the session speaks the engine's document, membership and refusal types until they move to the crates that own them"
 
   [[rule.allow]]
   package = "tilo-session-client"
@@ -72,10 +72,6 @@ reason = "it is the sync engine, and everyone else acts on the workspace through
   [[rule.allow]]
   package = "tilo-runtime"
   why = "the shared runtime runs the engine for the apps attached to a member"
-
-  [[rule.allow]]
-  package = "tilo-broker-core"
-  why = "the broker core declares the boundary a host's owner answers for its commits, so a broker and the host holding the owner name that owner in a signature; it holds no engine state and reads none"
 
   [[rule.allow]]
   package = "tilo-workspace-service"
@@ -90,28 +86,12 @@ reason = "it is the sync engine, and everyone else acts on the workspace through
   why = "the app host serves apps on the store node's workspaces: it opens their replicas and admits apps' writes into them"
 
   [[rule.allow]]
-  package = "tilo-agent-session"
-  why = "a member opens the document frame of the record it plans against, the framing every reader of a record's frames speaks"
-
-  [[rule.allow]]
-  package = "tilo-agent-session"
-  why = "an agent's member names the engine's document-frame route — the address a frame names its place in a workspace's document by — and its join vocabulary; it holds no engine state and writes only through the actions it publishes"
-
-  [[rule.allow]]
   package = "tilo-browser-runtime"
   why = "the browser runtime coalesces the engine's document-frame route for the app it mounts; the engine itself stays in the member's host"
 
   [[rule.allow]]
   package = "tilo-api"
   why = "a workspace one of the person's devices keeps is reached through that device's action service as a RemoteDevice provider, signed by the API key; it holds no engine state"
-
-  [[rule.allow]]
-  package = "tilo-vm"
-  why = "a device's control actions are asked of that device's action service as a RemoteDevice provider, signed by this machine's login key; it holds no engine state"
-
-  [[rule.allow]]
-  package = "tilo-portal"
-  why = "the desktop portal answers a device's permission questions from the grants a workspace keeps, naming the DeviceGrants a person's answer holds; it holds no engine state and acts only through published actions"
 
   [[rule.allow]]
   package = "tilo-daemon"

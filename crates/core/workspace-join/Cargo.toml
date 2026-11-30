@@ -38,6 +38,11 @@ serde_json.workspace = true
 # A member row and its role are the collaboration types'.
 collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../collab-types" }
 tilo-user-identity = { version = "0.1.0", path = "../tilo-user-identity" }
+# The caller a certificate's key acts as, and the policy grants that say what an agent may do.
+tilo-actions = { version = "0.1.0", path = "../actions" }
+tilo-action-policy = { version = "0.1.0", path = "../action-policy" }
+tilo-member-types.workspace = true
+hex = { workspace = true }
 # Why a delegation is not usable.
 thiserror.workspace = true
 

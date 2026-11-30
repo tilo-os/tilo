@@ -191,7 +191,8 @@ fn the_daemon_carries_a_programs_steps_to_another_device_as_its_own() {
             .build()
             .expect("the other device's runtime");
         let entered = runtime.enter();
-        let endpoint = runtime.block_on(tilo_peer_state::loopback::endpoint(&key));
+        let endpoint =
+            runtime.block_on(tilo_workspace_service::workspaces::fixtures::loopback_endpoint(&key));
         let service = ActionService::new(key.clone(), Arc::new(steps.clone()));
         service.hold(Replica::new(peer));
         let router = iroh::protocol::Router::builder(endpoint.clone())
@@ -202,7 +203,7 @@ fn the_daemon_carries_a_programs_steps_to_another_device_as_its_own() {
         let carry = Carry {
             device: device.clone(),
             workspace: WORKSPACE.into(),
-            addresses: tilo_peer_state::loopback::addr(&endpoint)
+            addresses: tilo_workspace_service::workspaces::fixtures::loopback_addr(&endpoint)
                 .ip_addrs()
                 .map(ToString::to_string)
                 .collect(),

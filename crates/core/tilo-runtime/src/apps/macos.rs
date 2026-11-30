@@ -383,7 +383,7 @@ impl Capture {
 /// The person's answers about one app's camera and microphone on this device, kept in their own
 /// store.
 struct DeviceAnswers {
-    grants: tilo_peer_state::DeviceGrants,
+    grants: tilo_capabilities::device_answers::DeviceGrants,
     app: String,
 }
 

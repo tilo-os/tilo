@@ -46,8 +46,8 @@ impl crate::Session {
     pub(crate) fn feed_capabilities(&self) {
         let portal = self.desktop.as_ref().and_then(|desktop| desktop.portal());
         let personal = portal
-            .and_then(|portal| portal.consents().grants().changes())
-            .map_or(0, |changes| *changes.borrow());
+            .and_then(|portal| portal.consents().grants().revision())
+            .unwrap_or(0);
         let revision = (
             self.shared.handle.revision(),
             personal,

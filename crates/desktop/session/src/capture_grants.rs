@@ -8,14 +8,14 @@ use tilo_action_policy::Answer;
 use tilo_capabilities::DeviceCap;
 use tilo_capabilities::Effect;
 use tilo_capabilities::Scope;
+use tilo_capabilities::device_answers::{DeviceGrants, DeviceRefusal};
 use tilo_desktop_model::Layout;
-use tilo_peer_state::{DeviceGrants, Refusal};
 
 /// What the workspaces of `tree` refuse their apps of the person's devices at `now` (in
 /// milliseconds), as `(workspace, app, device)`: workspaces are named by their id, as the portal
 /// names them.
 #[must_use]
-pub(crate) fn refusals(tree: &Layout, now: u64) -> BTreeSet<Refusal> {
+pub(crate) fn refusals(tree: &Layout, now: u64) -> BTreeSet<DeviceRefusal> {
     tree.workspaces
         .iter()
         .flat_map(|workspace| {

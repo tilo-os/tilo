@@ -15,12 +15,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use crate::DeviceCap;
 use serde::{Deserialize, Serialize};
 use tilo_action_policy::Answer;
 use tilo_action_types::Lifetime;
-use tilo_capabilities::DeviceCap;
 use tilo_lock::MutexRecover as _;
-use tilo_user_identity::DeviceCert;
 
 /// One kept answer, as the person's record of them holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,18 +48,28 @@ pub struct Kept {
     pub this_device: bool,
 }
 
+/// One of the person's devices, as their answers name it: its key, and the name its certificate
+/// gives it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnsweringDevice {
+    /// The device's public key.
+    pub device: [u8; 32],
+    /// The device's name, as its certificate names it.
+    pub label: String,
+}
+
 /// The person's record of their kept answers, as whoever keeps this device's answers follows and
 /// changes it by its typed actions: the daemon over the workspaces it holds, a session over the
 /// daemon.
 pub struct AnswersRecord {
-    /// This device's certificate: the device its answers are on.
-    pub cert: DeviceCert,
+    /// This device's public key: the device its answers are on.
+    pub this_device: [u8; 32],
     /// Every answer the record keeps now, on any of the person's devices.
     pub kept: Arc<dyn Fn() -> Vec<DeviceAnswer> + Send + Sync>,
-    /// Moves with every change of the record.
-    pub changes: tokio::sync::watch::Receiver<u64>,
+    /// The revision of the record: a number that moves with every change of it.
+    pub revision: Arc<dyn Fn() -> u64 + Send + Sync>,
     /// The person's devices whose certificates hold now: what names the device each answer is on.
-    pub devices: Arc<dyn Fn() -> Vec<DeviceCert> + Send + Sync>,
+    pub devices: Arc<dyn Fn() -> Vec<AnsweringDevice> + Send + Sync>,
     /// Keep an answer, now or once this device holds the person's workspace.
     pub answer: Arc<dyn Fn(DeviceAnswer) + Send + Sync>,
     /// Take back what `(device, app, cap)` was answered, now or once this device holds it.
@@ -79,13 +88,13 @@ pub struct DeviceGrants {
     /// The answers given for this session, by app and capability.
     session: Arc<Mutex<BTreeMap<(String, DeviceCap), Answer>>>,
     /// What the workspaces refuse their apps, as `(workspace, app, device)`.
-    refused: Arc<Mutex<BTreeSet<Refusal>>>,
+    refused: Arc<Mutex<BTreeSet<DeviceRefusal>>>,
     /// What this device's apps were allowed at the last look ([`Self::taken_back`]).
     seen: Arc<Mutex<BTreeSet<(String, DeviceCap)>>>,
 }
 
 /// A workspace refusing one of its apps a device: `(workspace, app, device)`.
-pub type Refusal = (String, String, DeviceCap);
+pub type DeviceRefusal = (String, String, DeviceCap);
 
 impl DeviceGrants {
     /// Answers of a device without the person's own workspace: none outlast the
@@ -106,18 +115,19 @@ impl DeviceGrants {
         let _ = self.store.set(store);
     }
 
-    /// Moves with every change of the person's record of kept answers, once kept.
+    /// The revision of the person's record of kept answers, once kept: a number that moves with
+    /// every change of it.
     #[must_use]
-    pub fn changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
-        self.store.get().map(|store| store.changes.clone())
+    pub fn revision(&self) -> Option<u64> {
+        self.store.get().map(|store| (store.revision)())
     }
 
     fn this_device(store: &AnswersRecord) -> String {
-        hex::encode(store.cert.device_public_key)
+        hex::encode(store.this_device)
     }
 
     /// The devices the workspaces refuse their apps from now on, replacing what they refused before.
-    pub fn refuse_in(&self, refused: BTreeSet<Refusal>) {
+    pub fn refuse_in(&self, refused: BTreeSet<DeviceRefusal>) {
         *self.refused.lock_recover() = refused;
     }
 
@@ -264,8 +274,8 @@ impl DeviceGrants {
             let this = Self::this_device(store);
             let label = (store.devices)()
                 .into_iter()
-                .find(|cert| hex::encode(cert.device_public_key) == this)
-                .map(|cert| cert.device_label)
+                .find(|cert| hex::encode(cert.device) == this)
+                .map(|cert| cert.label)
                 .unwrap_or_default();
             (this, label)
         });
@@ -299,7 +309,7 @@ impl DeviceGrants {
         let this = Self::this_device(store);
         let labels: BTreeMap<String, String> = (store.devices)()
             .into_iter()
-            .map(|cert| (hex::encode(cert.device_public_key), cert.device_label))
+            .map(|cert| (hex::encode(cert.device), cert.label))
             .collect();
         (store.kept)()
             .into_iter()

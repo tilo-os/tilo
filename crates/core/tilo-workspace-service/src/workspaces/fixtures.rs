@@ -3425,3 +3425,34 @@ pub fn decide_record_reads(
         may_read(caller, key)
     }));
 }
+
+/// The endpoint a test's device links over `key`: loopback only, no relay, and no portmapper,
+/// whose `UPnP` probe and name lookups a test sandbox refuses.
+///
+/// # Panics
+///
+/// The loopback endpoint cannot bind.
+pub async fn loopback_endpoint(key: &SigningKey) -> iroh::Endpoint {
+    iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
+        .relay_mode(iroh::RelayMode::Disabled)
+        .portmapper_config(iroh::endpoint::PortmapperConfig::Disabled)
+        .secret_key(iroh::SecretKey::from_bytes(&key.to_bytes()))
+        .bind_addr((std::net::Ipv4Addr::LOCALHOST, 0))
+        .unwrap()
+        .bind()
+        .await
+        .unwrap()
+}
+
+/// Where [`loopback_endpoint`] is dialled.
+///
+/// # Panics
+///
+/// The endpoint bound no socket.
+pub fn loopback_addr(endpoint: &iroh::Endpoint) -> iroh::EndpointAddr {
+    let port = endpoint.bound_sockets().first().unwrap().port();
+    iroh::EndpointAddr::new(endpoint.id()).with_ip_addr(std::net::SocketAddr::from((
+        std::net::Ipv4Addr::LOCALHOST,
+        port,
+    )))
+}

@@ -89,7 +89,7 @@ async fn bed_with_spooler(
     .with_spooler(spooler)
     .with_consents(crate::consent::Consents::new(
         asks,
-        tilo_peer_state::DeviceGrants::unkept(),
+        tilo_capabilities::device_answers::DeviceGrants::unkept(),
     ))
     .with_permissions(store);
     portal.serve(&backend).await.expect("served");

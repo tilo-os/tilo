@@ -12,7 +12,6 @@ path = "src/lib.rs"
 
 [dependencies]
 tilo-action-services = { version = "0.1.0", path = "../action-services" }
-tilo-peer-state = { path = "../tilo-peer-state" }
 # Each record is a framework member of its app's resource kind; the
 # published tree is the action API.
 ui = { package = "tilo-ui", path = "../../ui/ui-core", default-features = false, features = ["model", "content"] }

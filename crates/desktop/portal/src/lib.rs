@@ -106,7 +106,7 @@ pub use tilo_device_surfaces::privacy::{ConsentEffect, ConsentRow};
 
 /// A kept answer's resource: `portal:consent:<device>\u{1f}<app>\u{1f}<capability>`.
 #[must_use]
-pub fn consent_resource(kept: &tilo_peer_state::DeviceAnswer) -> String {
+pub fn consent_resource(kept: &tilo_capabilities::device_answers::DeviceAnswer) -> String {
     format!(
         "{CONSENT_PREFIX}{}\u{1f}{}\u{1f}{}",
         kept.device,
@@ -296,7 +296,10 @@ impl Portal {
         authenticator: PortalAuthenticator,
         chosen: std::sync::Arc<tilo_dialogs::chosen::ChosenTable>,
     ) -> Self {
-        let consents = Consents::new(questions.clone(), tilo_peer_state::DeviceGrants::unkept());
+        let consents = Consents::new(
+            questions.clone(),
+            tilo_capabilities::device_answers::DeviceGrants::unkept(),
+        );
         let sessions = session::Sessions::default();
         let remotes = remote_desktop::Remotes::default();
         remotes.follow(&sessions);
@@ -959,7 +962,7 @@ pub(crate) mod tests {
         );
         Portal::new(questions.clone(), authenticator, chosen).with_consents(Consents::new(
             questions.clone(),
-            tilo_peer_state::DeviceGrants::unkept(),
+            tilo_capabilities::device_answers::DeviceGrants::unkept(),
         ))
     }
 }

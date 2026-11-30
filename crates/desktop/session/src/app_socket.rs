@@ -98,7 +98,7 @@ pub(crate) struct Programs {
     questions: Option<tilo_service::AskSender>,
     /// The person's answers about this device: a yes to a run of a program stands there for this
     /// session.
-    grants: tilo_peer_state::DeviceGrants,
+    grants: tilo_capabilities::device_answers::DeviceGrants,
     /// The connections of each run the person is being asked about, waiting for the answer.
     waiting: std::sync::Mutex<std::collections::HashMap<peer_facts::Process, Vec<Told>>>,
     /// The programs this session starts itself for the person (the files service): it is the
@@ -114,7 +114,7 @@ impl Programs {
     /// The runs of programs the person allowed, kept in `grants`, asked about through `questions`.
     pub(crate) fn new(
         questions: Option<tilo_service::AskSender>,
-        grants: tilo_peer_state::DeviceGrants,
+        grants: tilo_capabilities::device_answers::DeviceGrants,
     ) -> Arc<Self> {
         Arc::new(Self {
             questions,
@@ -627,7 +627,10 @@ mod tests {
     /// without a question, and the same session asks about every other program of the login.
     #[test]
     fn a_program_the_session_started_is_handed_over_without_a_question() {
-        let programs = Programs::new(None, tilo_peer_state::DeviceGrants::unkept());
+        let programs = Programs::new(
+            None,
+            tilo_capabilities::device_answers::DeviceGrants::unkept(),
+        );
         let ours = std::path::PathBuf::from("/usr/bin/fs");
         programs.started_here(&ours);
         let run = |exe: &str| peer_facts::Process {
