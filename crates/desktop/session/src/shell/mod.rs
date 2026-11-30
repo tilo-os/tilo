@@ -70,6 +70,10 @@ pub fn shell_packages() -> Result<(Vec<tilolang_tilo::tilolang::Compiled>, bool)
 /// A window the compositor holds, as it stands on its display: its id and `x, y, width, height`.
 pub(crate) type WindowPlace = (u64, (i32, i32, i32, i32));
 
+/// A read of the shell's record the store has yet to answer: its answer settles it.
+#[derive(Debug)]
+struct OnItsWay;
+
 /// Where the shell's own record stands, as this session keeps it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum RecordState {
@@ -130,6 +134,12 @@ pub(crate) struct Shell {
     record: tilolang_tilo::resources::ResourceStore,
     /// Where the shell's own record stands ([`RecordState`]).
     record_state: RecordState,
+    /// A read of the style the person's record names went out unanswered: the store's answer
+    /// reads it again ([`Self::follow_chosen_style`]).
+    chosen_style_owed: std::cell::Cell<bool>,
+    /// What moved in the shell's record since the pass last read the person's style from it: a
+    /// press of the shell's own views writes it here, and so does a change the daemon brings.
+    record_watch: tilolang_tilo::resources::Watch,
     /// One part per output, in the order the outputs are known: each stands on its own display, and
     /// a display added (or taken away) has its part made (or dropped) to follow.
     parts: Vec<(String, Rc<RefCell<ShellPart>>)>,
@@ -385,6 +395,7 @@ impl Shell {
         // The daemon runs the shell's actions from the installed package; the build's own copy it
         // has none of.
         let kept_elsewhere = daemon && installed;
+        let record = tilolang_tilo::resources::ResourceStore::in_memory();
         let app = packages
             .last()
             .map(|compiled| compiled.meta.app.clone())
@@ -403,8 +414,10 @@ impl Shell {
             republish: false,
             styles_seen: None,
             rounds: 0,
-            record: tilolang_tilo::resources::ResourceStore::in_memory(),
+            record: record.clone(),
             record_state: RecordState::Here,
+            chosen_style_owed: std::cell::Cell::new(false),
+            record_watch: record.watch(),
             parts: Vec::new(),
             steps: Rc::new(RefCell::new(Vec::new())),
             lent_content: None,
@@ -595,6 +608,7 @@ impl Shell {
         self.record = tilolang_tilo::resources::ResourceStore::new(Rc::new(
             tilolang_service::WorkspacePort::new(store, &self.app),
         ));
+        self.record_watch = self.record.watch();
         self.record_state = RecordState::Reading;
         for (_, part) in &self.parts {
             let scale = part.borrow().part_scale();
@@ -629,10 +643,50 @@ impl Shell {
         }
         if self.record_state == RecordState::Reading {
             self.record_read();
+        } else if self.chosen_style_owed.get() {
+            // The read of the person's style that went out with a change of the record: what the
+            // store answered is the style the shell shows now.
+            self.follow_chosen_style();
         }
         for (_, part) in &self.parts {
             part.borrow_mut().store_answered();
         }
+    }
+
+    /// Read the person's style again if the shell's record moved since the last pass, or the last
+    /// read of it waited on the store: a press of the shell's own views writes the record here,
+    /// which no feed brings back, and a store's answer may come within the pass that asked, which
+    /// wakes no answer of its own.
+    pub(crate) fn follow_record_style(&self) {
+        let moved = self.record_watch.take();
+        if !self.chosen_style_owed.get() && !self.style_moved(&moved) {
+            return;
+        }
+        self.follow_chosen_style();
+    }
+
+    /// Whether `moved` may have written the person's style: a read of it loads the shell's
+    /// module, which the record's every other write (a window placed, a strip made) never costs.
+    fn style_moved(&self, moved: &tilolang_tilo::resources::Moved) -> bool {
+        if moved.everything {
+            return true;
+        }
+        let Some(style) = self.packages.last().and_then(|compiled| {
+            compiled
+                .meta
+                .types
+                .iter()
+                .flat_map(|ty| &ty.fields)
+                .find(|held| held.name == "style")
+                .map(|held| held.id.clone())
+        }) else {
+            return false;
+        };
+        moved
+            .fields
+            .values()
+            .flatten()
+            .any(|(_, field)| *field == style || field == tilolang_tilo::runtime::store::ANY_FIELD)
     }
 
     /// Another of the person's devices wrote the shell's record: what was read of it is read
@@ -649,9 +703,12 @@ impl Shell {
     /// the bar and the dock — and the way out they are — standing (`shell.md` §6).
     ///
     /// A read that answered nothing here is no answer: the style read last stands, so a preference
-    /// is never dropped for a daemon that could not answer this pass.
+    /// is never dropped for a daemon that could not answer this pass, and the store's answer reads
+    /// it again ([`Self::store_answered`]).
     fn follow_chosen_style(&self) {
-        let Some(style) = self.record_setting("style") else {
+        let read = self.read_record_setting("style");
+        self.chosen_style_owed.set(read.is_err());
+        let Ok(Some(style)) = read else {
             return;
         };
         let style = match style {
@@ -1459,10 +1516,18 @@ impl Shell {
     /// of the `Shell` root, `style` of the `Viewing` one) as its store holds it now: what a test
     /// proves a shell choice survived a session by, read the way the shell's views read it.
     pub(crate) fn record_setting(&self, field: &str) -> Option<Value> {
-        let compiled = self.packages.last()?;
+        self.read_record_setting(field).ok().flatten()
+    }
+
+    /// [`Self::record_setting`], saying whether a read that answered nothing is one the store has
+    /// yet to answer (`Err`), which its answer settles, or one that holds nothing to read.
+    fn read_record_setting(&self, field: &str) -> Result<Option<Value>, OnItsWay> {
+        let Some(compiled) = self.packages.last() else {
+            return Ok(None);
+        };
         let meta = &compiled.meta;
         // The root that declares the field, as the shell's named roots name them.
-        let (root, held) = meta.named_roots.iter().find_map(|root| {
+        let Some((root, held)) = meta.named_roots.iter().find_map(|root| {
             let field = meta
                 .types
                 .iter()
@@ -1471,24 +1536,37 @@ impl Shell {
                 .iter()
                 .find(|held| held.name == field)?;
             Some((root, field))
-        })?;
-        let host = tilolang_tilo::host::Host::open(
+        }) else {
+            return Ok(None);
+        };
+        let Ok(host) = tilolang_tilo::host::Host::open(
             self.record.clone(),
             tilolang_tilo::runtime::Actor::Member(tilolang_tilo::runtime::ids::MemberId::person(
                 self.person.as_str(),
             )),
             None,
             || None,
-        )
-        .ok()?;
-        host.load_module(&compiled.wasm, meta.clone(), String::new())
-            .ok()?;
+        ) else {
+            return Ok(None);
+        };
+        if host
+            .load_module(&compiled.wasm, meta.clone(), String::new())
+            .is_err()
+        {
+            return Ok(None);
+        }
         let at = tilolang_tilo::runtime::value::ResourceRef::root(
             format!("root-{}", root.ty),
             root.ty.clone(),
         );
-        let value = host.runtime().read(&at, &held.id).ok()?;
-        tilolang_tilo::runtime::value::to_json(&value).ok()
+        let value = match host.runtime().read(&at, &held.id) {
+            Ok(value) => value,
+            Err(error) if tilolang_tilo::runtime::store::not_answered(&error.to_string()) => {
+                return Err(OnItsWay);
+            }
+            Err(_) => return Ok(None),
+        };
+        Ok(tilolang_tilo::runtime::value::to_json(&value).ok())
     }
 
     /// The shell's package as the session runs it, its compiled module and description: what its
@@ -2645,6 +2723,9 @@ impl crate::Session {
         if shell.record_state == RecordState::Reading {
             shell.record_read();
         }
+        // The style the person chose, as the record now names it: a press of the shell's own
+        // views wrote it, or the store answered a read of it.
+        shell.follow_record_style();
         // The styles the device offers, followed as its daemon publishes them, so a style a
         // person or their agent installed is offered without a restart (shell.md §6).
         shell.follow_styles();
