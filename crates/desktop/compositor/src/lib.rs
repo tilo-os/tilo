@@ -322,6 +322,11 @@ fn display_clock_now() -> Instant {
 /// The base name of a surface app's own display in the runtime directory.
 const SURFACE_DISPLAY: &str = "tilo-surface";
 
+/// The base name of the privileged display in the runtime directory, whose clients are trusted
+/// with the authority-bearing protocols (clipboard managers, the session's own tools). The
+/// compositor's pid is appended, so concurrent sessions do not collide.
+const PRIVILEGED_DISPLAY: &str = "tilo-privileged";
+
 /// How far up the process tree a surface app's connections are looked for.
 const TREE_DEPTH: u32 = 16;
 
@@ -1021,6 +1026,37 @@ impl Compositor {
             })
             .map_err(io)?;
         self.published_display = publish_display(&name);
+        Ok(name)
+    }
+
+    /// Listen for clients on the login's privileged display, `tilo-privileged-<pid>` in
+    /// `$XDG_RUNTIME_DIR`, whose connections this compositor trusts with its authority-bearing
+    /// protocols: a clipboard manager sees every selection, which the public display never offers.
+    ///
+    /// The privilege is the socket, not a client request: the sandbox launcher binds only the
+    /// public display into apps and drops this name from their environment
+    /// (`crates/core/launcher/src/sandbox.rs`), so a sandboxed app never reaches it. The name
+    /// carries the compositor's pid so two sessions on one machine do not collide.
+    ///
+    /// Answers the socket's name, as a program names it in `WAYLAND_DISPLAY`.
+    ///
+    /// # Errors
+    /// The runtime directory is not there, or a socket of that name is already bound.
+    pub fn listen_privileged(&mut self) -> Result<std::ffi::OsString, Error> {
+        let wanted = format!("{PRIVILEGED_DISPLAY}-{}", std::process::id());
+        let source = ListeningSocketSource::with_name(&wanted).map_err(io)?;
+        let name = source.socket_name().to_os_string();
+        self.event_loop
+            .handle()
+            .insert_source(source, |stream, (), data| {
+                if let Err(error) = data.state.display.insert_client(
+                    stream,
+                    state::client_data(true, std::sync::Arc::clone(&data.state.exited), None),
+                ) {
+                    tracing::warn!(%error, "a privileged client was not accepted");
+                }
+            })
+            .map_err(io)?;
         Ok(name)
     }
 
@@ -3267,6 +3303,34 @@ mod display_publication_tests {
             assert_eq!(std::fs::read(&path).unwrap(), b"wayland-4");
             drop(published);
         }
+    }
+}
+
+#[cfg(test)]
+mod privileged_display_tests {
+    use super::{Compositor, StackPolicy};
+
+    /// The privileged display is a socket in the login's runtime directory, named for the
+    /// compositor so concurrent sessions do not collide. A clipboard manager the person runs
+    /// connects to it; the sandbox launcher never binds it into an app, so no sandboxed program
+    /// reaches the selection through it.
+    #[test]
+    fn the_privileged_display_is_named_for_the_compositor_and_lives_in_the_login() {
+        let home = tilo_test_env::TestHome::new().expect("a runtime directory");
+        let mut compositor =
+            Compositor::headless(Box::new(StackPolicy)).expect("a headless compositor");
+        let name = compositor
+            .listen_privileged()
+            .expect("the privileged display binds");
+        assert_eq!(
+            name,
+            std::ffi::OsString::from(format!("tilo-privileged-{}", std::process::id())),
+            "the socket is named for the compositor, so concurrent sessions do not collide"
+        );
+        assert!(
+            home.runtime().join(&name).exists(),
+            "the socket is in the login's runtime directory"
+        );
     }
 }
 

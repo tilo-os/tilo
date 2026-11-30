@@ -14,8 +14,8 @@ case "$mode" in
   *) echo "$usage" >&2; exit 2 ;;
 esac
 
-command -v busctl >/dev/null
-command -v gdbus >/dev/null
+command -v busctl >/dev/null || { echo "busctl is missing: no AT-SPI bus to read" >&2; exit 1; }
+command -v gdbus >/dev/null || { echo "gdbus is missing: no AT-SPI bus to read" >&2; exit 1; }
 
 # An SSH release-test process does not inherit the graphical environment. Read
 # only the same user's bus address from its systemd manager; never guess or use
@@ -378,7 +378,12 @@ assert_password_role() {
 # put there first tells "nothing was copied" apart from an empty clipboard.
 clipboard_socket="tilo-privileged-$shell_pid"
 clipboard_seed() {
-  WAYLAND_DISPLAY=$clipboard_socket wl-copy -- "$1" </dev/null >/dev/null 2>&1
+  local why
+  why=$(WAYLAND_DISPLAY=$clipboard_socket wl-copy -- "$1" </dev/null 2>&1) || {
+    printf 'the clipboard could not be seeded through %s: %s\n' \
+      "$clipboard_socket" "${why:-wl-copy exited without a word}" >&2
+    return 1
+  }
 }
 clipboard_read() {
   WAYLAND_DISPLAY=$clipboard_socket wl-paste "$@" --no-newline 2>/dev/null || true
@@ -432,9 +437,10 @@ oobe_clear_plain_field() {
 # org.a11y.atspi.Action, then observed back through the live AT-SPI tree. It catches a provider
 # that advertises controls but drops ActionRequest messages before the compositor's widget
 # dispatcher.
-# The backup step's acknowledgement, as the shell says it
-# (in setup's app, apps/tl/onboarding/app.tl).
-skip_backup_acknowledgement="I understand that without a recovery key or backup, losing this device means losing this identity."
+# The backup step is the one with the new passphrase field; its way on while no backup is saved
+# leaves the offer open (in setup's app, apps/tl/onboarding/app.tl).
+backup_field="New backup passphrase"
+backup_later="Later"
 oobe_to_backup() {
   local attempt
   if node_named "Code from your other device" >/dev/null; then
@@ -449,8 +455,8 @@ oobe_to_backup() {
   # intro whose create step makes it.
   for attempt in $(seq 1 400); do
     collect_tree || { sleep 0.05; continue; }
-    if node_named "Continue without backup" >/dev/null; then
-      break
+    if node_named "$backup_field" >/dev/null; then
+      return 0
     fi
     if node_named "Create a new identity" >/dev/null; then
       click_named "Create a new identity"
@@ -460,14 +466,38 @@ oobe_to_backup() {
       click_named "I understand that losing this device without a backup means losing this identity."
       wait_for_names "Create local identity"
       click_named "Create local identity"
-      break
+      wait_for_names "$backup_field"
+      return 0
     fi
     sleep 0.05
   done
-  wait_for_names \
-    "$skip_backup_acknowledgement" \
-    "Continue without backup"
+  echo "AT-SPI $mode tree never reached the backup step" >&2
+  printf '%s\n' "$names" >&2
+  return 1
 }
+
+# Every failure says which mode and step it was, and what the AT-SPI tree and
+# the selection held when it happened. Several commands here report nothing of
+# their own (a clipboard seed, a bus call), and a bare `set -e` exit would
+# otherwise name neither the step nor the state it saw. `set -E` carries the
+# trap into the helper functions, where the failing command usually is.
+reported=0
+report_failure() {
+  local status=$? line=$1
+  (( reported == 0 )) || return 0
+  reported=1
+  printf 'AT-SPI smoke %s failed at line %s (status %s)\n' \
+    "$mode" "$line" "$status" >&2
+  if command -v gdbus >/dev/null 2>&1 && collect_tree 2>/dev/null; then
+    printf '  the tree it saw:\n%s' "$names" | sed 's/^/    /' >&2
+  fi
+  if command -v wl-paste >/dev/null 2>&1 && [[ -n "${clipboard_socket:-}" ]]; then
+    printf '  the clipboard held: %q\n' "$(clipboard_read)" >&2
+  fi
+  exit "$status"
+}
+set -E
+trap 'report_failure "$LINENO"' ERR
 
 case "$mode" in
   oobe-copy-plain)
@@ -521,7 +551,7 @@ sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBB
     ;;
   oobe|oobe-actions)
     collect_settled_tree
-    if [[ $mode == oobe-actions ]] && ! node_named "Continue without backup" >/dev/null; then
+    if [[ $mode == oobe-actions ]] && ! node_named "$backup_field" >/dev/null; then
       oobe_to_plain_field
       oobe_clear_plain_field
       oobe_to_backup
@@ -530,13 +560,9 @@ sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBB
     fi
     if [[ $mode == oobe-actions ]]; then
       # No backup in a disposable release VM; say so explicitly, as a person
-      # skipping it would.
-      wait_for_names \
-        "$skip_backup_acknowledgement" \
-        "Continue without backup"
-      click_named "$skip_backup_acknowledgement"
-      wait_for_names "Continue without backup"
-      click_named "Continue without backup"
+      # skipping it would: the backup step's offer is one button, "Later".
+      wait_for_names "$backup_later"
+      click_named "$backup_later"
       # The media codecs step appears only where the codec pack is offered. A new
       # identity ends on the welcome (a joined device's on "Device added").
       for _ in $(seq 1 400); do
