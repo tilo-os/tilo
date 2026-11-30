@@ -22,10 +22,18 @@ view lock(l: device.Lock) screen "Lock screen" {
     state keyboard: Bool = false
     state shifted: Bool = false
     state symbols: Bool = false
+    // The arrangement every display makes, and the room this window has: a window smaller than
+    // the arrangement stands on one display, and shows that display across itself rather than
+    // the places of the others, which are their own windows.
+    let union_w = l.screens.map(s -> s.x + s.width).sort_by(v -> 0 - v).first() ?? 0
+    let union_h = l.screens.map(s -> s.y + s.height).sort_by(v -> 0 - v).first() ?? 0
+    let fits = not l.screens.is_empty()
+        and union_w.to_float() <= space.width * space.rem
+        and union_h.to_float() <= space.height * space.rem
     layers(fill) {
         // A press on the artwork, on any display, brings up the screen's own keyboard by the prompt:
         // the screen is what the person touches, wherever they touch it.
-        if l.screens.is_empty() {
+        if l.screens.is_empty() or not fits {
             ui.Backdrop(ground: .sign_in, fill) {
                 on press: set(keyboard, true)
             }
@@ -45,19 +53,26 @@ view lock(l: device.Lock) screen "Lock screen" {
                 }
             }
         }
-        if let s = l.screens.first() {
-            stack(
-                at: .top_leading,
-                x: s.x.to_float(),
-                y: s.y.to_float(),
-                min: s.width.to_float() * 1dp,
-                max: s.width.to_float() * 1dp,
-                height: s.height.to_float() * 1dp,
-            ) {
-                prompt(l, typed, caps, keyboard, shifted, symbols)
+        if fits {
+            if let s = l.screens.first() {
+                stack(
+                    at: .top_leading,
+                    x: s.x.to_float(),
+                    y: s.y.to_float(),
+                    min: s.width.to_float() * 1dp,
+                    max: s.width.to_float() * 1dp,
+                    height: s.height.to_float() * 1dp,
+                ) {
+                    prompt(l, typed, caps, keyboard, shifted, symbols)
+                }
             }
         } else {
-            prompt(l, typed, caps, keyboard, shifted, symbols)
+            // One display is the whole window: the prompt takes it, so its column is read at
+            // the window's width rather than at the widest it could be, and what the device says
+            // stands at the window's own foot.
+            stack(fill, height: space.height * space.rem) {
+                prompt(l, typed, caps, keyboard, shifted, symbols)
+            }
         }
     }
 }
@@ -74,33 +89,47 @@ template view prompt(
     shifted: State<Bool>,
     symbols: State<Bool>,
 ) {
+    // The display this prompt stands on, in the room the view is given: the column and the
+    // facts under it take the window's own width, never the width their words ask for.
+    let room_w = space.width * space.rem
+    let room_h = space.height * space.rem
     layers(fill, transition: .cross_fade) {
         if not l.unlocking {
-            layers(fill) {
-                row(fill, align: .center, distribute: .center, padding: .group) {
-                    stack(gap: .group, align: .center, max: 26rem, fill) {
-                        stack(gap: .tight, align: .center) {
-                            ui.Text(l.clock, role: .display, numeric: true)
-                            ui.Text(l.date, role: .subheading, secondary: true)
-                        }
-                        if l.person.trim() != "" {
-                            stack(gap: .related, align: .center) {
-                                ui.Avatar(name: l.person, colour: l.colour)
-                                ui.Text(l.person, role: .large_title)
+            // The prompt and what the device says stand in the window's column, the one above
+            // the other: the facts wrap at the foot without covering the field.
+            stack(align: .stretch, min: room_w * 1dp, max: room_w * 1dp, height: room_h * 1dp) {
+                // The prompt scrolls in the room above the foot: a phone with large text has
+                // more to say than it can show, and the field is never cut off by the foot.
+                scroll(fill) {
+                    row(fill, align: .center, distribute: .center, padding: .group) {
+                        stack(gap: .group, align: .center, max: 26rem, fill) {
+                            stack(gap: .tight, align: .center) {
+                                ui.Text(l.clock, role: .display, numeric: true)
+                                ui.Text(l.date, role: .subheading, secondary: true)
                             }
-                        }
-                        password(l, typed, caps, keyboard)
-                        notice(l, caps)
-                        if let m = l.media {
-                            playing(l, m)
+                            if l.person.trim() != "" {
+                                stack(gap: .related, align: .center) {
+                                    ui.Avatar(name: l.person, colour: l.colour)
+                                    ui.Text(l.person, role: .large_title)
+                                }
+                            }
+                            password(l, typed, caps, keyboard)
+                            notice(l, caps)
+                            if let m = l.media {
+                                playing(l, m)
+                            }
                         }
                     }
                 }
-                stack(at: .bottom, gap: .section, align: .center, padding: .group) {
-                    if keyboard {
-                        touch_keys(l, typed, shifted, symbols)
+                // A row takes the window's width and the column in it stretches what it holds:
+                // a screen with many facts under it wraps them rather than running off its edge.
+                row {
+                    stack(fill, gap: .section, align: .stretch, padding: .group) {
+                        if keyboard {
+                            touch_keys(l, typed, shifted, symbols)
+                        }
+                        status_row(l, keyboard)
                     }
-                    status_row(l, keyboard)
                 }
             }
         }
@@ -193,7 +222,6 @@ template view playing(l: device.Lock, m: device.Media) {
         idle: not m.can_toggle and not m.can_previous and not m.can_next,
         can_previous: m.can_previous,
         can_next: m.can_next,
-        fill,
     ) {
         on act_play_pause: device.play_pause(l)
         on act_previous: device.previous_track(l)
@@ -204,7 +232,7 @@ template view playing(l: device.Lock, m: device.Media) {
 /// What the device says about itself, and what the session lets this screen do about it: the
 /// person's news first, then the link, the battery, the keyboard layout and the power.
 template view status_row(l: device.Lock, keyboard: State<Bool>) {
-    row(gap: .sibling, align: .center, distribute: .center) {
+    row(gap: .sibling, align: .center, distribute: .center, wrap: true) {
         if l.status.notifications > 0 {
             row(gap: .tight, align: .center) {
                 ui.Icon(.bell, size: .small)

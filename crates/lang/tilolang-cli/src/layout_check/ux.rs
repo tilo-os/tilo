@@ -351,6 +351,13 @@ fn level_of_box(
     keys: &[String],
     out: &mut Vec<Problem>,
 ) {
+    // A list that keeps a column's own gutter leads its rows by that gutter, not by the nesting
+    // step a folding row hangs in: the column's body is the list's, and its first level stands
+    // where the column's content does.
+    let step = match &node.layout {
+        Some(tilo_ui_base::widget::LayoutInfo::List(list)) => step.max(f64::from(list.lead)),
+        _ => step,
+    };
     let rows: Vec<RowLayout> = node.children.iter().filter_map(grid).collect();
     let Some(base) = rows.iter().map(|row| row.depth).min() else {
         return;

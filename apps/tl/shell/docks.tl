@@ -66,7 +66,7 @@ view dock_run(s: Shell) {
                     align: if s.dock_edge == .top { .start } else { .end },
                 ) {
                     trailing: {
-                        clock_or_news(space.compact)
+                        clock_or_news(space.compact, bar_is_narrow(space.width))
                         bell()
                     }
                     on drop(moved: DockItem, at: Int): place_item(s, moved, at)

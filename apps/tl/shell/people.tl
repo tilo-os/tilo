@@ -1365,7 +1365,7 @@ view following_face(who: device.Person, label: Text, words: Bool) {
 /// nothing a person aims at does, beside the clock rather than over it: the faces and every
 /// control keep their places, and the time stays in view while the bar says who came. A compact
 /// bar has room for one, and the news takes the time's place there.
-view clock_or_news(compact: Bool) {
+view clock_or_news(compact: Bool, narrow: Bool) {
     let board = device.people
     if board.following != "" or board.stopped != "" {
         follow_chip(compact)
@@ -1373,11 +1373,11 @@ view clock_or_news(compact: Bool) {
         // The news stands beside the time where the bar has room for both, and takes the time's
         // place on a compact bar, which has room for one.
         if compact {
-            arrival_notice()
+            arrival_notice(terse: narrow)
         } else {
             row(gap: .related, align: .center) {
-                clock()
-                arrival_notice()
+                clock(compact)
+                arrival_notice(terse: false)
             }
         }
     } else if board.waved != "" {
@@ -1385,7 +1385,7 @@ view clock_or_news(compact: Bool) {
             wave_notice()
         } else {
             row(gap: .related, align: .center) {
-                clock()
+                clock(compact)
                 wave_notice()
             }
         }
@@ -1394,12 +1394,12 @@ view clock_or_news(compact: Bool) {
             waved_notice()
         } else {
             row(gap: .related, align: .center) {
-                clock()
+                clock(compact)
                 waved_notice()
             }
         }
     } else {
-        clock()
+        clock(compact)
     }
 }
 
@@ -1480,11 +1480,8 @@ view wave_notice() {
 /// Someone arrived where this person is: the first time in a public workspace, what its people
 /// see of the person instead, opening their own card where they choose otherwise. The session
 /// clears it when its moment is over.
-view arrival_notice() {
+view arrival_notice(terse: Bool) {
     let board = device.people
-    // A narrow bar gives the news the room the clock had: there it says the person's name
-    // alone, with the whole sentence as what a reader hears beside it.
-    let terse = space.width < 26.0
     if board.arrived_seen != "" {
         ui.Button(board.arrived_seen, icon: .eye, size: .small, role: .plain, live: .polite) {
             on press: device.show_person(device.people, person: "self")

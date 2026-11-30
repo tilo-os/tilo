@@ -279,7 +279,9 @@ impl ReactionStripWidget {
             text,
             &metrics,
         )
-        .with_minimum_target(f64::from(self.interaction.minimum_target()));
+        // A pill reads small and stands close to the next: its target keeps a finger's 48
+        // however thin the pill is drawn, so two reactions never share a press.
+        .with_minimum_target(f64::from(self.interaction.minimum_target()).max(48.0));
         self.strip.set_layout(laid, theme.motion());
         self.metrics = Some(metrics);
     }

@@ -868,8 +868,11 @@ fn rect_of(anchor: Option<&[f64]>) -> Option<Rect> {
 impl DeclaredPopover {
     #[must_use]
     pub fn new(mut props: PopoverProps) -> Self {
-        let mut popover =
-            Popover::with_content(column(std::mem::take(&mut props.content))).open(props.open);
+        // A view's popover stands inside the window it opens in: where neither side of its
+        // anchor has room for it, it takes the room there is rather than hanging past the edge.
+        let mut popover = Popover::with_content(column(std::mem::take(&mut props.content)))
+            .open(props.open)
+            .confined_to_viewport();
         if let Some(label) = &props.label {
             popover = popover.with_label(label.clone());
         }

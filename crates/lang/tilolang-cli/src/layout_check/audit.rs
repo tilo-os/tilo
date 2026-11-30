@@ -469,14 +469,17 @@ fn shows_nothing_under_its_title(node: &InspectionNode, own: Rect) -> Option<(Re
     showing_boxes(node, own, &mut shown);
     let top = shown.iter().map(|line| line.y0).reduce(f64::min)?;
     // What stands beside the title is the header's own band: a subtitle, a count, the control that
-    // closes it. What stands under the band is the surface's body.
+    // closes it. What reaches below that strip is the surface's body, whatever row of it the body
+    // opens with: an empty state or a panel's first line starts right under the title and is no
+    // part of the header.
+    let limit = top + HEADER_BAND;
     let band = shown
         .iter()
-        .filter(|line| line.y0 < top + HEADER_BAND)
+        .filter(|line| line.y1 <= limit + EPSILON)
         .fold(title, |band, line| band.union(*line));
     if shown
         .iter()
-        .any(|line| line.y0 >= band.y1 - EPSILON && has_area(line.intersect(own)))
+        .any(|line| line.y1 > limit + EPSILON && has_area(line.intersect(own)))
     {
         return None;
     }

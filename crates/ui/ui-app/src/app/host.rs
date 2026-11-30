@@ -1052,6 +1052,18 @@ fn lay_out_window(
         // shown) is skipped, and the next frame takes them in: only a tree that cannot settle
         // across frames becomes the window's error state, which offers to build it again.
         app.layout.unsettled_frames = app.layout.unsettled_frames.saturating_add(1);
+        // A composition that keeps rebuilding names what it could not settle, so the fault can
+        // be found without reading every widget of the window.
+        if matches!(
+            error,
+            tilo_ui_base::widget::WidgetLayoutError::CompositionDidNotSettle
+        ) {
+            let mut changing = Vec::new();
+            unsettled_widgets(app.root_widget.as_mut(), &mut changing);
+            if !changing.is_empty() {
+                tracing::error!("widgets still changing: {}", changing.join(", "));
+            }
+        }
         if app.layout.unsettled_frames >= 3 && app.root_widget.layout_failed(&error.to_string()) {
             app.layout.structure_dirty = true;
         }
@@ -1419,6 +1431,20 @@ mod prepared_runner_tests;
 #[cfg(test)]
 #[path = "secret_capture_tests.rs"]
 mod secret_capture_tests;
+
+/// The widgets under `widget` that still ask for their structure to be built again, by name: a
+/// composition that never settles names what it kept rebuilding.
+fn unsettled_widgets(widget: &mut dyn tilo_ui_base::widget::Widget, out: &mut Vec<String>) {
+    if !matches!(
+        widget.take_structure_change(),
+        tilo_ui_base::widget::StructureChange::None
+    ) {
+        out.push(widget.name().to_owned());
+    }
+    for child in widget.children_mut() {
+        unsettled_widgets(child, out);
+    }
+}
 
 #[cfg(test)]
 #[cfg(unix)]

@@ -316,7 +316,9 @@ template view toolbar(
 /// saved back to the file it was opened from, and what it is written out as — Markdown, plain
 /// text, HTML, Word, OpenDocument, rich text, EPUB or a PDF.
 view file_menu(d: Document) {
-    ui.MenuButton("File", icon: .file_plus, role: .bar) {
+    // A bar's action cell is a small control's square: the File menu keeps its glyph there and
+    // its words as what a reader hears.
+    ui.MenuButton("File", icon: .file_plus, role: .bar, size: .small) {
         ui.MenuItem("Open…", icon: .folder, key: "Ctrl+O") {
             on choose: file.choose(open_document(d), accept: opened_kinds(), edit: true)
         }

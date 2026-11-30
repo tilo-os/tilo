@@ -196,9 +196,18 @@ view report_picker() {
                     height: cell.at(3) ?? 0,
                 ) {
                     ui.Card(item: w, title: w.title, fill(1.0)) {
-                        stack(gap: .tight, fill) {
-                            window_face(w, compact)
-                            window_names(w)
+                        // A phone's cell is too short for a picture over its names: the
+                        // picture stands beside them there, as the switcher's cards do.
+                        if compact {
+                            row(gap: .tight, align: .center) {
+                                window_face(w, compact, fill: 0)
+                                window_names(w, fill)
+                            }
+                        } else {
+                            stack(gap: .tight, fill) {
+                                window_face(w, compact)
+                                window_names(w)
+                            }
                         }
                         on activate: pick_report_window(shell, w.key)
                     }

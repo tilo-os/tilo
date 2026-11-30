@@ -739,6 +739,11 @@ impl WindowFrame {
         if glyph.is_none() && name.is_none() {
             return empty();
         }
+        // The content's header row holds the bar: its slot is the app's glyph alone, one
+        // control wide, and the row's own title says what the window shows.
+        if self.shape == BarShape::Merged {
+            return glyph.map_or_else(empty, |glyph| glyph);
+        }
         #[allow(
             clippy::cast_possible_truncation,
             reason = "a header row measure fits f32"

@@ -118,8 +118,14 @@ fn shown_style() -> Text {
 
 /// The time, to the minute. What runs now — a call, a timer — is a live activity, which the
 /// shell's live pill shows with what it reads now.
-view clock() {
-    ui.Text(device.time.clock, role: .subheading, numeric: true, lines: 1)
+view clock(compact: Bool) {
+    // A compact bar has the fewest pixels to spend, and its time reads at the size its parts do.
+    ui.Text(
+        device.time.clock,
+        role: if compact { .label } else { .subheading },
+        numeric: true,
+        lines: 1,
+    )
 }
 
 /// The top bar: the parts the person put on it, in their order, each a view of its own, so a change
@@ -267,7 +273,7 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool) {
     if part.kind == .spacer {
         spacer
     } else if part.kind == .clock {
-        clock_or_news(compact)
+        clock_or_news(compact, narrow)
     } else if part.kind == .menu {
         row(gap: .related, align: .center) {
             ui.MenuButton(
@@ -438,10 +444,10 @@ view bar_part(part: BarPart, narrow: Bool, compact: Bool, wide: Bool) {
 }
 
 /// The workspace in front, opening the workspaces to switch between and the actions on this
-/// device's workspaces. On a bar too narrow for its name beside the clock and the status (a
-/// phone with large text), it is the workspaces' icon, named for the workspace; a shell whose
-/// workspace the session has not published a name for still opens by the workspaces' name.
-/// `narrow`, `compact` and `wide` are the bar's room (`bar`).
+/// device's workspaces. On a compact bar, where the clock and the status leave no room for the
+/// name, it is the workspaces' icon, named for the workspace; a shell whose workspace the session
+/// has not published a name for still opens by the workspaces' name. `narrow`, `compact` and
+/// `wide` are the bar's room (`bar`).
 view workspace_menu(narrow: Bool, compact: Bool, wide: Bool) {
     state renaming: Text = ""
     state renamed: Text = ""
@@ -461,11 +467,10 @@ view workspace_menu(narrow: Bool, compact: Bool, wide: Bool) {
             on cancel: set(renaming, "")
         }
     } else {
-        // On a phone the status cluster takes the name's room while a folder needs the person,
-        // and below a wide bar so does something live.
-        let icon_only = narrow
-            or compact and folders_need_person(device.folders.folders)
-            or live_on_bar() and not wide
+        // A compact bar has the clock and the status beside the menu already, so the workspace
+        // keeps its icon there; its name stands where there is room for it, and gives way too
+        // where a folder or something live needs the room below a wide bar.
+        let icon_only = compact or narrow or live_on_bar() and not wide
         ui.MenuButton(
             name,
             icon: if icon_only { .layers },

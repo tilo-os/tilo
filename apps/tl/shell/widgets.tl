@@ -447,7 +447,7 @@ view widget_calendar(unfolded: Bool) {
     let t = device.time
     stack(gap: .related) {
         row(gap: .related, align: .center) {
-            ui.Text("{t.day}", role: .title, numeric: true)
+            ui.Text("{t.day}", role: .display, numeric: true)
             stack(gap: .none, fill) {
                 ui.Text(weekday_of(t), role: .label)
                 ui.Text(t.month_name, role: .caption, secondary: true)
@@ -499,7 +499,7 @@ view widget_load(unfolded: Bool) {
     let machine = device.processes.machine
     stack(gap: .related) {
         row(gap: .related, align: .center) {
-            ui.Text("{machine.cpu.total.to_int()}%", role: .title, numeric: true)
+            ui.Text("{machine.cpu.total.to_int()}%", role: .display, numeric: true)
             ui.Text("cpu", role: .caption, secondary: true)
         }
         if unfolded {

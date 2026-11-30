@@ -294,7 +294,7 @@ view traditional_bar() {
         }
         action_bar(layout, room)
         spacer
-        clock_or_news(space.compact)
+        clock_or_news(space.compact, bar_is_narrow(space.width))
         if room != .one {
             people_button()
         }
