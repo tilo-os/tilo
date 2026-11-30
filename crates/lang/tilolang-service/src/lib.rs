@@ -124,6 +124,25 @@ pub struct ResourceService {
     /// The connection the app's calls of other apps go over, once the session holds the
     /// workspace ([`Service::reach_workspace`]).
     out: Option<calls::OutCalls>,
+    /// The invocations whose run read what the workspace's store had not answered yet, each run
+    /// again on the poll after the store answers, as a view that read it draws again.
+    unanswered: Vec<Unanswered>,
+}
+
+/// An invocation that met a read the workspace's store had not answered yet: its run was rolled
+/// back, and it runs again, as it was asked, once the store answers.
+struct Unanswered {
+    action: String,
+    resource: String,
+    arguments: Map<String, Json>,
+    invoker: tilo_actions::ActionInvoker,
+    answer: tilo_actions::remote::Completer<Result<ActionOutput, ApiError>>,
+}
+
+/// Whether `error` is a run that met a read the workspace's store has not answered yet: one that
+/// waits, never one that failed.
+fn waits_on_the_store(error: &ApiError) -> bool {
+    tilolang_runtime::store::not_answered(&error.to_string())
 }
 
 impl ResourceService {
@@ -157,6 +176,7 @@ impl ResourceService {
             in_workspace: false,
             link_home: None,
             out: None,
+            unanswered: Vec::new(),
         };
         service.publications.update(&service.host, &service.planner);
         let _ = service.watch.take();
@@ -642,6 +662,77 @@ impl ResourceService {
         arguments: &Map<String, Json>,
         invoker: &tilo_actions::ActionInvoker,
     ) -> Result<Started, ApiError> {
+        match self.run_now(action, resource, arguments, invoker) {
+            // The run read what the store has not answered yet, and was rolled back: the
+            // invocation waits for the answer, and runs again once it comes.
+            Err(error) if waits_on_the_store(&error) => {
+                let (answer, later) = tilo_actions::remote::pending();
+                self.unanswered.push(Unanswered {
+                    action: action.to_owned(),
+                    resource: resource.to_owned(),
+                    arguments: arguments.clone(),
+                    invoker: invoker.clone(),
+                    answer,
+                });
+                Ok(Started::Later(later))
+            }
+            ran => ran,
+        }
+    }
+
+    /// Run again each invocation that waited on the store's answer ([`Self::run`]): one the
+    /// store still has not answered waits on. Whether any was answered.
+    fn run_unanswered(&mut self) -> bool {
+        let mut answered = false;
+        for waiting in std::mem::take(&mut self.unanswered) {
+            if waiting.answer.is_abandoned() {
+                continue;
+            }
+            let ran = self.run_now(
+                &waiting.action,
+                &waiting.resource,
+                &waiting.arguments,
+                &waiting.invoker,
+            );
+            match ran {
+                Err(error) if waits_on_the_store(&error) => self.unanswered.push(waiting),
+                Err(error) => {
+                    answered = true;
+                    waiting.answer.complete(Err(error));
+                }
+                Ok(Started::Done(output)) => {
+                    answered = true;
+                    waiting.answer.complete(Ok(output));
+                }
+                // Taken to run on the device: what it makes lands in what this service reads.
+                Ok(Started::Accepted) => {
+                    answered = true;
+                    waiting.answer.complete(Ok(ActionOutput::default()));
+                }
+                Ok(Started::Later(later)) => {
+                    answered = true;
+                    let answer = waiting.answer;
+                    later.then(move |ended| {
+                        answer.complete(ended.unwrap_or_else(|| {
+                            Err(ApiError::Failed(
+                                "the action's run ended before it answered".to_owned(),
+                            ))
+                        }));
+                    });
+                }
+            }
+        }
+        answered
+    }
+
+    /// [`Self::run`], once: what it answers now.
+    fn run_now(
+        &mut self,
+        action: &str,
+        resource: &str,
+        arguments: &Map<String, Json>,
+        invoker: &tilo_actions::ActionInvoker,
+    ) -> Result<Started, ApiError> {
         let address = ActionAddress::new(resource, action);
         if tilolang_tilo::publish::app_of(resource).is_some_and(|app| self.each_members_own(app)) {
             return Err(ApiError::Unknown(address));
@@ -650,7 +741,7 @@ impl ResourceService {
         // value: a view composed elsewhere, another app's program and an agent set a task's
         // status as its own page does, and what the action keeps in step follows.
         if let Some((settler, arguments)) = self.settled_edit(resource, action, arguments) {
-            return self.run(&settler, resource, &arguments, invoker);
+            return self.run_now(&settler, resource, &arguments, invoker);
         }
         // The place this invocation is asked in, taken as this one's: a note from the step that
         // brought it stands for it alone, never for the next invocation the service answers.
@@ -1476,7 +1567,9 @@ impl Service for ResourceService {
         if answered {
             self.publications.update(&self.host, &self.planner);
         }
-        self.watched() || !touched.is_empty() || ran || wrote || answered
+        // The invocations that waited on the store's answer run again.
+        let retried = self.run_unanswered();
+        self.watched() || !touched.is_empty() || ran || wrote || answered || retried
     }
 
     fn wakes_in(&self) -> Option<std::time::Duration> {
