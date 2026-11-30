@@ -3112,7 +3112,8 @@ impl Core {
             why = self.word_args(
                 "tilolang-ask-denied",
                 &[],
-                "That change is not allowed here.",
+                "You don't have permission to make this change here. Ask a workspace owner for \
+                 access.",
             );
         } else if let (Some(refused), _) =
             self.decided(&action.id, args, viewer, Decides::Requirement)?

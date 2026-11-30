@@ -1,6 +1,8 @@
 //! An action the window's device has not answered for yet is offered as it stands, and a render
 //! after it offers it the same: what a person sees never flickers between disabled and enabled
-//! while the answer is on its way.
+//! while the answer is on its way. Pressed while the answer is on its way, the call is decided by
+//! the device: when it refuses, the control stands disabled at the next render with the designed
+//! reason, saying why it was refused and who can allow it.
 
 #[cfg(test)]
 mod cases {
@@ -17,7 +19,7 @@ mod cases {
 
     use crate::support::*;
     use tilolang_runtime::ids::{Actor, ModuleHash};
-    use tilolang_runtime::{ActionInfo, Authority, Decision, Runtime, Value};
+    use tilolang_runtime::{ActionInfo, Authority, Decision, InvokeOutcome, Runtime, Value};
 
     const SOURCE: &str = r#"app so.tilo.answer "Answer"
 
@@ -74,7 +76,7 @@ view door(d: Door) {
     tilo_test_env::scenario! {
         fn an_action_the_device_has_not_answered_is_offered_the_same_until_it_does;
 
-        phase an_answer_on_its_way_is_no_denial_and_the_refusal_once_given_stands;
+        phase an_answer_on_its_way_is_no_denial;
         {
             let app = App::compile(SOURCE, &[]);
             let said = Rc::new(Cell::new(None));
@@ -102,6 +104,58 @@ view door(d: Door) {
                 first.iter().all(|(enabled, _)| *enabled),
                 "an answer on its way is no denial, and draws nothing refused: {first:?}"
             );
+        }
+
+        phase a_refusal_once_given_stands_and_the_control_says_why;
+        {
+            let app = App::compile(SOURCE, &[]);
+            let said = Rc::new(Cell::new(None));
+            let rt = Runtime::new(ResourceStore::in_memory(), Undecided(Rc::clone(&said)))
+                .expect("a runtime");
+            app.load(&rt);
+            let root = rt.create_root("Door").expect("the door's root");
+            let open = || {
+                rt.open_view(&me(), &app.view("door"), vec![Value::resource(&root)])
+                    .expect("the door's view")
+            };
+            let view = open();
+            let mut keys = Vec::new();
+            action_keys(view.tree(), &mut keys);
+            let [key] = keys.as_slice() else {
+                panic!("the shell offers one action: {keys:?}");
+            };
+            // A person presses the offer while their device has not answered: the device bounds
+            // the call and refuses it.
+            assert_eq!(
+                view.press(key).expect("the press"),
+                InvokeOutcome::Denied,
+                "the device refused the call it had not answered for"
+            );
+            // The device now says Deny. The next render leaves the control disabled, saying why
+            // it was refused and who can allow it, as the designed refusal does everywhere.
+            said.set(Some(Decision::Deny));
+            let mut after = Vec::new();
+            offers(open().tree(), &mut after);
+            assert_eq!(
+                after,
+                vec![(
+                    false,
+                    "You don't have permission to make this change here. Ask a workspace owner \
+                     for access."
+                        .to_owned()
+                )],
+                "the next render shows the refusal at the control: disabled, with its reason"
+            );
+        }
+    }
+
+    /// The shell's header action nodes in `node`, as the keys a person presses.
+    fn action_keys(node: &tilolang_runtime::UiNode, out: &mut Vec<String>) {
+        if node.key.contains("~actions~action-") {
+            out.push(node.key.clone());
+        }
+        for child in &node.children {
+            action_keys(child, out);
         }
     }
 }

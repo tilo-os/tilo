@@ -862,9 +862,10 @@ mod access {
         assert_eq!(
             button.props.get("description"),
             Some(&tilo_app_window::Value::text(
-                "That change is not allowed here."
+                "You don't have permission to make this change here. Ask a workspace owner for \
+                 access."
             )),
-            "and it says why"
+            "and it says why, and who can allow it"
         );
         // Called through the API anyway, a viewer's change is refused where the call is admitted,
         // on the device (`tilo-app-host`'s

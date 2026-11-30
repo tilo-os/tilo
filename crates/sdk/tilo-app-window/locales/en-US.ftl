@@ -23,7 +23,7 @@ tilolang-ask-decline = Decline
 tilolang-suggestion-says = { $name } suggests:
 tilolang-suggested-by = suggested by { $name }
 tilolang-ask-always = Always allow
-tilolang-ask-denied = That change is not allowed here.
+tilolang-ask-denied = You don't have permission to make this change here. Ask a workspace owner for access.
 tilolang-ask-needs-approval = That change needs approval first.
 # What else a call writes, one line each, under the question that allows it: the app that keeps
 # the record, and what the step does there ("Also writes to Passwords: Record where an entry was
