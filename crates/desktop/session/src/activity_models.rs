@@ -5,7 +5,7 @@
 
 use tilo_session_core::desktop::activity::describer::{self, Job};
 
-use crate::platform::Models;
+use tilo_session_search::Models;
 
 /// The package the describer asks as, as every question this session asks does.
 #[cfg(target_os = "linux")]

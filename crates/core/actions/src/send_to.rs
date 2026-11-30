@@ -9,6 +9,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ActionParam, ParamType};
 
+/// The resource a send is published under: one action every sender runs — a person's box, an
+/// agent, a script.
+pub const RESOURCE: &str = "session:send-to";
+
+/// The session's own action that sends a message to whom it names.
+pub const SEND: &str = "send";
+
 /// The parameters `session:send-to#send` takes, as its declaration names them: the handles a box,
 /// a page and a row pass each argument by, so a renamed parameter fails where it is passed rather
 /// than the argument reaching nothing.

@@ -123,6 +123,8 @@ tilo-broker-core = { path = "../../core/broker-core" }
 # Settings' pages are every desktop's own, the page's included: its search offers them wherever
 # the session runs.
 tilo-desktop-search = { path = "../desktop-search", features = ["settings"] }
+# The session's part in search, and what its host lists, indexes and answers questions with.
+tilo-session-search = { path = "../session-search" }
 settings-store = { package = "tilo-settings-store", path = "../../desktop/settings", features = ["model"] }
 settings-model = { package = "tilo-settings-model", path = "../../sdk/settings-model" }
 # Following the directories search's lists are read from.

@@ -21,8 +21,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::platform::apps::{Apps, Reading};
-use crate::platform::indexes::Indexes;
+use tilo_session_search::apps::{Apps, Reading};
+use tilo_session_search::indexes::Indexes;
 
 /// What the session publishes that search reads, fed every pass.
 #[cfg(target_os = "linux")]
@@ -271,7 +271,7 @@ pub struct SessionSearch {
     /// The apps this host lists, where it lists any.
     apps_lists: Option<Arc<dyn Apps>>,
     /// The model gateway this session's own questions run on, where it runs one.
-    models: Option<Arc<dyn crate::platform::Models>>,
+    models: Option<Arc<dyn tilo_session_search::Models>>,
     /// What apps hold, as the device's index answers this session's person.
     content: Option<Arc<tilo_desktop_search::indexed::IndexedContent>>,
     /// The sources the person switched off, as kept: what the next search leaves out, and what a
@@ -440,7 +440,7 @@ impl SessionSearch {
         person: &str,
         apps: Option<Rc<dyn AppActions>>,
         wake: Option<tilo_service::Wake>,
-        models: Option<Arc<dyn crate::platform::Models>>,
+        models: Option<Arc<dyn tilo_session_search::Models>>,
     ) -> Self {
         let SearchOptions {
             indexes,

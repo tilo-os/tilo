@@ -545,8 +545,8 @@ impl Lists {
     }
 }
 
-impl crate::platform::apps::Apps for Lists {
-    fn reading(&self) -> Arc<dyn crate::platform::apps::Reading> {
+impl tilo_session_search::apps::Apps for Lists {
+    fn reading(&self) -> Arc<dyn tilo_session_search::apps::Reading> {
         let (generation, lists) = self.snapshot();
         Arc::new(Listed { lists, generation })
     }
@@ -576,7 +576,7 @@ struct Listed {
     generation: u64,
 }
 
-impl crate::platform::apps::Reading for Listed {
+impl tilo_session_search::apps::Reading for Listed {
     fn generation(&self) -> usize {
         usize::try_from(self.generation).unwrap_or(usize::MAX)
     }

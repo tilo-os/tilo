@@ -66,12 +66,12 @@ impl tilo_session_core::desktop::activity::GovernanceReader for GovernanceValues
 #[cfg(target_os = "linux")]
 use crate::device_state::DeviceState;
 
-use crate::platform::apps::Apps;
 use crate::platform::authors::{People, Writers};
 use crate::platform::pane::Pane;
 use crate::platform::records::{Records as Reads, Source};
 #[cfg(target_os = "linux")]
 use tilo_session_core::desktop::activity::vocabulary as wire;
+use tilo_session_search::apps::Apps;
 use ui::resource::{DocumentCheckout, DocumentId, ResourceType};
 
 #[cfg(target_os = "linux")]
@@ -229,7 +229,7 @@ pub struct Given {
     pub writers: Writers,
     pub pane: Rc<dyn Pane>,
     /// The model the session's changes are described by, while this host answers one.
-    pub models: Option<Arc<dyn crate::platform::Models>>,
+    pub models: Option<Arc<dyn tilo_session_search::Models>>,
     /// The one stream of record changes this host feeds.
     pub changes: crate::platform::records::Changes,
     pub wake: Option<tilo_service::Wake>,
@@ -261,7 +261,7 @@ struct Inner {
     /// Where the activity model's code is.
     pane: Rc<dyn Pane>,
     /// The model the session's changes are described by, while this host answers one.
-    models: Option<Arc<dyn crate::platform::Models>>,
+    models: Option<Arc<dyn tilo_session_search::Models>>,
     /// The workspaces this device holds, once the session opened them.
     #[cfg(target_os = "linux")]
     view: RefCell<Option<Arc<crate::workspace_view::WorkspaceView>>>,

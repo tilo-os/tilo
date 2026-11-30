@@ -8,11 +8,10 @@
 //! out; it takes text nothing matched, as the canvas does, so text that names nothing is a
 //! request the person can hand over rather than a dead end.
 
+use tilo_actions::send_to;
 use tilo_desktop_search::providers::ask_agent;
 use tilo_desktop_search::{DESKTOP_APP, Hit, InvokeTarget, Source, Target};
 use ui::floating_surface::Recipient;
-
-use crate::send_to;
 
 /// The request the person types, handed to their agent.
 pub(crate) struct AskAgent {

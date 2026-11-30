@@ -1,0 +1,20 @@
+[package]
+name = "tilo-session-search"
+description = "The session's part in the desktop's search: what a host lists as apps, indexes and answers questions with, and the sources only a session has."
+version = "0.1.0"
+edition = "2024"
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+# The search the shell opens: its sources, results and providers.
+tilo-desktop-search = { path = "../desktop-search" }
+# The model capability a question asked in search runs on.
+ui = { package = "tilo-ui-app", path = "../../ui/ui-app", default-features = false, features = ["model"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# The workspace-hack's native feature set does not build for wasm32.
+workspace-hack = { version = "0.1" }
+
+[lints]
+workspace = true

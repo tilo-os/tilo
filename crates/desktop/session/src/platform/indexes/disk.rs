@@ -8,7 +8,7 @@ use tilo_desktop_search::Held;
 use tilo_desktop_search::files_index::FilesIndex;
 use tilo_desktop_search::providers::files::{FileNames, Files};
 
-use crate::platform::indexes::{Index, Indexes};
+use tilo_session_search::indexes::{Index, Indexes};
 
 /// This device's index of the person's home folder: its names and what the files hold.
 pub struct SessionIndexes {

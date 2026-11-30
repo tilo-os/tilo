@@ -334,7 +334,7 @@ impl Session {
             options.person.clone(),
             crate::platform::records::Changes::clone(&changes),
             Some(std::sync::Arc::new(options.lists.clone())
-                as std::sync::Arc<dyn crate::platform::apps::Apps>),
+                as std::sync::Arc<dyn tilo_session_search::apps::Apps>),
             Some(options.wake.handle()),
             Box::new(crate::layout::LayoutHistory::new(
                 Rc::clone(&desktops),
@@ -1896,7 +1896,7 @@ impl Session {
         }
         let search = Rc::new(SessionSearch::new(
             search_options,
-            Some(Arc::new(options.lists.clone()) as Arc<dyn crate::platform::apps::Apps>),
+            Some(Arc::new(options.lists.clone()) as Arc<dyn tilo_session_search::apps::Apps>),
             &options.person,
             options.apps,
             Some(options.wake.handle()),

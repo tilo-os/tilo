@@ -19,6 +19,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use serde_json::{Map, Value};
+use tilo_actions::send_to::{RESOURCE, SEND};
 use tilo_actions::{ActionAddress, ApiError, ResourceSpec};
 use tilo_desktop_search::Target;
 use tilo_desktop_search::model::InvokeTarget;
@@ -30,10 +31,6 @@ use ui::floating_surface::{Recipient, RecipientKind};
 
 use crate::i18n::t;
 use crate::{BoxAsk, Shared};
-
-/// The resource a send is published under: one action every sender runs — a person's box, an
-/// agent, a script.
-pub(crate) const RESOURCE: &str = "session:send-to";
 
 /// The session's send-to resource: what the palette and a canvas ask to send a message into a
 /// conversation.
@@ -314,13 +311,6 @@ impl Service for SendToService {
 
 /// The app that keeps a workspace's conversations.
 pub use ui::apps::CHAT;
-
-/// The session's own action that sends a message to whom it names.
-pub(crate) const SEND: &str = "send";
-
-/// The parameters the send declares, as its [`SendToAction::Send`] fields name them: what a row
-/// that asks it, and a box that sends from a page, pass an argument by.
-pub(crate) use tilo_actions::send_to::{TEXT, TO, WORKSPACE};
 
 impl Shared {
     /// Make the agents `sending` names as new, each on the link, and say whether the send waits
@@ -1129,6 +1119,7 @@ fn message_body(text: &str, attached: &[tilo_reference::Attached]) -> Result<Val
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tilo_actions::send_to::{TEXT, TO, WORKSPACE};
     use tilo_reference::Attached;
 
     tilo_test_env::scenario! {

@@ -70,7 +70,7 @@ pub(crate) struct Ask {
     /// What wakes the session's loop as the answer is written, so the row shows it as it lands.
     wake: Option<tilo_service::Wake>,
     /// Where this host's questions are answered.
-    models: Option<Arc<dyn crate::platform::Models>>,
+    models: Option<Arc<dyn tilo_session_search::Models>>,
 }
 
 impl Ask {
@@ -78,7 +78,7 @@ impl Ask {
         state: Shared,
         workspace: &str,
         wake: Option<tilo_service::Wake>,
-        models: Option<Arc<dyn crate::platform::Models>>,
+        models: Option<Arc<dyn tilo_session_search::Models>>,
     ) -> Self {
         Self {
             state,
@@ -230,9 +230,9 @@ async fn answer(
     question: String,
     deltas: &Sender<Chunk>,
     wake: Option<&tilo_service::Wake>,
-    gateway: Option<&dyn crate::platform::Models>,
+    gateway: Option<&dyn tilo_session_search::Models>,
 ) {
-    let Some(models) = gateway.and_then(crate::platform::Models::models) else {
+    let Some(models) = gateway.and_then(tilo_session_search::Models::models) else {
         land(deltas, wake, Chunk::Failed(no_gateway()));
         return;
     };
@@ -494,7 +494,7 @@ mod tests {
                 Shared::default(),
                 "workspace",
                 None,
-                Some(std::sync::Arc::new(Host) as Arc<dyn crate::platform::Models>),
+                Some(std::sync::Arc::new(Host) as Arc<dyn tilo_session_search::Models>),
             );
             {
                 let mut state = ask.answered();
@@ -579,7 +579,7 @@ mod tests {
     /// The gateway a host runs, as it answers here: the pieces below, on the provider it names.
     struct Host;
 
-    impl crate::platform::Models for Host {
+    impl tilo_session_search::Models for Host {
         fn models(&self) -> Option<ui::models::Models> {
             Some(ui::models::Models::new(std::rc::Rc::new(Writing(vec![
                 "A conflict-free ",

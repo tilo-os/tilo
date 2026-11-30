@@ -20988,6 +20988,7 @@ dependencies = [
  "tilo-session-core",
  "tilo-session-logging",
  "tilo-session-power",
+ "tilo-session-search",
  "tilo-settings-model",
  "tilo-settings-store",
  "tilo-socket",
@@ -21231,6 +21232,15 @@ dependencies = [
  "tracing",
  "workspace-hack",
  "zbus",
+]
+
+[[package]]
+name = "tilo-session-search"
+version = "0.1.0"
+dependencies = [
+ "tilo-desktop-search",
+ "tilo-ui-app",
+ "workspace-hack",
 ]
 
 [[package]]

@@ -23,9 +23,6 @@ pub(crate) mod session_platform;
 /// What a host reads of the machine it runs on.
 pub mod readings;
 
-/// What a host lists as apps.
-pub mod apps;
-
 /// The keys this device has: the compositor's presses read into the session's.
 #[cfg(target_os = "linux")]
 pub(crate) mod keys;
@@ -44,7 +41,8 @@ pub mod directory;
 #[cfg(target_os = "linux")]
 pub mod fabric;
 
-/// What apps hold and what the person's files say, as this host indexes them.
+/// What the person's files say, as this device indexes them.
+#[cfg(target_os = "linux")]
 pub mod indexes;
 
 /// What this host calls the person at it.
@@ -52,15 +50,6 @@ pub mod person;
 
 /// What the session's own actions ask of the session that holds them.
 pub mod steps;
-
-/// Where a session's own question is answered: the model gateway its host runs. The capability it
-/// names is built where the question runs — on the answering thread on a desktop, on the page's
-/// own turn on the web — so a host whose models hold its one thread's handles answers too.
-pub trait Models: Send + Sync {
-    /// The capability a question asked in this session runs on; `None` while the person set no
-    /// provider up, or no gateway runs here.
-    fn models(&self) -> Option<ui::models::Models>;
-}
 
 /// The layers the session's roles draw on: a panel, a roster or a card, shown over the windows.
 pub mod surfaces;
