@@ -78,11 +78,11 @@ fn build_dir_from(repo: &Path, named: Option<std::ffi::OsString>) -> PathBuf {
         .map_or_else(|| repo.join(BUILD_DIR), PathBuf::from)
 }
 
-/// The directory of the session's tools (`tilo-install`, `tilo-control`, ...) in the build
+/// The directory of the session's tools (`app`, `tilo-control`, ...) in the build
 /// [`build_dir`] names, or why it holds none: which build it looked in and how it chose it.
 pub(crate) fn tools(repo: &Path) -> Result<PathBuf, String> {
     let bin = build_dir(repo).join("bin");
-    if bin.join("tilo-install").is_file() {
+    if bin.join("app").is_file() {
         return Ok(bin);
     }
     let chosen = if std::env::var_os(BUILD_ENV).is_some_and(|named| !named.is_empty()) {
@@ -91,7 +91,7 @@ pub(crate) fn tools(repo: &Path) -> Result<PathBuf, String> {
         format!("the checkout's {BUILD_DIR}; ${BUILD_ENV} names another build")
     };
     Err(format!(
-        "{} has no session tools (no tilo-install): it is the build {chosen}. Build one with \
+        "{} has no session tools (no app): it is the build {chosen}. Build one with \
          dist/dev/nested-session-build.sh",
         bin.display()
     ))
@@ -138,24 +138,24 @@ pub(crate) fn dev_id_from(mut command: Command, app: &str) -> Result<String, Str
     Ok(id)
 }
 
-/// The `tilo-install` that asks this computer's daemon when no session is named: the tool's own
-/// sibling, the checkout's session build beside `dir`, or one on `PATH`.
+/// The `app` that asks this computer's daemon when no session is named: the tool's own sibling,
+/// the checkout's session build beside `dir`, or one on `PATH`.
 pub(crate) fn install_tool(dir: &Path) -> PathBuf {
     if let Ok(exe) = std::env::current_exe()
         && let Some(parent) = exe.parent()
     {
-        let sibling = parent.join("tilo-install");
+        let sibling = parent.join("app");
         if sibling.is_file() {
             return sibling;
         }
     }
     if let Ok(Some(repo)) = checkout(None, dir) {
-        let tool = build_dir(&repo).join("bin").join("tilo-install");
+        let tool = build_dir(&repo).join("bin").join("app");
         if tool.is_file() {
             return tool;
         }
     }
-    PathBuf::from("tilo-install")
+    PathBuf::from("app")
 }
 
 /// The interfaces a nested session serves: the checkout's own declaration, which nested-session.sh
@@ -261,7 +261,7 @@ impl Running {
     }
 
     /// The environment a program runs in to act in this session: its login, so it reaches the
-    /// session's own daemon as `tilo-install` does ([`Session::command`]).
+    /// session's own daemon as `app` does ([`Session::command`]).
     pub(crate) fn environment(&self) -> Vec<(&'static str, PathBuf)> {
         let mut environment = login_environment(&self.state, &self.store);
         environment.push(("XDG_RUNTIME_DIR", self.runtime.clone()));
@@ -399,7 +399,7 @@ impl Peer {
         ]
     }
 
-    /// The environment `tilo-install` and `tilo-control` act on
+    /// The environment `app` and `tilo-control` act on
     /// this session in: the one nested- session.sh gives its
     /// shell.
     pub(crate) fn command(&self, program: &Path) -> Command {
@@ -438,14 +438,14 @@ impl Peer {
     }
 
     /// Install `staged` on the session's daemon as this device's development build, and answer the
-    /// id it runs under. The session's `tilo-install` asks the daemon (`packages#install-dev`),
-    /// which marks the build, packs it and signs it with the device's key: neither the tool nor
-    /// the session ever reads that key.
+    /// id it runs under. The session's `app` asks the daemon (`packages#install-dev`), which
+    /// marks the build, packs it and signs it with the device's key: neither the tool nor the
+    /// session ever reads that key.
     pub(crate) fn install_dev(&self, bin: &Path, staged: &StagedDev) -> Result<String, String> {
         let id_file = staged.dir.with_extension("id");
         let _ = std::fs::remove_file(&id_file);
         status(
-            self.command(&bin.join("tilo-install"))
+            self.command(&bin.join("app"))
                 .arg("install")
                 .arg(&staged.dir)
                 .args(["--dev", "--id-file"])
@@ -459,10 +459,10 @@ impl Peer {
     }
 
     /// The id the session's daemon installs `app`'s development build under: the session's
-    /// `tilo-install` asks it (`devices#dev-id`), which derives it from the device key the daemon
-    /// alone keeps. A build compiled for another id runs as no app the daemon launched.
+    /// `app` asks it (`devices#dev-id`), which derives it from the device key the daemon alone
+    /// keeps. A build compiled for another id runs as no app the daemon launched.
     pub(crate) fn dev_id(&self, bin: &Path, app: &str) -> Result<String, String> {
-        dev_id_from(self.command(&bin.join("tilo-install")), app)
+        dev_id_from(self.command(&bin.join("app")), app)
     }
 
     /// Start `app` through the session's daemon, as a person's window starts: the launch the

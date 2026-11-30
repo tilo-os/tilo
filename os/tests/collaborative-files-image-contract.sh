@@ -295,7 +295,7 @@ if [ "$root" = / ]; then
   # An image has no device daemon to ask, so the check writes and reads the
   # store in its own process, as the image's own build does.
   TILO_APPS_DATA_DIR=/usr/share/tilo-apps \
-    /usr/libexec/tilo/tilo-install --offline-store /usr/share/tilo-apps verify so.tilo.file-explorer >/dev/null \
+    /usr/bin/app --offline-store /usr/share/tilo-apps verify so.tilo.file-explorer >/dev/null \
     || die "installed Files payload failed its recorded integrity check"
   /usr/libexec/tilo/tilo-runtime-bundle verify "/usr/lib/tilo-runtime/$runtime_version" \
     --require-publisher "$(cat /usr/share/tilo/runtime-bundle-publisher.hex)" >/dev/null \

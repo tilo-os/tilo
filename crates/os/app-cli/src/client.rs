@@ -3,7 +3,7 @@
 //!
 //! Every entry is signature-checked against its declared publisher key, and a separately allowed
 //! publisher is checked against the registry owner's allowlist. Nothing here decides whether bytes
-//! are safe to install: a registry describes what exists, and `tilo-install` re-verifies the bytes
+//! are safe to install: a registry describes what exists, and the installer re-verifies the bytes
 //! fail-closed. An entry that fails its signature is [`TrustLevel::Untrusted`]; callers that put
 //! software in front of a user drop those rather than rank them ([`crate::available`]).
 //!

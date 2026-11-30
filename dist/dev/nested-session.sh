@@ -608,7 +608,7 @@ if [[ -n $env_runtime_id && ! -d $system_store/pkgs/${env_runtime_id#tapp:} ]]; 
     say "installing the env-runtime $env_runtime_id"
     rm -rf "$system_store"
     env -u TILO_APPS_SYSTEM_DIR "$repo_root/os/scripts/install-env-runtime.sh" "$build_out/env-runtime" \
-        "$system_store" "$system_store" "$bin/tilo-install"
+        "$system_store" "$system_store" "$bin/app"
 fi
 
 # --- 7. Apps -------------------------------------------------------------------
@@ -630,8 +630,8 @@ mkdir -p "$stamps" "$TILO_APPS_DATA_DIR"
 in_system_store() { env -u TILO_APPS_SYSTEM_DIR TILO_APPS_DATA_DIR="$system_store" "$@"; }
 # The session is not running yet, so no device daemon is either: like an
 # image build, every change below names the store it writes (`--offline-store`).
-installed=$(in_system_store "$bin/tilo-install" list 2>/dev/null || true)
-user_installed=$(env -u TILO_APPS_SYSTEM_DIR "$bin/tilo-install" list 2>/dev/null || true)
+installed=$(in_system_store "$bin/app" list 2>/dev/null || true)
+user_installed=$(env -u TILO_APPS_SYSTEM_DIR "$bin/app" list 2>/dev/null || true)
 # The selected apps' catalog entries, read before the loop: a failing filter
 # in a process substitution would install nothing and say nothing.
 catalog=$(jq -r '.catalog[] | select(.name | IN($ARGS.positional[]))
@@ -643,7 +643,7 @@ while IFS=$'\t' read -r name binary id version manifest; do
     # A copy an earlier session installed into the person's store would start instead of the
     # image's. Removed with the system store in view, so the runtime the image's apps name stays.
     if grep -q "^$id " <<<"$user_installed"; then
-        "$bin/tilo-install" --offline-store "$TILO_APPS_DATA_DIR" uninstall "$id" --keep-state >/dev/null
+        "$bin/app" --offline-store "$TILO_APPS_DATA_DIR" uninstall "$id" --keep-state >/dev/null
     fi
     built=$thin/$binary
     [[ -x $built ]] || die "missing app binary $built"
@@ -674,7 +674,7 @@ while IFS=$'\t' read -r name binary id version manifest; do
     # --force replaces the package of the same version; app data stays. The
     # main runtime is installed above; an optional one (Browser's Chromium
     # engine) is offered for download by the app itself.
-    in_system_store "$bin/tilo-install" --offline-store "$system_store" install "$tapp" --allow-self-signed --force \
+    in_system_store "$bin/app" --offline-store "$system_store" install "$tapp" --allow-self-signed --force \
         --ignore-missing-runtime >/dev/null
     printf '%s\n' "$digest" > "$stamps/$name"
     rm -rf "$work"
@@ -730,7 +730,7 @@ if ((wants_engine)) && [[ -x $engine_tree/tilo-chromium-host ]]; then
     # Built here from no package, as a runtime built on a device is: pinned, so the
     # collection after each install below keeps it until the Browser that names it
     # is installed.
-    "$bin/tilo-install" --offline-store "$TILO_APPS_DATA_DIR" runtime pin "$engine_version" >/dev/null
+    "$bin/app" --offline-store "$TILO_APPS_DATA_DIR" runtime pin "$engine_version" >/dev/null
 fi
 
 for tapp in "${install_tapps[@]}"; do
@@ -746,7 +746,7 @@ for tapp in "${install_tapps[@]}"; do
     # A package can pin a language runtime this session has no package of: the Discord
     # bridge's bun, which only an image stages. Its windows still open; its program, which no
     # walk starts, is refused when it starts, naming the runtime.
-    "$bin/tilo-install" --offline-store "$TILO_APPS_DATA_DIR" install "$tapp" --allow-self-signed --force \
+    "$bin/app" --offline-store "$TILO_APPS_DATA_DIR" install "$tapp" --allow-self-signed --force \
         --ignore-missing-runtime >/dev/null
     printf '%s\n' "$handed_key" > "$stamps/handed-$name"
 done

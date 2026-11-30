@@ -413,7 +413,7 @@ suites = ["os/tests/native_release_bin_selection.py"]
 name = "app-store"
 inputs = [
   "os/", "apps/", "Cargo.toml", "*Cargo.toml",
-  "crates/core/install/", "crates/core/launcher/", "crates/core/runtime-bundle/",
+  "crates/os/app-cli/", "crates/core/launcher/", "crates/core/runtime-bundle/",
   "crates/desktop/session/",
 ]
 suites = ["os/tests/app_store.sh"]
@@ -830,12 +830,12 @@ inputs = ["os/usr/share/tilo/system-interfaces.toml"]
 readers = ["crates/core/package-store/src/interfaces.rs"]
 
 [[cargo]]
-package = "app-cli"
+package = "package-actions"
 # The runtime fetch test builds an app against an edited copy of the standard library's source,
 # and the compiled root it checks is the one the release publishes.
 inputs = ["crates/lang/tilolang/std/", "os/publication.env"]
 readers = [
-  "crates/os/app-cli/tests/runtime_fetch.rs",
+  "crates/core/package-actions/tests/runtime_fetch.rs",
   "crates/os/app-cli/src/config.rs",
 ]
 

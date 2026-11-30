@@ -56,7 +56,7 @@ RUN --mount=type=cache,target=/build/.cargo-home \
 
 RUN BIN_DIR=/out/thin-apps \
     PKG_BIN=/out/tilo-pkg \
-    INSTALL_BIN=/out/tilo-install \
+    INSTALL_BIN=/out/app \
     /build/os/scripts/pack-apps.sh
 
 FROM scratch AS native-builder-payload

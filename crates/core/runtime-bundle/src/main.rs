@@ -2,7 +2,7 @@
 //!
 //! The default `path` lookup order matches the launcher: `$XDG_DATA_HOME/tilo-runtime/<v>/` if it
 //! exists, then `/usr/lib/tilo-runtime/<v>/`, then the per-user path, which is where
-//! `tilo-install runtime install` writes.
+//! `app runtime install` writes.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

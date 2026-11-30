@@ -16,7 +16,7 @@ spec.loader.exec_module(resume)
 REQUIRED = ('shell fs tilo-model-manager tilo-speech-worker tilo-model-gateway tilo-server '
  'tilo-greeter tilo-installer tilo-runtime-bundle '
  'tilo-launcher tilo-unlock-helper tilo-rollback tilo-crypto tilo-image-trust '
- 'tilo-device-key-init tilo tilo-app-package tilo-install tilo-cli-shim tilo-ush tilo-system-extension-manager '
+ 'tilo-device-key-init tilo tilo-app-package app tilo-cli-shim tilo-ush tilo-system-extension-manager '
  'tilo-projector tilo-windows-vm-control tilo-windows-rail tilo-windows-runtime').split()
 
 

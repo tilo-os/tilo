@@ -31,7 +31,6 @@
 "tilo-control" = 1   # 0.5 MB
 "tilo-greeter" = 22   # 18.7 MB
 "tilo-hello" = 4   # 3.2 MB
-"tilo-install" = 13   # 10.7 MB
 "tilo-installer" = 22   # 18.7 MB
 "tilo-launcher" = 4   # 2.8 MB
 "tilo-loadclient" = 2   # 0.9 MB

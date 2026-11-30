@@ -590,7 +590,7 @@ def package_inside(args):
     env = dict(os.environ, REPO=str(repo), STORE='/usr/share/tilo-apps',
                BIN_DIR=str(target / profile_directory(args.profile)),
                PKG_BIN=str(target / 'release/tilo-app-package'),
-               INSTALL_BIN=str(target / 'release/tilo-install'),
+               INSTALL_BIN=str(target / 'release/app'),
                BUNDLE_BIN=str(bundle), SHIM_BIN=str(target / 'release/tilo-cli-shim'),
                PUBKEY_OUT=str(stage / 'tree/usr/share/tilo/app-publisher.hex'),
                RUNTIME_ID='tilo-runtime/' + version, REQUIRE_MIN=str(len(cohort)),

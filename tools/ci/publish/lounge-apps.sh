@@ -12,7 +12,7 @@
 # OUT holds:
 #   bin/tilo-launcher                 what starts each app, beside the server
 #   bin/tilolang-process              a task's programs, beside the server
-#   bin/tilo-install                  installs the packages into a store
+#   bin/app                           installs the packages into a store
 #   runtimes/<version>/               the Tilo and tilolang runtime bundles
 #   runtime-publishers.txt            the one key the bundles and every package are signed with
 #   packages/<app>.tapp               the default collection's tilolang apps
@@ -56,13 +56,13 @@ else
   trap 'rm -f "$plan"; rm -rf "$built"' EXIT
   bash tools/ci/publish/lounge-app-programs.sh "$built" "$profile"
 fi
-for bin in tilo-launcher tilolang-process tilo-install tilo-runtime-bundle tilolang tilolang-std; do
+for bin in tilo-launcher tilolang-process app tilo-runtime-bundle tilolang tilolang-std; do
   [[ -x $built/$bin ]] || die "no $bin among the app programs in $built"
 done
 
 rm -rf "$out"
 mkdir -p "$out/bin" "$out/runtimes" "$out/packages" "$out/work"
-cp "$built/tilo-launcher" "$built/tilolang-process" "$built/tilo-install" "$out/bin/"
+cp "$built/tilo-launcher" "$built/tilolang-process" "$built/app" "$out/bin/"
 identity=$out/work/publisher.json
 "$built/tilo-runtime-bundle" key generate --out "$identity" >/dev/null
 "$built/tilo-runtime-bundle" key pubkey --identity "$identity" > "$out/runtime-publishers.txt"

@@ -132,7 +132,7 @@ host_build=(
     -p tilo-session --bin tilo-session
     -p tilo-daemon --bin tilo-runtime
     -p launcher --bin tilo-launcher
-    -p install --bin tilo-install
+    -p package-actions --bin app
     -p ush --bin tilo-ush
     -p tilo-app-package-cli --bin tilo-app-package
     -p tilo-runtime-bundle --bin tilo-runtime-bundle

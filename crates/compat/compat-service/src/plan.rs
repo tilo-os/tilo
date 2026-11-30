@@ -15,7 +15,11 @@ use crate::store::{
 const PREFIX_MOUNT: &str = "/run/tilo/capsule/prefix";
 pub(crate) const HOME_MOUNT: &str = "/run/tilo/capsule/home";
 const FILES_MOUNT: &str = "/run/tilo/files";
-pub(crate) const TILO_LAUNCHER: &str = "/usr/libexec/tilo/tilo-launcher";
+/// The launcher the compatibility service starts a Windows program's sandbox through: the one
+/// lookup every launcher caller makes ([`launcher::installed_binary`]).
+pub(crate) fn tilo_launcher() -> std::path::PathBuf {
+    launcher::installed_binary()
+}
 const SHIM_MOUNT: &str = "/tilo-launcher";
 const LEASE_ROOT: &str = "/run/tilo/windows-compat/leases";
 
@@ -831,7 +835,7 @@ impl<'a, R: RuntimeRegistry> SandboxPlanner<'a, R> {
         argv.extend(["--seccomp".to_string(), crate::SECCOMP_CHILD_FD.to_string()]);
         argv.extend([
             "--ro-bind".to_string(),
-            TILO_LAUNCHER.to_string(),
+            tilo_launcher().display().to_string(),
             SHIM_MOUNT.to_string(),
             SHIM_MOUNT.to_string(),
             launcher::landlock_shim::SANDBOX_EXEC_SUBCOMMAND.to_string(),

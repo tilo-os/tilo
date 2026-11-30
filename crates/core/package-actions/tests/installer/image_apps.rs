@@ -1,5 +1,5 @@
 //! The image's apps are installed packages like any other: listed, updated into the user's store,
-//! rolled back, and returned to the image's version through the same `tilo-install`.
+//! rolled back, and returned to the image's version through the same `app`.
 //!
 //! The image's store is built as the image build builds it (`--offline-store`) and read as the
 //! system store of a session (`TILO_APPS_SYSTEM_DIR`).
@@ -89,7 +89,7 @@ impl Machine {
     }
 
     fn command(&self) -> Command {
-        let mut c = Command::new(tilo_test_env::package_binary!("tilo-install"));
+        let mut c = Command::new(tilo_test_env::package_binary!("app"));
         c.env_clear()
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .env("HOME", self.root.path().join("home"))
@@ -112,10 +112,7 @@ impl Machine {
     }
 
     fn run(mut command: Command, args: &[&str]) -> (bool, String) {
-        let out = command
-            .args(args)
-            .output_locked()
-            .expect("spawn tilo-install");
+        let out = command.args(args).output_locked().expect("spawn app");
         (
             out.status.success(),
             format!(
@@ -134,7 +131,7 @@ impl Machine {
 
     fn session(&self, args: &[&str]) -> (bool, String) {
         let mut c = self.command();
-        crate::support::offline(&mut c, &self.data());
+        crate::installer::support::offline(&mut c, &self.data());
         c.env("TILO_APPS_SYSTEM_DIR", self.image_store()).env(
             "TILO_APPS_SYSTEM_PAYLOAD_DIR",
             self.root.path().join("usr/lib/tilo-apps"),

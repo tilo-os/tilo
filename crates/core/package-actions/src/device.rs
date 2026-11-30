@@ -1,4 +1,4 @@
-//! How a program of the person's (`tilo-install`, `app`) changes what this computer runs. A
+//! How a program of the person's (`app`) changes what this computer runs. A
 //! runtime, an image, a collection or a check is the cache's published action (`packages#<id>`);
 //! an app installed, updated, kept or removed is the action of the workspace's tree
 //! (`workspace/apps…`), whose every device then follows it. Both are asked of the daemon over

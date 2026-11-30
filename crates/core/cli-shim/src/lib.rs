@@ -45,7 +45,7 @@ pub const TEMPLATE_NAME: &str = "tilo-cli-shim";
 pub fn missing_sidecar_message(exe: &Path, error: &str) -> String {
     if exe.file_name().is_some_and(|name| name == TEMPLATE_NAME) {
         return format!(
-            "{TEMPLATE_NAME} is the program `tilo-install` copies for each command an \
+            "{TEMPLATE_NAME} is the program `app` copies for each command an \
              installed app declares; it does nothing run by itself.\n\
              Run that command by name, or `tilo` for this desktop's apps and actions \
              (`tilo action list`, `tilo do <action>`, `tilo open <app>`)."
@@ -76,7 +76,7 @@ mod tests {
             Path::new("/usr/libexec/tilo-cli-shim"),
             "No such file or directory",
         );
-        assert!(template.contains("tilo-install"), "{template}");
+        assert!(template.contains("app"), "{template}");
         assert!(!template.contains("sidecar"), "{template}");
     }
 }

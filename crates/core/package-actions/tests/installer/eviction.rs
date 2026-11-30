@@ -161,7 +161,7 @@ tilo_test_env::scenario! {
 
     phase an_updated_app_survives_the_sweep_its_update_runs_and_opens;
     // An update keeps the app's last use, so updating the least recently used app would make it the
-    // first the sweep evicts; `tilo-install` keeps every app its change wrote.
+    // first the sweep evicts; `app` keeps every app its change wrote.
     {
         const OLDEST: &str = "so.tilo.eviction-oldest";
         let fx = Fixture::new();

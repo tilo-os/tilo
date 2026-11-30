@@ -205,8 +205,8 @@ timing 'phase=the stack up'
 # Lounge's context carries, which the stack's server was started on.
 device=$work/device
 mkdir -p "$device/data" "$device/bin"
-install -m 0755 "$lounge/bin/tilo-install" "$device/bin/tilo-install"
-TILO_INSTALL=$device/bin/tilo-install TILO_RUNTIME_BUNDLE_DIR=$lounge/runtimes \
+install -m 0755 "$lounge/bin/app" "$device/bin/app"
+TILO_INSTALL=$device/bin/app TILO_RUNTIME_BUNDLE_DIR=$lounge/runtimes \
   sh "$lounge_dir/install-apps.sh" "$lounge/packages" "$device/apps" \
   || { echo "FAIL: could not install the apps a flow's device runs" >&2; exit 1; }
 ln -sfn "$lounge/runtimes" "$device/data/tilo-runtime"

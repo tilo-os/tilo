@@ -159,7 +159,7 @@ if [ -n "$tools" ]; then
   TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE="$contents/Resources/runtime-bundle-trusted-publishers.txt" \
     "$tools/tilo-install" install "$tapp" --allow-self-signed \
     || fail 'a collection package did not install on the runtime first start installed'
-  TILO_APPS_DATA_DIR="$work/store" "$tools/tilo-install" list | grep -q 'so.tilo.notes' \
+  TILO_APPS_DATA_DIR="$work/store" "$tools/app" list | grep -q 'so.tilo.notes' \
     || fail 'the collection package is not in the store after installing'
 fi
 

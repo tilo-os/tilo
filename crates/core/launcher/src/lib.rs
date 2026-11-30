@@ -3,6 +3,15 @@
 //! The launcher is implemented mostly as pure functions so the binary in `main.rs` is
 //! just argv parsing + orchestration.
 
+/// Where this machine's launcher is: a developer's `TILO_LAUNCHER_BIN` override in a build
+/// that honours it, else the one lookup every launcher caller makes
+/// ([`tilo_paths::launcher_binary`]).
+#[must_use]
+pub fn installed_binary() -> std::path::PathBuf {
+    package_store::dev_env::dev_override("TILO_LAUNCHER_BIN")
+        .map_or_else(tilo_paths::launcher_binary, Into::into)
+}
+
 /// What starts each line the launcher itself writes to the app's error output, apart from what
 /// the app says there: whoever shows those lines to a person takes it off.
 pub const SAYS: &str = "tilo-launcher: ";
@@ -33,6 +42,7 @@ pub mod capabilities;
 pub mod capture;
 #[cfg(target_os = "linux")]
 pub mod chromium_frame;
+pub mod command;
 #[cfg(target_os = "linux")]
 pub mod dbus_proxy;
 pub mod dev_env;

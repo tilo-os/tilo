@@ -26,14 +26,14 @@ fail() {
 
 install_bin=${TILO_INSTALL:-}
 if [ -z "$install_bin" ]; then
-  for candidate in "$here/bin/tilo-install" "$here/tilo-install"; do
+  for candidate in "$here/bin/app" "$here/app"; do
     if [ -x "$candidate" ]; then install_bin=$candidate; break; fi
   done
 fi
 if [ -z "$install_bin" ]; then
-  install_bin=$(command -v tilo-install 2>/dev/null || true)
+  install_bin=$(command -v app 2>/dev/null || true)
 fi
-[ -n "$install_bin" ] || fail "no tilo-install to install $packages with (set TILO_INSTALL)"
+[ -n "$install_bin" ] || fail "no app to install $packages with (set TILO_INSTALL)"
 [ -e "$install_bin" ] || fail "$install_bin does not exist"
 [ -f "$install_bin" ] || fail "$install_bin is not a file"
 if [ ! -x "$install_bin" ]; then

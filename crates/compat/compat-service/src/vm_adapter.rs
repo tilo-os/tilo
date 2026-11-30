@@ -353,7 +353,7 @@ impl Presenter {
     fn new(displays: Arc<dyn LaunchDisplays>, kind: &'static str) -> Self {
         Self {
             displays,
-            launcher: PathBuf::from(crate::plan::TILO_LAUNCHER),
+            launcher: crate::plan::tilo_launcher(),
             prepare_audio_graph: AudioGraph::prepare,
             kind,
             next: AtomicU64::new(0),

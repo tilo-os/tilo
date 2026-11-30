@@ -108,7 +108,7 @@ export TILO_LAUNCHER_PATH=/usr/libexec/tilo/tilo-launcher
 for package in "$work"/tapp/*.tapp; do
     # A package build has no device: the store it stages is
     # written in this process.
-    "$bin_dir/tilo-install" --offline-store "$store" install "$package" --allow-self-signed \
+    "$bin_dir/app" --offline-store "$store" install "$package" --allow-self-signed \
         --ignore-missing-runtime >/dev/null
 done
 
@@ -217,7 +217,7 @@ find "$stage/usr/lib/tilo-runtime" -type f -exec sh -c '
 # environments fetch it on first use.
 if [[ -n ${TILO_ENV_RUNTIME_DIR:-} ]]; then
     "$repo_root/os/scripts/install-env-runtime.sh" "$TILO_ENV_RUNTIME_DIR" \
-        "$store" "$stage/usr/share/tilo-apps" "$bin_dir/tilo-install"
+        "$store" "$stage/usr/share/tilo-apps" "$bin_dir/app"
     [[ ! -e $stage/usr/share/tilo-apps/image-publishers ]] \
         || chmod 0644 "$stage/usr/share/tilo-apps/image-publishers"
 else

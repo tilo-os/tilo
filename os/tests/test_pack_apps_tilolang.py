@@ -3,9 +3,9 @@
 A tilolang app is a package under apps/tl that `tilolang build` compiles and
 signs into a `.tapp`; it executes the tilolang runtime bundle
 (crates/lang/tilolang-process/tilo-runtime.toml), baked beside the Tilo runtime by
-tools/apps/tilolang_packages.sh and required by `tilo-install` before it installs
+tools/apps/tilolang_packages.sh and required by `app` before it installs
 a package naming it. The image's packing must install the packages its app set
-planned (`tools/apps/app_release.py`), through the same `tilo-install` a Rust
+planned (`tools/apps/app_release.py`), through the same `app` a Rust
 tapp goes through, and only those. The payload stage packs from the tree
 `compile.sh --apps` hands it, so that tree carries the binaries both steps run.
 """
@@ -86,7 +86,7 @@ printf '%s\\n' "$id" > "$out/${{id##*.}}.tapp"
         install = root / 'install'
         install.write_text(f'''#!/bin/sh
 set -eu
-# `tilo-install` resolves the package's tilolang runtime before it installs, so a
+# `app` resolves the package's tilolang runtime before it installs, so a
 # package installed before its bundle exists is refused there.
 test -f '{self.runtimes}/0.1.0+tilolang/bundle.toml' || exit 27
 # An image build names the store it writes: `--offline-store DIR install TAPP`.
@@ -273,7 +273,7 @@ class PayloadTreeTests(unittest.TestCase):
     def compile_tree(self, root, tilolang_packages, with_tilolang=True):
         source = root / 'compiled'
         for name in ('libruntime_dylib.so', 'runtime-engines',
-                     'tilo-runtime-bundle', 'tilo-app-package', 'tilo-install', 'tilo-cli-shim',
+                     'tilo-runtime-bundle', 'tilo-app-package', 'app', 'tilo-cli-shim',
                      'tilolang-std', 'thin-apps/tilolang-process'):
             (source / name).parent.mkdir(parents=True, exist_ok=True)
             (source / name).write_text('')

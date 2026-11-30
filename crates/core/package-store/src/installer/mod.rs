@@ -226,7 +226,7 @@ pub enum Error {
         "{package} needs runtime `{runtime}`, the exact runtime build it was linked against, \
          and this device does not have it. It would not start: its libraries would not load.\n  \
          Install the runtime first: `app install {package}` fetches it from the registry that \
-         offers the app, or install its runtime package with `tilo-install install <runtime.tapp>`.\n  \
+         offers the app, or install its runtime package with `app install <runtime.tapp>`.\n  \
          Or install anyway, knowing it cannot launch yet:  add --ignore-missing-runtime"
     )]
     RuntimeDependencyMissing { package: String, runtime: String },
@@ -234,7 +234,7 @@ pub enum Error {
         "{package} pins runtime `{runtime}` and this device does not have it, so the \
          installed copy would stop working with it. Install them together: `app install \
          {package}` (or `app update`) fetches the runtime first, or install the runtime \
-         package with `tilo-install install <runtime.tapp>`.\n  Or install anyway: add \
+         package with `app install <runtime.tapp>`.\n  Or install anyway: add \
          --ignore-missing-runtime"
     )]
     RequiredRuntimeMissing { package: String, runtime: String },
@@ -781,7 +781,7 @@ fn fits_os(checked: &Checked) -> Result<(), Error> {
     Err(Error::InterfacesUnmet {
         package: checked.id().to_string(),
         version: checked.version().to_string(),
-        unmet: tilo_app_package::interfaces::describe_unmet(&unmet),
+        unmet: registry_types::interfaces::describe_unmet(&unmet),
     })
 }
 
@@ -887,7 +887,7 @@ fn replace_cli_shims(
         bin_dir.display()
     ));
     report.line(format!(
-        "  PATH     : prepend {} to your shell's PATH to pick them up (see `tilo-install path`).",
+        "  PATH     : prepend {} to your shell's PATH to pick them up (see `app path`).",
         bin_dir.display()
     ));
     Ok(())

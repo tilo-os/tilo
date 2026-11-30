@@ -1,6 +1,7 @@
 //! `app` — install, update, remove, and discover Tilo apps.
 
 use std::io::{IsTerminal, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -13,6 +14,7 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use clap_complete::Shell;
 use tilo_formats::human_bytes;
 
+mod install_cmd;
 mod local_tapp;
 mod store_verbs;
 
@@ -30,8 +32,54 @@ struct Cli {
     /// when none is named (`tilo -w <workspace> app …` names it).
     #[arg(long, global = true, value_name = "ID")]
     workspace: Option<String>,
+    /// Write the package store at DIR in this process, as an OS image build does: there is no
+    /// device or identity to ask. Without it, changes go through this computer's device daemon:
+    /// the workspace's app actions and its package cache.
+    #[arg(long, global = true, value_name = "DIR")]
+    offline_store: Option<PathBuf>,
     #[command(subcommand)]
     cmd: Cmd,
+}
+
+/// The whole command line, handed to the package installer, when `--offline-store DIR` names a
+/// store this process writes: an image build's or a test's, never a person's.
+fn offline_installer() -> Option<ExitCode> {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let (root, skip) = raw
+        .iter()
+        .position(|argument| argument == "--offline-store")
+        .and_then(|at| {
+            let root = raw.get(at.saturating_add(1))?;
+            Some((
+                Some(PathBuf::from(root.as_str())),
+                (at, at.saturating_add(1)),
+            ))
+        })
+        .or_else(|| {
+            raw.iter()
+                .position(|argument| argument.starts_with("--offline-store="))
+                .map(|at| {
+                    let value = raw.get(at).and_then(|argument| argument.split_once('='));
+                    (value.map(|(_, value)| PathBuf::from(value)), (at, at))
+                })
+        })?;
+    install_cmd::use_offline_store(root);
+    let (first, second) = skip;
+    let rest: Vec<String> = raw
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| *at != first && *at != second)
+        .map(|(_, argument)| argument.clone())
+        .collect();
+    Some(install_cmd::run(rest.iter().map(String::as_str)))
+}
+
+/// The installer's arguments for one of `app`'s own verbs, so a build with no daemon makes the
+/// same change in this process.
+fn installer_args<'a>(verb: &str, rest: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    std::iter::once(verb.to_owned())
+        .chain(rest.into_iter().map(str::to_owned))
+        .collect()
 }
 
 #[derive(Debug, Subcommand)]
@@ -86,6 +134,29 @@ enum Cmd {
         /// `progress installing`, for a program showing its own progress.
         #[arg(long)]
         progress_lines: bool,
+        /// Install the built app in DIR as this device's development build of it: the directory
+        /// holds `tilo-app.toml` and the package's payload. The device marks it, packs and signs
+        /// it with its own key, and it runs under its own id with no grants.
+        #[arg(long)]
+        dev: bool,
+        /// Write the id the development build runs under here, as `--dev` installs it.
+        #[arg(long, requires = "dev", value_name = "FILE")]
+        id_file: Option<PathBuf>,
+        /// Mark the package pinned (exempt from future GC eviction).
+        #[arg(long)]
+        pinned: bool,
+        /// Overwrite an existing installation with the same package id.
+        #[arg(long)]
+        force: bool,
+        /// Preserve an explicitly held user version during a development cohort update.
+        #[arg(long, requires = "force")]
+        preserve_held: bool,
+        /// Registry server to fetch payload blobs the .tapp does not carry from.
+        #[arg(long)]
+        payload_from: Option<String>,
+        /// Print exactly what would change and exit, touching nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Install, list and remove the runtimes apps run on (an app's engine)
     /// and the environment images environments are stacked from.
@@ -134,6 +205,9 @@ enum Cmd {
     Verify { app: Option<String> },
     /// Show an installed app's manifest and how it was installed.
     Inspect { app: String },
+    /// Print the id a development build of an app runs under on this device.
+    #[command(hide = true)]
+    DevId { app: String },
     /// List the apps running now, with their memory, CPU time and tier.
     Running {
         /// Print JSON instead of a table.
@@ -210,6 +284,11 @@ fn main() -> ExitCode {
     // Settings this process's host installed none of are what the profile's session left
     // for processes outside it.
     settings_store::register_outside();
+    // An OS image build or a test names the store it writes in this process and speaks the
+    // installer's own command line: every change is made here, with no device daemon to ask.
+    if let Some(exit) = offline_installer() {
+        return exit;
+    }
     let cli = parse_cli();
     #[cfg(any(unix, windows))]
     app_cli::device::act_in(cli.workspace);
@@ -243,9 +322,43 @@ fn main() -> ExitCode {
             version,
             trust,
             progress_lines,
+            dev,
+            id_file,
+            pinned,
+            force,
+            preserve_held,
+            payload_from,
+            dry_run,
         } => {
             PROGRESS_LINES.store(progress_lines, Ordering::Relaxed);
-            install(&app, version.as_deref(), &trust)
+            if dev || pinned || force || preserve_held || dry_run || payload_from.is_some() {
+                let mut args = installer_args("install", [app.as_str()]);
+                if dev {
+                    push_flag(&mut args, "--dev");
+                }
+                if let Some(file) = &id_file {
+                    push_value(&mut args, "--id-file", &file.to_string_lossy());
+                }
+                if pinned {
+                    push_flag(&mut args, "--pinned");
+                }
+                if force {
+                    push_flag(&mut args, "--force");
+                }
+                if preserve_held {
+                    push_flag(&mut args, "--preserve-held");
+                }
+                if dry_run {
+                    push_flag(&mut args, "--dry-run");
+                }
+                if let Some(payload_from) = &payload_from {
+                    push_value(&mut args, "--payload-from", payload_from);
+                }
+                push_trust(&mut args, &trust);
+                install_cmd::run(args)
+            } else {
+                install(&app, version.as_deref(), &trust)
+            }
         }
         Cmd::Rollback { app, to } => rollback(&app, to.as_deref()),
         Cmd::Update {
@@ -272,6 +385,7 @@ fn main() -> ExitCode {
             }
         }
         Cmd::Remove { app } => remove(&app),
+        Cmd::DevId { app } => install_cmd::run(installer_args("dev-id", [app.as_str()])),
         Cmd::Pin { app } => store_verbs::pin(&app, true),
         Cmd::Unpin { app } => store_verbs::pin(&app, false),
         Cmd::Verify { app } => store_verbs::verify(app.as_deref()),
@@ -286,6 +400,32 @@ fn main() -> ExitCode {
         Cmd::Runtime {
             cmd: RuntimeCmd::Store(cmd),
         } => store_verbs::runtime(cmd),
+    }
+}
+
+/// Add a flag the installer understands to the argv being built for it.
+fn push_flag(args: &mut Vec<String>, flag: &str) {
+    args.push(flag.to_owned());
+}
+
+/// Add a flag and its value the installer understands.
+fn push_value(args: &mut Vec<String>, flag: &str, value: &str) {
+    args.extend([flag.to_owned(), value.to_owned()]);
+}
+
+/// The installer's trust flags for a package file, as `app`'s own options name them.
+fn push_trust(args: &mut Vec<String>, trust: &FileTrust) {
+    if trust.yes {
+        push_flag(args, "--allow-self-signed");
+    }
+    for (flag, value) in [
+        ("--require-publisher", &trust.require_publisher),
+        ("--require-package-root", &trust.require_package_root),
+        ("--require-attestor", &trust.require_attestor),
+    ] {
+        if let Some(value) = value {
+            push_value(args, flag, value);
+        }
     }
 }
 

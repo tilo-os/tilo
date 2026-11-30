@@ -27,3 +27,6 @@ pub mod runtime_fetch;
 pub mod update_latency;
 #[path = "version_index.rs"]
 pub mod version_index;
+
+#[path = "installer/it.rs"]
+pub mod installer;

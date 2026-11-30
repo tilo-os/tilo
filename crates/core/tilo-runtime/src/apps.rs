@@ -1735,16 +1735,17 @@ impl tilo_workspace_search::records::RecordReader for Apps {
             .find(|installed| installed.app_id == app)
             .ok_or_else(|| Unread::Refused(format!("{app} is not installed here")))?;
         let mut child = Command::new(launcher)
-            .arg("run")
-            .arg("--manifest")
-            .arg(&installed.manifest_path)
-            .arg("--payload-root")
-            .arg(&installed.payload_root)
-            .arg("--app-id")
-            .arg(installed.app_id.as_str())
-            .arg("--no-services")
-            .arg("--")
-            .arg(INDEX_FLAG)
+            .args(
+                launcher::command::RunArgs {
+                    manifest: installed.manifest_path.clone(),
+                    payload_root: installed.payload_root.clone(),
+                    app_id: Some(installed.app_id.as_str().to_owned()),
+                    no_services: true,
+                    rest: vec![INDEX_FLAG.to_owned()],
+                    ..launcher::command::RunArgs::default()
+                }
+                .to_argv(),
+            )
             // What the workspace trusts, as a launch is handed it ([`linux::trust_reading`]).
             .env(
                 tilo_control::packages::WORKSPACE_TRUST_ENV,
@@ -2972,27 +2973,11 @@ fn data_home(home: &Path) -> PathBuf {
     }
 }
 
-/// Where `tilo-launcher` is looked for: an explicit binary in a developer
-/// build only, then beside this executable, then the system paths. A shipped
-/// build never lets the environment name the binary that builds every app's
-/// sandbox.
+/// Where `tilo-launcher` is looked for: the one lookup every launcher caller makes
+/// ([`launcher::installed_binary`]), which honours a developer's override only in a build
+/// that does.
 fn launcher_candidates() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    if package_store::dev_env::DEV_ENV_OVERRIDES
-        && let Some(explicit) = std::env::var_os("TILO_LAUNCHER_BIN").filter(|v| !v.is_empty())
-    {
-        out.push(PathBuf::from(explicit));
-    }
-    if let Some(dir) = std::env::current_exe()
-        .ok()
-        .as_deref()
-        .and_then(Path::parent)
-    {
-        out.push(dir.join("tilo-launcher"));
-    }
-    out.push(PathBuf::from("/usr/libexec/tilo/tilo-launcher"));
-    out.push(PathBuf::from("/usr/libexec/tilo-launcher"));
-    out
+    vec![launcher::installed_binary()]
 }
 
 /// What a test stands a device's interpreters with: bundles a runtime publisher signed, as a

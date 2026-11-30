@@ -36,7 +36,7 @@ const USAGE: &[(&str, &str)] = &[
       as a check does, so it builds only what is committed.
       --dev stages the package instead as this device's development build of it, in
       OUT/dev/<name>, compiled as the id the device installs it under: install it with
-      `tilo-install install OUT/dev/<name> --dev`.",
+      `app install OUT/dev/<name> --dev`.",
     ),
     (
         "run",

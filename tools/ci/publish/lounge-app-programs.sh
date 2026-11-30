@@ -50,11 +50,11 @@ fi
 # Everything else in one build: one graph, and every unit the job's width allows
 # compiled at once, where three builds in turn waited on each other.
 cargo build --locked --profile "$profile" "${launcher_program[@]}" \
-  -p install --bin tilo-install \
+  -p package-actions --bin app \
   -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilolang-process --bin tilolang-process \
   -p tilolang-cli --bin tilolang -p tilolang --bin tilolang-std
 rm -rf "$out"
 mkdir -p "$out"
-for bin in tilo-launcher tilolang-process tilo-install tilo-runtime-bundle tilolang tilolang-std; do
+for bin in tilo-launcher tilolang-process app tilo-runtime-bundle tilolang tilolang-std; do
   cp "$target/$profile/$bin" "$out/"
 done

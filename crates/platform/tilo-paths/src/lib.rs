@@ -28,6 +28,27 @@ pub const WORKSPACE_MOUNT: &str = "/var/workspace";
 /// to: what an app showing who a file is shared with names them from.
 pub const TRUSTED_IDENTITIES: &str = "/run/tilo/identity-projection/trusted-identities.json";
 
+/// Where this machine's launcher is installed: the copy built beside this executable, the
+/// image's `/usr/libexec/tilo/tilo-launcher`, a distribution's `/usr/libexec/tilo-launcher`,
+/// else its name on `PATH`. One lookup for every program that starts a launch.
+#[must_use]
+pub fn launcher_binary() -> std::path::PathBuf {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(directory) = std::env::current_exe()
+        .ok()
+        .as_deref()
+        .and_then(std::path::Path::parent)
+    {
+        candidates.push(directory.join("tilo-launcher"));
+    }
+    candidates.push("/usr/libexec/tilo/tilo-launcher".into());
+    candidates.push("/usr/libexec/tilo-launcher".into());
+    candidates
+        .into_iter()
+        .find(|path| path.is_file())
+        .unwrap_or_else(|| "tilo-launcher".into())
+}
+
 /// The runtime publishers this device accepts, one hex Ed25519 key per line, `#` comments: the
 /// list the system ships beside the code that reads it. A Linux image ships it in `/etc/tilo`; on
 /// a Mac it is in the resources of the Tilo.app whose executable is running, sealed by the app's

@@ -392,7 +392,7 @@ fn validate_kind_entrypoint(m: &Manifest) -> Result<(), ManifestError> {
             if matches!(ep.r#type, EntrypointType::Cli | EntrypointType::Both)
                 && m.cli.as_ref().is_none_or(|c| c.commands.is_empty())
             {
-                // A CLI entrypoint with no commands is fine — still runnable via `tilo-install run <id>`, no error.
+                // A CLI entrypoint with no commands is fine — still runnable via `app open <id>`, no error.
             }
         }
         Kind::FormatProvider => {

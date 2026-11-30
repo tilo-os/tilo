@@ -143,7 +143,7 @@ unify = "workspace-unify"
 # the two whose tests need a disk of their own (`imager-tests-<arch>`, VM steps).
 exclude = [
     "app-catalogue", "app-cli", "compat-service", "env-tools", "tilo-fs-native",
-    "imager", "install", "launcher", "launcher-macos", "local-model-service",
+    "imager", "app", "launcher", "launcher-macos", "local-model-service",
     "tilo-runtime-bundle", "tilo-agent-session",
     "tilo-app-builder", "tilo-environment", "tilo-liveness", "tilo-oci-images", "tilo-sandbox",
     "tilo-sandbox-core", "tilo-device-steps", "tilolang-cli", "ush",
@@ -181,7 +181,7 @@ isolation = { nested = ["launcher", "ush", "tilo-fs", "tilo-runtime", "tilo-devi
 # this family's build makes the cdylib and every shard is told its file as T_STARTED_CDYLIB_pam_tilo,
 # which the pam-module setup step hands to the tests (.config/nextest.toml). The extension helper's
 # end-to-end test checks real manifest signatures with the tilo-crypto it is handed.
-starts = { tilo-app-launch = ["launcher:tilo-launcher=dev-overrides"], tilo-daemon = ["tilo-test-env:tilo-capability-probe", "install:tilo-install", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-device-identity = ["tilo-test-env:tilo-capability-probe"], tilo-extension = ["tilo-crypto:tilo-crypto"], tilo-files = ["tilo-test-env:tilo-capability-probe"], tilo-secrets = ["tilo-test-env:tilo-capability-probe"], tilo-identity = ["tilo-test-env:tilo-capability-probe"], tilo-runtime-portal = ["tilo-test-env:tilo-capability-probe"], linux-vm = ["tilo-test-env:tilo-capability-probe"], tilo-session = ["launcher:tilo-launcher=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "tilolang-process:tilolang-process@test=app-launch", "tilo-cli:tilo"], tilo-session-client = ["tilo-daemon:tilo-runtime=test-support,agents", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "tilo-cli:tilo"], pam-tilo = ["pam-tilo:cdylib:pam_tilo"], tilo-device-vpn = ["tilo-test-env:tilo-capability-probe"], tilo-install-helpers = ["tilo-test-env:tilo-capability-probe"], tilo-net = ["tilo-test-env:tilo-capability-probe"], tilo-runtime = ["tilo-test-env:tilo-capability-probe", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch"] }
+starts = { tilo-app-launch = ["launcher:tilo-launcher=dev-overrides"], tilo-daemon = ["tilo-test-env:tilo-capability-probe", "package-actions:app", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-device-identity = ["tilo-test-env:tilo-capability-probe"], tilo-extension = ["tilo-crypto:tilo-crypto"], tilo-files = ["tilo-test-env:tilo-capability-probe"], tilo-secrets = ["tilo-test-env:tilo-capability-probe"], tilo-identity = ["tilo-test-env:tilo-capability-probe"], tilo-runtime-portal = ["tilo-test-env:tilo-capability-probe"], linux-vm = ["tilo-test-env:tilo-capability-probe"], tilo-session = ["launcher:tilo-launcher=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "tilolang-process:tilolang-process@test=app-launch", "tilo-cli:tilo"], tilo-session-client = ["tilo-daemon:tilo-runtime=test-support,agents", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "tilo-cli:tilo"], pam-tilo = ["pam-tilo:cdylib:pam_tilo"], tilo-device-vpn = ["tilo-test-env:tilo-capability-probe"], tilo-install-helpers = ["tilo-test-env:tilo-capability-probe"], tilo-net = ["tilo-test-env:tilo-capability-probe"], tilo-runtime = ["tilo-test-env:tilo-capability-probe", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch"] }
 
 # The same packages' tests once per architecture: a result on one says nothing about the other.
 # It declares `unify` like `test`: these packages' shared libraries resolve as the whole builds of
@@ -198,7 +198,7 @@ wrapper = ["bash", "tools/ci/nextest.sh"]
 args = ["--locked", "--profile", "ci", "--tests"]
 unify = "workspace-unify"
 packages = [
-    "app-catalogue", "app-cli", "compat-service", "env-tools", "tilo-fs-native", "install",
+    "app-catalogue", "app-cli", "compat-service", "env-tools", "tilo-fs-native", "app",
     "launcher", "launcher-macos", "local-model-service", "tilo-runtime-bundle",
     "tilo-agent-session", "tilo-app-builder", "tilo-environment", "tilo-liveness",
     "tilo-oci-images", "tilo-sandbox", "tilo-sandbox-core", "tilo-device-steps", "tilolang-cli",
@@ -215,7 +215,7 @@ needs = ["font-seed"]
 # none builds it (tools/ci/nextest.sh, or the render helper's setup step, .config/nextest.toml),
 # and a shard names none. So is the capability probe a job of a package
 # .config/nextest-capabilities.toml names first.
-starts = { app-cli = ["install:tilo-install"], launcher = ["tilo-test-env:tilo-capability-probe"], windows-vm = ["tilo-test-env:tilo-capability-probe"], tilo-agent-session = ["tilolang-process:tilolang-process"], env-tools = ["tilo-test-env:tilo-capability-probe"], tilo-runtime-bundle = ["tilo-test-env:tilo-capability-probe"], ush = ["tilo-test-env:tilo-capability-probe"] }
+starts = { app-cli = [], launcher = ["tilo-test-env:tilo-capability-probe"], windows-vm = ["tilo-test-env:tilo-capability-probe"], tilo-agent-session = ["tilolang-process:tilolang-process"], env-tools = ["tilo-test-env:tilo-capability-probe"], tilo-runtime-bundle = ["tilo-test-env:tilo-capability-probe"], ush = ["tilo-test-env:tilo-capability-probe"] }
 matrix = { arch = ["x86_64", "aarch64"] }
 
 # The packages whose tests cost main a lot for what they catch: on main's newest head when t has
@@ -351,7 +351,7 @@ unify = "workspace-unify"
 trailing = ["-D", "warnings"]
 exclude = [
     "app-catalogue", "app-cli", "compat-service", "env-tools", "tilo-fs-native", "imager",
-    "install", "launcher", "launcher-macos", "local-model-service",
+    "app", "launcher", "launcher-macos", "local-model-service",
     "tilo-runtime-bundle", "tilo-agent-session", "tilo-app-builder",
     "tilo-environment", "tilo-liveness", "tilo-messaging-protocol", "tilo-oci-images",
     "tilo-sandbox", "tilo-sandbox-core", "tilo-device-steps", "tilolang-cli", "ush",
@@ -386,7 +386,7 @@ unify = "workspace-unify"
 trailing = ["-D", "warnings"]
 packages = [
     "app-catalogue", "app-cli", "compat-service", "env-tools", "tilo-fs-native", "imager",
-    "install", "launcher", "launcher-macos", "local-model-service",
+    "app", "launcher", "launcher-macos", "local-model-service",
     "tilo-runtime-bundle", "tilo-agent-session", "tilo-app-builder",
     "tilo-environment", "tilo-liveness", "tilo-oci-images", "tilo-sandbox", "tilo-sandbox-core",
     "tilo-device-steps", "tilolang-cli", "ush", "windows-vm",
@@ -463,7 +463,7 @@ args = ["--locked", "--all-targets"]
 unify = "workspace-unify"
 exclude = [
     "app-catalogue", "app-cli", "compat-service", "env-tools", "tilo-fs-native", "imager",
-    "install", "launcher", "launcher-macos", "local-model-service",
+    "app", "launcher", "launcher-macos", "local-model-service",
     "tilo-runtime-bundle", "tilo-agent-session", "tilo-app-builder",
     "tilo-environment", "tilo-liveness", "tilo-messaging-protocol", "tilo-oci-images",
     "tilo-sandbox", "tilo-sandbox-core", "tilo-device-steps", "tilolang-cli", "ush",
@@ -544,7 +544,7 @@ isolation = { nested = ["tilo-session", "tilo-daemon"] }
 needs = ["font-seed", "test-assets", "session-host", "app-open-tilolang"]
 # The programs it times are the ci profile's `timed-programs` setup step, not this family's
 # environment: there they would key every build script's and proc macro's cache entry by them.
-starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "install:tilo-install", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-session = ["launcher:tilo-launcher=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "tilolang-process:tilolang-process@test=app-launch", "tilo-cli:tilo"] }
+starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "package-actions:app", "launcher:tilo-launcher=dev-overrides", "tilolang-process:tilolang-process@test=app-launch", "ush:tilo-ush", "tilo-cli:tilo", "tilo-daemon:tilo-runtime=test-support,agents", "tilo-fs:fs", "discord:discord"], tilo-session = ["launcher:tilo-launcher=dev-overrides", "tilo-daemon:tilo-runtime=test-support,agents", "tilolang-process:tilolang-process@test=app-launch", "tilo-cli:tilo"] }
 heavy = true
 timed = true
 on = ["idle"]
@@ -2227,7 +2227,7 @@ packages = ["tilo-daemon"]
 # which runs the daemon in its own process, the launcher beside it and the tilolang process are
 # built `fast`.
 isolation = { nested = ["tilo-daemon"] }
-starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "install:tilo-install", "launcher:tilo-launcher@fast=dev-overrides", "tilolang-process:tilolang-process@fast=app-launch", "ush:tilo-ush"] }
+starts = { tilo-daemon = ["tilo-test-env:tilo-capability-probe", "package-actions:app", "launcher:tilo-launcher@fast=dev-overrides", "tilolang-process:tilolang-process@fast=app-launch", "ush:tilo-ush"] }
 # The sizes it runs at are the ci profile's `throughput` setup step, not this family's environment:
 # there they would key every build script's and proc macro's cache entry by them.
 
@@ -2337,7 +2337,7 @@ egress = { to = ["0.0.0.0/0", "::/0"] }
 # A tilolang app on the Mac, on the paths Linux runs it on: its window runs the instance in its own
 # process over the app's document, patches crossing a real channel and shared memory, and an
 # action a person's click runs is counted and named in history.
-run = "set -eu\n# The project's environment picks Mesa's Vulkan CPU driver for Linux; on the Mac wgpu picks Metal.\nunset WGPU_BACKEND WGPU_ADAPTER_NAME\nfonts=\"${TILO_TEST_CACHE_DIR:-$HOME/.cache/tilo/test-env}/font-artifacts\"\npython3 -I tools/font-catalog.py root crates/ui/ui-core/assets/fonts --scope fixtures --cache \"$fonts\"\nexport TILO_FONT_ASSET_CACHE=\"$fonts\" TILO_FONT_ASSETS_OFFLINE=1\n# The GStreamer this job builds with and stages beside the runtime: the build its need made\n# from pinned sources, put beside this job, never the node's Homebrew.\ngst=\"$(dirname \"${CARGO_TARGET_DIR:-$PWD/target}\")\"/given-target/macos/gstreamer\ntest -d \"$gst/prefix/lib/pkgconfig\" || { echo \"the GStreamer build is not beside this job: $gst\"; exit 1; }\nexport PATH=\"$gst/prefix/bin:$PATH\" DYLD_LIBRARY_PATH=\"$gst/prefix/lib\"\n# Only the build's own .pc files: the node's pkg-config would otherwise answer with its Homebrew stack.\nexport PKG_CONFIG_PATH=\"$gst/prefix/lib/pkgconfig\" PKG_CONFIG_LIBDIR=\"$gst/prefix/lib/pkgconfig\"\n# A program or test binary this job builds loads that prefix through its own relative path:\n# given-target always sits beside the build directory a binary lands in.\nexport RUSTFLAGS='-C link-arg=-Wl,-rpath,@loader_path/../../given-target/macos/gstreamer/prefix/lib -C link-arg=-Wl,-rpath,@loader_path/../../../given-target/macos/gstreamer/prefix/lib'\n# The channel and the shared memory every patch and module crosses, and the Seatbelt profile the\n# runtime confines an app with.\ncargo test --locked -p tilo-render-protocol --lib\ncargo test --locked -p launcher-macos --lib\n# A person's click runs the counter's action through the app's window and its tilolang host.\ncargo test --locked -p tilolang-process --test window hosted::counter -- --exact hosted::counter::a_persons_click_on_a_button_runs_the_action_and_history_names_them\n# The package built as a session installs it, opened by the runtime binary on its payload.\ncargo build --locked -p tilolang-cli --bin tilolang -p tilolang-process --bin tilolang-process --features tilolang-process/app-launch\nbin=${CARGO_TARGET_DIR:-$PWD/target}/debug\nexport XDG_STATE_HOME=\"$TMPDIR/state\"\n\"$bin/tilolang\" build apps/tl/counter --out \"$TMPDIR/built\"\npayload=$(ls -d \"$TMPDIR\"/built/*/payload | head -n 1)\ntest -s \"$payload/app.wasm\"\nTILO_APP_MODULE=\"$payload\" TILO_PACKAGE_ID=so.tilo.lang.counter \"$bin/tilolang-process\" --shots \"$TMPDIR/counter.png\"\ntest -s \"$TMPDIR/counter.png\"\n# Every package runs where its runtime runs, the Mac included.\nfor app in notes mail tube; do\n  \"$bin/tilolang\" build \"apps/tl/$app\" --out \"$TMPDIR/built-$app\"\n  for manifest in \"$TMPDIR/built-$app\"/*/manifest.toml; do\n    grep -qx 'platforms = \\[\"linux\", \"macos\", \"web\"\\]' \"$manifest\"\n  done\ndone\n# A Mac whose Tilo.app lists no runtime publisher installs no runtime; with the list, a runtime\n# only where it has code, and only from a publisher the list names.\ncargo test --locked -p install --test it runtime_package::a_runtime_installs_only_where_it_has_code_from_a_publisher_this_device_trusts -- --exact\n# Chat with the person's agent: they send from the composer, the agent's answer stands with its turn and author, a view it wrote is drawn in its message, and the person's answer to what it asks reaches the dispatch.\ncargo test --locked -p tilolang-process --test window hosted::chat -- --exact hosted::chat::a_person_writes_a_message_in_a_conversation_with_their_agent_and_sends_it\ncargo test --locked -p tilolang-process --test window hosted::chat -- --exact hosted::chat::an_agents_answer_stands_with_its_turn_and_author\ncargo test --locked -p tilolang-process --test window hosted::chat -- --exact hosted::chat::an_agents_written_view_is_drawn_inside_its_message\ncargo test --locked -p tilolang-process --test window hosted::chat -- --exact hosted::chat::an_agents_ask_shows_and_the_persons_answer_goes_to_the_dispatch\n# The tilolang runtime with the reviewed GStreamer closure relocated beside it, as its package\n# carries it, plays a clip: a decoded frame, a moving position and the app's action.\nrt=\"$TMPDIR/runtime\"\npython3 dist/macos/collection_local_runtime.py tilolang --binary \"$bin/tilolang-process\" --runtime \"$gst\" --out \"$rt\" >/dev/null\nfind \"$rt/lib/gstreamer/Frameworks\" \"$rt/lib/gstreamer/PlugIns\" \"$rt/lib/gstreamer/Helpers\" -type f -exec codesign -f -s - {} +\ncodesign -f -s - \"$rt/bin/tilolang-process\"\n# Nothing the runtime loads may come from the build node Homebrew: every dependency is\n# relative to the image that loads it.\nif /usr/bin/otool -L \"$rt/bin/tilolang-process\" \"$rt\"/lib/gstreamer/*/*.dylib | grep -q /opt/homebrew; then\n  echo \"the runtime closure still loads from the build node Homebrew\"\n  exit 1\nfi\npython3 dist/macos/runtime_plays.py --tilolang \"$bin/tilolang\" --runtime \"$rt\" --work \"$TMPDIR/plays\"\n"
+run = "set -eu\n# The project's environment picks Mesa's Vulkan CPU driver for Linux; on the Mac wgpu picks Metal.\nunset WGPU_BACKEND WGPU_ADAPTER_NAME\nfonts=\"${TILO_TEST_CACHE_DIR:-$HOME/.cache/tilo/test-env}/font-artifacts\"\npython3 -I tools/font-catalog.py root crates/ui/ui-core/assets/fonts --scope fixtures --cache \"$fonts\"\nexport TILO_FONT_ASSET_CACHE=\"$fonts\" TILO_FONT_ASSETS_OFFLINE=1\n# The GStreamer this job builds with and stages beside the runtime: the build its need made\n# from pinned sources, put beside this job, never the node's Homebrew.\ngst=\"$(dirname \"${CARGO_TARGET_DIR:-$PWD/target}\")\"/given-target/macos/gstreamer\ntest -d \"$gst/prefix/lib/pkgconfig\" || { echo \"the GStreamer build is not beside this job: $gst\"; exit 1; }\nexport PATH=\"$gst/prefix/bin:$PATH\" DYLD_LIBRARY_PATH=\"$gst/prefix/lib\"\n# Only the build's own .pc files: the node's pkg-config would otherwise answer with its Homebrew stack.\nexport PKG_CONFIG_PATH=\"$gst/prefix/lib/pkgconfig\" PKG_CONFIG_LIBDIR=\"$gst/prefix/lib/pkgconfig\"\n# A program or test binary this job builds loads that prefix through its own relative path:\n# given-target always sits beside the build directory a binary lands in.\nexport RUSTFLAGS='-C link-arg=-Wl,-rpath,@loader_path/../../given-target/macos/gstreamer/prefix/lib -C link-arg=-Wl,-rpath,@loader_path/../../../given-target/macos/gstreamer/prefix/lib'\n# The channel and the shared memory every patch and module crosses, and the Seatbelt profile the\n# runtime confines an app with.\ncargo test --locked -p tilo-render-protocol --lib\ncargo test --locked -p launcher-macos --lib\n# A person's click runs the counter's action through the app's window and its tilolang host.\ncargo test --locked -p tilolang-process --test window hosted::counter -- --exact hosted::counter::a_persons_click_on_a_button_runs_the_action_and_history_names_them\n# The package built as a session installs it, opened by the runtime binary on its payload.\ncargo build --locked -p tilolang-cli --bin tilolang -p tilolang-process --bin tilolang-process --features tilolang-process/app-launch\nbin=${CARGO_TARGET_DIR:-$PWD/target}/debug\nexport XDG_STATE_HOME=\"$TMPDIR/state\"\n\"$bin/tilolang\" build apps/tl/counter --out \"$TMPDIR/built\"\npayload=$(ls -d \"$TMPDIR\"/built/*/payload | head -n 1)\ntest -s \"$payload/app.wasm\"\nTILO_APP_MODULE=\"$payload\" TILO_PACKAGE_ID=so.tilo.lang.counter \"$bin/tilolang-process\" --shots \"$TMPDIR/counter.png\"\ntest -s \"$TMPDIR/counter.png\"\n# Every package runs where its runtime runs, the Mac included.\nfor app in notes mail tube; do\n  \"$bin/tilolang\" build \"apps/tl/$app\" --out \"$TMPDIR/built-$app\"\n  for manifest in \"$TMPDIR/built-$app\"/*/manifest.toml; do\n    grep -qx 'platforms = \\[\"linux\", \"macos\", \"web\"\\]' \"$manifest\"\n  done\ndone\n# A Mac whose Tilo.app lists no runtime publisher installs no runtime; with the list, a runtime\n# only where it has code, and only from a publisher the list names.\ncargo test --locked -p package-actions --test it installer::runtime_package::a_runtime_installs_only_where_it_has_code_from_a_publisher_this_device_trusts -- --exact\n# Chat with the person's agent: they send from the composer, the agent's answer stands with its turn and author, a view it wrote is drawn in its message, and the person's answer to what it asks reaches the dispatch.\ncargo test --locked -p tilolang-process --test window hosted::chat -- --exact hosted::chat::a_person_writes_a_message_in_a_conversation_with_their_agent_and_sends_it\ncargo test --locked -p tilolang-process --test window hosted::chat -- --exact hosted::chat::an_agents_answer_stands_with_its_turn_and_author\ncargo test --locked -p tilolang-process --test window hosted::chat -- --exact hosted::chat::an_agents_written_view_is_drawn_inside_its_message\ncargo test --locked -p tilolang-process --test window hosted::chat -- --exact hosted::chat::an_agents_ask_shows_and_the_persons_answer_goes_to_the_dispatch\n# The tilolang runtime with the reviewed GStreamer closure relocated beside it, as its package\n# carries it, plays a clip: a decoded frame, a moving position and the app's action.\nrt=\"$TMPDIR/runtime\"\npython3 dist/macos/collection_local_runtime.py tilolang --binary \"$bin/tilolang-process\" --runtime \"$gst\" --out \"$rt\" >/dev/null\nfind \"$rt/lib/gstreamer/Frameworks\" \"$rt/lib/gstreamer/PlugIns\" \"$rt/lib/gstreamer/Helpers\" -type f -exec codesign -f -s - {} +\ncodesign -f -s - \"$rt/bin/tilolang-process\"\n# Nothing the runtime loads may come from the build node Homebrew: every dependency is\n# relative to the image that loads it.\nif /usr/bin/otool -L \"$rt/bin/tilolang-process\" \"$rt\"/lib/gstreamer/*/*.dylib | grep -q /opt/homebrew; then\n  echo \"the runtime closure still loads from the build node Homebrew\"\n  exit 1\nfi\npython3 dist/macos/runtime_plays.py --tilolang \"$bin/tilolang\" --runtime \"$rt\" --work \"$TMPDIR/plays\"\n"
 requires = ["os=macos", "arch=arm64"]
 needs = ["build/macos-gstreamer"]
 # The program links a GStreamer prefix no other build has, so its crates and test binaries are
@@ -3833,7 +3833,7 @@ arch = ["x86_64", "aarch64"]
 name = "runtime-macos-app"
 # Installs packages (npm, PyPI, rustup) from hosts no fixed list names.
 egress = { to = ["0.0.0.0/0", "::/0"] }
-run = "set -eu\n# The project's environment picks Mesa's Vulkan CPU driver for Linux; on the Mac wgpu picks Metal.\nunset WGPU_BACKEND WGPU_ADAPTER_NAME\nrustup target add aarch64-apple-darwin x86_64-apple-darwin\nout=${CARGO_TARGET_DIR:-$PWD/target}/dist-macos\nrm -rf \"$out\"\ndist/macos/build-app.sh \"$out\"\ncargo build --locked --release -p install --bin tilo-install -p tilolang-cli --bin tilolang\nTILO_TAPP_TOOLS=\"${CARGO_TARGET_DIR:-$PWD/target}/release\" dist/macos/verify-app.sh \"$out/tilo-macos-universal.dmg\"\n"
+run = "set -eu\n# The project's environment picks Mesa's Vulkan CPU driver for Linux; on the Mac wgpu picks Metal.\nunset WGPU_BACKEND WGPU_ADAPTER_NAME\nrustup target add aarch64-apple-darwin x86_64-apple-darwin\nout=${CARGO_TARGET_DIR:-$PWD/target}/dist-macos\nrm -rf \"$out\"\ndist/macos/build-app.sh \"$out\"\ncargo build --locked --release -p package-actions --bin app -p tilolang-cli --bin tilolang\nTILO_TAPP_TOOLS=\"${CARGO_TARGET_DIR:-$PWD/target}/release\" dist/macos/verify-app.sh \"$out/tilo-macos-universal.dmg\"\n"
 requires = ["os=macos", "arch=arm64"]
 outputs = ["/target/dist-macos/tilo-macos-universal.*", "/target/dist-macos/tilo.rb"]
 on = ["dispatch"]
@@ -4161,7 +4161,7 @@ name = "session-host"
 # them), with `dev-overrides`. app-open-budget times this piece's tilo-session and tilo-launcher
 # (`TILO_TIMED_PROGRAMS`).
 run = "bash dist/dev/nested-session-build.sh --piece host /target/session-pieces/host"
-cargo = "build --locked --profile lounge-local -p tilo-session --bin tilo-session -p tilo-daemon --bin tilo-runtime -p launcher --bin tilo-launcher -p install --bin tilo-install -p ush --bin tilo-ush -p tilo-app-package-cli --bin tilo-app-package -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilo-control --bin tilo-control -p tilo-cli --bin tilo -p tilo-fs --bin fs -p projector-stand-in --bin projector-stand-in -p fake-model-providers --bin fake-model-providers -p nested-session-bus --bin nested-session-bus -p tilo-unlock-helper --bin tilo-unlock-helper -p tilo-model-gateway --bin tilo-model-gateway --features tilo-session/dev-overrides,tilo-daemon/dev-overrides,launcher/dev-overrides,install/dev-overrides,ush/dev-overrides,tilo-model-gateway/server,tilo-model-gateway/host-backend,tilo-model-gateway/local-models,tilo-model-gateway/runtime-client"
+cargo = "build --locked --profile lounge-local -p tilo-session --bin tilo-session -p tilo-daemon --bin tilo-runtime -p launcher --bin tilo-launcher -p package-actions --bin app -p ush --bin tilo-ush -p tilo-app-package-cli --bin tilo-app-package -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilo-control --bin tilo-control -p tilo-cli --bin tilo -p tilo-fs --bin fs -p projector-stand-in --bin projector-stand-in -p fake-model-providers --bin fake-model-providers -p nested-session-bus --bin nested-session-bus -p tilo-unlock-helper --bin tilo-unlock-helper -p tilo-model-gateway --bin tilo-model-gateway --features tilo-session/dev-overrides,tilo-daemon/dev-overrides,launcher/dev-overrides,package-actions/dev-overrides,ush/dev-overrides,tilo-model-gateway/server,tilo-model-gateway/host-backend,tilo-model-gateway/local-models,tilo-model-gateway/runtime-client"
 needs = ["font-seed", "test-assets"]
 env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
 on = ["warm"]
@@ -4234,7 +4234,7 @@ w="bash tools/ci/nextest.sh cargo build --message-format json --locked"
 $w --package tilo-daemon --bin tilo-runtime --features test-support,agents
 $w --package launcher --bin tilo-launcher --features dev-overrides
 $w --profile test --package tilolang-process --bin tilolang-process --features app-launch
-$w --package tilo-test-env --bin tilo-capability-probe --package install --bin tilo-install --package ush --bin tilo-ush --package tilo-cli --bin tilo --package tilo-fs --bin fs --package discord --bin discord
+$w --package tilo-test-env --bin tilo-capability-probe --package app --bin app --package ush --bin tilo-ush --package tilo-cli --bin tilo --package tilo-fs --bin fs --package discord --bin discord
 """
 cargo = "build --locked --package tilo-daemon --bin tilo-runtime --features test-support,agents"
 needs = ["font-seed", "test-assets"]
@@ -8871,7 +8871,7 @@ on = ["tag:v[0-9]*.[0-9]*.[0-9]*"]
 [[check]]
 name = "lounge-dev-app-programs"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-cargo = "build --locked --profile lounge-check -p install --bin tilo-install -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilolang-process --bin tilolang-process -p tilolang-cli --bin tilolang -p tilolang --bin tilolang-std"
+cargo = "build --locked --profile lounge-check -p package-actions --bin app -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilolang-process --bin tilolang-process -p tilolang-cli --bin tilolang -p tilolang --bin tilolang-std"
 run = "bash tools/ci/publish/lounge-app-programs.sh /target/publish/lounge-dev/app-programs lounge-check image"
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/lounge-dev/app-programs/**"]
@@ -8881,7 +8881,7 @@ on = ["dispatch"]
 [[check]]
 name = "lounge-check-app-programs"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-cargo = "build --locked --profile lounge-check -p install --bin tilo-install -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilolang-process --bin tilolang-process -p tilolang-cli --bin tilolang -p tilolang --bin tilolang-std"
+cargo = "build --locked --profile lounge-check -p package-actions --bin app -p tilo-runtime-bundle --bin tilo-runtime-bundle -p tilolang-process --bin tilolang-process -p tilolang-cli --bin tilolang -p tilolang --bin tilolang-std"
 run = "bash tools/ci/publish/lounge-app-programs.sh /target/publish/lounge-check/app-programs lounge-check"
 requires = ["arch=x86_64"]
 outputs = ["/target/publish/lounge-check/app-programs/**"]

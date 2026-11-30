@@ -442,12 +442,12 @@ pub(crate) fn watch_into(
 }
 
 /// The id each package a build of `dir` reads compiles as on the device this tool runs on, by the
-/// app's own id: what `tilolang build --dev` asks, and what `tilo-install install --dev` then
+/// app's own id: what `tilolang build --dev` asks, and what `app install --dev` then
 /// installs each under. Empty for a package whose sources declare no app: its own build's errors
 /// say what is wrong with them.
 ///
 /// # Errors
-/// The daemon cannot be reached or refused, or its `tilo-install` cannot be run.
+/// The daemon cannot be reached or refused, or its `app` cannot be run.
 pub fn dev_ids(dir: &Path, search: &[PathBuf]) -> Result<Vec<(String, String)>, String> {
     declared_apps(dir, search)?
         .into_iter()

@@ -182,7 +182,7 @@ case ${1:-} in
     # The components' files come from os/components.toml: the guest names a
     # component and cannot place a file of its own choosing. Every layer of
     # those components lands, whatever layer a file sits in: a program, the
-    # image's consumer programs (`tilo-install`, `tilo-runtime-bundle`) and the
+    # image's consumer programs (`app`, `tilo-runtime-bundle`) and the
     # interface declaration the session and the launcher read. Only the `direct`
     # font tree is left out, which the catalog prepares below. Their programs
     # are the compiled tree's, built once with the guest's apps and Browser and
@@ -202,7 +202,7 @@ case ${1:-} in
     test -x "$out/usr/bin/tilo-session"
     test -x "$out/usr/bin/tilo"
     test -x "$out/usr/libexec/tilo/tilo-launcher"
-    test -x "$out/usr/libexec/tilo/tilo-install"
+    test -x "$out/usr/bin/app"
     test -x "$out/usr/libexec/tilo/tilo-runtime-bundle"
     test -s "$out/usr/share/tilo/system-interfaces.toml"
     test -s "$out"/usr/share/fonts/tilo/manifest.toml

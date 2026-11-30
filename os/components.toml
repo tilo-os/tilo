@@ -335,18 +335,6 @@ files = [
 # ---- Session: package management and user services -------------------------
 
 [[component]]
-name = "install"
-kind = "userspace"
-scope = "session"
-packages = ["install"]
-bins = ["tilo-install"]
-layer = "desktop-binaries"
-files = [
-  { from = "tilo-install", to = "/usr/libexec/tilo/tilo-install", mode = "0755", layer = "consumer-programs" },
-  { link = "../libexec/tilo/tilo-install", to = "/usr/bin/tilo-install" },
-]
-
-[[component]]
 name = "app-package"
 kind = "userspace"
 scope = "session"
@@ -380,7 +368,7 @@ files = [
 name = "app-cli"
 kind = "userspace"
 scope = "session"
-packages = ["app-cli"]
+packages = ["package-actions"]
 bins = ["app"]
 # The store's update run is this component's own binary, so the units that
 # start it travel with it and a swap restarts them.

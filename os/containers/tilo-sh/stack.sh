@@ -2241,7 +2241,7 @@ start_native_server() {
   # The apps the workspace runs, installed into this server's own store as a
   # device installs the packages it is given (install-apps.sh): once per set of
   # packages this context carries, and again when a build changes them.
-  TILO_INSTALL="$lounge/bin/tilo-install" TILO_RUNTIME_BUNDLE_DIR="$lounge/runtimes" \
+  TILO_INSTALL="$lounge/bin/app" TILO_RUNTIME_BUNDLE_DIR="$lounge/runtimes" \
     sh "$lounge/install-apps.sh" "$lounge/packages" "$state/$name/apps" >&2 \
     || die 'could not install the apps the workspace runs'
   { private_env "$name" "$lounge/bin"

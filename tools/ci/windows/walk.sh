@@ -27,9 +27,9 @@ case "$mode" in
     use_windows_sdk x86_64 "$sdk"
     cargo xwin build --locked -p tilo-daemon --features test-support \
       --bin tilo-runtime-unconfined-test --target "$target"
-    cargo xwin build --locked -p install --bin tilo-install --target "$target"
+    cargo xwin build --locked -p package-actions --bin app --target "$target"
     rm -rf -- "$out" && mkdir -p "$out/apps"
-    for program in tilo-runtime-unconfined-test tilo-install; do
+    for program in tilo-runtime-unconfined-test app; do
       install -m 0644 "${CARGO_TARGET_DIR:-target}/$target/debug/$program.exe" "$out/$program.exe"
     done
     # The tilolang runtime, carried beside the daemon as a shipping one carries it.

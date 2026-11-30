@@ -79,8 +79,8 @@ fn update(home: &Path, key: &SigningKey, tapp: &Path) -> (bool, String) {
 
 fn run(home: &Path, key: &SigningKey, args: &[&std::ffi::OsStr]) -> (bool, String) {
     let publisher = hex::encode(key.verifying_key().to_bytes());
-    let mut command = Command::new(tilo_test_env::package_binary!("tilo-install"));
-    crate::support::offline(&mut command, &home.join("data"));
+    let mut command = Command::new(tilo_test_env::package_binary!("app"));
+    crate::installer::support::offline(&mut command, &home.join("data"));
     let out = command
         .env_clear()
         .env("PATH", std::env::var("PATH").unwrap_or_default())
@@ -90,7 +90,7 @@ fn run(home: &Path, key: &SigningKey, args: &[&std::ffi::OsStr]) -> (bool, Strin
         .args(args)
         .args(["--require-publisher", publisher.as_str()])
         .output_locked()
-        .expect("spawn tilo-install");
+        .expect("spawn app");
     (
         out.status.success(),
         format!(

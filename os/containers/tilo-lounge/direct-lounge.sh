@@ -217,10 +217,10 @@ start_lounge() {
   # volume's store as a device's are (TILO_LOUNGE_APPS, when the check has them).
   lounge_apps=${TILO_LOUNGE_APPS:-}
   if [[ -n $lounge_apps ]]; then
-    [[ -x $lounge_apps/bin/tilo-launcher && -x $lounge_apps/bin/tilo-install && -d $lounge_apps/packages ]] \
+    [[ -x $lounge_apps/bin/tilo-launcher && -x $lounge_apps/bin/app && -d $lounge_apps/packages ]] \
       || lounge_fail "TILO_LOUNGE_APPS names no apps in $lounge_apps"
     cp "$lounge_apps/bin/tilo-launcher" "$work/bin/"
-    TILO_INSTALL="$lounge_apps/bin/tilo-install" TILO_RUNTIME_BUNDLE_DIR="$lounge_apps/runtimes" \
+    TILO_INSTALL="$lounge_apps/bin/app" TILO_RUNTIME_BUNDLE_DIR="$lounge_apps/runtimes" \
       sh "$lounge_here/install-apps.sh" "$lounge_apps/packages" "$volume/apps" >&2 \
       || lounge_fail 'could not install the apps the workspace runs'
     # The runtimes the apps execute, where a device keeps the ones it fetched:

@@ -27,13 +27,6 @@ use crate::instance::package_identities;
 use crate::launch::{Launch, Open};
 use crate::workspace::Workspace;
 
-/// Where `tilo-launcher` is installed.
-const INSTALLED_LAUNCHER: &str = "/usr/libexec/tilo/tilo-launcher";
-/// Where a distribution build puts it.
-const DISTRIBUTION_LAUNCHER: &str = "/usr/libexec/tilo-launcher";
-/// Its name beside an executable that was built next to it.
-const LAUNCHER_NAME: &str = "tilo-launcher";
-
 /// What kind of app a plan starts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -210,20 +203,12 @@ pub struct PlanContext<'a> {
 }
 
 impl PlanContext<'_> {
-    /// The launcher installed here, if any: beside this executable first,
-    /// as a build tree has it, then where the image installs it.
+    /// The launcher installed here, if any: the one lookup every program that starts a launch
+    /// makes ([`launcher::installed_binary`]).
     #[must_use]
     pub fn find_launcher() -> Option<PathBuf> {
-        let beside = std::env::current_exe()
-            .ok()
-            .and_then(|exe| exe.parent().map(|dir| dir.join(LAUNCHER_NAME)));
-        beside
-            .into_iter()
-            .chain([
-                PathBuf::from(INSTALLED_LAUNCHER),
-                PathBuf::from(DISTRIBUTION_LAUNCHER),
-            ])
-            .find(|path| path.is_file())
+        let launcher = launcher::installed_binary();
+        launcher.is_file().then_some(launcher)
     }
 }
 
@@ -329,8 +314,18 @@ impl Planned {
         };
         let mut planned =
             Self::planned_package(package, launcher, ordered.open, ordered.visitor, context)?;
-        planned.args.push("--expected-package-hash".to_owned());
-        planned.args.push(ordered.package_hash.to_owned());
+        let at = planned
+            .args
+            .iter()
+            .rposition(|arg| arg == "--")
+            .unwrap_or(planned.args.len());
+        planned.args.splice(
+            at..at,
+            [
+                "--expected-package-hash".to_owned(),
+                ordered.package_hash.to_owned(),
+            ],
+        );
         planned.ticket = Some(ordered.ticket);
         Ok(planned)
     }
@@ -365,54 +360,45 @@ impl Planned {
         // What the person may do in this app here is the device's to decide
         // when the action reaches it, so the app is handed no policy to decide
         // with.
-        let mut args = vec![
-            "run".to_owned(),
-            "--manifest".to_owned(),
-            package.manifest.display().to_string(),
-            "--payload-root".to_owned(),
-            package.payload_root.display().to_string(),
-        ];
+        let mut run = launcher::command::RunArgs {
+            manifest: package.manifest.to_path_buf(),
+            payload_root: package.payload_root.to_path_buf(),
+            app_id: Some(package.id.to_owned()),
+            capabilities,
+            grants: granted,
+            trusted_identities: context.identity.clone(),
+            ..launcher::command::RunArgs::default()
+        };
         if context.workspace.is_workspace() {
-            args.push("--workspace-id".to_owned());
-            args.push(context.workspace.id.clone());
+            run.workspace_id = Some(context.workspace.id.clone());
         }
-        // Always passed, so the launcher checks every capability against
-        // this id rather than trusting the file to already be filtered.
-        args.push("--app-id".to_owned());
-        args.push(package.id.to_owned());
         // What a window has and a connector has not: a connector is the app's origin half, which
         // draws nothing, opens nothing and reads no record (`docs/architecture/apps.md` §1), and
         // the launcher refuses a display or an open beside `--tilolang-connector`.
         let window = context.connector.is_none();
         if window && let Some(socket) = &context.environment.wayland_socket {
-            args.push("--wayland-socket".to_owned());
-            args.push(socket.display().to_string());
-        }
-        if let Some(path) = &capabilities {
-            args.push("--capabilities".to_owned());
-            args.push(path.display().to_string());
-        }
-        if let Some(path) = &granted {
-            args.push("--grants".to_owned());
-            args.push(path.display().to_string());
-        }
-        if let Some(path) = &context.identity {
-            args.push("--identity".to_owned());
-            args.push(path.display().to_string());
+            run.wayland_socket = Some(socket.clone());
         }
         if window && let Some(node) = &context.render_node {
-            args.push("--render-node".to_owned());
-            args.push(node.display().to_string());
+            run.render_node = Some(node.clone());
         }
         if window {
-            args.extend(Self::open_args(open, visitor));
+            match open {
+                Some(Open::File(path)) => run.open = Some(path.clone()),
+                Some(Open::Uri(uri)) => {
+                    run.open_uri = Some(uri.clone());
+                    // A window opened for whoever works the record rather than for the person:
+                    // it browses as a visitor, with none of their sign-ins.
+                    run.open_as_visitor = visitor;
+                }
+                None => {}
+            }
         }
         if let Some(origin) = context.connector {
             // The app's connector for `origin`, not a window: the process runs the origin's
             // connector in the sandbox the manifest declares for it
             // (`launcher::run::LaunchOptions::tilolang_connector`).
-            args.push("--tilolang-connector".to_owned());
-            args.push(origin.to_owned());
+            run.tilolang_connector = Some(origin.to_owned());
         }
         let mut env = if window {
             context.environment.variables()
@@ -435,8 +421,9 @@ impl Planned {
         // for a launch without them, so a package needing one warns instead
         // of failing to start.
         if !serves_services(&env) {
-            args.push("--no-services".to_owned());
+            run.no_services = true;
         }
+        let args = run.to_argv();
         Ok(Self {
             app: package.id.to_owned(),
             title: package.title.to_owned(),
@@ -451,27 +438,6 @@ impl Planned {
 
     /// What a window opens: the file at its path, or the URI, browsing as a visitor when it is
     /// opened for whoever works the record rather than for the person.
-    fn open_args(open: Option<&Open>, visitor: bool) -> Vec<String> {
-        let mut args = Vec::new();
-        match open {
-            Some(Open::File(path)) => {
-                args.push("--open".to_owned());
-                args.push(path.display().to_string());
-            }
-            Some(Open::Uri(uri)) => {
-                args.push("--open-uri".to_owned());
-                args.push(uri.clone());
-                if visitor {
-                    // A window opened for whoever works the record rather than
-                    // for the person: it browses as a visitor, with none of
-                    // their sign-ins.
-                    args.push("--open-as-visitor".to_owned());
-                }
-            }
-            None => {}
-        }
-        args
-    }
 
     /// A spare window in `workspace` on `runtimes`: a window of no app yet.
     ///
@@ -821,15 +787,16 @@ mod tests {
                 "/home/you/.local/share/tilo/apps/so.tilo.notes/manifest.toml",
                 "--payload-root",
                 "/home/you/.local/share/tilo/apps/so.tilo.notes/payload",
+                "--no-services",
+                "--wayland-socket",
+                "/run/user/1000/wayland-4",
                 "--workspace-id",
                 "workspace-9",
                 "--app-id",
                 "so.tilo.notes",
-                "--wayland-socket",
-                "/run/user/1000/wayland-4",
                 "--open",
                 "/home/you/notes.tilo-note",
-                "--no-services",
+                "--",
             ]
         );
         assert_eq!(
@@ -886,13 +853,14 @@ mod tests {
                 "/home/you/.local/share/tilo/apps/so.tilo.mail/m.toml",
                 "--payload-root",
                 "/home/you/.local/share/tilo/apps/so.tilo.mail/p",
+                "--no-services",
                 "--workspace-id",
                 "workspace-9",
                 "--app-id",
                 "so.tilo.mail",
                 "--tilolang-connector",
                 "imap",
-                "--no-services",
+                "--",
             ],
             "the launcher's connector launch, and none of a window's flags"
         );

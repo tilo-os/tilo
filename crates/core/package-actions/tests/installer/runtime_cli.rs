@@ -1,4 +1,4 @@
-//! `tilo-install runtime …` through the built binary, each test with its own `XDG_DATA_HOME`.
+//! `app runtime …` through the built binary, each test with its own `XDG_DATA_HOME`.
 //!
 //! `--from` points the bundle producer at a fixture host root, so the tests do not depend on the
 //! runner's `/lib64` layout.
@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::Command;
 use tilo_test_env::SpawnUnderEnvLock as _;
 
-use crate::support::{install_bin, offline};
+use crate::installer::support::{install_bin, offline};
 
 /// The CLI's output for `args`, with the bundle store under `xdg`.
 fn cli(xdg: &Path, args: &[&str]) -> std::process::Output {

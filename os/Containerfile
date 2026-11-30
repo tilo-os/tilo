@@ -851,14 +851,14 @@ RUN --mount=type=secret,id=publisher_identity \
     TAPP_BUDGET="$([ "$TILO_RUST_LTO" = off ] && echo report || echo enforce)" \
     EXPECTED_PUBKEY="${TILO_APP_COLLECTION_PUBLISHER}" \
     PKG_BIN=/out/tilo-app-package \
-    INSTALL_BIN=/out/tilo-install \
+    INSTALL_BIN=/out/app \
     BUNDLE_BIN=/out/tilo-runtime-bundle \
     SHIM_BIN=/out/tilo-cli-shim \
     PUBKEY_OUT=/out/app-publisher.hex \
     RUNTIME_ID="tilo-runtime/$(cat /out/runtime-version)" \
     /build/os/scripts/pack-apps.sh \
     && python3 /usr/local/libexec/tilo-signed-records.py name-trees /usr/share/tilo-apps \
-    && /out/tilo-install --offline-store /usr/share/tilo-apps verify \
+    && /out/app --offline-store /usr/share/tilo-apps verify \
     && rm -rf /out/language-runtime-packages
 
 # Buildah leaves the env-runtime mount out of the layer cache key; this ARG keys it on ENV_RUNTIME_REF.
@@ -873,7 +873,7 @@ ARG ENV_RUNTIME_REF
 RUN --mount=type=bind,from=env-runtime,source=/,target=/tilo-env-runtime,ro \
     --mount=type=bind,source=os/scripts/hardlink-identical.py,target=/run/tilo-hardlink-identical.py,ro \
     /build/os/scripts/install-env-runtime.sh /tilo-env-runtime/env-runtime \
-      /usr/share/tilo-apps /usr/share/tilo-apps /out/tilo-install \
+      /usr/share/tilo-apps /usr/share/tilo-apps /out/app \
     && python3 /run/tilo-hardlink-identical.py /usr/share/tilo-apps/pkgs /usr/share/tilo-apps/trees \
     && (cd / && find usr/lib/tilo-runtime usr/share/tilo-apps out/language-packs -type f -print0 \
         | LC_ALL=C sort -z | xargs -0 sha256sum) | sha256sum | cut -c1-64 > /out/payload-digest

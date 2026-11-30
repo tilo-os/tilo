@@ -324,7 +324,7 @@ pub struct Package {
     /// ```
     ///
     /// A missing entry for the host's arch means "no build available";
-    /// `tilo-install` refuses the install with a clear error.
+    /// `app` refuses the install with a clear error.
     #[serde(default)]
     pub isa: IsaRequirements,
     /// `[package.dev]` — this package is a development build: the device whose developer built

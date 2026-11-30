@@ -8,7 +8,7 @@
 #                layout, or an empty one: the runtime the same t run built
 #                from this tree's os/Containerfile.env-runtime and sealed with
 #                a throwaway key (tools/ci/publish/env-runtime.sh dev)
-#   INSTALL_BIN  tilo-install
+#   INSTALL_BIN  app
 #   OUT          what the dev image copies in: OUT/tree, the runtime's tree, and
 #                OUT/record, its signed record and the trusted publishers; both
 #                empty when the image under it ships a runtime

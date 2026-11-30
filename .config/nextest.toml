@@ -124,10 +124,10 @@ platform = { host = 'cfg(target_os = "linux")' }
 filter = "package(tilo-session)"
 setup = "session-siblings"
 
-# The device daemon's process tests ask this computer's `tilo-install`, a program of another
+# The device daemon's process tests ask this computer's `app`, a program of another
 # package, for a development build's id, as a dev session's build asks it.
 [scripts.setup.install-siblings]
-command = ["bash", "tools/build-sibling-binaries.sh", "install:tilo-install"]
+command = ["bash", "tools/build-sibling-binaries.sh", "package-actions:app"]
 
 [[profile.default.scripts]]
 platform = { host = 'cfg(target_os = "linux")' }

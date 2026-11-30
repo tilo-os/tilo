@@ -2,14 +2,14 @@
 //! it a package manager rather than an unpacker: it knows its runtime bundle, and it tells the
 //! publisher's files from the user's data.
 //!
-//! Every test runs `tilo-install` with `XDG_DATA_HOME` and `XDG_CONFIG_HOME` in a tempdir.
+//! Every test runs `app` with `XDG_DATA_HOME` and `XDG_CONFIG_HOME` in a tempdir.
 
 use std::path::{Path, PathBuf};
 
 use ed25519_dalek::SigningKey;
 use tilo_app_package::Manifest;
 
-use crate::support::{build_tapp, fresh_key};
+use crate::installer::support::{build_tapp, fresh_key};
 
 /// A package that declares no runtime bundle.
 fn manifest_src(version: &str, pub_hex: &str, runtime: Option<&str>) -> String {
@@ -133,9 +133,9 @@ impl Env {
     }
 
     fn cmd(&self, args: &[&str]) -> (bool, String, String) {
-        let mut cmd = crate::support::cmd(self.home.path());
+        let mut cmd = crate::installer::support::cmd(self.home.path());
         cmd.args(args);
-        crate::support::run(cmd)
+        crate::installer::support::run(cmd)
     }
 
     fn seed_state(&self) {
@@ -860,7 +860,7 @@ tilo_test_env::scenario! {
     }
 }
 
-/// While the device runs, `tilo-install` only asks this computer's daemon: with no daemon to ask
+/// While the device runs, `app` only asks this computer's daemon: with no daemon to ask
 /// it says so, and where an image build writes instead, rather than writing the store itself.
 #[test]
 fn changes_are_asked_of_the_daemon() {
@@ -871,7 +871,7 @@ fn changes_are_asked_of_the_daemon() {
     let runtime = env.home.path().join("runtime");
     std::fs::create_dir_all(&runtime).unwrap();
     let ask = |args: &[&str]| {
-        let mut command = Command::new(crate::support::install_bin());
+        let mut command = Command::new(crate::installer::support::install_bin());
         command
             .env_clear()
             .env("HOME", env.home.path())
@@ -879,7 +879,7 @@ fn changes_are_asked_of_the_daemon() {
             .env("XDG_DATA_HOME", env.xdg_data())
             .env("XDG_RUNTIME_DIR", &runtime)
             .args(args);
-        crate::support::run(command)
+        crate::installer::support::run(command)
     };
 
     for asked in [

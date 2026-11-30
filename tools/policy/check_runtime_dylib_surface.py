@@ -64,9 +64,9 @@ DENIED = {
     "tilo-fs": "the FUSE filesystem daemon",
     "fuser": "the FUSE filesystem daemon's kernel binding",
     "launcher": "the sandbox launcher",
-    "app-cli": "the install and registry CLI",
+    "app-cli": "the registry client the installer reads",
+
     "tilo-app-registry": "the registry client edges behind the installer",
-    "install": "the package installer (tilo-install)",
     "iroh": "the peer transport, owned by the runtime daemon",
     "iroh-blobs": "the content store's transfer protocol",
     "tilo-runtime": "the per-user runtime daemon",

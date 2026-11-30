@@ -1,4 +1,4 @@
-//! How a program of the person's (`app`, `tilo-install`) asks this computer's daemon for a
+//! How a program of the person's (`app`) asks this computer's daemon for a
 //! change over its native endpoint: an app installed, updated, kept or removed is the action of
 //! the workspace's tree (`workspace/apps…`), whose every device then follows it, and a package
 //! file it names is handed to the workspace first. So a change from a terminal is the same
@@ -24,7 +24,7 @@ use tilo_actions::remote::{
 use tilo_actions::{ActionAddress, InvocationId, InvocationUpdate};
 
 /// The variable naming the workspace, by its id, a change from a terminal is made in: `tilo -w
-/// <workspace> app …` hands it on, and `app --workspace` and `tilo-install --workspace` set it
+/// <workspace> app …` hands it on, and `app --workspace` sets it
 /// for their own process.
 pub const WORKSPACE_ENV: &str = "TILO_APP_WORKSPACE";
 

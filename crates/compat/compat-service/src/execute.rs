@@ -351,7 +351,7 @@ fn sandbox_program(
     if x11 {
         wrapped.extend(["windows-x11-sandbox".into(), "--".into()]);
         if audio_graph.is_some() {
-            wrapped.push(crate::plan::TILO_LAUNCHER.into());
+            wrapped.push(crate::plan::tilo_launcher());
         }
     }
     if let Some(graph) = audio_graph {
@@ -370,10 +370,7 @@ fn sandbox_program(
     } else {
         wrapped.push(BWRAP.into());
         wrapped.extend(bwrap_argv.iter().map(Into::into));
-        (
-            std::path::PathBuf::from(crate::plan::TILO_LAUNCHER),
-            wrapped,
-        )
+        (crate::plan::tilo_launcher(), wrapped)
     };
     if let Some(proxy) = network_proxy {
         let mut behind: Vec<std::ffi::OsString> = [
@@ -388,7 +385,7 @@ fn sandbox_program(
         .into_iter()
         .collect();
         behind.extend(args);
-        return (crate::plan::TILO_LAUNCHER.into(), behind);
+        return (crate::plan::tilo_launcher(), behind);
     }
     (program, args)
 }
@@ -500,7 +497,7 @@ mod tests {
         assert_eq!(args, ["--die-with-parent"]);
         let lease = std::path::Path::new("/lease");
         let (program, args) = sandbox_program(None, Some(lease), false, &bwrap_argv);
-        assert_eq!(program, std::path::Path::new(crate::plan::TILO_LAUNCHER));
+        assert_eq!(program, crate::plan::tilo_launcher().as_path());
         assert_eq!(
             args,
             [
@@ -514,13 +511,13 @@ mod tests {
         );
         // The display is added to the sandbox's own arguments, past the audio graph's.
         let (program, args) = sandbox_program(None, Some(lease), true, &bwrap_argv);
-        assert_eq!(program, std::path::Path::new(crate::plan::TILO_LAUNCHER));
+        assert_eq!(program, crate::plan::tilo_launcher().as_path());
         assert_eq!(
             args,
             [
                 "windows-x11-sandbox",
                 "--",
-                crate::plan::TILO_LAUNCHER,
+                launcher.as_str(),
                 "windows-audio",
                 "--graph",
                 "/lease",
@@ -534,7 +531,7 @@ mod tests {
             control: "/keeper/network-proxy-control".into(),
         };
         let (program, args) = sandbox_program(Some(&proxy), Some(lease), false, &bwrap_argv);
-        assert_eq!(program, std::path::Path::new(crate::plan::TILO_LAUNCHER));
+        assert_eq!(program, crate::plan::tilo_launcher().as_path());
         assert_eq!(
             args,
             [
@@ -544,7 +541,7 @@ mod tests {
                 "--control",
                 "/keeper/network-proxy-control",
                 "--",
-                crate::plan::TILO_LAUNCHER,
+                launcher.as_str(),
                 "windows-audio",
                 "--graph",
                 "/lease",

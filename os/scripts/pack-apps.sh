@@ -115,7 +115,7 @@ trap cleanup_stage EXIT
 IDENTITY_JSON="${IDENTITY_JSON:-$STAGE/publisher.json}"
 PUBKEY_OUT="${PUBKEY_OUT:-}"
 PKG_BIN="${PKG_BIN:-$BIN_DIR/tilo-app-package}"
-INSTALL_BIN="${INSTALL_BIN:-$BIN_DIR/tilo-install}"
+INSTALL_BIN="${INSTALL_BIN:-$BIN_DIR/app}"
 BUNDLE_BIN="${BUNDLE_BIN:-$BIN_DIR/tilo-runtime-bundle}"
 SHIM_BIN="${SHIM_BIN:-$BIN_DIR/tilo-cli-shim}"
 COHORT_APPS="${COHORT_APPS:-}"

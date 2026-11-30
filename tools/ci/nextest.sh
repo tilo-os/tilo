@@ -140,11 +140,11 @@ fi
 # shellcheck source=tools/ci/handed.sh
 source "$root/tools/ci/handed.sh"
 
-# The app-cli trust tests execute the installer, which no package depends on. A run
+# The app trust tests execute the installer in-process. A run
 # handed it has it where the build left it, beside the tests' own build.
-if (( runs_tests )) && tests app-cli; then
-    path=$(handed_bin tilo-install)
-    [[ -n $path ]] || cargo build --locked -p install --bin tilo-install
+if (( runs_tests )) && tests package-actions; then
+    path=$(handed_bin app)
+    [[ -n $path ]] || cargo build --locked -p package-actions --bin app
 fi
 
 # A task's programs run in the tilolang host's own program, which the session and an agent's

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Walk the Windows daemon under Wine as a person and their agent use it.
 
-The daemon starts as a person's computer starts it, with no profile named, so `tilo-install`
+The daemon starts as a person's computer starts it, with no profile named, so `app`
 reaches it as it reaches a shipping one. Video is installed from its package, signed by a
 publisher no one vouches for, as a person installs their own app. Then, through the daemon's
 MCP endpoint (`--connect`), as an agent:
@@ -121,10 +121,10 @@ def walk(walk_dir: Path, clip: Path, out: Path) -> None:
         apps = sorted((walk_dir / "apps").glob("*.tapp"), key=lambda tapp: tapp.name == "video.tapp")
         for tapp in apps:
             installed = subprocess.run(
-                ["wine", str(walk_dir / "tilo-install.exe"), "install", "--allow-self-signed",
+                ["wine", str(walk_dir / "app.exe"), "install", "--allow-self-signed",
                  windows_path(tapp)],
                 capture_output=True, text=True, timeout=600, check=False)
-            print(f"--> tilo-install {tapp.name}\n{installed.stdout}{installed.stderr}", flush=True)
+            print(f"--> app {tapp.name}\n{installed.stdout}{installed.stderr}", flush=True)
             if installed.returncode != 0:
                 raise Failed(f"{tapp.name} did not install")
 

@@ -336,7 +336,7 @@ class TestEnvironmentSetupTests(unittest.TestCase):
         # another package, for a development build's id, as a dev session's build asks it.
         install = scripts.pop("install-siblings")
         self.assertEqual(install["command"], ["bash", "tools/build-sibling-binaries.sh",
-                                              "install:tilo-install"])
+                                              "package-actions:app"])
         for profile in ("default", "ci"):
             rules = [rule for rule in config["profile"][profile]["scripts"]
                      if "install-siblings" in setups(rule)]

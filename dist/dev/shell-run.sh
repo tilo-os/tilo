@@ -119,7 +119,7 @@ elif ((build)); then
         -p tilo-daemon --bin tilo-runtime \
         -p tilolang-cli --bin tilolang -p tilolang --bin tilolang-std \
         -p tilo-control --bin tilo-control \
-        -p launcher --bin tilo-launcher -p install --bin tilo-install \
+        -p launcher --bin tilo-launcher -p package-actions --bin app \
         -p tilo-app-package-cli --bin tilo-app-package \
         -p nested-session-bus --bin nested-session-bus \
         -p tilo-fs --bin fs \

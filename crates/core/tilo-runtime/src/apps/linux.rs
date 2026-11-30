@@ -641,18 +641,17 @@ fn command(
     let runtime_dir = service_directory(sockets)
         .map_err(|error| format!("refusing to launch: the launcher's services: {error}"))?;
     let mut command = Command::new(&launcher);
-    command
-        .arg("run")
-        .arg("--manifest")
-        .arg(&app.manifest_path)
-        .arg("--payload-root")
-        .arg(&app.payload_root)
-        .arg("--workspace-id")
-        .arg(workspace)
-        .arg("--app-id")
-        .arg(app.app_id.as_str())
-        .arg("--expected-package-hash")
-        .arg(&original.package_hash);
+    command.args(
+        launcher::command::RunArgs {
+            manifest: app.manifest_path.clone(),
+            payload_root: app.payload_root.clone(),
+            workspace_id: Some(workspace.to_owned()),
+            app_id: Some(app.app_id.as_str().to_owned()),
+            expected_package_hash: Some(original.package_hash.clone()),
+            ..launcher::command::RunArgs::default()
+        }
+        .to_argv(),
+    );
     // The person's grants for this app, in the file the launcher reads them
     // from: the same one a desktop session writes.
     let capabilities = launcher::capabilities::write_capability_file(

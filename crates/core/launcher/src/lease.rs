@@ -195,7 +195,7 @@ fn runtime_versions(manifest: &ManifestView, opts: &LaunchOptions, root: &Path) 
 mod tests {
     //! An app opened while it is being updated, interleaved deterministically: the
     //! update (a store install of v2 on another runtime build, then the collection
-    //! `tilo-install` runs after every change, with no grace) runs at each point of the
+    //! `app gc` runs after every change, with no grace) runs at each point of the
     //! launch, and whatever the launch goes on to mount must be whole.
 
     use std::path::{Path, PathBuf};
@@ -232,7 +232,7 @@ mod tests {
             self.dir.path().join("runtimes")
         }
 
-        /// `tilo-install update`: v2 replaces v1, then the collection after the change.
+        /// `app update`: v2 replaces v1, then the collection after the change.
         fn update(&self) {
             self.store
                 .install(

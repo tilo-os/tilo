@@ -17,7 +17,7 @@ cd "$repo_root"
 rm -rf "$out"
 mkdir -p "$out/bin" "$out/fonts"
 cp "$binaries/tilo-runtime" "$binaries/discord-worker" "$binaries/tilo" \
-  "$apps/bin/tilo-launcher" "$apps/bin/tilolang-process" "$apps/bin/tilo-install" "$out/bin/"
+  "$apps/bin/tilo-launcher" "$apps/bin/tilolang-process" "$apps/bin/app" "$out/bin/"
 cp -a "$apps/runtimes" "$apps/packages" "$apps/runtime-publishers.txt" "$out/"
 cp -a "$fonts/." "$out/fonts/"
 # Every version of each built-in app's compiled surface the apps' history holds, one

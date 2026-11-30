@@ -47,8 +47,8 @@ COPY runtime-publishers.txt /etc/tilo/runtime-bundle-trusted-publishers.txt
 # the installer are this build's alone, mounted for the one step.
 COPY --chmod=0755 install-apps.sh /usr/local/bin/tilo-lounge-install-apps
 RUN --mount=type=bind,source=packages,target=/run/tilo-packages,ro \
-    --mount=type=bind,source=bin/tilo-install,target=/run/tilo-install,ro \
-    TILO_INSTALL=/run/tilo-install TILO_RUNTIME_BUNDLE_DIR=/usr/lib/tilo-runtime \
+    --mount=type=bind,source=bin/app,target=/run/app,ro \
+    TILO_INSTALL=/run/app TILO_RUNTIME_BUNDLE_DIR=/usr/lib/tilo-runtime \
     TILO_LAUNCHER_PATH=/usr/local/bin/tilo-launcher \
     /usr/local/bin/tilo-lounge-install-apps /run/tilo-packages /usr/share/tilo-apps \
   && rm -f /usr/local/bin/tilo-lounge-install-apps

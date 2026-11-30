@@ -73,108 +73,10 @@ struct Cli {
 )]
 enum Cmd {
     /// Run a package directly from an unpacked payload + manifest.
-    Run {
-        /// Path to the package manifest (TOML).
-        #[arg(long)]
-        manifest: PathBuf,
-        /// Refuse if the actual signed installation differs from this root.
-        #[arg(long)]
-        expected_package_hash: Option<String>,
-        /// Directory containing the unpacked package payload.
-        #[arg(long)]
-        payload_root: PathBuf,
-        /// Explicit runtime bundle path.
-        #[arg(long)]
-        runtime: Option<PathBuf>,
-        /// Skip well-known service-socket resolution; required services warn instead of failing.
-        #[arg(long)]
-        no_services: bool,
-        /// Bind the minimum host libs a dynamically-linked ELF needs.
-        #[arg(long, hide = true)]
-        minimal_libs: bool,
-        /// Escape hatch: fall back to `--minimal-libs` when the manifest declares a runtime but no
-        /// bundle is installed.
-        #[arg(long)]
-        allow_missing_runtime: bool,
-        /// Accept an unsigned runtime bundle.
-        #[arg(long)]
-        allow_unsigned_runtime: bool,
-        /// Require the runtime bundle's publisher to equal this Ed25519 pubkey (hex); by default any
-        /// signed publisher is accepted.
-        #[arg(long)]
-        require_runtime_publisher: Option<String>,
-        /// Host Wayland socket path the app should connect to.
-        #[arg(long)]
-        wayland_socket: Option<PathBuf>,
-        /// Workspace (collaboration workspace) this launch belongs to, forwarded as `TILO_WORKSPACE_ID`
-        /// — the cluster id CRDT deltas are addressed to, so two apps with the same value can
-        /// collaborate.
-        #[arg(long)]
-        workspace_id: Option<String>,
-        /// JSON file holding the capabilities (`Vec<CapOverride>`) the user granted, written by the
-        /// compositor before spawning.
-        #[arg(long)]
-        capabilities: Option<PathBuf>,
-        /// JSON file holding what the person gave this app a choice on, written by the session
-        /// before spawning: each bound into the sandbox at its reference.
-        #[arg(long)]
-        grants: Option<PathBuf>,
-        #[command(flatten)]
-        file_locations: Box<FileLocationArgs>,
-        /// App id the caller launched; must equal the manifest's package id.
-        #[arg(long)]
-        app_id: Option<String>,
-        /// The DRM render node the compositor renders on.
-        #[arg(long)]
-        render_node: Option<PathBuf>,
-        /// A document for the app to open on start, as `argv[1]`.
-        #[arg(long)]
-        open: Option<PathBuf>,
-        /// A validated URI for the app to handle.
-        #[arg(long, conflicts_with = "open")]
-        open_uri: Option<String>,
-        /// Open `--open-uri` in a window that browses as a visitor, without the person's sign-ins: the
-        /// app is handed `runtime_portal::process_link::VISITOR_WINDOW_FLAG` after the address.
-        #[arg(long, requires = "open_uri")]
-        open_as_visitor: bool,
-        /// Launch this package's headless entrypoint as a desktop-managed service.
-        #[arg(long, conflicts_with_all = ["wayland_socket", "open", "open_uri"])]
-        service: bool,
-        /// A tilolang app's connector for the origin named (`imap`), not a window: the process the
-        /// session runs for an app whose types hold an outside service's resources, with the socket its
-        /// instances attach over (`LaunchOptions::tilolang_connector`).
-        #[arg(long, conflicts_with_all = ["service", "wayland_socket", "open", "open_uri"])]
-        tilolang_connector: Option<String>,
-        /// The connection to the app's origin connector the device's daemon made, handed to this
-        /// process as the `tilolang-origin-reader` service (`LaunchOptions::tilolang_origin_reader`).
-        #[arg(long, conflicts_with_all = ["service", "tilolang_connector"])]
-        tilolang_origin_reader: bool,
-        /// A service whose connection the device's daemon made for this launch and hands it with
-        /// the release, in the order named (`LaunchOptions::handed_services`): the launch connects
-        /// none of these by path.
-        #[arg(long = "handed-service", hide = true)]
-        handed_services: Vec<String>,
-        /// A directory a capture writes into, as the device that started it opened it: one
-        /// directory descriptor is released with the launch per `--capture-write`, in the same
-        /// order, because a launch started as another account cannot reach the path
-        /// (`LaunchOptions::capture_writes`).
-        #[arg(long = "capture-write", hide = true)]
-        capture_writes: Vec<PathBuf>,
-        /// The app store the daemon that decided this launch resolved the app in: the launch
-        /// verifies the app against it, never against the store its own environment names
-        /// (`LaunchOptions::apps_store`).
-        #[arg(long = "apps-data-dir", hide = true)]
-        apps_data_dir: Option<PathBuf>,
-        /// Its system store, when it reads one.
-        #[arg(long = "apps-system-dir", hide = true)]
-        apps_system_dir: Option<PathBuf>,
-        /// Trusted service argv, forwarded verbatim after the entrypoint.
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        rest: Vec<String>,
-    },
+    Run(launcher::command::RunArgs),
     /// Launch a CLI command from an already-installed package.
     RunInstalled {
-        /// Reverse-DNS package id, as printed by `tilo-install list`.
+        /// Reverse-DNS package id, as printed by `app list`.
         #[arg(long, alias = "pkg")]
         package: String,
         /// Which command from `[cli].commands` was invoked, forwarded as `TILO_CLI_COMMAND`.
@@ -586,7 +488,7 @@ fn main() -> ExitCode {
 const fn starts_an_app(command: &Cmd) -> bool {
     matches!(
         command,
-        Cmd::Run { .. }
+        Cmd::Run(_)
             | Cmd::RunInstalled { .. }
             | Cmd::Exec { .. }
             | Cmd::MachineApp(_)
@@ -602,9 +504,7 @@ fn dispatch_command(command: Cmd) -> ExitCode {
         launcher::priority::leave_session_protection();
     }
     match command {
-        command @ Cmd::Run { .. } => {
-            run_cli_args(command).map_or(ExitCode::FAILURE, run_gui_command)
-        }
+        Cmd::Run(args) => run_gui_command(args),
         Cmd::RunInstalled {
             package,
             command,
@@ -904,72 +804,6 @@ fn take_fd(fd: std::os::fd::RawFd) -> std::io::Result<std::os::fd::OwnedFd> {
     Ok(taken)
 }
 
-/// The arguments of a `run` command; `None` for any other command.
-fn run_cli_args(command: Cmd) -> Option<RunCliArgs> {
-    let Cmd::Run {
-        manifest,
-        expected_package_hash,
-        payload_root,
-        runtime,
-        no_services,
-        minimal_libs,
-        allow_missing_runtime,
-        allow_unsigned_runtime,
-        require_runtime_publisher,
-        wayland_socket,
-        workspace_id,
-        capabilities,
-        grants,
-        file_locations,
-        app_id,
-        render_node,
-        open,
-        open_uri,
-        open_as_visitor,
-        service,
-        tilolang_connector,
-        tilolang_origin_reader,
-        handed_services,
-        capture_writes,
-        apps_data_dir,
-        apps_system_dir,
-        rest,
-    } = command
-    else {
-        return None;
-    };
-    Some(RunCliArgs {
-        manifest,
-        expected_package_hash,
-        payload_root,
-        runtime,
-        no_services,
-        minimal_libs,
-        allow_missing_runtime,
-        allow_unsigned_runtime,
-        require_runtime_publisher,
-        wayland_socket,
-        workspace_id,
-        capabilities,
-        grants,
-        trusted_identities: file_locations.trusted_identities,
-        app_id,
-        render_node,
-        open,
-        open_uri,
-        open_as_visitor,
-        service,
-        tilolang_connector,
-        tilolang_origin_reader,
-        handed_services,
-        capture_writes,
-        apps_data_dir,
-        apps_system_dir,
-        rest,
-    })
-}
-
-/// Keep the libraries of this person's own runtimes resident until SIGTERM
 /// (`launcher::runtime_resident`, "A runtime a person installed").
 fn runtime_resident_user() -> ExitCode {
     use launcher::runtime_resident as resident;
@@ -1136,52 +970,6 @@ fn list_apps(json: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-#[derive(Debug, clap::Args)]
-struct FileLocationArgs {
-    /// Host-staged governance identity projection; read-only and Files only.
-    #[arg(long)]
-    trusted_identities: Option<PathBuf>,
-}
-
-/// Every field of [`Cmd::Run`], bundled so [`run_gui_command`] doesn't count against clippy's argument
-/// limit — this is argv plumbing, not a sandbox policy struct (see [`ExecArgs`] below for the same
-/// pattern).
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "each bool is an independent CLI flag mirrored 1:1 from Cmd::Run; grouping them would just move the same four toggles into a sub-struct destructured back apart at the one call site"
-)]
-struct RunCliArgs {
-    manifest: PathBuf,
-    expected_package_hash: Option<String>,
-    payload_root: PathBuf,
-    runtime: Option<PathBuf>,
-    no_services: bool,
-    minimal_libs: bool,
-    allow_missing_runtime: bool,
-    allow_unsigned_runtime: bool,
-    require_runtime_publisher: Option<String>,
-    wayland_socket: Option<PathBuf>,
-    workspace_id: Option<String>,
-    capabilities: Option<PathBuf>,
-    /// What the person gave this app a choice on, as the session wrote it: bound into the app's
-    /// sandbox at each reference.
-    grants: Option<PathBuf>,
-    trusted_identities: Option<PathBuf>,
-    app_id: Option<String>,
-    render_node: Option<PathBuf>,
-    open: Option<PathBuf>,
-    open_uri: Option<String>,
-    open_as_visitor: bool,
-    service: bool,
-    tilolang_connector: Option<String>,
-    tilolang_origin_reader: bool,
-    handed_services: Vec<String>,
-    capture_writes: Vec<PathBuf>,
-    apps_data_dir: Option<PathBuf>,
-    apps_system_dir: Option<PathBuf>,
-    rest: Vec<String>,
-}
-
 /// What the person gave this app a choice on, as the session wrote it. A file that does not read
 /// grants the app nothing, which narrows the sandbox rather than widening it.
 fn granted_from(path: Option<PathBuf>) -> Vec<launcher::run::GrantedPath> {
@@ -1205,7 +993,7 @@ fn granted_from(path: Option<PathBuf>) -> Vec<launcher::run::GrantedPath> {
 
 /// Build [`LaunchOptions`] from the `run` subcommand's flags and launch either the package's GUI
 /// entrypoint or its explicitly requested managed-service entrypoint.
-fn run_gui_command(args: RunCliArgs) -> ExitCode {
+fn run_gui_command(args: launcher::command::RunArgs) -> ExitCode {
     warn_deprecated_minimal_libs(args.minimal_libs);
     let opts = LaunchOptions {
         expected_package_hash: args.expected_package_hash,
@@ -1268,7 +1056,7 @@ fn warn_deprecated_minimal_libs(minimal_libs: bool) {
         eprintln!(
             "tilo-launcher: --minimal-libs is deprecated. \
              Prefer a manifest `runtime = \"tilo-runtime/<v>\"` declaration \
-             plus `tilo-install runtime install --version <v> --from-host`."
+             plus `app runtime install --version <v> --from-host`."
         );
     }
 }
@@ -1412,10 +1200,10 @@ fn find_current(
     if unmet.is_empty() {
         return Ok(found);
     }
-    let describe = tilo_app_package::interfaces::describe_unmet(&unmet);
+    let describe = registry_types::interfaces::describe_unmet(&unmet);
     if unmet
         .iter()
-        .any(|unmet| unmet.behind() != tilo_app_package::interfaces::Behind::Package)
+        .any(|unmet| unmet.behind() != registry_types::interfaces::Behind::Package)
     {
         eprintln!(
             "tilo-launcher: {package} needs a newer Tilo ({describe}). \
@@ -1439,7 +1227,7 @@ fn find_current(
     }
     eprintln!(
         "tilo-launcher: waiting for an update from {package}'s developer: no build fits this Tilo yet ({}).",
-        tilo_app_package::interfaces::describe_unmet(&unmet)
+        registry_types::interfaces::describe_unmet(&unmet)
     );
     Err(ExitCode::from(LAUNCH_LATER))
 }
@@ -1459,7 +1247,7 @@ fn find_held(
         Ok(None) => {
             eprintln!(
                 "tilo-launcher: package {package} is not installed. \
-                 Run `tilo-install list` to see what is."
+                 Run `app list` to see what is."
             );
             Err(ExitCode::from(2))
         }

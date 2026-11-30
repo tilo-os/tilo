@@ -18,7 +18,7 @@ use crate::mounts::InUse;
 use crate::registry::{InstalledPackage, Registry};
 
 /// The store's size cap when nothing configures one: the app host's
-/// `--max-store-bytes` default, and what `tilo-install gc` applies.
+/// `--max-store-bytes` default, and what `app gc` applies.
 pub const DEFAULT_MAX_STORE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -101,7 +101,7 @@ pub struct Removed {
 
 /// A handle on one package store root. Cheap; every mutation takes the
 /// store's lock for its own duration, so a long-lived handle (the app host)
-/// never blocks another process (`tilo-install`) between operations.
+/// never blocks another process (`app`) between operations.
 #[derive(Clone, Debug)]
 pub struct PackageStore {
     layout: Layout,

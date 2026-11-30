@@ -11,7 +11,7 @@ pub(crate) fn verified_launch_installation(
     payload_root: &Path,
     expected: &str,
 ) -> Result<ManifestView, LaunchError> {
-    // Read on every launch, as `tilo-install run` does: a publisher the workspace
+    // Read on every launch, as a launch does: a publisher the workspace
     // revoked after install must not keep launching from the shell.
     let revoked = workspace_revocations();
     verified_launch_publisher_against(installed, manifest_path, payload_root, expected, &revoked)

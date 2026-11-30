@@ -6,7 +6,6 @@
 
 use std::process::{Command, ExitCode, ExitStatus};
 
-use app_cli::install::tilo_install_bin;
 use clap::Subcommand;
 
 /// `app trust …`: whose packages this person accepts without asking.
@@ -99,13 +98,14 @@ pub fn exit_code(status: std::io::Result<ExitStatus>) -> ExitCode {
     }
 }
 
-/// Run `tilo-install` with `args`, its output the person's: the reads it answers.
+/// Run the package installer with `args` in this process, its output the person's: the reads
+/// it answers.
 pub fn installer<I, S>(args: I) -> ExitCode
 where
     I: IntoIterator<Item = S>,
-    S: AsRef<std::ffi::OsStr>,
+    S: AsRef<str>,
 {
-    exit_code(Command::new(tilo_install_bin()).args(args).status())
+    crate::install_cmd::run(args)
 }
 
 /// Show what the workspace answered a change from this terminal with, or why it refused.
@@ -188,11 +188,15 @@ pub fn runtime(cmd: RuntimeStoreCmd) -> ExitCode {
         RuntimeStoreCmd::Image {
             cmd: ImageCmd::Add { tapp, publisher },
         } => {
-            let mut args = vec!["image".into(), "add".into(), tapp.into_os_string()];
+            let mut args = vec![
+                "image".to_owned(),
+                "add".to_owned(),
+                tapp.to_string_lossy().into_owned(),
+            ];
             if let Some(publisher) = publisher {
-                args.extend(["--publisher".into(), publisher.into()]);
+                args.extend(["--publisher".to_owned(), publisher]);
             }
-            installer::<_, std::ffi::OsString>(args)
+            installer(args)
         }
         RuntimeStoreCmd::Image {
             cmd: ImageCmd::Remove { id },
@@ -200,19 +204,10 @@ pub fn runtime(cmd: RuntimeStoreCmd) -> ExitCode {
     }
 }
 
-/// The launcher, which knows what runs: beside this program in a
-/// development build, Tilo OS's own, else the one on `PATH`.
+/// The launcher, which knows what runs: the one lookup every launcher caller makes
+/// ([`launcher::installed_binary`]).
 fn launcher_bin() -> std::path::PathBuf {
-    const INSTALLED: &str = "/usr/libexec/tilo/tilo-launcher";
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("tilo-launcher")))
-        .filter(|sibling| sibling.is_file())
-        .or_else(|| {
-            let installed = std::path::PathBuf::from(INSTALLED);
-            installed.is_file().then_some(installed)
-        })
-        .unwrap_or_else(|| "tilo-launcher".into())
+    launcher::installed_binary()
 }
 
 /// `app running`: the apps running in this session, with their memory,

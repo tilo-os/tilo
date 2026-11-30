@@ -1,4 +1,4 @@
-//! The `tilo-install` trust flags end to end, on `.tapp` files built in-process (the package CLI
+//! The `app` trust flags end to end, on `.tapp` files built in-process (the package CLI
 //! would be a circular workspace dependency) and driven through the built binary with
 //! `XDG_CONFIG_HOME` and `XDG_DATA_HOME` in a tempdir.
 
@@ -12,7 +12,7 @@ use tilo_app_package::trust::{
 };
 use tilo_app_package::{Manifest, SigningIdentity, pack};
 
-use crate::support::{build_tapp, fresh_key};
+use crate::installer::support::{build_tapp, fresh_key};
 
 const SAMPLE_APP_MANIFEST_TEMPLATE: &str = r#"
 [package]
@@ -125,7 +125,7 @@ impl TestEnv {
     }
 
     fn cli(&self, arguments: &[&str]) -> (bool, String, String) {
-        let mut cmd = crate::support::cmd(self.home.path());
+        let mut cmd = crate::installer::support::cmd(self.home.path());
         let (attestors, revoked) = &*self.trust.borrow();
         let trust = serde_json::json!({
             "attestors": attestors
@@ -140,7 +140,7 @@ impl TestEnv {
         });
         cmd.env("TILO_WORKSPACE_TRUST", trust.to_string());
         cmd.args(arguments);
-        crate::support::run(cmd)
+        crate::installer::support::run(cmd)
     }
 
     /// The output of installing `tapp` with `extra`. Every install here is about signature policy, so

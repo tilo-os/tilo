@@ -1,4 +1,4 @@
-//! `tilo-install gc` and the collection after every change, through the real binary: runtime builds
+//! `app gc` and the collection after every change, through the real binary: runtime builds
 //! no installed package runs on go, pinned and freshly installed ones stay, and a crash halfway
 //! through a collection is finished by the next change.
 

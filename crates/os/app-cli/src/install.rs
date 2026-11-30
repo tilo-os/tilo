@@ -159,34 +159,6 @@ pub fn staging_dir() -> Option<PathBuf> {
     Some(staged)
 }
 
-pub const INSTALL_BIN_ENV: &str = "TILO_INSTALL_BIN";
-
-/// The installer binary. [`INSTALL_BIN_ENV`] overrides it in a developer
-/// build only (see [`package_store::dev_env`]), matching the compositor's
-/// launcher resolution; a release build runs Tilo OS's own, else the one on
-/// `PATH`.
-pub fn tilo_install_bin() -> String {
-    tilo_install_bin_from(package_store::dev_env::dev_override(INSTALL_BIN_ENV))
-}
-
-/// [`tilo_install_bin`] given the override the build's check let through.
-fn tilo_install_bin_from(allowed_override: Option<std::ffi::OsString>) -> String {
-    allowed_override
-        .and_then(|value| value.into_string().ok())
-        .unwrap_or_else(installed_install_bin)
-}
-
-/// Where Tilo OS keeps `tilo-install`; elsewhere (another distribution, a
-/// development build) it is found on `PATH`.
-fn installed_install_bin() -> String {
-    const INSTALLED: &str = "/usr/libexec/tilo/tilo-install";
-    if Path::new(INSTALLED).is_file() {
-        INSTALLED.to_owned()
-    } else {
-        "tilo-install".to_owned()
-    }
-}
-
 /// Ask the workspace to run the version `app` is, as a registry offers it: no file
 /// moves here, every device of the workspace fetches it from the registries and checks it
 /// against what the workspace recorded. The runtime it runs on, when this device lacks it, is
@@ -311,8 +283,8 @@ pub fn ensure_runtime(
             None => InstallError::Refused {
                 detail: format!(
                     "{package_id} needs the runtime {runtime}, which this computer does not have \
-                     and no repository it can reach offers. Install the runtime package with \
-                     `tilo-install install <runtime.tapp>`, or an app from the Store that brings it"
+                     and no repository it can reach offers. Install the runtime package from a \
+                     .tapp file, or an app from the Store that brings it"
                 ),
             },
         });
@@ -1158,18 +1130,10 @@ mod tests {
     use super::*;
 
     tilo_test_env::scenario! {
-        fn the_installer_is_invoked_and_reported_exactly;
+        fn the_release_is_named_and_reported_exactly;
 
-        phase the_installer_invocation_is_fixed_and_never_relaxes_signatures;
+        phase the_release_never_relaxes_signatures;
         {
-            {
-                use package_store::dev_env::dev_override_from;
-                let guarded = dev_override_from(false, INSTALL_BIN_ENV, Some("/tmp/evil-install".into()));
-                assert_eq!(tilo_install_bin_from(guarded), installed_install_bin());
-                let honoured =
-                    dev_override_from(true, INSTALL_BIN_ENV, Some("/dev/tilo-install".into()));
-                assert_eq!(tilo_install_bin_from(honoured), "/dev/tilo-install");
-            }
             {
                 let publisher = "ab".repeat(32);
                 let root = "cd".repeat(32);

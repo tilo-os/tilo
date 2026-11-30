@@ -1,6 +1,6 @@
 //! The changes a device makes to its package cache ([`Change`]): what its daemon's actions do
 //! (`devices/<device>/packages`, [`published`]), what it does itself for the apps its workspaces
-//! name, and what an OS image build does in-process (`tilo-install --offline-store`), where there
+//! name, and what an OS image build does in-process (`app --offline-store`), where there
 //! is no device to ask. All call [`apply`]: one implementation, its entries ([`Entry`]) differing
 //! only in where the files a change names are. Writing a package is
 //! [`package_store::installer`]'s; this decides which writes a change makes and says what they did.
@@ -41,7 +41,7 @@ pub struct HostFile {
     pub file: Uploaded,
 }
 
-/// The trust a change gives a package, as `tilo-install`'s flags state it.
+/// The trust a change gives a package, as `app`'s flags state it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trust {
     #[serde(default)]
@@ -878,7 +878,7 @@ fn install(
         if registers_host_search {
             register_search_providers(said);
         }
-        said.line(format!("run with:  tilo-install run {}", selected.id));
+        said.line(format!("open it with:  app open {}", selected.id));
     }
     Ok(())
 }
@@ -1538,7 +1538,7 @@ fn remove_runtime(version: &str, said: &mut Said) -> Result<(), Error> {
     } else {
         said.line(format!(
             "removed runtime bundle: tilo-runtime/{version}; a running app still has it \
-             mounted, so its files go once that app closes (`tilo-install gc`)"
+             mounted, so its files go once that app closes (`app gc`)"
         ));
     }
     Ok(())
@@ -1614,8 +1614,8 @@ mod tests {
     #[test]
     fn the_persons_own_program_in_a_seat_installs_one_and_an_agents_session_does_not() {
         let program = Caller::local_person(String::from("person"))
-            .from_program("tilo-install")
-            .handed_by_seat(7, "tilo-install");
+            .from_program("app")
+            .handed_by_seat(7, "app");
         assert!(
             super::dev_build_admitted(&program, true).is_ok(),
             "the person's own program in a seat of their computer installs one"

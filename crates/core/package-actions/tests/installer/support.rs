@@ -1,4 +1,4 @@
-//! What the `tilo-install` end-to-end tests share: the binary, the keys and the `.tapp` builder.
+//! What the package installer's end-to-end tests share: the `app` binary, the keys and the `.tapp` builder.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -9,7 +9,7 @@ use tilo_app_package::{Manifest, SigningIdentity, pack};
 use tilo_test_env::SpawnUnderEnvLock as _;
 
 pub fn install_bin() -> PathBuf {
-    tilo_test_env::package_binary!("tilo-install")
+    tilo_test_env::package_binary!("app")
 }
 
 /// A new signing key and the hex of its public key.
@@ -35,7 +35,7 @@ pub fn build_tapp(
     packed.id()
 }
 
-/// `tilo-install` pointed at the data and config dirs under `home`: nothing of the ambient
+/// `app` pointed at the data and config dirs under `home`: nothing of the ambient
 /// environment, the XDG dirs or `HOME` gets in.
 pub fn cmd(home: &Path) -> Command {
     let mut cmd = Command::new(install_bin());
@@ -56,7 +56,7 @@ pub fn offline(cmd: &mut Command, data_home: &Path) {
 }
 
 pub fn run(mut cmd: Command) -> (bool, String, String) {
-    let out = cmd.output_locked().expect("spawn tilo-install");
+    let out = cmd.output_locked().expect("spawn app");
     (
         out.status.success(),
         String::from_utf8_lossy(&out.stdout).to_string(),

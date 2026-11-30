@@ -13,9 +13,9 @@
 #   DATA_DIR     the system store's registry directory, where the runtime's
 #                publisher is recorded in `image-publishers` so later runtimes
 #                and tools from the same publisher are trusted too
-#   INSTALL_BIN  tilo-install
+#   INSTALL_BIN  app
 #
-# The runtime goes through `tilo-install image add`, the change every image
+# The runtime goes through `app image add`, the change every image
 # takes (made in this process for the store being built, `--offline-store`):
 # its signature, its publisher and its tree are checked exactly as on a
 # device. A SOURCE without a runtime for this architecture (a build with no

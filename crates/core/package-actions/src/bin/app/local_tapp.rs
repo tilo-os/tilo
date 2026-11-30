@@ -5,22 +5,16 @@
 //! person trusts installs; a valid signature from a self-signed or unknown
 //! publisher asks once, naming the publisher as unverified. With no terminal
 //! to ask on, that is refused unless `--yes` is given. The installer stays
-//! the one verifier: `tilo-install check` says who signed the file, and each
-//! device's package cache verifies the same bytes again when it installs the
-//! version the workspace records.
+//! the one verifier: it says who signed the file here, and each device's
+//! package cache verifies the same bytes again when it installs the version
+//! the workspace records.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
-use std::time::Duration;
+use std::process::ExitCode;
 
-use app_cli::install::{DownloadProgress, staging_dir, tilo_install_bin};
+use app_cli::install::{DownloadProgress, staging_dir};
 use clap::Args;
-
-/// How long `tilo-install check` may take on one file, and the most of its answer kept: the
-/// verdict is a short JSON object, and a wedged checker is not left holding the caller.
-const CHECK_TIMEOUT: Duration = Duration::from_secs(300);
-const CHECK_OUTPUT: usize = 8 * 1024 * 1024;
 
 /// How a package file is accepted; shared by `install` and `update --from`.
 #[derive(Debug, Args, Clone, Default)]
@@ -58,22 +52,6 @@ impl FileTrust {
         .into_iter()
         .find_map(|(given, flag)| given.then_some(flag))
     }
-
-    /// The `tilo-install check` flags these options are.
-    fn check_args(&self) -> Vec<String> {
-        let mut args = Vec::new();
-        for (flag, value) in [
-            ("--require-publisher", &self.require_publisher),
-            ("--require-package-root", &self.require_package_root),
-            ("--require-attestor", &self.require_attestor),
-        ] {
-            if let Some(value) = value {
-                args.push(flag.to_owned());
-                args.push(value.clone());
-            }
-        }
-        args
-    }
 }
 
 /// Whether `source` names a package file or a link to one rather than an
@@ -92,7 +70,7 @@ fn is_url(source: &str) -> bool {
     source.starts_with("https://") || source.starts_with("http://")
 }
 
-/// What `tilo-install check` says about a file.
+/// What the package installer says about a file.
 #[derive(Debug, serde::Deserialize)]
 pub struct Verdict {
     pub id: String,
@@ -142,21 +120,19 @@ fn fetch(source: &str, on_progress: &mut dyn FnMut(DownloadProgress)) -> Result<
     Ok(staged)
 }
 
-/// Ask `tilo-install` who signed `path`.
+/// Ask the package installer who signed `path`, in this process.
 fn check(path: &Path, trust: &FileTrust) -> Result<Verdict, String> {
-    let mut command = Command::new(tilo_install_bin());
-    command.arg("check").arg(path).args(trust.check_args());
-    let output = bounded_command::run_prepared(command, None, CHECK_OUTPUT, CHECK_TIMEOUT)
-        .map_err(|error| format!("could not run tilo-install: {error}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(stderr
-            .trim()
-            .trim_start_matches("tilo-install: ")
-            .to_owned());
-    }
-    serde_json::from_slice(&output.stdout)
-        .map_err(|error| format!("tilo-install's verdict was unreadable: {error}"))
+    let flags = crate::install_cmd::TrustFlags {
+        require_package_root: trust.require_package_root.clone(),
+        require_publisher: trust.require_publisher.clone(),
+        require_attestor: trust.require_attestor.clone(),
+        // Self-signed is a verdict here, not a refusal: the person is asked below, and
+        // `--yes` answers for them.
+        allow_self_signed: true,
+    };
+    let verdict = crate::install_cmd::file_verdict(path, &flags)?;
+    serde_json::from_value(verdict)
+        .map_err(|error| format!("the installer's verdict was unreadable: {error}"))
 }
 
 /// The one sentence naming an unverified publisher.

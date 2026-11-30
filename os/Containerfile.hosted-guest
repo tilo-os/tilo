@@ -196,14 +196,14 @@ RUN export TILO_IMAGE_BUILD=1 \
        TILOLANG_BIN=/out/tilolang \
        RUNTIME_ROOT=/usr/lib/tilo-runtime \
        TAPP_BUDGET=report \
-       PKG_BIN=/out/tilo-app-package INSTALL_BIN=/out/tilo-install \
+       PKG_BIN=/out/tilo-app-package INSTALL_BIN=/out/app \
        BUNDLE_BIN=/out/tilo-runtime-bundle SHIM_BIN=/out/tilo-cli-shim \
        PUBKEY_OUT=/out/app-publisher.hex \
        RUNTIME_ID="tilo-runtime/$(cat /out/runtime-version)" \
        /build/os/scripts/pack-apps.sh \
     && python3 /build/os/scripts/signed-records.py name-trees /usr/share/tilo-apps \
     && python3 /build/os/scripts/signed-records.py store /usr/share/tilo-apps /signatures/usr/share/tilo-apps \
-    && TILO_APPS_DATA_DIR=/usr/share/tilo-apps /out/tilo-install verify
+    && TILO_APPS_DATA_DIR=/usr/share/tilo-apps /out/app verify
 # The publishers this build's own bundles were signed with, which the launcher
 # checks a runtime bundle against before it mounts one.
 RUN mkdir -p /etc/tilo \
