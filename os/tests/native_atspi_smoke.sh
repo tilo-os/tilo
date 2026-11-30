@@ -564,12 +564,18 @@ sys.stdout.buffer.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBB
       wait_for_names "$backup_later"
       click_named "$backup_later"
       # The media codecs step appears only where the codec pack is offered. A new
-      # identity ends on the welcome (a joined device's on "Device added").
+      # identity ends on the welcome (a joined device's on "Device added"). Its
+      # way on without the pack reads "Not now", or "Skip" where the status
+      # could not be read.
       for _ in $(seq 1 400); do
         collect_tree || { sleep 0.05; continue; }
         node_named "Welcome to Tilo" >/dev/null && break
         if node_named "Not now" >/dev/null; then
           click_named "Not now"
+          break
+        fi
+        if node_named "Skip" >/dev/null; then
+          click_named "Skip"
           break
         fi
         sleep 0.05
