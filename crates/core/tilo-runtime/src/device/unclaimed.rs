@@ -60,6 +60,22 @@ const HEARING: Duration = Duration::from_millis(100);
 /// follows the call sees it move, and a stage that takes long is never mistaken for a daemon
 /// that stopped answering.
 const REPORTING: Duration = Duration::from_secs(2);
+/// How long a founding waits for the person's services to run before it says they did not. The
+/// start of their part bounds each of its own steps, the workspace it founds included, so a part
+/// that has not run by then is broken, not slow, and the founder hears why instead of following
+/// a call that may never end. Two minutes: a first start on a small device opens its stores and
+/// founds its own workspace first.
+const SERVICES_WITHIN: Duration = Duration::from_secs(120);
+/// What a founding that waited [`SERVICES_WITHIN`] says: the person is founded, their services
+/// did not run, and the founder hears where to look instead of waiting on a part that will not
+/// come.
+fn services_did_not_start() -> String {
+    format!(
+        "your person's services did not start within {} seconds; run `tilo status` to see how it \
+         stands, then try again",
+        SERVICES_WITHIN.as_secs()
+    )
+}
 /// What a device no person's certificate names says to a call that needs one.
 const NO_PERSON: &str = "this device has no person yet: set it up with `tilo login \
                          --new-identity`, or log it in with a ticket from one of your devices \
@@ -220,9 +236,12 @@ impl Founding {
     }
 
     /// The person's services run, as `reporting` is told the stage under way again every
-    /// [`REPORTING`] meanwhile: no fixed wait ends this, the caller following the call decides
-    /// when a stage has stopped reporting.
+    /// [`REPORTING`] meanwhile: a part that has not run within [`SERVICES_WITHIN`] is said, never
+    /// waited on for as long as it is broken.
     async fn until_serving(&self, mut reporting: impl FnMut(&str)) -> Result<(), String> {
+        let deadline = tokio::time::Instant::now()
+            .checked_add(SERVICES_WITHIN)
+            .unwrap_or_else(tokio::time::Instant::now);
         loop {
             let heard = self.announced.notified();
             tokio::pin!(heard);
@@ -234,7 +253,16 @@ impl Founding {
             if self.running.load(std::sync::atomic::Ordering::Acquire) {
                 return Ok(());
             }
-            if tokio::time::timeout(REPORTING, heard).await.is_err() {
+            let left = deadline
+                .checked_duration_since(tokio::time::Instant::now())
+                .unwrap_or_default();
+            if left.is_zero() {
+                return Err(services_did_not_start());
+            }
+            if tokio::time::timeout(REPORTING.min(left), heard)
+                .await
+                .is_err()
+            {
                 reporting(FOUNDING_FOUNDING);
             }
         }
@@ -248,6 +276,9 @@ impl Founding {
         person: [u8; 32],
         mut reporting: impl FnMut(&str),
     ) -> Result<Arc<super::ticket::Tickets>, String> {
+        let deadline = tokio::time::Instant::now()
+            .checked_add(SERVICES_WITHIN)
+            .unwrap_or_else(tokio::time::Instant::now);
         loop {
             let heard = self.announced.notified();
             tokio::pin!(heard);
@@ -262,9 +293,16 @@ impl Founding {
             {
                 return Ok(tickets);
             }
-            // The person's part starts: no fixed wait ends this, the caller following the call
-            // decides when a stage has stopped reporting.
-            if tokio::time::timeout(REPORTING, heard).await.is_err() {
+            let left = deadline
+                .checked_duration_since(tokio::time::Instant::now())
+                .unwrap_or_default();
+            if left.is_zero() {
+                return Err(services_did_not_start());
+            }
+            if tokio::time::timeout(REPORTING.min(left), heard)
+                .await
+                .is_err()
+            {
                 reporting(FOUNDING_FOUNDING);
             }
         }
@@ -1752,5 +1790,66 @@ impl ActionProvider for DeviceOnly {
     /// claims it as they are after (`devices/<device>/settings/...`).
     fn resource_reads(&self) -> Option<Arc<dyn tilo_actions::remote::ResourceReads>> {
         Some(self.0.records.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Founding, SERVICES_WITHIN};
+    use std::sync::Arc;
+
+    /// A founding that waits for the person's services hears why once they do not run within
+    /// [`SERVICES_WITHIN`]: it is answered, never left following a call that may never end, and
+    /// what it is told names the bound it waited.
+    #[tokio::test(start_paused = true)]
+    async fn a_founding_whose_person_never_serves_is_told_why() {
+        let founding = Founding::default();
+        let began = tokio::time::Instant::now();
+        let saw_stage = std::cell::Cell::new(false);
+        let why = founding
+            .until_serving(|_| saw_stage.set(true))
+            .await
+            .expect_err("services that never run are said, not waited on");
+        assert!(
+            why.contains(&format!(
+                "did not start within {} seconds",
+                SERVICES_WITHIN.as_secs()
+            )),
+            "the founder is told what it waited: {why}"
+        );
+        assert_eq!(
+            began.elapsed(),
+            SERVICES_WITHIN,
+            "the wait ends at its bound, not later"
+        );
+        assert!(saw_stage.get(), "the founder saw the stage it waited in");
+    }
+
+    /// A founding that asked for its first tickets hears why when the person's services do not
+    /// run to issue them, rather than waiting on the call for as long as they are broken.
+    #[tokio::test(start_paused = true)]
+    async fn a_founding_asking_for_tickets_is_told_why_they_were_not_issued() {
+        let founding = Founding::default();
+        let why = founding
+            .until_serving_tickets([7; 32], |_| {})
+            .await
+            .err()
+            .expect("services that never run are said, not waited on");
+        assert!(
+            why.contains("did not start within"),
+            "the founder is told what it waited: {why}"
+        );
+    }
+
+    /// The person's services that run, whether before the founding waits or while it does, are
+    /// the founding's answer.
+    #[tokio::test(start_paused = true)]
+    async fn a_founding_answers_once_the_persons_services_run() {
+        let founding = Arc::new(Founding::default());
+        founding.person_serves();
+        founding
+            .until_serving(|_| {})
+            .await
+            .expect("services that run answer the founding");
     }
 }

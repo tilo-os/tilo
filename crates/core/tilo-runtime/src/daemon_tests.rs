@@ -1023,16 +1023,25 @@ fn a_device_founds_its_person_only_when_its_own_account_asks() {
     assert!(why.contains("only an account signed in"), "{why}");
     assert_eq!(ask(OWN, json!({"native": "account#who"}))["claimed"], false);
 
-    // The laptop's first command: through the place every client finds the daemon at.
+    // The laptop's first command: through the place every client finds the daemon at. Founding
+    // is answered once the person's services run, so it is asked where a daemon's start runs it:
+    // the person's part starts behind the call, and the call is answered when it does.
     FOUNDING_PEER.store(OWN, Ordering::SeqCst);
-    daemon
-        .found(&tilo_api::daemon::Founding {
-            name: Some("Ada".to_owned()),
-            ..tilo_api::daemon::Founding::default()
+    let founding = {
+        let daemon = daemon.clone();
+        std::thread::spawn(move || {
+            daemon.found(&tilo_api::daemon::Founding {
+                name: Some("Ada".to_owned()),
+                ..tilo_api::daemon::Founding::default()
+            })
         })
-        .unwrap();
-    // The person's certificate names the device now, so the daemon starts their services; the
-    // device's own actions stand in for them here.
+    };
+    // The person's certificate names the device once the founding has made them: their services
+    // start from there, as the daemon starts them behind the call. The device's own actions
+    // stand in for them here.
+    tilo_test_env::wait_until("the founding makes this computer's person", || {
+        answers.claimed()
+    });
     let frames = crate::device::local::Frames::of_the_device(
         answers.clone(),
         tilo_actions::remote::Caller::local_system(),
@@ -1061,6 +1070,10 @@ fn a_device_founds_its_person_only_when_its_own_account_asks() {
         connections: None,
         acting: None,
     });
+    founding
+        .join()
+        .expect("the founding thread did not panic")
+        .expect("the person is founded");
     let who = ask(OWN, json!({"native": "account#who"}));
     let person = who["person"].as_str().expect("a person now").to_owned();
     assert_eq!(who["claimed"], true, "{who}");
