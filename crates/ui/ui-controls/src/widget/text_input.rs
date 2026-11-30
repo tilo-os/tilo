@@ -5867,6 +5867,12 @@ impl Widget for TextInput {
     fn is_focusable(&self) -> bool {
         !self.disabled
     }
+    /// A list's entry (`entry`) is not the window's starting field: a person opens the window to
+    /// see what it holds, and the keyboard stays free for its shortcuts until they choose to type
+    /// an item.
+    fn is_keyboard_entry(&self) -> bool {
+        !self.entry
+    }
     /// A field that turns invalid shakes once, so the person sees which answer was refused; one
     /// that stays invalid stays still.
     fn set_invalid(&mut self, invalid: bool) {

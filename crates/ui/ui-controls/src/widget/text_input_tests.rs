@@ -428,3 +428,17 @@ fn a_field_left_told_goes_so_an_empty_entry_is_taken_away() {
     assert_eq!(fired.len(), 1, "leaving is told: {fired:?}");
     assert_eq!(fired[0].event, "blur");
 }
+
+/// A list's entry is where a person types an item, not the window's starting field: opening a
+/// window leaves the keyboard free for its shortcuts, and the entry takes it when the app asks.
+#[test]
+fn a_list_entry_is_not_the_window_s_keyboard_entry() {
+    assert!(
+        !Widget::is_keyboard_entry(&TextInput::local().with_entry(true)),
+        "an entry waits for the app to put the keyboard in it"
+    );
+    assert!(
+        Widget::is_keyboard_entry(&TextInput::local()),
+        "an ordinary field may be the window's starting field"
+    );
+}

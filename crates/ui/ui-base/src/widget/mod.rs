@@ -208,6 +208,12 @@ pub fn widget_path(
 /// beside one that takes typing — a field, an editor, a terminal (`Some(1)`) — never a button merely
 /// for being first (`None`): Enter would press it.
 pub fn keyboard_entry_rank(widget: &dyn Widget) -> Option<u8> {
+    // A field a person types a list's next item into is not where the window starts: opening it
+    // leaves the keyboard free for the window's shortcuts, and the field takes it only when the
+    // app asks (a primary action, an autofocus).
+    if !widget.is_keyboard_entry() {
+        return None;
+    }
     if widget.is_default_keyboard_focus() {
         return Some(0);
     }

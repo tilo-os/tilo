@@ -206,9 +206,10 @@ template view add_entry(placeholder: Text, create: Action) {
         }
         ui.TextInput(bind: typed, placeholder: placeholder, entry: true) {
             on submit: create.then(set(typed, ""))
-            // Escape leaves none: the field clears, and the state it stands in too, so the next
-            // words are the whole of the item they make.
-            on cancel: set(typed, "")
+            // Escape leaves none: the field clears, the state it stands in too, so the next
+            // words are the whole of the item they make, and the keyboard leaves the field so
+            // the window's shortcuts answer again.
+            on cancel: set(typed, "").then(blur())
         }
     }
 }

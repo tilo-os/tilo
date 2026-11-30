@@ -902,6 +902,14 @@ pub trait Widget {
         false
     }
 
+    /// Whether the window may put the keyboard here when its app does without a control of its
+    /// own choosing ([`super::keyboard_entry_rank`]): a field a person types an item into at a
+    /// list's end is not the window's starting field, so opening the window leaves the keyboard
+    /// free for its shortcuts.
+    fn is_keyboard_entry(&self) -> bool {
+        true
+    }
+
     /// The main answer of the panel this control stands in, as that panel marks it: an opening
     /// panel's keyboard starts here, after a control marked [`Self::is_default_keyboard_focus`].
     fn is_main_answer(&self) -> bool {
