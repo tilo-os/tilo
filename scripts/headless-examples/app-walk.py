@@ -2192,6 +2192,15 @@ class Walk:
                  "level": t.get("level")}
                 for t in self.session.targets()]
 
+    def identity(self, target: dict | None) -> dict:
+        """The identity of the control an op found, in a walk being written: the stable id a step
+        names it by (`{"doing": ..}` or the whole of it), so a later edit to its words leaves the
+        step's address alone. A walk that only walks records none, and its answers stay what a
+        person got."""
+        if not self.discover or not target or not target.get("identity"):
+            return {}
+        return {"identity": target["identity"], "identity_name": target.get("name")}
+
     def actions(self, only_app: bool = False) -> list[dict]:
         """The actions the desktop lists now, in the words a person's palette
         reads: what a verb with no control still is. Every application's, unless
@@ -2536,7 +2545,7 @@ class Walk:
         selector = pick(value, self.variant)
         found = control(self.session, selector)
         press(self.session, selector)
-        return {"pressed": selector, "offered": found is not None}
+        return {"pressed": selector, "offered": found is not None, **self.identity(found)}
 
     def op_early_press(self, value) -> dict:
         """Open the app and press its control the moment it is on screen: what a
@@ -2591,31 +2600,33 @@ class Walk:
         def first_offered():
             listed = targets_of(self.session, offered)
             for selector in offered:
-                if named_in(listed, selector) is not None:
-                    return selector
+                found = named_in(listed, selector)
+                if found is not None:
+                    return selector, found
             return None
 
         try:
-            selector = until_shown(f"a control of {offered}", first_offered,
-                                   self.PRESS_ANY_WITHIN, 0.05)
+            selector, found = until_shown(f"a control of {offered}", first_offered,
+                                          self.PRESS_ANY_WITHIN, 0.05)
         except Failed:
             return {"pressed": None, "offered_none": offered}
         press(self.session, selector)
-        return {"pressed": selector}
+        return {"pressed": selector, **self.identity(found)}
 
     def op_offered(self, value) -> dict:
         """Which of `selectors` the version offers now, without pressing one."""
         offered = [s for s in map(lambda o: alternative(o, self.variant), value) if s]
         listed = targets_of(self.session, offered)
         for selector in offered:
-            if named_in(listed, selector) is not None:
-                return {"offered": selector}
+            found = named_in(listed, selector)
+            if found is not None:
+                return {"offered": selector, **self.identity(found)}
         return {"offered": None, "offered_none": offered}
 
     def op_hover(self, value) -> dict:
         selector = pick(value, self.variant)
-        hover(self.session, selector)
-        return {"rested_on": selector}
+        found = hover(self.session, selector)
+        return {"rested_on": selector, **self.identity(found)}
 
     def op_point(self, value) -> dict:
         """Rest the pointer at a place of the window, `[x, y]`: what a person
@@ -2635,7 +2646,7 @@ class Walk:
         target = into_view(self.session, selector, self.window_of(), target)
         x, y, w, h = target["rect"]
         self.session.click_at(x + w / 2, y + h / 2)
-        return {"clicked": selector, "rect": target["rect"]}
+        return {"clicked": selector, "rect": target["rect"], **self.identity(target)}
 
     def op_click_any(self, value) -> dict:
         """Click the first of `selectors` the version offers, and say which: a
@@ -2663,7 +2674,7 @@ class Walk:
         target = into_view(self.session, selector, self.window_of(), target)
         x, y, w, h = target["rect"]
         self.session.click_at(x + w / 2, y + h / 2)
-        return {"clicked": selector, "rect": target["rect"]}
+        return {"clicked": selector, "rect": target["rect"], **self.identity(target)}
 
     #: How long `click_any` waits for one of its controls to show.
     CLICK_ANY_WITHIN = 5.0
@@ -2927,15 +2938,15 @@ class Walk:
             # A control the window draws: a menu's item stands nowhere until its
             # menu opens, and a press aimed at it before then lands on nothing.
             wanted = value["shown"]
-            until_shown(
+            target = until_shown(
                 f"the control {wanted!r} to be drawn",
                 lambda: (lambda target: target if target is not None and drawn(target) else None)(
                     control(self.session, wanted)),
                 30)
-            return {"shown": wanted}
+            return {"shown": wanted, **self.identity(target)}
         selector = pick(value, self.variant)
-        until_shown(f"the control {selector!r}", lambda: control(self.session, selector), 30)
-        return {"control": selector}
+        target = until_shown(f"the control {selector!r}", lambda: control(self.session, selector), 30)
+        return {"control": selector, **self.identity(target)}
 
     def op_tree(self, value) -> dict:
         """What a person sees of the notes' tree: `{"rows": [...]}` that each of
@@ -3135,7 +3146,13 @@ class Walk:
         if missing:
             raise Failed(f"not on screen: {json.dumps(missing, ensure_ascii=False)} "
                          f"({rounds} reads, the last {read_ms} ms)")
-        return {"saw": entries, "reads": rounds, "read_ms": read_ms}
+        found = [{**self.identity(target), "selector": selector}
+                 for entry in entries
+                 for selector in choices_of(entry)
+                 for target in [named_in(listed, selector)]
+                 if target is not None]
+        return {"saw": entries, "reads": rounds, "read_ms": read_ms,
+                **({"identities": found} if self.discover else {})}
 
     def op_count(self, value) -> dict:
         """How many controls the selector in `see` is drawn as, which must be
@@ -4034,7 +4051,7 @@ class Walk:
         target = until_shown(f"one of {offered!r}", shown, deadline)
         x, y, w, h = target["rect"]
         self.session.click_at(x + w / 2, y + h / 2)
-        return {"pressed": target.get("name")}
+        return {"pressed": target.get("name"), **self.identity(target)}
 
     def op_wait_window(self, value) -> dict:
         """Wait for the window of the app `value` (a directory name or id) to be
