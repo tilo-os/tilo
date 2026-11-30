@@ -81,12 +81,6 @@ impl WindowBarLink {
         self.0.content_alone.set(alone);
     }
 
-    /// Whether the app asked for its one thing alone ([`Self::show_content_alone`]).
-    #[must_use]
-    pub fn shows_content_alone(&self) -> bool {
-        self.0.content_alone.get()
-    }
-
     /// Show a transient notice in the window's bar, as [`NavShell::toast`] does: what an
     /// operation the app ran came to.
     pub fn toast(&self, text: impl Into<String>, kind: tilo_ui::widget::toast::ToastKind) {

@@ -157,14 +157,6 @@ impl NavShell {
         }
     }
 
-    /// The handle an app painting inside the shell reads the inspector's
-    /// frame from and asks it to open, close or move through
-    /// ([`InspectorLink`]).
-    #[must_use]
-    pub fn inspector_link(&self) -> InspectorLink {
-        InspectorLink(Rc::clone(&self.requests))
-    }
-
     /// Keep the frame where [`InspectorLink::frame`] reads it.
     pub(super) fn publish_inspector_frame(&self) {
         self.requests.inspector_frame.set(self.inspector_frame());
