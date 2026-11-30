@@ -19,14 +19,15 @@
 
 use crate::change_marks::Driven;
 use crate::change_marks::TestApp;
+use tilo_process_services::time::testing::with_monotonic_time;
 use tilolang_process::window::app::TlApp;
 use ui::headless::InspectionNode;
-use tilo_process_services::time::testing::with_monotonic_time;
 
 const DESKTOP: (u32, u32) = (1280, 800);
 
 /// How far apart the test draws its frames: the pace a display presents them.
-const FRAME: tilo_process_services::time::Duration = tilo_process_services::time::Duration::from_millis(16);
+const FRAME: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_millis(16);
 
 thread_local! {
     /// Where the test's clock stands: what the last frame it drew was at, and where the input
@@ -61,7 +62,8 @@ fn staged(scenario: &str) -> TestApp<TlApp> {
 
 /// How far ahead a settle follows a wake the window set for itself: a timer it wants a frame at.
 /// A wake further out leaves the window at rest now.
-const SETTLE_HORIZON: tilo_process_services::time::Duration = tilo_process_services::time::Duration::from_secs(1);
+const SETTLE_HORIZON: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_secs(1);
 
 /// Run the frames the window asks for until it asks for none, then the idle pass that finishes
 /// what they started: the scene at rest, as a person sees it a moment after it opened.
@@ -284,7 +286,11 @@ fn reach_delete(app: &mut TestApp<TlApp>, title: &str) -> Delete {
 }
 
 /// Press what `reach_delete` reached, at `at`.
-fn press_delete(app: &mut TestApp<TlApp>, remove: &Delete, at: tilo_process_services::time::Instant) {
+fn press_delete(
+    app: &mut TestApp<TlApp>,
+    remove: &Delete,
+    at: tilo_process_services::time::Instant,
+) {
     let [x, y, w, h] = match remove {
         Delete::Button(rect) | Delete::Row(rect) => *rect,
     };
@@ -634,7 +640,10 @@ struct FrameWork {
 /// Run the frame due at `at` and draw it, timing the frame itself: what the instance answers
 /// before it is no work of the window's, and the rasterisation that follows is the harness
 /// drawing the window off screen, waits on the GPU, and is no work the window's frame does.
-fn frame_work(app: &mut impl Framed, at: tilo_process_services::time::Instant) -> (FrameWork, Vec<u8>) {
+fn frame_work(
+    app: &mut impl Framed,
+    at: tilo_process_services::time::Instant,
+) -> (FrameWork, Vec<u8>) {
     set_at(at);
     with_monotonic_time(at, || app.answer());
     let (nodes, rebuilt) = {
@@ -704,7 +713,9 @@ fn still_frames(
         // A still frame is one the window draws with nothing of the app moving: a widget asks for
         // it, and the window paints what it already shows.
         with_monotonic_time(at, || {
-            ui::motion::want_frames_until(at + tilo_process_services::time::Duration::from_millis(1));
+            ui::motion::want_frames_until(
+                at + tilo_process_services::time::Duration::from_millis(1),
+            );
         });
         let (work, pixels) = frame_work(app, at);
         assert!(work.drew, "a still window draws the frame it is asked for");
@@ -827,7 +838,10 @@ pub(crate) fn a_mark_costs_a_still_frame(app: &mut impl Framed) {
 
 /// Half a second of the window's idle ticks, as a live window runs them: how many frames it
 /// asked for, and the CPU they cost.
-fn idle_ticks(app: &mut TestApp<TlApp>, start: tilo_process_services::time::Instant) -> (usize, std::time::Duration) {
+fn idle_ticks(
+    app: &mut TestApp<TlApp>,
+    start: tilo_process_services::time::Instant,
+) -> (usize, std::time::Duration) {
     let mut produced = 0;
     let mut cpu = std::time::Duration::ZERO;
     for step in 0..30 {

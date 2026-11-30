@@ -345,7 +345,7 @@ mod tests {
         let mut preview = InstallerPreview {
             live: true,
             capabilities: guided(),
-            port: crate::hosting::Port::new(store, ui::WakeHandle::new()),
+            port: crate::hosting::Port::new(store, tilo_process_services::wake::WakeHandle::new()),
             ..InstallerPreview::default()
         };
         preview.restore_choices();
@@ -374,7 +374,10 @@ mod tests {
         let mut reopened = InstallerPreview {
             live: true,
             capabilities: guided(),
-            port: crate::hosting::Port::new(crate::hosting::Store::open(), ui::WakeHandle::new()),
+            port: crate::hosting::Port::new(
+                crate::hosting::Store::open(),
+                tilo_process_services::wake::WakeHandle::new(),
+            ),
             ..InstallerPreview::default()
         };
         reopened.restore_choices();

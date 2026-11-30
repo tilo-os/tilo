@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 
 use vello::kurbo::Rect;
 
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_app::control_hints::performed::{self, Performed};
 use tilo_ui_app::control_hints::{ControlHints, ControlHintsProps};
 use tilo_ui_app::headless::Driver;
-use tilo_ui_app::time::{Duration, Instant};
 use tilo_ui_app::widget::arrange::{Fit, Sizing, Stack};
 use tilo_ui_app::{
     widget::CanvasPlace, widget::PLACE_BAND, widget::PlaceProps, widget::Scrollable,
@@ -111,7 +111,7 @@ impl Shell {
     /// `parts` laid out where each stands, and the hints over the whole area.
     fn with(parts: Vec<(Box<dyn Widget>, Rect)>, props: ControlHintsProps) -> Self {
         let queue = tilo_ui_base::Intents::default();
-        let start = tilo_ui_app::time::now();
+        let start = tilo_process_services::time::now();
         let hints = ControlHints::from_props("hints", Self::props(&queue, props));
         let rects: Vec<Rect> = parts.iter().map(|(_, rect)| *rect).collect();
         let mut region = Manual::new(

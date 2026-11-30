@@ -6219,7 +6219,10 @@ mod tests {
     }
 
     pub(super) fn browser_parts() -> tilo_ui::window_toolbar::WindowToolbar {
-        use tilo_ui::{window_toolbar::ToolbarAction, window_toolbar::ToolbarLocation, window_toolbar::ToolbarNavigation, window_toolbar::WindowToolbar};
+        use tilo_ui::{
+            window_toolbar::ToolbarAction, window_toolbar::ToolbarLocation,
+            window_toolbar::ToolbarNavigation, window_toolbar::WindowToolbar,
+        };
         WindowToolbar {
             sidebar: None,
             navigation: Some(ToolbarNavigation {

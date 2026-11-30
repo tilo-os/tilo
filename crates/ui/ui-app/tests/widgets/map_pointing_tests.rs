@@ -481,7 +481,10 @@ fn the_camera_reports_where_the_person_left_it_when_it_comes_to_rest() {
         zoom: 2.0,
     });
     let mut host = laid_out(map);
-    let _ = host.wait_until(tilo_ui_app::time::Duration::from_millis(300), |_| false);
+    let _ = host.wait_until(
+        tilo_process_services::time::Duration::from_millis(300),
+        |_| false,
+    );
     assert!(
         reported(&queue).is_empty(),
         "a centre the view set is not a rest of the person's"
@@ -492,7 +495,10 @@ fn the_camera_reports_where_the_person_left_it_when_it_comes_to_rest() {
         delta: winit::event::MouseScrollDelta::LineDelta(0.0, 1.0),
         phase: winit::event::TouchPhase::Moved,
     });
-    let _ = host.wait_until(tilo_ui_app::time::Duration::from_millis(600), |_| false);
+    let _ = host.wait_until(
+        tilo_process_services::time::Duration::from_millis(600),
+        |_| false,
+    );
     let fired = reported(&queue);
     let rest = fired
         .iter()

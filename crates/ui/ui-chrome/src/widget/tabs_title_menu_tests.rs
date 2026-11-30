@@ -2,7 +2,9 @@
 
 use super::super::tests::{dispatch_cursor, dispatch_left_button, lay_out_at_width_with, send_key};
 use super::super::{PINNED_W, TAB_BAR_HEIGHT, TabBar, TabDescriptor};
-use tilo_ui::{window_toolbar::ToolbarAction, window_toolbar::ToolbarEvent, window_toolbar::WindowToolbar};
+use tilo_ui::{
+    window_toolbar::ToolbarAction, window_toolbar::ToolbarEvent, window_toolbar::WindowToolbar,
+};
 use tilo_ui_base::widget::Widget as _;
 use vello::kurbo::Rect;
 use winit::event::ElementState;

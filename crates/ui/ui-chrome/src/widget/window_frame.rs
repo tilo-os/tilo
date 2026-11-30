@@ -32,7 +32,10 @@ use crate::widget::window_controls::WindowControls;
 use crate::widget::window_header::header_row::HeaderRowMetrics;
 use crate::{widget::WindowBar, widget::WindowBarPart};
 use tilo_ui::{widget::IconSize, widget::IconWidget};
-use tilo_ui::{widget::arrange::Align, widget::arrange::At, widget::arrange::Fit, widget::arrange::Layers, widget::arrange::Part, widget::arrange::Stack};
+use tilo_ui::{
+    widget::arrange::Align, widget::arrange::At, widget::arrange::Fit, widget::arrange::Layers,
+    widget::arrange::Part, widget::arrange::Stack,
+};
 use tilo_ui::{widget::primitives::SurfaceLevel, widget::primitives::paint_surface};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::theme::Theme;

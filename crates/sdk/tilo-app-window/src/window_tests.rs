@@ -6018,7 +6018,9 @@ fn a_save_that_gave_up_rests_once_the_window_drew_it() {
     harness.present_in_window_bar();
 
     let start = tilo_process_services::time::now();
-    let after = |by: tilo_process_services::time::Duration| start.checked_add(by).expect("the clock reaches it");
+    let after = |by: tilo_process_services::time::Duration| {
+        start.checked_add(by).expect("the clock reaches it")
+    };
     with_monotonic_time(start, || {
         send(&mut app, &[ToUi::Save(wire::SaveStatus::Saving)]);
         drawn_window(&mut harness).receive();
@@ -6036,7 +6038,8 @@ fn a_save_that_gave_up_rests_once_the_window_drew_it() {
         !shown.actions.is_empty(),
         "the save that gave up asks the person to try again"
     );
-    let rest = after(ui::SAVE_GIVE_UP.saturating_add(tilo_process_services::time::Duration::from_secs(5)));
+    let rest =
+        after(ui::SAVE_GIVE_UP.saturating_add(tilo_process_services::time::Duration::from_secs(5)));
     let schedule = with_monotonic_time(rest, || {
         drawn_window(&mut harness).flush();
         harness.relayout();

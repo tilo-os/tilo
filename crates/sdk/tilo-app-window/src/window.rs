@@ -300,7 +300,8 @@ fn shows_a_view(message: &ToUi) -> bool {
 }
 
 fn by_input() -> MotionSource {
-    tilo_ui_base::motion::recent_input(tilo_process_services::time::now()).unwrap_or(MotionSource::Action)
+    tilo_ui_base::motion::recent_input(tilo_process_services::time::now())
+        .unwrap_or(MotionSource::Action)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

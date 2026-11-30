@@ -3,11 +3,11 @@
 //! window asking for no frames.
 
 use crate::change_marks::TestApp;
+use tilo_process_services::time::testing::with_monotonic_time;
+use tilo_process_services::time::{Instant, now};
 use tilolang_process::window::app::TlApp;
 use ui::headless::{Driver, FrameSchedule};
 use ui::motion::{Direction, Drill};
-use tilo_process_services::time::testing::with_monotonic_time;
-use tilo_process_services::time::{Instant, now};
 use ui::tokens::MotionSource;
 
 const NARROW: (u32, u32) = (420, 860);
@@ -79,7 +79,11 @@ const LANDING_FRAMES: usize = 3;
 
 /// Take the frames the window asks for until `within` has passed, then the frames landing
 /// owes: the window asks for no frame now, and none for a while after. Idle is zero frames.
-fn assert_settles(app: &mut TestApp<TlApp>, within: tilo_process_services::time::Duration, what: &str) {
+fn assert_settles(
+    app: &mut TestApp<TlApp>,
+    within: tilo_process_services::time::Duration,
+    what: &str,
+) {
     frames_until(app, later(within));
     for _ in 0..LANDING_FRAMES {
         if demands_frame(&app.harness().frame_schedule()) {
@@ -91,7 +95,10 @@ fn assert_settles(app: &mut TestApp<TlApp>, within: tilo_process_services::time:
         "{what}: the window still asks for frames after {within:?}: {}",
         asking(app.harness())
     );
-    let idle = frames_until(app, later(tilo_process_services::time::Duration::from_millis(100)));
+    let idle = frames_until(
+        app,
+        later(tilo_process_services::time::Duration::from_millis(100)),
+    );
     assert_eq!(
         idle,
         0,

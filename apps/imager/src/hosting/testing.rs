@@ -44,7 +44,7 @@ impl TestHost {
         let root = window(
             flow,
             &store,
-            &ui::WakeHandle::new(),
+            &tilo_process_services::wake::WakeHandle::new(),
             Opened::Live {
                 demo: has("--demo"),
                 restore: None,
@@ -64,16 +64,18 @@ impl TestHost {
         let root = window(
             Flow::of_scenario(scenario),
             &store,
-            &ui::WakeHandle::new(),
+            &tilo_process_services::wake::WakeHandle::new(),
             Opened::Shot(scenario),
         );
         Self::run(store, root, viewport)
     }
 
     /// A window `build` makes on a fresh resource, opened as a person opens it.
-    pub(crate) fn hosting(build: impl FnOnce(&Store, &ui::WakeHandle) -> Box<dyn Widget>) -> Self {
+    pub(crate) fn hosting(
+        build: impl FnOnce(&Store, &tilo_process_services::wake::WakeHandle) -> Box<dyn Widget>,
+    ) -> Self {
         let store = Store::in_memory();
-        let root = build(&store, &ui::WakeHandle::new());
+        let root = build(&store, &tilo_process_services::wake::WakeHandle::new());
         Self::run(store, root, SHOT_VIEWPORT)
     }
 
@@ -100,7 +102,8 @@ impl TestHost {
     /// workers finished taken up, and drawn.
     pub(crate) fn settle(&mut self) {
         tilo_ui_base::component_inputs::forcing(|| {
-            self.harness.wait_until(ui::time::Duration::ZERO, |_| true);
+            self.harness
+                .wait_until(tilo_process_services::time::Duration::ZERO, |_| true);
         });
     }
 

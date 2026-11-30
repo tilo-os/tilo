@@ -1,7 +1,11 @@
 //! Automatic, guided and equivalent primitive account-form source fixtures.
 //! `cargo run -p ui-examples --example form-composition-shots -- /tmp/form-composition`
 use std::path::PathBuf;
-use tilo_ui::{widget::Actions, widget::Dropdown, widget::Field, widget::Form, widget::FormPage, widget::FormSection, widget::Page, widget::Property, widget::PropertyList, widget::Scrollable, widget::Section, widget::Toggle};
+use tilo_ui::{
+    widget::Actions, widget::Dropdown, widget::Field, widget::Form, widget::FormPage,
+    widget::FormSection, widget::Page, widget::Property, widget::PropertyList, widget::Scrollable,
+    widget::Section, widget::Toggle,
+};
 use tilo_ui_app::headless::Driver;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
