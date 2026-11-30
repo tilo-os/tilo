@@ -2066,11 +2066,7 @@ fn a_pages_dock_brings_a_window_forward_on_its_persons_signed_press() {
         // reaches only his own view, never hers, and with no press of his signed for it not
         // even that.
         let (bo, _, _) = host
-            .other_member(
-                "Bo's laptop",
-                &workspace,
-                tilo_peer_state::join::Role::Editor,
-            )
+            .other_member("Bo's laptop", &workspace, tilo_workspace_join::Role::Editor)
             .await;
         let asked = asks_layout(&bo, "activate", &json!({ "window": tasks.to_string() })).await;
         assert!(
