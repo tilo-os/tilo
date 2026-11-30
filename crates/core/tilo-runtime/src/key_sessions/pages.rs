@@ -1287,7 +1287,14 @@ fn people_section(roster: &[Here], present: &[Present]) -> String {
     // A person on two of their devices, heard twice, is one here: each member, person or name
     // counts once.
     let mut identities: Vec<&str> = Vec::new();
-    for shown in present {
+    // Who is drawn as here: the roster's people and agents the presence names, and the agents
+    // present that it does not name yet. A device saying someone is at it always names no
+    // member: its word is what lets a board take the runs it speaks for, not a row of its own.
+    let shown_here: Vec<&Present> = present
+        .iter()
+        .filter(|shown| shown.agent || roster.iter().any(|member| is_here(member, shown)))
+        .collect();
+    for shown in &shown_here {
         let identity = shown
             .member
             .as_deref()
@@ -1299,7 +1306,7 @@ fn people_section(roster: &[Here], present: &[Present]) -> String {
     }
     // A page that claims "0 here" of a workspace someone is reading is wrong about them: it
     // says who the people there are, and counts them here only as the presence says.
-    let count = if present.is_empty() {
+    let count = if shown_here.is_empty() {
         "People".to_owned()
     } else {
         format!("{} here", identities.len())
@@ -1326,15 +1333,18 @@ fn people_section(roster: &[Here], present: &[Present]) -> String {
             what = what_of(shown),
         );
     }
-    // Someone here the roster does not name is drawn all the same: the live session knows
-    // them before the workspace's governance lists them.
-    for shown in present.iter().filter(|shown| !drawn.contains(shown)) {
+    // An agent here the roster does not name is drawn all the same: the live session knows the
+    // run before the workspace's governance lists it, and the name its session goes by is the
+    // only row it has.
+    for shown in present
+        .iter()
+        .filter(|shown| shown.agent && !drawn.contains(shown))
+    {
         let _ = write!(
             html,
             "<li class=\"tilo-person\" data-present><span class=\"tilo-person-name\">{name}</span>\
-             <span class=\"tilo-person-kind\">{kind}</span>{what}</li>",
+             <span class=\"tilo-person-kind\">agent</span>{what}</li>",
             name = escape(&shown.label),
-            kind = if shown.agent { "agent" } else { "person" },
             what = what_of(Some(shown)),
         );
     }
@@ -3106,12 +3116,19 @@ mod tests {
             ),
             // A run the live session knows before the roster lists it is here too.
             said("Scout", None, None, true, "Writing"),
+            // The device that hosts the run says it is at the run, by its own name: no row of
+            // its own, or a name that holds the agent's would be read as the agent.
+            said("Reviewer on job", None, None, false, "Reviewing"),
         ];
         let html = people_section(&roster, &present);
         assert!(html.contains(&format!("data-p=\"{PEOPLE}\"")), "{html}");
         assert!(
             html.contains("<h2 class=\"tilo-people-count\">2 here</h2>"),
             "{html}"
+        );
+        assert!(
+            !html.contains("Reviewer on job"),
+            "the device's own word is no row: {html}"
         );
         assert!(
             html.contains(
