@@ -1885,11 +1885,14 @@ impl Walk<'_> {
                 .map_or(own, |bounds| own.union(bounds.to_rect()));
             self.small(node, keys, hit, min, &format!("{:?}", semantics.role));
         }
-        // The parts a widget draws itself (a chip's remove button), each with its own bounds.
+        // The parts a widget draws itself (a chip's remove button), each with its own bounds. A
+        // part the layout gives no room (a choice a strip holds for its overflow menu) is no
+        // target: nothing can be pressed there.
         for part in &semantics.children {
             if interactive(part.role)
                 && !part.state.disabled
                 && let Some(bounds) = part.bounds
+                && has_area(bounds.to_rect())
             {
                 self.small(
                     node,

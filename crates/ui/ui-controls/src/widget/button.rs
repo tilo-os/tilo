@@ -1557,7 +1557,11 @@ impl FaceContent<'_> {
         metrics: &FaceMetrics,
         ink: vello::peniko::Color,
         hint_ink: vello::peniko::Color,
+        role: ButtonRole,
     ) {
+        // The app's primary action says its whole words: a box the row planned narrower than
+        // them clips nothing of what it does.
+        let whole = role == ButtonRole::Primary;
         let ink = self.tone.map_or(ink, |tone| tone.colour(ctx.theme));
         let icon_px = metrics.icon.min(rect.height());
         if self.label.is_empty() {
@@ -1626,11 +1630,12 @@ impl FaceContent<'_> {
             let detail_w = f64::from(ctx.text.measure_style(detail, None, style).0);
             let detail_x = rect.x1 - pad - detail_w;
             let label_width = (detail_x - metrics.hint_gap - rect.x0 - pad - lead).max(1.0);
-            // Half a pixel of slack, as below: a face sized to its measured label never elides
-            // it over shaping round-off.
+            // A pixel and a half of slack: a face sized to its measured label never elides it
+            // over shaping round-off. A primary's words are never cut.
+            let slack = if whole { 10_000.0 } else { 1.5 };
             let label =
                 ctx.text
-                    .elide_to_width_style(self.label, f32_of_f64(label_width + 0.5), style);
+                    .elide_to_width_style(self.label, f32_of_f64(label_width + slack), style);
             let (_, label_h) = ctx.text.measure_style(&label, None, style);
             let text_y = rect.y0 + (rect.height() - f64::from(label_h)) / 2.0;
             let leading = rect.x0 + pad;
@@ -1669,11 +1674,13 @@ impl FaceContent<'_> {
             (label_w + metrics.hint_gap + hint_w <= spare).then_some((hint.as_str(), hint_w))
         });
         let label_width = hint.map_or(spare, |(_, hint_w)| spare - metrics.hint_gap - hint_w);
-        // Half a pixel of slack: a face sized to its measured label never
-        // elides it over shaping round-off.
+        // A pixel and a half of slack: a face sized to its measured label never elides it over
+        // shaping round-off, which a label and the shortcut beside it each add to. A primary's
+        // words are never cut.
+        let slack = if whole { 10_000.0 } else { 1.5 };
         let label = ctx.text.elide_to_width_style(
             self.label,
-            f32_of_f64(label_width.max(1.0) + 0.5),
+            f32_of_f64(label_width.max(1.0) + slack),
             style,
         );
         let (label_w, label_h) = ctx.text.measure_style(&label, None, style);
@@ -1868,7 +1875,8 @@ impl FacePaint<'_> {
         };
         let hit = painted.and_then(|painted| painted.hit);
         let hint = hint_ink(theme, self.role, ink, fill);
-        self.content.paint(ctx, self.rect, self.metrics, ink, hint);
+        self.content
+            .paint(ctx, self.rect, self.metrics, ink, hint, self.role);
         // Rest edge and focus ring share one half-pixel-inset outline. A disabled face's edge
         // dims with the face under the one group alpha, so it reads as the same button,
         // disabled, rather than as an outlined button of another style.
@@ -2726,6 +2734,39 @@ impl Widget for Button {
             return;
         }
         let (label, hint) = self.content();
+        // The app's primary action says its whole words: where the box it stands in holds them
+        // but not the key hint beside them, the hint gives way rather than the words it stands
+        // beside.
+        let hint = hint.filter(|hint| {
+            if self.role != ButtonRole::Primary {
+                return true;
+            }
+            let flush = self.flush_face(&label);
+            let pad = if flush { 0.0 } else { metrics.pad_x };
+            let icon_px = metrics.icon.min(self.rect.height());
+            let lead = if self.icon.is_some() {
+                icon_px + metrics.icon_gap
+            } else {
+                0.0
+            };
+            let trail = if self.opens_menu {
+                metrics.icon_gap + icon_px
+            } else {
+                0.0
+            };
+            let spare = (self.rect.width() - 2.0 * pad - lead - trail).max(1.0);
+            let label_w = f64::from(
+                text_renderer
+                    .measure_style(&label, None, &metrics.label_style)
+                    .0,
+            );
+            let hint_w = f64::from(
+                text_renderer
+                    .measure_style(hint, None, &metrics.label_style)
+                    .0,
+            );
+            label_w + metrics.hint_gap + hint_w <= spare + 1.5
+        });
         let mut cached = std::mem::take(&mut self.face);
         let hit = self
             .face_paint(&metrics, &label, hint, moment)

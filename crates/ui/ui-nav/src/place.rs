@@ -536,7 +536,14 @@ fn place_header(
     let mut widths: Vec<f64> = (0..items.len())
         .map(|i| {
             if Some(i) == worded {
-                full[i]
+                // The words the primary says, measured now: the width read while the action stood
+                // compact is its icon's, and a face clamped to that cuts the words it says.
+                let fresh = items.get(i).map_or(full[i], |(part, _, _)| {
+                    measure(ctx, *part, Some(avail))
+                        .map(|(width, _)| width)
+                        .unwrap_or(full[i])
+                });
+                full[i].max(fresh)
             } else if use_compact && !(words_labelled && Some(i) == words) {
                 compact[i]
             } else {
@@ -585,7 +592,7 @@ fn place_header(
     };
     // One overflow wherever both would show: a row that shows its menu and a switch that cannot
     // hold every view name the rest in that menu, at any line the two stand on.
-    fit.tabs_merged = tabs_line && more_size.is_some() && tabs.is_some();
+    fit.tabs_merged = more_size.is_some() && tabs.is_some();
     let mut total: f64 = standing
         .iter()
         .map(|index| widths.get(*index).copied().unwrap_or(0.0))

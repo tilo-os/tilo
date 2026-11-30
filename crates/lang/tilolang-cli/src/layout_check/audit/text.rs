@@ -25,11 +25,12 @@ pub fn clipped_text(
 /// neighbours in a header keep from each other.
 const TITLE_ROOM: f64 = 24.0;
 
-/// Whether a title that says `needs` wide is cut off in
-/// `has`, while `free` stands empty beside it in its
-/// row.
+/// Whether a title that says `needs` wide is cut off in `has`, while `free` stands empty beside
+/// it in its row: room that, with what the title keeps, would have shown it whole. A title the
+/// row has no room for folds away rather than standing as a stray ellipsis, so room too short
+/// for it is no fault.
 pub(super) fn title_cut_with_room(needs: f64, has: f64, free: f64) -> bool {
-    needs > has + EPSILON && free > TITLE_ROOM
+    needs > has + EPSILON && free > TITLE_ROOM && free + has + EPSILON >= needs
 }
 
 /// What is wrong with one header row, as the shell laid it out: a title cut off while an action in

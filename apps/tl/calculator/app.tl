@@ -281,23 +281,25 @@ view window(
     held_pitch: State<Float>,
 ) {
     std.page(c, canvas: true) {
+        // The modes are the page's own switch, on the row with its controls: each is a key away
+        // (Ctrl+1..4), the strip holds its choices whole, and where the row has no room for one
+        // its menu names it.
         header: {
+            ui.ViewTabs(selected: mode, label: "Mode") {
+                ui.Segment("Calculator", key: "Ctrl+1") {
+                    on press: set(mode, 0)
+                }
+                ui.Segment("Convert", key: "Ctrl+2") {
+                    on press: set(mode, 1)
+                }
+                ui.Segment("2D graph", key: "Ctrl+3") {
+                    on press: set(mode, 2)
+                }
+                ui.Segment("3D graph", key: "Ctrl+4") {
+                    on press: set(mode, 3)
+                }
+            }
             unit(deg)
-        }
-        // Each mode is a key away, as the controls show: Ctrl+1..4 stand on the tabs themselves.
-        ui.ViewTabs(selected: mode, label: "Mode") {
-            ui.Segment("Calculator", key: "Ctrl+1") {
-                on press: set(mode, 0)
-            }
-            ui.Segment("Convert", key: "Ctrl+2") {
-                on press: set(mode, 1)
-            }
-            ui.Segment("2D graph", key: "Ctrl+3") {
-                on press: set(mode, 2)
-            }
-            ui.Segment("3D graph", key: "Ctrl+4") {
-                on press: set(mode, 3)
-            }
         }
         if mode == 0 {
             calculator_face(c, expr, answer, memory, deg, fresh)
@@ -371,11 +373,15 @@ view calculator_face(
             .then(set(fresh, true))
     } else { set(fresh, fresh) }
     split(side: .trailing, collapse: .stack) {
-        primary(min: 18rem) {
-            // The face reads at one width however wide the pane is: a keypad stretched across a
-            // desktop's pane is a band of wide gaps, and a calculator's keys read at a hand's
-            // width.
-            stack(gap: .section, max: 360dp) {
+        // A wide window gives the calculator the room its two grids stand in; a narrower one
+        // keeps the pane at a hand's width.
+        primary(min: 704dp) {
+            // The face is a hand's width unless the window is wide enough for the functions to
+            // stand beside the keypad.
+            stack(
+                gap: if space.width_class == .wide { .section } else { .tight },
+                max: if space.width_class == .wide { 704dp } else { 360dp },
+            ) {
                 display(expr, out, typed, valid, why, commit, answer)
                 keys(expr, memory, fresh, value, valid, commit)
             }
@@ -389,7 +395,8 @@ view calculator_face(
 }
 
 /// What is typed, and what it comes to. The result is a field a person can select and copy, as
-/// every number in Tilo is.
+/// every number in Tilo is. A phone keeps the result and its copy keys on one line under a field
+/// one line tall, so the keys a person types on stand under it without scrolling.
 view display(
     expr: State<Text>,
     out: Text,
@@ -399,31 +406,51 @@ view display(
     commit: Action,
     answer: Float,
 ) {
-    ui.TextInput(bind: expr, placeholder: "Type a calculation", autofocus: true, lines: 2) {
-        on submit: commit
-    }
-    // The result, or why there is none: what is typed that is no calculation says what the reader
-    // of it met, as the calculator that read it does.
-    ui.TextInput(text: if valid { out } else { why }, read_only: true, placeholder: "Result")
-    row(gap: .tight) {
-        ui.Button("Copy expression", icon: .copy, icon_only: true, role: .secondary, size: .small) {
-            on press: copy_text(typed)
+    if space.compact {
+        ui.TextInput(bind: expr, placeholder: "Type a calculation", autofocus: true, lines: 1) {
+            on submit: commit
         }
-        if valid {
-            ui.Button("Copy result", icon: .copy, icon_only: true, role: .secondary, size: .small) {
-                on press: copy_text(out)
-            }
+        row(gap: .tight, align: .center) {
+            ui.TextInput(
+                text: if valid { out } else { why },
+                read_only: true,
+                placeholder: "Result",
+                fill: 1.0,
+            )
+            copy_keys(out, typed, valid, answer)
         }
-        ui.Button("Copy answer", icon: .history, icon_only: true, role: .secondary, size: .small) {
-            on press: copy_text(said(answer))
+    } else {
+        ui.TextInput(bind: expr, placeholder: "Type a calculation", autofocus: true, lines: 2) {
+            on submit: commit
+        }
+        // The result, or why there is none: what is typed that is no calculation says what the
+        // reader of it met, as the calculator that read it does.
+        ui.TextInput(text: if valid { out } else { why }, read_only: true, placeholder: "Result")
+        row(gap: .tight) {
+            copy_keys(out, typed, valid, answer)
         }
     }
 }
 
-/// The memory keys, the number the calculator remembers, the scientific functions and the
-/// keypad. The functions stand in cells of one size above the keys, wrapping whole at the width
-/// the pane gives them; the keypad's keys share the pane's width in four equal columns, up to the
-/// width a calculator reads at, so AC and the backspace line up with the digits.
+/// The keys that put what is shown on the clipboard, each the same small square.
+template view copy_keys(out: Text, typed: Text, valid: Bool, answer: Float) {
+    ui.Button("Copy expression", icon: .copy, icon_only: true, role: .secondary, size: .small) {
+        on press: copy_text(typed)
+    }
+    if valid {
+        ui.Button("Copy result", icon: .copy, icon_only: true, role: .secondary, size: .small) {
+            on press: copy_text(out)
+        }
+    }
+    ui.Button("Copy answer", icon: .history, icon_only: true, role: .secondary, size: .small) {
+        on press: copy_text(said(answer))
+    }
+}
+
+/// The pads: the memory, the scientific functions and the keypad. On a desktop the functions
+/// stand in the keypad's own four columns above the keys; a phone keeps the digits a tap away
+/// instead, swapping the pad for the functions from one segment of the shared switch, so the keys
+/// a person types on are visible under the input at every size.
 view keys(
     expr: State<Text>,
     memory: State<Float>,
@@ -431,6 +458,53 @@ view keys(
     value: Float,
     valid: Bool,
     commit: Action,
+) {
+    state functions: Bool = false
+    // The two grids stand side by side only where the pane holds them whole; narrower windows
+    // keep the one pad and the Numbers/Functions switch.
+    let side_by_side = space.width_class == .wide
+    if not side_by_side {
+        ui.ToggleGroup(selected: if functions { 1 } else { 0 }, label: "Pad") {
+            ui.Segment("Numbers", short: "123") {
+                on press: set(functions, false)
+            }
+            ui.Segment("Functions", short: "f(x)") {
+                on press: set(functions, true)
+            }
+        }
+        if functions {
+            memory_row(expr, memory, fresh, value, valid)
+            function_columns(expr, fresh, quiet: true)
+        } else {
+            keypad(expr, fresh, valid, commit)
+        }
+    } else {
+        memory_row(expr, memory, fresh, value, valid)
+        if memory != 0.0 {
+            ui.Text("M {said(memory)}", role: .caption, secondary: true, numeric: true)
+        }
+        // A wide window stands the functions beside the keypad, each in four columns of the
+        // same width, the row as tall as the longer of the two.
+        row(gap: .section, align: .stretch) {
+            stack(fill: 1.0) {
+                function_columns(expr, fresh, quiet: false)
+            }
+            stack(fill: 1.0) {
+                keypad(expr, fresh, valid, commit)
+            }
+        }
+    }
+}
+
+/// The memory keys, each a control of its own size centred in one of the keypad's columns: adding
+/// to memory is there when what is typed is a number, and a recall or a clear when the calculator
+/// remembers something.
+template view memory_row(
+    expr: State<Text>,
+    memory: State<Float>,
+    fresh: State<Bool>,
+    value: Float,
+    valid: Bool,
 ) {
     row(gap: .tight) {
         ui.Button(
@@ -453,109 +527,141 @@ view keys(
         ) {
             on press: set(memory, memory - value)
         }
-        ui.Button("MR", role: .secondary, size: .small, fill: 1.0) {
+        ui.Button(
+            "MR",
+            role: .secondary,
+            size: .small,
+            fill: 1.0,
+            enabled: memory != 0.0,
+            description: "The calculator remembers nothing yet",
+        ) {
             on press: set(expr, begun(expr, said(memory), fresh)).then(set(fresh, false))
         }
-        ui.Button("MC", role: .secondary, size: .small, fill: 1.0) {
+        ui.Button(
+            "MC",
+            role: .secondary,
+            size: .small,
+            fill: 1.0,
+            enabled: memory != 0.0,
+            description: "The calculator remembers nothing yet",
+        ) {
             on press: set(memory, 0.0)
         }
     }
-    if memory != 0.0 {
-        ui.Text("M {said(memory)}", role: .caption, secondary: true, numeric: true)
-    }
-    // A function key takes the width its label needs, and no other: a cell of one size, so the
-    // functions read as a grid, and a row that does not hold them all wraps the rest whole.
-    row(gap: .tight, wrap: true) {
-        ui.Button("(", role: .key, min: 5rem, max: 5rem) {
+}
+
+/// The scientific functions in the keypad's four columns, in whole cells of one size: what the
+/// row cannot hold waits on the next line, never cut. A phone's page says them quietly, in the
+/// smaller face a cell that narrow holds whole.
+template view function_columns(expr: State<Text>, fresh: State<Bool>, quiet: Bool) {
+    row(gap: .tight) {
+        ui.Button("(", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "(", fresh)).then(set(fresh, false))
         }
-        ui.Button(")", role: .key, min: 5rem, max: 5rem) {
+        ui.Button(")", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, expr + ")").then(set(fresh, false))
         }
-        ui.Button("π", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("π", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "pi", fresh)).then(set(fresh, false))
         }
-        ui.Button("e", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("e", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "e", fresh)).then(set(fresh, false))
         }
-        ui.Button("sin", role: .key, min: 5rem, max: 5rem) {
+    }
+    row(gap: .tight) {
+        ui.Button("sin", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "sin(", fresh)).then(set(fresh, false))
         }
-        ui.Button("cos", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("cos", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "cos(", fresh)).then(set(fresh, false))
         }
-        ui.Button("tan", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("tan", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "tan(", fresh)).then(set(fresh, false))
         }
-        ui.Button("ln", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("ln", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "ln(", fresh)).then(set(fresh, false))
         }
-        ui.Button("log", role: .key, min: 5rem, max: 5rem) {
+    }
+    row(gap: .tight) {
+        ui.Button("log", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "log10(", fresh)).then(set(fresh, false))
         }
-        ui.Button("√", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("√", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "sqrt(", fresh)).then(set(fresh, false))
         }
-        ui.Button("asin", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("asin", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "asin(", fresh)).then(set(fresh, false))
         }
-        ui.Button("acos", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("acos", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "acos(", fresh)).then(set(fresh, false))
         }
-        ui.Button("atan", role: .key, min: 5rem, max: 5rem) {
+    }
+    row(gap: .tight) {
+        ui.Button("atan", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "atan(", fresh)).then(set(fresh, false))
         }
-        ui.Button("^", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("^", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, expr + "^").then(set(fresh, false))
         }
-        ui.Button("x²", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("x²", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, squared(expr)).then(set(fresh, false))
         }
-        ui.Button("1/x", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("1/x", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, reciprocal(expr)).then(set(fresh, false))
         }
-        ui.Button("|x|", role: .key, min: 5rem, max: 5rem) {
+    }
+    row(gap: .tight) {
+        ui.Button("|x|", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "abs(", fresh)).then(set(fresh, false))
         }
-        ui.Button("ⁿ√", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("ⁿ√", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "root(", fresh)).then(set(fresh, false))
         }
-        ui.Button("eˣ", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("eˣ", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "exp(", fresh)).then(set(fresh, false))
         }
-        ui.Button("sinh", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("sinh", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "sinh(", fresh)).then(set(fresh, false))
         }
-        ui.Button("cosh", role: .key, min: 5rem, max: 5rem) {
+    }
+    row(gap: .tight) {
+        ui.Button("cosh", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "cosh(", fresh)).then(set(fresh, false))
         }
-        ui.Button("tanh", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("tanh", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "tanh(", fresh)).then(set(fresh, false))
         }
-        ui.Button("Γ", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("Γ", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "gamma(", fresh)).then(set(fresh, false))
         }
-        ui.Button("∫", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("∫", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "int(", fresh)).then(set(fresh, false))
         }
-        ui.Button("mod", role: .key, min: 5rem, max: 5rem) {
+    }
+    row(gap: .tight) {
+        ui.Button("mod", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "mod(", fresh)).then(set(fresh, false))
         }
-        ui.Button("!", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("!", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, expr + "!").then(set(fresh, false))
         }
-        ui.Button("±", role: .key, min: 5rem, max: 5rem) {
+        ui.Button("±", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, negated(expr)).then(set(fresh, false))
         }
-        ui.Button(",", role: .key, min: 5rem, max: 5rem) {
+        ui.Button(",", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, expr + ",").then(set(fresh, false))
         }
-        ui.Button("ans", role: .key, min: 5rem, max: 5rem) {
+    }
+    row(gap: .tight) {
+        ui.Button("ans", role: if quiet { .secondary } else { .key }, fill: 1.0) {
             on press: set(expr, begun(expr, "ans", fresh)).then(set(fresh, false))
         }
     }
-    // The numbers and the four ways to work on them, in four equal columns: AC and the
-    // backspace stand in the same columns as the digits.
+}
+
+/// The digits and the four ways to work on them, in four equal columns: AC and the backspace stand
+/// in the same columns as the digits.
+template view keypad(expr: State<Text>, fresh: State<Bool>, valid: Bool, commit: Action) {
     row(gap: .tight) {
         ui.Button("AC", key: "Escape", role: .secondary, fill: 1.0) {
             on press: set(expr, "").then(set(fresh, false))
@@ -640,9 +746,6 @@ view keys(
 /// display to work on again.
 view past(c: Calculator, expr: State<Text>, fresh: State<Bool>) {
     ui.Section("Earlier") {
-        row(distribute: .end) {
-            button(clear(c)) as clear_record
-        }
         ui.VirtualList(in_column: false) {
             // A past calculation goes back on the display, to work on again here.
             on activate(x: Calculation): set(expr, x.expr).then(set(fresh, false))
