@@ -85,7 +85,7 @@ impl Instance {
         let Some(app) = self.host() else {
             return;
         };
-        let Some(package) = app.package(&self.app) else {
+        let Some(package) = app.loaded(&self.app) else {
             return;
         };
         let kind = interaction.resource.kind.rsplit_once('.');

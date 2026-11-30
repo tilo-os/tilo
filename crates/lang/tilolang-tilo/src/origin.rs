@@ -282,7 +282,7 @@ pub fn register_sample(name: &'static str, sample: &'static Sample) {
 /// # Errors
 /// `app` is not loaded, or a sample could not be taken in whole.
 pub fn take_in_samples(host: &Host, app: &str, now: &str) -> Result<(), String> {
-    let Some(package) = host.package(app) else {
+    let Some(package) = host.loaded(app) else {
         return Err(format!("{app} is not loaded"));
     };
     let samples: Vec<(&'static str, &'static Sample)> = SAMPLES

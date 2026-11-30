@@ -137,7 +137,7 @@ fn run(host: &Host, schedule: &Schedule, now: i64) -> (usize, bool) {
         .borrow_mut()
         .retain(|run| due.iter().any(|due| due.run() == *run));
     for due in due {
-        if host.package(&due.app).is_none() {
+        if host.loaded(&due.app).is_none() {
             continue;
         }
         let run = due.run();

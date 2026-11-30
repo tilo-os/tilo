@@ -953,7 +953,7 @@ impl Instance {
         let app = crate::publish::app_of(resource)
             .ok_or_else(|| format!("`{resource}` is no resource of an app"))?;
         let package = host
-            .package(app)
+            .loaded(app)
             .ok_or_else(|| format!("`{app}` is not loaded here"))?;
         let path = resource
             .strip_prefix("tl:")
@@ -1768,7 +1768,7 @@ impl Instance {
             return host;
         };
         self.generation = update.generation;
-        let Some(old) = host.package(&self.app) else {
+        let Some(old) = host.loaded(&self.app) else {
             return host;
         };
         let title = old.meta.title.clone();
@@ -1967,7 +1967,7 @@ impl Instance {
         let Some(name) = self.staged.take() else {
             return;
         };
-        let Some((scenario, seed)) = host.package(&self.app).and_then(|package| {
+        let Some((scenario, seed)) = host.loaded(&self.app).and_then(|package| {
             let scenarios = &package.meta.scenarios;
             let found = scenarios
                 .iter()
@@ -2037,7 +2037,7 @@ impl Instance {
         action: &str,
     ) -> Result<Option<ResourceRef>, String> {
         let rootless = host
-            .package(app)
+            .loaded(app)
             .is_some_and(|package| package.meta.roots.is_empty());
         if !rootless {
             host.root_of(app)
@@ -3773,7 +3773,7 @@ fn refusal(error: &crate::runtime::RuntimeError) -> String {
 
 /// The other packages of the workspace whose documents the package `app` holds references to.
 fn used_packages(host: &Host, app: &str) -> Vec<Rc<Package>> {
-    let Some(own) = host.package(app) else {
+    let Some(own) = host.loaded(app) else {
         return Vec::new();
     };
     host.packages()

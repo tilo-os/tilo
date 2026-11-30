@@ -118,7 +118,7 @@ pub(crate) fn referenced_resource(
     reference: &crate::runtime::rich::Reference,
 ) -> Option<ResourceRef> {
     let at = reference.as_resource()?;
-    host.package(&at.app)?;
+    host.loaded(&at.app)?;
     let id = crate::runtime::rich::resource_id(reference)?;
     ResourceRef::parse_id(id, String::new())
 }

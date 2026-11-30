@@ -99,7 +99,7 @@ pub(super) fn address(host: &Host, app: &str, aref: &ActionRef) -> Option<Action
 /// calls it, and nothing for an action given nothing more.
 pub(super) fn argument(host: &Host, app: &str, aref: &ActionRef) -> InvokeArgument {
     use crate::runtime::meta::parse_ty;
-    let Some(package) = host.package(app) else {
+    let Some(package) = host.loaded(app) else {
         return InvokeArgument::None;
     };
     let meta = &package.meta;
@@ -107,8 +107,8 @@ pub(super) fn argument(host: &Host, app: &str, aref: &ActionRef) -> InvokeArgume
         return InvokeArgument::None;
     };
     let owner = |other: &str| {
-        host.package(other)
-            .map(|package| package.meta)
+        host.loaded(other)
+            .map(|package| package.meta.clone())
             .ok_or_else(|| format!("no package of {other} is loaded"))
     };
     let mut arguments = serde_json::Map::new();
@@ -179,7 +179,7 @@ pub(super) fn own_record_call(
     aref: &ActionRef,
 ) -> Option<(ActionAddress, serde_json::Map<String, serde_json::Value>)> {
     use crate::runtime::meta::{Ty, parse_ty};
-    let package = host.package(app)?;
+    let package = host.loaded(app)?;
     let meta = &package.meta;
     let declared = meta
         .actions
@@ -210,8 +210,8 @@ pub(super) fn own_record_call(
         .clone()
         .unwrap_or_else(|| crate::naming::resource_id(app, &format!("root-{}", root.ty)));
     let owner = |other: &str| {
-        host.package(other)
-            .map(|package| package.meta)
+        host.loaded(other)
+            .map(|package| package.meta.clone())
             .ok_or_else(|| format!("no package of {other} is loaded"))
     };
     let mut arguments = serde_json::Map::new();

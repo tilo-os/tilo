@@ -2175,7 +2175,7 @@ impl Publications {
         address: &str,
     ) -> Option<Rc<ResourceSpec>> {
         let app = app_of(address)?;
-        host.package(app)?;
+        host.loaded(app)?;
         let reached = reached_by_doc(host.store(), app, &[address.to_owned()]);
         let (doc, reached) = reached.into_iter().next()?;
         self.read(host, planner, &doc, Some(&reached)).map(Rc::new)

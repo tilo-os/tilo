@@ -552,7 +552,7 @@ impl Host {
             return Ok(self.documents(reads));
         };
         let (app, at) = self.readable(item, reads)?;
-        let package = self.package(app).ok_or_else(|| unknown(item))?;
+        let package = self.loaded(app).ok_or_else(|| unknown(item))?;
         let declared = package
             .meta
             .type_named(&at.ty)
@@ -710,7 +710,7 @@ impl Host {
     ) -> Result<Json, String> {
         use crate::meta::MetaExt as _;
         let item = at.id_string();
-        let package = self.package(app).ok_or_else(|| unknown(&item))?;
+        let package = self.loaded(app).ok_or_else(|| unknown(&item))?;
         let declared = package
             .meta
             .type_named(&at.ty)
@@ -807,7 +807,7 @@ impl Host {
             .strip_prefix("tl:")
             .and_then(|rest| rest.split_once(':'))
             .ok_or_else(|| unknown(item))?;
-        self.package(app).ok_or_else(|| unknown(item))?;
+        self.loaded(app).ok_or_else(|| unknown(item))?;
         let probe = ResourceRef::parse_id(path, String::new()).ok_or_else(|| unknown(item))?;
         let ty = self.store().type_of(&probe).map_err(|_| unknown(item))?;
         let at = ResourceRef { ty, ..probe };
@@ -911,7 +911,7 @@ impl Host {
         if let Json::Object(fields) = &mut row {
             // A collection may hold several kinds' items (a chat's channels, its categories): a
             // reader tells each by the kind it is.
-            let kind = self.package(app).and_then(|package| {
+            let kind = self.loaded(app).and_then(|package| {
                 use crate::meta::MetaExt as _;
                 package
                     .meta

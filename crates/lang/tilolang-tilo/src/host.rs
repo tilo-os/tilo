@@ -2031,7 +2031,13 @@ impl Host {
             .collect()
     }
 
-    /// The loaded package `app`.
+    /// The loaded package `app` as the host keeps it: what a frame reads of a package (an
+    /// action's parameters, a type's fields) is read there, never from a copy of all of it.
+    pub(crate) fn loaded(&self, app: &str) -> Option<Rc<Package>> {
+        self.inner.package_of(app).ok()
+    }
+
+    /// A copy of the loaded package `app`.
     #[must_use]
     pub fn package(&self, app: &str) -> Option<Package> {
         self.inner
