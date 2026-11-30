@@ -243,18 +243,46 @@ pub struct Daemon {
     id: u64,
     /// The action wire, in the workspace named, when one was.
     wire: Option<Wire>,
+    /// Whether the wire is the line this process's own app was handed, which its calls go over
+    /// without reaching a socket.
+    by_line: bool,
 }
 
 /// The bytes of a package file one `upload` piece carries.
 const UPLOAD_PIECE: usize = 256 * 1024;
 
 impl Daemon {
-    /// A connection to this computer's daemon.
+    /// A connection to this computer's daemon: over the line the device handed this process when
+    /// it runs an app's own instances, else over its native endpoint.
     /// # Errors
-    /// No daemon answers on this computer.
+    /// No daemon answers on this computer, or this process's app has no call its change continues.
     pub fn reach() -> Result<Self, String> {
+        if let Some(line) = tilo_action_line::own_line() {
+            // An app's own process changes what the device runs as a call of its own: a change it
+            // asks for outside one is refused, not made the app's.
+            let Some(asked) = tilo_action_line::continues_now() else {
+                return Err(
+                    "An app changes what this computer runs only as part of a call: start it \
+                     from the app's own window."
+                        .to_owned(),
+                );
+            };
+            return Ok(Self::over_line(line.clone(), &asked));
+        }
         let socket = tilo_machine::daemon_native()?;
         Self::at(&socket)
+    }
+
+    /// A connection over the line this process was handed, its calls continuing `asked`: the one
+    /// way an app's own process reaches the device.
+    fn over_line(line: LineClient, asked: &tilo_action_line::Continues) -> Self {
+        Self {
+            socket: std::path::PathBuf::new(),
+            mcp: None,
+            id: 0,
+            wire: Some(Wire::continuing(line, &asked.workspace, asked.invocation)),
+            by_line: true,
+        }
     }
 
     /// A connection to the daemon serving `socket`: this computer's own, or one a program names
@@ -272,6 +300,7 @@ impl Daemon {
             mcp,
             id: 0,
             wire,
+            by_line: false,
         })
     }
 
@@ -336,6 +365,22 @@ impl Daemon {
     /// # Errors
     /// The tool failed, or the daemon answered no MCP.
     pub fn call(&mut self, tool: &str, arguments: &Value) -> Result<Value, String> {
+        if self.by_line {
+            // An app's line carries actions, not the daemon's tools: `tilo_do` names a workspace
+            // action, which the line calls as the call the app's work continues.
+            if tool != "tilo_do" {
+                return Err(format!(
+                    "`{tool}` is no action an app's own process asks the device for"
+                ));
+            }
+            let path = arguments
+                .get("path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "`tilo_do` names no action".to_owned())?;
+            let args = arguments.get("args").cloned().unwrap_or(Value::Null);
+            let wire = self.wire.as_ref().ok_or("this process holds no line")?;
+            return wire.workspace(path, &args);
+        }
         self.id = self.id.saturating_add(1);
         let request = json!({"jsonrpc": "2.0", "id": self.id, "method": "tools/call",
             "params": {"name": tool, "arguments": arguments}});
@@ -417,6 +462,9 @@ pub struct Wire {
     caller: Caller,
     /// The workspace its calls are made in; `None`: the daemon's own.
     workspace: Option<String>,
+    /// The invocation its calls continue, when it is an app's own line: the call the work was
+    /// asked by.
+    serving: Option<InvocationId>,
 }
 
 impl Wire {
@@ -427,6 +475,7 @@ impl Wire {
             line,
             caller: Caller::local_person(""),
             workspace: None,
+            serving: None,
         }
     }
 
@@ -439,6 +488,17 @@ impl Wire {
                 .in_workspace(workspace)
                 .in_new_execution(),
             workspace: Some(workspace.to_owned()),
+            serving: None,
+        }
+    }
+
+    /// The line this process's own app was handed, its calls made in `workspace` as the
+    /// continuation of `serving` when a call asked for them.
+    #[must_use]
+    pub fn continuing(line: LineClient, workspace: &str, serving: Option<InvocationId>) -> Self {
+        Self {
+            serving,
+            ..Self::in_workspace(line, workspace)
         }
     }
 
@@ -503,7 +563,7 @@ impl Wire {
             context: None,
             confirmation: None,
             revision: None,
-            on_behalf_of: None,
+            on_behalf_of: self.serving,
             wait_ms: None,
             appearance: None,
             signed: None,

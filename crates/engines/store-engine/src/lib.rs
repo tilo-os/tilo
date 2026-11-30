@@ -58,7 +58,19 @@ impl Provider for Store {
     }
 
     fn start(&self, job: &str, op: &str, input: &str, moved: JobSink) -> Result<(), String> {
-        jobs::start(job, op, input, moved)
+        jobs::start(job, op, input, None, moved)
+    }
+
+    fn start_asked(
+        &self,
+        job: &str,
+        op: &str,
+        input: &str,
+        asked: Option<tilolang_engine::Asked<'_>>,
+        moved: JobSink,
+    ) -> Result<(), String> {
+        let asked = asked.map(|asked| (asked.workspace, asked.invocation));
+        jobs::start(job, op, input, asked, moved)
     }
 
     fn cancel(&self, job: &str) -> bool {
@@ -1000,16 +1012,12 @@ fn change(change: &Change, update: bool, local: Option<&[u8]>) -> Result<String,
             let reference = flatpak_reference(&change.identity, &change.flatpak);
             let mut daemon = app_cli::device::Daemon::reach()?;
             daemon
-                .call(
-                    "tilo_do",
+                .workspace(
+                    "workspace/apps#install",
                     &json!({
-                        "path": "workspace/apps#install",
-                        "wait_ms": app_cli::device::CHANGE_WAIT_MS,
-                        "args": {
-                            "app": change.identity,
-                            "version": change.flatpak,
-                            "flatpak": reference,
-                        },
+                        "app": change.identity,
+                        "version": change.flatpak,
+                        "flatpak": reference,
                     }),
                 )
                 .map(|_| "App installed.".to_owned())
@@ -1449,8 +1457,8 @@ impl JobState {
 
 mod jobs {
     use super::{
-        Arc, AtomicBool, Job, JobState, Mutex, Ordering, change, json, prepare_report,
-        report_status, uninstall, update_all,
+        Arc, AtomicBool, BTreeMap, Job, JobState, Mutex, OnceLock, Ordering, change, json,
+        prepare_report, report_status, uninstall, update_all,
     };
     use tilolang_engine::{JobSink, Running, State};
 
@@ -1490,7 +1498,22 @@ mod jobs {
                         moved.moved(State::Running, state.json());
                     }
                 };
-                let outcome = work(&cancel.cancel, &mut progress);
+                let outcome = {
+                    // What this job changes on the device is admitted as the call it was asked
+                    // by: the line the app's own process was handed carries it that way.
+                    let asked = asking_jobs()
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .remove(&named);
+                    match asked {
+                        Some((workspace, invocation)) => {
+                            tilo_action_line::continues(&workspace, Some(&invocation), || {
+                                work(&cancel.cancel, &mut progress)
+                            })
+                        }
+                        None => work(&cancel.cancel, &mut progress),
+                    }
+                };
                 let Ok(mut state) = running.state.lock() else {
                     return;
                 };
@@ -1518,7 +1541,36 @@ mod jobs {
         Ok(())
     }
 
-    pub(super) fn start(id: &str, op: &str, input: &str, moved: JobSink) -> Result<(), String> {
+    /// The call each job started here continues, by its path, until the job takes it.
+    fn asking_jobs() -> &'static Mutex<BTreeMap<String, (String, String)>> {
+        static ASKING: OnceLock<Mutex<BTreeMap<String, (String, String)>>> = OnceLock::new();
+        ASKING.get_or_init(|| Mutex::new(BTreeMap::new()))
+    }
+
+    pub(super) fn start(
+        id: &str,
+        op: &str,
+        input: &str,
+        who: Option<(&str, &str)>,
+        moved: JobSink,
+    ) -> Result<(), String> {
+        if let Some((workspace, invocation)) = who {
+            asking_jobs()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(id.to_owned(), (workspace.to_owned(), invocation.to_owned()));
+        }
+        let started = start_job(id, op, input, moved);
+        if started.is_err() {
+            asking_jobs()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(id);
+        }
+        started
+    }
+
+    fn start_job(id: &str, op: &str, input: &str, moved: JobSink) -> Result<(), String> {
         let input = input.to_owned();
         let op = op.to_owned();
         match op.as_str() {

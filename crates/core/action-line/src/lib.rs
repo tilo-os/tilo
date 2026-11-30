@@ -35,6 +35,11 @@ pub fn line_refusal(code: &str, message: &str) -> String {
 pub mod handed;
 
 #[cfg(not(target_arch = "wasm32"))]
+mod own;
+#[cfg(not(target_arch = "wasm32"))]
+pub use own::{Continues, continues, continues_now, keep_own, own_line};
+
+#[cfg(not(target_arch = "wasm32"))]
 mod carry;
 #[cfg(not(target_arch = "wasm32"))]
 mod client;

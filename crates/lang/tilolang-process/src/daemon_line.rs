@@ -43,10 +43,13 @@ pub fn keep(line: Descriptor) {
                 // The shells the app opens run at the device, which carries them on this line.
                 #[cfg(feature = "app-launch")]
                 let shells = shells_over(client.clone());
-                if self::line().set(client).is_err() {
+                if self::line().set(client.clone()).is_err() {
                     tracing::warn!("the daemon handed this process a second line: it is dropped");
                     return;
                 }
+                // The same line carries the device changes this process's Rust host asks for:
+                // `app_cli`'s daemon calls go over it, as the call the work continues.
+                tilo_action_line::keep_own(client);
                 // The line is the one way this process reaches a secret: an app's store is the
                 // device's vault, read and kept over it.
                 tilo_secrets::keep_for_process(Arc::new(VaultSecrets));

@@ -301,6 +301,16 @@ impl JobSink {
 }
 
 /// One app's engine, as the crate that owns it answers the device's asks.
+/// Who asked a job to start: the workspace it runs in, and the invocation the work continues when
+/// a person's call asked for it. What a device change the work makes is admitted as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Asked<'a> {
+    /// The workspace the job runs in, by its id.
+    pub workspace: &'a str,
+    /// The invocation the work continues; empty for work no call asked for.
+    pub invocation: &'a str,
+}
+
 pub trait Provider {
     /// The ops this engine runs as jobs, each with what it needs: where each runs is decided from
     /// this, and an op not named here starts nowhere.
@@ -324,6 +334,24 @@ pub trait Provider {
     fn start(&self, job: &str, op: &str, input: &str, moved: JobSink) -> Result<(), String> {
         let _ = (job, input, moved);
         Err(format!("`{op}` is no work this device starts"))
+    }
+
+    /// [`Self::start`] for a job a person's call asked for: `asked` names the workspace it runs in
+    /// and the invocation the work continues, which device changes it makes are admitted as.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::start`].
+    fn start_asked(
+        &self,
+        job: &str,
+        op: &str,
+        input: &str,
+        asked: Option<Asked<'_>>,
+        moved: JobSink,
+    ) -> Result<(), String> {
+        let _ = asked;
+        self.start(job, op, input, moved)
     }
 
     /// One stream started: a job that hands `push` its newest frame as each arrives, the app
@@ -495,6 +523,24 @@ pub fn job_op(app: &str, op: &str) -> Result<JobOp, String> {
 pub fn begin(app: &str, job: &str, op: &str, input: &str, moved: JobSink) -> Result<(), String> {
     job_op(app, op)?;
     engine_of(app).start(job, op, input, moved)
+}
+
+/// [`begin`] for a job a person's call asked for: the work continues `asked`, so what it changes
+/// on the device is admitted as that call's.
+///
+/// # Errors
+///
+/// The engine's refusal, or that this device runs no such job for `app`.
+pub fn begin_asked(
+    app: &str,
+    job: &str,
+    op: &str,
+    input: &str,
+    asked: Option<Asked<'_>>,
+    moved: JobSink,
+) -> Result<(), String> {
+    job_op(app, op)?;
+    engine_of(app).start_asked(job, op, input, asked, moved)
 }
 
 /// One stream started for `app`: its frames reach `push` as the device receives them.

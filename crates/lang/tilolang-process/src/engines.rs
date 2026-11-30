@@ -230,8 +230,14 @@ pub struct Caller<'a> {
 /// The app's engine runs no such job, the device could not be told, or the engine refused it.
 pub fn start(caller: &Caller<'_>, op: &str, input: &str) -> Result<String, String> {
     let declared = engine::job_op(caller.app, op)?;
+    // Who asked for the job: the workspace it runs in, and the call its work continues when one
+    // did. What it changes on the device is admitted as that call's, never as the process's own.
+    let asked = engine::Asked {
+        workspace: caller.workspace,
+        invocation: caller.invocation,
+    };
     start_placed(caller, op, input, declared.needs, |job, moved| {
-        engine::begin(caller.app, job, op, input, moved)
+        engine::begin_asked(caller.app, job, op, input, Some(asked), moved)
     })
 }
 
