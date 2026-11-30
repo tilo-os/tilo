@@ -13,7 +13,7 @@
 use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 
-use crate::documents_api::{DeviceDocuments, DeviceWrites};
+use crate::documents_api::DeviceWrites;
 use tilo_app_host::services::{
     AuthenticatedApplicationLaunch, LaunchPlace, LaunchableApplication, LauncherServices,
     ProcessServices,
@@ -161,7 +161,7 @@ pub struct TestDaemon {
     _dispatch: tilo_app_host::collab_broker::BrokerHandle,
     key: ed25519_dalek::SigningKey,
     cert: DeviceCert,
-    reads: Arc<dyn DeviceDocuments>,
+    reads: Arc<collab_types::document_read::SharedPort>,
     writes: Arc<dyn DeviceWrites>,
     /// What the workspaces' writes reach this daemon as, for the roles a session attaches to them.
     #[cfg(test)]
@@ -1026,7 +1026,7 @@ impl TestDaemon {
     }
 
     /// The session's reads of the documents of the workspaces the daemon holds, on its link.
-    pub fn reads(&self) -> Arc<dyn DeviceDocuments> {
+    pub fn reads(&self) -> Arc<collab_types::document_read::SharedPort> {
         Arc::clone(&self.reads)
     }
 
@@ -1071,7 +1071,7 @@ impl TestDaemon {
     pub(crate) fn attach_as(
         &self,
         layouts: &Layouts,
-        reads: &Arc<dyn DeviceDocuments>,
+        reads: &Arc<collab_types::document_read::SharedPort>,
         writes: &Arc<dyn DeviceWrites>,
     ) {
         layouts.follow_writes(self.feed.clone());

@@ -85,7 +85,7 @@ pub use state::{
     Missing, NotAdmitted, OpenSealedError, OpenedDocument, OpenedHistory,
     OpenedWrite, PeerDocumentCapture, PeerDocumentReadError, PeerGovernance, PeerGovernanceMut,
     PeerOutboxMut, PeerPublication, PeerPublicationMut, PeerWorkspace,
-    PeerWorkspaceMut, PlacedDevice, ReceiveOutcome, Reseal, RowError, SCHEDULES_KEY,
+    PeerWorkspaceMut, PlacedDevice, ReceiveOutcome, SCHEDULES_KEY,
     SeedDocument, SeedState, Shortfall, StatePeer, TransportOrigin, UnmergedReason,
     WORKSPACE_KEEPING_DEVICES_KEY, committed_document_revision,
     decide_with_surfaces, default_surfaces, entry_digest, holder_role, peer_handle,

@@ -28,7 +28,7 @@ use tilo_desktop_model::person_view::{self, PersonView};
 use tilo_desktop_model::reading::{LayoutPlaceReading, LayoutReading, Naming, SHELL};
 use tilo_lock::MutexRecover as _;
 use tilo_peer_state::workspace_documents::{
-    DeviceDocuments as _, DeviceWrites as _, DocumentRead, DocumentWriting,
+    DeviceWrites as _, DocumentPort as _, DocumentRead, DocumentWriting,
 };
 use tilo_workspace_service::device_documents::{ServiceDocuments, ServiceWrites};
 

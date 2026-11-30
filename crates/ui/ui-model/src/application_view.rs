@@ -391,7 +391,7 @@ impl InstanceViewStore {
         };
         let id = self.document_id(instance);
         let read = port
-            .read(
+            .read_many(
                 &self.app_id,
                 &self.workspace_id,
                 Some(vec![crate::resource::DocumentAsk {
@@ -540,7 +540,7 @@ impl InstanceViewStore {
             Some(stored) => kept.doc.save_after(stored),
             None => kept.doc.save(),
         };
-        let written = port.write(
+        let written = port.write_record(
             &self.app_id,
             &self.workspace_id,
             self.document_id(instance).route(),

@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
-use crate::documents_api::{DeviceDocuments, DocumentRead};
+use crate::documents_api::DocumentRead;
 use runtime_collab::wire::shell::DocumentWritten;
 use tokio::sync::broadcast;
 
@@ -169,7 +169,7 @@ impl Reads {
     /// Reads through `reads` on a thread of their own, waking the loop with `wake` when an answer
     /// changed, and asked again by each write `notices` tells of.
     pub(super) fn start(
-        reads: Arc<dyn DeviceDocuments>,
+        reads: Arc<collab_types::document_read::SharedPort>,
         wake: tilo_service::Wake,
         notices: Option<Notices>,
     ) -> Self {
@@ -369,7 +369,7 @@ fn reaches(write: &DocumentWritten, (workspace, route): &Key) -> bool {
 }
 
 /// Read `key` through `reads`, on the reading thread.
-fn read(reads: &dyn DeviceDocuments, (workspace, route): &Key) -> Answer {
+fn read(reads: &collab_types::document_read::SharedPort, (workspace, route): &Key) -> Answer {
     match reads.read(&workspace.to_string(), route.app, &route.document, None) {
         Ok(DocumentRead::Whole {
             revision, bytes, ..
@@ -380,7 +380,13 @@ fn read(reads: &dyn DeviceDocuments, (workspace, route): &Key) -> Answer {
         Ok(DocumentRead::Changes { .. } | DocumentRead::Unchanged(_) | DocumentRead::Absent) => {
             Answer::Nothing
         }
-        Ok(DocumentRead::Pending) => Answer::Waiting,
+        Ok(
+            DocumentRead::Pending
+            | DocumentRead::CheckpointPending
+            | DocumentRead::Arriving
+            | DocumentRead::Held
+            | DocumentRead::Later,
+        ) => Answer::Waiting,
         Err(error) => Answer::Failed(error),
     }
 }
@@ -389,13 +395,14 @@ fn read(reads: &dyn DeviceDocuments, (workspace, route): &Key) -> Answer {
 mod tests {
     use super::super::{Route, WorkspaceId};
     use super::*;
+    use tilo_peer_state::workspace_documents::DocumentPort;
 
     /// A service that holds nothing of any resource, and tells `read` of each read it answers.
     struct Counted {
         read: Mutex<mpsc::Sender<()>>,
     }
 
-    impl DeviceDocuments for Counted {
+    impl DocumentPort for Counted {
         fn read(
             &self,
             _workspace: &str,

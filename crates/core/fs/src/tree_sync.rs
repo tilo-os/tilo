@@ -91,7 +91,7 @@ const PACE: u32 = 20;
 type FileBytes = (Option<iroh_blobs::Hash>, u64);
 
 /// What a record of the tree read as, for [`Records`]. The shape of a device's own
-/// `DeviceDocuments` read, without what a folder sync does not use: its revision names a
+/// `DocumentPort` read, without what a folder sync does not use: its revision names a
 /// document, and the heads here already do.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Reading {
@@ -120,7 +120,7 @@ pub enum Reading {
 
 /// What a tree sync reads of a workspace's records: the tree's own and its chunks, as the
 /// device's own service (or the engine of a device that holds no service) reads them for it.
-/// A device's own `DeviceDocuments` answers it as it is.
+/// A device's own `DocumentPort` answers it as it is.
 pub trait Records: collab_types::signer::MaybeSendSync {
     /// `app`'s `document` of `workspace` whole, or, for `since` heads the peer holds, only
     /// what changed after them.

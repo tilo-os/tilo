@@ -1024,7 +1024,7 @@ pub fn stored_record_where(
         since: None,
     };
     match documents
-        .read(app, workspace, Some(vec![ask]))
+        .read_many(app, workspace, Some(vec![ask]))
         .unwrap()
         .pop()
         .map(|(_, read)| read)
@@ -1092,7 +1092,7 @@ impl HeldWrites {
     /// Let every held write land, as the workspace would take them.
     pub fn accept(&self) {
         for write in std::mem::take(&mut *self.state.pending.borrow_mut()) {
-            let mut written = self.workspace.write(
+            let mut written = self.workspace.write_record(
                 &write.app,
                 &write.workspace,
                 &write.id,
@@ -1118,16 +1118,46 @@ impl HeldWrites {
 impl DocumentPort for HeldWrites {
     fn read(
         &self,
+        workspace: &str,
+        app: &str,
+        resource: &str,
+        since: Option<&[[u8; 32]]>,
+    ) -> Result<DocumentRead, String> {
+        self.workspace.read(workspace, app, resource, since)
+    }
+
+    fn listing(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+        self.workspace.listing(workspace)
+    }
+
+    fn workspaces(&self) -> Vec<String> {
+        self.workspace.workspaces()
+    }
+
+    fn read_many(
+        &self,
         app: &str,
         workspace: &str,
         reads: Option<Vec<DocumentAsk>>,
     ) -> Result<Vec<(String, DocumentRead)>, String> {
-        self.workspace.read(app, workspace, reads)
+        self.workspace.read_many(app, workspace, reads)
     }
 
-    fn write(&self, app: &str, workspace: &str, id: &str, kind: &str, changes: Vec<u8>) -> Written {
+    fn write_record(
+        &self,
+        app: &str,
+        workspace: &str,
+        id: &str,
+        kind: &str,
+        changes: Vec<u8>,
+    ) -> Written {
         if !self.state.hold.get() {
-            return self.workspace.write(app, workspace, id, kind, changes);
+            return self
+                .workspace
+                .write_record(app, workspace, id, kind, changes);
         }
         let ticket = self.state.next.get();
         self.state.next.set(ticket.wrapping_add(1));
@@ -1152,7 +1182,7 @@ impl DocumentPort for HeldWrites {
                 None => Ok(()),
             };
             if answer.is_ok() {
-                let mut written = inner.write(&app, &workspace, &id, &kind, changes.clone());
+                let mut written = inner.write_record(&app, &workspace, &id, &kind, changes.clone());
                 let _ = written(std::time::Duration::ZERO);
             }
             Some(answer)

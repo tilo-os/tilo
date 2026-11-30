@@ -31,7 +31,7 @@ use iroh_blobs::Hash;
 use tilo_fs::hydration::ContentSource;
 use tilo_fs::tree_sync::{FILES_APP, Reading, TreeSync, Wake};
 use tilo_lock::MutexRecover as _;
-use tilo_peer_state::workspace_documents::{DeviceDocuments as _, DeviceWrites as _, DocumentRead};
+use tilo_peer_state::workspace_documents::{DeviceWrites as _, DocumentPort as _, DocumentRead};
 use tilo_server_protocol::{DocumentAnswer, WorkspaceId};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -262,7 +262,11 @@ impl tilo_fs::tree_sync::Records for Records {
                 DocumentRead::Changes { heads, bytes, .. } => Reading::Changes { heads, bytes },
                 DocumentRead::Unchanged(_) => Reading::Unchanged,
                 DocumentRead::Absent => Reading::Absent,
-                DocumentRead::Pending => Reading::Pending,
+                DocumentRead::Pending
+                | DocumentRead::CheckpointPending
+                | DocumentRead::Arriving
+                | DocumentRead::Held
+                | DocumentRead::Later => Reading::Pending,
             })
     }
 }

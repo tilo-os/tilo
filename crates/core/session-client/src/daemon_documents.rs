@@ -17,7 +17,7 @@ use tilo_actions::remote::{
 };
 use tilo_peer_state::owner::WriteRefusal;
 use tilo_peer_state::workspace_documents::{
-    DeviceDocuments, DeviceWrites, DocumentRead, DocumentServing, DocumentWrite, DocumentWriting,
+    DeviceWrites, DocumentPort, DocumentRead, DocumentServing, DocumentWrite, DocumentWriting,
 };
 
 /// What a desktop the daemon did not start is told of each ask of its workspaces.
@@ -910,7 +910,7 @@ fn unexpected(reply: &ShellReply) -> String {
     format!("the daemon answered something else: {reply:?}")
 }
 
-/// [`DeviceDocuments`] answered by the device's daemon.
+/// [`DocumentPort`] answered by the device's daemon.
 #[derive(Clone, Debug)]
 pub struct DaemonDocuments(pub DaemonShell);
 
@@ -941,7 +941,7 @@ impl DaemonDocuments {
     }
 }
 
-impl DeviceDocuments for DaemonDocuments {
+impl DocumentPort for DaemonDocuments {
     fn read(
         &self,
         workspace: &str,
@@ -1208,7 +1208,11 @@ impl DeviceWrites for DaemonWrites {
 pub fn on_daemon(
     link: Result<ShellClient, String>,
     runtime: tokio::runtime::Handle,
-) -> (Arc<dyn DeviceDocuments>, Arc<dyn DeviceWrites>, DaemonShell) {
+) -> (
+    Arc<collab_types::document_read::SharedPort>,
+    Arc<dyn DeviceWrites>,
+    DaemonShell,
+) {
     on_shell(DaemonShell::new(link, runtime))
 }
 
@@ -1216,7 +1220,11 @@ pub fn on_daemon(
 #[must_use]
 pub fn on_shell(
     shell: DaemonShell,
-) -> (Arc<dyn DeviceDocuments>, Arc<dyn DeviceWrites>, DaemonShell) {
+) -> (
+    Arc<collab_types::document_read::SharedPort>,
+    Arc<dyn DeviceWrites>,
+    DaemonShell,
+) {
     (
         Arc::new(DaemonDocuments(shell.clone())),
         Arc::new(DaemonWrites(shell.clone())),

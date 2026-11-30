@@ -532,7 +532,7 @@ fn a_layout_save_is_made_and_written_off_the_loop() {
         hold: Arc::clone(&hold),
         inner: service.writes(),
     }) as Arc<dyn crate::documents_api::DeviceWrites>;
-    let reads: Arc<dyn crate::documents_api::DeviceDocuments> = service.reads();
+    let reads: Arc<collab_types::document_read::SharedPort> = service.reads();
     service.attach_as(&desktops, &reads, &writes);
     // The workspace's keys, as the key service hands them to this device.
     let layout = (workspace, Route::layout());
@@ -1052,7 +1052,7 @@ fn a_layout_whose_keys_arrive_late_is_waited_for_and_never_written_over() {
     });
     service.attach_as(
         &after,
-        &(Arc::clone(&opening) as Arc<dyn crate::documents_api::DeviceDocuments>),
+        &(Arc::clone(&opening) as Arc<collab_types::document_read::SharedPort>),
         &service.writes(),
     );
     let layout_key = (workspace, Route::layout());
@@ -1095,10 +1095,10 @@ fn a_layout_whose_keys_arrive_late_is_waited_for_and_never_written_over() {
 /// it says of a record whose keys or checkpoint have not arrived.
 struct Opening {
     open: std::sync::atomic::AtomicBool,
-    inner: Arc<dyn crate::documents_api::DeviceDocuments>,
+    inner: Arc<collab_types::document_read::SharedPort>,
 }
 
-impl crate::documents_api::DeviceDocuments for Opening {
+impl tilo_peer_state::workspace_documents::DocumentPort for Opening {
     fn read(
         &self,
         workspace: &str,
@@ -1391,7 +1391,7 @@ fn a_layout_is_read_again_for_a_write_of_it_not_for_a_write_elsewhere() {
 /// The device's daemon, whose every read waits while it is `busy`: a daemon under load.
 struct Busy {
     busy: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
-    inner: Arc<dyn crate::documents_api::DeviceDocuments>,
+    inner: Arc<collab_types::document_read::SharedPort>,
 }
 
 impl Busy {
@@ -1410,7 +1410,7 @@ impl Busy {
     }
 }
 
-impl crate::documents_api::DeviceDocuments for Busy {
+impl tilo_peer_state::workspace_documents::DocumentPort for Busy {
     fn read(
         &self,
         workspace: &str,
@@ -1472,7 +1472,7 @@ fn a_look_never_waits_on_a_busy_daemon_and_writes_nothing_over_what_it_has_not_r
         &(Arc::new(Busy {
             busy: Arc::clone(&busy),
             inner: service.reads(),
-        }) as Arc<dyn crate::documents_api::DeviceDocuments>),
+        }) as Arc<collab_types::document_read::SharedPort>),
         &service.writes(),
     );
     // The first read answers while the daemon is idle: the workspace holds no layout yet.

@@ -3059,7 +3059,11 @@ impl Session {
             DocumentRead::Unchanged(_) | DocumentRead::Changes { .. } => Err(format!(
                 "{record} of {app} stands at another revision than the one read"
             )),
-            DocumentRead::Pending => Err(format!(
+            DocumentRead::Pending
+            | DocumentRead::CheckpointPending
+            | DocumentRead::Arriving
+            | DocumentRead::Held
+            | DocumentRead::Later => Err(format!(
                 "{record} of {app} is not here whole yet: a checkpoint of it or its keys are on \
                  their way"
             )),

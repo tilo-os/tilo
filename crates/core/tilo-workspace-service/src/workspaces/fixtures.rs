@@ -636,7 +636,6 @@ pub async fn test_host(state_root: &Path, key: &SigningKey, cert: &DeviceCert) -
         },
         None,
         None,
-        Vec::new(),
         #[cfg(not(target_arch = "wasm32"))]
         None,
     )
@@ -665,7 +664,6 @@ pub async fn test_host_with_registers(
         },
         None,
         None,
-        Vec::new(),
         #[cfg(not(target_arch = "wasm32"))]
         None,
     )
@@ -879,9 +877,7 @@ pub fn declare_built_in_app(host: &TestHost, app: &str) {
 
 /// The release of `app` a test's host installs it at: a development version, at the surface this
 /// device declares for it ([`declare_app`]) or none where it declares none. What
-/// [`install_app`] records, and what the host installs an app at before the records it kept on
-/// the device move into a workspace that runs none of it
-/// ([`crate::service::ServiceConfig::app_releases`]).
+/// [`install_app`] records.
 #[must_use]
 pub fn dev_release(app: &str) -> Option<tilo_peer_state::workspace_membership::AppRelease> {
     let surface = collab_types::app_surface::hash_of(app)
@@ -1108,7 +1104,6 @@ pub async fn test_host_in_the_clear(
         None,
         None,
         None,
-        Vec::new(),
         #[cfg(not(target_arch = "wasm32"))]
         None,
     )
@@ -1151,36 +1146,6 @@ pub async fn test_host_holding_with_registers(
         DeviceKeyGroups { keys, sink: None },
         None,
         None,
-        Vec::new(),
-        #[cfg(not(target_arch = "wasm32"))]
-        None,
-    )
-    .await
-}
-
-/// [`test_host`] whose device's native apps kept their files below `homes`
-/// ([`crate::service::ServiceConfig::app_files`]).
-///
-/// # Panics
-///
-/// The endpoint cannot bind or the host cannot open.
-pub async fn test_host_with_app_files(
-    state_root: &Path,
-    key: &SigningKey,
-    cert: &DeviceCert,
-    homes: Vec<std::path::PathBuf>,
-) -> TestHost {
-    host_on(
-        state_root,
-        key,
-        cert,
-        DeviceKeyGroups {
-            keys: Arc::<TestGroupKeys>::default(),
-            sink: None,
-        },
-        None,
-        None,
-        homes,
         #[cfg(not(target_arch = "wasm32"))]
         None,
     )
@@ -1209,7 +1174,6 @@ pub async fn test_host_holding_as_member(
             cert: cert.clone(),
             signer: Arc::new(key.clone()),
         })),
-        Vec::new(),
         #[cfg(not(target_arch = "wasm32"))]
         None,
     )
@@ -1238,7 +1202,6 @@ pub async fn test_host_holding_mounting(
         DeviceKeyGroups { keys, sink: None },
         None,
         None,
-        Vec::new(),
         Some(tilolang),
     )
     .await
@@ -1269,7 +1232,6 @@ pub async fn test_host_holding_mounting_as_member(
             cert: cert.clone(),
             signer: Arc::new(key.clone()),
         })),
-        Vec::new(),
         Some(tilolang),
     )
     .await
@@ -1352,7 +1314,6 @@ async fn keyed(
         keys.groups(),
         None,
         member,
-        Vec::new(),
         #[cfg(not(target_arch = "wasm32"))]
         None,
     )
@@ -1369,7 +1330,6 @@ async fn host_on(
     channels: impl Into<Option<DeviceKeyGroups>>,
     grants: Option<usize>,
     member: Option<Arc<MemberDevice>>,
-    app_files: Vec<std::path::PathBuf>,
     #[cfg(not(target_arch = "wasm32"))] tilolang: Option<crate::tl_records::Tilolang>,
 ) -> TestHost {
     host_on_with(
@@ -1379,7 +1339,6 @@ async fn host_on(
         channels,
         grants,
         member,
-        app_files,
         #[cfg(not(target_arch = "wasm32"))]
         tilolang,
     )
@@ -1395,7 +1354,6 @@ async fn host_on_with(
     channels: impl Into<Option<DeviceKeyGroups>>,
     grants: Option<usize>,
     member: Option<Arc<MemberDevice>>,
-    app_files: Vec<std::path::PathBuf>,
     #[cfg(not(target_arch = "wasm32"))] tilolang: Option<crate::tl_records::Tilolang>,
 ) -> TestHost {
     let endpoint = iroh::Endpoint::builder(iroh::endpoint::presets::Minimal)
@@ -1410,7 +1368,6 @@ async fn host_on_with(
     let config = ServiceConfig {
         max_workspace_grants: grants,
         member,
-        app_files,
         registers,
         #[cfg(not(target_arch = "wasm32"))]
         tilolang,

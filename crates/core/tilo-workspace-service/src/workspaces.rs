@@ -1125,6 +1125,9 @@ pub(crate) struct WorkspaceServices {
     /// The tokens this host's fetch proxy takes, which the host mints for a
     /// page that asks it ([`tilo_server_protocol::workspaces::FETCH_GRANT`]).
     pub(crate) fetch_grants: Arc<crate::fetch_grants::Grants>,
+    /// The release this device installs an app at, in a workspace that runs no version of it
+    /// before its program connects ([`crate::service::ServiceConfig::app_releases`]).
+    pub(crate) app_releases: fn(&str) -> Option<tilo_peer_state::workspace_membership::AppRelease>,
 }
 
 impl WorkspaceServices {
@@ -2431,7 +2434,7 @@ impl Workspaces {
     pub(crate) fn app_releases(
         &self,
     ) -> fn(&str) -> Option<tilo_peer_state::workspace_membership::AppRelease> {
-        self.inner.host.app_files.releases()
+        self.inner.host.app_releases
     }
 
     /// Whether this server's own person administers `hosted`: its signed member list makes

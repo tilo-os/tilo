@@ -34,7 +34,7 @@ use super::support::{
     durable, enrol, holder, person_of, set_field, start_workspace_host_relaying, wait_keyed,
     written,
 };
-use tilo_peer_state::workspace_documents::DeviceDocuments as _;
+use tilo_peer_state::workspace_documents::DocumentPort as _;
 
 /// The change setting `field` of `doc` to `value` makes, as the write that carries it: the record
 /// whole the first time, what it changed after.

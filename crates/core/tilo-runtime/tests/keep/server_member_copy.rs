@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tilo_desktop_model::ownership::{DESKTOP_APP, DESKTOP_DOCUMENT, DESKTOP_KIND};
-use tilo_peer_state::workspace_documents::{DeviceDocuments as _, DeviceWrites as _, DocumentRead};
+use tilo_peer_state::workspace_documents::{DeviceWrites as _, DocumentPort as _, DocumentRead};
 use tilo_server_protocol::WorkspaceId;
 use tilo_user_identity::DeviceCapabilities;
 use tilo_workspace_service::device_documents::{ServiceDocuments, ServiceWrites};

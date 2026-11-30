@@ -14,7 +14,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use tilo_actions::remote::{ActionProvider, Caller, Pending};
-use tilo_peer_state::workspace_documents::{DeviceDocuments, DeviceWrites};
+use tilo_peer_state::workspace_documents::DeviceWrites;
 
 use super::services::PublishedResources;
 
@@ -650,7 +650,7 @@ pub struct ShellServices {
     /// instance ([`ShellLinks::hand_processes`]), on a connection the kernel names its account on.
     pub socket: std::path::PathBuf,
     /// The device's documents, read for the device itself.
-    pub documents: Arc<dyn DeviceDocuments>,
+    pub documents: Arc<collab_types::document_read::SharedPort>,
     /// The device's documents, written as the device: signed and sealed with its key.
     pub writes: Arc<dyn DeviceWrites>,
     /// Each write the device takes to a document of its workspaces

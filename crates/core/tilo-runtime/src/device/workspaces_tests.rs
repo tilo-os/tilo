@@ -15,7 +15,7 @@ use std::time::Duration;
 use automerge::ReadDoc as _;
 use ed25519_dalek::SigningKey;
 use tilo_desktop_model::ownership::{DESKTOP_APP, DESKTOP_DOCUMENT, DESKTOP_KIND};
-use tilo_peer_state::workspace_documents::{DeviceDocuments as _, DeviceWrites as _, DocumentRead};
+use tilo_peer_state::workspace_documents::{DeviceWrites as _, DocumentPort as _, DocumentRead};
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList};
 use tilo_workspace_service::device_documents::{ServiceDocuments, ServiceWrites};
 use tilo_workspace_service::workspaces::Workspaces;

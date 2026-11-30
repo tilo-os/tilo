@@ -1156,7 +1156,7 @@ impl Layouts {
         &self,
         certificate: &DeviceCert,
         view: &Arc<WorkspaceView>,
-        reads: &Arc<dyn crate::documents_api::DeviceDocuments>,
+        reads: &Arc<collab_types::document_read::SharedPort>,
         writes: &Arc<dyn crate::documents_api::DeviceWrites>,
     ) {
         *self.certificate.borrow_mut() = Some(Arc::new(certificate.clone()));
@@ -3455,7 +3455,7 @@ impl crate::activity::History for LayoutHistory {
         &self,
         certificate: &DeviceCert,
         view: &Arc<WorkspaceView>,
-        reads: &Arc<dyn crate::documents_api::DeviceDocuments>,
+        reads: &Arc<collab_types::document_read::SharedPort>,
         writes: &Arc<dyn crate::documents_api::DeviceWrites>,
     ) {
         self.layouts.attach(certificate, view, reads, writes);

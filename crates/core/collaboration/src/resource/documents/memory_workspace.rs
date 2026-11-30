@@ -11,7 +11,7 @@ use automerge::AutoCommit;
 use tilo_actions::surface::ReaderRule;
 use tilo_automerge::ApplyIncoming as _;
 
-use super::{DocumentPort, ReadyWake, Written};
+use super::{DocumentPort, ReadyWake, Written, answered_one, held};
 
 /// The workspace's one store, as a port sees it: documents by app, workspace and id, merged as
 /// writes arrive, refused once told to, and read as on their way while it is told it has not
@@ -171,6 +171,46 @@ impl MemoryWorkspace {
 impl DocumentPort for MemoryWorkspace {
     fn read(
         &self,
+        workspace: &str,
+        app: &str,
+        resource: &str,
+        since: Option<&[[u8; 32]]>,
+    ) -> Result<DocumentRead, String> {
+        answered_one(self.read_many(
+            app,
+            workspace,
+            Some(vec![DocumentAsk {
+                id: resource.to_owned(),
+                since: since.map(<[[u8; 32]]>::to_vec),
+            }]),
+        )?)
+    }
+
+    fn listing(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+        Ok(self
+            .documents
+            .borrow()
+            .keys()
+            .filter(|(_, named, _)| named == workspace)
+            .map(|(app, _, id)| held(workspace, app, id))
+            .collect())
+    }
+
+    fn workspaces(&self) -> Vec<String> {
+        self.documents
+            .borrow()
+            .keys()
+            .map(|(_, workspace, _)| workspace.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    fn read_many(
+        &self,
         app: &str,
         workspace: &str,
         reads: Option<Vec<DocumentAsk>>,
@@ -234,7 +274,14 @@ impl DocumentPort for MemoryWorkspace {
         withholds
     }
 
-    fn write(&self, app: &str, workspace: &str, id: &str, kind: &str, changes: Vec<u8>) -> Written {
+    fn write_record(
+        &self,
+        app: &str,
+        workspace: &str,
+        id: &str,
+        kind: &str,
+        changes: Vec<u8>,
+    ) -> Written {
         self.writes.set(self.writes.get() + 1);
         let answer = if self.refuse.get() {
             Err("the workspace refused it".to_owned())

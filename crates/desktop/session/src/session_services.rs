@@ -301,7 +301,7 @@ impl SessionServices {
     /// woken by what `changes` notes.
     pub(crate) fn keep_records(
         &self,
-        reads: std::sync::Arc<dyn crate::documents_api::DeviceDocuments>,
+        reads: std::sync::Arc<collab_types::document_read::SharedPort>,
         changes: crate::platform::records::Changes,
     ) {
         self.changes.keep(reads, changes);

@@ -9,7 +9,7 @@ use collab_types::store::wire::{
     Bytes, Command, RECORD_PAGE_BYTES, RecordPage, RecordPages, Reply,
 };
 
-use super::{DocumentAsk, DocumentPort, DocumentRead, Written};
+use super::{DocumentAsk, DocumentPort, DocumentRead, Written, answered_one, held};
 
 /// Sends one command to the workspace and answers its reply.
 pub type Ask<'a> = &'a dyn Fn(Command) -> Result<Reply, String>;
@@ -134,6 +134,38 @@ where
 {
     fn read(
         &self,
+        workspace: &str,
+        app: &str,
+        resource: &str,
+        since: Option<&[[u8; 32]]>,
+    ) -> Result<DocumentRead, String> {
+        answered_one(self.read_many(
+            app,
+            workspace,
+            Some(vec![DocumentAsk {
+                id: resource.to_owned(),
+                since: since.map(<[[u8; 32]]>::to_vec),
+            }]),
+        )?)
+    }
+
+    fn listing(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+        Ok(self
+            .read_many("", workspace, None)?
+            .into_iter()
+            .map(|(record, _)| held(workspace, "", &record))
+            .collect())
+    }
+
+    fn workspaces(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn read_many(
+        &self,
         app: &str,
         workspace: &str,
         reads: Option<Vec<DocumentAsk>>,
@@ -141,7 +173,7 @@ where
         answer(&|command| (self.0)(app, workspace, command), reads)
     }
 
-    fn write(
+    fn write_record(
         &self,
         app: &str,
         workspace: &str,

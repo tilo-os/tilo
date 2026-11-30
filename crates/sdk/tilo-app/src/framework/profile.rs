@@ -65,18 +65,46 @@ impl Kept {
 impl DocumentPort for Kept {
     fn read(
         &self,
+        workspace: &str,
+        app: &str,
+        resource: &str,
+        since: Option<&[[u8; 32]]>,
+    ) -> Result<ui_app::resource::DocumentRead, String> {
+        self.records.read(workspace, app, resource, since)
+    }
+
+    fn read_many(
+        &self,
         app: &str,
         workspace: &str,
         reads: Option<Vec<ui_app::resource::DocumentAsk>>,
     ) -> Result<Vec<(String, ui_app::resource::DocumentRead)>, String> {
-        self.records.read(app, workspace, reads)
+        self.records.read_many(app, workspace, reads)
+    }
+
+    fn listing(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+        self.records.listing(workspace)
+    }
+
+    fn workspaces(&self) -> Vec<String> {
+        self.records.workspaces()
+    }
+
+    fn member_changes(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<collab_types::document_read::MemberChange>, String> {
+        self.records.member_changes(workspace)
     }
 
     fn when_answered(&self, wake: ui_app::resource::ReadyWake) -> bool {
         self.records.when_answered(wake)
     }
 
-    fn write(
+    fn write_record(
         &self,
         app: &str,
         workspace: &str,
@@ -84,7 +112,7 @@ impl DocumentPort for Kept {
         kind: &str,
         changes: Vec<u8>,
     ) -> ui_app::resource::Written {
-        self.records.write(app, workspace, id, kind, changes)
+        self.records.write_record(app, workspace, id, kind, changes)
     }
 }
 

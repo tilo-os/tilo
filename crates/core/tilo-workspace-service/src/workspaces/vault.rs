@@ -200,11 +200,15 @@ impl Workspaces {
                 Ok(Some(bytes))
             }
             tilo_peer_state::workspace_documents::DocumentRead::Absent => Ok(None),
-            tilo_peer_state::workspace_documents::DocumentRead::Pending => Err(
+            tilo_peer_state::workspace_documents::DocumentRead::Pending
+            | tilo_peer_state::workspace_documents::DocumentRead::CheckpointPending
+            | tilo_peer_state::workspace_documents::DocumentRead::Arriving => Err(
                 "The workspace's vault is still arriving on this device; try again in a moment"
                     .to_owned(),
             ),
-            tilo_peer_state::workspace_documents::DocumentRead::Unchanged(_) => {
+            tilo_peer_state::workspace_documents::DocumentRead::Unchanged(_)
+            | tilo_peer_state::workspace_documents::DocumentRead::Held
+            | tilo_peer_state::workspace_documents::DocumentRead::Later => {
                 Err("the vault's document did not read".to_owned())
             }
         }

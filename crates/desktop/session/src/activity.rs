@@ -209,7 +209,7 @@ pub trait History {
         &self,
         certificate: &tilo_user_identity::DeviceCert,
         view: &std::sync::Arc<crate::workspace_view::WorkspaceView>,
-        reads: &std::sync::Arc<dyn crate::documents_api::DeviceDocuments>,
+        reads: &std::sync::Arc<collab_types::document_read::SharedPort>,
         writes: &std::sync::Arc<dyn crate::documents_api::DeviceWrites>,
     );
 }
@@ -484,7 +484,7 @@ impl Activity {
     pub(crate) fn attach_workspaces(
         &self,
         view: Arc<crate::workspace_view::WorkspaceView>,
-        reads: Arc<dyn crate::documents_api::DeviceDocuments>,
+        reads: Arc<collab_types::document_read::SharedPort>,
         writes: &Arc<dyn crate::documents_api::DeviceWrites>,
     ) {
         if let Some(identity) = tilo_session_client::identity::device_identity() {
@@ -499,7 +499,7 @@ impl Activity {
     /// Read what the workspaces hold through `reads`, the session's own read of its device's
     /// workspace service.
     #[cfg(target_os = "linux")]
-    fn attach_documents(&self, reads: Arc<dyn crate::documents_api::DeviceDocuments>) {
+    fn attach_documents(&self, reads: Arc<collab_types::document_read::SharedPort>) {
         *self.0.held.borrow_mut() = Some(Arc::new(crate::platform::records::Held::over(
             reads,
             self.0.changes.clone(),
@@ -1652,7 +1652,7 @@ mod tests {
             &self,
             _certificate: &tilo_user_identity::DeviceCert,
             _view: &std::sync::Arc<crate::workspace_view::WorkspaceView>,
-            _reads: &std::sync::Arc<dyn crate::documents_api::DeviceDocuments>,
+            _reads: &std::sync::Arc<collab_types::document_read::SharedPort>,
             _writes: &std::sync::Arc<dyn crate::documents_api::DeviceWrites>,
         ) {
         }

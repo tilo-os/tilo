@@ -13,7 +13,7 @@ use futures::executor::block_on;
 
 use crate::service::ServiceSlot;
 use crate::workspace_documents::{
-    DeviceDocuments, DeviceWrites, DocumentRead, DocumentServing, DocumentWrite,
+    DeviceWrites, DocumentPort, DocumentRead, DocumentServing, DocumentWrite,
 };
 use crate::workspaces::Workspaces;
 
@@ -63,7 +63,7 @@ where
     block_on(future)
 }
 
-/// [`DeviceDocuments`] over the service's own copy of the workspaces it holds: what a device's
+/// [`DocumentPort`] over the service's own copy of the workspaces it holds: what a device's
 /// own roles read.
 #[derive(Clone)]
 pub struct ServiceDocuments(Held);
@@ -85,7 +85,7 @@ impl ServiceDocuments {
 }
 
 impl ServiceDocuments {
-    /// [`DeviceDocuments::read`], awaited: what code on the service's own runtime reads with,
+    /// [`DocumentPort::read`], awaited: what code on the service's own runtime reads with,
     /// never blocking a thread on it.
     ///
     /// # Errors
@@ -106,7 +106,7 @@ impl ServiceDocuments {
     }
 }
 
-impl DeviceDocuments for ServiceDocuments {
+impl DocumentPort for ServiceDocuments {
     fn read(
         &self,
         workspace: &str,

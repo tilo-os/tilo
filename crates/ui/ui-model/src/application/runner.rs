@@ -1934,11 +1934,29 @@ mod native_process_tests {
                 &self,
                 _: &str,
                 _: &str,
+                _: &str,
+                _: Option<&[[u8; 32]]>,
+            ) -> Result<crate::resource::DocumentRead, String> {
+                Err("the workspace service is gone".into())
+            }
+            fn listing(
+                &self,
+                _: &str,
+            ) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+                Ok(Vec::new())
+            }
+            fn workspaces(&self) -> Vec<String> {
+                Vec::new()
+            }
+            fn read_many(
+                &self,
+                _: &str,
+                _: &str,
                 _: Option<Vec<crate::resource::DocumentAsk>>,
             ) -> Result<Vec<(String, crate::resource::DocumentRead)>, String> {
                 Err("the workspace service is gone".into())
             }
-            fn write(
+            fn write_record(
                 &self,
                 _: &str,
                 _: &str,

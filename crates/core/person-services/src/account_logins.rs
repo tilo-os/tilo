@@ -314,11 +314,13 @@ impl crate::PersonServices {
                 Ok(Some(bytes))
             }
             DocumentRead::Absent => Ok(None),
-            DocumentRead::Pending => Err(
+            DocumentRead::Pending | DocumentRead::CheckpointPending | DocumentRead::Arriving => Err(
                 "The workspace's accounts are still arriving on this device; try again in a moment"
                     .to_owned(),
             ),
-            DocumentRead::Unchanged(_) => Err("the accounts record did not read".to_owned()),
+            DocumentRead::Unchanged(_) | DocumentRead::Held | DocumentRead::Later => {
+                Err("the accounts record did not read".to_owned())
+            }
         }
     }
 

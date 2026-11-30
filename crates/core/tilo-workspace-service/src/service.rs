@@ -90,6 +90,10 @@ pub struct ServiceConfig {
     /// resource types and verbs of: the process's own ([`collab_types::app_surface::Surfaces::process`]),
     /// or, for a test that runs several devices in one process, each device's own.
     pub surfaces: Arc<collab_types::app_surface::Surfaces>,
+    /// The release this device installs an app at, in a workspace that runs no version of it
+    /// before its program connects: what the device's package store holds
+    /// ([`crate::workspaces::held_release`]), or, for a test's host, a release of its own.
+    pub app_releases: fn(&str) -> Option<tilo_peer_state::workspace_membership::AppRelease>,
     /// The language runtime this service's program mounts, where it links one
     /// ([`crate::tl_records::Tilolang`]): what reads and changes the records of the tilolang
     /// apps built into the build, and the styles the device's installed packages declare. A
@@ -123,6 +127,7 @@ impl ServiceConfig {
             member: None,
             founding_registries: RegistriesFile::seeded(),
             surfaces: Arc::clone(collab_types::app_surface::Surfaces::process()),
+            app_releases: crate::workspaces::held_release,
             #[cfg(not(target_arch = "wasm32"))]
             tilolang: None,
             registers: Vec::new(),
@@ -466,6 +471,7 @@ impl ServiceSessions {
             },
             apps,
             fetch_grants: self.handler.fetch_grants.clone(),
+            app_releases: cfg.app_releases,
         })
     }
 

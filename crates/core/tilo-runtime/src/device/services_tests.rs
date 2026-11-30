@@ -1308,7 +1308,7 @@ fn the_shell_the_daemon_starts_reaches_its_workspaces_and_no_other_process_of_th
     use automerge::ReadDoc as _;
     use runtime_collab::wire::shell::{ShellCall, ShellReply};
     use tilo_desktop_model::ownership::{DESKTOP_APP, DESKTOP_DOCUMENT, DESKTOP_KIND};
-    use tilo_peer_state::workspace_documents::DeviceDocuments as _;
+    use tilo_peer_state::workspace_documents::DocumentPort as _;
     use tilo_workspace_service::device_documents::ServiceDocuments;
     let runtime = || {
         tokio::runtime::Builder::new_current_thread()

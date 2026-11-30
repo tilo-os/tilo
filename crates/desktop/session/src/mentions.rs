@@ -715,7 +715,7 @@ impl Reads {
     #[cfg(target_os = "linux")]
     #[must_use]
     pub fn of_service(
-        reads: std::sync::Arc<dyn crate::documents_api::DeviceDocuments>,
+        reads: std::sync::Arc<collab_types::document_read::SharedPort>,
         changes: crate::platform::records::Changes,
     ) -> Self {
         Self::apart(std::sync::Arc::new(crate::platform::records::Held::over(

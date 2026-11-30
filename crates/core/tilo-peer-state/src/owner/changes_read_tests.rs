@@ -1,6 +1,6 @@
 //! Reads of only the changes since a revision the reader holds.
 use super::*;
-use crate::owner::{CommittedDocument, History, Holding};
+use crate::owner::{History, Holding};
 use automerge::ObjType;
 use tilo_automerge::ApplyIncoming as _;
 
@@ -30,15 +30,30 @@ fn commit(joined: &Enrolled, edit: impl FnOnce(&mut AutoCommit)) {
     super::commit(&joined.owner, joined.workspace, request, joined.now).unwrap();
 }
 
-fn full(joined: &Enrolled, reader: [u8; 32]) -> CommittedDocument {
-    let Ok(DocumentRead::Captured(document)) =
-        joined.owner.with_current(joined.workspace, |view| {
-            view.read_document(reader, APP, "", None, usize::MAX, joined.now)
-        })
+/// A whole read, as a test names its parts.
+struct Whole {
+    revision: [u8; 32],
+    heads: Vec<[u8; 32]>,
+    bytes: Vec<u8>,
+}
+
+fn full(joined: &Enrolled, reader: [u8; 32]) -> Whole {
+    let Ok(DocumentRead::Whole {
+        revision,
+        heads,
+        bytes,
+        ..
+    }) = joined.owner.with_current(joined.workspace, |view| {
+        view.read_document(reader, APP, "", None, usize::MAX, joined.now)
+    })
     else {
         panic!("a member reads the admitted document whole");
     };
-    document
+    Whole {
+        revision,
+        heads,
+        bytes,
+    }
 }
 
 /// A read by a reader holding the revision of `heads`, as an earlier read handed them out.
@@ -80,14 +95,19 @@ tilo_test_env::scenario! {
         let member = member().verifying_key().to_bytes();
         let held = full(&joined, member);
         commit(&joined, |chat| chat.put(ROOT, "topic", "edited").unwrap());
-        let Ok(DocumentRead::Changes(read)) = changes(&joined, member, &held.heads, usize::MAX) else {
+        let Ok(DocumentRead::Changes {
+            revision,
+            heads,
+            bytes: changes_bytes,
+        }) = changes(&joined, member, &held.heads, usize::MAX)
+        else {
             panic!("the member is handed the changes since what it holds");
         };
         let current = full(&joined, member);
-        assert_eq!(read.revision, current.revision);
-        assert_eq!(read.heads, current.heads);
+        assert_eq!(revision, current.revision);
+        assert_eq!(heads, current.heads);
         let mut replica = AutoCommit::load(&held.bytes).unwrap();
-        replica.load_incoming(&read.bytes).unwrap();
+        replica.load_incoming(&changes_bytes).unwrap();
         assert!(replica.get_missing_deps(&[]).is_empty());
         let mut heads = replica
             .get_heads()
@@ -98,9 +118,9 @@ tilo_test_env::scenario! {
         assert_eq!(heads, current.heads);
         assert_eq!(topic(&replica), Some("\"edited\"".into()));
         assert!(
-            read.bytes.len() < current.bytes.len(),
+            changes_bytes.len() < current.bytes.len(),
             "{} change bytes for one edit, {} for the whole document",
-            read.bytes.len(),
+            changes_bytes.len(),
             current.bytes.len()
         );
         assert!(matches!(
@@ -128,7 +148,7 @@ tilo_test_env::scenario! {
         assert!(full_refused(&joined, stranger));
         assert!(matches!(
             changes(&joined, member, &[[7; 32]], usize::MAX),
-            Ok(DocumentRead::Captured(_))
+            Ok(DocumentRead::Whole { .. })
         ));
         let mut unordered = between.heads.clone();
         unordered.extend(&held.heads);
@@ -137,19 +157,20 @@ tilo_test_env::scenario! {
         if unordered.len() > 1 {
             assert!(matches!(
                 changes(&joined, member, &unordered, usize::MAX),
-                Ok(DocumentRead::Captured(_))
+                Ok(DocumentRead::Whole { .. })
             ));
         }
         assert!(
             changes(&joined, member, &held.heads, 1).is_err(),
             "changes over the limit are read whole, which the limit refuses too"
         );
-        let Ok(DocumentRead::Changes(read)) = changes(&joined, member, &between.heads, usize::MAX)
+        let Ok(DocumentRead::Changes { bytes: read, .. }) =
+            changes(&joined, member, &between.heads, usize::MAX)
         else {
             panic!("an intermediate revision is completed too");
         };
         let mut replica = AutoCommit::load(&between.bytes).unwrap();
-        replica.load_incoming(&read.bytes).unwrap();
+        replica.load_incoming(&read).unwrap();
         assert_eq!(topic(&replica), Some("\"two\"".into()));
     }
 
@@ -245,26 +266,37 @@ tilo_test_env::scenario! {
                 })
                 .unwrap()
         });
-        let DocumentRead::Captured(whole) = whole else {
+        let DocumentRead::Whole {
+            revision: whole_revision,
+            heads: whole_heads,
+            bytes: whole,
+            ..
+        } = whole
+        else {
             panic!("a whole read hands out the edited document");
         };
         let (changes_owner, read) = fastest(3, || changes(&joined, member, &held.heads, usize::MAX));
-        let Ok(DocumentRead::Changes(read)) = read else {
+        let Ok(DocumentRead::Changes {
+            revision,
+            bytes: changes_bytes,
+            ..
+        }) = read
+        else {
             panic!("the reader is handed the edit's changes");
         };
-        assert_eq!(read.revision, whole.revision);
+        assert_eq!(revision, whole_revision);
         let base = AutoCommit::load(&held.bytes).unwrap();
         let mut replicas = std::iter::repeat_with(|| base.clone())
             .take(6)
             .collect::<Vec<_>>();
         let (whole_reader, ()) = fastest(3, || {
             let mut replica = replicas.pop().unwrap();
-            let mut incoming = AutoCommit::load(&whole.bytes).unwrap();
+            let mut incoming = AutoCommit::load(&whole).unwrap();
             replica.merge_incoming(&mut incoming).unwrap();
         });
         let (changes_reader, mut replica) = fastest(3, || {
             let mut replica = replicas.pop().unwrap();
-            replica.load_incoming(&read.bytes).unwrap();
+            replica.load_incoming(&changes_bytes).unwrap();
             replica
         });
         let mut heads = replica
@@ -273,21 +305,21 @@ tilo_test_env::scenario! {
             .map(|head| head.0)
             .collect::<Vec<_>>();
         heads.sort_unstable();
-        assert_eq!(heads, whole.heads, "both reads end at the same document");
+        assert_eq!(heads, whole_heads, "both reads end at the same document");
         eprintln!(
             "COMMITTED-READ-LARGE characters={LARGE_CHARACTERS} edits={LARGE_EDITS} whole_bytes={} changes_bytes={} owner_whole_us={} owner_changes_us={} reader_whole_us={} reader_changes_us={}",
-            whole.bytes.len(),
-            read.bytes.len(),
+            whole.len(),
+            changes_bytes.len(),
             whole_owner.as_micros(),
             changes_owner.as_micros(),
             whole_reader.as_micros(),
             changes_reader.as_micros(),
         );
         assert!(
-            read.bytes.len() <= CHANGES_BYTES_BUDGET,
+            changes_bytes.len() <= CHANGES_BYTES_BUDGET,
             "one edit handed {} change bytes (budget {CHANGES_BYTES_BUDGET}); the whole document is {}",
-            read.bytes.len(),
-            whole.bytes.len()
+            changes_bytes.len(),
+            whole.len()
         );
         assert!(
             changes_owner <= whole_owner * OWNER_CHANGES_OVER_WHOLE,
@@ -331,16 +363,25 @@ tilo_test_env::scenario! {
         let (read, stopped) = crate::opening::in_turns(|| false, || {
             changes(&joined, member, &held.heads, usize::MAX)
         });
-        let Ok(DocumentRead::Changes(read)) = read else {
+        let Ok(DocumentRead::Changes {
+            heads: read_heads,
+            bytes: read,
+            ..
+        }) = read
+        else {
             panic!("the next turn hands out the changes");
         };
         assert!(!stopped);
-        let heads: Vec<_> = read.heads.iter().copied().map(automerge::ChangeHash).collect();
+        let heads: Vec<_> = read_heads
+            .iter()
+            .copied()
+            .map(automerge::ChangeHash)
+            .collect();
         let mut copy = tilo_automerge::shared::held_at(&heads).unwrap_or_else(|| {
-            panic!("changes of {} bytes are held as its document", read.bytes.len())
+            panic!("changes of {} bytes are held as its document", read.len())
         });
         let mut replica = AutoCommit::load(&held.bytes).unwrap();
-        replica.load_incoming(&read.bytes).unwrap();
+        replica.load_incoming(&read).unwrap();
         let body = |doc: &AutoCommit| {
             let body = doc.get(ROOT, "body").unwrap().unwrap().1;
             doc.text(&body).unwrap()

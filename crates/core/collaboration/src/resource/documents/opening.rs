@@ -119,7 +119,7 @@ impl ResourceSet {
             since: None,
         };
         Ok(port
-            .read(self.app_id.as_str(), &workspace, Some(vec![ask]))
+            .read_many(self.app_id.as_str(), &workspace, Some(vec![ask]))
             .map_err(ResourceOpenError::Unreachable)?
             .pop()
             .map(|(_, read)| read))

@@ -66,86 +66,9 @@ fn observed_read(store: &ResourceStore, id: &DocumentId, document: &AutoCommit) 
     }
 }
 
-/// One record a [`DocumentPort`] read asks for.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct DocumentAsk {
-    pub id: String,
-    /// The heads the reader holds, so only what changed after them is sent; `None` for the
-    /// record whole.
-    pub since: Option<Vec<[u8; 32]>>,
-}
-
-/// What a [`DocumentPort`] answers of one record.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DocumentRead {
-    /// The record whole, at the heads and revision it stands at: a saved document or every
-    /// change of it, either of which a document loads.
-    Whole {
-        revision: [u8; 32],
-        heads: Vec<[u8; 32]>,
-        bytes: Vec<u8>,
-        /// The load hint for exactly `bytes` ([`tilo_automerge::load_hint`]), when the port
-        /// saved them and they are large enough to need one: what their reader skips rebuilding.
-        hint: Option<Vec<u8>>,
-    },
-    /// The changes after the heads the reader holds, which complete it to `heads`.
-    Changes {
-        revision: [u8; 32],
-        heads: Vec<[u8; 32]>,
-        bytes: Vec<u8>,
-    },
-    /// The record stands where the reader last read it.
-    Unchanged([u8; 32]),
-    /// The workspace holds nothing of it.
-    Absent,
-    /// It is on its way (the workspace is still opening, or its checkpoint or the keys that open
-    /// it have not come), and reads once it is here.
-    Pending,
-    /// The workspace holds it, which is all a listing says: read it by id.
-    Held,
-    /// Not answered this time: ask for it again.
-    Later,
-}
-
-/// Called once a write a window shows as saving was answered, from whichever thread took the answer.
-pub type ReadyWake = std::sync::Arc<dyn Fn() + Send + Sync>;
-
-/// The answer to one write through a [`DocumentPort`], asked for until it comes, waiting at most the
-/// given time for it (none, to look without waiting): `None` while the workspace has not answered,
-/// then whether it took the write and, if not, why.
-pub type Written = Box<dyn FnMut(crate::time::Duration) -> Option<Result<(), String>>>;
-
-/// Where a store reads its resources from and writes them back to: the workspace's one store, over
-/// the app's broker connection, through the session's own reads and writes of it, or held in this
-/// process for a test.
-pub trait DocumentPort {
-    /// The documents `reads` names of `app` in `workspace`, each whole or as the changes after the
-    /// heads its reader holds; every document of the app there when `reads` names none. Never
-    /// waits for the workspace: a document whose answer has not come is [`DocumentRead::Pending`],
-    /// and a listing whose answer has not come answers what it last listed, until it comes
-    /// ([`Self::when_answered`]).
-    ///
-    /// # Errors
-    /// The workspace could not be asked, or refused the read.
-    fn read(
-        &self,
-        app: &str,
-        workspace: &str,
-        reads: Option<Vec<DocumentAsk>>,
-    ) -> Result<Vec<(String, DocumentRead)>, String>;
-
-    /// Have `wake` called, from whichever thread takes it, once something this port answered as on
-    /// its way comes in: the next read takes it. Whether anything is on its way; when nothing is,
-    /// `wake` is dropped uncalled. A port that answers every read at once has nothing on its way.
-    fn when_answered(&self, wake: ReadyWake) -> bool {
-        drop(wake);
-        false
-    }
-
-    /// Write `changes` to `app`'s record `id` of `kind` in `workspace`: founding the record from
-    /// them when the workspace holds none of it. Answered later.
-    fn write(&self, app: &str, workspace: &str, id: &str, kind: &str, changes: Vec<u8>) -> Written;
-}
+pub use collab_types::document_read::{
+    DocumentAsk, DocumentPort, DocumentRead, MemberChange, ReadyWake, Written, answered_one, held,
+};
 
 /// Whether a record's changes are kept by its workspace.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -340,7 +263,12 @@ fn decode_read(read: Option<DocumentRead>) -> Result<Option<AutoCommit>, Resourc
                 .map(Some)
                 .map_err(|error| ResourceOpenError::Initialization(error.to_string())),
         },
-        Some(DocumentRead::Pending | DocumentRead::Later) => Err(ResourceOpenError::Arriving),
+        Some(
+            DocumentRead::Pending
+            | DocumentRead::CheckpointPending
+            | DocumentRead::Arriving
+            | DocumentRead::Later,
+        ) => Err(ResourceOpenError::Arriving),
         Some(DocumentRead::Absent) | None => Ok(None),
         Some(DocumentRead::Changes { .. } | DocumentRead::Unchanged(_) | DocumentRead::Held) => {
             Err(ResourceOpenError::Initialization(
@@ -494,7 +422,7 @@ impl ResourceSet {
             since: None,
         };
         let read = || {
-            port.read(self.app_id.as_str(), &workspace, Some(vec![ask.clone()]))
+            port.read_many(self.app_id.as_str(), &workspace, Some(vec![ask.clone()]))
                 .map_err(ResourceOpenError::Unreachable)
                 .map(|mut read| read.pop().map(|(_, read)| read))
         };
@@ -754,7 +682,7 @@ impl ResourceSet {
                 Some(stored) => doc.save_after(stored),
                 None => doc.save(),
             };
-            let written = port.write(
+            let written = port.write_record(
                 self.app_id.as_str(),
                 &workspace,
                 id.route(),
@@ -2508,7 +2436,7 @@ impl ResourceSet {
         let (Some(port), Ok(cluster)) = (&self.port, self.cluster()) else {
             return ids.into_iter().collect();
         };
-        let listed = port.read(self.app_id.as_str(), &cluster.to_string(), None);
+        let listed = port.read_many(self.app_id.as_str(), &cluster.to_string(), None);
         // A listing on its way answers what was listed last; the readers are woken once it comes.
         let _woken = self.await_port();
         match listed {

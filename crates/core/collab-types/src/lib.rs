@@ -54,6 +54,7 @@ pub mod compaction;
 pub mod crypto;
 pub mod direct;
 pub mod document;
+pub mod document_read;
 pub mod document_transfer;
 pub mod handoff;
 pub mod history;

@@ -18,7 +18,7 @@ use collab_types::history::feed::{ChangeLog, DocumentKey};
 use collab_types::history::words::HistoryWords;
 use tilo_actions::remote::{ActionCallError, Caller, ChangePage};
 use tilo_lock::MutexRecover as _;
-use tilo_peer_state::workspace_documents::{DeviceDocuments, DocumentRead, MemberChange};
+use tilo_peer_state::workspace_documents::{DocumentRead, MemberChange};
 
 use crate::workspaces::Workspaces;
 
@@ -48,7 +48,7 @@ impl DocumentsFeed {
     /// The caller works in no workspace, or its records cannot be listed.
     pub fn page_of(
         &self,
-        reads: &dyn DeviceDocuments,
+        reads: &collab_types::document_read::SharedPort,
         caller: &Caller,
         after: Option<&str>,
     ) -> Result<ChangePage, ActionCallError> {
@@ -203,6 +203,12 @@ fn stood(read: Result<DocumentRead, String>) -> Option<([u8; 32], Option<Vec<u8>
             revision, bytes, ..
         } => Some((revision, Some(bytes))),
         DocumentRead::Unchanged(revision) => Some((revision, None)),
-        DocumentRead::Changes { .. } | DocumentRead::Absent | DocumentRead::Pending => None,
+        DocumentRead::Changes { .. }
+        | DocumentRead::Absent
+        | DocumentRead::Pending
+        | DocumentRead::CheckpointPending
+        | DocumentRead::Arriving
+        | DocumentRead::Held
+        | DocumentRead::Later => None,
     }
 }

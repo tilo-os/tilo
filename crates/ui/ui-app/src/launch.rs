@@ -1605,7 +1605,7 @@ pub(crate) mod fixture_workspace {
         checkout: &DocumentCheckout,
         document: &AutoCommit,
     ) {
-        let mut written = documents.write(
+        let mut written = documents.write_record(
             app,
             workspace,
             checkout.id.route(),
@@ -1624,14 +1624,35 @@ pub(crate) mod fixture_workspace {
     impl DocumentPort for Store {
         fn read(
             &self,
+            workspace: &str,
+            app: &str,
+            resource: &str,
+            since: Option<&[[u8; 32]]>,
+        ) -> Result<DocumentRead, String> {
+            self.inner.read(workspace, app, resource, since)
+        }
+
+        fn listing(
+            &self,
+            workspace: &str,
+        ) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+            self.inner.listing(workspace)
+        }
+
+        fn workspaces(&self) -> Vec<String> {
+            self.inner.workspaces()
+        }
+
+        fn read_many(
+            &self,
             app: &str,
             workspace: &str,
             reads: Option<Vec<crate::resource::DocumentAsk>>,
         ) -> Result<Vec<(String, DocumentRead)>, String> {
-            self.inner.read(app, workspace, reads)
+            self.inner.read_many(app, workspace, reads)
         }
 
-        fn write(
+        fn write_record(
             &self,
             app: &str,
             workspace: &str,
@@ -1643,7 +1664,7 @@ pub(crate) mod fixture_workspace {
                 let mut answer = Some(Err("the workspace refused the window's view".to_owned()));
                 return Box::new(move |_: std::time::Duration| answer.take());
             }
-            self.inner.write(app, workspace, id, kind, changes)
+            self.inner.write_record(app, workspace, id, kind, changes)
         }
     }
 
@@ -1673,6 +1694,29 @@ pub(crate) mod fixture_workspace {
             &self,
             _: &str,
             _: &str,
+            _: &str,
+            _: Option<&[[u8; 32]]>,
+        ) -> Result<DocumentRead, String> {
+            Ok(DocumentRead::Whole {
+                revision: [0; 32],
+                heads: vec![],
+                bytes: self.bytes.clone(),
+                hint: None,
+            })
+        }
+
+        fn listing(&self, _: &str) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+            Ok(Vec::new())
+        }
+
+        fn workspaces(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn read_many(
+            &self,
+            _: &str,
+            _: &str,
             reads: Option<Vec<crate::resource::DocumentAsk>>,
         ) -> Result<Vec<(String, DocumentRead)>, String> {
             Ok(reads
@@ -1692,7 +1736,7 @@ pub(crate) mod fixture_workspace {
                 .collect())
         }
 
-        fn write(&self, _: &str, _: &str, _: &str, _: &str, _: Vec<u8>) -> Written {
+        fn write_record(&self, _: &str, _: &str, _: &str, _: &str, _: Vec<u8>) -> Written {
             self.writes.set(self.writes.get() + 1);
             Box::new(|_: std::time::Duration| {
                 Some(Err("the workspace refused the write".to_owned()))

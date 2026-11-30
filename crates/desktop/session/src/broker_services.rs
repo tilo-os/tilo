@@ -19,7 +19,7 @@ pub(crate) fn session_documents(
     runtime: tokio::runtime::Handle,
     deadline: std::time::Duration,
 ) -> (
-    Arc<dyn crate::documents_api::DeviceDocuments>,
+    Arc<collab_types::document_read::SharedPort>,
     Arc<dyn crate::documents_api::DeviceWrites>,
     tilo_session_client::daemon_documents::DaemonWritesFeed,
     tilo_session_client::daemon_documents::DaemonShell,
@@ -65,7 +65,7 @@ pub(crate) struct DeviceWorkspaces {
     /// How the person's workspaces stand on the device's daemon, which holds them.
     view: Arc<WorkspaceView>,
     /// The documents of the workspaces this device's service holds.
-    reads: Arc<dyn crate::documents_api::DeviceDocuments>,
+    reads: Arc<collab_types::document_read::SharedPort>,
     /// What this device's service writes into a workspace's documents: where a write of the
     /// session's reaches the workspace, signed, sealed and kept as this device's.
     writes: Arc<dyn crate::documents_api::DeviceWrites>,
@@ -88,73 +88,68 @@ impl EnginePort {
     }
 }
 
-/// What the service holds of one document, as a store reads it.
-fn wire_read(read: crate::documents_api::DocumentRead) -> DocumentRead {
-    use crate::documents_api::DocumentRead as Held;
-    match read {
-        Held::Whole {
-            revision,
-            heads,
-            bytes,
-            hint,
-        } => DocumentRead::Whole {
-            revision,
-            heads,
-            bytes,
-            hint,
-        },
-        Held::Changes {
-            revision,
-            heads,
-            bytes,
-        } => DocumentRead::Changes {
-            revision,
-            heads,
-            bytes,
-        },
-        Held::Unchanged(revision) => DocumentRead::Unchanged(revision),
-        Held::Absent => DocumentRead::Absent,
-        Held::Pending => DocumentRead::Pending,
-    }
-}
-
 impl DocumentPort for EnginePort {
     fn read(
+        &self,
+        workspace: &str,
+        app: &str,
+        resource: &str,
+        since: Option<&[[u8; 32]]>,
+    ) -> Result<DocumentRead, String> {
+        match self.attached() {
+            // Nothing reads before the session holds the workspaces: each record is on its way.
+            None => Ok(DocumentRead::Pending),
+            Some(attached) => attached.reads.read(workspace, app, resource, since),
+        }
+    }
+
+    fn read_many(
         &self,
         app: &str,
         workspace: &str,
         reads: Option<Vec<DocumentAsk>>,
     ) -> Result<Vec<(String, DocumentRead)>, String> {
         let Some(attached) = self.attached() else {
-            // Nothing reads before the session holds the workspaces: each record is on its way.
             return Ok(reads
                 .unwrap_or_default()
                 .into_iter()
                 .map(|ask| (ask.id, DocumentRead::Pending))
                 .collect());
         };
-        let Some(reads) = reads else {
-            return Ok(attached
-                .reads
-                .listing(workspace)?
-                .into_iter()
-                .filter(|listed| listed.address.app == app)
-                .map(|listed| (listed.address.record, DocumentRead::Held))
-                .collect());
-        };
-        reads
-            .into_iter()
-            .map(|ask| {
-                let since: Option<Vec<[u8; 32]>> = ask.since;
-                let read = attached
-                    .reads
-                    .read(workspace, app, &ask.id, since.as_deref())?;
-                Ok((ask.id, wire_read(read)))
-            })
-            .collect()
+        attached.reads.read_many(app, workspace, reads)
     }
 
-    fn write(
+    fn listing(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+        match self.attached() {
+            None => Ok(Vec::new()),
+            Some(attached) => attached.reads.listing(workspace),
+        }
+    }
+
+    fn holds(&self, workspace: &str, app: &str, resource: &str) -> bool {
+        self.attached()
+            .is_some_and(|attached| attached.reads.holds(workspace, app, resource))
+    }
+
+    fn workspaces(&self) -> Vec<String> {
+        self.attached()
+            .map_or_else(Vec::new, |attached| attached.reads.workspaces())
+    }
+
+    fn member_changes(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<collab_types::document_read::MemberChange>, String> {
+        match self.attached() {
+            None => Ok(Vec::new()),
+            Some(attached) => attached.reads.member_changes(workspace),
+        }
+    }
+
+    fn write_record(
         &self,
         app: &str,
         workspace: &str,
@@ -245,7 +240,7 @@ impl DeviceWorkspaces {
     /// `writes`; a write the workspace took is noted on `changes`.
     pub(crate) fn new(
         view: Arc<WorkspaceView>,
-        reads: Arc<dyn crate::documents_api::DeviceDocuments>,
+        reads: Arc<collab_types::document_read::SharedPort>,
         writes: Arc<dyn crate::documents_api::DeviceWrites>,
         changes: crate::platform::records::Changes,
     ) -> Self {

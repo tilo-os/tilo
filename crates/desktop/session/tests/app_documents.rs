@@ -272,22 +272,43 @@ fn answered(port: &dyn DocumentPort) -> bool {
 impl DocumentPort for Process {
     fn read(
         &self,
+        workspace: &str,
+        app: &str,
+        resource: &str,
+        since: Option<&[[u8; 32]]>,
+    ) -> Result<DocumentRead, String> {
+        self.port.read(workspace, app, resource, since)
+    }
+
+    fn listing(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+        self.port.listing(workspace)
+    }
+
+    fn workspaces(&self) -> Vec<String> {
+        self.port.workspaces()
+    }
+
+    fn read_many(
+        &self,
         app: &str,
         workspace: &str,
         reads: Option<Vec<DocumentAsk>>,
     ) -> Result<Vec<(String, DocumentRead)>, String> {
         let Some(reads) = reads else {
-            let listed = self.port.read(app, workspace, None)?;
+            let listed = self.port.read_many(app, workspace, None)?;
             // A listing on its way answered what was listed before it.
             return if answered(&self.port) {
-                self.port.read(app, workspace, None)
+                self.port.read_many(app, workspace, None)
             } else {
                 Ok(listed)
             };
         };
         let deadline = std::time::Instant::now() + tilo_test_env::hang_bound();
         loop {
-            let read = self.port.read(app, workspace, Some(reads.clone()))?;
+            let read = self.port.read_many(app, workspace, Some(reads.clone()))?;
             if !read.iter().any(|(_, read)| *read == DocumentRead::Pending)
                 || std::time::Instant::now() >= deadline
             {
@@ -300,7 +321,7 @@ impl DocumentPort for Process {
         }
     }
 
-    fn write(
+    fn write_record(
         &self,
         app: &str,
         workspace: &str,
@@ -308,7 +329,7 @@ impl DocumentPort for Process {
         kind: &str,
         changes: Vec<u8>,
     ) -> collaboration::resource::Written {
-        self.port.write(app, workspace, id, kind, changes)
+        self.port.write_record(app, workspace, id, kind, changes)
     }
 }
 
@@ -349,7 +370,7 @@ fn process(
     };
     loop {
         let read = process
-            .read(app.0, workspace, Some(vec![unwritten.clone()]))
+            .read_many(app.0, workspace, Some(vec![unwritten.clone()]))
             .unwrap_or_else(|why| panic!("the workspace answers its app: {why}"));
         match read.as_slice() {
             [(_, DocumentRead::Absent)] => break,

@@ -221,6 +221,24 @@ mod tests {
             &self,
             _: &str,
             _: &str,
+            _: &str,
+            _: Option<&[[u8; 32]]>,
+        ) -> Result<crate::resource::DocumentRead, String> {
+            Ok(crate::resource::DocumentRead::Pending)
+        }
+
+        fn listing(&self, _: &str) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+            Ok(Vec::new())
+        }
+
+        fn workspaces(&self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn read_many(
+            &self,
+            _: &str,
+            _: &str,
             reads: Option<Vec<crate::resource::DocumentAsk>>,
         ) -> Result<Vec<(String, crate::resource::DocumentRead)>, String> {
             Ok(reads
@@ -230,7 +248,7 @@ mod tests {
                 .collect())
         }
 
-        fn write(
+        fn write_record(
             &self,
             _: &str,
             _: &str,

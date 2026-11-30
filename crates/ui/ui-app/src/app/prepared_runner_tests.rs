@@ -614,7 +614,7 @@ fn prepared_runners_share_factory_view_action_and_palette_behaviour() {
         for mode in 0..3 {
             // A workspace that holds the record it was left on.
             let workspace = Rc::new(crate::resource::MemoryWorkspace::default());
-            let mut written = crate::resource::DocumentPort::write(
+            let mut written = crate::resource::DocumentPort::write_record(
                 &*workspace,
                 APP,
                 WORKSPACE,

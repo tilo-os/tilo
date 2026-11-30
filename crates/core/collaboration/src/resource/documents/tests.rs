@@ -575,15 +575,43 @@ struct Gated(Rc<MemoryWorkspace>, Rc<Cell<bool>>);
 impl DocumentPort for Gated {
     fn read(
         &self,
+        workspace: &str,
+        app: &str,
+        resource: &str,
+        since: Option<&[[u8; 32]]>,
+    ) -> Result<DocumentRead, String> {
+        self.0.read(workspace, app, resource, since)
+    }
+
+    fn listing(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+        self.0.listing(workspace)
+    }
+
+    fn workspaces(&self) -> Vec<String> {
+        self.0.workspaces()
+    }
+
+    fn read_many(
+        &self,
         app: &str,
         workspace: &str,
         reads: Option<Vec<DocumentAsk>>,
     ) -> Result<Vec<(String, DocumentRead)>, String> {
-        self.0.read(app, workspace, reads)
+        self.0.read_many(app, workspace, reads)
     }
 
-    fn write(&self, app: &str, workspace: &str, id: &str, kind: &str, changes: Vec<u8>) -> Written {
-        let mut written = self.0.write(app, workspace, id, kind, changes);
+    fn write_record(
+        &self,
+        app: &str,
+        workspace: &str,
+        id: &str,
+        kind: &str,
+        changes: Vec<u8>,
+    ) -> Written {
+        let mut written = self.0.write_record(app, workspace, id, kind, changes);
         let open = Rc::clone(&self.1);
         Box::new(move |wait| if open.get() { written(wait) } else { None })
     }
@@ -999,11 +1027,32 @@ struct SwappedHints(Rc<MemoryWorkspace>);
 impl DocumentPort for SwappedHints {
     fn read(
         &self,
+        workspace: &str,
+        app: &str,
+        resource: &str,
+        since: Option<&[[u8; 32]]>,
+    ) -> Result<DocumentRead, String> {
+        self.0.read(workspace, app, resource, since)
+    }
+
+    fn listing(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+        self.0.listing(workspace)
+    }
+
+    fn workspaces(&self) -> Vec<String> {
+        self.0.workspaces()
+    }
+
+    fn read_many(
+        &self,
         app: &str,
         workspace: &str,
         reads: Option<Vec<DocumentAsk>>,
     ) -> Result<Vec<(String, DocumentRead)>, String> {
-        let mut read = self.0.read(app, workspace, reads)?;
+        let mut read = self.0.read_many(app, workspace, reads)?;
         // The workspace keeps what it read on this thread, as a reader there would; a workspace
         // is another process, so a reader here loads the bytes it answered.
         tilo_automerge::shared::clear();
@@ -1025,8 +1074,15 @@ impl DocumentPort for SwappedHints {
         Ok(read)
     }
 
-    fn write(&self, app: &str, workspace: &str, id: &str, kind: &str, changes: Vec<u8>) -> Written {
-        self.0.write(app, workspace, id, kind, changes)
+    fn write_record(
+        &self,
+        app: &str,
+        workspace: &str,
+        id: &str,
+        kind: &str,
+        changes: Vec<u8>,
+    ) -> Written {
+        self.0.write_record(app, workspace, id, kind, changes)
     }
 }
 
@@ -1058,7 +1114,7 @@ fn a_large_record_reads_with_the_hint_its_load_uses() {
     }
 
     let read = port
-        .read(
+        .read_many(
             APP,
             &workspace,
             Some(vec![DocumentAsk {
@@ -1125,7 +1181,7 @@ fn a_large_record_opening_off_the_frame_loads_with_its_hint() {
         store.flush().expect("the workspace took the record");
     }
     let hint = match port
-        .read(
+        .read_many(
             APP,
             &workspace,
             Some(vec![DocumentAsk {
@@ -1167,16 +1223,44 @@ struct Counted(Rc<MemoryWorkspace>, Rc<Cell<usize>>);
 impl DocumentPort for Counted {
     fn read(
         &self,
+        workspace: &str,
+        app: &str,
+        resource: &str,
+        since: Option<&[[u8; 32]]>,
+    ) -> Result<DocumentRead, String> {
+        self.0.read(workspace, app, resource, since)
+    }
+
+    fn listing(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+        self.0.listing(workspace)
+    }
+
+    fn workspaces(&self) -> Vec<String> {
+        self.0.workspaces()
+    }
+
+    fn read_many(
+        &self,
         app: &str,
         workspace: &str,
         reads: Option<Vec<DocumentAsk>>,
     ) -> Result<Vec<(String, DocumentRead)>, String> {
-        self.0.read(app, workspace, reads)
+        self.0.read_many(app, workspace, reads)
     }
 
-    fn write(&self, app: &str, workspace: &str, id: &str, kind: &str, changes: Vec<u8>) -> Written {
+    fn write_record(
+        &self,
+        app: &str,
+        workspace: &str,
+        id: &str,
+        kind: &str,
+        changes: Vec<u8>,
+    ) -> Written {
         self.1.set(self.1.get() + 1);
-        self.0.write(app, workspace, id, kind, changes)
+        self.0.write_record(app, workspace, id, kind, changes)
     }
 }
 

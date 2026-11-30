@@ -144,7 +144,7 @@ fn a_listing_names_what_the_workspace_holds(start: Start<'_>, app: &str, workspa
         store.flush().expect("the workspace took the record");
     }
     let listing = port
-        .read(app, workspace, None)
+        .read_many(app, workspace, None)
         .expect("the workspace lists");
     assert!(
         listing
@@ -155,7 +155,7 @@ fn a_listing_names_what_the_workspace_holds(start: Start<'_>, app: &str, workspa
     );
     let never = DocumentId::minted();
     let read = port
-        .read(
+        .read_many(
             app,
             workspace,
             Some(vec![DocumentAsk {
@@ -197,7 +197,7 @@ fn records_of_two_workspaces_never_alias(start: Start<'_>, app: &str, [one, two]
         Some("kept in two")
     );
     let listed = start(two)
-        .read(app, two, None)
+        .read_many(app, two, None)
         .expect("the workspace lists");
     assert!(
         listed.iter().all(|(id, _)| id != only_in_one.id.as_str()),

@@ -19,7 +19,7 @@ use runtime_collab::wire::{
 };
 use tilo_actions::remote::asked::{PressPoint, PressRect, Pressed};
 use tilo_peer_state::workspace_documents::{
-    DeviceDocuments, DeviceWrites, DocumentRead, DocumentServing, DocumentWrite, DocumentWriting,
+    DeviceWrites, DocumentPort, DocumentRead, DocumentServing, DocumentWrite, DocumentWriting,
 };
 use tilo_workspace_service::workspaces::Workspaces;
 
@@ -215,7 +215,7 @@ impl crate::services::LauncherServices for Launched {
 /// The daemon's own documents, which these tests read only through an app's channel.
 struct NoDocuments;
 
-impl DeviceDocuments for NoDocuments {
+impl DocumentPort for NoDocuments {
     fn read(
         &self,
         _: &str,

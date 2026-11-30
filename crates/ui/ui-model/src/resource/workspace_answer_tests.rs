@@ -57,12 +57,38 @@ impl HostAnswers {
 impl DocumentPort for HostAnswers {
     fn read(
         &self,
+        workspace: &str,
+        app: &str,
+        resource: &str,
+        since: Option<&[[u8; 32]]>,
+    ) -> Result<DocumentRead, String> {
+        self.reads.set(self.reads.get() + 1);
+        let mut read = self.inner.read(workspace, app, resource, since)?;
+        if matches!(read, DocumentRead::Absent) && !self.delivered.borrow().contains(resource) {
+            read = DocumentRead::Pending;
+        }
+        Ok(read)
+    }
+
+    fn listing(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+        self.inner.listing(workspace)
+    }
+
+    fn workspaces(&self) -> Vec<String> {
+        self.inner.workspaces()
+    }
+
+    fn read_many(
+        &self,
         app: &str,
         workspace: &str,
         reads: Option<Vec<DocumentAsk>>,
     ) -> Result<Vec<(String, DocumentRead)>, String> {
         self.reads.set(self.reads.get() + 1);
-        let mut answer = self.inner.read(app, workspace, reads.clone())?;
+        let mut answer = self.inner.read_many(app, workspace, reads.clone())?;
         if reads.is_some() {
             for (id, read) in &mut answer {
                 if matches!(read, DocumentRead::Absent) && !self.delivered.borrow().contains(id) {
@@ -73,15 +99,22 @@ impl DocumentPort for HostAnswers {
         Ok(answer)
     }
 
-    fn write(&self, app: &str, workspace: &str, id: &str, kind: &str, changes: Vec<u8>) -> Written {
-        self.inner.write(app, workspace, id, kind, changes)
+    fn write_record(
+        &self,
+        app: &str,
+        workspace: &str,
+        id: &str,
+        kind: &str,
+        changes: Vec<u8>,
+    ) -> Written {
+        self.inner.write_record(app, workspace, id, kind, changes)
     }
 }
 
 /// What the page's replication does with a record the host sent and no window holds open: it
 /// keeps it in the page's storage and tells the store.
 fn arrives(host: &HostAnswers, store: &ResourceStore, want: &DocumentCheckout, bytes: Vec<u8>) {
-    let mut written = host.inner.write(
+    let mut written = host.inner.write_record(
         PACKAGE,
         WORKSPACE,
         want.id.route(),

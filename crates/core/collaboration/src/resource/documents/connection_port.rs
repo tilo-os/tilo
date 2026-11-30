@@ -18,7 +18,9 @@ use tilo_lock::MutexRecover as _;
 
 use crate::time::Duration;
 
-use super::{DocumentAsk, DocumentPort, DocumentRead, ReadyWake, Written, commands};
+use super::{
+    DocumentAsk, DocumentPort, DocumentRead, ReadyWake, Written, answered_one, commands, held,
+};
 
 /// How long a read waits for the workspace before it answers its records as on their way: a few
 /// round trips to the service on this device, so a healthy one answers within the frame and a
@@ -170,6 +172,38 @@ fn start(asked: Asked, last: Option<Answer>) -> Answer {
 impl DocumentPort for ConnectionDocuments {
     fn read(
         &self,
+        workspace: &str,
+        app: &str,
+        resource: &str,
+        since: Option<&[[u8; 32]]>,
+    ) -> Result<DocumentRead, String> {
+        answered_one(self.read_many(
+            app,
+            workspace,
+            Some(vec![DocumentAsk {
+                id: resource.to_owned(),
+                since: since.map(<[[u8; 32]]>::to_vec),
+            }]),
+        )?)
+    }
+
+    fn listing(
+        &self,
+        workspace: &str,
+    ) -> Result<Vec<tilo_actions::remote::ListedResource>, String> {
+        Ok(self
+            .read_many("", workspace, None)?
+            .into_iter()
+            .map(|(record, _)| held(workspace, "", &record))
+            .collect())
+    }
+
+    fn workspaces(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn read_many(
+        &self,
         app: &str,
         workspace: &str,
         reads: Option<Vec<DocumentAsk>>,
@@ -186,7 +220,7 @@ impl DocumentPort for ConnectionDocuments {
         on_its_way
     }
 
-    fn write(
+    fn write_record(
         &self,
         app: &str,
         workspace: &str,

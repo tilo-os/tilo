@@ -28,45 +28,10 @@ use crate::PeerDocumentReadError;
 use crate::owner::NativeCommittedView;
 use crate::state::KeptDocument;
 use automerge::Automerge;
+use collab_types::document_read::DocumentRead;
 use web_time::SystemTime;
 
 type HistoryOpener<'a> = &'a mut dyn FnMut(&collab_types::SignedOp) -> Result<Vec<u8>, String>;
-
-/// A document as the workspace last admitted it.
-pub struct CommittedDocument {
-    /// Names exactly these heads; equal revisions are equal documents.
-    pub revision: [u8; 32],
-    /// The document's heads, sorted: what a later
-    /// [`NativeCommittedView::read_changes`] starts from.
-    pub heads: Vec<[u8; 32]>,
-    pub bytes: Vec<u8>,
-}
-
-/// The changes since a revision the reader holds.
-pub struct DocumentChanges {
-    pub revision: [u8; 32],
-    /// Its heads, sorted.
-    pub heads: Vec<[u8; 32]>,
-    /// Automerge change bytes. They apply to a document holding every head
-    /// of the revision they start from.
-    pub bytes: Vec<u8>,
-}
-
-/// What a bounded read found.
-pub enum DocumentRead {
-    /// The reader already holds this revision.
-    Unchanged([u8; 32]),
-    Captured(CommittedDocument),
-    /// Only the changes since the heads the reader holds ([`Holding::heads`]).
-    Changes(DocumentChanges),
-    /// The workspace is between the frames of one checkpoint: its coverage names
-    /// a snapshot that has not arrived yet. Nothing was read; the reader may
-    /// ask again once the rest of the checkpoint is admitted.
-    CheckpointPending,
-    /// The document builds on writes this replica knows of and does not hold yet: they are on
-    /// their way, and nothing was read. It reads once they are here.
-    Arriving,
-}
 
 /// What a reader holds of a record it reads again.
 #[derive(Clone, Copy, Default)]
@@ -262,11 +227,11 @@ impl NativeCommittedView {
                 // Counted as what was opened of its history, which it holds in memory.
                 tilo_automerge::shared::hold_at(kept.size().max(bytes.len()), &copy);
             }
-            return Ok(DocumentRead::Changes(DocumentChanges {
+            return Ok(DocumentRead::Changes {
                 revision,
                 heads,
                 bytes,
-            }));
+            });
         }
         // A record kept opened extends what its last capture made; any other is captured whole.
         let bytes = match kept.capture(maximum) {
@@ -287,11 +252,12 @@ impl NativeCommittedView {
             Err(PeerDocumentReadError::Incomplete) => return Ok(DocumentRead::Arriving),
             bytes => bytes.map_err(|error| refusal(app, record, error))?,
         };
-        Ok(DocumentRead::Captured(CommittedDocument {
+        Ok(DocumentRead::Whole {
             revision,
             heads,
             bytes: bytes.bytes,
-        }))
+            hint: None,
+        })
     }
 }
 

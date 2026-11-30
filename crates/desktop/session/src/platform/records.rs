@@ -500,7 +500,7 @@ impl Records for Memory {
 
 #[cfg(target_os = "linux")]
 pub struct Held {
-    reads: Arc<dyn crate::documents_api::DeviceDocuments>,
+    reads: Arc<collab_types::document_read::SharedPort>,
     changes: Changes,
 }
 
@@ -508,7 +508,7 @@ pub struct Held {
 impl Held {
     /// What `reads` answers, with `changes` saying what moved in it.
     #[must_use]
-    pub fn over(reads: Arc<dyn crate::documents_api::DeviceDocuments>, changes: Changes) -> Self {
+    pub fn over(reads: Arc<collab_types::document_read::SharedPort>, changes: Changes) -> Self {
         Self { reads, changes }
     }
 
@@ -655,7 +655,7 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    impl crate::documents_api::DeviceDocuments for Asked {
+    impl tilo_peer_state::workspace_documents::DocumentPort for Asked {
         fn read(
             &self,
             _workspace: &str,

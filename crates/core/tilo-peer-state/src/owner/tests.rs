@@ -349,17 +349,22 @@ tilo_test_env::scenario! {
                 view.read_document(reader, APP, record, known, maximum, joined.now)
             })
         };
-        let Ok(DocumentRead::Captured(document)) = read(member, "", None, usize::MAX) else {
+        let Ok(DocumentRead::Whole {
+            revision: document_revision,
+            bytes: document,
+            ..
+        }) = read(member, "", None, usize::MAX)
+        else {
             panic!("a member reads what the workspace admitted");
         };
-        let doc = AutoCommit::load(&document.bytes).unwrap();
+        let doc = AutoCommit::load(&document).unwrap();
         assert!(doc.get(ROOT, "channels").unwrap().is_some());
         assert!(matches!(
-            read(member, "", Some(document.revision), usize::MAX),
-            Ok(DocumentRead::Unchanged(revision)) if revision == document.revision
+            read(member, "", Some(document_revision), usize::MAX),
+            Ok(DocumentRead::Unchanged(revision)) if revision == document_revision
         ));
         assert!(
-            read(member, "", None, document.bytes.len() - 1).is_err(),
+            read(member, "", None, document.len() - 1).is_err(),
             "a document larger than the reader can hold is refused"
         );
         assert!(
@@ -406,7 +411,7 @@ tilo_test_env::scenario! {
                 )
                 .unwrap();
             match read(member) {
-                Ok(DocumentRead::Captured(_)) => {}
+                Ok(DocumentRead::Whole { .. }) => {}
                 Ok(DocumentRead::CheckpointPending) => {
                     pending += 1;
                     assert!(
@@ -414,12 +419,18 @@ tilo_test_env::scenario! {
                         "a pending checkpoint is reported only to a reader of the record"
                     );
                 }
-                Ok(DocumentRead::Unchanged(_) | DocumentRead::Changes(_)) => {
+                Ok(DocumentRead::Unchanged(_) | DocumentRead::Changes { .. }) => {
                     panic!("no revision was offered")
                 }
                 Ok(DocumentRead::Arriving) => {
                     panic!("a document outside any key group waits for no write it knows of")
                 }
+                Ok(
+                    DocumentRead::Absent
+                    | DocumentRead::Pending
+                    | DocumentRead::Held
+                    | DocumentRead::Later,
+                ) => panic!("the record the checkpoint covers reads here"),
                 Err(error) => panic!("a read between checkpoint frames was refused: {error}"),
             }
         }
@@ -427,10 +438,13 @@ tilo_test_env::scenario! {
             pending > 0,
             "the checkpoint's frames leave the workspace between cuts"
         );
-        let Ok(DocumentRead::Captured(document)) = read(member) else {
+        let Ok(DocumentRead::Whole {
+            bytes: document, ..
+        }) = read(member)
+        else {
             panic!("the completed checkpoint is read again");
         };
-        let doc = AutoCommit::load(&document.bytes).unwrap();
+        let doc = AutoCommit::load(&document).unwrap();
         assert_eq!(
             doc.get(ROOT, "topic")
                 .unwrap()
@@ -449,15 +463,19 @@ tilo_test_env::scenario! {
                 view.read_document(reader, APP, "", known, usize::MAX, joined.now)
             })
         };
-        let Ok(DocumentRead::Captured(document)) = read(member, None) else {
+        let Ok(DocumentRead::Whole {
+            revision: document_revision,
+            ..
+        }) = read(member, None)
+        else {
             panic!("the first read admits the document");
         };
         assert!(matches!(
-            read(member, Some(document.revision)),
-            Ok(DocumentRead::Unchanged(revision)) if revision == document.revision
+            read(member, Some(document_revision)),
+            Ok(DocumentRead::Unchanged(revision)) if revision == document_revision
         ));
         assert!(
-            read(stranger, Some(document.revision)).is_err(),
+            read(stranger, Some(document_revision)).is_err(),
             "a device outside the workspace cannot reuse a revision it was never given"
         );
     }
@@ -467,7 +485,7 @@ tilo_test_env::scenario! {
         let joined = enrolled();
         let member = member().verifying_key().to_bytes();
         let stranger = SigningKey::from_bytes(&[99; 32]).verifying_key().to_bytes();
-        let Ok(DocumentRead::Captured(document)) =
+        let Ok(DocumentRead::Whole { revision, .. }) =
             joined.owner.with_current(joined.workspace, |view| {
                 view.read_document(member, APP, "", None, usize::MAX, joined.now)
             })
@@ -484,14 +502,14 @@ tilo_test_env::scenario! {
                     .map(|revision| revision.map(|revision| revision == known))
             })
         };
-        assert_eq!(holds(member, document.revision), Ok(Some(true)));
+        assert_eq!(holds(member, revision), Ok(Some(true)));
         assert_eq!(
             holds(member, [0; 32]),
             Ok(Some(false)),
             "another revision is not held"
         );
         assert!(
-            holds(stranger, document.revision).is_err(),
+            holds(stranger, revision).is_err(),
             "the read permission is checked as a read checks it"
         );
     }
@@ -583,18 +601,24 @@ tilo_test_env::scenario! {
                 )
             })
         };
-        let Ok(DocumentRead::Captured(first)) = read(Holding::default(), &mut kept) else {
+        let Ok(DocumentRead::Whole {
+            revision: first_revision,
+            heads: first_heads,
+            bytes: first,
+            ..
+        }) = read(Holding::default(), &mut kept)
+        else {
             panic!("a first read captures the history");
         };
         let holding = Holding {
-            revision: Some(first.revision),
-            heads: &first.heads,
+            revision: Some(first_revision),
+            heads: &first_heads,
         };
         assert!(
-            matches!(read(holding, &mut kept), Ok(DocumentRead::Unchanged(revision)) if revision == first.revision)
+            matches!(read(holding, &mut kept), Ok(DocumentRead::Unchanged(revision)) if revision == first_revision)
         );
         assert!(
-            matches!(read(Holding::default(), &mut kept), Ok(DocumentRead::Captured(again)) if again.bytes == first.bytes)
+            matches!(read(Holding::default(), &mut kept), Ok(DocumentRead::Whole { bytes: again, .. }) if again == first)
         );
         assert_eq!(decryptions, 1, "the kept record opened its one write once");
     }
@@ -654,14 +678,19 @@ tilo_test_env::scenario! {
                 )
             })
             .unwrap();
-        let DocumentRead::Captured(captured) = captured else {
+        let DocumentRead::Whole {
+            revision: captured_revision,
+            bytes: captured,
+            ..
+        } = captured
+        else {
             panic!("a first encrypted read captures history");
         };
         assert_eq!(
             decryptions, 1,
             "only the admitted member's read opens the write"
         );
-        let doc = AutoCommit::load(&captured.bytes).unwrap();
+        let doc = AutoCommit::load(&captured).unwrap();
         assert_eq!(
             doc.get(ROOT, "topic")
                 .unwrap()
@@ -678,7 +707,7 @@ tilo_test_env::scenario! {
         drop(joined.owner);
         let reopened = open_file(&path).unwrap();
         assert!(matches!(reopened.with_current(workspace, |view| {
-            let holding = Holding { revision: Some(captured.revision), heads: &[] };
+            let holding = Holding { revision: Some(captured_revision), heads: &[] };
             view.read_document_with_history(reader, (APP, ""), holding, 1024 * 1024, now, History {
                 open: &mut |op| {
                     keys.open_content(op.artifact, &op.encryption.ok_or("not sealed")?,
@@ -687,7 +716,7 @@ tilo_test_env::scenario! {
                 },
                 kept: &mut KeptDocument::default(),
             })
-        }).unwrap(), DocumentRead::Unchanged(revision) if revision == captured.revision));
+        }).unwrap(), DocumentRead::Unchanged(revision) if revision == captured_revision));
         assert_eq!(document_on_disk(&path), before);
     }
 }

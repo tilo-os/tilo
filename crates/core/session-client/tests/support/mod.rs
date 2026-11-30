@@ -23,7 +23,7 @@ use collab_types::WorkspaceId;
 use ed25519_dalek::{Signer as _, SigningKey};
 use getrandom::{SysRng, rand_core::UnwrapErr};
 use sha2::{Digest as _, Sha256};
-use tilo_peer_state::workspace_documents::{DeviceDocuments as _, DocumentRead};
+use tilo_peer_state::workspace_documents::{DocumentPort as _, DocumentRead};
 use tilo_runtime::device::keep::server::{KeptServer, Server, ServerIdentity};
 use tilo_runtime::device::keep::web::{TlsSource, WebConfig, WebHandle};
 use tilo_server_client::Carrier;
@@ -905,8 +905,29 @@ pub fn holder(
     }) {
         return Some(Arc::clone(holder));
     }
-    let holder =
-        Arc::new(tilo_workspace_service::documents::session_page::page_holder(engine, id)?);
+    let replica = engine.owner().replica(id).ok()?;
+    let reader = engine
+        .owner()
+        .with_current(id, |view| Ok(view.device().device_public_key))
+        .ok()?;
+    let handed = Arc::downgrade(engine);
+    let keys = tilo_workspace_service::own_device::key_groups(
+        engine.keys(),
+        Some(Box::new(move |workspace| {
+            tilo_desktop_model::WorkspaceId::parse(workspace)
+                .and_then(|id| handed.upgrade()?.handed_keys(id))
+        })),
+        None,
+        None,
+    )
+    .keys;
+    let holder = Arc::new(tilo_workspace_service::documents::HeldDocuments::over(
+        &id.to_string(),
+        replica,
+        reader,
+        None,
+        Some(keys),
+    ));
     holders.push((Arc::downgrade(engine), Arc::clone(&holder)));
     Some(holder)
 }

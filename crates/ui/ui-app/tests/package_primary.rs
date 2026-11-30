@@ -76,7 +76,7 @@ tilo_test_env::scenario! {
             Some("workspace"),
         );
         doc.commit();
-        let mut written = tilo_ui_app::resource::DocumentPort::write(
+        let mut written = tilo_ui_app::resource::DocumentPort::write_record(
             &*workspace,
             APP,
             WORKSPACE,

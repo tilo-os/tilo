@@ -26,13 +26,12 @@ mod tests;
 pub(crate) mod write;
 
 pub use crate::certified::{VerifiedNativeEnrollment, VerifiedNativeEnrollmentIntent};
-pub use crate::document_read::{
-    CommittedDocument, DocumentChanges, DocumentRead, History, Holding, revision_of_heads,
-};
+pub use crate::document_read::{History, Holding, revision_of_heads};
 pub use crate::draft::{LocalWrite, admit_local_write, draft_local_write};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::enroll;
 pub(crate) use crate::enrollment;
+pub use crate::workspace_documents::DocumentRead;
 pub use file_store::{FileStore, open_owner};
 #[cfg(not(target_arch = "wasm32"))]
 pub use file_store::{open_file, owner_file_of, read_file};

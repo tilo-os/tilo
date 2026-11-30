@@ -5,7 +5,6 @@
 
 use std::sync::{Arc, OnceLock};
 
-use crate::documents_api::DeviceDocuments;
 use tilo_actions::remote::{
     ActionCallError, CHANGE_FEED_UNAVAILABLE, Caller, ChangeFeed, ChangePage, Pending,
 };
@@ -14,7 +13,7 @@ use tilo_workspace_service::change_feed::DocumentsFeed;
 /// The feed of the workspaces this device's service holds, once the session reads them.
 #[derive(Default)]
 pub(crate) struct Feeds {
-    feed: OnceLock<(Arc<dyn DeviceDocuments>, DocumentsFeed)>,
+    feed: OnceLock<(Arc<collab_types::document_read::SharedPort>, DocumentsFeed)>,
     changes: OnceLock<crate::platform::records::Changes>,
 }
 
@@ -23,7 +22,7 @@ impl Feeds {
     /// `changes` notes.
     pub(crate) fn keep(
         &self,
-        reads: Arc<dyn DeviceDocuments>,
+        reads: Arc<collab_types::document_read::SharedPort>,
         changes: crate::platform::records::Changes,
     ) {
         let _ = self.feed.set((

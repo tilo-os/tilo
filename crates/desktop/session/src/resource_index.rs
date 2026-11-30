@@ -13,7 +13,7 @@ use tilo_lock::MutexRecover as _;
 
 /// The notes of the workspaces' records changing, over the documents this device holds.
 pub(crate) struct RecordChanges {
-    reads: Arc<dyn crate::documents_api::DeviceDocuments>,
+    reads: Arc<collab_types::document_read::SharedPort>,
     changes: crate::platform::records::Changes,
     /// The workspaces this device held when they were last noted whole ([`Self::sweep`]).
     swept: Mutex<BTreeSet<String>>,
@@ -24,7 +24,7 @@ impl RecordChanges {
     /// published them: a change of one the device does not hold is no news to any role, and is
     /// noted when the device holds it. `reads` lists what each holds when it is swept.
     pub(crate) fn start(
-        reads: &Arc<dyn crate::documents_api::DeviceDocuments>,
+        reads: &Arc<collab_types::document_read::SharedPort>,
         view: &Arc<crate::workspace_view::WorkspaceView>,
         changes: crate::platform::records::Changes,
     ) -> Arc<Self> {

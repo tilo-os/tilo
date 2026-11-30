@@ -5148,7 +5148,7 @@ fn shell_processes(
 ) -> Option<tilo_app_host::shell::ShellProcesses> {
     #[cfg(target_os = "linux")]
     {
-        use tilo_peer_state::workspace_documents::DeviceDocuments as _;
+        use tilo_peer_state::workspace_documents::DocumentPort as _;
         let processes = apps
             .processes()
             .map_err(|why| tracing::warn!(%why, "no tilolang process can start on this device"))

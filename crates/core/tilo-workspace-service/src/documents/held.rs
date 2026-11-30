@@ -3,7 +3,7 @@
 //!
 //! The replica ([`tilo_peer_state::StatePeer`]) and the device it acts as are the holder's; what
 //! a read, a listing and a write do with them is [`crate::documents`]'. The holder reads and
-//! writes through [`DeviceDocuments`] and [`DeviceWrites`], so the session's own roles and the
+//! writes through [`DocumentPort`] and [`DeviceWrites`], so the session's own roles and the
 //! apps of any embedder reach it as they reach a service's copy.
 //!
 //! What it keeps is the replica's durable state ([`HeldDocuments::durable`]), saved and restored
@@ -16,7 +16,7 @@ use collab_types::signer::DeviceSigner;
 use tilo_peer_state::owner::WriteRefusal;
 use tilo_peer_state::replica::Replica;
 use tilo_peer_state::workspace_documents::{
-    DeviceDocuments, DeviceWrites, DocumentRead, DocumentWrite,
+    DeviceWrites, DocumentPort, DocumentRead, DocumentWrite,
 };
 use tilo_peer_state::{ReceiveOutcome, StatePeer, TransportOrigin};
 
@@ -121,7 +121,7 @@ impl HeldDocuments {
     }
 }
 
-impl DeviceDocuments for HeldDocuments {
+impl DocumentPort for HeldDocuments {
     fn read(
         &self,
         workspace: &str,
@@ -312,7 +312,7 @@ mod tests {
     use ed25519_dalek::SigningKey;
     use tilo_desktop_model::ownership::{DESKTOP_APP, DESKTOP_DOCUMENT, DESKTOP_KIND};
     use tilo_peer_state::workspace_documents::{
-        DeviceDocuments as _, DeviceWrites as _, DocumentRead,
+        DeviceWrites as _, DocumentPort as _, DocumentRead,
     };
     use tilo_peer_state::{SeedDocument, SeedState, StatePeer, seed_workspace};
     use tilo_user_identity::{DeviceCert, RevocationList};
