@@ -70,17 +70,17 @@ impl JoinedChannel {
         self.state
             .founding_refusal(&route.app_id, self.resource_type.as_deref())
     }
+}
 
-    /// The record a record command of `command` addresses (`route`, [`addressed`]): the record
-    /// the channel opened. `None` for any other command. A listing of the app's records names
-    /// none, and each is read by id.
-    pub(super) fn record_of(&self, command: &Command, route: &CrdtRoute) -> Option<String> {
-        match command {
-            Command::RecordChanges { .. } | Command::RecordChange { .. } => {
-                Some(route.document_id.clone())
-            }
-            _ => None,
+/// The record a record command of `command` addresses (`route`, [`addressed`]): the record the
+/// channel opened. `None` for any other command. A listing of the app's records names none, and
+/// each is read by id.
+pub(super) fn record_of(command: &Command, route: &CrdtRoute) -> Option<String> {
+    match command {
+        Command::RecordChanges { .. } | Command::RecordChange { .. } => {
+            Some(route.document_id.clone())
         }
+        _ => None,
     }
 }
 

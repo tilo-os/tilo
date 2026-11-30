@@ -317,7 +317,7 @@ impl JoinedChannel {
     ) -> impl std::future::Future<Output = Result<collab_types::store::wire::Reply, BrokerError>>
     + Send
     + use<> {
-        let record = self.record_of(&command, &route);
+        let record = super::record_changes::record_of(&command, &route);
         // Who decides this route's reads and changes: the device's one reader, for the caller as
         // it acts through the app. The store decides the command with it, as it decides every
         // transport's.
