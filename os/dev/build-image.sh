@@ -517,7 +517,7 @@ read -r -a _tilo_build_args <<< "${TILO_BUILD_ARGS:-}"
 declare -A _tilo_cache_inputs=(
   [arch]="$(uname -m)"
   [TILO_RUST_LTO]="$TILO_RUST_LTO"
-  [TILO_RUST_DEBUGINFO]="${TILO_RUST_DEBUGINFO:-line-tables-only}"
+  [TILO_RUST_DEBUGINFO]="${TILO_RUST_DEBUGINFO:-0}"
   [TILO_WITH_BROWSER]="$TILO_WITH_BROWSER"
   [TILO_PREBUILT_APPS]=0
   [TILO_PREBUILT_DESKTOP]=0
@@ -674,7 +674,7 @@ compile_outside() {
     -e CARGO_HOME=/cargo-home -e CARGO_TARGET_DIR=/build-target \
     -e TILO_COMPILER_CACHE="$compiler_cache" -e TILO_CARGO_FRESHNESS="$freshness" \
     -e TILO_RUST_LTO="$TILO_RUST_LTO" -e TILO_WITH_BROWSER="$TILO_WITH_BROWSER" \
-    -e TILO_RUST_DEBUGINFO="${TILO_RUST_DEBUGINFO:-line-tables-only}" \
+    -e TILO_RUST_DEBUGINFO="${TILO_RUST_DEBUGINFO:-0}" \
     -e TILO_CARGO_BUILD_JOBS="${TILO_CARGO_BUILD_JOBS:-4}" \
     -e TILO_GITHUB_ASSET_CACHE=/src/os/external-assets/cache \
     "$builder" bash os/image/compile.sh /compiled

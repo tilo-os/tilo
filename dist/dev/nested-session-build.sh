@@ -456,8 +456,8 @@ if [[ -n $program ]]; then
         # the size of the session's takes a minute to optimise again after a one-line edit and a
         # half of that unoptimised. Its units sit beside the optimised ones, so neither build
         # undoes the other, and the next whole build (`cargo headless`) runs it optimised again.
-        # Its debug info is stripped too: linking the session's 450 MB of it took over a minute,
-        # and its symbols stay, so a panic's backtrace still names its functions.
+        # Debug info is left off (debug=0) instead of generating ~450 MB of line tables
+        # only to strip them: its symbol table stays, so a panic's backtrace still names its functions.
         declare -n args="${found}_build"
         one=() skip=0 package= own=
         for arg in "${args[@]}"; do
@@ -473,7 +473,7 @@ if [[ -n $program ]]; then
         unset -n args
         if [[ -n $own && $profile != dev ]]; then
             one+=(--config "profile.$profile.package.$own.opt-level=0"
-                  --config "profile.$profile.package.$own.debug=\"line-tables-only\""
+                  --config "profile.$profile.package.$own.debug=0"
                   --config "profile.$profile.package.$own.strip=\"debuginfo\"")
         fi
         if [[ -n $from_t ]]; then

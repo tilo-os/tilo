@@ -1454,11 +1454,10 @@ opt-level = 3
 
 # Release binaries keep their symbol table (`strip = "debuginfo"`), so a field
 # crash log (the session's crash log) names each frame's function; fully stripped,
-# the same backtrace was only `<unknown>` frames. The line tables compiled
-# below are stripped: kept in the compositor they would also give file:line,
-# but measured on `tilo-session` (thin LTO as packages build it, panic = "abort")
-# they grow the zstd-compressed binary from 46 MB to 220 MB, against 42 MB
-# fully stripped.
+# the same backtrace was only `<unknown>` frames. Line tables are left off
+# (`debug = false`) so rustc does not generate DWARF sections that `strip = "debuginfo"`
+# immediately discards (and keeps `lounge-check`, `lounge-local`, `fast`, and `release`
+# builds and compiler-cache entries much smaller and faster).
 # The OS image, RPM, Debian and Arch packages ship these binaries as built
 # (the RPM spec and PKGBUILD turn their strip passes off); Nix's default
 # debug-only strip keeps the symbol table too.
@@ -1489,7 +1488,7 @@ codegen-units = 16
 panic = "unwind"
 strip = "debuginfo"
 overflow-checks = false
-debug = "line-tables-only"
+debug = false
 incremental = false
 
 # The early-boot helpers are copied into the initramfs, which every update
@@ -1518,7 +1517,7 @@ opt-level = 2
 lto = false
 codegen-units = 16
 incremental = true
-debug = "line-tables-only"
+debug = false
 # The tilolang runtime a session's tests install is bundled as a package is, under the runtime
 # bundle's size limit for one program, which this profile's build (no link-time optimisation, its
 # symbols kept) passes.

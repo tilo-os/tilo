@@ -305,9 +305,9 @@ fi
 : "${TILO_CARGO_BUILD_JOBS:=}"
 # Debug info the release profile compiles (it strips debug info from the
 # output either way, keeping the symbol table a crash log names functions
-# from): the profile's line tables by default; 0 skips them, which only makes
-# a dev build compile faster.
-: "${TILO_RUST_DEBUGINFO:=line-tables-only}"
+# from): 0 by default so rustc does not generate DWARF sections only to
+# discard them.
+: "${TILO_RUST_DEBUGINFO:=0}"
 # 1 prints where each cargo build spent its time (cargo --timings).
 : "${TILO_CARGO_TIMINGS:=}"
 : "${TILO_REQUIRE_COMPILER_CACHE:=0}"
