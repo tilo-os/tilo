@@ -1406,6 +1406,31 @@ impl InvocationReplay {
     }
 }
 
+impl InvocationReplay {
+    /// Admit the verified `signed` at `now_ns` once, where even a retry of it is refused: a call
+    /// a device outside the workspace carries for its signer, which that device could otherwise
+    /// send again to read what the record holds by then.
+    ///
+    /// # Errors
+    ///
+    /// [`InvocationError::Replayed`] when its id was admitted within the window at all.
+    pub fn admit_once(
+        &mut self,
+        signed: &SignedInvocation,
+        now_ns: u64,
+    ) -> Result<(), InvocationError> {
+        let floor = now_ns.saturating_sub(INVOCATION_SIGNATURE_TOLERANCE_NS);
+        if self
+            .seen
+            .get(&signed.statement().invocation)
+            .is_some_and(|seen| seen.issued_at_ns >= floor)
+        {
+            return Err(InvocationError::Replayed);
+        }
+        self.admit(signed, now_ns)
+    }
+}
+
 /// What a statement asks, whenever it was issued.
 fn request_digest(statement: &InvocationStatement) -> [u8; 32] {
     let timeless = InvocationStatement {

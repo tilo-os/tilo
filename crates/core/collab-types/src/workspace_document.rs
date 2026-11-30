@@ -49,6 +49,50 @@ pub fn read_by_alone(document: &str, person: &str) -> bool {
         == Some(crate::readers::reader_set_name(person).as_str())
 }
 
+/// What a call on a person's own record of the shell does with it ([`shell_own_record_call`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShellRecordCall {
+    /// Reads the record whole.
+    Read,
+    /// Writes the changes its signed argument carries to it.
+    Write,
+}
+
+impl ShellRecordCall {
+    /// The action that names the call, on the record's address.
+    #[must_use]
+    pub const fn action(self) -> &'static str {
+        match self {
+            Self::Read => "own-record.read",
+            Self::Write => "own-record.write",
+        }
+    }
+}
+
+/// The workspace whose layout the record `target` names is the shell's record for, and what the
+/// call does with it, when `target` is a call of the shell's on a person's own shell record: the
+/// record the shell keeps for its person in their own workspace, one for each workspace whose
+/// desktop they open ([`crate::record_id::person_document_for_workspace`] of the shell's kind),
+/// named exactly by its id. A page a person opens on another member's computer asks for it this
+/// way, signed by them, from the devices that keep their own workspace. `None` for any other
+/// call, record or kind.
+#[must_use]
+pub fn shell_own_record_call(
+    target: &tilo_actions::remote::RemoteActionTarget,
+) -> Option<(uuid::Uuid, ShellRecordCall)> {
+    if target.provider != tilo_app_id::apps::SHELL {
+        return None;
+    }
+    let call = [ShellRecordCall::Read, ShellRecordCall::Write]
+        .into_iter()
+        .find(|call| target.address.action == call.action())?;
+    let record = &target.address.resource;
+    let workspace = crate::record_id::person_document_context(record)?;
+    let kind = format!("tl.{}", tilo_app_id::apps::SHELL);
+    (*record == crate::record_id::person_document_for_workspace(&kind, workspace))
+        .then_some((workspace, call))
+}
+
 /// Whether `target` is an act on the shell's window.
 fn shell_act(target: &tilo_actions::remote::RemoteActionTarget) -> bool {
     target.address.resource == tilo_app_id::apps::SHELL && target.address.action == "act"

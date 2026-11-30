@@ -670,6 +670,49 @@ impl StatePeer {
             .shared_policy(&self.core.workspace);
         Ok(access_of(policy, self.member_of(&source, now)?).granted(self.approved_keys(now)))
     }
+    /// The access of the owner of this workspace, their own personal workspace, on `cert`: a
+    /// key of theirs this replica holds no certificate for, whose certificate a call they signed
+    /// carried, verified with that call. Their root certified it, as it certifies every device of
+    /// theirs, and it is a plain device's: no agent's grant, no placed records, no stand-in.
+    ///
+    /// # Errors
+    /// The key is not the owner's, not a plain device's, revoked here, or this is no person's
+    /// own workspace.
+    pub fn owner_key_access(
+        &self,
+        cert: &DeviceCert,
+        now: SystemTime,
+    ) -> Result<MemberAccess, MembershipError> {
+        let owner = self.core.owner;
+        let plain = cert.capabilities.agent.is_none()
+            && cert.capabilities.records.is_none()
+            && !cert.capabilities.stand_in;
+        if cert.user_public_key != owner
+            || !plain
+            || self.core.workspace != tilo_action_policy::roles::person_workspace_id(&owner)
+        {
+            return Err(MembershipError::NoMembership);
+        }
+        if self.governance().revoked_key(&cert.device_public_key) {
+            return Err(MembershipError::Revoked);
+        }
+        let policy = self
+            .core
+            .workspace_doc
+            .as_ref()
+            .ok_or(MembershipError::RulesMissing)?
+            .shared_policy(&self.core.workspace);
+        Ok(access_of(
+            policy,
+            (
+                hex::encode(owner),
+                backend::member::foreign(cert, &self.core.origin),
+                None,
+                cert.capabilities.workspace_name(),
+            ),
+        )
+        .granted(self.approved_keys(now)))
+    }
     /// The access of the device `source` under `policy`, the workspace's
     /// own: [`Self::permissions`]'s access, sharing the policy every
     /// member device's access holds.

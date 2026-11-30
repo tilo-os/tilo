@@ -1050,9 +1050,12 @@ impl ActionService {
                 .read_workspace_for(
                     Some((source, placement.as_ref())),
                     &action.workspace,
-                    |peer| -> Result<(_, _, _, _, _, _, _), ActionCallError> {
+                    |peer| -> Result<(_, _, _, _, _, _, _, _), ActionCallError> {
                         let revocations = revocations_of(peer);
                         let mut acting = source;
+                        // The certificate of the owner's own key that a call on their shell
+                        // record carried, brought by a device outside the workspace.
+                        let mut carried = None;
                         if let RemoteActionMessage::Invoke(request) = &action.message
                             && request.signed.is_some()
                         {
@@ -1067,18 +1070,34 @@ impl ActionService {
                                 // that brought it. A transport that names no device of its own
                                 // carries it to the one its opener reaches. One that names a device
                                 // carries it only from a device of this workspace, which forwards
-                                // the calls of the people, agents and visitors it serves.
+                                // the calls of the people, agents and visitors it serves, or
+                                // carries the one call [`owners_shell_record_call`] lets a device
+                                // outside it bring: its owner's, on their own shell record.
                                 if remote.is_some() && peer.permissions(source, now).is_err() {
-                                    return Err(ActionCallError::Refused {
-                                        reason:
-                                            "a device outside the workspace forwards nobody's call"
-                                                .into(),
-                                    });
+                                    if !owners_shell_record_call(peer, request, &certificate) {
+                                        return Err(ActionCallError::Refused {
+                                            reason:
+                                                "a device outside the workspace forwards nobody's call"
+                                                    .into(),
+                                        });
+                                    }
+                                    carried = Some(certificate.clone());
                                 }
                                 acting = certificate.device_public_key;
                             }
                         }
-                        let authority = peer.permissions(acting, now);
+                        // A key of the owner's the roster lists is decided as listed; one it does
+                        // not is decided by the certificate its call carried.
+                        let listed = peer
+                            .certificates()
+                            .into_iter()
+                            .any(|certificate| certificate.device_public_key == acting);
+                        let authority = match &carried {
+                            Some(certificate) if !listed => {
+                                peer.owner_key_access(certificate, now)
+                            }
+                            _ => peer.permissions(acting, now),
+                        };
                         // Whether the device the request names is one of the workspace's: only
                         // such a device is passed a request on over the link it dialled.
                         let target_certified = peer
@@ -1087,10 +1106,14 @@ impl ActionService {
                             .any(|certificate| certificate.device_public_key == action.target)
                             || peer.placed_device(&action.target, now).is_some();
                         // A certificate placed for records is no member's, whatever roster lists it.
-                        let certificate = peer.certificates().into_iter().find(|certificate| {
-                            certificate.device_public_key == acting
-                                && certificate.capabilities.records.is_none()
-                        });
+                        let certificate = peer
+                            .certificates()
+                            .into_iter()
+                            .find(|certificate| {
+                                certificate.device_public_key == acting
+                                    && certificate.capabilities.records.is_none()
+                            })
+                            .or_else(|| carried.clone().filter(|_| !listed));
                         // A placed device is decided by its certificate, as its state link is
                         // ([`crate::StatePeer::placed_device`]).
                         let placed = peer.placed_device(&acting, now);
@@ -1127,6 +1150,7 @@ impl ActionService {
                             roster,
                             placed,
                             target_certified,
+                            carried.is_some(),
                         ))
                     },
                 )
@@ -1134,7 +1158,7 @@ impl ActionService {
                 .ok_or_else(|| ActionCallError::Refused {
                     reason: "this device does not have that workspace".into(),
                 })??;
-            let (acting, _, certificate, opened, _, placed, _) = &decided;
+            let (acting, _, certificate, opened, _, placed, _, _) = &decided;
             let unknown = certificate.is_none() && placed.is_none() && !opened;
             if !proved
                 && unknown
@@ -1147,7 +1171,8 @@ impl ActionService {
             }
             break decided;
         };
-        let (acting, authority, certificate, opened, roster, placed, target_certified) = decided;
+        let (acting, authority, certificate, opened, roster, placed, target_certified, outside) =
+            decided;
         // A call its device makes for someone else carries their signature: one that names
         // another caller and carries none runs as nobody, and never as the device that sent it.
         let own_call = |caller: Caller| -> Result<Caller, ActionCallError> {
@@ -1165,9 +1190,11 @@ impl ActionService {
         // Every call here came over another device's link. The device whose link brought another
         // key's signed request: the window a host placed reads whether its host's word stands for
         // the person by it.
+        // A device outside the workspace that brought its owner's call is no forwarder of theirs:
+        // the call stands on its signature alone, and that device gains nothing by it.
         let forwarded = |caller: Caller| {
             let caller = caller.from_another_device();
-            if acting == source {
+            if acting == source || outside {
                 caller
             } else {
                 caller.forwarded_by(source)
@@ -1182,6 +1209,13 @@ impl ActionService {
             // so a request is passed on to it only where the workspace certifies it, and refused
             // at once otherwise, never left to wait on a key that serves no actions.
             let target = action.target;
+            // An owner's call a device outside the workspace brought is answered by the device
+            // it reached, or nowhere: passed on, it would stand on this device's word.
+            if outside {
+                return Err(ActionCallError::Refused {
+                    reason: unpassed(target, NOT_OF_WORKSPACE),
+                });
+            }
             if !target_certified && self.0.dialled_in.lock_recover().contains(&target) {
                 return Err(ActionCallError::Refused {
                     reason: unpassed(target, NOT_OF_WORKSPACE),
@@ -1197,7 +1231,11 @@ impl ActionService {
         }
         self.admit_replay(signed)?;
         if let RemoteActionMessage::Invoke(request) = &action.message {
-            self.admit_invocation(&action.workspace, request)?;
+            if outside {
+                self.admit_invocation_once(&action.workspace, request)?;
+            } else {
+                self.admit_invocation(&action.workspace, request)?;
+            }
         }
         // The app a call was signed through: its person asks through that app, and this device
         // decides it so, by its own workspace's grants, never by the word of the device that
@@ -1415,6 +1453,29 @@ impl ActionService {
                 other => tilo_actions::remote::ActionCallError::Refused {
                     reason: format!("{}: {other}", other.code()),
                 },
+            })
+    }
+
+    /// [`Self::admit_invocation`] for a call a device outside the workspace brought: admitted
+    /// once, where even a retry of it is refused, so that device cannot send it again.
+    fn admit_invocation_once(
+        &self,
+        workspace: &str,
+        request: &tilo_actions::remote::InvokeRequest,
+    ) -> Result<(), tilo_actions::remote::ActionCallError> {
+        let Some(signed) = request.signed.as_ref() else {
+            return Err(tilo_actions::remote::ActionCallError::Refused {
+                reason: "a call brought from outside the workspace carries its signature".into(),
+            });
+        };
+        self.0
+            .invocations
+            .lock_recover()
+            .entry(workspace.to_owned())
+            .or_default()
+            .admit_once(signed, now_ns())
+            .map_err(|error| tilo_actions::remote::ActionCallError::Refused {
+                reason: format!("{}: {error}", error.code()),
             })
     }
 
@@ -1944,6 +2005,28 @@ fn revocations_of(peer: &crate::StatePeer) -> RevocationList {
 /// the invocation asks: the signature, that it is this workspace's and the
 /// request's own invocation, the argument against the signed hash, the chain,
 /// validity and revocation, and the signer's grant's reach.
+/// Whether `request`, whose signed invocation `signer` certifies the key of, is the one call a
+/// device outside the workspace `peer` holds may bring: the workspace is its signer's own
+/// personal workspace, the signer's key is a plain device of theirs, and the call reads or
+/// writes their own record of the shell ([`collab_types::shell_own_record_call`]) and nothing
+/// else. Its signature binds the workspace, the record, the operation and its argument, and a
+/// fresh invocation id, so it is decided as its signer alone.
+fn owners_shell_record_call(
+    peer: &crate::StatePeer,
+    request: &tilo_actions::remote::InvokeRequest,
+    signer: &tilo_user_identity::DeviceCert,
+) -> bool {
+    let plain = signer.capabilities.agent.is_none()
+        && signer.capabilities.records.is_none()
+        && !signer.capabilities.stand_in;
+    plain
+        && request.on_behalf_of.is_none()
+        && signer.user_public_key == peer.owner()
+        && peer.workspace_id()
+            == tilo_action_policy::roles::person_workspace_id(&signer.user_public_key)
+        && collab_types::shell_own_record_call(&request.target).is_some()
+}
+
 fn invocation_signer(
     workspace: &str,
     request: &tilo_actions::remote::InvokeRequest,

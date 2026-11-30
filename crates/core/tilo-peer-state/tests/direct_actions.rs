@@ -2561,3 +2561,139 @@ async fn a_jobs_read_from_another_device_is_answered_there_and_followed_to_its_e
     engine.close().await;
     b_endpoint.close().await;
 }
+
+/// A call on `record`'s `action`, as a page signs it for the shell: in `workspace`, by `cert`'s
+/// key.
+fn shell_record_call(
+    workspace: &str,
+    (record, action): (&str, &str),
+    (cert, key): (&DeviceCert, &SigningKey),
+) -> InvokeRequest {
+    let mut request = invoke(InvocationId::new());
+    request.target = RemoteActionTarget {
+        provider: tilo_app_id::apps::SHELL.into(),
+        address: ActionAddress::new(record, action),
+    };
+    request.signed = Some(Box::new(
+        tilo_server_protocol::invocation::sign_invocation_now(
+            workspace,
+            &request,
+            cert,
+            key,
+            tilo_clock::unix_now_ns(),
+        )
+        .unwrap(),
+    ));
+    request
+}
+
+/// A person's page on someone else's computer reads their own shell record from their own
+/// devices, signed by the browser they signed in on, and the computer showing it brings the call:
+/// it runs as the person's key alone, the computer that brought it is no forwarder of theirs, and
+/// nothing else rides that way. The same call again, another record of theirs, another person's
+/// key, and the computer asking on its own are each refused, and nothing runs.
+#[tokio::test(flavor = "multi_thread")]
+#[allow(
+    clippy::too_many_lines,
+    reason = "one call brought from outside, and each way it is refused"
+)]
+async fn an_owners_shell_record_call_from_outside_runs_as_its_signer_alone() {
+    let bo = SigningKey::from_bytes(&[11; 32]);
+    let person = bo.verifying_key().to_bytes();
+    let own = tilo_action_policy::roles::person_workspace_id(&person);
+    let laptop = certify(&bo, 12, DeviceCapabilities::member());
+    // The browser Bo signed in on: a device of his the workspace's roster does not list.
+    let browser = certify(&bo, 13, DeviceCapabilities::member());
+    let dispatcher = Arc::new(TestProvider::new());
+    let engine = Engine::serving(
+        Replica::new(workspace(&own, &laptop, std::slice::from_ref(&laptop.1))),
+        laptop.0.clone(),
+        dispatcher.clone(),
+        Bounds::default(),
+    )
+    .await;
+    // The computer of another member, which shows Bo's page.
+    let owner = SigningKey::from_bytes(&[21; 32]);
+    let computer = certify(&owner, 22, DeviceCapabilities::member());
+    let (endpoint, service) = asking(&computer.0).await;
+    let remote = service.remote(&endpoint, &engine.addr(), &own);
+    let asker = Caller::authenticated(
+        owner.verifying_key().to_bytes(),
+        computer.1.device_public_key,
+    );
+    let shell_kind = format!("tl.{}", tilo_app_id::apps::SHELL);
+    let desktop = uuid::Uuid::parse_str(WORKSPACE).unwrap();
+    let record = collab_types::record_id::person_document_for_workspace(&shell_kind, desktop);
+    let read = collab_types::ShellRecordCall::Read.action();
+
+    let call = shell_record_call(&own, (&record, read), (&browser.1, &browser.0));
+    assert!(
+        matches!(
+            invoke_as(&remote, &asker, call.clone()).await,
+            Ok(ReceiptStatus::Completed { .. })
+        ),
+        "Bo's signed read of his shell record runs"
+    );
+    let ran_as = dispatcher.callers().pop().unwrap();
+    assert_eq!(ran_as.user_public_key(), Some(&person), "it runs as Bo");
+    assert_eq!(
+        ran_as.device_public_key(),
+        Some(&browser.1.device_public_key),
+        "on the key he signed it with"
+    );
+    assert_eq!(
+        ran_as.forwarder(),
+        None,
+        "the computer that brought it is no forwarder of his"
+    );
+    let ran = dispatcher.asked().len();
+
+    let refused = invoke_as(&remote, &asker, call)
+        .await
+        .expect_err("the same signed call brought again is refused");
+    assert!(refusal(&refused).contains("replayed"), "{refused:?}");
+
+    let notes = collab_types::record_id::person_document_for_workspace("tl.so.tilo.notes", desktop);
+    let stranger = certify(
+        &SigningKey::from_bytes(&[31; 32]),
+        32,
+        DeviceCapabilities::member(),
+    );
+    for (what, call) in [
+        (
+            "another record of his",
+            shell_record_call(&own, (&notes, read), (&browser.1, &browser.0)),
+        ),
+        (
+            "another action on his shell record",
+            shell_record_call(&own, (&record, "delete"), (&browser.1, &browser.0)),
+        ),
+        (
+            "another person's key",
+            shell_record_call(&own, (&record, read), (&stranger.1, &stranger.0)),
+        ),
+    ] {
+        let refused = invoke_as(&remote, &asker, call).await.expect_err(what);
+        assert!(
+            refusal(&refused).contains("outside the workspace"),
+            "{what}: {refused:?}"
+        );
+    }
+
+    let mut alone = shell_record_call(&own, (&record, read), (&browser.1, &browser.0));
+    alone.signed = None;
+    let refused = invoke_as(&remote, &asker, alone)
+        .await
+        .expect_err("the computer asking on its own is refused");
+    assert!(
+        matches!(
+            refused,
+            ActionCallError::Refused { .. } | ActionCallError::NotPermitted
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(dispatcher.asked().len(), ran, "nothing else ran");
+
+    engine.close().await;
+    endpoint.close().await;
+}
