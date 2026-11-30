@@ -50,12 +50,12 @@ pub fn read_by_alone(document: &str, person: &str) -> bool {
 }
 
 /// What a call on a person's own record of the shell does with it ([`shell_own_record_call`]).
+/// A page on another member's computer reads the record and authors none of it: what the person
+/// changes there, their own devices carry out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShellRecordCall {
     /// Reads the record whole.
     Read,
-    /// Writes the changes its signed argument carries to it.
-    Write,
 }
 
 impl ShellRecordCall {
@@ -64,7 +64,6 @@ impl ShellRecordCall {
     pub const fn action(self) -> &'static str {
         match self {
             Self::Read => "own-record.read",
-            Self::Write => "own-record.write",
         }
     }
 }
@@ -83,7 +82,7 @@ pub fn shell_own_record_call(
     if target.provider != tilo_app_id::apps::SHELL {
         return None;
     }
-    let call = [ShellRecordCall::Read, ShellRecordCall::Write]
+    let call = [ShellRecordCall::Read]
         .into_iter()
         .find(|call| target.address.action == call.action())?;
     let record = &target.address.resource;
@@ -91,6 +90,25 @@ pub fn shell_own_record_call(
     let kind = format!("tl.{}", tilo_app_id::apps::SHELL);
     (*record == crate::record_id::person_document_for_workspace(&kind, workspace))
         .then_some((workspace, call))
+}
+
+/// The desktop and the call, when `target`, signed in `workspace` by a key of `person` (their
+/// root key), is the one call a device outside that person's workspace may bring into it: a call
+/// on their own shell record ([`shell_own_record_call`]) in their own workspace, never another's.
+/// What their browser signs for a page that shows them their desktop on someone else's computer
+/// (its script checks the same, `page.mjs`), what that computer carries to their devices, and
+/// what those devices let it bring. Whether the page shows that desktop is the browser's to
+/// check against the desktop answered.
+#[must_use]
+pub fn persons_own_shell_record_call(
+    person: &[u8; 32],
+    workspace: &str,
+    target: &tilo_actions::remote::RemoteActionTarget,
+) -> Option<(uuid::Uuid, ShellRecordCall)> {
+    if workspace != tilo_action_policy::roles::person_workspace_id(person) {
+        return None;
+    }
+    shell_own_record_call(target)
 }
 
 /// Whether `target` is an act on the shell's window.
@@ -324,5 +342,72 @@ mod tests {
         assert!(read_by_alone(&content, "ada"));
         assert!(read_by_alone(&placed, "ada"));
         assert!(!read_by_alone(&placed, "bea"));
+    }
+
+    /// A person's own call is a read of their shell record for one desktop, in their own
+    /// workspace: no other workspace, record, app or action, and no write.
+    #[test]
+    fn a_persons_own_call_reads_their_shell_record_and_nothing_else() {
+        let (bo, ada) = ([11; 32], [21; 32]);
+        let own = tilo_action_policy::roles::person_workspace_id(&bo);
+        let desktop = uuid::Uuid::from_u128(0x6f1d_3a52);
+        let shell = format!("tl.{}", tilo_app_id::apps::SHELL);
+        let record = crate::record_id::person_document_for_workspace(&shell, desktop);
+        let call = |provider: &str, record: &str, action: &str| {
+            tilo_actions::remote::RemoteActionTarget {
+                provider: provider.to_owned(),
+                address: tilo_actions::ActionAddress::new(record, action),
+            }
+        };
+        let read = ShellRecordCall::Read.action();
+        assert_eq!(
+            persons_own_shell_record_call(&bo, &own, &call(tilo_app_id::apps::SHELL, &record, read)),
+            Some((desktop, ShellRecordCall::Read))
+        );
+        let notes = crate::record_id::person_document_for_workspace("tl.so.tilo.notes", desktop);
+        for (what, person, workspace, target) in [
+            (
+                "another person's key",
+                &ada,
+                own.as_str(),
+                call(tilo_app_id::apps::SHELL, &record, read),
+            ),
+            (
+                "another workspace",
+                &bo,
+                "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9",
+                call(tilo_app_id::apps::SHELL, &record, read),
+            ),
+            (
+                "another record of theirs",
+                &bo,
+                own.as_str(),
+                call(tilo_app_id::apps::SHELL, &notes, read),
+            ),
+            (
+                "another app",
+                &bo,
+                own.as_str(),
+                call("so.tilo.notes", &record, read),
+            ),
+            (
+                "a write of the record",
+                &bo,
+                own.as_str(),
+                call(tilo_app_id::apps::SHELL, &record, "own-record.write"),
+            ),
+            (
+                "the shell's act",
+                &bo,
+                own.as_str(),
+                call(tilo_app_id::apps::SHELL, &record, "act"),
+            ),
+        ] {
+            assert_eq!(
+                persons_own_shell_record_call(person, workspace, &target),
+                None,
+                "{what}"
+            );
+        }
     }
 }

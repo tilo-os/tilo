@@ -9,8 +9,7 @@
 )]
 
 use tilo_actions::remote::{
-    ActionCallError, ActionProvider as _, Caller, InvokeArgument, InvokeRequest, ReceiptStatus,
-    RemoteActionTarget,
+    ActionProvider as _, Caller, InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionTarget,
 };
 use tilo_actions::{ActionAddress, InvocationId};
 use tilo_user_identity::DeviceCapabilities;
@@ -81,12 +80,5 @@ async fn a_persons_signed_read_of_their_shell_record_is_answered_here() {
         readings,
         serde_json::json!({ "records": [] }),
         "a shell that keeps nothing yet is read as nothing"
-    );
-
-    let write = collab_types::ShellRecordCall::Write.action();
-    assert_eq!(
-        settled(dispatch.invoke(&bo, shell_call(&record, write))).await,
-        Err(ActionCallError::UnknownAction),
-        "a write is no read"
     );
 }

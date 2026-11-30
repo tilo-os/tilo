@@ -1226,9 +1226,7 @@ impl Answers {
                 reason: tilo_actions::remote::RESOURCE_READS_UNAVAILABLE.into(),
             }));
         };
-        if call != collab_types::ShellRecordCall::Read {
-            return Pending::ready(Err(ActionCallError::UnknownAction));
-        }
+        let collab_types::ShellRecordCall::Read = call;
         let documents = match self
             .work
             .turns

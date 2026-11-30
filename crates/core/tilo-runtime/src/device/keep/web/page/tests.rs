@@ -182,18 +182,92 @@ fn own_record(signer: &DeviceCert) -> serde_json::Value {
         allowed: None,
         salt: None,
     };
+    let asked = tilo_server_protocol::page::OwnRecordAsk {
+        request_id: 3,
+        workspace,
+        record,
+        action: action.to_owned(),
+        argument: InvokeArgument::None,
+    };
     serde_json::json!({
         "desktop": WORKSPACE,
-        "asked": tilo_server_protocol::page::OwnRecordAsk {
-            request_id: 3,
-            workspace,
-            record,
-            action: action.to_owned(),
-            argument: InvokeArgument::None,
-        },
+        "asked": asked,
         "message": hex::encode(message),
         "call": call,
+        "cases": own_record_cases(signer, &asked),
     })
+}
+
+/// Asks like `asked` for a page of a desktop, each with whether the person's browser signs it:
+/// what [`collab_types::persons_own_shell_record_call`] lets a device outside their workspace
+/// bring, on the desktop the page shows. The page script signs exactly these.
+fn own_record_cases(
+    signer: &DeviceCert,
+    asked: &tilo_server_protocol::page::OwnRecordAsk,
+) -> Vec<serde_json::Value> {
+    use tilo_server_protocol::page::OwnRecordAsk;
+    let elsewhere = "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9";
+    let shell = format!("tl.{}", tilo_app_id::apps::SHELL);
+    let record_for = |desktop: &str| {
+        collab_types::record_id::person_document_for_workspace(
+            &shell,
+            uuid::Uuid::parse_str(desktop).unwrap(),
+        )
+    };
+    let with = |change: &dyn Fn(&mut OwnRecordAsk)| {
+        let mut other = asked.clone();
+        change(&mut other);
+        other
+    };
+    [
+        ("their read of their own desktop", WORKSPACE, asked.clone()),
+        (
+            "another person's workspace",
+            WORKSPACE,
+            with(&|ask| ask.workspace = elsewhere.to_owned()),
+        ),
+        (
+            "another record of theirs",
+            WORKSPACE,
+            with(&|ask| {
+                ask.record = collab_types::record_id::person_document_for_workspace(
+                    "tl.so.tilo.notes",
+                    uuid::Uuid::parse_str(WORKSPACE).unwrap(),
+                );
+            }),
+        ),
+        (
+            "another workspace's desktop",
+            WORKSPACE,
+            with(&|ask| ask.record = record_for(elsewhere)),
+        ),
+        ("the same record from another workspace's page", elsewhere, asked.clone()),
+        (
+            "a write of the record",
+            WORKSPACE,
+            with(&|ask| ask.action = "own-record.write".to_owned()),
+        ),
+        (
+            "another call on the record",
+            WORKSPACE,
+            with(&|ask| ask.action = "act".to_owned()),
+        ),
+    ]
+    .into_iter()
+    .map(|(what, desktop, ask)| {
+        let target = tilo_actions::remote::RemoteActionTarget {
+            provider: tilo_app_id::apps::SHELL.into(),
+            address: tilo_actions::ActionAddress::new(&ask.record, &ask.action),
+        };
+        let signs = collab_types::persons_own_shell_record_call(
+            &signer.user_public_key,
+            &ask.workspace,
+            &target,
+        )
+        .is_some_and(|(shown, _)| shown.to_string() == desktop);
+        serde_json::json!({ "what": what, "desktop": desktop, "asked": ask, "signs": signs })
+    })
+    .collect()
 }
 
 #[test]

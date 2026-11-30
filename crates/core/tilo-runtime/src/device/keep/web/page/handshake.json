@@ -118,7 +118,93 @@
           "signer_cert": "010101010101010101010101010101010101010101010101010101010101010102020202020202020202020202020202020202020202020202020202020202020742726f7773657201000000959af3e9b29be4bc18004003030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303"
         },
         "argument": "None"
-      }
+      },
+      "cases": [
+        {
+          "what": "their read of their own desktop",
+          "desktop": "6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f",
+          "asked": {
+            "request_id": 3,
+            "workspace": "563a1e4e-6e82-40f9-bdfd-073cdd6c9ad1",
+            "record": "derived:context.6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f@derived:tl.so.tilo.shell@tab:0000000000000000",
+            "action": "own-record.read",
+            "argument": "None"
+          },
+          "signs": true
+        },
+        {
+          "what": "another person's workspace",
+          "desktop": "6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f",
+          "asked": {
+            "request_id": 3,
+            "workspace": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9",
+            "record": "derived:context.6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f@derived:tl.so.tilo.shell@tab:0000000000000000",
+            "action": "own-record.read",
+            "argument": "None"
+          },
+          "signs": false
+        },
+        {
+          "what": "another record of theirs",
+          "desktop": "6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f",
+          "asked": {
+            "request_id": 3,
+            "workspace": "563a1e4e-6e82-40f9-bdfd-073cdd6c9ad1",
+            "record": "derived:context.6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f@derived:tl.so.tilo.notes@tab:0000000000000000",
+            "action": "own-record.read",
+            "argument": "None"
+          },
+          "signs": false
+        },
+        {
+          "what": "another workspace's desktop",
+          "desktop": "6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f",
+          "asked": {
+            "request_id": 3,
+            "workspace": "563a1e4e-6e82-40f9-bdfd-073cdd6c9ad1",
+            "record": "derived:context.0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9@derived:tl.so.tilo.shell@tab:0000000000000000",
+            "action": "own-record.read",
+            "argument": "None"
+          },
+          "signs": false
+        },
+        {
+          "what": "the same record from another workspace's page",
+          "desktop": "0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9",
+          "asked": {
+            "request_id": 3,
+            "workspace": "563a1e4e-6e82-40f9-bdfd-073cdd6c9ad1",
+            "record": "derived:context.6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f@derived:tl.so.tilo.shell@tab:0000000000000000",
+            "action": "own-record.read",
+            "argument": "None"
+          },
+          "signs": false
+        },
+        {
+          "what": "a write of the record",
+          "desktop": "6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f",
+          "asked": {
+            "request_id": 3,
+            "workspace": "563a1e4e-6e82-40f9-bdfd-073cdd6c9ad1",
+            "record": "derived:context.6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f@derived:tl.so.tilo.shell@tab:0000000000000000",
+            "action": "own-record.write",
+            "argument": "None"
+          },
+          "signs": false
+        },
+        {
+          "what": "another call on the record",
+          "desktop": "6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f",
+          "asked": {
+            "request_id": 3,
+            "workspace": "563a1e4e-6e82-40f9-bdfd-073cdd6c9ad1",
+            "record": "derived:context.6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f@derived:tl.so.tilo.shell@tab:0000000000000000",
+            "action": "act",
+            "argument": "None"
+          },
+          "signs": false
+        }
+      ]
     }
   }
 }

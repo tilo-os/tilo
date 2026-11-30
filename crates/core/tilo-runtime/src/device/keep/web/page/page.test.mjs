@@ -61,18 +61,24 @@ test('a call on the own desktop goes signed as the person\'s devices check it, a
   assert.equal(hex(signedOver), message);
   assert.deepEqual(JSON.parse(JSON.stringify(made)), call);
 
-  signedOver = null;
-  const elsewhere = '0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9';
-  for (const [what, page, other] of [
-    ['another person\'s workspace', desktop, {...asked, workspace: elsewhere}],
-    ['another record of theirs', desktop, {...asked, record: `derived:context.${desktop}@derived:tl.so.tilo.notes@tab:0000000000000000`}],
-    ['another workspace\'s desktop', desktop, {...asked, record: ownShellRecord(elsewhere)}],
-    ['the same record from another workspace\'s page', elsewhere, asked],
-    ['another call on the record', desktop, {...asked, action: 'act'}],
-  ]) {
-    await assert.rejects(() => signedOwnRecord({cert, sign}, page, other), /signs only/, what);
+});
+
+test('the page signs a call on the own desktop exactly when the person\'s devices let it be brought', async () => {
+  // Each case's verdict is the one allow-list's (`collab_types::persons_own_shell_record_call`).
+  const {cert} = parseExact(golden.cases[0].certified);
+  const {cases} = golden.signing.own_record;
+  assert.ok(cases.some(({signs}) => signs) && cases.some(({signs}) => !signs), 'both kinds are asked');
+  for (const {what, desktop, asked, signs} of cases) {
+    let signedOver = null;
+    const sign = async digest => { signedOver = digest; return new Uint8Array(64).fill(4); };
+    if (signs) {
+      await signedOwnRecord({cert, sign}, desktop, asked);
+      assert.notEqual(signedOver, null, what);
+    } else {
+      await assert.rejects(() => signedOwnRecord({cert, sign}, desktop, asked), /signs only/, what);
+      assert.equal(signedOver, null, `${what}: nothing was signed`);
+    }
   }
-  assert.equal(signedOver, null, 'nothing else was signed');
 });
 
 test('the page never says what the entry page says', () => {

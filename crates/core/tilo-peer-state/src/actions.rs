@@ -2007,9 +2007,8 @@ fn revocations_of(peer: &crate::StatePeer) -> RevocationList {
 /// validity and revocation, and the signer's grant's reach.
 /// Whether `request`, whose signed invocation `signer` certifies the key of, is the one call a
 /// device outside the workspace `peer` holds may bring: the workspace is its signer's own
-/// personal workspace, the signer's key is a plain device of theirs, and the call reads or
-/// writes their own record of the shell ([`collab_types::shell_own_record_call`]) and nothing
-/// else. Its signature binds the workspace, the record, the operation and its argument, and a
+/// personal workspace, the signer's key is a plain device of theirs, and the call reads their
+/// own record of the shell ([`collab_types::persons_own_shell_record_call`]) and nothing else. Its signature binds the workspace, the record, the operation and its argument, and a
 /// fresh invocation id, so it is decided as its signer alone.
 fn owners_shell_record_call(
     peer: &crate::StatePeer,
@@ -2022,9 +2021,12 @@ fn owners_shell_record_call(
     plain
         && request.on_behalf_of.is_none()
         && signer.user_public_key == peer.owner()
-        && peer.workspace_id()
-            == tilo_action_policy::roles::person_workspace_id(&signer.user_public_key)
-        && collab_types::shell_own_record_call(&request.target).is_some()
+        && collab_types::persons_own_shell_record_call(
+            &signer.user_public_key,
+            peer.workspace_id(),
+            &request.target,
+        )
+        .is_some()
 }
 
 fn invocation_signer(

@@ -63,8 +63,8 @@ async fn carried(
             reason: "the call names no certificate of its signer".into(),
         })?;
     let person = signer.user_public_key;
-    if statement.workspace != tilo_action_policy::roles::person_workspace_id(&person)
-        || collab_types::shell_own_record_call(&statement.target).is_none()
+    if collab_types::persons_own_shell_record_call(&person, &statement.workspace, &statement.target)
+        .is_none()
     {
         return Err(ActionCallError::Refused {
             reason: "only a call on its signer's own desktop is carried".into(),

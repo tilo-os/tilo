@@ -30,7 +30,7 @@ pub struct CarriedRequest {
 #[serde(rename_all = "snake_case")]
 pub enum CarriedAsk {
     /// A call on its person's own shell record for the page's workspace, by its action
-    /// (`own-record.read`, `own-record.write`) and its argument: signed in their browser and
+    /// (`own-record.read`) and its argument: signed in their browser and
     /// answered by their own devices.
     OwnRecord {
         action: String,

@@ -86,13 +86,10 @@ pub(super) fn serve(
 fn answer(asking: &Asking, ask: CarriedAsk) -> Result<CarriedReply, ActionCallError> {
     match ask {
         CarriedAsk::OwnRecord { action, argument } => {
-            let call = [
-                collab_types::ShellRecordCall::Read,
-                collab_types::ShellRecordCall::Write,
-            ]
-            .into_iter()
-            .find(|call| call.action() == action)
-            .ok_or(ActionCallError::UnknownAction)?;
+            let call = [collab_types::ShellRecordCall::Read]
+                .into_iter()
+                .find(|call| call.action() == action)
+                .ok_or(ActionCallError::UnknownAction)?;
             tilo_rt::part()
                 .handle()
                 .block_on(asking.pages.own_shell_record(

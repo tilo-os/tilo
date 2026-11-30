@@ -301,8 +301,9 @@ export function signedAct(device, workspace, app, act, options) {
 
 /** The shell's app id, which names the record's kind and the call's provider. */
 const SHELL = 'so.tilo.shell';
-/** What a call on the person's own shell record may do with it. */
-const OWN_RECORD_ACTIONS = new Set(['own-record.read', 'own-record.write']);
+/** What a call on the person's own shell record may do with it: read it. What they change on
+ * their desktop here, their own devices carry out; the page authors none of it. */
+const OWN_RECORD_ACTIONS = new Set(['own-record.read']);
 
 /** The id of the person's own workspace, from their root key (32 bytes): the BLAKE3 of the root
  * under the workspace's domain, its first 16 bytes as a version 4 uuid. */
@@ -329,7 +330,7 @@ export async function signedOwnRecord(device, desktop, asked, options) {
   const workspace = ownWorkspace(Uint8Array.from(device.cert.user_public_key));
   if (asked.workspace !== workspace) throw new Error('this browser signs only calls in your own workspace');
   if (asked.record !== ownShellRecord(desktop)) throw new Error('this browser signs only calls on your own desktop');
-  if (!OWN_RECORD_ACTIONS.has(asked.action)) throw new Error('this browser signs only reads and writes of your own desktop');
+  if (!OWN_RECORD_ACTIONS.has(asked.action)) throw new Error('this browser signs only reads of your own desktop');
   const argument = asked.argument === 'None' ? null : asked.argument;
   return signedCall(device, workspace, {provider: SHELL, resource: asked.record, action: asked.action}, argument, options);
 }

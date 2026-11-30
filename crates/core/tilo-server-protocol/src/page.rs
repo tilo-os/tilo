@@ -221,8 +221,7 @@ pub enum CallAnswer {
 /// person's record lives only on their own devices; the device showing the page carries the call
 /// there and keeps nothing, and those devices decide it by the person's signature alone. So the
 /// browser signs exactly this call and no other: one on that record, in the workspace its own
-/// root key derives, reading it or writing the changes the argument carries, under a fresh
-/// invocation id and issue time of its own.
+/// root key derives, reading it, under a fresh invocation id and issue time of its own.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OwnRecordAsk {
     /// The number the browser answers this ask by.
@@ -231,9 +230,9 @@ pub struct OwnRecordAsk {
     pub workspace: String,
     /// The record, by its id: the shell's record of the person for the page's workspace.
     pub record: String,
-    /// What the call does: `own-record.read` or `own-record.write`.
+    /// What the call does: `own-record.read` ([`collab_types::ShellRecordCall`]).
     pub action: String,
-    /// What the call carries: nothing for a read, the changes for a write.
+    /// What the call carries: nothing for a read.
     pub argument: tilo_actions::remote::InvokeArgument,
 }
 
