@@ -2496,14 +2496,37 @@ impl Device {
 
     /// Write `bytes` on a stream of this device's own, and read the one
     /// answer back: over the connection to its endpoint, or over the link it
-    /// holds open to this one.
+    /// holds open to this one. The whole exchange — reaching the device, opening the stream,
+    /// sending and reading — answers within [`Device::answered_within`]: a connection that
+    /// stalls at any step is closed and forgotten, so the next call dials the device again
+    /// instead of waiting on it.
     async fn exchange(
         &self,
         bytes: &[u8],
     ) -> Result<Vec<u8>, tilo_actions::remote::ActionCallError> {
+        let used = Mutex::new(None);
+        let answer = tokio::time::timeout(self.answered_within, self.exchange_on(bytes, &used))
+            .await
+            .unwrap_or_else(|_| Err(unavailable("the device did not answer")));
+        if answer.is_err()
+            && let Some(stalled) = used.lock_recover().take()
+        {
+            self.forget_connection(&stalled);
+        }
+        answer
+    }
+
+    /// [`Self::exchange`] with no bound of its own: `used` is the dialled connection it went
+    /// over, once it has one.
+    async fn exchange_on(
+        &self,
+        bytes: &[u8],
+        used: &Mutex<Option<Connection>>,
+    ) -> Result<Vec<u8>, tilo_actions::remote::ActionCallError> {
         let (mut send, mut recv): (StreamSend, StreamRecv) = match &self.way {
             Way::Dial { .. } => {
                 let connection = self.connection().await?;
+                *used.lock_recover() = Some(connection.clone());
                 let (send, recv) = connection
                     .open_bi()
                     .await
@@ -2518,11 +2541,25 @@ impl Device {
         tokio::io::AsyncWriteExt::shutdown(&mut send)
             .await
             .map_err(|error| unavailable(&error.to_string()))?;
-        tokio::time::timeout(self.answered_within, read_frame(&mut recv))
+        read_frame(&mut recv)
             .await
-            .map_err(|_| unavailable("the device did not answer"))?
             .map_err(|error| unavailable(&error))?
             .ok_or_else(|| unavailable("the device closed without answering"))
+    }
+
+    /// Close `stalled`, a dialled connection an exchange failed on, and stop keeping it where it
+    /// is the one kept: the next call dials the device again.
+    fn forget_connection(&self, stalled: &Connection) {
+        {
+            let mut kept = self.connection.lock_recover();
+            if kept
+                .as_ref()
+                .is_some_and(|kept| kept.stable_id() == stalled.stable_id())
+            {
+                *kept = None;
+            }
+        }
+        stalled.close(0_u32.into(), b"the device did not answer");
     }
 }
 
@@ -3288,5 +3325,53 @@ mod provider_routing_tests {
         );
         invoked(&service.provider_for("own"), "own");
         assert_eq!(own.inner.asked().len(), 1, "the dispatcher answers its own");
+    }
+}
+
+#[cfg(test)]
+mod exchange_tests {
+    use super::*;
+    use crate::transport::{StreamFuture, StreamRecv, StreamSend};
+    use tilo_actions::remote::{ActionCallError, CatalogueQuery, TestProvider};
+
+    /// A link that takes no stream: the other end is still there, and never answers.
+    struct Stalled;
+
+    impl Transport for Stalled {
+        fn open_uni(&self) -> StreamFuture<'_, StreamSend> {
+            Box::pin(std::future::pending())
+        }
+        fn accept_uni(&self) -> StreamFuture<'_, StreamRecv> {
+            Box::pin(std::future::pending())
+        }
+        fn open_bi(&self) -> StreamFuture<'_, (StreamSend, StreamRecv)> {
+            Box::pin(std::future::pending())
+        }
+        fn accept_bi(&self) -> StreamFuture<'_, (StreamSend, StreamRecv)> {
+            Box::pin(std::future::pending())
+        }
+        fn remote(&self) -> [u8; 32] {
+            [9; 32]
+        }
+        fn close(&self, _code: u32, _reason: &[u8]) {}
+    }
+
+    /// A device whose link takes no request answers the call unavailable within the deadline,
+    /// rather than holding the caller until the link ends.
+    #[tokio::test(start_paused = true)]
+    async fn a_device_that_takes_no_request_is_answered_unavailable_in_time() {
+        let key = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+        let service = ActionService::new(key, Arc::new(TestProvider::new()));
+        let device = service.remote_over(Arc::new(Stalled), [9; 32], "workspace");
+        let caller = Caller::authenticated([2; 32], [3; 32]);
+        let asked = device.query(&caller, CatalogueQuery::default());
+        let bound = REPLY_DEADLINE.saturating_add(Duration::from_secs(1));
+        let answer = tokio::time::timeout(bound, asked)
+            .await
+            .expect("the call is answered within its deadline");
+        assert!(
+            matches!(answer, Some(Err(ActionCallError::Unavailable { .. }))),
+            "the call says the device did not answer: {answer:?}"
+        );
     }
 }
