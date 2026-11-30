@@ -7,7 +7,9 @@
 //! The change is made in the workspace the person named ([`act_in`], [`WORKSPACE_ENV`]), over
 //! the daemon's action wire, which reaches every workspace this computer holds for them: a
 //! company's workspace is changed whatever stands with the computer's own. With none named it
-//! is made in the daemon's own workspace, over its MCP session.
+//! is made over the same wire in the workspace this account enters, the one `tilo do` acts in:
+//! the daemon admits that connection as the person themselves, where its MCP endpoint admits one
+//! as the person's agent, whose grants do not reach the workspace's apps.
 
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::path::Path;
@@ -243,8 +245,50 @@ pub fn line() -> Result<tilo_action_line::LineClient, String> {
     line_at(&tilo_machine::daemon_native()?)
 }
 
-/// One connection to the daemon's native endpoint: over the action wire in the workspace the
-/// person named, else as MCP in the daemon's own.
+/// The workspace this account enters on the daemon at `socket`, the one a change from this
+/// computer's own account is made in when it names none: where its person's device enters
+/// (`account#who`), else, on a computer whose daemon founded a workspace and serves no sign-in
+/// yet, the first it lists.
+///
+/// # Errors
+/// The daemon could not be asked, or serves this account no workspace.
+fn entered(socket: &Path, line: &LineClient) -> Result<String, String> {
+    let mut asking = stream_at(socket)?;
+    writeln!(asking, "{}", json!({"native": "account#who"}))
+        .map_err(|error| format!("the daemon: {error}"))?;
+    let mut answer = String::new();
+    BufReader::new(asking.take(1 << 20))
+        .read_line(&mut answer)
+        .map_err(|error| format!("the daemon: {error}"))?;
+    let who: Value = serde_json::from_str(&answer)
+        .map_err(|error| format!("the daemon answered no account: {error}"))?;
+    if let Some(home) = who.pointer("/home/workspace").and_then(Value::as_str) {
+        return Ok(home.to_owned());
+    }
+    let listed = Wire::of(line.clone()).invoke(
+        &RemoteActionTarget {
+            provider: ACCOUNT_PROVIDER.to_owned(),
+            address: ActionAddress::new(ACCOUNT_WORKSPACES, "list"),
+        },
+        Map::new(),
+    )?;
+    listed
+        .pointer("/workspaces/0/id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            "This computer is in no workspace, and an app is installed in one: log it in first \
+             (`tilo login`)."
+                .to_owned()
+        })
+}
+
+/// The account's own actions on this computer, and the list of its workspaces among them.
+const ACCOUNT_PROVIDER: &str = "tilo.account";
+const ACCOUNT_WORKSPACES: &str = "account/workspaces";
+
+/// One connection to the daemon's native endpoint: its action wire, in the workspace the person
+/// named or else the one this account enters, and its MCP session for the daemon's own tools.
 pub struct Daemon {
     /// Where the daemon answers, and its MCP session there, once a call opened it.
     socket: std::path::PathBuf,
@@ -253,7 +297,7 @@ pub struct Daemon {
         tilo_files::native::socket::Stream,
     )>,
     id: u64,
-    /// The action wire, in the workspace named, when one was.
+    /// The action wire, in the workspace its changes are made in.
     wire: Option<Wire>,
     /// Whether the wire is the line this process's own app was handed, which its calls go over
     /// without reaching a socket.
@@ -303,15 +347,16 @@ impl Daemon {
     /// # Errors
     /// No daemon answers on `socket`.
     pub fn at(socket: &Path) -> Result<Self, String> {
-        let (wire, mcp) = match named() {
-            Some(workspace) => (Some(Wire::in_workspace(line_at(socket)?, workspace)), None),
-            None => (None, Some(Self::session(socket)?)),
+        let line = line_at(socket)?;
+        let workspace = match named() {
+            Some(workspace) => workspace.to_owned(),
+            None => entered(socket, &line)?,
         };
         Ok(Self {
             socket: socket.to_owned(),
-            mcp,
+            mcp: None,
             id: 0,
-            wire,
+            wire: Some(Wire::in_workspace(line, &workspace)),
             by_line: false,
         })
     }
@@ -337,23 +382,10 @@ impl Daemon {
     /// # Errors
     /// The workspace refused, or this computer is logged in to none.
     pub fn workspace(&mut self, path: &str, arguments: &Value) -> Result<Value, String> {
-        if let Some(wire) = &self.wire {
-            return wire.workspace(path, arguments);
-        }
-        self.call(
-            "tilo_do",
-            &json!({"path": path, "wait_ms": CHANGE_WAIT_MS, "args": arguments}),
-        )
-        .map_err(|error| {
-            if error.contains("serves no workspace") {
-                format!(
-                    "{error}\nAn app is installed in a workspace: log this computer in first \
-                     (`tilo login`) when it is not."
-                )
-            } else {
-                error
-            }
-        })
+        self.wire
+            .as_ref()
+            .ok_or("this connection holds no action wire")?
+            .workspace(path, arguments)
     }
 
     /// Hand the package `bytes` to the workspace in the pieces it takes: their BLAKE3, which

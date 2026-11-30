@@ -1,6 +1,7 @@
 //! This computer's daemon, in the test's own process: the native endpoint a program of the
 //! person's finds (`$XDG_RUNTIME_DIR/tilo/native.sock`), answering the MCP tools `app` calls it
-//! with, and making the package changes they ask for the way the device's daemon does — through
+//! with and the workspace actions it asks over the action wire, and making the package changes
+//! they ask for the way the device's daemon does — through
 //! `package_actions::apply` against this device's store. So a test runs `app install <file>` as
 //! production runs it: the CLI over the socket to the daemon, never the installer in-process.
 //!
@@ -138,11 +139,18 @@ fn serve(stream: UnixStream, state: &Arc<State>) {
         let Ok(request) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
+        if request.get("native").and_then(Value::as_str) == Some("account#who") {
+            let who = json!({"device": "00".repeat(32), "home": {"workspace": OWN_WORKSPACE}});
+            if writeln!(writer, "{who}").is_err() || writer.flush().is_err() {
+                return;
+            }
+            continue;
+        }
         if request.get("jsonrpc").is_none() {
-            let Some(refused) = wire_refusal(line.as_bytes()) else {
+            let Some(answered) = wire_answer(state, line.as_bytes()) else {
                 continue;
             };
-            if writeln!(writer, "{refused}").is_err() || writer.flush().is_err() {
+            if writeln!(writer, "{answered}").is_err() || writer.flush().is_err() {
                 return;
             }
             continue;
@@ -174,20 +182,59 @@ fn serve(stream: UnixStream, state: &Arc<State>) {
     }
 }
 
-/// What the workspace answers every call over the daemon's action wire (`app --workspace <id>
-/// …`) here: the refusal an agent's call gets on a device the workspace does not let it change
-/// apps from.
+/// The workspace this account enters (`account#who`): the one a change names when the person
+/// names none, which this daemon serves.
+const OWN_WORKSPACE: &str = "0b5e7f2c-3d41-4a8e-9c6f-1f2e3d4c5b6a";
+
+/// What the workspace answers a call over the daemon's action wire in any other workspace
+/// (`app --workspace <id> …`) here: the refusal an agent's call gets on a device the workspace
+/// does not let it change apps from.
 pub(crate) const AGENT_REFUSAL: &str =
     "the agent runs only on a member's own device, not on one the workspace caps";
 
-/// The line refusing the action-wire frame `line` as [`AGENT_REFUSAL`]; `None` for a line that
-/// asks nothing.
-fn wire_refusal(line: &[u8]) -> Option<String> {
+/// The line answering the action-wire frame `line`: a workspace action of [`OWN_WORKSPACE`] as
+/// the daemon makes it, anything else refused as [`AGENT_REFUSAL`]; `None` for a line that asks
+/// nothing.
+fn wire_answer(state: &Arc<State>, line: &[u8]) -> Option<String> {
+    use tilo_actions::remote::{
+        ActionCallError, InvocationReceipt, InvokeArgument, ReceiptStatus, RemoteActionMessage,
+        WORKSPACE_GOVERNANCE_PROVIDER, workspace_governance_child,
+    };
     let frame = tilo_actions::remote::RemoteActionFrame::decode(line).ok()?;
-    let refused = tilo_actions::remote::refuse(
-        &frame.message,
-        tilo_actions::remote::ActionCallError::refused(AGENT_REFUSAL),
-    )?;
+    if let RemoteActionMessage::Invoke(request) = &frame.message
+        && request.target.provider == WORKSPACE_GOVERNANCE_PROVIDER
+        && let Some(child) = request
+            .target
+            .address
+            .resource
+            .strip_prefix(&workspace_governance_child(OWN_WORKSPACE, None))
+            .and_then(|rest| rest.strip_prefix('/'))
+    {
+        let args = match &request.argument {
+            InvokeArgument::Json(args) => Value::Object(args.clone()),
+            _ => Value::Null,
+        };
+        let path = format!("workspace/{child}#{}", request.target.address.action);
+        let status = match do_action(state, &path, &args) {
+            Ok(value) => ReceiptStatus::Completed {
+                output: tilo_actions::ActionOutput {
+                    value: Some(value),
+                    ..tilo_actions::ActionOutput::default()
+                },
+            },
+            Err(message) => ReceiptStatus::Rejected {
+                error: ActionCallError::refused(message),
+            },
+        };
+        return Some(tilo_action_line::frame_line(RemoteActionMessage::Receipt(
+            InvocationReceipt {
+                invocation: request.invocation,
+                status,
+            },
+        )));
+    }
+    let refused =
+        tilo_actions::remote::refuse(&frame.message, ActionCallError::refused(AGENT_REFUSAL))?;
     Some(tilo_action_line::frame_line(refused))
 }
 
