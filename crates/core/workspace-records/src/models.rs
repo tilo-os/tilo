@@ -65,8 +65,9 @@ pub enum ModelsAction {
     /// List model providers
     #[effect(kind = "read")]
     List,
-    /// Add a model provider
-    #[effect(kind = "undoable")]
+    /// Add a model provider, answering it as a [`ProviderView`]: the id every other action
+    /// names it by.
+    #[effect(kind = "undoable", returns = ProviderView)]
     AddProvider {
         #[param("The name the person gives it.")]
         name: String,
