@@ -16,15 +16,26 @@ pub struct Readout {
     pub kind: String,
     /// The level a level readout shows, from 0 to 1; none for a readout said in words.
     pub level: Option<f64>,
+    /// How full the pill's bar stands, from 0 to 1: a muted volume keeps the bar and empties its
+    /// fill; none for a readout said in words.
+    pub filled: Option<f64>,
     /// Whether what it reads is on: false when the sound is muted or the level is off.
     pub on: bool,
     /// The device a level is about, the song a transport readout names, or the input source that
     /// now types. None when the kind alone says it.
     pub name: Option<String>,
-    /// The glyph the level is about (`speaker`, `headphones`, `display`, `keyboard`).
-    pub glyph: Option<String>,
-    /// The chord that asked for it, where a shortcut did.
-    pub chord: Option<String>,
+    /// The glyph the pill leads with, by the platform icon's kebab-case name: the device's own
+    /// (`speaker`, `headphones`, `display`, `keyboard`) where it has one, else what the kind is.
+    pub icon: Option<String>,
+    /// How the glyph is inked: `lit`, `dim` (the thing stands off) or `warn` (it asks for
+    /// attention).
+    pub tone: String,
+    /// Whether the value is drawn dimmed: what it reads stands for nothing, as a muted output
+    /// does.
+    pub dim: bool,
+    /// The chord that asked for it, where a shortcut did, as the keys a person presses: modifiers
+    /// first, then the key (`["Ctrl", "Alt", "N"]`).
+    pub chord: Option<Vec<String>>,
     /// Where the readout stands on its display: `bottom`, where a glance finds it, or `top` when
     /// the person is typing along the bottom edge and the pill would cover the line.
     pub placement: String,

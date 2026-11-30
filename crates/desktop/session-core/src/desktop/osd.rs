@@ -58,9 +58,9 @@ pub enum OsdShow {
             "The device's glyph: speaker, headphones, display or keyboard"
         )]
         device_glyph: Option<String>,
-        /// The chord that asked for it
-        #[param("The chord that asked for it")]
-        chord: Option<String>,
+        /// The chord that asked for it, as the keys a person presses
+        #[param("The chord that asked for it, as the keys a person presses: modifiers first")]
+        chord: Option<Vec<String>>,
         /// The connector of the display it shows on
         #[param("The connector of the display it shows on")]
         display: Option<String>,
@@ -107,7 +107,7 @@ impl OsdShow {
             Osd::from(Hint {
                 kind,
                 on,
-                chord: chord.as_deref().map(Into::into),
+                chord: chord.clone(),
                 name: None,
             })
         }
@@ -388,8 +388,9 @@ pub struct Hint {
     pub kind: OsdKind,
     #[serde(default = "on")]
     pub on: bool,
+    /// The keys the chord was, modifiers first (`["Ctrl", "Alt", "N"]`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub chord: Option<String>,
+    pub chord: Option<Vec<String>>,
     /// What the person calls what changed, where the kind alone does not say it: the name of the
     /// input source that now types.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -618,6 +619,31 @@ impl Osd {
         }
     }
 
+    /// How full the pill's bar stands, 0 to 1, or none for a reading said in words.
+    #[must_use]
+    pub fn filled(&self) -> Option<f64> {
+        match self {
+            Self::Level(level) => Some(level.filled()),
+            Self::Hint(_) => None,
+        }
+    }
+
+    /// How the glyph is inked: `lit`, `dim` or `warn`.
+    #[must_use]
+    pub fn tone(&self) -> &'static str {
+        match self.glyph().1 {
+            GlyphTone::On => "lit",
+            GlyphTone::Off => "dim",
+            GlyphTone::Warn => "warn",
+        }
+    }
+
+    /// Whether what it reads stands for nothing, so its value is drawn dimmed: a muted volume.
+    #[must_use]
+    pub fn dimmed(&self) -> bool {
+        matches!(self, Self::Level(level) if level.kind == OsdKind::Volume && !level.on)
+    }
+
     /// The reading's `kind` .
     #[must_use]
     pub fn kind(&self) -> OsdKind {
@@ -688,7 +714,7 @@ mod tests {
         Osd::from(Hint {
             kind: OsdKind::NightLight,
             on,
-            chord: Some("⌃⌥N".into()),
+            chord: Some(vec!["Ctrl".to_owned(), "Alt".to_owned(), "N".to_owned()]),
             name: None,
         })
     }
@@ -879,7 +905,7 @@ mod tests {
         // A mode change shows as a hint, with the chord that made it.
         let mut arguments = serde_json::Map::new();
         arguments.insert("kind".into(), "night-light".into());
-        arguments.insert("chord".into(), "⌃⌥N".into());
+        arguments.insert("chord".into(), serde_json::json!(["Ctrl", "Alt", "N"]));
         let encoded = show(&arguments);
         let osd = OsdShow::from_payload(&encoded.payload)
             .expect("the action carries the readout it declares")

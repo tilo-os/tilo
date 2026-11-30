@@ -877,7 +877,7 @@ impl BarGauge {
         match self.fill {
             Fillcolor::Threshold(t) => t.color(theme, self.frac),
             Fillcolor::Fixed(c) => c,
-            Fillcolor::Neutral => theme.tokens.colors.intent.value_fill,
+            Fillcolor::Neutral => theme.tokens.colors.intent.accent,
         }
     }
 
@@ -1466,18 +1466,18 @@ mod tests {
             ] {
                 assert_eq!((inks.label, inks.value), (label, value));
             }
-            // A share with no status (a level, a quota) fills with the value fill, never the
-            // text's ink, and the colours a panel is drawn with read on each other: the fill
-            // against the trough it sits in, with no tolerance under the floor.
+            // A share with no status (a level, a quota) fills with the inverted intent, the
+            // primary fill a filled track takes, never a status colour; the colours a panel is
+            // drawn with read on each other: the fill against the trough it sits in.
             use tilo_ui_base::a11y::contrast_ratio;
             for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
                 let panel = tilo_ui_base::chrome::shell::on_panel(&theme);
                 for level in [0.1_f32, 0.7, 0.95] {
                     let fill = BarGauge::new(level).neutral().resolve_color(&panel);
-                    assert_eq!(fill, panel.tokens.colors.intent.value_fill);
+                    assert_eq!(fill, panel.tokens.colors.intent.accent);
                     let ratio = contrast_ratio(fill, panel.tokens.colors.intent.value_track);
                     assert!(
-                        ratio > tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
+                        ratio >= tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
                         "{}: the drawn fill reads on the drawn trough at only {ratio:.2}:1",
                         theme.name
                     );

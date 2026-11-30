@@ -10,9 +10,16 @@ scenario "the readout, volume" {
             visible: true,
             kind: "volume",
             level: 0.65,
+            filled: 0.65,
             on: true,
             name: "Studio headphones",
-            glyph: "headphones",
+            icon: "headphones",
+            tone: "lit",
+            dim: false,
+            label: "Studio headphones",
+            value: "65%",
+            value_widest: "100%",
+            spoken: "Studio headphones, 65%",
         ),
     )
 }

@@ -157,17 +157,6 @@ impl Readout {
         }
     }
 
-    fn inks(&self) -> GaugeInks {
-        GaugeInks {
-            value: if self.props.value_dim {
-                GaugeInk::Dim
-            } else {
-                GaugeInk::Primary
-            },
-            ..GaugeInks::READOUT
-        }
-    }
-
     #[must_use]
     pub fn spoken(&self) -> Option<String> {
         if let Some(spoken) = &self.props.spoken {
@@ -204,14 +193,12 @@ impl Readout {
                 .with_fit()
                 .with_height(tilo_ui_base::num::f32_of_f64(height))
                 .neutral()
-                .with_inks(self.inks());
+                .with_inks(inks(self.props.value_dim));
             row = row.push(Box::new(bar));
         } else {
             row = row.push(Box::new(words(self.props.name.as_str())));
             if let Some(chord) = self.props.chord.as_ref().filter(|chord| !chord.is_empty()) {
-                row = row.push(Box::new(InputHint::keyboard(
-                    KeyboardBinding::from_display_chord(chord),
-                )));
+                row = row.push(Box::new(InputHint::keyboard(chord_binding(chord))));
             }
         }
         row
@@ -228,19 +215,12 @@ impl Readout {
             )
         });
         let widest = props.value_widest.clone().unwrap_or_default();
-        let inks = GaugeInks {
-            value: if props.value_dim {
-                GaugeInk::Dim
-            } else {
-                GaugeInk::Primary
-            },
-            ..GaugeInks::READOUT
-        };
+        let inks = inks(props.value_dim);
         let chord = props
             .chord
             .as_ref()
             .filter(|chord| !chord.is_empty())
-            .map(|chord| KeyboardBinding::from_display_chord(chord));
+            .map(|chord| chord_binding(chord));
         let words = level.is_none().then(|| props.name.clone());
         let glyph = props.glyph;
         let Some(row) = self.child.as_mut() else {
@@ -249,14 +229,7 @@ impl Readout {
         if let Some(glyph) = glyph
             && let Some(icon) = row.child_mut::<IconWidget>()
         {
-            icon.set_props(IconProps {
-                icon: glyph,
-                size: Some(IconSize::Large),
-                secondary: ink == GlyphInk::Dim,
-                accent: false,
-                tone: (ink == GlyphInk::Warn).then_some(Tone::Warning),
-                description: None,
-            });
+            icon.set_props(icon_props(glyph, ink));
         }
         if let Some((frac, label, value)) = &level
             && let Some(bar) = row.child_mut::<BarGauge>()
@@ -355,17 +328,42 @@ impl Readout {
     }
 }
 
+/// The inks the readout's bar draws its two lines in: its value leads, dimmed where what it reads
+/// stands for nothing.
+fn inks(value_dim: bool) -> GaugeInks {
+    GaugeInks {
+        value: if value_dim {
+            GaugeInk::Dim
+        } else {
+            GaugeInk::Primary
+        },
+        ..GaugeInks::READOUT
+    }
+}
+
+/// The chord of `keys`, modifiers first, as the shared keycaps draw it.
+fn chord_binding(keys: &[String]) -> KeyboardBinding {
+    KeyboardBinding::from_keys(keys.iter().map(String::as_str))
+}
+
+/// The glyph at the pill's own size and stroke, inked for what it says.
+fn icon_props(icon: Icon, ink: GlyphInk) -> IconProps {
+    IconProps {
+        icon,
+        size: Some(IconSize::Large),
+        secondary: ink == GlyphInk::Dim,
+        accent: false,
+        tone: (ink == GlyphInk::Warn).then_some(Tone::Warning),
+        description: None,
+    }
+}
+
 /// A widget that leads a level's reading: the glyph at the pill's own size and stroke, inked for
 /// what it says.
 fn icon_widget(icon: Icon, ink: GlyphInk) -> IconWidget {
-    let widget = IconWidget::new(icon)
-        .sized(IconSize::Large)
-        .with_stroke(LUCIDE_DEFAULT_STROKE_PX * 1.4);
-    match ink {
-        GlyphInk::Lit => widget,
-        GlyphInk::Dim => widget.dim(),
-        GlyphInk::Warn => widget.tone(Tone::Warning),
-    }
+    let mut widget = IconWidget::new(icon).with_stroke(LUCIDE_DEFAULT_STROKE_PX * 1.4);
+    widget.set_props(icon_props(icon, ink));
+    widget
 }
 
 /// A mode's words: the line a person reads, elided at the cap rather than running past the chord.
@@ -447,6 +445,12 @@ impl Widget for Readout {
         available: Size<taffy::AvailableSpace>,
         text: &mut TextRenderer,
     ) -> Size<f32> {
+        // A readout that has nothing to say takes no room: a layout that holds it (a column
+        // beside a dock, a page) keeps its own size between presses, and only the overlay that
+        // draws the pill sees it.
+        if !self.props.visible {
+            return Size::ZERO;
+        }
         let Some(row) = self.child.as_mut() else {
             return Size::ZERO;
         };

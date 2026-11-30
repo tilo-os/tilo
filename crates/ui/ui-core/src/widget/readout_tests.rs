@@ -88,7 +88,7 @@ fn night_light(on: bool) -> ReadoutProps {
         .to_owned(),
         glyph: Some(Icon::Moon),
         glyph_ink: if on { GlyphInk::Lit } else { GlyphInk::Dim },
-        chord: Some("⌃⌥N".to_owned()),
+        chord: Some(vec!["Ctrl".to_owned(), "Alt".to_owned(), "N".to_owned()]),
         visible: true,
         ..ReadoutProps::default()
     }
@@ -320,6 +320,25 @@ fn the_level_follows_on_a_spring_and_a_reverse_turns_from_where_it_is() {
         draw(&mut readout, &theme);
         assert!(readout.filled_at(before) > drawn_before - 0.05);
     }
+}
+
+#[test]
+fn another_reading_fills_where_it_stands_rather_than_from_the_last() {
+    let t0 = Instant::now();
+    let theme = theme();
+    let mut readout = standing(volume(0.8, true, true), t0, &theme);
+    let next = ms(t0, 100);
+    let mut brightness = volume(0.3, true, true);
+    brightness.name = "Brightness".to_owned();
+    brightness.glyph = Some(Icon::Sun);
+    let _at = pin_frame_at(next);
+    readout.set_props(brightness);
+    lay_out(&mut readout);
+    draw(&mut readout, &theme);
+    assert!(
+        (readout.filled_at(next) - 0.3).abs() < 1e-6,
+        "another kind's bar stands at its own level, not the last reading's spring"
+    );
 }
 
 #[test]

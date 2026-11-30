@@ -53,6 +53,10 @@ pub(crate) fn readout_of(osd: &Osd, display: Option<&str>) -> Readout {
         ..Readout::default()
     };
     let spoken = osd.caption();
+    readout.icon = Some(osd.glyph().0.name().to_owned());
+    osd.tone().clone_into(&mut readout.tone);
+    readout.filled = osd.filled();
+    readout.dim = osd.dimmed();
     match osd {
         Osd::Level(level) => {
             readout.level = Some(f64::from(level.level.clamp(0.0, 1.0)));
@@ -63,9 +67,6 @@ pub(crate) fn readout_of(osd: &Osd, display: Option<&str>) -> Readout {
             readout.spoken = Some(spoken);
             if let Some(device) = &level.device {
                 readout.name = Some(device.name.clone());
-                readout.glyph = serde_json::to_value(device.glyph)
-                    .ok()
-                    .and_then(|glyph| glyph.as_str().map(str::to_owned));
             }
         }
         Osd::Hint(hint) => {

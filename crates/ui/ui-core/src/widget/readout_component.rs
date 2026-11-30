@@ -47,8 +47,9 @@ pub struct ReadoutProps {
     pub glyph_ink: GlyphInk,
     /// What it reads stands for nothing (a muted output): its value is drawn dimmed.
     pub value_dim: bool,
-    /// The chord that asked for it, drawn as the shared keycaps after the words.
-    pub chord: Option<String>,
+    /// The chord that asked for it, as the keys a person presses (modifiers first), drawn as the
+    /// shared keycaps after the words.
+    pub chord: Option<Vec<String>>,
     /// Whether it stands now: one spring in and out, a reversal going on from where it is drawn.
     pub visible: bool,
     /// What a person who cannot see it is told instead of the words.
@@ -71,10 +72,14 @@ impl Described for Readout {
         if changed {
             // A reading made of other pieces (a level replaced by a mode, a glyph appearing) is
             // built again; one that only says something new keeps its pieces and their springs.
+            // So is a reading of something else (another kind or device): its bar fills where the
+            // new reading stands rather than easing over from the old one's level.
             let reshaped = self.props.glyph.is_some() != props.glyph.is_some()
                 || self.props.level.is_some() != props.level.is_some()
                 || self.props.chord.as_ref().is_some_and(|c| !c.is_empty())
-                    != props.chord.as_ref().is_some_and(|c| !c.is_empty());
+                    != props.chord.as_ref().is_some_and(|c| !c.is_empty())
+                || self.props.name != props.name
+                || self.props.glyph != props.glyph;
             if reshaped {
                 self.child = None;
             }

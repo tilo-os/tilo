@@ -36,10 +36,6 @@ pub fn mix8(a: Color, b: Color, t: f32) -> Color {
 /// the ground: a focused slider's ring never merges with its own fill.
 const VALUE_FILL_STEP: f32 = 0.1;
 
-/// What the value fill and its trough clear the non-text floor by: enough that the drawn,
-/// eight-bit colours the token is measured on still read at three to one.
-const VALUE_CONTRAST_MARGIN: f64 = 0.35;
-
 /// [`Intents::value_fill`] on `ground` beside `track` (the empty track a slider's fill sits in,
 /// [`Colors::empty_value_track_on`]): the accent hue a step from [`Intents::accent_ink`] toward
 /// the ground, where it is the accent's own brightness, so a slider, a progress bar and a
@@ -53,9 +49,10 @@ pub fn value_fill_on(accent_ink: Color, ground: Color, track: Color) -> Color {
     } else {
         1.0
     };
-    let floor = NON_TEXT_MIN_CONTRAST + VALUE_CONTRAST_MARGIN;
-    let reads =
-        |fill: Color| contrast_ratio(fill, ground) >= floor && contrast_ratio(fill, track) >= floor;
+    let reads = |fill: Color| {
+        contrast_ratio(fill, ground) >= NON_TEXT_MIN_CONTRAST
+            && contrast_ratio(fill, track) >= NON_TEXT_MIN_CONTRAST
+    };
     let toward = oklch(
         (ink.l - away * VALUE_FILL_STEP).clamp(0.0, 1.0),
         ink.c,
@@ -82,9 +79,9 @@ pub(crate) fn value_track_on(raised: Color, ground: Color, marks: &[Color]) -> C
     let mut alpha = VALUE_TRACK_ALPHA;
     loop {
         let track = composite(tier_on(raised, alpha), ground);
-        let reads = marks.iter().all(|mark| {
-            contrast_ratio(*mark, track) >= NON_TEXT_MIN_CONTRAST + VALUE_CONTRAST_MARGIN
-        });
+        let reads = marks
+            .iter()
+            .all(|mark| contrast_ratio(*mark, track) >= NON_TEXT_MIN_CONTRAST);
         if reads || alpha <= VALUE_TRACK_STEP {
             return track;
         }

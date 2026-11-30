@@ -3371,9 +3371,11 @@
         },
         {
           "name": "chord",
-          "doc": "The chord that asked for it, drawn as the shared keycaps after the words.",
+          "doc": "The chord that asked for it, as the keys a person presses (modifiers first), drawn as the shared keycaps after the words.",
           "type": {
-            "option": "text"
+            "option": {
+              "list": "text"
+            }
           }
         },
         {

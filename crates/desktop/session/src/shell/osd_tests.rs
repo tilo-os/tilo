@@ -25,7 +25,7 @@ fn night_light() -> Osd {
     Osd::from(Hint {
         kind: OsdKind::NightLight,
         on: true,
-        chord: Some("\u{2303}\u{2325}N".to_owned()),
+        chord: Some(vec!["Ctrl".to_owned(), "Alt".to_owned(), "N".to_owned()]),
         name: None,
     })
 }
@@ -73,7 +73,40 @@ fn a_readout_keeps_its_words_after_its_hold_and_stops_asking_for_frames() {
 fn a_mode_readout_carries_the_chord_that_asked_for_it() {
     let readout = readout_of(&night_light(), Some("eDP-1"));
     assert_eq!(readout.kind, "night-light");
-    assert_eq!(readout.chord.as_deref(), Some("\u{2303}\u{2325}N"));
+    assert_eq!(
+        readout.chord.as_deref(),
+        Some(&["Ctrl".to_owned(), "Alt".to_owned(), "N".to_owned()][..])
+    );
     assert_eq!(readout.level, None, "a mode is not a level");
     assert_eq!(readout.placement, "bottom");
+}
+
+#[test]
+fn the_pill_reads_the_glyph_the_tone_and_the_fill_the_session_draws() {
+    let level = readout_of(&volume(0.4, true), Some("eDP-1"));
+    assert_eq!(level.icon.as_deref(), Some("headphones"));
+    assert_eq!(level.tone, "lit");
+    assert_eq!(level.filled, Some(0.4));
+    assert!(!level.dim);
+    let muted = readout_of(&volume(0.4, false), Some("eDP-1"));
+    assert_eq!(
+        muted.icon.as_deref(),
+        Some("volume-x"),
+        "a muted sound's glyph"
+    );
+    assert_eq!(muted.tone, "lit");
+    assert_eq!(muted.filled, Some(0.0), "the bar keeps its shape, empty");
+    assert!(muted.dim, "the value stands for nothing");
+    let microphone = readout_of(
+        &Osd::from(Hint {
+            kind: OsdKind::Microphone,
+            on: false,
+            chord: None,
+            name: None,
+        }),
+        None,
+    );
+    assert_eq!(microphone.icon.as_deref(), Some("mic-off"));
+    assert_eq!(microphone.tone, "warn");
+    assert_eq!(microphone.filled, None);
 }
