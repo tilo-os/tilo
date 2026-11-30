@@ -1596,6 +1596,13 @@ impl Runtime {
         *self.core.web.borrow_mut() = Some(Box::new(transport));
     }
 
+    /// Run every package's code here as `app`'s, the app whose process this is: the code of an
+    /// app it uses runs inside its sandbox and reaches only the hosts `app` declares, never the
+    /// ones the used app's own package does.
+    pub fn set_process_app(&self, app: &str) {
+        *self.core.process_app.borrow_mut() = Some(app.to_owned());
+    }
+
     /// Where `page.call` reaches: the page the app's window shows. Each call is journaled as
     /// the run makes it, so a run that replays asks the page no second time.
     pub fn set_page(&self, host: impl crate::page::PageHost + 'static) {

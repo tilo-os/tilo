@@ -169,4 +169,84 @@ action start(f: Feed, b: demo.Board) -> Text uses web {
             .effects
             .clone()
     }
+
+    const DESK: &str = r#"app so.tilo.weatherdesk "Weather desk" (web: ["used.example"])
+
+type Station {
+    text: Text
+}
+
+action refresh(s: Station) uses web {
+    let r = web.get("https://used.example/now")
+    s.text = "{r.status} {r.status_text}"
+}
+"#;
+
+    /// A runtime holding the weather desk's package and a planner that uses it, the planner's
+    /// declaration `planner`; the process is the planner's when `process` says so.
+    fn desk_in(planner: &str, process: bool, web: &FakeWeb) -> (Runtime, App, ResourceRef) {
+        let desk = App::compile(DESK, &[]);
+        let planner = App::compile(planner, &[desk.meta().clone()]);
+        let rt = Runtime::new(ResourceStore::in_memory(), TestAuthority::new()).unwrap();
+        rt.set_web(web.clone());
+        if process {
+            rt.set_process_app(&planner.meta().app);
+        }
+        desk.load(&rt);
+        planner.load(&rt);
+        let station = rt.create("Station").unwrap();
+        (rt, desk, station)
+    }
+
+    fn refreshed(rt: &Runtime, desk: &App, station: &ResourceRef) -> String {
+        rt.invoke_action(
+            &me(),
+            (
+                desk.action("refresh").as_str(),
+                vec![Value::resource(station)],
+            ),
+        )
+        .unwrap();
+        match rt.read(station, "text").unwrap() {
+            Value::Text(text) => text,
+            other => panic!("the station's text is {other:?}"),
+        }
+    }
+
+    /// The code of an app another app uses runs in that app's process under its grants: the
+    /// used app's own `web:` comes nowhere with it, and the hosts the importer declares are the
+    /// ones its code reaches.
+    #[test]
+    fn imported_code_reaches_the_web_under_the_importers_grants_only() {
+        let plain = r#"app so.tilo.planner "Planner"
+
+use so.tilo.weatherdesk as desk
+
+type Plan {
+    note: Text
+}
+"#;
+        let web = FakeWeb::answering(hello());
+        let (rt, desk, station) = desk_in(plain, true, &web);
+        let said = refreshed(&rt, &desk, &station);
+        assert!(
+            said.contains("`so.tilo.planner` may not reach `used.example`")
+                && said.contains("`so.tilo.weatherdesk`'s code runs in it"),
+            "{said}"
+        );
+        assert!(web.requests().is_empty(), "no request left the process");
+
+        // The same package on its own is its own app, with its own grant.
+        let web = FakeWeb::answering(hello());
+        let (rt, desk, station) = desk_in(plain, false, &web);
+        assert_eq!(refreshed(&rt, &desk, &station), "200 OK");
+        assert_eq!(web.requests().len(), 1);
+
+        // An importer that declares the host itself grants it to the code it runs.
+        let granting = plain.replace(r#""Planner""#, r#""Planner" (web: ["used.example"])"#);
+        let web = FakeWeb::answering(hello());
+        let (rt, desk, station) = desk_in(&granting, true, &web);
+        assert_eq!(refreshed(&rt, &desk, &station), "200 OK");
+        assert_eq!(web.requests().len(), 1);
+    }
 }

@@ -236,14 +236,33 @@ impl Core {
         let Some(package) = package else {
             return refused(format!("no package wrote the code at {}", module.0));
         };
-        let app = package.meta.app.clone();
         let Some(host) = crate::web::host_of(&request.url) else {
             return refused("only http and https requests are made".to_owned());
         };
-        if !crate::web::granted(&package.meta.web, &host) {
+        // The grants are those of the app whose process this is: the code of an app it uses
+        // runs here as its code, under its grants, and brings none of its own.
+        let process_app = self.process_app.borrow().clone();
+        let (app, hosts) = match process_app.filter(|app| *app != package.meta.app) {
+            Some(app) => {
+                let hosts = self
+                    .registry
+                    .borrow()
+                    .running_package_of(&app)
+                    .map(|own| own.meta.web.clone())
+                    .unwrap_or_default();
+                (app, hosts)
+            }
+            None => (package.meta.app.clone(), package.meta.web.clone()),
+        };
+        if !crate::web::granted(&hosts, &host) {
+            let runs = if app == package.meta.app {
+                String::new()
+            } else {
+                format!("`{}`'s code runs in it, and ", package.meta.app)
+            };
             return refused(format!(
-                "`{app}` may not reach `{host}`: it declares web: [{}]",
-                package.meta.web.join(", ")
+                "`{app}` may not reach `{host}`: {runs}it declares web: [{}]",
+                hosts.join(", ")
             ));
         }
         if !self.authority.may_fetch(&app, &host) {

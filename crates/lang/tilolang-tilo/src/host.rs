@@ -1876,6 +1876,8 @@ impl Host {
         bundle: &crate::bundle::Bundle,
         other: impl Fn(&str) -> bool,
     ) -> Result<Package, HostError> {
+        // Every package's code here, the apps it uses among them, runs as this app's.
+        self.inner.runtime.set_process_app(&bundle.meta.app);
         for import in &bundle.imports {
             if other(&import.meta.app) {
                 self.load_foreign_package(&import.wasm, &import.meta)?;

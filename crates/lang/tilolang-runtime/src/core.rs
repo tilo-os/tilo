@@ -207,6 +207,10 @@ pub struct Core {
     /// whose code makes the request. Until the host sets one, every request answers with a
     /// failure saying the host reaches no services.
     pub web: RefCell<Option<Box<dyn crate::web::WebTransport>>>,
+    /// The app whose process this runtime is (`Runtime::set_process_app`): the code of every
+    /// package it runs, the apps it uses among them, reaches the web under this app's grants and
+    /// no other's. Until the host names one, each package's code is its own app's.
+    pub process_app: RefCell<Option<String>>,
     /// The page the app's window shows (`Runtime::set_page`): what `page.call` asks, and what a
     /// replay answers from its journal instead of asking the page again. Until the host sets
     /// one, a call says this app's window shows no page.
@@ -605,6 +609,7 @@ impl Core {
             pdf: RefCell::new(Box::new(crate::pdf::NoPdf)),
             canvas: RefCell::new(Box::new(crate::canvas::NoCanvas)),
             web: RefCell::new(None),
+            process_app: RefCell::new(None),
             page: RefCell::new(None),
             blobs: RefCell::new(None),
             read_content: RefCell::new(Vec::new()),
