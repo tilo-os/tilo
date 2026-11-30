@@ -35,6 +35,9 @@ pub(super) struct Shell {
     sending: runtime_portal::descriptors::DescriptorSender,
     /// Where a connection the shell hands over is served: the dispatch's own broker.
     broker: Rc<Broker>,
+    /// The launches the device's launcher answered on this link whose process the shell has not
+    /// reported yet: forgotten when the link ends ([`LinkLaunches`]).
+    unstarted: Arc<std::sync::Mutex<Vec<u64>>>,
 }
 
 impl Shell {
@@ -94,6 +97,11 @@ pub(super) async fn serve(
         links: Arc::clone(&services.links),
         seat,
     };
+    let unstarted = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let _launches = LinkLaunches {
+        launcher: services.launcher.clone(),
+        unstarted: Arc::clone(&unstarted),
+    };
     let followed = Arc::new(tokio::sync::Mutex::new((services.document_writes)()));
     let received = runtime_portal::descriptors::ReceivedDescriptors::new(MAX_HANDED);
     let sending = runtime_portal::descriptors::DescriptorSender::new();
@@ -108,6 +116,7 @@ pub(super) async fn serve(
         received: received.clone(),
         sending: sending.clone(),
         broker: Rc::new(broker),
+        unstarted,
     });
     let (reader, writer) = tokio::io::split(runtime_portal::descriptors::DescriptorStream::duplex(
         stream, sending, received,
@@ -123,6 +132,29 @@ pub(super) async fn serve(
 struct SeatLink {
     links: Arc<crate::shell::ShellLinks>,
     seat: Option<u64>,
+}
+
+/// The launches a shell's link was answered and never started, which the device's launcher
+/// forgets once the link ends.
+struct LinkLaunches {
+    launcher: Option<Arc<dyn crate::shell::ShellLauncher>>,
+    unstarted: Arc<std::sync::Mutex<Vec<u64>>>,
+}
+
+impl Drop for LinkLaunches {
+    fn drop(&mut self) {
+        let unstarted = std::mem::take(
+            &mut *self
+                .unstarted
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        if let Some(launcher) = &self.launcher
+            && !unstarted.is_empty()
+        {
+            launcher.link_ended(&unstarted);
+        }
+    }
 }
 
 impl Drop for SeatLink {
@@ -417,6 +449,13 @@ async fn launching(
                 carried_us = us(done, tilo_clock::now()),
                 "the daemon decided a launch"
             );
+            if let Ok(order) = &answer {
+                shell
+                    .unstarted
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(order.ticket);
+            }
             ShellReply::Launching(answer)
         }
         ShellCall::Orders => ShellReply::Orders(launcher.orders().await),
@@ -429,6 +468,11 @@ async fn launching(
             let process = shell.received.take(process).ok_or_else(|| {
                 format!("the shell handed no started process as descriptor {process}")
             })?;
+            shell
+                .unstarted
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|held| *held != ticket);
             ShellReply::Started(launcher.started(ticket, pid, window, process))
         }
         ShellCall::LaunchEvent { ticket, event } => {

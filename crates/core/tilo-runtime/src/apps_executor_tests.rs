@@ -590,4 +590,27 @@ tilo_test_env::scenario! {
         child.kill().unwrap();
         child.wait().unwrap();
     }
+
+    // A shell whose link ended starts nothing more: the launches it was answered and never
+    // started are forgotten, and one it started runs on.
+    phase a_launch_an_ended_link_never_started_is_forgotten;
+    {
+        let (_temp, root) = canonical_temp();
+        let mut store = Store::new(&root);
+        store.install(VIEWER, &manifest(VIEWER, "gui", ""), &[("probe", b"binary")]);
+        let apps = Arc::new(apps(&store, &root, vec![root.join("missing/tilo-launcher")]));
+        let launcher = DeviceLauncher(Arc::clone(&apps));
+        let decide = || launcher.launch(LaunchAsk::package(VIEWER, WORKSPACE)).unwrap().ticket;
+        let (started, left) = (decide(), decide());
+        let mut child = std::process::Command::new("sleep").arg("30").spawn_locked().unwrap();
+        launcher.started(started, child.id(), Some(3), pinned(&child)).unwrap();
+        launcher.link_ended(&[started, left]);
+        assert!(launcher.admitted(started).is_some(), "a started launch runs on");
+        let gone = launcher
+            .started(left, child.id(), Some(4), pinned(&child))
+            .unwrap_err();
+        assert!(gone.contains("was ordered"), "{gone}");
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
 }

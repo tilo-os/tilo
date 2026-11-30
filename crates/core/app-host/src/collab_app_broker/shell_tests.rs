@@ -49,7 +49,7 @@ type Launch = (u32, String, String, Option<u64>);
 /// The processes a host launched, as its launcher recorded them, each with the window it runs
 /// in, if one.
 #[derive(Default)]
-struct Launched(Mutex<Vec<Launch>>);
+struct Launched(Mutex<Vec<Launch>>, Mutex<Vec<u64>>);
 
 impl Launched {
     fn record(&self, pid: u32, app: &str, workspace: &str) {
@@ -90,11 +90,28 @@ impl Launched {
 /// The device's launcher, which decided each launch these tests record: what a connection the
 /// shell vouches for by its ticket is admitted as.
 impl crate::shell::ShellLauncher for Launched {
+    /// Decides a launch of [`APP`] as the order with ticket 70, and refuses every other.
     fn launch(
         &self,
-        _: runtime_collab::wire::shell::LaunchAsk,
+        ask: runtime_collab::wire::shell::LaunchAsk,
     ) -> Result<runtime_collab::wire::shell::LaunchOrder, String> {
-        Err("this device launches nothing for its shell".into())
+        if ask.app != APP {
+            return Err("this device launches nothing else for its shell".into());
+        }
+        Ok(runtime_collab::wire::shell::LaunchOrder {
+            ticket: 70,
+            app: ask.app.clone(),
+            title: ask.app,
+            workspace: ask.workspace,
+            window: ask.window,
+            windowless: ask.windowless,
+            command: runtime_collab::wire::shell::OrderCommand::Hosted,
+        })
+    }
+
+    /// Keeps the launches a link that ended left unstarted.
+    fn link_ended(&self, tickets: &[u64]) {
+        self.1.lock().unwrap().extend_from_slice(tickets);
     }
 
     fn orders(
@@ -1731,4 +1748,28 @@ async fn a_connection_vouched_for_by_no_decided_launch_is_refused() {
         refused.to_string().contains("no launch with ticket 999"),
         "{refused}"
     );
+}
+
+/// A shell decides launches ahead of the opens that take them: when its link ends, the device's
+/// launcher hears which of the launches it answered on that link the shell never started, so none
+/// stays recorded for a shell that is gone.
+#[tokio::test(flavor = "current_thread")]
+async fn a_link_that_ends_leaves_no_launch_it_never_started() {
+    let device = device_with_shell().await;
+    let (shell, launched) = (&device.shell, &device.launched);
+    let order = shell
+        .launch(runtime_collab::wire::shell::LaunchAsk::package(APP, ""))
+        .await
+        .unwrap();
+    assert!(launched.1.lock().unwrap().is_empty(), "the link still runs");
+    shell.end();
+    let ended = std::time::Instant::now();
+    while launched.1.lock().unwrap().is_empty() {
+        assert!(
+            ended.elapsed() < std::time::Duration::from_secs(10),
+            "the launcher heard of the ended link's launches"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(*launched.1.lock().unwrap(), vec![order.ticket]);
 }

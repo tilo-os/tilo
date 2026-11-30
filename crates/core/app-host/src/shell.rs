@@ -407,6 +407,11 @@ pub trait ShellLauncher: Send + Sync {
     /// with it is admitted as.
     fn admitted(&self, ticket: u64) -> Option<AdmittedLaunch>;
 
+    /// The link of a shell that was answered the launches `tickets` ended: each one whose process
+    /// it never reported is forgotten, as nothing starts it now. A shell decides launches ahead of
+    /// the opens that take them, so a link that ends leaves some behind.
+    fn link_ended(&self, tickets: &[u64]);
+
     /// Keep `event`, what became of the launch `ticket` the shell started, on the launch's record.
     ///
     /// # Errors

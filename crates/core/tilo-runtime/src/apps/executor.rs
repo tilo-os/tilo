@@ -309,6 +309,14 @@ impl Tickets {
         self.decided.lock_recover().remove(&ticket);
     }
 
+    /// Forget each launch of `tickets` whose process was never reported: the shell that would
+    /// have started it is gone.
+    fn forget_unstarted(&self, tickets: &[u64]) {
+        self.decided.lock_recover().retain(|ticket, launch| {
+            !(tickets.contains(ticket) && matches!(launch.process, Process::Ordered))
+        });
+    }
+
     /// What the launch `ticket` was recorded as, once its process runs. A hosted run's
     /// ticket admits one connection, and is spent by it.
     pub(crate) fn admitted(&self, ticket: u64) -> Option<AdmittedLaunch> {
@@ -860,6 +868,10 @@ impl tilo_app_host::shell::ShellLauncher for DeviceLauncher {
 
     fn admitted(&self, ticket: u64) -> Option<AdmittedLaunch> {
         self.0.tickets.admitted(ticket)
+    }
+
+    fn link_ended(&self, tickets: &[u64]) {
+        self.0.tickets.forget_unstarted(tickets);
     }
 
     fn event(&self, ticket: u64, event: LaunchEvent) -> Result<(), String> {
