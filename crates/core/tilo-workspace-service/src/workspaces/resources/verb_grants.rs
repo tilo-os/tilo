@@ -54,10 +54,13 @@ impl VerbGrants {
         schema.declared_need(app, action)
     }
 
-    /// Whether `author` may invoke `verb` on a record of `kind`, at the batch's basis: the grant
+    /// Whether `author` may invoke `verb` on `record`, a record of `kind`, at the batch's basis: the grant
     /// the workspace's governance gives them at that verb's node, for a change that is undoable
     /// ground. A platform verb keeps its own check. Another author's change is not this batch's.
-    pub(super) fn may(&self, author: &[u8; 32], verb: &str, kind: &str) -> bool {
+    ///
+    /// A member's own record (their view of the workspace's layout) is theirs to change however
+    /// the role they hold treats everyone's records of its kind, and another member's is not.
+    pub(super) fn may(&self, author: &[u8; 32], verb: &str, (kind, record): (&str, &str)) -> bool {
         if keeps_its_own_check(verb) {
             return true;
         }
@@ -80,16 +83,22 @@ impl VerbGrants {
                 )
                 .is_ok();
         }
-        let node = access
-            .policy
-            .node()
-            .app(self.app.as_str())
-            .kind(kind)
-            .action(verb);
-        access.allows(&node, tilo_action_types::ActionKind::Undoable, self.now)
+        // A member's own record is decided at the record, where it is theirs; every other record
+        // at the verb's node on its kind, where a verb's grants are given.
+        let node = access.policy.node().app(self.app.as_str()).kind(kind);
+        let node = if tilo_action_policy::roles::is_persons_own_record(&self.app, record) {
+            node.resource(record)
+        } else {
+            node
+        };
+        access.allows(
+            &node.action(verb),
+            tilo_action_types::ActionKind::Undoable,
+            self.now,
+        )
     }
 
-    /// Whether `author` may take back the step `stamp` names, on a record of `kind`: a step
+    /// Whether `author` may take back the step `stamp` names, on `at` (a kind and its record): a step
     /// through history that says which step it moves is judged by the grant of that step's verb
     /// too, so taking a change back does no more than making it did. A step that names no verb
     /// to take back, or no step at all, keeps its own check.
@@ -97,7 +106,7 @@ impl VerbGrants {
         &self,
         author: &[u8; 32],
         stamp: &collab_types::Stamp,
-        kind: &str,
+        at: (&str, &str),
     ) -> bool {
         let Some(tilo_actions::Did::History(step)) = stamp
             .context
@@ -109,16 +118,17 @@ impl VerbGrants {
         if step.verb.is_empty() {
             return true;
         }
-        self.may(author, &step.verb, kind)
+        self.may(author, &step.verb, at)
     }
 
-    /// Whether `author` may make the change `stamp` names on a record of `kind`, both by its verb
-    /// and by the step it takes back ([`Self::may`], [`Self::may_take_back`]), and if not, why.
+    /// Whether `author` may make the change `stamp` names on `record`, a record of `kind`, both
+    /// by its verb and by the step it takes back ([`Self::may`], [`Self::may_take_back`]), judged
+    /// at that record's node; and if not, why.
     pub(super) fn judge(
         &self,
         author: &[u8; 32],
         stamp: &collab_types::Stamp,
-        kind: &str,
+        (kind, record): (&str, &str),
     ) -> Result<(), String> {
         let refused = |verb: &str| match &self.access {
             _ if *author != self.author => "another device's change is not this write's".to_owned(),
@@ -129,10 +139,10 @@ impl VerbGrants {
                 "the governance it was written under grants its author no `{verb}` on `{kind}`"
             ),
         };
-        if !self.may(author, &stamp.verb, kind) {
+        if !self.may(author, &stamp.verb, (kind, record)) {
             return Err(refused(&stamp.verb));
         }
-        if !self.may_take_back(author, stamp, kind) {
+        if !self.may_take_back(author, stamp, (kind, record)) {
             let step = match stamp
                 .context
                 .as_deref()
@@ -210,16 +220,16 @@ mod tests {
     fn a_member_without_the_verb_may_not_make_its_change_and_one_with_it_may() {
         let refused = grants(policy(Answer::Deny));
         assert!(
-            !refused.may(&DEVICE, VERB, KIND),
+            !refused.may(&DEVICE, VERB, (KIND, "a-task")),
             "an editor without it is refused"
         );
         assert!(
-            refused.may(&DEVICE, "edit", KIND),
+            refused.may(&DEVICE, "edit", (KIND, "a-task")),
             "the editor's ordinary edits stand"
         );
         let admitted = grants(policy(Answer::Allow));
         assert!(
-            admitted.may(&DEVICE, VERB, KIND),
+            admitted.may(&DEVICE, VERB, (KIND, "a-task")),
             "a granted verb is admitted"
         );
     }
@@ -231,11 +241,11 @@ mod tests {
         let before = grants(policy(Answer::Allow));
         let after = grants(policy(Answer::Deny));
         assert!(
-            before.may(&DEVICE, VERB, KIND),
+            before.may(&DEVICE, VERB, (KIND, "a-task")),
             "the grant it was written under admits it"
         );
         assert!(
-            !after.may(&DEVICE, VERB, KIND),
+            !after.may(&DEVICE, VERB, (KIND, "a-task")),
             "the revoking grant refuses it"
         );
     }
@@ -247,15 +257,46 @@ mod tests {
             .acting_as(Actor::Member(MemberId::agent("scout", EDITOR)), Vec::new());
         let grants = VerbGrants::of(Ok(access), APP, DEVICE, tilo_clock::wall());
         assert!(
-            !grants.may(&DEVICE, VERB, KIND),
+            !grants.may(&DEVICE, VERB, (KIND, "a-task")),
             "an agent does no more than the person it acts for"
+        );
+    }
+
+    /// Each member keeps their own view of the workspace's layout, a record of a kind whose
+    /// records the editor role may not change: the editor changes their own view, and not the
+    /// owner's.
+    #[test]
+    fn a_member_changes_their_own_record_of_a_kind_each_person_keeps_and_no_one_elses() {
+        let mut policy = WorkspacePolicy::new(WORKSPACE, OWNER);
+        policy
+            .members
+            .insert(EDITOR.to_owned(), Role::Editor.into());
+        let access = MemberAccess::person(Arc::new(policy), EDITOR);
+        // The layout's views as the shared desktop keeps them: one record of the kind for each
+        // person, under their id.
+        let (app, kind) = ("so.tilo.browser-desktop", "desktop.person-view");
+        let grants = VerbGrants::of(Ok(access), app, DEVICE, tilo_clock::wall());
+        let typed = collab_types::Stamp {
+            verb: tilo_actions::stamp::Stamp::TYPE_VERB.to_owned(),
+            ..collab_types::Stamp::default()
+        };
+        assert_eq!(
+            grants.judge(&DEVICE, &typed, (kind, &format!("view-of-{EDITOR}"))),
+            Ok(()),
+            "the editor's own view"
+        );
+        assert!(
+            grants
+                .judge(&DEVICE, &typed, (kind, &format!("view-of-{OWNER}")))
+                .is_err(),
+            "the owner's view is not the editor's to change"
         );
     }
 
     #[test]
     fn another_devices_change_is_no_business_of_this_lookup() {
         let grants = grants(policy(Answer::Allow));
-        assert!(!grants.may(&[9; 32], VERB, KIND));
+        assert!(!grants.may(&[9; 32], VERB, (KIND, "a-task")));
     }
 
     #[test]
@@ -270,12 +311,12 @@ mod tests {
             "$create", "$move", "$branch", "$origin", "$settle", "migrate",
         ] {
             assert!(
-                no_access.may(&DEVICE, verb, KIND),
+                no_access.may(&DEVICE, verb, (KIND, "a-task")),
                 "`{verb}` is judged by the store, not a grant"
             );
         }
         assert!(
-            !no_access.may(&DEVICE, VERB, KIND),
+            !no_access.may(&DEVICE, VERB, (KIND, "a-task")),
             "no access admits no app verb"
         );
     }
@@ -308,26 +349,26 @@ mod tests {
         let refused = grants(policy(Answer::Deny));
         let undoing = undo_stamp("$undo", VERB);
         assert!(
-            !refused.may_take_back(&DEVICE, &undoing, KIND),
+            !refused.may_take_back(&DEVICE, &undoing, (KIND, "a-task")),
             "an editor without the verb it takes back may not take its change back"
         );
         assert!(
-            refused.may(&DEVICE, "$undo", KIND),
+            refused.may(&DEVICE, "$undo", (KIND, "a-task")),
             "the platform's own verb keeps its check, which is why the step's is asked too"
         );
         let admitted = grants(policy(Answer::Allow));
         assert!(
-            admitted.may_take_back(&DEVICE, &undoing, KIND),
+            admitted.may_take_back(&DEVICE, &undoing, (KIND, "a-task")),
             "with the verb it takes back, the step is admitted"
         );
         // A store's undo names the verb it takes back as its own, and `may` asks it directly.
         let named = undo_stamp(VERB, VERB);
-        assert!(!refused.may(&DEVICE, &named.verb, KIND));
-        assert!(!refused.may_take_back(&DEVICE, &named, KIND));
-        assert!(admitted.may(&DEVICE, &named.verb, KIND));
+        assert!(!refused.may(&DEVICE, &named.verb, (KIND, "a-task")));
+        assert!(!refused.may_take_back(&DEVICE, &named, (KIND, "a-task")));
+        assert!(admitted.may(&DEVICE, &named.verb, (KIND, "a-task")));
         // A restore names no verb it takes back: its own check stands.
         let restoring = undo_stamp("$restore", "");
-        assert!(refused.may_take_back(&DEVICE, &restoring, KIND));
+        assert!(refused.may_take_back(&DEVICE, &restoring, (KIND, "a-task")));
     }
 
     /// A refused change says which check refused it: the grant its verb lacks, the step it takes
@@ -365,10 +406,13 @@ mod tests {
             ),
         ];
         for (grants, stamp, why) in rows {
-            assert_eq!(grants.judge(&DEVICE, &stamp, KIND), Err(why.to_owned()));
+            assert_eq!(
+                grants.judge(&DEVICE, &stamp, (KIND, "a-task")),
+                Err(why.to_owned())
+            );
         }
         assert_eq!(
-            grants(policy(Answer::Allow)).judge(&DEVICE, &made(VERB), KIND),
+            grants(policy(Answer::Allow)).judge(&DEVICE, &made(VERB), (KIND, "a-task")),
             Ok(())
         );
     }
@@ -382,7 +426,7 @@ mod tests {
         let at = std::time::Instant::now();
         let mut allowed: u32 = 0;
         for _ in 0..TOUCHED {
-            allowed += u32::from(grants.may(&DEVICE, VERB, KIND));
+            allowed += u32::from(grants.may(&DEVICE, VERB, (KIND, "a-task")));
         }
         let took = at.elapsed();
         assert_eq!(allowed, TOUCHED);

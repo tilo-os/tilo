@@ -4849,9 +4849,9 @@ impl tilo_resource_store::Admit for WriteAdmission {
                 stamp.verb
             ));
         }
-        for touch in proposal.touched.resources.values() {
+        for (record, touch) in &proposal.touched.resources {
             if let Some(kind) = touch.kind.as_deref() {
-                self.grants.judge(&self.author, stamp, kind)?;
+                self.grants.judge(&self.author, stamp, (kind, record))?;
             }
         }
         Ok(())

@@ -511,6 +511,13 @@ fn each_persons(
         })
 }
 
+/// Whether `record` of `app` is one member's own record of a kind each member keeps one of
+/// ([`each_persons`]): what that member alone changes, decided at the record rather than its kind.
+#[must_use]
+pub fn is_persons_own_record(app: &str, record: &str) -> bool {
+    app_fleet::person_record(app, record).is_some()
+}
+
 /// `person`'s own records in `workspace` ([`each_persons`]).
 fn persons_own(workspace: &str, person: &str) -> impl Iterator<Item = TreePath> {
     each_persons(workspace)
