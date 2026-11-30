@@ -168,15 +168,24 @@ fn deciding_app<'a>(registered: &'a Registered, serving: Option<&'a Arc<dyn Serv
 /// when it cannot say it changed.
 const FOLLOW_LOOK: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// Transport keys alone never grant access to a service on this device.
-/// The certified local socket retains its original admission, even when the
-/// protected native device projects a keyless person. Network admissions,
-/// including same-person devices, are not that socket.
-pub(super) fn is_local_host_caller(
+/// Whether `caller` acts under an agent's own key: an MCP client, a turn the agent engine runs, a
+/// program a seat's shell handed over as the person's agent. Such a caller reaches the services
+/// this device keeps for its person only by a grant naming it on this device
+/// ([`AppBrokerState::reaches_this_device`]), wherever it connects from.
+pub(super) fn uses_agent_key(caller: &Caller) -> bool {
+    caller.acting().is_agent() && caller.device_public_key().is_some()
+}
+
+/// Whether `caller`, acting under no agent's key, is the person on this device: a connection
+/// this device's socket certified, a program a seat's shell handed over once the person said yes
+/// to it there, a shortcut's run this host started on its saver's approval. Transport keys alone
+/// never make a caller the person here: network admissions, including the person's other
+/// devices, are not this device's socket.
+pub(super) fn person_here(
     caller: &Caller,
     origin: Option<&super::published_invocation::InvocationCaller>,
 ) -> bool {
-    if caller.is_foreign_device() {
+    if caller.is_foreign_device() || uses_agent_key(caller) {
         return false;
     }
     // A program a seat's shell on this device handed over once the person said yes to it there
@@ -184,27 +193,15 @@ pub(super) fn is_local_host_caller(
     if caller.handing_seat().is_some() {
         return true;
     }
-    // A turn this device's agent engine runs here calls from this device, as the agent with
-    // its own key: where it runs, never a grant. Its calls are decided on the agent's grants.
+    // A turn this device's agent engine runs is an agent's, under its key, or nobody's here.
     if caller.is_engine_turn_here() {
-        return caller.acting().is_agent() && caller.device_public_key().is_some();
+        return false;
     }
     // A shortcut's run this host started on its saver's approval, in the workspace it was
     // approved for, by a saver whose own devices are not foreign here.
     if let Some(super::published_invocation::InvocationCaller::Shortcut(approval)) = origin {
         return !approval.certificate().capabilities.foreign
             && caller.workspace() == Some(approval.workspace());
-    }
-    // An agent of the person whose own session the socket admitted acts under its own key: its
-    // run is that session's, made for it once the workspace listed the agent, so it is local as
-    // the person is, from a device of theirs.
-    if let Some(super::published_invocation::InvocationCaller::Local { admitted, .. }) = origin
-        && caller.device_public_key().is_some()
-        && caller.acting().is_agent()
-    {
-        return admitted.certificate.as_ref().is_some_and(|cert| {
-            !cert.capabilities.foreign && caller.user_public_key() == Some(&cert.user_public_key)
-        });
     }
     if caller.device_public_key().is_none()
         && !matches!(
@@ -258,6 +255,81 @@ pub(super) fn is_local_host_caller(
 }
 
 impl AppBrokerState {
+    /// Whether `caller` reaches the services this device keeps for its person (its settings, its
+    /// session's layout and windows, its terminals): the person here ([`person_here`]), or an
+    /// agent the workspace grants this device, for an action of `kind` where one is decided, of
+    /// any kind where only whether it reaches the device at all is. Where an agent connects from
+    /// grants nothing: an agent on this device with no grant here reaches none of them, and one
+    /// with a grant here reaches them from another device too.
+    pub(super) fn reaches_this_device(
+        &self,
+        caller: &Caller,
+        origin: Option<&super::published_invocation::InvocationCaller>,
+        kind: Option<tilo_actions::ActionKind>,
+    ) -> bool {
+        if !uses_agent_key(caller) {
+            return person_here(caller, origin);
+        }
+        if caller.is_foreign_device() {
+            return false;
+        }
+        let (Some(workspace), Some(agent), Some(here)) = (
+            caller.workspace(),
+            caller.acting().member_id().cloned(),
+            self.certificate_authority
+                .get()
+                .and_then(|authority| authority.device()),
+        ) else {
+            return false;
+        };
+        // Only this device's person lets an agent onto it: a member's grant for their own agent
+        // on someone else's device lets it reach nothing there.
+        let Some(owner) = self
+            .certificate_authority
+            .get()
+            .and_then(|authority| authority.person())
+        else {
+            return false;
+        };
+        let owner = super::person_id_for_root(owner);
+        let grantee = tilo_action_policy::Grantee::Member(agent);
+        self.decide_for(caller, workspace, |held, _actor, now| {
+            tilo_action_policy::roles::reaches_device(
+                &held.policy.grants,
+                (held.policy.workspace.as_str(), &grantee, &here),
+                Some(owner.as_str()),
+                kind,
+                &tilo_action_policy::Context::at_secs(now),
+            )
+        })
+        .unwrap_or(false)
+    }
+}
+
+impl AppBrokerState {
+    /// Refuse `caller`'s call of `app`'s action of `kind`, provided by `registered`, beyond what
+    /// it is granted here: an agent's grant on this device covers the kinds of action it names,
+    /// and no others; and another device driving this one through an app meets the grant letting
+    /// that app do it first, at the action's own kind, refused in words.
+    fn refuse_beyond_reach(
+        &self,
+        caller: &Caller,
+        (origin, registered): (
+            Option<&super::published_invocation::InvocationCaller>,
+            &Registered,
+        ),
+        confined: &str,
+        (app, kind): (&str, tilo_actions::ActionKind),
+    ) -> Result<(), ActionCallError> {
+        if !registered.reach.devices()
+            && uses_agent_key(caller)
+            && !self.reaches_this_device(caller, origin, Some(kind))
+        {
+            return Err(ActionCallError::NotPermitted);
+        }
+        self.refuse_beyond_drive(caller, confined, (app, kind))
+    }
+
     /// What the workspace decides of `request`, when it names an action of the caller's own
     /// device that the registered provider `registered` answers: the same verdict the workspace's
     /// admission makes of it, with their own connection answering what the workspace asks of
@@ -623,7 +695,7 @@ impl AppBrokerState {
                 .map(|job| RegisteredAdmission::Taken(self.receipt_for(request.invocation, job)))
                 .ok_or(ActionCallError::UnknownInvocation);
         }
-        if !registered.reach.devices() && !is_local_host_caller(caller, origin) {
+        if !registered.reach.devices() && !self.reaches_this_device(caller, origin, None) {
             return Err(abandon(ActionCallError::UnknownAction));
         }
         // A step an invocation's action declares runs only while that invocation does: its
@@ -680,10 +752,18 @@ impl AppBrokerState {
                 reason: "a session step is an agent session's: this agent works in none".into(),
             }));
         }
-        // Another device driving this one through an app meets the grant letting that app do it
-        // first, at the action's own kind: one it does not cover is refused now, in words.
-        self.refuse_beyond_drive(caller, confined, (app_id, descriptor.contract.kind))
+        // An agent's grant on this device, and an app's letting another device drive this one,
+        // each cover the kinds of action they name: one they do not cover is refused now.
+        let kind = descriptor.contract.kind;
+        self.refuse_beyond_reach(caller, (origin, registered), confined, (app_id, kind))
             .map_err(abandon)?;
+        // Whom the person lets reach them is their own call to make: an agent, a key or a
+        // program acting for them is refused it, never asked, for it would answer for itself.
+        if descriptor.contract.person_answers()
+            && (!person_here(caller, origin) || caller.handed_program().is_some())
+        {
+            return Err(abandon(ActionCallError::NotPermitted));
+        }
         self.framework_policy(
             (&workspace, &policy, now),
             (app_id, &descriptor),
@@ -1123,6 +1203,10 @@ pub(crate) mod signed_test_support {
 
         fn device(&self) -> Option<[u8; 32]> {
             (!self.elsewhere.load(Ordering::SeqCst)).then_some(self.certificate.device_public_key)
+        }
+
+        fn person(&self) -> Option<[u8; 32]> {
+            Some(self.certificate.user_public_key)
         }
     }
 
@@ -1564,6 +1648,30 @@ mod identity_admin_tests {
     /// A native host's device, which never certifies anyone here.
     struct NoDevice;
 
+    /// The device a host runs on, of `person`: the one it is now, which a test moves.
+    struct ThisDevice {
+        device: Mutex<[u8; 32]>,
+        person: [u8; 32],
+    }
+
+    impl crate::certificate_authority::CertificateAuthority for ThisDevice {
+        fn authorize(
+            &self,
+            _workspace: uuid::Uuid,
+            _certificate: &tilo_user_identity::DeviceCert,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn device(&self) -> Option<[u8; 32]> {
+            Some(*self.device.lock().unwrap())
+        }
+
+        fn person(&self) -> Option<[u8; 32]> {
+            Some(self.person)
+        }
+    }
+
     impl crate::services::LocalPersonServices for NoDevice {
         fn certificate(
             &self,
@@ -1616,10 +1724,11 @@ mod identity_admin_tests {
             assert!(host.started.lock().unwrap().is_empty());
         }
 
-        phase a_turn_reaches_this_devices_steps_only_when_it_runs_here_and_only_as_granted;
-        // A step only this device's callers reach is reached by a turn this device's engine
-        // runs, and decided by its agent's grants like anyone's: running here grants nothing.
-        // The same agent calling from a turn another device runs does not find the step.
+        phase a_turn_reaches_this_devices_steps_only_by_its_grant_here_and_only_as_granted;
+        // A step only this device's callers reach is reached by an agent its person granted
+        // this device, and decided by the agent's grants like anyone's. Running here grants
+        // nothing: a turn this device's engine runs finds none of the steps while its grant
+        // names another device.
         {
             use tilo_user_identity::{AgentScope, DeviceCapabilities};
             let host = Arc::new(Host::default());
@@ -1635,6 +1744,15 @@ mod identity_admin_tests {
             workspace.allow(planner.clone(), &everywhere, crate::test_support::KindSet::READ);
             workspace.deny(planner, &everywhere, crate::test_support::KindSet::OUTSIDE);
             let workspace_id = workspace.id().to_string();
+            // Its person let it reach one of their devices, not the one this host runs on yet.
+            let granted_device = [12; 32];
+            workspace.policy.grants.push(tilo_action_policy::roles::agent_device_grant(
+                &workspace_id,
+                ("planner", owner.as_str()),
+                &granted_device,
+                tilo_action_policy::Answer::Allow,
+                owner.as_str(),
+            ));
             let mut tree = WorkspaceTree::default();
             tree.workspaces.push(workspace);
             let (state, _bridge_rx) = AppBrokerState::test_state(
@@ -1647,6 +1765,17 @@ mod identity_admin_tests {
                     )),
                     ..Default::default()
                 },
+            );
+            let this_device = Arc::new(ThisDevice {
+                device: Mutex::new([13; 32]),
+                person,
+            });
+            assert!(
+                state
+                    .certificate_authority
+                    .set(Arc::clone(&this_device) as _)
+                    .is_ok(),
+                "the host's device is set once"
             );
             // The journal that keeps who asked each of the device's steps.
             let kept = tempfile::tempdir().unwrap();
@@ -1684,20 +1813,19 @@ mod identity_admin_tests {
                 asked.signed = Some(Box::new(signature.unwrap()));
                 asked
             };
-            let elsewhere = Caller::delegated_agent("planner", person, grant.device_public_key)
-                .in_workspace(workspace_id.clone())
-                .on_roster(1, person);
             // The turn's calls name its session, and go while its run does.
-            let here = elsewhere
-                .clone()
+            let here = Caller::delegated_agent("planner", person, grant.device_public_key)
+                .in_workspace(workspace_id.clone())
+                .on_roster(1, person)
                 .in_agent_session("agent-session:host-turn")
                 .in_new_execution()
                 .in_engine_turn_here();
-            let unfound = invoked(&state, &elsewhere, &signed(device_tickets::IDENTITIES));
+            let unfound = invoked(&state, &here, &signed(device_tickets::IDENTITIES));
             assert!(
                 matches!(unfound, Err(ActionCallError::UnknownAction)),
-                "a turn another device runs does not find this device's step: {unfound:?}"
+                "a turn running here, granted another device, finds none of its steps: {unfound:?}"
             );
+            *this_device.device.lock().unwrap() = granted_device;
             let refused = invoked(&state, &here, &signed(device_tickets::REMOVE_IDENTITY));
             assert!(
                 matches!(

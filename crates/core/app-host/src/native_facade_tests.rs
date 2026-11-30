@@ -200,7 +200,7 @@ async fn keyless_certified_host_steps_require_a_verified_native_projection() {
     tokio::task::LocalSet::new()
         .run_until(async {
             use crate::collab_app_broker::{
-                provided::is_local_host_caller, published_invocation::InvocationCaller,
+                provided::person_here, published_invocation::InvocationCaller,
             };
             use tilo_actions::remote::Caller;
             let env = Environment::new(true);
@@ -217,23 +217,20 @@ async fn keyless_certified_host_steps_require_a_verified_native_projection() {
                 caller: Box::new(caller),
                 foreign_restriction,
             };
-            assert!(is_local_host_caller(
-                &signed,
-                Some(&origin(original.clone(), false))
-            ));
+            assert!(person_here(&signed, Some(&origin(original.clone(), false))));
             assert!(
-                !is_local_host_caller(&signed, None),
+                !person_here(&signed, None),
                 "a device's key with no admission behind it is not this machine's caller"
             );
             assert!(
-                !is_local_host_caller(&projected, Some(&origin(original.clone(), false))),
+                !person_here(&projected, Some(&origin(original.clone(), false))),
                 "keyless Certified is not itself evidence of native device identity"
             );
             // Isolate the matcher after the protected-device verification bit:
             // it must still reject mismatched or restricted projections.
             let mut checked = original;
             checked.native_projection_verified = true;
-            assert!(is_local_host_caller(
+            assert!(person_here(
                 &projected,
                 Some(&origin(checked.clone(), false))
             ));
@@ -243,18 +240,15 @@ async fn keyless_certified_host_steps_require_a_verified_native_projection() {
                 projected.clone().from_foreign_device(true),
                 projected.clone().delegated_to("agent"),
             ] {
-                assert!(!is_local_host_caller(
-                    &caller,
-                    Some(&origin(checked.clone(), false))
-                ));
+                assert!(!person_here(&caller, Some(&origin(checked.clone(), false))));
             }
-            assert!(!is_local_host_caller(
+            assert!(!person_here(
                 &projected,
                 Some(&origin(checked.clone(), true))
             ));
             let mut missing_certificate = checked.clone();
             missing_certificate.admitted.certificate = None;
-            assert!(!is_local_host_caller(
+            assert!(!person_here(
                 &projected,
                 Some(&origin(missing_certificate, false))
             ));
@@ -266,13 +260,13 @@ async fn keyless_certified_host_steps_require_a_verified_native_projection() {
                 .unwrap()
                 .capabilities
                 .foreign = true;
-            assert!(!is_local_host_caller(
+            assert!(!person_here(
                 &projected,
                 Some(&origin(foreign_certificate, false))
             ));
             let mut missing_presentation = checked.clone();
             missing_presentation.presentation.clear();
-            assert!(!is_local_host_caller(
+            assert!(!person_here(
                 &projected,
                 Some(&origin(missing_presentation, false))
             ));

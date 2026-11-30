@@ -495,6 +495,42 @@ view workspace_pane() {
             }
         }
     }
+    if not access.agent_devices.is_empty() {
+        ui.Section("Agents on devices") {
+            ui.Text(
+                "An agent uses a device's own settings, windows and terminals only where the device's person lets it. Your own device lets your agent on as you start it there; keep it off here and it stays off.",
+                role: .caption,
+                secondary: true,
+            )
+            for one in access.agent_devices {
+                ui.ListRow(
+                    "{agent_name(one.agent)} on {device_name(access, one.device)}",
+                    note: if one.allowed { "May use it" } else { "Kept off" },
+                    icon: .bot,
+                ) {
+                    trailing: {
+                        if one.can_change {
+                            if one.allowed {
+                                ui.Button("Keep it off", icon: .ban, size: .small) {
+                                    on press: workspace.access.set_agent_device(
+                                        id: one.id,
+                                        allowed: false,
+                                    )
+                                }
+                            } else {
+                                ui.Button("Let it use the device", size: .small) {
+                                    on press: workspace.access.set_agent_device(
+                                        id: one.id,
+                                        allowed: true,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     ui.Section("Permissions") {
         ui.Text(
             "What the workspace grants beyond a person's role: each with what it allows and whom, and the way to take it back. Only an owner or an administrator may.",
@@ -957,6 +993,17 @@ fn holder_words(holder: workspace.Holder) -> Text {
     } else if holder.cloud {
         "Reads the workspace, and so can the cloud provider"
     } else { "Reads the workspace" }
+}
+
+/// A device's name, by its key: what it calls itself where it holds the workspace, its key's
+/// start where it holds none.
+fn device_name(access: workspace.Access, device: Text) -> Text {
+    if let gov = access.governance {
+        if let found = gov.holders.find(x -> x.device == device) {
+            return found.name
+        }
+    }
+    short_id(device)
 }
 
 /// An agent's name, by the id the answers name it with.

@@ -27,7 +27,7 @@ pub(super) fn is_person_here(
     // (`Caller::through_app`): what that app may reach is the workspace's grant to decide.
     // Never another device, an agent, a bot or a Shortcut's step.
     caller.acting().is_person()
-        && super::super::provided::is_local_host_caller(caller, origin)
+        && super::super::provided::person_here(caller, origin)
         && (caller.acting().app().is_some() || caller.acting_for_person().is_none())
         && !caller.is_foreign_device()
 }

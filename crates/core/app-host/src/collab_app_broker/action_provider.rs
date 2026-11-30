@@ -1290,7 +1290,7 @@ impl AppBrokerState {
     /// [`Self::eager_catalogue`] for a caller that acts on this device whatever path brought the
     /// call: the shortcut library, whose saves are shortcuts this device runs. A call from the
     /// person's own shell carries this device's key, which alone does not say the call is local
-    /// ([`super::provided::is_local_host_caller`]); a shortcut save is, because the daemon that
+    /// ([`Self::reaches_this_device`]); a shortcut save is, because the daemon that
     /// saves it is the one that will run it, so its steps are held to what this device offers.
     pub(super) fn device_catalogue(
         &self,
@@ -1335,7 +1335,7 @@ impl AppBrokerState {
         // alone does not establish that this is a local rather than remote api.
         // A provider reaching this device alone is offered only to its own processes, and one
         // only they ask for is taken, never offered.
-        let local = on_this_device || super::provided::is_local_host_caller(caller, origin);
+        let local = on_this_device || self.reaches_this_device(caller, origin, None);
         let registered: Vec<_> = self
             .services
             .providers
@@ -1712,7 +1712,7 @@ impl AppBrokerState {
             .providers
             .as_ref()?
             .get(query.provider.as_deref()?)?;
-        let local = on_this_device || super::provided::is_local_host_caller(caller, origin);
+        let local = on_this_device || self.reaches_this_device(caller, origin, None);
         if !registered.reach.listed()
             || !(registered.reach.devices() || local)
             || application_provider(&registered.provider).is_some()

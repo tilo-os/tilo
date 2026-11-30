@@ -231,6 +231,19 @@ pub enum AccessEffect {
         #[param("allow, ask, deny, or empty to follow its admission again.")]
         answer: String,
     },
+    /// Let an agent use one device's own services (its settings, its windows, its terminals), or
+    /// keep it off them: the device's person answers for it, and a denial stands whenever the
+    /// agent is admitted again.
+    #[effect(kind = "outside", tag = tilo_actions::PERSON_ANSWERS_TAG)]
+    #[effect(label = "session-access-set-agent-device")]
+    SetAgentDevice {
+        /// The grant, by its id as the list names it.
+        #[param("The grant, by its id as the list names it.")]
+        id: String,
+        /// Whether the agent may use the device.
+        #[param("Whether the agent may use the device.")]
+        allowed: bool,
+    },
     /// Add a picture as one of the workspace's emoji, shrunk to what one keeps.
     #[effect(kind = "outside")]
     #[effect(label = "session-access-add-emoji")]
@@ -1281,6 +1294,56 @@ impl Served {
         )
     }
 
+    /// Let the agent the grant `id` names use its device, or keep it off: the same grant, given
+    /// again by the person at this desktop with the other answer. A denial is never taken away,
+    /// for a device lets its person's agent on when it finds no answer for it.
+    fn set_agent_device(&self, id: &str, allowed: bool) -> Result<Started, ApiError> {
+        let Some((agent, person, device)) = tilo_action_policy::roles::agent_device_of(id) else {
+            return Err(ApiError::InvalidArguments(format!(
+                "`{id}` names no agent's grant on a device"
+            )));
+        };
+        let held = self.handle.read(|tree| {
+            tree.active_workspace().is_some_and(|workspace| {
+                workspace
+                    .policy
+                    .grants
+                    .iter()
+                    .any(|grant| grant.id.as_str() == id)
+            })
+        });
+        if !held {
+            return Err(ApiError::Failed(t("session-access-already-gone")));
+        }
+        let answer = if allowed {
+            tilo_action_policy::Answer::Allow
+        } else {
+            tilo_action_policy::Answer::Deny
+        };
+        let (id, agent, person) = (id.to_owned(), agent.to_owned(), person.to_owned());
+        let reply = serde_json::json!({ "id": id, "allowed": allowed });
+        self.change_in_front(
+            move |workspace, writer| {
+                let grant = tilo_action_policy::roles::agent_device_grant(
+                    &workspace.policy.workspace,
+                    (&agent, &person),
+                    &device,
+                    answer,
+                    writer,
+                );
+                let mut edit =
+                    tilo_session_core::desktop::workspace_settings::PolicyEdit::default();
+                if !workspace.policy.grants.contains(&grant) {
+                    workspace.policy.grants.retain(|held| held.id != grant.id);
+                    edit.granted.push(grant.id.clone());
+                    workspace.policy.grants.push(grant);
+                }
+                Ok(edit)
+            },
+            reply,
+        )
+    }
+
     /// Return an agent's answers in `app` to its admission's.
     fn reset_agent_answers(
         &self,
@@ -1526,6 +1589,7 @@ impl Service for Served {
             } => self.grant(&subject, &permission, until),
             AccessEffect::TransferOwnership { person } => self.transfer_ownership(&person),
             AccessEffect::ReviewActivity => Ok(self.review_activity()),
+            AccessEffect::SetAgentDevice { id, allowed } => self.set_agent_device(&id, allowed),
             AccessEffect::AddEmoji { name, path } => self.add_emoji(&name, &path),
             AccessEffect::RemoveEmoji { name } => self.remove_emoji(&name),
         }
@@ -1644,6 +1708,10 @@ fn reading_of_view(
         .and_then(|workspace| documents_of(workspace, view));
     let agent_answers = tree.active_workspace().map(agent_answers_of);
     let agent_exceptions = tree.active_workspace().map(agent_exceptions_of);
+    let agent_devices = tree.active_workspace().map_or_else(
+        || Value::Array(Vec::new()),
+        |workspace| agent_devices_of(workspace, person, now),
+    );
     serde_json::json!({
         "known": !tree.workspaces.is_empty(),
         "workspaces": workspaces,
@@ -1655,6 +1723,7 @@ fn reading_of_view(
         "documents": documents,
         "agent_answers": agent_answers,
         "agent_exceptions": agent_exceptions,
+        "agent_devices": agent_devices,
     })
 }
 
@@ -1953,6 +2022,33 @@ fn agent_exceptions_of(workspace: &Workspace) -> Value {
             }));
         }
     }
+    Value::Array(rows)
+}
+
+/// The agents the workspace in front answers for on a device, each as its row lists it: the agent,
+/// its person, the device, whether it may use the device's own services, and whether `person` gave
+/// that answer, so they may give the other. A device lets its own person's agent on as it makes
+/// the agent its key; the person keeps it off here.
+fn agent_devices_of(workspace: &Workspace, person: &str, now: u64) -> Value {
+    let context = tilo_action_policy::Context::at_secs(now);
+    let rows: Vec<Value> = workspace
+        .policy
+        .grants
+        .iter()
+        .filter(|grant| grant.is_live(&context))
+        .filter_map(|grant| {
+            let (agent, of, device) =
+                tilo_action_policy::roles::agent_device_of(grant.id.as_str())?;
+            Some(serde_json::json!({
+                "id": grant.id.as_str(),
+                "agent": agent,
+                "person": of,
+                "device": hex::encode(device),
+                "allowed": grant.answer == tilo_action_policy::Answer::Allow,
+                "can_change": grant.granted_by.person_id() == Some(person),
+            }))
+        })
+        .collect();
     Value::Array(rows)
 }
 

@@ -223,6 +223,7 @@ session-access-remove-custom-role = Remove a role of the workspace's own
 session-access-set-document-access = Set who may read a document
 session-access-set-agent-answer = Answer what an agent may do in an app
 session-access-reset-agent-answers = Return an agent's answers to its admission
+session-access-set-agent-device = Let an agent use a device, or keep it off
 session-access-reset-agent-exception = Ask again before an action it was always allowed
 session-access-grant = Give someone a permission beyond their role
 session-access-grant-drives = Let an app drive one of your devices

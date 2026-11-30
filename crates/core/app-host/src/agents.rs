@@ -65,6 +65,7 @@ use tilo_workspace_service::workspaces::servers::SERVERS;
 use turn_provider::TurnProvider;
 
 pub mod agent_keys;
+pub mod agent_on_device;
 pub mod assistant;
 pub mod events;
 pub mod task_work;
@@ -1426,6 +1427,13 @@ impl ServerAgents {
             .ok_or("the ask names no person")?;
         // The person is the one whose root made the agent's key ([`agent_caller`]).
         let agent = self.agent_caller(workspace_id, &turn.agent, person).await?;
+        // A turn its person started on their own device gets that device as `tilo mcp` does:
+        // written once, from them, and never over an answer they gave the agent here since.
+        if let Err(error) =
+            agent_on_device::grant_device_once(&self.workspaces, workspace, &agent).await
+        {
+            tracing::warn!(%error, %workspace, "the agent's turn reaches nothing this device keeps");
+        }
         // Every person who asked bounds the turn: whoever made the change, and the person who
         // saved the shortcut whose trigger fired, where that is someone else. What the turn
         // does there is allowed only where all of them, and the agent's own grants, allow it.

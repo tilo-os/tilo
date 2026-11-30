@@ -801,15 +801,88 @@ pub fn drives(
     kind: Option<tilo_action_types::ActionKind>,
     cx: &Context<'_>,
 ) -> bool {
+    reaches_device(
+        grants,
+        (workspace, &Grantee::app(app.to_owned()), device),
+        None,
+        kind,
+        cx,
+    )
+}
+
+/// Whether `grants`, a workspace's, let `grantee` reach `device` in `workspace` now: a live grant
+/// allowing it on the device's node ([`device_resource`]), of `kind` where a call of that kind is
+/// decided, of any kind where only whether it reaches the device at all is, and no live grant
+/// denying it there. A device belongs to its person: nobody reaches the services it keeps for
+/// them by being on it or by a role in a workspace, only by a grant naming them on that device.
+/// With `given_by`, only an allowing grant that person gave counts: the device's own person, so a
+/// member never lets their agent onto someone else's device; a denial counts whoever wrote it.
+#[must_use]
+pub fn reaches_device(
+    grants: &[Grant],
+    (workspace, grantee, device): (&str, &Grantee, &[u8; 32]),
+    given_by: Option<&str>,
+    kind: Option<tilo_action_types::ActionKind>,
+    cx: &Context<'_>,
+) -> bool {
     let node = TreePath::workspace(workspace).resource(device_resource(device));
-    let grantee = Grantee::app(app.to_owned());
-    grants.iter().any(|grant| {
-        grant.grantee == grantee
-            && grant.node == node
-            && grant.answer == Answer::Allow
-            && kind.is_none_or(|kind| grant.kinds.contains(kind))
-            && grant.is_live(cx)
-    })
+    let on_the_device = |answer: Answer, by: Option<&str>| {
+        grants.iter().any(|grant| {
+            grant.grantee == *grantee
+                && grant.node == node
+                && grant.answer == answer
+                && by.is_none_or(|by| grant.granted_by.person_id() == Some(by))
+                && kind.is_none_or(|kind| grant.kinds.contains(kind))
+                && grant.is_live(cx)
+        })
+    };
+    on_the_device(Answer::Allow, given_by) && !on_the_device(Answer::Deny, None)
+}
+
+/// The id of the grant letting `agent`, acting for `person`, reach `device`: one per agent and
+/// device, so the person's answer replaces it rather than adding a second.
+#[must_use]
+pub fn agent_device_grant_id(agent: &str, person: &str, device: &[u8; 32]) -> GrantId {
+    GrantId(format!(
+        "device-agent:{}:{}",
+        crate::agent_answers::agent_key(agent, person),
+        hex::encode(device)
+    ))
+}
+
+/// The agent, its person and the device a grant id names, when it names a grant letting an
+/// agent reach a device ([`agent_device_grant_id`]).
+#[must_use]
+pub fn agent_device_of(id: &str) -> Option<(&str, &str, [u8; 32])> {
+    let rest = id.strip_prefix("device-agent:")?;
+    let (agent_key, device) = rest.rsplit_once(':')?;
+    let (person, agent) = agent_key.split_once('/')?;
+    let device = <[u8; 32]>::try_from(hex::decode(device).ok()?).ok()?;
+    (!person.is_empty() && !agent.is_empty()).then_some((agent, person, device))
+}
+
+/// The grant giving `agent`, acting for `person`, `answer` on `device` in `workspace`, given by
+/// `given_by`: allowed by the device's own person, the device's services (its settings, its
+/// session's layout, its terminals) reach the agent as far as that person's own reach there;
+/// denied, they never do, and nothing that admits the agent again allows it. An ordinary grant
+/// on the device's node ([`device_resource`]), listed in Access and answered there.
+#[must_use]
+pub fn agent_device_grant(
+    workspace: &str,
+    (agent, person): (&str, &str),
+    device: &[u8; 32],
+    answer: Answer,
+    given_by: &str,
+) -> Grant {
+    Grant {
+        id: agent_device_grant_id(agent, person, device),
+        grantee: Grantee::agent(agent, person),
+        node: TreePath::workspace(workspace).resource(device_resource(device)),
+        kinds: KindSet::ALL,
+        answer,
+        lifetime: Lifetime::UntilRevoked,
+        granted_by: Grantee::person(given_by.to_owned()),
+    }
 }
 
 /// The device a grant node names, when it is a device's own resource ([`device_resource`]): the

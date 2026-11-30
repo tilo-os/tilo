@@ -5420,6 +5420,14 @@ mod surface_tests {
                 "kind": "read",
             },
             {
+                "id": "set-agent-device",
+                "kind": "outside",
+                "params": [
+                    { "name": "id", "required": true, "schema": { "type": "string" } },
+                    { "name": "allowed", "required": true, "schema": { "type": "boolean" } },
+                ],
+            },
+            {
                 "id": "add-emoji",
                 "kind": "outside",
                 "params": [
@@ -5480,6 +5488,11 @@ mod surface_tests {
             {
                 "path": "agent_exceptions",
                 "type": { "list": { "named": "AgentException" } },
+                "readonly": true,
+            },
+            {
+                "path": "agent_devices",
+                "type": { "list": { "named": "AgentDevice" } },
                 "readonly": true,
             },
             {
@@ -5753,6 +5766,18 @@ mod surface_tests {
                     { "name": "app", "type": "text", "title": "The app whose action it is." },
                     { "name": "kind", "type": "text", "title": "The kind of the action: read, change or outside." },
                     { "name": "action", "type": "text", "title": "The action, by its id." },
+                ],
+            },
+            {
+                "name": "AgentDevice",
+                "doc": "Whether an agent may use one device's own services: its settings, its windows, its terminals.",
+                "fields": [
+                    { "name": "id", "type": "text", "title": "The grant, by its id." },
+                    { "name": "agent", "type": "text", "title": "The agent, by its id." },
+                    { "name": "person", "type": "text", "title": "The person it works for, by their person id." },
+                    { "name": "device", "type": "text", "title": "The device, by its key in hex." },
+                    { "name": "allowed", "type": "bool", "title": "Whether the agent may use the device." },
+                    { "name": "can_change", "type": "bool", "title": "Whether the person reading gave the answer, so may give the other." },
                 ],
             },
         ])

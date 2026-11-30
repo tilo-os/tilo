@@ -33,6 +33,11 @@ pub trait CertificateAuthority: Send + Sync {
     fn device(&self) -> Option<[u8; 32]> {
         None
     }
+    /// The root of the person this host's device is: whose own device it is. `None` on a host
+    /// that runs on no computer of its own.
+    fn person(&self) -> Option<[u8; 32]> {
+        None
+    }
     /// The certificate this host's own device holds, which it acts under itself before anyone
     /// signs in here: in a workspace that names its person owner or administrator. `None` on a
     /// host whose device does not act as itself.

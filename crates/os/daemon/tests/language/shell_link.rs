@@ -924,3 +924,367 @@ fn tilo_do_and_an_agent_reach_what_the_session_serves_at_the_daemons_socket() {
         session.stop().unwrap();
     });
 }
+
+/// The answer `grant` gives an agent on a device, written into the workspace as its person's.
+async fn answered(host: &host::Host, grant: tilo_action_policy::Grant) {
+    host.daemon()
+        .workspaces()
+        .commit_own_change(
+            host.workspace(),
+            WorkspaceMembershipCommand::Member {
+                change: Change::Grant(grant),
+            },
+            None,
+        )
+        .await
+        .expect("the workspace takes the person's answer for their agent");
+}
+
+/// The answer the workspace holds for `agent` on this device, if any.
+async fn answer_here(host: &host::Host, agent: &str) -> Option<Answer> {
+    let id = tilo_action_policy::roles::agent_device_grant_id(
+        agent,
+        host.person(),
+        &host.daemon().workspaces().device_cert().device_public_key,
+    );
+    let policy = host
+        .daemon()
+        .workspaces()
+        .policy_of(host.workspace())
+        .await
+        .expect("the daemon holds the workspace");
+    policy
+        .grants
+        .iter()
+        .find(|grant| grant.id == id)
+        .map(|grant| grant.answer)
+}
+
+/// What `agent` is told setting the appearance through the person's seat: what it answered, and
+/// whether it failed.
+async fn sets_mode<H: ActionProvider + Send + Sync + 'static>(
+    agent: &host::Agent<H>,
+    echo: &str,
+) -> (String, bool) {
+    host::said(
+        &agent
+            .tool(
+                "tilo_do",
+                &json!({"path": format!("{APPEARANCE}#set-mode"), "args": {"echo": echo}}),
+            )
+            .await,
+    )
+}
+
+/// Whether `agent` is listed the appearance's setter.
+async fn lists_set_mode<H: ActionProvider + Send + Sync + 'static>(agent: &host::Agent<H>) -> bool {
+    let (listed, failed) = host::said(&agent.tool("tilo_ls", &json!({"path": APPEARANCE})).await);
+    !failed && listed.contains("set-mode")
+}
+
+/// The device a person's agent runs on is theirs, and admitting it there under their session is
+/// their act: it gets the services this device keeps for them (their settings, their session's
+/// layout) as a grant from them, which Access lists. Once they keep it off, it neither lists nor
+/// calls them, and admitting it again never lets it back.
+#[test]
+fn an_agent_its_person_starts_here_reaches_this_device_until_they_keep_it_off() {
+    host::run(|host| async move {
+        let shell = shell_of(&host);
+        let page = offered(SETTINGS, ui::apps::SETTINGS, APPEARANCE, "set-mode");
+        let settings = echoing(page.clone());
+        let _settings = shell
+            .provide(
+                SETTINGS,
+                &page,
+                Arc::clone(&settings) as _,
+                tilo_action_calls::serve,
+            )
+            .await
+            .unwrap();
+        let board_page = offered(BOARD, "so.tilo.shell", "board/notes", "pin-note");
+        let board = echoing(board_page.clone());
+        let _board = shell
+            .provide(
+                BOARD,
+                &board_page,
+                Arc::clone(&board) as _,
+                tilo_action_calls::serve,
+            )
+            .await
+            .unwrap();
+        let agent = host.agent();
+        let named = mcp_agent(host.person());
+        assert_eq!(
+            answer_here(&host, &named).await,
+            Some(Answer::Allow),
+            "admitting their agent on their own device grants it the device, from them"
+        );
+        assert!(
+            lists_set_mode(&agent).await,
+            "the agent is listed its settings"
+        );
+        let (done, failed) = sets_mode(&agent, "light").await;
+        assert!(
+            !failed && done.contains("light"),
+            "the agent sets them: {done}"
+        );
+        let (pinned, failed) = host::said(
+            &agent
+                .tool(
+                    "tilo_do",
+                    &json!({"path": "shell/board/notes#pin-note", "args": {"echo": "pinned"}}),
+                )
+                .await,
+        );
+        assert!(
+            !failed && pinned.contains("pinned"),
+            "the agent reaches the session's own actions: {pinned}"
+        );
+
+        let device = host.daemon().workspaces().device_cert().device_public_key;
+        answered(
+            &host,
+            tilo_action_policy::roles::agent_device_grant(
+                host.workspace(),
+                (&named, host.person()),
+                &device,
+                Answer::Deny,
+                host.person(),
+            ),
+        )
+        .await;
+        assert!(
+            !lists_set_mode(&agent).await,
+            "an agent kept off is listed nothing this device keeps"
+        );
+        let (refused, failed) = sets_mode(&agent, "dark").await;
+        assert!(failed, "an agent kept off is refused: {refused}");
+        assert_eq!(settings.asked().len(), 1, "the seat was not asked again");
+
+        let again = host.agent();
+        assert_eq!(
+            answer_here(&host, &named).await,
+            Some(Answer::Deny),
+            "admitting the agent again leaves the person's answer as it is"
+        );
+        let (refused, failed) = sets_mode(&again, "dark").await;
+        assert!(failed, "admitted again, it is still kept off: {refused}");
+        assert_eq!(settings.asked().len(), 1, "the seat was not asked again");
+    });
+}
+
+/// Whether an agent may use the device is its person's answer alone: an agent kept off that calls
+/// the action letting itself back on, from wherever it reaches it, is refused, the provider never
+/// asked and its grant unchanged, while the person's own call of it goes through.
+#[test]
+fn an_agent_cannot_let_itself_onto_the_device() {
+    host::run(|host| async move {
+        const ACCESS: &str = "session.access";
+        let shell = shell_of(&host);
+        let mut page = offered(ACCESS, "so.tilo.shell", "access/agents", "set-agent-device");
+        for row in &mut page.rows {
+            if let Some(descriptor) = row.action.as_mut() {
+                descriptor.contract.kind = tilo_actions::ActionKind::Outside;
+                descriptor
+                    .contract
+                    .tags
+                    .push(tilo_actions::PERSON_ANSWERS_TAG.to_owned());
+            }
+        }
+        let access = echoing(page.clone());
+        let _access = shell
+            .provide(
+                ACCESS,
+                &page,
+                Arc::clone(&access) as _,
+                tilo_action_calls::serve,
+            )
+            .await
+            .unwrap();
+        let board_page = offered(BOARD, "so.tilo.shell", "board/notes", "pin-note");
+        let board = echoing(board_page.clone());
+        let _board = shell
+            .provide(
+                BOARD,
+                &board_page,
+                Arc::clone(&board) as _,
+                tilo_action_calls::serve,
+            )
+            .await
+            .unwrap();
+        let agent = host.agent();
+        let named = mcp_agent(host.person());
+        let call = |path: &'static str| {
+            let agent = &agent;
+            async move {
+                host::said(
+                    &agent
+                        .tool("tilo_do", &json!({"path": path, "args": {"echo": "on"}}))
+                        .await,
+                )
+            }
+        };
+        let (pinned, failed) = call("shell/board/notes#pin-note").await;
+        assert!(
+            !failed && pinned.contains("on"),
+            "the agent reaches the session's own actions: {pinned}"
+        );
+        let (refused, failed) = call("shell/access/agents#set-agent-device").await;
+        assert!(failed, "an agent does not answer for its own reach: {refused}");
+        assert!(access.asked().is_empty(), "the provider was never asked");
+
+        let device = host.daemon().workspaces().device_cert().device_public_key;
+        answered(
+            &host,
+            tilo_action_policy::roles::agent_device_grant(
+                host.workspace(),
+                (&named, host.person()),
+                &device,
+                Answer::Deny,
+                host.person(),
+            ),
+        )
+        .await;
+        let (refused, failed) = call("shell/access/agents#set-agent-device").await;
+        assert!(failed, "kept off, it cannot let itself back on: {refused}");
+        assert!(access.asked().is_empty(), "the provider was never asked");
+        assert_eq!(
+            answer_here(&host, &named).await,
+            Some(Answer::Deny),
+            "nothing was written: the person's answer stands"
+        );
+
+        // The person's own call of it is theirs to make.
+        let (own, person) = host
+            .daemon()
+            .own_shell_in(host.workspace())
+            .expect("the person's shell reaches their workspace");
+        let receipt = own
+            .invoke(
+                &person,
+                host::call(
+                    ACCESS,
+                    ActionAddress::new("access/agents", "set-agent-device"),
+                    &json!({"echo": "on"}),
+                ),
+            )
+            .await
+            .expect("the dispatch answers")
+            .unwrap_or_else(|error| panic!("the person's own call is taken: {error:?}"));
+        assert!(
+            !matches!(receipt.status, ReceiptStatus::Rejected { .. }),
+            "the person's own call goes through: {receipt:?}"
+        );
+        assert_eq!(access.asked().len(), 1, "the provider answered the person");
+    });
+}
+
+/// Where an agent runs grants it nothing: a turn of the person's agent this device makes no grant
+/// for (as a server runs a member's turns) reaches none of what the device keeps, a grant on
+/// another device of theirs does not reach this one, and a grant here from anyone but this
+/// device's person counts for nothing. The device's person granting it here lets it in.
+#[test]
+fn an_agent_reaches_this_device_only_by_its_persons_grant_here() {
+    host::run(|host| async move {
+        let shell = shell_of(&host);
+        let page = offered(SETTINGS, ui::apps::SETTINGS, APPEARANCE, "set-mode");
+        let settings = echoing(page.clone());
+        let _settings = shell
+            .provide(
+                SETTINGS,
+                &page,
+                Arc::clone(&settings) as _,
+                tilo_action_calls::serve,
+            )
+            .await
+            .unwrap();
+        // The person's agent, made in the workspace as the Assistant app makes one.
+        crate::language::hosted_turns::make_scout(&host).await;
+        let turn = host.turn_agent("scout", "Scout");
+        assert!(
+            !lists_set_mode(&turn).await,
+            "an agent with no grant here is listed nothing this device keeps"
+        );
+        let (refused, failed) = sets_mode(&turn, "light").await;
+        assert!(failed, "an agent with no grant here is refused: {refused}");
+
+        answered(
+            &host,
+            tilo_action_policy::roles::agent_device_grant(
+                host.workspace(),
+                ("scout", host.person()),
+                &[7; 32],
+                Answer::Allow,
+                host.person(),
+            ),
+        )
+        .await;
+        let (refused, failed) = sets_mode(&turn, "light").await;
+        assert!(
+            failed,
+            "a grant on another device reaches nothing here: {refused}"
+        );
+        assert!(settings.asked().is_empty(), "the seat was never asked");
+
+        let device = host.daemon().workspaces().device_cert().device_public_key;
+        answered(
+            &host,
+            tilo_action_policy::roles::agent_device_grant(
+                host.workspace(),
+                ("scout", host.person()),
+                &device,
+                Answer::Allow,
+                host.person(),
+            ),
+        )
+        .await;
+        assert!(
+            lists_set_mode(&turn).await,
+            "granted here, it is listed them"
+        );
+        let (done, failed) = sets_mode(&turn, "light").await;
+        assert!(
+            !failed && done.contains("light"),
+            "granted here, it sets them: {done}"
+        );
+    });
+}
+
+/// A device that is not the agent's person's own writes them no grant when it makes their agent
+/// its key, as a server running a member's turns does: the member's agent reaches what the
+/// server keeps only once the server's person grants it.
+#[test]
+fn a_device_not_the_agents_persons_own_grants_it_nothing() {
+    host::run(|host| async move {
+        let member: [u8; 32] = [9; 32];
+        let caller = Caller::delegated_agent("their-agent", member, [10; 32])
+            .in_workspace(host.workspace().to_owned());
+        let granted = tilo_app_host::agents::agent_on_device::grant_device_once(
+            host.daemon().workspaces(),
+            host.workspace(),
+            &caller,
+        )
+        .await
+        .expect("the workspace is read");
+        assert!(
+            !granted,
+            "a device not the member's own grants their agent nothing"
+        );
+        let policy = host
+            .daemon()
+            .workspaces()
+            .policy_of(host.workspace())
+            .await
+            .unwrap();
+        assert!(
+            policy
+                .grants
+                .iter()
+                .all(
+                    |grant| tilo_action_policy::roles::agent_device_of(grant.id.as_str())
+                        .is_none_or(|(agent, _, _)| agent != "their-agent")
+                ),
+            "no grant for the member's agent on this device"
+        );
+    });
+}

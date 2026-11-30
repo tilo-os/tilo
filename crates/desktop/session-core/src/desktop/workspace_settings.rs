@@ -967,6 +967,10 @@ fn listed_capabilities(ws: &Workspace) -> Vec<(GrantRecipient, Listed<'_>)> {
                 // there, and lists as a grant here never.
                 let outside_capability =
                     tilo_action_policy::roles::outside_capability_of(grant.id.as_str()).is_some();
+                // An agent's answer on a device lists with the agent, where its person denies
+                // it: taking it away would let the device grant it again.
+                let agent_device =
+                    tilo_action_policy::roles::agent_device_of(grant.id.as_str()).is_some();
                 // What visitors may do is the entry's setting, shown there.
                 let entry = grant.grantee == Grantee::AnyKey;
                 // An app keeps its own records while it is installed: installing and
@@ -976,6 +980,7 @@ fn listed_capabilities(ws: &Workspace) -> Vec<(GrantRecipient, Listed<'_>)> {
                     && !admission
                     && !document_access
                     && !outside_capability
+                    && !agent_device
                     && !entry
                     && !own_records
             })

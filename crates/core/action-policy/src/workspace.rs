@@ -1331,7 +1331,9 @@ impl WorkspacePolicy {
         // agent needs no governance there, so a stop
         // ([`crate::agent_answers::stop_grant`]) works in a workspace they do
         // not administer.
-        if self.answers_for_own_agent(actor_person, change) {
+        if self.answers_for_own_agent(actor_person, change)
+            || self.own_agent_on_a_device(actor_person, change)
+        {
             self.check_not_held_off(actor, cx)?;
             return Ok(Vec::new());
         }
@@ -1458,6 +1460,28 @@ impl WorkspacePolicy {
             && !crate::is_session_answer(grant)
             && crate::agent_answers::is_answer(grant)
             && grant.id.as_str().starts_with(&own)
+    }
+
+    /// Whether `change` is `actor_person` letting an agent of their own onto a device, or keeping
+    /// it off ([`roles::agent_device_grant`]): their say over their own agent, which needs no
+    /// governance grant. It lets the agent onto no one else's device, for a device reads only the
+    /// grants its own person gave it ([`roles::reaches_device`]).
+    fn own_agent_on_a_device(&self, actor_person: &str, change: &Change) -> bool {
+        let Change::Grant(grant) = change else {
+            return false;
+        };
+        let Some((agent, person, device)) = roles::agent_device_of(grant.id.as_str()) else {
+            return false;
+        };
+        person == actor_person
+            && *grant
+                == roles::agent_device_grant(
+                    &self.workspace,
+                    (agent, person),
+                    &device,
+                    grant.answer,
+                    actor_person,
+                )
     }
 
     /// Applies a governance change made by `actor_person` through `actor`.
@@ -1773,7 +1797,12 @@ impl WorkspacePolicy {
                 self.check_restriction(actor_person, person, *until_ms, cx)
             }
             Change::Unrestrict { person } => self.check_restriction_lift(actor_person, person, cx),
-            Change::Grant(grant) => self.check_new_grant(actor, grant, cx),
+            // A person's own agent on a device answers to the device's person, not to a role in
+            // the workspace: what the person holds on the device's node does not bound it.
+            Change::Grant(grant) => {
+                let own_agent = self.own_agent_on_a_device(actor_person, change);
+                self.check_new_grant(actor, grant, cx, !own_agent)
+            }
             Change::Revoke(id) => self.check_revocation(id),
             Change::DefineRole { id, name } => Self::check_role_definition(id, name),
             Change::RemoveRole { id } => self.require_custom_role(id),
@@ -2059,6 +2088,7 @@ impl WorkspacePolicy {
         actor: &Authority<'_>,
         grant: &Grant,
         cx: &Context<'_>,
+        within_actor: bool,
     ) -> Result<(), Refusal> {
         // What a visitor may do is the entry's to say ([`crate::EntryPolicy::visitor_grants`]),
         // never a grant someone writes.
@@ -2082,6 +2112,9 @@ impl WorkspacePolicy {
                 return Ok(());
             }
             return Err(Refusal::DuplicateGrant(grant.id.clone()));
+        }
+        if !within_actor {
+            return Ok(());
         }
         Self::check_within(actor, grant, cx)
     }

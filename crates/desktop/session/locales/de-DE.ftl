@@ -232,6 +232,7 @@ session-access-remove-custom-role = Eine eigene Rolle des Arbeitsbereichs entfer
 session-access-set-document-access = Festlegen, wer ein Dokument lesen darf
 session-access-set-agent-answer = Beantworten, was ein Agent in einer App tun darf
 session-access-reset-agent-answers = Die Antworten eines Agenten auf seine Zulassung zurückstellen
+session-access-set-agent-device = Einen Agenten ein Gerät nutzen lassen oder davon fernhalten
 session-access-reset-agent-exception = Vor einer immer erlaubten Aktion wieder fragen
 session-access-grant = Jemandem eine Berechtigung über seine Rolle hinaus geben
 session-access-grant-drives = Einer App erlauben, eines deiner Geräte zu steuern

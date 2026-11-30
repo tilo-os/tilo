@@ -787,6 +787,12 @@ impl ResultSpec {
 /// what reading needs and runs only on the device of whoever starts it.
 pub const ATTENDED_TAG: &str = "tilo.attended";
 
+/// The contract tag of an action by which a person answers for who reaches them: whether an agent
+/// of theirs may use their device, or search their home folder there. Only the person, by their
+/// own call on their own device, runs it. An agent, a key or a program acting for them is refused
+/// and never asked: what it would answer is its own reach.
+pub const PERSON_ANSWERS_TAG: &str = "tilo.person-answers";
+
 /// The contract tag of an effect that only changes what is on the screen it is
 /// invoked on, as its app declares it (`#[effect(screen)]`): a form it opens, a
 /// panel or a place it shows. It reads and answers nothing. Only the person at
@@ -1080,6 +1086,11 @@ impl ActionContract {
     /// nothing shared. See [`OWN_DEVICE_SCOPE`].
     pub fn is_own_device(&self) -> bool {
         self.tags.iter().any(|tag| tag == OWN_DEVICE_SCOPE)
+    }
+
+    /// Whether only the person, by their own call, runs the action. See [`PERSON_ANSWERS_TAG`].
+    pub fn person_answers(&self) -> bool {
+        self.tags.iter().any(|tag| tag == PERSON_ANSWERS_TAG)
     }
 
     /// Whether the action needs its person attending. See [`ATTENDED_TAG`].

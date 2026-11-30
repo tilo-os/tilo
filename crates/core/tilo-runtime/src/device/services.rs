@@ -7698,6 +7698,27 @@ impl RuntimeActionProvider {
         self.agent_session_as(admission, policy_time, agent, None)
     }
 
+    /// On a device of the person's own, the agent they admit here under their session gets this
+    /// device, as their act: written once, and never over an answer they gave it since.
+    fn grant_this_device(&self, workspace: &str, agent: &Caller) {
+        let (record, named, listed) = (
+            Arc::clone(&self.workspaces),
+            workspace.to_owned(),
+            agent.clone(),
+        );
+        let granted = block_on_owned(async move {
+            tilo_app_host::agents::agent_on_device::grant_device_once(
+                record.copies(),
+                &named,
+                &listed,
+            )
+            .await
+        });
+        if let Err(error) = granted {
+            tracing::warn!(%error, %workspace, "the agent reaches nothing this device keeps");
+        }
+    }
+
     /// [`Self::agent_session_of`], the run admitting the agent as `carried` names it where it
     /// is given: the agent the person's shell admitted under the key this device made it, whose
     /// connection the shell names in its own words (its session there, the name it goes by).
@@ -7782,6 +7803,7 @@ impl RuntimeActionProvider {
                 .await
         })
         .map_err(|why| io::Error::other(format!("the agent can't act in this workspace: {why}")))?;
+        self.grant_this_device(workspace, &agent);
         // Once listed, the agent's calls are a run of the person's admission, delegated to this
         // agent: what owns a host action they start, rechecked against the workspace's record of
         // its agents. The agent's signature on each call is checked too, but never stands in for
@@ -9370,6 +9392,10 @@ impl tilo_app_host::certificate_authority::CertificateAuthority for Certificates
 
     fn device(&self) -> Option<[u8; 32]> {
         Some(self.held().ok()?.device_cert().device_public_key)
+    }
+
+    fn person(&self) -> Option<[u8; 32]> {
+        Some(self.held().ok()?.device_cert().user_public_key)
     }
 
     fn authorize_join(&self, workspace: uuid::Uuid, cert: &DeviceCert) -> Result<(), String> {
