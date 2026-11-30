@@ -3181,4 +3181,91 @@ mod tests {
             side.html()
         );
     }
+
+    /// A dispatch that names these people, as the broker a page's run goes through does.
+    struct Roster(Vec<Here>);
+
+    impl tilo_actions::remote::ActionProvider for Roster {
+        fn query(
+            &self,
+            _caller: &Caller,
+            _query: CatalogueQuery,
+        ) -> Pending<Result<tilo_actions::remote::CataloguePage, ActionCallError>> {
+            Pending::ready(Ok(tilo_actions::remote::CataloguePage::default()))
+        }
+
+        fn invoke(
+            &self,
+            _caller: &Caller,
+            _request: InvokeRequest,
+        ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+            Pending::ready(Err(ActionCallError::UnknownAction))
+        }
+
+        fn here(&self, _caller: &Caller) -> Option<Vec<Here>> {
+            Some(self.0.clone())
+        }
+
+        fn observe(
+            &self,
+            _caller: &Caller,
+            _id: &tilo_actions::InvocationId,
+        ) -> Option<tilo_actions::remote::InvocationState> {
+            None
+        }
+
+        fn cancel(
+            &self,
+            _caller: &Caller,
+            _id: &tilo_actions::InvocationId,
+        ) -> Pending<Result<(), ActionCallError>> {
+            Pending::ready(Err(ActionCallError::UnknownAction))
+        }
+    }
+
+    /// The live presence a page reads.
+    struct Live(Vec<Present>);
+
+    impl PagePresence for Live {
+        fn present(&self, _workspace: &str) -> Vec<Present> {
+            self.0.clone()
+        }
+
+        fn moved(&self) -> Arc<tokio::sync::Notify> {
+            Arc::new(tokio::sync::Notify::new())
+        }
+    }
+
+    #[test]
+    fn the_people_read_the_pages_dispatch_and_its_live_presence() {
+        const WORKSPACE: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        let pages = Pages::default();
+        pages.presence_through(Arc::new(Live(vec![said(
+            "check",
+            Some("grant-key"),
+            Some("bo-root"),
+            true,
+            "Looking at the apps",
+        )])));
+        let host: SessionHost = Arc::new(Roster(vec![
+            member("bo-root", "Bo", "person"),
+            member("agent:bo-root/grant-key", "Reviewer", "agent"),
+        ]));
+        let caller = Caller::local_person("bo-root").in_workspace(WORKSPACE);
+        let workspace = WorkspaceId::parse(WORKSPACE).expect("a workspace id");
+        let html = pages.0.people(workspace, &host, &caller);
+        assert!(
+            html.contains(
+                "<li class=\"tilo-person\" data-present>\
+                 <span class=\"tilo-person-name\">Reviewer</span>\
+                 <span class=\"tilo-person-kind\">agent</span>\
+                 <span class=\"tilo-person-what\">Looking at the apps</span></li>"
+            ),
+            "the page's people come from its dispatch and the live presence: {html}"
+        );
+        assert!(
+            html.contains("<h2 class=\"tilo-people-count\">1 here</h2>"),
+            "{html}"
+        );
+    }
 }

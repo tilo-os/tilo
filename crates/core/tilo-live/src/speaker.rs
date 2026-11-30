@@ -72,13 +72,15 @@ struct State {
 }
 
 impl State {
-    /// The device's word: none while nobody is there, neither a person's shell nor a call one of
-    /// its apps joined.
+    /// The device's word: none while nobody is there, neither a person's shell, a call one of
+    /// its apps joined, nor a run it speaks for — an agent working here is someone at it.
     fn own(&self) -> Option<Own> {
         let mut own = match (&self.shell, &self.joined) {
             (Some(shell), _) => shell.clone(),
             (None, Some(_)) => self.base.clone(),
-            (None, None) if !self.personas.is_empty() => self.base.clone(),
+            (None, None) if !self.personas.is_empty() || !self.agents.is_empty() => {
+                self.base.clone()
+            }
             (None, None) => return None,
         };
         own.apps.extend(self.apps.iter().cloned());
@@ -224,6 +226,11 @@ impl Speaker {
             let mut state = self.state.lock_recover();
             let moved = state.agents != agents;
             if moved {
+                state.agents = agents;
+                // A device that speaks for a run is at it: it says it is here before it says
+                // the run, so a member's board takes the run from a device it knows is here.
+                state.say();
+                let agents = std::mem::take(&mut state.agents);
                 state.board.speak_for(&agents);
                 state.agents = agents;
             }

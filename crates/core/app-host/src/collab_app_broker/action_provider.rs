@@ -352,6 +352,12 @@ impl tilo_actions::remote::ActionProvider for BrokerApi {
     ) -> tilo_actions::remote::Pending<Result<(), ActionCallError>> {
         self.state.action_cancel(caller, id)
     }
+
+    /// Who is in the workspace, as its membership names them: the roster a
+    /// page drawing its people reads through this run.
+    fn here(&self, caller: &Caller) -> Option<Vec<tilo_actions::remote::Here>> {
+        self.state.here(caller)
+    }
 }
 
 /// An application's calls, as the device's registry answers them ([`AppCalls`]): the admission

@@ -1051,6 +1051,26 @@ fn an_unchanged_surface_republish_moves_no_generation() {
     );
 }
 
+/// A run of a member's device reads who is in its workspace through its dispatch: the roster a
+/// page's people section draws. The run's provider answered nobody, so such a page drew a
+/// People heading and no rows at all.
+#[test]
+fn a_run_reads_who_is_in_its_workspace_through_its_dispatch() {
+    use tilo_actions::remote::{ActionProvider as _, Caller};
+
+    let fixture = local_directory_fixture();
+    let caller = Caller::local_person("fixture-owner").in_workspace(fixture.cluster_id.clone());
+    let run = super::action_provider::BrokerApi::for_run(Arc::clone(&fixture.state), None);
+    let here = run
+        .here(&caller)
+        .expect("a run of the workspace's person reads its roster");
+    assert!(
+        here.iter()
+            .any(|row| row.who == "fixture-owner" && row.name == "fixture-owner"),
+        "the person is a row of it: {here:?}"
+    );
+}
+
 #[cfg(test)]
 mod durable_admission_tests;
 
