@@ -93,8 +93,6 @@ mod record_reads_tests;
 // serves.
 #[cfg(test)]
 tilo_automerge_isolate::test_worker!();
-#[cfg(test)]
-mod test_owner;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 

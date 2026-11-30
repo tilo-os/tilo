@@ -101,7 +101,7 @@ async fn signed_native_facade_runs_host_steps_with_original_certified_ownership(
     tokio::task::LocalSet::new()
         .run_until(async {
             use tilo_server_protocol::device_tickets;
-            let env = Environment::new(true);
+            let env = Environment::new(true).await;
             let started = Arc::new(Mutex::new(Vec::new()));
             let providers = tilo_workspace_service::workspaces::providers::Providers::default();
             providers.provide(
@@ -203,7 +203,7 @@ async fn keyless_certified_host_steps_require_a_verified_native_projection() {
                 provided::person_here, published_invocation::InvocationCaller,
             };
             use tilo_actions::remote::Caller;
-            let env = Environment::new(true);
+            let env = Environment::new(true).await;
             let rig = Rig::new(&env).await;
             let (signed, evidence) = local_host_evidence(&env);
             let original = rig
@@ -313,7 +313,7 @@ impl crate::services::WorkspaceGovernanceServices for NativeFacadeGovernance {
 async fn signed_native_facade_preserves_physical_intent_without_lending_it_to_other_apis() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let env = Environment::new(true);
+            let env = Environment::new(true).await;
             let governance = Arc::new(NativeFacadeGovernance::default());
             let rig = Rig::with_services(
                 &env,
@@ -392,7 +392,7 @@ async fn signed_native_facade_preserves_physical_intent_without_lending_it_to_ot
 async fn signed_caller_without_protected_local_person_cannot_acquire_physical_intent() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let env = Environment::new(true);
+            let env = Environment::new(true).await;
             let rig = Rig::new(&env).await;
             let (caller, evidence) = local_host_evidence(&env);
             assert!(

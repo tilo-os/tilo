@@ -105,15 +105,15 @@ impl Fixture {
             tilo_identity::provisioning::IdentityStorage::Files,
         )
         .unwrap();
-        let owner =
-            crate::test_owner::SessionOwner::initialize(&scratch.path().join("owner")).unwrap();
-        let certificate = owner.device();
+        let root = ed25519_dalek::SigningKey::from_bytes(&rand::random());
+        let (signing_key, certificate) = tilo_workspace_service::workspaces::fixtures::device_cert(
+            &root,
+            "Governing device",
+            tilo_user_identity::DeviceCapabilities::primary(),
+        );
         // The evidence this host admits is signed as its device, as a host that opened its
         // workspaces names it.
-        tilo_invocation_journal::serve_as(
-            certificate.clone(),
-            Arc::new(owner.signing_key().clone()),
-        );
+        tilo_invocation_journal::serve_as(certificate.clone(), Arc::new(signing_key.clone()));
         let (clock, _control) = crate::policy_clock::OwnerPolicyClock::for_test(
             certificate.issued_at_ns.saturating_add(1_000_000_000),
         );
@@ -182,7 +182,7 @@ impl Fixture {
                 &workspace_id,
                 &mut shortcut,
                 &certificate,
-                owner.signing_key(),
+                &signing_key,
             )
             .unwrap();
             *saved = tilo_automation::SavedShortcut::encode(&shortcut);

@@ -37,7 +37,7 @@ const SESSION: &str = "so.tilo.session/agent-session/release";
 /// The grant admitting the fixture's agent to read the workspace.
 const AGENT_GRANT: &str = "agent-member:scribe";
 fn workspace_id() -> tilo_desktop_model::WorkspaceId {
-    tilo_desktop_model::WorkspaceId::parse(tilo_peer_state::owner::testing::WORKSPACE).unwrap()
+    tilo_desktop_model::WorkspaceId::parse(crate::test_support::HOSTED_WORKSPACE).unwrap()
 }
 impl crate::services::AgentRoster for Native {
     fn listed(&self, _: &str) -> Vec<crate::services::ListedAgent> {

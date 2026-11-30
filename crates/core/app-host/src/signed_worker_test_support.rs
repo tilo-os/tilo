@@ -316,7 +316,6 @@ pub struct OriginalWorkspace {
     pub authority: Arc<CurrentHost>,
     pub directories: Rc<LocalActionDirectoryRegistry>,
     _clock: crate::policy_clock::OwnerPolicyClock,
-    _owner_mailbox: crate::test_owner::writes::OwnerCommitMailbox,
     /// The host's home and device key, kept for as long as the host lives.
     _home: crate::test_support::ProvisionedHome,
 }
@@ -425,9 +424,8 @@ impl OriginalWorkspace {
             Some(persist_path.unwrap_or_else(|| home.root().join("workspace.json")));
         let membership = tree.shared();
         let fanout = Arc::new(FanoutState::new());
-        let (owner_handle, owner_mailbox) =
-            crate::test_owner::writes::OwnerCommitMailbox::bounded(8);
-        let publisher = PeerPublisher::with_commits(Arc::new(owner_handle));
+        // This fixture records no effect receipts: its broker answers the wire its tests drive.
+        let publisher = PeerPublisher::with_commits(Arc::new(super::HealthyOwner));
         let mut services = membership.services();
         services.document_content = document_content;
         let (state, bridge_rx) = AppBrokerState::new_configured(
@@ -452,7 +450,6 @@ impl OriginalWorkspace {
             authority,
             directories: Rc::new(LocalActionDirectoryRegistry::new(bridge_rx)),
             _clock: clock,
-            _owner_mailbox: owner_mailbox,
             _home: home,
         }
     }

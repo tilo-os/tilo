@@ -70,7 +70,7 @@ const NOTEBOOK: &str = "so.tilo.notes/notes.notebook";
 async fn a_write_by_address_is_asked_or_refused_as_a_direct_call_of_it_is() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let env = Environment::new(true);
+            let env = Environment::new(true).await;
             let rig = native_person_rig(&env).await;
             let mut notes = publish_notes(&rig, &env);
             let app = rig.worker.handle.clone();
@@ -119,7 +119,7 @@ async fn a_read_by_address_runs_without_asking() {
     tokio::task::LocalSet::new()
         .run_until(async {
             use crate::test_support::KindSet;
-            let env = Environment::new(true);
+            let env = Environment::new(true).await;
             let rig = Rig::new(&env).await;
             // The agent reads across the workspace and uses the app; it changes nothing in Notes.
             env.agent_may("scribe", KindSet::READ, &[&env.route.app_id]);
@@ -167,7 +167,7 @@ async fn a_call_by_address_is_recorded_as_the_app_acting_for_its_caller() {
     tokio::task::LocalSet::new()
         .run_until(async {
             use crate::test_support::KindSet;
-            let env = Environment::new(true);
+            let env = Environment::new(true).await;
             let rig = Rig::new(&env).await;
             env.agent_may("scribe", KindSet::READ, &[&env.route.app_id, NOTES]);
             let mut notes = publish_notes(&rig, &env);
@@ -225,7 +225,7 @@ async fn a_call_by_address_is_recorded_as_the_app_acting_for_its_caller() {
 async fn an_address_naming_nothing_is_refused_in_words() {
     tokio::task::LocalSet::new()
         .run_until(async {
-            let env = Environment::new(true);
+            let env = Environment::new(true).await;
             let rig = native_person_rig(&env).await;
             let mut notes = publish_notes(&rig, &env);
             let app = rig.worker.handle.clone();

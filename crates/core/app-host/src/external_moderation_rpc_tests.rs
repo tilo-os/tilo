@@ -44,7 +44,6 @@ mod external_moderation_rpc_tests {
         /// device that carries the app's calls keeps them, and what admits one again.
         asked: Arc<AskedStore>,
         answering: Arc<Answering>,
-        _owner_mailbox: crate::test_owner::writes::OwnerCommitMailbox,
     }
 
     /// What admits a call this app made again once its person answers the record the fixture
@@ -153,9 +152,8 @@ mod external_moderation_rpc_tests {
                 app: route.app_id.clone(),
                 workspace: route.cluster_id.clone(),
             }));
-            let (owner_handle, owner_mailbox) =
-                crate::test_owner::writes::OwnerCommitMailbox::bounded(8);
-            let publisher = PeerPublisher::with_commits(Arc::new(owner_handle));
+            // This fixture records no effect receipts: its broker answers the moderation wire.
+            let publisher = PeerPublisher::with_commits(Arc::new(super::HealthyOwner));
             let (state, bridge) = AppBrokerState::new_configured(
                 &fanout,
                 Arc::new(Mutex::new(BrokerChannels::default())),
@@ -189,7 +187,6 @@ mod external_moderation_rpc_tests {
                 directories: Rc::new(LocalActionDirectoryRegistry::new(bridge)),
                 asked,
                 answering,
-                _owner_mailbox: owner_mailbox,
             };
             let (_, origin) = me.caller();
             let _ = me.answering.origin.set(origin);

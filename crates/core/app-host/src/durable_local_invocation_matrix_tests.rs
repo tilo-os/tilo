@@ -15,7 +15,11 @@ mod durable_local_matrix {
         authority: Arc<CurrentHost>,
         origin: crate::policy_clock::PolicyOrigin,
         control: crate::policy_clock::PolicyClockTestControl,
-        owner_task: tokio::task::JoinHandle<crate::test_owner::SessionOwner>,
+        /// The device the workspace is served from, and the service here that takes part in
+        /// it: what records the effects this fixture's calls leave. A fixture whose host
+        /// opened none has neither, and signs nothing.
+        _serving: Option<tilo_workspace_service::workspaces::fixtures::TestHost>,
+        _member: Option<tilo_workspace_service::workspaces::fixtures::TestHost>,
         /// Whether this host opened its workspaces: a host that opened none signs nothing.
         served: bool,
     }
@@ -50,24 +54,54 @@ mod durable_local_matrix {
         }
         /// The fixture's environment, whose host signs and opened its workspaces when `served`
         /// and signs nothing when not.
-        fn new(served: bool) -> Self {
+        async fn new(served: bool) -> Self {
+            use tilo_workspace_service::workspaces::fixtures;
             let home = crate::test_support::ProvisionedHome::new();
-            let mut owner =
-                crate::test_owner::SessionOwner::initialize(&home.root().join("owner")).unwrap();
-            let cert = owner.device();
-            let key = owner.signing_key().clone();
-            let person = owner.person_key().clone();
+            let seed: u8 = rand::random::<u8>().max(1);
+            let (serving, member, workspace_id) = if served {
+                let service_device = fixtures::laptop(seed);
+                let (serving_state, member_state) =
+                    (home.root().join("serving-state"), home.root().join("member-state"));
+                // The device serving the workspace and the service here that takes part in it
+                // open side by side: the join needs both, and neither waits on the other.
+                let (serving, member) = tokio::join!(
+                    fixtures::shared_with(
+                        &serving_state,
+                        "Durable actual RPC",
+                        seed,
+                        service_device.clone(),
+                    ),
+                    fixtures::member_service(&member_state, service_device),
+                );
+                let (serving, _device, created, invitation) = serving;
+                member
+                    .workspaces()
+                    .join_member(&invitation)
+                    .await
+                    .expect("this device joins the workspace it serves");
+                (Some(serving), Some(member), created.workspace)
+            } else {
+                // A host that opened no workspaces names no signer, and the service would open
+                // this one: such a fixture keeps no service at all.
+                (None, None, uuid::Uuid::new_v4().to_string())
+            };
+            let person = SigningKey::from_bytes(&[seed; 32]);
+            let (key, cert) = fixtures::device_cert(
+                &person,
+                "Governing device",
+                tilo_user_identity::DeviceCapabilities::primary(),
+            );
             // The evidence of a call this host admits is signed as its device, as a host that
             // opened its workspaces names it; a fixture whose host opened none names no signer.
             if served {
                 tilo_invocation_journal::serve_as(cert.clone(), std::sync::Arc::new(key.clone()));
-                tilo_invocation_journal::opened(owner.peer().workspace_id());
+                tilo_invocation_journal::opened(&workspace_id);
             }
             let start = cert.issued_at_ns + 1_000_000_000;
             let (clock, control) = crate::policy_clock::OwnerPolicyClock::for_test(start);
             let origin = clock.new_origin();
             let mut workspace = crate::test_support::Workspace::new(
-                tilo_desktop_model::WorkspaceId::parse(owner.peer().workspace_id()).unwrap(),
+                tilo_desktop_model::WorkspaceId::parse(&workspace_id).unwrap(),
                 "Durable actual RPC",
             );
             // Someone the workspace grants everything until 50 seconds after the
@@ -94,14 +128,13 @@ mod durable_local_matrix {
             tree.workspaces.push(workspace);
             tree.persist_path = Some(home.root().join("workspace.json"));
             let membership = tree.shared();
-            let (handle, mut mailbox) = crate::test_owner::writes::OwnerCommitMailbox::bounded(8);
-            let publisher = PeerPublisher::with_commits(Arc::new(handle));
-            let owner_task = tokio::task::spawn_local(async move {
-                while let Some(pending) = mailbox.recv().await {
-                    pending.apply(&mut owner).unwrap();
-                }
-                owner
-            });
+            let publisher = if let Some(member) = &member {
+                PeerPublisher::with_commits(Arc::new(
+                    crate::test_support::ServiceReceipts::of(member.workspaces().clone()),
+                ))
+            } else {
+                PeerPublisher::with_commits(Arc::new(super::HealthyOwner))
+            };
             let authority = CurrentHost::new(&route, &cert, Some(origin.capture().unwrap()));
             Self {
                 home,
@@ -114,18 +147,14 @@ mod durable_local_matrix {
                 authority,
                 origin,
                 control,
-                owner_task,
+                _serving: serving,
+                _member: member,
                 served,
             }
         }
         /// The home the fixture's files live under.
         fn root(&self) -> &std::path::Path {
             self.home.root()
-        }
-    }
-    impl Drop for Environment {
-        fn drop(&mut self) {
-            self.owner_task.abort();
         }
     }
     impl Environment {

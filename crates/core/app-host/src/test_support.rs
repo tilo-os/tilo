@@ -6,6 +6,44 @@ pub use tilo_action_types::KindSet;
 pub use tilo_desktop_model::{Workspace, WorkspaceId};
 
 use tilo_peer_state::fixture::member_cert_with;
+
+/// The workspace the native-authority fixtures open on the workspace service.
+pub const HOSTED_WORKSPACE: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
+/// The broker's effect receipts, committed by the workspace service itself: what a device keeps
+/// in the workspaces another device serves it.
+pub struct ServiceReceipts(tilo_workspace_service::workspaces::Workspaces);
+
+impl ServiceReceipts {
+    #[must_use]
+    pub fn of(workspaces: tilo_workspace_service::workspaces::Workspaces) -> Self {
+        Self(workspaces)
+    }
+}
+
+impl tilo_broker_core::workspace_commits::WorkspaceCommits for ServiceReceipts {
+    fn projects_workspace(&self, workspace: WorkspaceId) -> bool {
+        self.0.copy_now(workspace).is_some_and(|copy| copy.member)
+    }
+
+    fn health(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn effect(
+        &self,
+        workspace: String,
+        redacted: Vec<u8>,
+    ) -> tilo_broker_core::workspace_commits::EffectFuture {
+        let copies = self.0.clone();
+        Box::pin(async move {
+            copies
+                .commit_member_effect_receipt(&workspace, &redacted)
+                .await
+        })
+    }
+}
+
 /// The grants fixtures give, in the workspace's own terms.
 pub trait Grants {
     /// Let `subject` take actions of `kinds` at `relative` (a path below the

@@ -50,8 +50,9 @@ async fn a_store_command_round_trip_to_the_workspace_store_is_a_local_trip() {
             // own, not a fixture that answers without a store at all.
             let fanout = Arc::new(FanoutState::new());
             let channels = Arc::new(Mutex::new(BrokerChannels::default()));
-            let (owner, _mailbox) = crate::test_owner::writes::OwnerCommitMailbox::bounded(8);
-            let publisher = PeerPublisher::with_commits(Arc::new(owner));
+            // Receipts commit through the device's workspace service, as a session's do.
+            let receipts = crate::test_support::ServiceReceipts::of(workspaces.clone());
+            let publisher = PeerPublisher::with_commits(Arc::new(receipts));
             let services = crate::services::ProcessServices {
                 resources: Some(Arc::new(server.workspaces().clone())),
                 ..Default::default()

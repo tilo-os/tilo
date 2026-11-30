@@ -1246,7 +1246,7 @@ pub(crate) mod signed_test_support {
         pub fn new(services: ProcessServices, fresh: bool) -> Self {
             let home = crate::test_support::ProvisionedHome::new();
             let (key, certificate) =
-                tilo_identity::trusted_device::current(tilo_peer_state::owner::testing::WORKSPACE)
+                tilo_identity::trusted_device::current(crate::test_support::HOSTED_WORKSPACE)
                     .unwrap();
             let owner = Arc::new(
                 tilo_peer_state::owner::open_file(&home.root().join("native.json")).unwrap(),
@@ -1256,7 +1256,7 @@ pub(crate) mod signed_test_support {
             let named = if fresh {
                 tilo_desktop_model::WorkspaceId::new().to_string()
             } else {
-                tilo_peer_state::owner::testing::WORKSPACE.to_owned()
+                crate::test_support::HOSTED_WORKSPACE.to_owned()
             };
             tilo_peer_state::owner::testing::add_interactive_device_in(
                 &owner,
