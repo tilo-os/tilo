@@ -1561,12 +1561,12 @@ impl Workspaces {
                 if (first || !theirs)
                     && (caller.is_in_process() || persons_own((caller, device))) =>
             {
-                let made = self.create_for(name, workspace, person).await;
-                if let Ok(summary) = &made {
-                    self.list_for(&person, &summary.workspace, &summary.name)
-                        .await;
-                }
-                made.map(|summary| (summary, None))
+                // The make lists the workspace in the person's list itself, where this host
+                // keeps their own workspace: listing it again here would open and lock the
+                // workspace just made for the row the make already wrote.
+                self.create_for(name, workspace, person)
+                    .await
+                    .map(|summary| (summary, None))
             }
             Err(refused) => return Err(refused),
         }

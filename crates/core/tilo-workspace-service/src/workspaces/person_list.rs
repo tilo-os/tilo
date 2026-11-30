@@ -126,6 +126,11 @@ impl Workspaces {
         if workspace == person_workspace_id(person) {
             return false;
         }
+        // Whether there is a list to write is read before the workspace it would name is opened
+        // for its address: a device that writes nothing here opens nothing either.
+        if !self.writes_person_list(person).await {
+            return false;
+        }
         let kept = self.kept_at(workspace).await;
         let changes = listing(workspace, name, kept.as_ref());
         self.write_person_list(person, changes).await
@@ -313,6 +318,25 @@ impl Workspaces {
         known
     }
 
+    /// Whether this device writes `person`'s own list: it hosts a copy of their own workspace,
+    /// founded here, or one a device of theirs that may admit others keeps here.
+    async fn writes_person_list(&self, person: &[u8; 32]) -> bool {
+        let own = person_workspace_id(person);
+        let cert = self.device_cert();
+        let roots = cert.user_public_key == *person && cert.capabilities.can_admit_devices;
+        if let Some(state) = self.state(&own).await {
+            return roots || state.governance().founder() == Some(cert.device_public_key);
+        }
+        if roots {
+            tracing::warn!(
+                %own,
+                "the person's list of workspaces is not written here: this device hosts no copy \
+                 of their own workspace"
+            );
+        }
+        false
+    }
+
     /// Apply `changes` to `person`'s own workspace as the device that founded it: whether every
     /// one landed. The list is written by the device that founded their own workspace: the one
     /// that keeps their root, or the server that keeps it for a person whose root is kept in a
@@ -325,29 +349,14 @@ impl Workspaces {
         person: &[u8; 32],
         changes: Vec<Invoke<WorkspaceList>>,
     ) -> bool {
-        let own = person_workspace_id(person);
-        let cert = self.device_cert();
-        let roots = cert.user_public_key == *person && cert.capabilities.can_admit_devices;
-        if !roots
-            && self
-                .state(&own)
-                .await
-                .is_none_or(|state| state.governance().founder() != Some(cert.device_public_key))
-        {
-            return false;
-        }
         // Only the device that hosts their own workspace writes its list: a device synced with
         // the one serving it reaches that list through it, and a write here would wait on the
         // group whose keys that device keeps — the wait a caller of this device's own work must
         // not spend on a workspace this computer has not entered yet.
-        if self.state(&own).await.is_none() {
-            tracing::warn!(
-                %own,
-                "the person's list of workspaces is not written here: this device hosts no copy \
-                 of their own workspace"
-            );
+        if !self.writes_person_list(person).await {
             return false;
         }
+        let own = person_workspace_id(person);
         if changes.is_empty() {
             return true;
         }
