@@ -55,6 +55,7 @@ impl TouchHandler for WinitState {
             .touch_map
             .insert(id, TouchPoint { surface, location });
 
+        self.events_sink.push_input_serial(serial);
         self.events_sink.push_window_event(
             WindowEvent::Touch(Touch {
                 device_id: crate::event::DeviceId(crate::platform_impl::DeviceId::Wayland(
@@ -67,7 +68,6 @@ impl TouchHandler for WinitState {
             }),
             window_id,
         );
-        self.events_sink.push_input_serial(serial);
     }
 
     fn up(
@@ -106,6 +106,7 @@ impl TouchHandler for WinitState {
             }
         };
 
+        self.events_sink.push_input_serial(serial);
         self.events_sink.push_window_event(
             WindowEvent::Touch(Touch {
                 device_id: crate::event::DeviceId(crate::platform_impl::DeviceId::Wayland(
@@ -118,7 +119,6 @@ impl TouchHandler for WinitState {
             }),
             window_id,
         );
-        self.events_sink.push_input_serial(serial);
     }
 
     fn motion(

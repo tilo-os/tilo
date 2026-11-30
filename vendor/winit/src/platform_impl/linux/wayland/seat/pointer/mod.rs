@@ -207,6 +207,7 @@ impl PointerHandler for WinitState {
                     } else {
                         ElementState::Released
                     };
+                    self.events_sink.push_input_serial(serial);
                     self.events_sink.push_window_event(
                         WindowEvent::MouseInput {
                             device_id,
@@ -215,7 +216,6 @@ impl PointerHandler for WinitState {
                         },
                         window_id,
                     );
-                    self.events_sink.push_input_serial(serial);
                 }
                 PointerEventKind::Axis {
                     horizontal,

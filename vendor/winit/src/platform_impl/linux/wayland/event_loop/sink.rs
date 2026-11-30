@@ -63,8 +63,10 @@ impl EventSink {
         });
     }
 
-    /// The input event with the compositor's `serial` was queued (or dropped, having no
-    /// window): it counts as delivered once the events queued so far are.
+    /// The input event with the compositor's `serial` is queued next (or was dropped, having no
+    /// window): it counts as delivered once the events queued so far are, so the event it
+    /// queues next is handed with its own serial, and a press the window handles names the
+    /// serial the compositor issued with it.
     #[inline]
     pub fn push_input_serial(&mut self, serial: u32) {
         self.input_serials.push((self.window_events.len(), serial));
