@@ -510,3 +510,53 @@ tilo_test_env::scenario! {
         assert_eq!(changes.wait(0, None, None), None, "the session ended");
     }
 }
+
+tilo_test_env::scenario! {
+    fn an_answer_is_admitted_in_the_workspace_its_record_waits_in;
+
+    phase a_resolve_naming_its_workspace_is_addressed_to_the_record_there;
+    {
+        let resolve = |resource: &str| {
+            RemoteActionMessage::Invoke(tilo_actions::remote::InvokeRequest::plain(
+                tilo_actions::remote::RemoteActionTarget {
+                    provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
+                    address: tilo_actions::ActionAddress::new(
+                        resource,
+                        tilo_actions::remote::asked::RESOLVE,
+                    ),
+                },
+                serde_json::Map::new(),
+            ))
+        };
+        let mut message = resolve("workspace-1/record-1");
+        assert_eq!(
+            answering_workspace(&mut message),
+            Some("workspace-1".to_owned())
+        );
+        let resource = match message {
+            RemoteActionMessage::Invoke(request) => request.target.address.resource,
+            _ => String::new(),
+        };
+        assert_eq!(
+            resource, "record-1",
+            "the asked store knows the record by its own id"
+        );
+        assert_eq!(
+            answering_workspace(&mut resolve("record-1")),
+            None,
+            "a record named without its workspace is answered in front"
+        );
+    }
+
+    phase a_frame_that_answers_nothing_names_no_workspace;
+    {
+        let mut open = RemoteActionMessage::Invoke(tilo_actions::remote::InvokeRequest::plain(
+            tilo_actions::remote::RemoteActionTarget {
+                provider: "so.tilo.notes".to_owned(),
+                address: tilo_actions::ActionAddress::new("note:1", "open"),
+            },
+            serde_json::Map::new(),
+        ));
+        assert_eq!(answering_workspace(&mut open), None);
+    }
+}

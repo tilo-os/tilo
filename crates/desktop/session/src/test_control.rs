@@ -1620,14 +1620,18 @@ impl Front {
 }
 
 impl Actions {
-    /// Who a request here is made as: the person at this desktop, in the workspace in front,
-    /// or the app a program inside it runs as, in the workspace the session started it into.
-    fn caller(&self, ctx: &Context) -> Caller {
+    /// Who a request here is made as: the person at this desktop, in `workspace` where the request
+    /// names one, else in the workspace in front, or the app a program inside it runs as, in the
+    /// workspace the session started it into.
+    fn caller_in(&self, ctx: &Context, workspace: Option<&str>) -> Caller {
         if let Some(scope) = &ctx.scope {
             return Caller::local_app(scope.app.clone()).in_workspace(scope.workspace.clone());
         }
         let caller = self.caller.clone();
-        match self.front.known(HOST_WAIT) {
+        match workspace
+            .map(str::to_owned)
+            .or_else(|| self.front.known(HOST_WAIT))
+        {
             Some(workspace) => caller.in_workspace(workspace),
             None => caller,
         }
@@ -1652,12 +1656,12 @@ impl Actions {
 
 /// The answer to one [`RemoteActionFrame`] line: the frame [`tilo_action_calls::serve`] answers it with, as
 /// the person at this device (or, at the app socket, as the app), in the workspace in front unless
-/// the connection was admitted to another. A caller names no workspace: the session decides where
-/// the person is, waiting for one when it has none yet ([`Front::known`]). The owner's socket
-/// invokes nothing while the screen is locked: what a person's own scripts run is what the person
-/// at the device could run.
+/// the connection was admitted to another or the frame answers an asked record. A caller names no
+/// workspace: the session decides where the person is, waiting for one when it has none yet
+/// ([`Front::known`]). The owner's socket invokes nothing while the screen is locked: what a
+/// person's own scripts run is what the person at the device could run.
 fn frame_answer(line: &str, actions: &Actions, ctx: &Context) -> String {
-    let message = match RemoteActionFrame::decode(line.as_bytes()) {
+    let mut message = match RemoteActionFrame::decode(line.as_bytes()) {
         Ok(frame) => frame.message,
         Err(error) => return refusal("parse_error", &error.to_string()).to_string(),
     };
@@ -1673,13 +1677,39 @@ fn frame_answer(line: &str, actions: &Actions, ctx: &Context) -> String {
             tilo_action_line::frame_line,
         );
     }
-    let caller = actions.caller(ctx);
+    // A person's answer to an asked record names the workspace the record waits in, as every
+    // caller's progress names it: `<workspace>/<record>`. The answer is admitted there, whichever
+    // workspace is in front, as the shell's own answers are (`Shell::serve_answers`). An app's
+    // connection acts in the workspace it was started into, and answers nothing elsewhere.
+    let answering = if ctx.scope.is_none() {
+        answering_workspace(&mut message)
+    } else {
+        None
+    };
+    let caller = actions.caller_in(ctx, answering.as_deref());
     let provider = if ctx.scope.is_some() {
         actions.host.as_ref()
     } else {
         &actions.person
     };
     tilo_action_line_serve::answer_message(provider, &caller, message, HOST_WAIT)
+}
+
+/// The workspace `message` answers a record in, where it is one: `message` is left naming the
+/// record alone, as the asked store keeps it. `None` for every other frame, and for a record
+/// named without its workspace.
+fn answering_workspace(message: &mut RemoteActionMessage) -> Option<String> {
+    let RemoteActionMessage::Invoke(request) = message else {
+        return None;
+    };
+    if !tilo_actions::remote::asked::is_resolve(&request.target) {
+        return None;
+    }
+    let (workspace, record) = request.target.address.resource.split_once('/')?;
+    let (workspace, record) = (workspace.to_owned(), record.to_owned());
+    let action = std::mem::take(&mut request.target.address.action);
+    request.target.address = tilo_actions::ActionAddress::new(record, action);
+    Some(workspace)
 }
 
 /// The controls the session shows now, as the tools read them: each one's name, what it does where it
