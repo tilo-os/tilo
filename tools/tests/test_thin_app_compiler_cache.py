@@ -43,7 +43,9 @@ class ThinAppCompilerCacheTests(unittest.TestCase):
                 "if sys.argv[1:3] == ['build', '--help']:\n"
                 "    print('Usage: cargo build [OPTIONS]'); sys.exit(0)\n"
                 "pathlib.Path('invocation.json').write_text(json.dumps({'compiler': os.environ.get('RUSTC'), 'cargo_compiler': os.environ.get('CARGO_BUILD_RUSTC'), 'wrapper': os.environ.get('RUSTC_WRAPPER'), 'cache': os.environ.get('TILO_THIN_SCCACHE'), 'args': sys.argv[1:]}))\n"
-                "out = pathlib.Path('target/thin-app'); out.mkdir(parents=True)\n"
+                # A kept runtime linked before the lazy loader changed is linked again, so the
+                # second build finds the directory the first made.
+                "out = pathlib.Path('target/thin-app'); out.mkdir(parents=True, exist_ok=True)\n"
                 "(out / 'libruntime_dylib.so').touch()\n"
                 "app = out / 'example'; app.write_text('#!/bin/sh\\nexit 0\\n'); app.chmod(0o755)\n"
             )
