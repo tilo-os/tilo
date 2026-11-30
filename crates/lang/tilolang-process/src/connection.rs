@@ -38,6 +38,39 @@ const SEND_RETRY: Duration = Duration::from_millis(20);
 /// frame. A read made outside a view waits [`ANSWER_WAIT`], as a root must exist before the
 /// window that names it opens.
 const VIEW_WAIT: Duration = Duration::from_millis(10);
+/// How long a record read a tree drawn after the first waits for its answer: long enough for
+/// every answer the store gives under load, short enough that a store that hangs does not hold
+/// the window for [`ANSWER_WAIT`]. What it has not answered is one value the call draws as not
+/// answered, and reads again on the next change; the applied store is where the value stands.
+const RENDER_WAIT: Duration = Duration::from_secs(2);
+
+/// What a command the store has not answered by its patience draws or says.
+#[derive(Clone, Copy)]
+enum GiveUp {
+    /// A view's first tree: its waiting state, and the read asks again once the answer comes.
+    Waiting,
+    /// A tree drawn after it: that the device did not answer, while the rest of the screen stands.
+    NotAnswered,
+    /// Work outside a render: the command failed, and so does every command after it until the
+    /// connection answers again.
+    Failed,
+}
+
+/// How long a command waits for the store's answer, and what its absence draws: a view's first
+/// tree a pass's patience and its waiting state, a tree drawn after it a render's patience and
+/// that the device did not answer, and work outside a render the whole answer wait, failing.
+fn patience(writes: bool) -> (Duration, GiveUp) {
+    if writes {
+        return (ANSWER_WAIT, GiveUp::Failed);
+    }
+    if tilolang_runtime::store::in_view() {
+        (VIEW_WAIT, GiveUp::Waiting)
+    } else if tilolang_runtime::store::in_render() {
+        (RENDER_WAIT, GiveUp::NotAnswered)
+    } else {
+        (ANSWER_WAIT, GiveUp::Failed)
+    }
+}
 
 /// The answers the store gave to commands a view gave up on, by command: the read that asks
 /// again takes the answer at once, and the host tells its views the store answered, so what they
@@ -337,6 +370,31 @@ impl CallPort {
         }
     }
 
+    /// What a command the store has not answered by its patience answers, as `give_up` says: a
+    /// view's first tree draws its waiting state and reads again once the answer comes, a tree
+    /// drawn after it draws that the device did not answer while the rest of the screen stands,
+    /// and work outside a render fails, as does every command after it until the store answers.
+    fn unanswered(
+        &self,
+        command: Vec<u8>,
+        request_id: u64,
+        kind: &str,
+        give_up: GiveUp,
+    ) -> Result<Reply, String> {
+        match give_up {
+            GiveUp::Waiting => {
+                self.answers.gave_up(command, request_id);
+                Ok(Reply::Pending)
+            }
+            GiveUp::NotAnswered => Err(tilolang_runtime::store::UNANSWERED.to_owned()),
+            GiveUp::Failed => {
+                self.stalled.set(true);
+                tracing::warn!(request_id, kind, "a store command was not answered in time");
+                Err(NO_ANSWER.to_owned())
+            }
+        }
+    }
+
     /// Whether this port waits on a wake rather than looking again every millisecond.
     #[cfg(test)]
     pub fn waits_on_a_wake(&self) -> bool {
@@ -398,10 +456,12 @@ impl Port for CallPort {
             }
         }
         // A view's read never waits on the store: one that has not answered by a pass's patience
-        // is on its way, and the view draws its waiting state for it. A read or write outside a
-        // view waits for its answer, as a root must exist before the window that names it opens.
-        let view = !writes && tilolang_runtime::store::in_view();
-        let patience = if view { VIEW_WAIT } else { ANSWER_WAIT };
+        // is on its way, and the view draws its waiting state for it. A tree drawn after the
+        // first waits a render's patience and then draws what the device did not answer while
+        // the rest of the screen stands, so one hung answer costs it a value, never the frame.
+        // A read or write outside a render waits for its answer, as a root must exist before
+        // the window that names it opens.
+        let (patience, give_up) = patience(writes);
         // Each kind of ask is timed on its own, from its send to its answer: what an open's
         // first turn waits on the store for, by what it asked.
         let kind = asked(&command);
@@ -470,15 +530,7 @@ impl Port for CallPort {
                 return serde_json::from_slice(&answer?).map_err(|error| error.to_string());
             }
             if Instant::now() >= until {
-                if view {
-                    // On its way: the view draws its waiting state, and the read asks again once
-                    // it comes.
-                    self.answers.gave_up(command, request_id);
-                    return Ok(Reply::Pending);
-                }
-                self.stalled.set(true);
-                tracing::warn!(request_id, kind, "a store command was not answered in time");
-                return Err(NO_ANSWER.to_owned());
+                return self.unanswered(command, request_id, kind, give_up);
             }
             woken = self.wait(until);
         }

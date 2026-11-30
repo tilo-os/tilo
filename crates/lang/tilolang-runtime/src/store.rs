@@ -63,15 +63,16 @@ pub fn unanswered(why: &str) -> bool {
 thread_local! {
     /// How many views this thread is building: a view call inside a render is one render.
     static BUILDING_VIEW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many trees this thread is drawing: every render, the first and each after it.
+    static DRAWING_VIEW: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Mark this thread as building a view's first tree until the guard drops. The store's port
 /// answers a record read the store has not answered yet with [`NOT_ANSWERED`] at once while this
 /// holds, so the call draws its waiting state and runs again when the store answers, rather than
 /// the frame waiting on the store: a store that takes seconds over each answer holds no window's
-/// first frame behind the records its view reads. A tree drawn after the first waits for its
-/// reads as it always did, and work outside a view — a root being made before the window that
-/// names it opens — waits for its answer too.
+/// first frame behind the records its view reads. Work outside a view — a root being made before
+/// the window that names it opens — waits for its answer.
 #[must_use]
 pub fn building_view() -> BuildingView {
     BUILDING_VIEW.with(|depth| depth.set(depth.get().saturating_add(1)));
@@ -82,6 +83,36 @@ pub fn building_view() -> BuildingView {
 #[must_use]
 pub fn in_view() -> bool {
     BUILDING_VIEW.with(|depth| depth.get() > 0)
+}
+
+/// Mark this thread as drawing a tree of a view until the guard drops: the first tree a window
+/// opens with, and each tree drawn after it.
+///
+/// A tree drawn after the first waits for what it reads as it always did, so what stands on
+/// screen is never replaced by a waiting state; but the wait is a render's own, not the
+/// connection's whole answer wait: the store's port gives up on a read it has not answered in a
+/// render's patience with [`UNANSWERED`], which the call draws while the rest of the screen
+/// stands and which is read again on the next change. A store that hangs therefore costs one
+/// tree a value, never the window the thirty seconds a connection waits for an answer.
+#[must_use]
+pub fn drawing_view() -> DrawingView {
+    DRAWING_VIEW.with(|depth| depth.set(depth.get().saturating_add(1)));
+    DrawingView
+}
+
+/// Whether this thread is drawing a tree of a view ([`drawing_view`]).
+#[must_use]
+pub fn in_render() -> bool {
+    DRAWING_VIEW.with(|depth| depth.get() > 0)
+}
+
+/// The guard [`drawing_view`] returns: the thread stops drawing a tree of a view when it drops.
+pub struct DrawingView;
+
+impl Drop for DrawingView {
+    fn drop(&mut self) {
+        DRAWING_VIEW.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
 }
 
 /// The guard [`building_view`] returns: the thread stops building a view's first tree when it
@@ -2620,6 +2651,27 @@ pub fn field_of(json: &Json) -> Result<FieldValue, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A render is what the store's port reads a tree's patience by, and a window's first tree
+    /// is both a build and a render: the guards nest, and one does not stand for the other.
+    #[test]
+    fn a_render_is_told_from_a_first_tree() {
+        assert!(!in_render(), "nothing is drawn outside a render");
+        assert!(!in_view(), "nothing is built outside a view");
+        {
+            let _drawn = drawing_view();
+            assert!(in_render(), "a tree being drawn is a render's");
+            assert!(!in_view(), "a tree drawn again is not a view's first build");
+            {
+                let _first = building_view();
+                assert!(in_render(), "the first tree is a render's too");
+                assert!(in_view(), "the first tree is a view's build");
+            }
+            assert!(!in_view(), "the first build ended and the render goes on");
+            assert!(in_render(), "the render outlasts the first build");
+        }
+        assert!(!in_render(), "the render ended");
+    }
 
     tilo_test_env::scenario! {
         /// Bytes read and write the form the platform's content store keeps.

@@ -607,10 +607,9 @@ impl Live {
             row_changes: VirtualLists::new(),
         };
         // A view's first tree never waits on the store: a record read the store has not answered
-        // draws the call's waiting state, and the call runs again when the store answers. A store
-        // slow to answer therefore costs the window the data it shows, never its first frame. A
-        // tree drawn after this one waits as it always did, so what stands on screen is never
-        // replaced by a waiting state.
+        // draws the call's waiting state, and the call runs again when the store answers (see
+        // [`crate::store::building_view`]). A tree drawn after it is a render's read, which the
+        // port gives up on at the render's patience (see [`crate::store::drawing_view`]).
         let tree = {
             let _first = crate::store::building_view();
             live.render(core, ROOT)?
@@ -1186,6 +1185,10 @@ impl Live {
                   the calls that left, the record it replaces and the index it updates"
     )]
     fn render(&mut self, core: &Rc<Core>, id: BoundId) -> Result<UiNode, RuntimeError> {
+        // No render holds the window for the store: a tree drawn after the first waits a
+        // render's own patience for what it reads, then draws what the device did not answer
+        // while the rest of the screen stands (see [`crate::store::drawing_view`]).
+        let _drawn = crate::store::drawing_view();
         let (target, args, depth, key, old_children, row, space) = {
             let b = self
                 .bound(id)
@@ -1496,6 +1499,8 @@ impl Live {
     /// Re-run every boundary that is stale, outermost first, and return the patches that
     /// bring the tree up to date.
     pub fn poll(&mut self, core: &Rc<Core>) -> Result<Vec<Patch>, RuntimeError> {
+        // What this pass reads for the collections and rows it re-runs is a render's read too.
+        let _drawn = crate::store::drawing_view();
         let mut patches = Vec::new();
         self.follow_collections(core, &mut patches)?;
         // The rows about to be rendered again read what links to them once for their page, not
