@@ -3076,8 +3076,8 @@ impl Workspaces {
             .readings
             .held(workspace)
             .ok_or_else(|| "this device does not have that workspace".to_owned())?;
-        let entries = {
-            let mut store = reading.store();
+        let named = {
+            let store = reading.store();
             let named: Vec<(String, String)> = if let Some((kind, id)) =
                 tilo_resource_store::content_resource(record)
             {
@@ -3102,26 +3102,27 @@ impl Workspaces {
                 };
                 vec![(kind, record.to_owned())]
             };
-            let named: Vec<_> = named
+            drop(store);
+            named
                 .into_iter()
                 .filter(|(kind, _)| super::system_records::of(app, kind).is_some())
-                .collect();
-            // A store places each kind in its own documents: one that holds no system kind holds
-            // the app's own (Chat's conversations beside the workspace's emoji), read through the
-            // app as every app's document is.
-            if named.is_empty() {
-                return Ok(None);
-            }
-            let mut entries = Vec::new();
-            for (kind, id) in named {
-                entries.extend(
-                    super::system_records::entries(&mut store, app, &kind, &id)?
-                        .unwrap_or_default(),
-                );
-            }
-            drop(store);
-            entries
+                .collect::<Vec<_>>()
         };
+        // A store places each kind in its own documents: one that holds no system kind holds
+        // the app's own (Chat's conversations beside the workspace's emoji), read through the
+        // app as every app's document is.
+        if named.is_empty() {
+            return Ok(None);
+        }
+        // Each document is copied out with the store held for that copy alone: a whole files
+        // tree read with it held kept every write to the workspace waiting for most of a minute.
+        let mut entries = Vec::new();
+        for (kind, id) in named {
+            entries.extend(
+                super::system_records::entries(&|| reading.store(), app, &kind, &id)?
+                    .unwrap_or_default(),
+            );
+        }
         drop(reading);
         Ok(Some(entries))
     }

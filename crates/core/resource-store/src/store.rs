@@ -2138,6 +2138,23 @@ impl Store {
         Ok(self.existing(&doc_id)?.map(|doc| &*doc))
     }
 
+    /// [`Self::content_document`] as a copy that shares the document until either changes: what
+    /// a reader takes with the store held only for the taking, and reads with it let go.
+    ///
+    /// # Errors
+    /// As [`Self::content_document`].
+    pub fn content_shared(
+        &mut self,
+        kind: &str,
+        id: &str,
+    ) -> Result<Option<Arc<Automerge>>, StoreError> {
+        let (doc_id, _) = self.content_of(kind, id)?;
+        if self.existing(&doc_id)?.is_none() {
+            return Ok(None);
+        }
+        Ok(self.docs.get(&doc_id).cloned())
+    }
+
     /// `changes`, made to the content of the resource `id` of `kind` by the process that shows
     /// it, as the writes that keep them, in order: each is judged and applied as any write is,
     /// and keeps its hash, so the process's copy and the store hold the same changes.

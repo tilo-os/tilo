@@ -345,12 +345,19 @@ pub(crate) fn declare(surfaces: &collab_types::app_surface::Surfaces) -> Result<
 ///
 /// # Errors
 /// The type does not read the record, or its rows do not read.
-pub(crate) fn entries(
-    store: &mut tilo_resource_store::Store,
+///
+/// `store` takes the workspace's store, which is held only while a document is taken out of it:
+/// the document is read with the store let go, so a write to the workspace, the
+/// changes another device hands over among them, never waits for search to read the whole tree.
+pub(crate) fn entries<G>(
+    store: &dyn Fn() -> G,
     app: &str,
     kind: &str,
     record: &str,
-) -> Result<Option<Vec<tilo_resource::search_index::IndexEntry>>, String> {
+) -> Result<Option<Vec<tilo_resource::search_index::IndexEntry>>, String>
+where
+    G: std::ops::DerefMut<Target = tilo_resource_store::Store>,
+{
     let Some(declared) = of(app, kind) else {
         return Ok(None);
     };
@@ -361,11 +368,11 @@ pub(crate) fn entries(
     let Some(spec) = declared.rows else {
         return Ok(Some(Vec::new()));
     };
-    let doc = store
-        .content_document(kind, record)
+    let shared = store()
+        .content_shared(kind, record)
         .map_err(|error| error.to_string())?
         .ok_or_else(|| format!("{record} holds nothing here"))?;
-    let doc = tilo_resource::Doc::load(&doc.save()).map_err(|error| error.to_string())?;
+    let doc = tilo_resource::Doc::load(&shared.save()).map_err(|error| error.to_string())?;
     let state = (declared.kind)()
         .read(&doc)
         .map_err(|error| error.to_string())?;
@@ -384,25 +391,29 @@ pub(crate) fn entries(
 /// one row per file and folder the workspace still has, titled by its name, found by its path, and
 /// opened in Files at that path.
 #[cfg(all(feature = "files", not(target_arch = "wasm32")))]
-fn tree_entries(
-    store: &mut tilo_resource_store::Store,
+fn tree_entries<G>(
+    store: &dyn Fn() -> G,
     declared: &SystemRecord,
-) -> Result<Vec<tilo_resource::search_index::IndexEntry>, String> {
+) -> Result<Vec<tilo_resource::search_index::IndexEntry>, String>
+where
+    G: std::ops::DerefMut<Target = tilo_resource_store::Store>,
+{
     use fs_protocol::tree::{TreeChunks, file_resource, folder_resource, live_files};
     use tilo_resource::search_index::{IndexAction, index_entry};
     use tilo_resource::{SearchEntry, SearchWeight};
     let kind = (declared.kind)().kind();
-    let held: Vec<String> = store.ids_of(kind).map(str::to_owned).collect();
+    let held: Vec<String> = store().ids_of(kind).map(str::to_owned).collect();
     let mut chunks = TreeChunks::default();
+    // A chunk at a time: the store is held to take each chunk and let go before it is read.
     for id in held {
-        let doc = store
-            .content_document(kind, &id)
+        let shared = store()
+            .content_shared(kind, &id)
             .map_err(|error| error.to_string())?;
-        let Some(doc) = doc else {
+        let Some(shared) = shared else {
             continue;
         };
         chunks
-            .read_resource(&id, &doc.save())
+            .read_resource(&id, &shared.save())
             .map_err(|error| error.to_string())?;
     }
     let tree = chunks.tree();
