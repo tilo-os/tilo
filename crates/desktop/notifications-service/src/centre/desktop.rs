@@ -10,9 +10,7 @@ use std::rc::Rc;
 
 use ui::time::Instant;
 
-use tilo_notifications_service::centre::{
-    ContinuityNotificationId, HistoryActivation, Notification, NotificationLog,
-};
+use super::{ContinuityNotificationId, HistoryActivation, Notification, NotificationLog};
 
 /// What the banner stack and the notification centre need from the desktop that shows them. Reads
 /// go through [`Self::log`]; every mutation is the host's, so it can answer the sender and persist
@@ -248,7 +246,7 @@ impl NotificationHost for NoticeState {
     /// application's notification shows the action it named ("Try again"); one without opens on a
     /// click.
     fn actions_for(&self, notification: &Notification) -> Vec<(String, String)> {
-        if super::search::is_host_offer(notification) {
+        if super::is_host_offer(notification) {
             // Painted secondary first, so the answer ends the row.
             notification.actions.iter().rev().cloned().collect()
         } else {
@@ -256,7 +254,7 @@ impl NotificationHost for NoticeState {
         }
     }
     fn invoke_action(&self, id: u64, key: &str) {
-        if key == tilo_notifications_service::centre::NOT_NOW_ACTION {
+        if key == super::NOT_NOW_ACTION {
             // Put off, not refused: the ask waits in the centre.
             self.retire_active(id);
             return;
@@ -326,7 +324,7 @@ impl DesktopNotifications {
             .active()
             .iter()
             .chain(log.history())
-            .filter(|notification| super::search::offers(notification, id))
+            .filter(|notification| super::offers(notification, id))
             .map(|notification| notification.id)
             .collect();
         for ask in &asks {
@@ -517,15 +515,10 @@ impl DesktopNotifications {
             .borrow()
             .history()
             .iter()
-            .filter(|notification| !crate::desktop::state::is_host_offer(notification))
+            .filter(|notification| !super::is_host_offer(notification))
             .cloned()
             .collect();
-        tilo_notifications_service::centre::encode_history(
-            &history,
-            |id| self.is_unread(id),
-            wall_now,
-            ui::time::now(),
-        )
+        super::encode_history(&history, |id| self.is_unread(id), wall_now, ui::time::now())
     }
 
     /// Replace the centre's history with the one [`Self::kept`] wrote elsewhere, as Settings or an
@@ -535,8 +528,7 @@ impl DesktopNotifications {
         bytes: &[u8],
         wall_now: ui::time::SystemTime,
     ) -> Result<(), serde_json::Error> {
-        let kept =
-            tilo_notifications_service::centre::decode_history(bytes, wall_now, ui::time::now())?;
+        let kept = super::decode_history(bytes, wall_now, ui::time::now())?;
         let mut history = Vec::with_capacity(kept.len());
         {
             let mut unread = self.log.unread.borrow_mut();
@@ -562,8 +554,7 @@ impl DesktopNotifications {
         bytes: &[u8],
         wall_now: ui::time::SystemTime,
     ) -> Result<(), serde_json::Error> {
-        let kept =
-            tilo_notifications_service::centre::decode_history(bytes, wall_now, ui::time::now())?;
+        let kept = super::decode_history(bytes, wall_now, ui::time::now())?;
         if kept.is_empty() {
             return Ok(());
         }
@@ -741,7 +732,7 @@ mod unread_tests {
 #[cfg(test)]
 mod centre_tests {
     use super::*;
-    use tilo_notifications_service::centre::RemoteNotificationRoute;
+    use crate::centre::RemoteNotificationRoute;
 
     fn two() -> DesktopNotifications {
         let notifications = DesktopNotifications::default();

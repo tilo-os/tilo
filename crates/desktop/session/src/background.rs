@@ -41,7 +41,7 @@ pub(crate) fn running_apps(compositor: &tilo_compositor::Compositor) -> Vec<(Str
 pub(crate) fn background(
     options: &Options,
     activity: &crate::activity::Activity,
-    notices: tilo_session_core::desktop::state::DesktopNotifications,
+    notices: tilo_notifications_service::centre::DesktopNotifications,
 ) -> (ShellDesktop, WellPolicy, Rc<RefCell<Vec<DesktopAsk>>>) {
     let asks = Rc::new(RefCell::new(Vec::new()));
     // The desktop starts on the person's own workspace, the one their devices found with their

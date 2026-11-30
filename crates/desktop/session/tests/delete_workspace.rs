@@ -69,7 +69,7 @@ fn asking_on_a_banner(session: &Session) -> bool {
     let log = centre.log();
     log.active()
         .iter()
-        .any(tilo_session_core::desktop::state::is_host_offer)
+        .any(tilo_notifications_service::centre::is_host_offer)
 }
 
 /// The session keeps the workspace until the person says yes: deleting asks the person, as the

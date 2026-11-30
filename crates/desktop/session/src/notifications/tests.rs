@@ -437,7 +437,7 @@ tilo_test_env::scenario! {
 
         role.show(&action.ask("Pair “Phone”?", "").tagged("pairing"));
         rig.step();
-        let key = tilo_session_core::desktop::state::host_action_key("keep-identity");
+        let key = tilo_notifications_service::centre::host_action_key("keep-identity");
         rig.desktop
             .invoke_action(rig.banner_titled("Pair “Phone”?").id, &key);
         rig.step();

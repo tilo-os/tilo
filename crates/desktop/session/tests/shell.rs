@@ -27,9 +27,10 @@ use std::time::Duration;
 use tilo_test_env::SpawnUnderEnvLock as _;
 
 use tilo_compositor::{InputEvent, KeyRepeat, OutputConfig};
+use tilo_notifications_service::centre::DesktopNotifications;
 use tilo_session::desktop_services::{Bus, Buses, DesktopServices};
 use tilo_session::{Options, Service as _, Session};
-use tilo_session_core::desktop::state::{DesktopNotifications, HostAction, HostActionSource};
+use tilo_session_core::desktop::state::{HostAction, HostActionSource};
 use tilo_session_core::desktop::verbs::SHELL_RESOURCE;
 use tilo_session_core::shell::{LayoutPersonReading, LayoutWorkspaceReading};
 

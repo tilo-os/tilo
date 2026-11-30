@@ -18,11 +18,11 @@
 )]
 
 use tilo_compositor::OutputConfig;
+use tilo_notifications_service::centre::NotificationHost as _;
 use tilo_notify::Notification as AppNotification;
 use tilo_notify::Notifier as _;
 use tilo_notify::service::ServiceNotifier;
 use tilo_session::{Options, Session};
-use tilo_session_core::desktop::state::notices::NotificationHost as _;
 
 /// The app, as the launcher names it on its connection.
 const APP: &str = "so.tilo.mail";

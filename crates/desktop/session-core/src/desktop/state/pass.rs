@@ -16,16 +16,14 @@ use crate::desktop::navigation::{self, Admitted, NotificationsState};
 use crate::desktop::session::{ActivityAsk, ActivityReads, ActivityRequests};
 
 use super::history::{ActivityPaneCode, HistorySource, Served};
-use super::notices::NotificationOutcome;
 use super::search::{
     CLOSE_WINDOW, MAXIMIZE_WINDOW, SearchRequest, SearchRow, ShownSearch, TypedAhead, TypedAsk,
-    TypedRefusal, commands, host_choice, scope_name, typed_field, window_app, windows,
-    workspace_holding,
+    TypedRefusal, commands, scope_name, typed_field, window_app, windows, workspace_holding,
 };
 use super::{
-    DesktopHandle, DesktopNotifications, RowOp, TileSource, find_group, holder_refusal, keeps,
-    route_of, unavailable,
+    DesktopHandle, RowOp, TileSource, find_group, holder_refusal, keeps, route_of, unavailable,
 };
+use tilo_notifications_service::centre::{DesktopNotifications, NotificationOutcome, host_choice};
 
 /// What the desktop keeps between its passes beyond the tree: the search it carries out, the
 /// workspace's activity it serves, and the applications' notifications it shows.

@@ -2,6 +2,7 @@
 //! the live banners and the retained history, and how the history is kept between sessions. The
 //! session publishes them to the shell, which draws the banners and the centre.
 
+mod desktop;
 mod history;
 mod log;
 mod model;
@@ -12,6 +13,9 @@ mod words {
     tilo_ui_base::embedded_catalog!(pub(crate) fn, ["en-US", "de-DE"]);
 }
 
+pub use desktop::{
+    DesktopNotifications, NoticeState, NotificationHost, NotificationOutcome, OutcomeTap,
+};
 pub use history::{
     HistoryActivation, HistoryRow, RowIdentity, accessible_description, group_key, group_label,
     history_rows, relative_time,
@@ -19,9 +23,10 @@ pub use history::{
 pub use log::{CLEAR_UNDO_WINDOW, NotificationLog, RELEASE_GRACE, present_banners};
 pub use model::ScheduledNotificationTarget;
 pub use model::{
-    ContinuityNotificationId, DEFAULT_DISMISS_AFTER, MAX_HISTORY, MAX_NOTIFICATIONS,
+    ContinuityNotificationId, DEFAULT_DISMISS_AFTER, HOST_PREFIX, MAX_HISTORY, MAX_NOTIFICATIONS,
     NOT_NOW_ACTION, Notification, NotificationIconKind, NotificationPerson, NotificationSeverity,
-    PERSISTENT_DISMISS, RemoteNotificationRoute, lock_suppressed_label,
+    PERSISTENT_DISMISS, RemoteNotificationRoute, host_action_key, host_choice, is_host_offer,
+    lock_suppressed_label, offers,
 };
 pub use persistence::{decode_history, encode_history};
 

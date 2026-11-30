@@ -45,7 +45,6 @@ pub mod lookup;
 pub use lookup::{find_group, find_tab, observe_ids};
 pub mod chrome_verbs;
 pub mod liveness;
-pub mod notices;
 pub mod pass;
 pub use pass::DesktopPass;
 pub mod personal_ask;
@@ -64,11 +63,10 @@ pub mod workspace_share;
 pub use history::{ActivityModel, ActivityPaneCode, HistorySource, OpenActivity, open_activity};
 pub use launch::{StripPart, part_among};
 pub use liveness::LivenessChoice;
-pub use notices::{DesktopNotifications, NotificationOutcome};
 pub use personal_ask::PersonalAsk;
 pub use search::{
     HostAction, HostActionSource, PALETTE_EDGE, SearchHost, SearchHostFeed, SearchRow, TypedField,
-    TypedInsertion, TypedRefusal, host_action_key, is_host_offer, search_chord_keys,
+    TypedInsertion, TypedRefusal, search_chord_keys,
 };
 pub use tile_content::{app_name_of, build_tile, descriptor, placeholder};
 pub use tile_content::{tile_app_kind, window_name, window_title};
@@ -393,7 +391,7 @@ pub struct Shared {
     pub notice: Rc<RefCell<ui::widget::toast::Transient<ui::window_toolbar::ToolbarNotice>>>,
     /// The notifications the host installed: the shell carries out what the person chose there,
     /// and the host above the windows draws them ([`DesktopHandle::notifications`]).
-    pub notifications: Option<DesktopNotifications>,
+    pub notifications: Option<tilo_notifications_service::centre::DesktopNotifications>,
     /// The windows other devices share with this one, each decoded into its tile as it arrives:
     /// the surface that decodes them keeps them here, as only it knows their type.
     pub peers: Option<Rc<dyn std::any::Any>>,
@@ -967,7 +965,9 @@ impl DesktopHandle {
     /// The notifications the host installed on this shell: what the host above the windows draws
     /// as the banners and the centre ([`NotificationLayer`]).
     #[must_use]
-    pub fn notifications(&self) -> Option<DesktopNotifications> {
+    pub fn notifications(
+        &self,
+    ) -> Option<tilo_notifications_service::centre::DesktopNotifications> {
         self.shared.borrow().notifications.clone()
     }
 

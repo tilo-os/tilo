@@ -17,10 +17,11 @@
 use std::time::Duration;
 
 use tilo_compositor::{InputEvent, OutputConfig};
+use tilo_notifications_service::centre::DesktopNotifications;
 use tilo_session::Options;
 use tilo_session::Session;
 use tilo_session::platform::notice::{Notice, Notices};
-use tilo_session_core::desktop::state::{DesktopNotifications, HostAction, HostActionSource};
+use tilo_session_core::desktop::state::{HostAction, HostActionSource};
 use tilo_ui_base::a11y::Action;
 use ui::accesskit::{Node, NodeId, Role, TreeUpdate};
 

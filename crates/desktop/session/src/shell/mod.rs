@@ -2891,7 +2891,7 @@ impl crate::Session {
     /// The notifications the shell keeps: what apps sent, and what the centre shows. A test posts
     /// into it as an app's arrival would land.
     #[must_use]
-    pub fn notices(&self) -> &tilo_session_core::desktop::state::DesktopNotifications {
+    pub fn notices(&self) -> &tilo_notifications_service::centre::DesktopNotifications {
         &self.shared.notices
     }
 
@@ -3204,7 +3204,7 @@ mod tests {
         );
         crate::device_lists::Surfaces {
             overlays: tilo_session_core::desktop::overlays::Overlays::new(),
-            notices: tilo_session_core::desktop::state::DesktopNotifications::default(),
+            notices: tilo_notifications_service::centre::DesktopNotifications::default(),
             overview: std::rc::Rc::new(std::cell::Cell::new(false)),
             handle,
             emoji: std::rc::Rc::new(std::cell::Cell::new(false)),

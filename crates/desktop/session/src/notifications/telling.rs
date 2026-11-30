@@ -75,7 +75,7 @@ impl Telling {
     pub(crate) fn take(
         &self,
         list: ToldList,
-        desktop: &tilo_session_core::desktop::state::DesktopNotifications,
+        desktop: &tilo_notifications_service::centre::DesktopNotifications,
         quiet: bool,
         workspace: &str,
         keep: Option<u64>,
@@ -147,7 +147,7 @@ impl Telling {
         &self,
         number: u64,
         device: &str,
-        desktop: &tilo_session_core::desktop::state::DesktopNotifications,
+        desktop: &tilo_notifications_service::centre::DesktopNotifications,
     ) {
         let Some(told) = self.of(number) else {
             return;
@@ -170,7 +170,7 @@ impl Telling {
     fn show(
         &self,
         told: &Told,
-        desktop: &tilo_session_core::desktop::state::DesktopNotifications,
+        desktop: &tilo_notifications_service::centre::DesktopNotifications,
         quiet: bool,
     ) {
         // The session tells the person of a mention itself, once, from the record it names them
@@ -239,7 +239,7 @@ impl Telling {
     fn withdraw(
         &self,
         id: &str,
-        desktop: &tilo_session_core::desktop::state::DesktopNotifications,
+        desktop: &tilo_notifications_service::centre::DesktopNotifications,
         keep: Option<u64>,
     ) {
         let number = self
@@ -376,7 +376,7 @@ fn tag_of(id: &str) -> String {
 
 /// The number of the notice the centre kept for the attributed id `tag`, while it keeps one.
 fn kept_number(
-    desktop: &tilo_session_core::desktop::state::DesktopNotifications,
+    desktop: &tilo_notifications_service::centre::DesktopNotifications,
     tag: &str,
 ) -> Option<u64> {
     let log = desktop.log();

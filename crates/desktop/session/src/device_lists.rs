@@ -190,7 +190,7 @@ pub(crate) struct Surfaces {
     pub(crate) overlays: Overlays,
     /// The notifications the shell's own chrome counts and draws: where the one centre opens
     /// when the shell draws it, as the bar's bell opens it.
-    pub(crate) notices: tilo_session_core::desktop::state::DesktopNotifications,
+    pub(crate) notices: tilo_notifications_service::centre::DesktopNotifications,
     /// Whether the overview is the surface up, as the shell's own widgets fold behind it and as
     /// whoever asks for the shell's state reads it. It turns with the surface itself, so a person's
     /// press answers at once rather than a frame later.
@@ -1695,7 +1695,7 @@ mod tests {
     fn surfaces() -> Surfaces {
         Surfaces {
             overlays: Overlays::new(),
-            notices: tilo_session_core::desktop::state::DesktopNotifications::default(),
+            notices: tilo_notifications_service::centre::DesktopNotifications::default(),
             overview: Rc::new(std::cell::Cell::new(false)),
             handle: DesktopHandle::new(Layout::default(), 1),
             emoji: Rc::new(std::cell::Cell::new(false)),

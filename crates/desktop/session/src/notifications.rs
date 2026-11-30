@@ -20,6 +20,7 @@ use settings_store::system_sounds::{QuietState, SystemSoundEvent};
 use tilo_actions::{ActionAddress, ActionOutput, ApiError, ResourceSpec};
 use tilo_lock::MutexRecover as _;
 use tilo_notifications_service::centre;
+use tilo_notifications_service::centre::{DesktopNotifications, NotificationOutcome};
 use tilo_notifications_service::centre::{
     Notification, NotificationIconKind, NotificationPerson, QuietReason, RemoteNotificationRoute,
     ScheduledNotificationTarget,
@@ -31,7 +32,6 @@ use tilo_resource::Effect as _;
 use tilo_service::{Service, Started, decode, offer, reading};
 use tilo_session_client::device_records::{Arrived, DeviceRecord};
 use tilo_session_core::desktop::state::banners::BannerAsk;
-use tilo_session_core::desktop::state::{DesktopNotifications, NotificationOutcome};
 use tilo_session_power::PowerLink;
 use tilo_workspace_service::workspaces::person_workspace::devices::SharedNotice;
 

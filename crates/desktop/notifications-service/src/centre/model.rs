@@ -358,3 +358,33 @@ pub fn lock_suppressed_label(count: usize) -> String {
         n => t_args("notification-lock-count", &[("count", n.into())]),
     }
 }
+
+/// Search command ids and banner action keys of the host's own actions.
+pub const HOST_PREFIX: &str = "host:";
+
+/// The banner action key host action `id` is offered under ([`HostAction::key`]).
+#[must_use]
+pub fn host_action_key(id: &str) -> String {
+    format!("{HOST_PREFIX}{id}")
+}
+
+/// Whether `notification` asks the person to let the host do one of its own actions.
+pub fn is_host_offer(notification: &Notification) -> bool {
+    notification
+        .actions
+        .iter()
+        .any(|(key, _)| host_choice(key).is_some())
+}
+
+/// Whether `notification` offers host action `id` .
+pub fn offers(notification: &Notification, id: &str) -> bool {
+    notification
+        .actions
+        .iter()
+        .any(|(key, _)| host_choice(key) == Some(id))
+}
+
+/// The host action a banner action key or search command id names.
+pub fn host_choice(key: &str) -> Option<&str> {
+    key.strip_prefix(HOST_PREFIX)
+}

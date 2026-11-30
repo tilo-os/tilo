@@ -5,8 +5,7 @@
 use ui::time::Instant;
 use ui::widget::toast::Dwell;
 
-use crate::desktop::state::notices::DesktopNotifications;
-use crate::desktop::state::notices::NotificationHost;
+use tilo_notifications_service::centre::{DesktopNotifications, NotificationHost};
 use tilo_notifications_service::centre::{Notification, present_banners};
 
 /// The margin a panel pinned to a display's top-right corner keeps from its edge: one number for

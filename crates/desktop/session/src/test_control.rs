@@ -254,7 +254,7 @@ pub(crate) struct Session<'a> {
     pub(crate) layout: &'a std::cell::RefCell<tilo_session_core::layout::Layout>,
     /// What the person was told, as the session's own notifications service keeps it: the banners
     /// up and the centre behind them, whichever shell draws them.
-    pub(crate) notifications: tilo_session_core::desktop::state::DesktopNotifications,
+    pub(crate) notifications: tilo_notifications_service::centre::DesktopNotifications,
     /// The shell link to the device's daemon, as it stands now.
     #[cfg(unix)]
     pub(crate) link: Option<&'a runtime_collab::ShellClient>,

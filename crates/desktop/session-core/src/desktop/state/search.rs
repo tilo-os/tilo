@@ -71,7 +71,7 @@ pub fn scope_name(scope: &Scope) -> String {
 impl DesktopHandle {
     /// Offer these host actions from now on, in place of earlier ones. Returns the ids no longer
     /// offered: a banner still asking for one of them asks for something already done, so the host
-    /// withdraws it ([`crate::desktop::state::notices::DesktopNotifications::withdraw_host_action`]).
+    /// withdraws it ([`tilo_notifications_service::centre::DesktopNotifications::withdraw_host_action`]).
     pub fn set_host_actions(&self, actions: Vec<HostAction>) -> Vec<String> {
         let mut shared = self.shared.borrow_mut();
         let withdrawn: Vec<String> = shared
@@ -613,8 +613,6 @@ pub struct ShownSearch {
 
 pub const CLOSE_WINDOW: &str = "desktop.close-window";
 pub const MAXIMIZE_WINDOW: &str = "desktop.maximize-window";
-/// Search command ids and banner action keys of the host's own actions.
-pub const HOST_PREFIX: &str = "host:";
 /// The least workspace the palette keeps from the surface's sides.
 pub const PALETTE_EDGE: f64 = 8.0;
 
@@ -700,34 +698,8 @@ impl HostAction {
     /// decline a device) can make both its own.
     #[must_use]
     pub fn key(&self) -> String {
-        host_action_key(&self.id)
+        tilo_notifications_service::centre::host_action_key(&self.id)
     }
-}
-
-/// The banner action key host action `id` is offered under ([`HostAction::key`]).
-#[must_use]
-pub fn host_action_key(id: &str) -> String {
-    format!("{HOST_PREFIX}{id}")
-}
-
-pub fn is_host_offer(notification: &tilo_notifications_service::centre::Notification) -> bool {
-    notification
-        .actions
-        .iter()
-        .any(|(key, _)| host_choice(key).is_some())
-}
-
-/// Whether `notification` offers host action `id` .
-pub fn offers(notification: &tilo_notifications_service::centre::Notification, id: &str) -> bool {
-    notification
-        .actions
-        .iter()
-        .any(|(key, _)| host_choice(key) == Some(id))
-}
-
-/// The host action a banner action key or search command id names.
-pub fn host_choice(key: &str) -> Option<&str> {
-    key.strip_prefix(HOST_PREFIX)
 }
 
 /// The search chord, as the keyboard spells it on `platform` : ⌘K on a Mac, where Ctrl+K does not
@@ -856,7 +828,7 @@ pub fn commands(
     let mut out: Vec<CommandSpec> = host
         .iter()
         .map(|action| CommandSpec {
-            id: format!("{HOST_PREFIX}{}", action.id),
+            id: tilo_notifications_service::centre::host_action_key(&action.id),
             title: action.title.clone(),
             subtitle: action.subtitle.clone(),
             icon: action

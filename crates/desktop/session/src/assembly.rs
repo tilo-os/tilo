@@ -352,7 +352,7 @@ pub(crate) struct Shared {
     )>,
     /// The desktop's own notices: what the session tells the person, such as
     /// leaving a workspace.
-    pub(crate) notices: tilo_session_core::desktop::state::DesktopNotifications,
+    pub(crate) notices: tilo_notifications_service::centre::DesktopNotifications,
     /// The windows carried to another workspace, asked about first.
     #[cfg(target_os = "linux")]
     pub(crate) moves: crate::window_move::Moves,

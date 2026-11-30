@@ -214,7 +214,7 @@ impl Session {
         crate::clipboard::paste::keep_receipts_in(options.records.clone());
         // What the shell and the chrome ask of the session, from their own
         // widget trees.
-        let notices = tilo_session_core::desktop::state::DesktopNotifications::default();
+        let notices = tilo_notifications_service::centre::DesktopNotifications::default();
         // The centre opens with what it kept when this session last ended.
         let notice_history = crate::notifications::restore_history(&notices, &options);
         // The policy arrivals and their badges are judged by: the person may change it at any
@@ -2903,7 +2903,7 @@ impl Session {
     /// The shell's notifications: the banners it is showing now and the
     /// centre it keeps behind them.
     #[must_use]
-    pub fn notifications(&self) -> tilo_session_core::desktop::state::DesktopNotifications {
+    pub fn notifications(&self) -> tilo_notifications_service::centre::DesktopNotifications {
         self.shared.notifications.borrow().desktop()
     }
 
