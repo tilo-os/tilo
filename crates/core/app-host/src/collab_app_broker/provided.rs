@@ -738,20 +738,9 @@ impl AppBrokerState {
         let policy = decided.policy(policy);
         // One answer covers both checks of this exact invocation.
         let approved = super::approval::approved_by_person(caller, request.confirmation.as_ref());
-        // An agent takes a step as any of its steps: on the workspace's grants, in an agent
-        // session that still goes. A step of the session's own, or of an agent session's, is no
-        // agent's outside one.
-        let session = self.agent_session_of(Some(caller), confined);
-        if let Some(Err(reason)) = &session {
-            return Err(abandon(ActionCallError::Refused {
-                reason: reason.clone(),
-            }));
-        }
-        if registered.reach.in_sessions() && policy.is_agent() && session.is_none() {
-            return Err(abandon(ActionCallError::Refused {
-                reason: "a session step is an agent session's: this agent works in none".into(),
-            }));
-        }
+        let session = self
+            .step_session(caller, confined, registered, policy.is_agent())
+            .map_err(abandon)?;
         // An agent's grant on this device, and an app's letting another device drive this one,
         // each cover the kinds of action they name: one they do not cover is refused now.
         let kind = descriptor.contract.kind;
@@ -787,7 +776,7 @@ impl AppBrokerState {
         }
         // What a step of an agent session does in turn goes through the session's own api.
         let through = match (&session, origin) {
-            (Some(Ok(_)), Some(origin)) => {
+            (Some(_), Some(origin)) => {
                 self.agent_session_api(caller, origin.clone()).map(|api| {
                     Arc::new(api) as Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>
                 })
@@ -800,6 +789,26 @@ impl AppBrokerState {
             through,
             decided,
         })))
+    }
+
+    /// The agent session `caller`'s step of `registered` runs in, if any. An agent takes a step
+    /// as any of its steps: on the workspace's grants, in an agent session that still goes. A
+    /// step of the session's own, or of an agent session's, is no agent's outside one.
+    fn step_session(
+        &self,
+        caller: &Caller,
+        confined: &str,
+        registered: &Registered,
+        agent: bool,
+    ) -> Result<Option<crate::services::GoingSession>, ActionCallError> {
+        match self.agent_session_of(Some(caller), confined) {
+            Some(Err(reason)) => Err(ActionCallError::Refused { reason }),
+            None if registered.reach.in_sessions() && agent => Err(ActionCallError::Refused {
+                reason: "a session step is an agent session's: this agent works in none".into(),
+            }),
+            Some(Ok(session)) => Ok(Some(session)),
+            None => Ok(None),
+        }
     }
 
     /// Take one call [`Self::admit_registered`] admitted, and hand it to its provider.
