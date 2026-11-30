@@ -42,10 +42,41 @@ tilo_test_env::scenario! {
             ),
             Err(RosterError::StoredConflict)
         ));
-        assert!(matches!(
-            restore(stored.to_vec(), vec![conflicting], &authority, now),
-            Err(RosterError::EnrollmentConflict)
-        ));
+        // The enrollment is the workspace's word: it stands over the certificate this replica
+        // kept, so a device certified again for another person still opens the workspace it
+        // joined under the first. A certificate the device carries now is added only for a key
+        // the workspace knows nowhere.
+        let mut enrolled = member.clone();
+        enrolled.expires_at_ns = None;
+        enrolled.device_label = "enrolled now".into();
+        sign_device_cert(&mut enrolled, &SigningKey::from_bytes(&[1; 32])).unwrap();
+        let restored = restore(
+            stored.to_vec(),
+            vec![enrolled.clone()],
+            &authority,
+            now,
+        )
+        .unwrap();
+        assert_eq!(
+            restored.get(&member.device_public_key).map(AsRef::as_ref),
+            Some(&enrolled),
+            "the enrollment stands over the durable copy"
+        );
+        let mut carried = member.clone();
+        carried.expires_at_ns = None;
+        carried.device_label = "carried now".into();
+        sign_device_cert(&mut carried, &SigningKey::from_bytes(&[1; 32])).unwrap();
+        let restored = restore(stored.to_vec(), Vec::new(), &carried, now).unwrap();
+        assert_eq!(
+            restored.get(&member.device_public_key).map(AsRef::as_ref),
+            Some(&member),
+            "the workspace keeps the certificate it knows, whatever the device carries now"
+        );
+        let fresh = restore(Vec::new(), Vec::new(), &carried, now).unwrap();
+        assert!(
+            fresh.contains_key(&carried.device_public_key),
+            "a device the workspace knows nowhere is added as it is now"
+        );
         member.signature[0] ^= 1;
         let forged = [member];
         assert!(matches!(

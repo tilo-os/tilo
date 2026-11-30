@@ -82,6 +82,16 @@ impl IdentityRegistry {
         self.identities.get(&hex::encode(user_public_key)).cloned()
     }
 
+    /// The first identity whose person `is_member` accepts: the person a workspace knows this
+    /// device as, when this account holds more than one and the device presents another.
+    #[must_use]
+    pub fn member_of(&self, mut is_member: impl FnMut(&str) -> bool) -> Option<IdentityProfile> {
+        self.identities
+            .values()
+            .find(|profile| is_member(&profile.person_id()))
+            .cloned()
+    }
+
     /// The identity `workspace` is the own workspace of, when it is one of this registry's
     /// identities.
     fn person_workspace_identity(&self, workspace: &str) -> Option<IdentityProfile> {
@@ -97,4 +107,38 @@ impl IdentityRegistry {
 /// The first characters of a key, as a name a person can tell from another: 8 hex digits.
 pub(crate) fn short_fingerprint(hex: &str) -> String {
     hex.get(..8).unwrap_or(hex).to_ascii_uppercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile(seed: u8) -> IdentityProfile {
+        IdentityProfile {
+            id: hex::encode([seed; 32]),
+            display_name: format!("person {seed}"),
+            record_path: PathBuf::new(),
+            user_public_key: [seed; 32],
+        }
+    }
+
+    /// One device, two people's identities: a workspace's member picks the one it knows the
+    /// device as, whichever identity the account presents.
+    #[test]
+    fn a_workspaces_member_identity_is_the_one_it_names() {
+        let mut registry = IdentityRegistry::default();
+        for seed in [1_u8, 2] {
+            let profile = profile(seed);
+            registry.identities.insert(profile.id.clone(), profile);
+        }
+        let member = hex::encode([2_u8; 32]);
+        let chosen = registry
+            .member_of(|person| person == member)
+            .expect("the identity the workspace knows the device as");
+        assert_eq!(chosen.user_public_key, [2; 32]);
+        assert!(
+            registry.member_of(|_| false).is_none(),
+            "no member, no identity"
+        );
+    }
 }

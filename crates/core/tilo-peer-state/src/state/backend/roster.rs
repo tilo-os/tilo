@@ -4,16 +4,12 @@ use super::{BTreeMap, DeviceCert, VerifiedCertificate};
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::state) enum RosterError {
     StoredConflict,
-    EnrollmentConflict,
     Certificate(tilo_user_identity::DeviceCertError),
 }
 impl std::fmt::Display for RosterError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::StoredConflict => formatter.write_str("durable certificate conflict"),
-            Self::EnrollmentConflict => {
-                formatter.write_str("durable certificate conflicts with enrollment")
-            }
             Self::Certificate(error) => error.fmt(formatter),
         }
     }
@@ -40,15 +36,24 @@ pub(in crate::state) fn restore(
         }
         certificates.insert(key, verify(certificate, None)?);
     }
-    for certificate in enrollment.into_iter().chain([authority.clone()]) {
+    // The enrollment is the workspace's word for whom each device is there, so it stands over
+    // what this replica kept: a device certified again for another person, and still in the
+    // workspaces it joined under the first, is known here as the person it joined as.
+    for certificate in enrollment {
         let key = certificate.device_public_key;
-        if let Some(known) = certificates.get(&key) {
-            if *known.as_ref() != certificate {
-                return Err(RosterError::EnrollmentConflict);
-            }
+        if certificates
+            .get(&key)
+            .is_some_and(|known| *known.as_ref() == certificate)
+        {
             continue;
         }
         certificates.insert(key, verify(certificate, Some(now_ns))?);
+    }
+    // The certificate this device carries now is added for a device the workspace knows nowhere:
+    // one it knows already is the certificate it enrolled, which can name another person.
+    let key = authority.device_public_key;
+    if !certificates.contains_key(&key) {
+        certificates.insert(key, verify(authority.clone(), Some(now_ns))?);
     }
     Ok(certificates)
 }

@@ -68,13 +68,30 @@ fn identity_in(
         workspace.policy.is_member(&actor)
     }) {
         Some(true) => Ok(profile),
-        Some(false) => Err(format!(
-            "the person this device signs as is not a member of workspace {workspace}"
-        )),
+        // A device certified again for another person stays in the workspaces it joined under
+        // the first: the identity it signs as there is that person's, one of this account's.
+        Some(false) => member_identity(tree, workspace).ok_or_else(|| {
+            format!("the person this device signs as is not a member of workspace {workspace}")
+        }),
         None => Err(format!(
             "workspace {workspace} is not available on this device"
         )),
     }
+}
+
+/// The identity this account holds for a person `workspace` names a member, when it holds one:
+/// the person the workspace knows this device as.
+fn member_identity(
+    tree: &dyn WorkspaceMembership,
+    workspace: &WorkspaceId,
+) -> Option<crate::store::IdentityProfile> {
+    let store = crate::store::IdentityRegistryStore::from_env().ok()?;
+    let registry = store.load_reconciled_cached().ok()?;
+    registry.member_of(|person| {
+        read_workspace(tree, workspace, |workspace| {
+            workspace.policy.is_member(person)
+        }) == Some(true)
+    })
 }
 
 pub struct IdentityBrokerHandle {
