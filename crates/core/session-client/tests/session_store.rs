@@ -9,15 +9,13 @@
 
 use crate::support::changes_since;
 use crate::support::{arrive_on, new_key};
-use std::sync::Arc;
 
 use automerge::AutoCommit;
 use collab_types::DocumentMutation;
 
 use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_server_client::ServerAddress;
-use tilo_session_client::membership_check::PeerStore as _;
-use tilo_session_client::{Cmd, Link, MemoryPeerStore, Outbox as _};
+use tilo_session_client::{Cmd, Link, Outbox as _, PeerFiles};
 use tilo_user_identity::UserIdentity;
 
 use super::support::{
@@ -30,7 +28,7 @@ async fn arrive(
     server_cert: &tilo_user_identity::DeviceCert,
     workspace: &str,
     name: &str,
-    store: Arc<MemoryPeerStore>,
+    store: PeerFiles,
 ) -> Link {
     let root = new_key();
     arrive_on(host, &root, server_cert, workspace, "Computer", name, store).await
@@ -68,14 +66,14 @@ async fn a_session_over_a_store_for_it_alone_keeps_no_copy_of_its_workspaces() {
     };
 
     // A computer's session, and a page's whose profile a reload starts over.
-    let session_only = Arc::new(MemoryPeerStore::for_session());
-    let profile = Arc::new(MemoryPeerStore::default());
+    let session_only = PeerFiles::session_only();
+    let profile = PeerFiles::in_memory();
     let computer = arrive(
         server_at(),
         &host_device.cert,
         &lounge.workspace,
         "Computer",
-        Arc::clone(&session_only),
+        session_only.clone(),
     )
     .await;
     let page = arrive(
@@ -83,7 +81,7 @@ async fn a_session_over_a_store_for_it_alone_keeps_no_copy_of_its_workspaces() {
         &host_device.cert,
         &lounge.workspace,
         "Page",
-        Arc::clone(&profile),
+        profile.clone(),
     )
     .await;
     for device in [&computer, &page] {
@@ -113,7 +111,7 @@ async fn a_session_over_a_store_for_it_alone_keeps_no_copy_of_its_workspaces() {
         computer.status().failures
     );
     assert!(
-        session_only.load_workspaces().is_none(),
+        !keeps_parts(&session_only),
         "the computer's session made a copy of its workspaces no later session reads"
     );
 
@@ -129,9 +127,7 @@ async fn a_session_over_a_store_for_it_alone_keeps_no_copy_of_its_workspaces() {
     .unwrap();
     durable(&page).await;
     assert!(
-        tilo_peer_state::owner::Journaled::open(&Parts(Arc::clone(&profile)))
-            .expect("the record a page keeps reads back")
-            .is_some(),
+        keeps_parts(&profile),
         "a page's profile keeps its workspaces for its next session"
     );
     for device in [computer, page] {
@@ -139,17 +135,12 @@ async fn a_session_over_a_store_for_it_alone_keeps_no_copy_of_its_workspaces() {
     }
 }
 
-/// The record a page's store keeps as parts, as a later session reads it.
-struct Parts(Arc<MemoryPeerStore>);
-
-impl tilo_peer_state::owner::JournalParts for Parts {
-    fn read_part(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
-        Ok(self.0.load_workspaces_part(name))
-    }
-    fn write_part(&self, _: &str, _: &[u8]) -> Result<(), String> {
-        Ok(())
-    }
-    fn append_part(&self, _: &str, _: &[u8]) -> Result<(), String> {
-        Ok(())
-    }
+/// Whether `files` keeps the record of the workspaces it holds, as the parts a later session
+/// reads it from.
+fn keeps_parts(files: &PeerFiles) -> bool {
+    let root = files.root().join("parts");
+    let parts = tilo_peer_state::owner::Parts::new(files.backend().as_ref(), &root);
+    tilo_peer_state::owner::Journaled::open(&parts)
+        .expect("the record reads back")
+        .is_some()
 }

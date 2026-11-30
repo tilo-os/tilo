@@ -5,13 +5,16 @@
 //! its own proof of that — this desktop's signed ownership over the peer network, a page's
 //! over its own transport.
 //!
-//! A session's [`PeerStore`] is what a peer keeps between sessions. The device key itself never passes through here: it lives behind a
+//! What a session keeps between sessions is files of the device's [`Backend`]: its certified
+//! peer's record, its channel state, and the record of the workspaces it holds. The device key
+//! itself never passes through here: it lives behind a
 //! [`DeviceSigner`](tilo_server_client::DeviceSigner) (a non-extractable
-//! `WebCrypto` key in the page, a `SigningKey` natively). A [`PeerStore`]
-//! keeps only public material — the device's certificate, the pinned host
-//! certificate — and the commit outbox that must survive a reload.
+//! `WebCrypto` key in the page, a `SigningKey` natively). The files keep only public material —
+//! the device's certificate, the pinned host certificate — and the commit outbox that must
+//! survive a reload.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -20,6 +23,7 @@ use tilo_desktop_model::WorkspaceId;
 use tilo_lock::MutexRecover as _;
 use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_peer_state::owner::DeviceWorkspaces;
+use tilo_peer_state::store::{Backend, MemoryBackend};
 use tilo_user_identity::DeviceCert;
 
 /// The durable part of a device's session.
@@ -31,168 +35,171 @@ pub struct PeerEntry {
     pub server_cert: Option<DeviceCert>,
 }
 
-/// Persistence for a [`PeerEntry`]. The page implements it over `IndexedDB`
-/// (strict durability); a save counts only once it is durable.
-pub trait PeerStore: tilo_server_client::MaybeSendSync {
-    fn load(&self) -> Option<PeerEntry>;
-    /// Replace the stored record.
-    fn save(&self, record: &PeerEntry) -> Result<(), String>;
-    /// The stored channel state (encrypted-channel membership and the
-    /// edits held for it), if any. A store without it keeps channel state
-    /// for the session only.
-    fn load_channels(&self) -> Option<Vec<u8>> {
-        None
-    }
-    /// Replace the stored channel state.
-    fn save_channels(&self, _bytes: &[u8]) -> Result<(), String> {
-        Ok(())
-    }
-    /// The stored record of the workspaces this device holds
-    /// ([`tilo_peer_state::owner::DeviceWorkspaces`]), if any. A store
-    /// without it holds them for the session only.
-    fn load_workspaces(&self) -> Option<Vec<u8>> {
-        None
-    }
-    /// Replace the stored record of the workspaces this device holds.
-    fn save_workspaces(&self, _bytes: &[u8]) -> Result<(), String> {
-        Ok(())
-    }
-    /// A part of the record of the workspaces this device holds, kept apart
-    /// from its index so a publication writes only what changed
-    /// ([`tilo_peer_state::owner::Journaled`]). A store without them keeps the
-    /// workspaces it holds for the session only.
-    fn load_workspaces_part(&self, _name: &str) -> Option<Vec<u8>> {
-        None
-    }
-    /// Replace the part `name` of that record.
-    fn save_workspaces_part(&self, _name: &str, _bytes: &[u8]) -> Result<(), String> {
-        Ok(())
-    }
-    /// Append to the part `name` of that record, which need not exist yet.
-    fn append_workspaces_part(&self, _name: &str, _bytes: &[u8]) -> Result<(), String> {
-        Ok(())
-    }
-    /// Whether the parts [`Self::save_workspaces_part`] writes are kept at
-    /// all: a store that answers neither of the part calls holds the record
-    /// whole instead.
-    fn keeps_workspaces_parts(&self) -> bool {
-        false
-    }
-    /// Whether [`Self::save_workspaces`] keeps what it is handed for a later session. A store that
-    /// keeps nothing is handed nothing: the record of a device's workspaces holds every record it
-    /// replicates, and making it after each write costs as much as all of them.
-    fn keeps_workspaces(&self) -> bool {
-        false
-    }
-    /// The key channel state is sealed under at rest, kept apart from that
-    /// state: in the page, wrapped by a non-extractable `WebCrypto` key. A
-    /// store without one seals channel state under a key of the session's
-    /// own, so stored state does not open in the next session.
-    fn channel_vault(&self) -> Option<[u8; 32]> {
-        None
-    }
+/// What a peer keeps between sessions, as files of a [`Backend`] under `root`.
+///
+/// A page implements the backend over `IndexedDB` (strict durability), a native session over
+/// memory; a save counts only once the backend made it durable.
+#[derive(Clone)]
+pub struct PeerFiles {
+    backend: Arc<dyn Backend>,
+    /// The directory of the backend this peer's files are kept in.
+    root: PathBuf,
+    /// Seals the channel state at rest, kept apart from it: in the page, wrapped by a
+    /// non-extractable `WebCrypto` key. A peer without one seals channel state under a key of
+    /// the session's own, so stored state does not open in the next session.
+    vault: Option<[u8; 32]>,
+    /// Whether the record of the workspaces this device holds is kept at all. A session that no
+    /// later session starts over keeps none: the record holds every record it replicates, and
+    /// making it after each write costs as much as all of them.
+    keeps: bool,
 }
 
-/// An in-memory [`PeerStore`] for native peers and tests: by default it keeps the record of the
-/// device's workspaces for a session started again over it, as a page's profile does.
-pub struct MemoryPeerStore(
-    Mutex<Option<PeerEntry>>,
-    Mutex<Option<Vec<u8>>>,
-    [u8; 32],
-    Mutex<Option<Vec<u8>>>,
-    bool,
-    /// The parts of the record of the workspaces this device holds, by name.
-    Mutex<BTreeMap<String, Vec<u8>>>,
-);
+impl PeerFiles {
+    /// The files of the peer kept under `root` in `backend`, its workspaces kept.
+    #[must_use]
+    pub fn new(backend: Arc<dyn Backend>, root: impl Into<PathBuf>) -> Self {
+        Self {
+            backend,
+            root: root.into(),
+            vault: None,
+            keeps: true,
+        }
+    }
 
-impl Default for MemoryPeerStore {
-    fn default() -> Self {
-        Self(
-            Mutex::default(),
-            Mutex::default(),
-            rand::random(),
-            Mutex::default(),
-            true,
-            Mutex::default(),
+    /// [`Self::new`], sealing channel state under `vault`.
+    #[must_use]
+    pub fn with_vault(
+        backend: Arc<dyn Backend>,
+        root: impl Into<PathBuf>,
+        vault: [u8; 32],
+    ) -> Self {
+        Self {
+            vault: Some(vault),
+            ..Self::new(backend, root)
+        }
+    }
+
+    /// Files under `root` for one session, which no later session starts over: it keeps no
+    /// record of the device's workspaces, which the session holds itself while it runs.
+    #[must_use]
+    pub fn for_session(backend: Arc<dyn Backend>, root: impl Into<PathBuf>) -> Self {
+        Self {
+            keeps: false,
+            ..Self::new(backend, root)
+        }
+    }
+
+    /// A peer's files in memory, keeping the record of its workspaces for a session started
+    /// again over it.
+    #[must_use]
+    pub fn in_memory() -> Self {
+        Self::new(Arc::new(MemoryBackend::new()), "")
+    }
+
+    /// A peer's files in memory for one session, which keeps no record of its workspaces.
+    #[must_use]
+    pub fn session_only() -> Self {
+        Self::for_session(Arc::new(MemoryBackend::new()), "")
+    }
+
+    /// The backend these files are kept in.
+    #[must_use]
+    pub fn backend(&self) -> &Arc<dyn Backend> {
+        &self.backend
+    }
+
+    /// The directory of the backend these files are kept in.
+    #[must_use]
+    pub fn root(&self) -> &PathBuf {
+        &self.root
+    }
+
+    /// The file `name` of this peer.
+    fn path(&self, name: &str) -> PathBuf {
+        self.root.join(name)
+    }
+
+    /// The file `name`, if it is kept.
+    fn read(&self, name: &str) -> Option<Vec<u8>> {
+        match self.backend.read(&self.path(name)) {
+            Ok(bytes) => Some(bytes),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => {
+                tracing::warn!(%error, file = %name, "a peer's file does not read");
+                None
+            }
+        }
+    }
+
+    /// Keep `bytes` as the file `name`.
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.backend
+            .replace(&self.path(name), bytes)
+            .map_err(|error| error.to_string())
+    }
+
+    /// The record of this peer, if it kept one.
+    #[must_use]
+    pub fn record(&self) -> Option<PeerEntry> {
+        postcard::from_bytes(&self.read("record")?).ok()
+    }
+
+    /// Replace the stored record.
+    ///
+    /// # Errors
+    /// The record does not encode or the file cannot be written.
+    pub fn save_record(&self, record: &PeerEntry) -> Result<(), String> {
+        let bytes = postcard::to_stdvec(record).map_err(|error| error.to_string())?;
+        self.write("record", &bytes)
+    }
+
+    /// The stored channel state (encrypted-channel membership and the edits held for it), if any.
+    #[must_use]
+    pub fn channels(&self) -> Option<Vec<u8>> {
+        self.read("channels")
+    }
+
+    /// Replace the stored channel state.
+    ///
+    /// # Errors
+    /// The file cannot be written.
+    pub fn save_channels(&self, bytes: &[u8]) -> Result<(), String> {
+        self.write("channels", bytes)
+    }
+
+    /// The key channel state is sealed under at rest, kept apart from that state.
+    #[must_use]
+    pub fn channel_vault(&self) -> Option<[u8; 32]> {
+        self.vault
+    }
+
+    /// Whether [`Self`] keeps the record of the workspaces the device holds.
+    #[must_use]
+    pub fn keeps_workspaces(&self) -> bool {
+        self.keeps
+    }
+
+    /// The workspaces `device`'s session keeps in these files, as they last kept them: the
+    /// owner's storage for the workspaces a session holds, so what it holds, and the writes it
+    /// made there, survive a session started again over the same files.
+    ///
+    /// What the owner decides is admitted into its replica by the link every workspace is synced
+    /// over ([`tilo_peer_state::direct::DirectSync::owning`]), never by the session itself.
+    #[must_use]
+    pub fn workspaces(&self, device: &DeviceCert) -> DeviceWorkspaces {
+        // The owner's record is kept as the parts a later session reads it from; a peer that
+        // keeps none starts empty. A record that no longer restores is let go.
+        tilo_peer_state::owner::open_owner(
+            device,
+            Arc::clone(&self.backend),
+            self.path("parts"),
+            self.keeps,
         )
     }
 }
 
-impl MemoryPeerStore {
-    /// A store for one session, which no later session starts over: it keeps no record of the
-    /// device's workspaces, which the session holds itself while it runs.
-    #[must_use]
-    pub fn for_session() -> Self {
-        Self {
-            4: false,
-            ..Self::default()
-        }
-    }
-}
-
-impl PeerStore for MemoryPeerStore {
-    fn load(&self) -> Option<PeerEntry> {
-        self.0.lock_recover().clone()
-    }
-
-    fn save(&self, record: &PeerEntry) -> Result<(), String> {
-        *self.0.lock_recover() = Some(record.clone());
-        Ok(())
-    }
-
-    fn load_channels(&self) -> Option<Vec<u8>> {
-        self.1.lock_recover().clone()
-    }
-
-    fn save_channels(&self, bytes: &[u8]) -> Result<(), String> {
-        *self.1.lock_recover() = Some(bytes.to_vec());
-        Ok(())
-    }
-
-    fn channel_vault(&self) -> Option<[u8; 32]> {
-        Some(self.2)
-    }
-
-    fn load_workspaces(&self) -> Option<Vec<u8>> {
-        self.3.lock_recover().clone()
-    }
-
-    fn save_workspaces(&self, bytes: &[u8]) -> Result<(), String> {
-        *self.3.lock_recover() = Some(bytes.to_vec());
-        Ok(())
-    }
-
-    fn keeps_workspaces(&self) -> bool {
-        self.4
-    }
-
-    fn load_workspaces_part(&self, name: &str) -> Option<Vec<u8>> {
-        self.5.lock_recover().get(name).cloned()
-    }
-
-    fn save_workspaces_part(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        self.5
-            .lock_recover()
-            .insert(name.to_owned(), bytes.to_vec());
-        Ok(())
-    }
-
-    fn append_workspaces_part(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        self.5
-            .lock_recover()
-            .entry(name.to_owned())
-            .or_default()
-            .extend_from_slice(bytes);
-        Ok(())
-    }
-
-    fn keeps_workspaces_parts(&self) -> bool {
-        true
-    }
-}
-
-/// This device's channel state and the writes held for their keys, kept as one record of its
-/// [`PeerStore`] ([`PeerStore::save_channels`]). Each channel's state is sealed under the store's
+/// This device's channel state and the writes held for their keys, kept as one file of its
+/// [`PeerFiles`] ([`PeerFiles::save_channels`]). Each channel's state is sealed under the files'
 /// vault before it lands here.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct StoredKeys(Arc<Stored>);
@@ -221,10 +228,10 @@ struct SavedKeys {
 const SAVED_KEYS_TAG: &[u8] = b"tilo.browser-keys.v9";
 
 impl StoredKeys {
-    /// What `store` kept.
-    pub(crate) fn load(store: &dyn PeerStore) -> Self {
-        let saved = store
-            .load_channels()
+    /// What `files` kept.
+    pub(crate) fn load(files: &PeerFiles) -> Self {
+        let saved = files
+            .channels()
             .and_then(|bytes| postcard::from_bytes(bytes.strip_prefix(SAVED_KEYS_TAG)?).ok())
             .unwrap_or_default();
         Self(Arc::new(Stored {
@@ -243,15 +250,15 @@ impl StoredKeys {
         self.change(|saved| saved.keys.held = held);
     }
 
-    /// Write what changed since the last save to `store`.
-    pub(crate) fn save(&self, store: &dyn PeerStore) -> Result<(), String> {
+    /// Write what changed since the last save to `files`.
+    pub(crate) fn save(&self, files: &PeerFiles) -> Result<(), String> {
         if !self.0.changed.swap(false, Ordering::AcqRel) {
             return Ok(());
         }
         let mut bytes = SAVED_KEYS_TAG.to_vec();
         postcard::to_io(&*self.0.saved.lock_recover(), &mut bytes)
             .map_err(|error| error.to_string())?;
-        store.save_channels(&bytes).inspect_err(|_| {
+        files.save_channels(&bytes).inspect_err(|_| {
             self.0.changed.store(true, Ordering::Release);
         })
     }
@@ -327,153 +334,6 @@ impl key_group::PeerStates for StoredKeys {
     }
 }
 
-/// The record of a page's or an agent's workspaces, as its [`PeerStore`] keeps it: the
-/// owner's storage for the workspaces a session holds, so what it holds, and the writes it
-/// made there, survive a session started again over the same store.
-///
-/// What the owner decides is admitted into its replica by the link every workspace is synced
-/// over ([`tilo_peer_state::direct::DirectSync::owning`]), never by the session itself.
-struct WorkspaceStore {
-    store: Arc<dyn PeerStore>,
-    healthy: AtomicBool,
-    /// The record kept as an index and per-workspace parts, so a publication
-    /// writes what it changed rather than the record. `None` when the store
-    /// keeps the record whole ([`PeerStore::keeps_workspaces_parts`]).
-    journaled: std::sync::Mutex<Option<tilo_peer_state::owner::Journaled>>,
-    /// Whether the store keeps the record of the workspaces it holds at all.
-    keeps: bool,
-    /// Whether the store keeps the record's parts at all.
-    parts: bool,
-}
-
-/// The record's parts as the page's store keeps them
-/// ([`PeerStore::load_workspaces_part`] and its siblings).
-struct StoreParts(Arc<dyn PeerStore>);
-
-impl tilo_peer_state::owner::JournalParts for StoreParts {
-    fn read_part(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
-        Ok(self.0.load_workspaces_part(name))
-    }
-
-    fn write_part(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        self.0.save_workspaces_part(name, bytes)
-    }
-
-    fn append_part(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        self.0.append_workspaces_part(name, bytes)
-    }
-}
-
-impl WorkspaceStore {
-    fn new(store: Arc<dyn PeerStore>) -> Self {
-        let keeps = store.keeps_workspaces();
-        let parts = keeps && store.keeps_workspaces_parts();
-        Self {
-            store,
-            healthy: AtomicBool::new(true),
-            journaled: std::sync::Mutex::default(),
-            keeps,
-            parts,
-        }
-    }
-
-    fn parts(&self) -> StoreParts {
-        StoreParts(Arc::clone(&self.store))
-    }
-
-    /// The record this store kept, and the journaled form of it the next
-    /// publication writes in.
-    fn kept(&self) -> Option<tilo_peer_state::owner::NativeAuthorityStorage> {
-        if !self.keeps {
-            return None;
-        }
-        if self.parts {
-            match tilo_peer_state::owner::Journaled::open(&self.parts()) {
-                Ok(Some((journaled, record))) => {
-                    *self.journaled.lock_recover() = Some(journaled);
-                    return Some(record);
-                }
-                Ok(None) => return None,
-                Err(error) => {
-                    tracing::warn!(%error, "the workspaces this device holds did not read");
-                    return None;
-                }
-            }
-        }
-        self.store.load_workspaces().and_then(|bytes| {
-            serde_json::from_slice::<tilo_peer_state::owner::NativeAuthorityStorage>(&bytes).ok()
-        })
-    }
-}
-
-impl tilo_peer_state::owner::Store for WorkspaceStore {
-    fn healthy(&self) -> bool {
-        self.healthy.load(Ordering::Acquire)
-    }
-
-    fn uncertain(&self, _workspace: WorkspaceId) -> bool {
-        !self.healthy()
-    }
-
-    fn shows(&self, _workspace: WorkspaceId) -> bool {
-        false
-    }
-
-    fn publish(
-        &self,
-        next: &tilo_peer_state::owner::NativeAuthorityStorage,
-        change: tilo_peer_state::owner::Change,
-        install: &mut dyn FnMut(),
-    ) -> Result<(), String> {
-        let written = if !self.keeps {
-            Ok(())
-        } else if self.parts {
-            let parts = self.parts();
-            let mut journaled = self.journaled.lock_recover();
-            if journaled.is_none() {
-                *journaled = Some(tilo_peer_state::owner::Journaled::start(next));
-            }
-            match journaled.as_mut() {
-                Some(journaled) => journaled.publish(&parts, next, &change),
-                None => Ok(()),
-            }
-        } else {
-            serde_json::to_vec(next)
-                .map_err(|error| error.to_string())
-                .and_then(|bytes| self.store.save_workspaces(&bytes))
-        };
-        if let Err(error) = written {
-            self.healthy.store(false, Ordering::Release);
-            return Err(error);
-        }
-        install();
-        Ok(())
-    }
-}
-
-/// The owner holding the workspaces `device`'s session keeps in `store`, as the store last kept
-/// them. A record that no longer restores is let go: the links bring its workspaces back.
-pub(crate) fn open_owner(device: &DeviceCert, store: Arc<dyn PeerStore>) -> DeviceWorkspaces {
-    let now = tilo_clock::wall();
-    let workspaces = Arc::new(WorkspaceStore::new(store));
-    let kept = workspaces.kept();
-    let owner = kept
-        .and_then(|kept| DeviceWorkspaces::restore(workspaces.clone(), kept, now).ok())
-        .filter(|owner| {
-            owner.storage().held().all(|(workspace, _)| {
-                owner
-                    .with_current(workspace, |view| Ok(view.device() == device))
-                    .unwrap_or(false)
-            })
-        });
-    if let Some(owner) = &owner
-        && let Some(journaled) = workspaces.journaled.lock_recover().as_mut()
-    {
-        journaled.resume(owner);
-    }
-    owner.unwrap_or_else(|| DeviceWorkspaces::empty(workspaces))
-}
-
 /// The workspaces `owner` holds, as its session joined them.
 pub(crate) fn held_workspaces(owner: &DeviceWorkspaces) -> std::collections::BTreeSet<WorkspaceId> {
     owner
@@ -489,7 +349,7 @@ mod tests {
 
     #[test]
     fn channel_state_and_held_edits_survive_reopen() -> Result<(), Box<dyn std::error::Error>> {
-        let store = MemoryPeerStore::default();
+        let files = PeerFiles::in_memory();
         let route = DocumentRoute {
             app_id: "so.tilo.notes".into(),
             cluster_id: "workspace".into(),
@@ -506,13 +366,13 @@ mod tests {
             document: "note".into(),
             readers: None,
         };
-        let stored = StoredKeys::load(&store);
+        let stored = StoredKeys::load(&files);
         stored.hold(held.clone());
         tilo_workspace_keys::KeyStorage::keep_scope(&stored, &scope)?;
         tilo_workspace_keys::KeyStorage::peers(&stored).write(scope.group(), b"sealed")?;
-        stored.save(&store)?;
+        stored.save(&files)?;
 
-        let reopened = StoredKeys::load(&store);
+        let reopened = StoredKeys::load(&files);
         if reopened.held() != held {
             return Err("the held edit changed on reopen".into());
         }

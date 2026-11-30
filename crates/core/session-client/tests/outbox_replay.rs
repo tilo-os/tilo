@@ -12,7 +12,7 @@ use std::sync::Arc;
 use tilo_session_client::{Cmd, Link, Outbox, TransportPhase};
 
 use automerge::AutoCommit;
-use tilo_session_client::{MemoryPeerStore, PeerConfig};
+use tilo_session_client::{PeerConfig, PeerFiles};
 use tilo_user_identity::{DeviceCapabilities, RevocationList, UserIdentity};
 
 use crate::support::{
@@ -100,7 +100,7 @@ async fn outbox_survives_a_host_restart_and_is_replayed() {
     )
     .await;
 
-    let store = Arc::new(MemoryPeerStore::default());
+    let store = PeerFiles::in_memory();
     let peer = tilo_session_client::start_session(
         PeerConfig {
             host: host.iroh(),

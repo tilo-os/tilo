@@ -340,7 +340,7 @@ async fn a_device_in_the_lounge_enters_its_persons_own_workspace_with_its_own_ke
         switcher_cert,
         host_device.cert.clone(),
         switcher_key,
-        Arc::new(tilo_session_client::MemoryPeerStore::default()),
+        tilo_session_client::PeerFiles::in_memory(),
         switcher_entry,
     );
     switcher

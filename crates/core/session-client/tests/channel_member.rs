@@ -23,7 +23,6 @@ use collab_types::{
 use ed25519_dalek::SigningKey;
 use key_group::{Access, GroupPeer};
 use neighbour_wire::NeighbourMsg;
-use tilo_session_client::PeerStore as _;
 use tilo_user_identity::{DeviceCapabilities, UserIdentity};
 
 use crate::native::{DeviceLink, NativeDevice, connect, vault};
@@ -180,7 +179,7 @@ async fn a_browser_joins_a_native_channel_and_edits_its_sealed_record() {
 
     // The browser joins the workspace and opens the note, its key held:
     // every signature it asks for answers later, as a `WebCrypto` key's does.
-    let store = std::sync::Arc::new(tilo_session_client::MemoryPeerStore::default());
+    let store = tilo_session_client::PeerFiles::in_memory();
     let page = || {
         let peer = crate::support::start_page(
             host.iroh(),
@@ -286,7 +285,7 @@ async fn an_edit_held_for_the_keys_survives_a_reload() {
     drop(host.web);
     host.server.shutdown().await;
 
-    let store = std::sync::Arc::new(tilo_session_client::MemoryPeerStore::default());
+    let store = tilo_session_client::PeerFiles::in_memory();
     let start = |host: tilo_server_client::ServerAddress| {
         start_peer_with_store(
             host,
@@ -309,7 +308,7 @@ async fn an_edit_held_for_the_keys_survives_a_reload() {
     first.write(route(), &edit).unwrap();
     // The edit is kept with the channel state while it waits for its keys.
     wait_for("the held edit to be stored", || {
-        let stored = store.load_channels().is_some_and(|bytes| {
+        let stored = store.channels().is_some_and(|bytes| {
             bytes
                 .windows(b"before the reload".len())
                 .any(|window| window == b"before the reload")

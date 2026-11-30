@@ -132,17 +132,31 @@ pub fn replace(path: &Path, bytes: &[u8], privacy: Privacy) -> Result<(), Public
 /// Appends durably: written and synced before this returns. The file is one a publication made, so its
 /// name and every byte appended before are durable already.
 pub fn append(path: &Path, bytes: &[u8]) -> Result<(), PublicationError> {
-    use std::io::Write as _;
     let not_written = |error| PublicationError::new(PublicationState::NotPublished, error);
     let unknown = |error| PublicationError::new(PublicationState::PublicationUnknown, error);
-    let mut file = std::fs::OpenOptions::new()
+    let file = std::fs::OpenOptions::new()
         .append(true)
         .open(path)
         .map_err(not_written)?;
+    append_to(&file, bytes)?;
+    file.sync_data().map_err(unknown)?;
+    appended_durably()?;
+    Ok(())
+}
+
+/// [`append`] of the file `file`, open for appending: written, and made durable with the one sync
+/// [`appended_durably`] follows.
+pub fn append_to(file: &std::fs::File, bytes: &[u8]) -> Result<(), PublicationError> {
+    use std::io::Write as _;
+    let not_written = |error| PublicationError::new(PublicationState::NotPublished, error);
+    let unknown = |error| PublicationError::new(PublicationState::PublicationUnknown, error);
     append_checkpoint(AppendCheckpoint::BeforeWrite).map_err(not_written)?;
-    file.write_all(bytes)
-        .and_then(|()| file.sync_data())
-        .map_err(unknown)?;
+    (&*file).write_all(bytes).map_err(unknown)
+}
+
+/// What an append answers once what [`append_to`] wrote is synced.
+pub fn appended_durably() -> Result<(), PublicationError> {
+    let unknown = |error| PublicationError::new(PublicationState::PublicationUnknown, error);
     append_checkpoint(AppendCheckpoint::Written).map_err(unknown)
 }
 

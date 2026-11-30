@@ -15,13 +15,12 @@
 )]
 
 use crate::support::new_key;
-use std::sync::Arc;
 use tilo_session_client::{Cmd, Link, Outbox};
 
 use collab_types::DocumentMutation;
 
 use tilo_peer_state::document_frame::DocumentRoute;
-use tilo_session_client::MemoryPeerStore;
+use tilo_session_client::PeerFiles;
 use tilo_session_client::device::{Entering, entry_request};
 use tilo_user_identity::{DeviceCert, UserIdentity};
 
@@ -70,7 +69,7 @@ async fn visitor(
         cert,
         server_cert.clone(),
         key,
-        Arc::new(MemoryPeerStore::default()),
+        PeerFiles::in_memory(),
         entry,
     );
     page.send(Cmd::Join(workspace_id)).unwrap();

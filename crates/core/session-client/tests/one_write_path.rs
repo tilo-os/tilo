@@ -16,10 +16,8 @@
 
 tilo_automerge_isolate::test_worker!();
 
-use std::sync::Arc;
-
 use automerge::AutoCommit;
-use tilo_session_client::{Cmd, MemoryPeerStore, Outbox as _};
+use tilo_session_client::{Cmd, Outbox as _, PeerFiles};
 use tilo_user_identity::{DeviceCapabilities, UserIdentity};
 
 use super::support::{
@@ -50,14 +48,14 @@ async fn a_page_writes_once_and_a_restart_publishes_nothing_again() {
     )
     .await;
     let workspaces = host.server.workspaces().unwrap();
-    let store = Arc::new(MemoryPeerStore::default());
+    let store = PeerFiles::in_memory();
 
     let first = start_peer_with_store(
         host.iroh(),
         page.cert.clone(),
         host_device.cert.clone(),
         page.key.clone(),
-        Arc::clone(&store),
+        store.clone(),
     );
     first.join_placed(WORKSPACE, "Workspace").unwrap();
     first.send(Cmd::OpenRoute(route())).unwrap();

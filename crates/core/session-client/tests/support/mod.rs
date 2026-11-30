@@ -29,7 +29,7 @@ use tilo_runtime::device::keep::web::{TlsSource, WebConfig, WebHandle};
 use tilo_server_client::Carrier;
 use tilo_server_client::ServerAddress;
 use tilo_server_protocol::workspaces::{JoinReply, PreAdmission, Role};
-use tilo_session_client::{MemoryPeerStore, PeerConfig};
+use tilo_session_client::{PeerConfig, PeerFiles};
 use tilo_test_env::SpawnUnderEnvLock as _;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList, sign_device_cert};
 use tilo_workspace_service::workspaces::PreAdmitRequest;
@@ -540,13 +540,7 @@ pub fn start_peer(
     server_cert: DeviceCert,
     key: SigningKey,
 ) -> Link {
-    start_peer_with_store(
-        host,
-        cert,
-        server_cert,
-        key,
-        Arc::new(MemoryPeerStore::default()),
-    )
+    start_peer_with_store(host, cert, server_cert, key, PeerFiles::in_memory())
 }
 
 /// [`start_peer`] over `store`, as a page reloaded from its profile.
@@ -555,7 +549,7 @@ pub fn start_peer_with_store(
     cert: DeviceCert,
     server_cert: DeviceCert,
     key: SigningKey,
-    store: Arc<MemoryPeerStore>,
+    store: PeerFiles,
 ) -> Link {
     tilo_session_client::start_session(
         PeerConfig {
@@ -602,7 +596,7 @@ pub fn start_page(
     cert: DeviceCert,
     server_cert: DeviceCert,
     key: SigningKey,
-    store: Arc<MemoryPeerStore>,
+    store: PeerFiles,
 ) -> Link {
     tilo_session_client::start_session(
         PeerConfig {
@@ -624,7 +618,7 @@ pub fn enter_page(
     cert: DeviceCert,
     server_cert: DeviceCert,
     key: SigningKey,
-    store: Arc<MemoryPeerStore>,
+    store: PeerFiles,
     entering: tilo_server_protocol::entering::Entering,
 ) -> Link {
     tilo_session_client::start_session(
@@ -663,7 +657,7 @@ pub async fn arrive_under(
     workspace: &str,
     name: &str,
 ) -> Link {
-    let store = Arc::new(MemoryPeerStore::default());
+    let store = PeerFiles::in_memory();
     arrive_on(host, root, server_cert, workspace, "Browser", name, store).await
 }
 
@@ -676,7 +670,7 @@ pub async fn arrive_on(
     workspace: &str,
     label: &str,
     name: &str,
-    store: Arc<MemoryPeerStore>,
+    store: PeerFiles,
 ) -> Link {
     let key = new_key();
     let (cert, entry) = tilo_session_client::device::entry_request(

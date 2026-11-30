@@ -22,7 +22,7 @@ use ed25519_dalek::SigningKey;
 use tilo_session_client::device::{
     Device, DeviceRefusal, Entering, Held, entered, entering_certificate, invitation_entry,
 };
-use tilo_session_client::{MemoryPeerStore, PeerConfig};
+use tilo_session_client::{PeerConfig, PeerFiles};
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList, UserIdentity};
 
 use crate::support::{
@@ -75,7 +75,7 @@ async fn a_device_accepts_an_invitation_on_its_session_under_its_own_certificate
         cert.clone(),
         server_cert.clone(),
         page.clone(),
-        Arc::new(MemoryPeerStore::default()),
+        PeerFiles::in_memory(),
         entry,
     );
     peer.send(Cmd::Join(acme.workspace_id)).unwrap();
@@ -156,7 +156,7 @@ async fn a_device_accepts_an_invitation_on_its_session_under_its_own_certificate
         cert,
         server_cert.clone(),
         tab,
-        Arc::new(MemoryPeerStore::default()),
+        PeerFiles::in_memory(),
         entry,
     );
     let refused = entered(&refused_peer).await.unwrap_err();
@@ -200,7 +200,7 @@ async fn a_device_an_invitation_let_in_certifies_itself_again_and_is_back_in_the
         cert.clone(),
         server_cert.clone(),
         page.clone(),
-        Arc::new(MemoryPeerStore::default()),
+        PeerFiles::in_memory(),
         entry,
     );
     entered_peer.send(Cmd::Join(acme.workspace_id)).unwrap();
@@ -228,7 +228,7 @@ async fn a_device_an_invitation_let_in_certifies_itself_again_and_is_back_in_the
         again,
         server_cert,
         page,
-        Arc::new(MemoryPeerStore::default()),
+        PeerFiles::in_memory(),
     );
     back.send(Cmd::Join(acme.workspace_id)).unwrap();
     in_workspace(&back, acme.workspace_id).await;
@@ -667,7 +667,7 @@ async fn an_invitation_opens_from_a_device_that_reaches_its_server_only_through_
         cert,
         server.device_certificate.clone(),
         page,
-        Arc::new(MemoryPeerStore::default()),
+        PeerFiles::in_memory(),
         entry,
     );
     peer.send(Cmd::Join(acme.workspace_id)).unwrap();

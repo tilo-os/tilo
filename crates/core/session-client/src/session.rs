@@ -44,7 +44,7 @@ use tilo_user_identity::{DeviceCert, RevocationList};
 use tokio::sync::mpsc;
 
 use crate::link::Held;
-use crate::membership_check::PeerStore;
+use crate::membership_check::PeerFiles;
 use crate::workspace_keys::OwnerDirectory;
 use tilo_lock::MutexRecover as _;
 use tilo_peer_state::direct::{self, Answered, DirectSync, Kept as Answer};
@@ -251,7 +251,7 @@ fn reached_again(since: Option<tilo_clock::time::Instant>, attempts: u32) {
 pub fn start_session(
     config: PeerConfig,
     signer: Arc<dyn tilo_server_client::DeviceSigner>,
-    store: Arc<dyn PeerStore>,
+    store: PeerFiles,
 ) -> Link {
     let (task, link, receiver) = session_task(config, signer, store, None);
     n0_future::task::spawn(task.run(receiver));
@@ -357,7 +357,7 @@ pub trait MemberLinks: collab_types::signer::MaybeSendSync {
 pub fn start_session_lent(
     config: PeerConfig,
     signer: Arc<dyn tilo_server_client::DeviceSigner>,
-    store: Arc<dyn PeerStore>,
+    store: PeerFiles,
     lent: Lent,
 ) -> Link {
     let parts = LentParts {
@@ -380,7 +380,7 @@ pub fn start_session_lent(
 fn session_task(
     config: PeerConfig,
     signer: Arc<dyn tilo_server_client::DeviceSigner>,
-    store: Arc<dyn PeerStore>,
+    store: PeerFiles,
     lent: Option<LentParts>,
 ) -> (Task, Link, mpsc::UnboundedReceiver<Command>) {
     let (commands, receiver) = mpsc::unbounded_channel();
@@ -391,11 +391,11 @@ fn session_task(
             let _ = commands.send(Command::PresenceReaders);
         }
     }));
-    let record = store.load().unwrap_or_default();
+    let record = store.record().unwrap_or_default();
     let vault = store.channel_vault().unwrap_or_else(rand::random);
-    let owner = crate::membership_check::open_owner(&config.cert, Arc::clone(&store));
+    let owner = store.workspaces(&config.cert);
     let workspaces = crate::membership_check::held_workspaces(&owner);
-    let key_state = crate::membership_check::StoredKeys::load(store.as_ref());
+    let key_state = crate::membership_check::StoredKeys::load(&store);
     // The transport this session hands the groups' governance it hears over: a session that
     // settles its own keys judges them itself, and one lent the device's key service hands
     // them to that service, which judges them as it judges the frames its links bring. A
@@ -607,7 +607,7 @@ struct Task {
     commands: mpsc::WeakUnboundedSender<Command>,
     config: PeerConfig,
     signer: Arc<dyn tilo_server_client::DeviceSigner>,
-    store: Arc<dyn PeerStore>,
+    store: PeerFiles,
     /// Where this session dials its host from, kept across reconnects.
     dial: Dial,
     /// The member list of each workspace this session entered and has not taken in yet
@@ -820,7 +820,7 @@ impl Task {
     }
 
     fn persist(&self) {
-        if let Err(error) = self.store.save(&self.record) {
+        if let Err(error) = self.store.save_record(&self.record) {
             self.fail_on(FailureKind::Storage, "storage-transaction-failed", error);
         }
     }
@@ -3727,7 +3727,7 @@ impl Task {
                     .collect(),
             );
         }
-        if let Err(error) = self.key_state.save(self.store.as_ref()) {
+        if let Err(error) = self.key_state.save(&self.store) {
             self.fail_on(FailureKind::Storage, "storage-transaction-failed", error);
         }
     }

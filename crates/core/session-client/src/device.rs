@@ -22,9 +22,9 @@ use tilo_server_protocol::workspaces::{
 use tilo_user_identity::DeviceCert;
 use web_time::Duration as Wait;
 
+use crate::PeerFiles;
 use crate::session::PeerConfig;
 use crate::{Cmd, Link, Outbox, TransportPhase};
-use crate::{MemoryPeerStore, PeerStore};
 use tilo_server_protocol::WorkspaceId;
 use tilo_session_actions::SessionActions;
 
@@ -75,12 +75,7 @@ impl Device {
     /// A session for the device `config` certifies, in no workspace yet.
     #[must_use]
     pub fn over(config: PeerConfig, signer: Arc<dyn DeviceSigner>, label: &str) -> Self {
-        Self::kept_in(
-            config,
-            signer,
-            label,
-            Arc::new(MemoryPeerStore::for_session()),
-        )
+        Self::kept_in(config, signer, label, PeerFiles::session_only())
     }
 
     /// [`Self::over`] keeping the device's state in `store`: a session started again over the
@@ -92,7 +87,7 @@ impl Device {
         config: PeerConfig,
         signer: Arc<dyn DeviceSigner>,
         label: &str,
-        store: Arc<dyn PeerStore>,
+        store: PeerFiles,
     ) -> Self {
         Self::of(
             crate::session::start_session(config.clone(), signer, store),
@@ -112,7 +107,7 @@ impl Device {
         label: &str,
         lent: crate::Lent,
     ) -> Self {
-        let store = Arc::new(MemoryPeerStore::for_session()) as Arc<dyn PeerStore>;
+        let store = PeerFiles::session_only();
         let links = Arc::clone(&lent.links);
         Self {
             links: Some(links),

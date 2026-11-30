@@ -244,7 +244,7 @@ pub struct Server {
     /// the next run opens another; that one takes the place up again, where a session with a
     /// state of its own asked with a new key, took the device's place from the session before
     /// it and was handed it back, commit after commit.
-    kept: Mutex<HashMap<[u8; 32], Arc<tilo_session_client::MemoryPeerStore>>>,
+    kept: Mutex<HashMap<[u8; 32], tilo_session_client::PeerFiles>>,
 }
 
 impl Server {
@@ -306,11 +306,10 @@ impl Server {
                 ServerError::Unavailable("it publishes no device address".to_owned())
             })?;
         let label = key.cert().device_label.clone();
-        let kept = Arc::clone(
-            lock(&self.kept)
-                .entry(key.cert().device_public_key)
-                .or_insert_with(|| Arc::new(tilo_session_client::MemoryPeerStore::for_session())),
-        );
+        let kept = lock(&self.kept)
+            .entry(key.cert().device_public_key)
+            .or_insert_with(tilo_session_client::PeerFiles::session_only)
+            .clone();
         let device = Device::kept_in(
             PeerConfig {
                 host,

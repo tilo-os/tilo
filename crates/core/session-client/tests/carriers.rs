@@ -29,7 +29,7 @@ use getrandom::{SysRng, rand_core::UnwrapErr};
 use key_group::{ContentKeys, KeyGroup, MemberKey};
 use tilo_peer_state::document_frame::DocumentRoute;
 use tilo_server_client::{Carrier, ServerAddress};
-use tilo_session_client::MemoryPeerStore;
+use tilo_session_client::PeerFiles;
 use tilo_session_client::session::TicketLink;
 use tilo_user_identity::{
     DeviceCapabilities, DeviceCert, RevocationEntry, RevocationReason, UserIdentity,
@@ -312,7 +312,7 @@ fn page(
         cert.clone(),
         server_cert.clone(),
         key,
-        Arc::new(MemoryPeerStore::default()),
+        PeerFiles::in_memory(),
     )
 }
 

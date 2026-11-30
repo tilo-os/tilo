@@ -83,7 +83,7 @@ async fn main() -> Result<(), String> {
                 entering: Some(entering),
             },
             Arc::new(device),
-            Arc::new(tilo_session_client::MemoryPeerStore::default()),
+            tilo_session_client::PeerFiles::in_memory(),
         );
         let entered = tilo_session_client::device::entered(&session).await;
         session.close();

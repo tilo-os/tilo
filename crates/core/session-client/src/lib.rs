@@ -65,7 +65,7 @@ pub use link::{
     Entry, Events, Failure, FailureKind, Held, Link, LocalState, PAGE_FAILURE_CODES, PeerStatus,
     Reports, TransportPhase,
 };
-pub use membership_check::{MemoryPeerStore, PeerEntry, PeerStore};
+pub use membership_check::{PeerEntry, PeerFiles};
 pub use network::{
     Answer, CallFrame, CallPicture, CallShown, Closed, Cmd, Device, Event, Kept, Outbox, PageShown,
     Receipt, RecvTimeoutError, RosterDevice, SayPresence, Saying, TellWord, Topic, Transport,

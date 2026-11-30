@@ -4,8 +4,8 @@
 //! (`web/peer-files-worker.mjs`, [`crate::page_files`]).
 //!
 //! What a store keeps is what the page's certified peer keeps between
-//! sessions ([`crate::peer_files::PagePeerStore`]) and the page's own values.
-//! [`flush_peer_store`] resolves when every change made before it is durable.
+//! sessions and the page's own values. [`flush_peer_store`] resolves when every
+//! change made before it is durable.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -19,7 +19,8 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
 use crate::page_files::{Committer, PageBackend};
-use crate::peer_files::{self, PagePeerStore};
+use crate::peer_files;
+use tilo_session_client::PeerFiles;
 
 /// An error the page can show: what went wrong, as an `Error` with its stack.
 fn error(error: impl std::fmt::Display) -> JsValue {
@@ -98,13 +99,13 @@ fn opened(profile: &str, device: &str) -> Result<Rc<PageFiles>, JsValue> {
         .ok_or_else(|| error("open the profile's peer store before using it"))
 }
 
-/// The store of the open namespace `namespace` (`{profile, device}` JSON),
+/// The files of the open namespace `namespace` (`{profile, device}` JSON),
 /// as the record of `user`'s peer.
 pub(crate) fn peer_store(
     namespace: &str,
     user: &[u8; 32],
     channel_vault: [u8; 32],
-) -> Result<PagePeerStore, JsError> {
+) -> Result<PeerFiles, JsError> {
     #[derive(serde::Deserialize)]
     struct Namespace {
         profile: String,
@@ -114,9 +115,12 @@ pub(crate) fn peer_store(
     let files = opened(&namespace.profile, &namespace.device).map_err(|_| {
         crate::peer::js_error("open the profile's storage before starting its peer")
     })?;
-    Ok(PagePeerStore::new(
-        Arc::clone(&files.store),
-        user,
+    Ok(PeerFiles::with_vault(
+        Arc::clone(&files.backend) as Arc<dyn tilo_peer_state::store::Backend>,
+        // The state directory the page's peer kept its files under before they were a
+        // backend's: the record and channel state read back, and the workspaces it held are
+        // brought back by their links.
+        format!("state/peer/{}", hex::encode(user)),
         channel_vault,
     ))
 }
@@ -232,6 +236,6 @@ pub fn saved_peer_certificate(
     device: &str,
     user_public_key_hex: &str,
 ) -> Result<Option<String>, JsValue> {
-    peer_files::saved_certificate(&opened(profile, device)?.store, user_public_key_hex)
+    peer_files::saved_certificate(&opened(profile, device)?.backend, user_public_key_hex)
         .map_err(error)
 }

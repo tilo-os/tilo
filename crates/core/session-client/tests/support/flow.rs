@@ -79,7 +79,7 @@ pub async fn session_entered(
         cert,
         server_cert.clone(),
         device.key.clone(),
-        std::sync::Arc::new(tilo_session_client::MemoryPeerStore::default()),
+        tilo_session_client::PeerFiles::in_memory(),
         entry,
     );
     // The entry admits the device; the workspace's link is the session's own to join.

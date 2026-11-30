@@ -46,28 +46,238 @@ const OLDEST_INDEX: u32 = 1;
 /// The length of a chunk's digest in a snapshot's list.
 const DIGEST: usize = 32;
 
-/// Where a journaled record keeps its parts, by name: the index, and each
-/// workspace's snapshot, its chunks and its journal.
-pub trait JournalParts: collab_types::signer::MaybeSendSync {
+/// Where a journaled record keeps its parts: the index, and each workspace's snapshot, its chunks
+/// and its journal, as files of a [`Backend`](crate::store::Backend) under `root`.
+pub struct Parts<'a> {
+    backend: &'a dyn crate::store::Backend,
+    /// The directory of the backend the record's parts are kept in.
+    root: &'a std::path::Path,
+    /// What to tell the store when a write may have reached the backend only partly.
+    fence: Option<&'a dyn Fn()>,
+}
+
+impl<'a> Parts<'a> {
+    /// The parts `backend` keeps under `root`.
+    #[must_use]
+    pub fn new(backend: &'a dyn crate::store::Backend, root: &'a std::path::Path) -> Self {
+        Self {
+            backend,
+            root,
+            fence: None,
+        }
+    }
+
+    /// [`Self::new`], fencing `fence` when a write may have landed in part.
+    #[must_use]
+    pub fn fenced(
+        backend: &'a dyn crate::store::Backend,
+        root: &'a std::path::Path,
+        fence: &'a dyn Fn(),
+    ) -> Self {
+        Self {
+            backend,
+            root,
+            fence: Some(fence),
+        }
+    }
+
+    /// The file the part `name` is kept in.
+    #[must_use]
+    pub(crate) fn path(&self, name: &str) -> std::path::PathBuf {
+        file_of(self.root, name)
+    }
+
     /// The part `name` holds, if any.
-    fn read_part(&self, name: &str) -> Result<Option<Vec<u8>>, String>;
+    fn read(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
+        match self.backend.read(&self.path(name)) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
     /// Keep `bytes` as the part `name`, replacing what it held.
-    fn write_part(&self, name: &str, bytes: &[u8]) -> Result<(), String>;
-    /// Append `bytes` to the part `name`, which need not exist yet.
-    fn append_part(&self, name: &str, bytes: &[u8]) -> Result<(), String>;
+    fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        match self.backend.replace(&self.path(name), bytes) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                // A replacement that never began left the file as it was; one that began may
+                // have made its bytes durable, and the store is fenced until it is read back.
+                if !untouched(&error) {
+                    self.fence();
+                }
+                Err(error.to_string())
+            }
+        }
+    }
+
+    /// Append `bytes` to the part `name`, which ends after `through` bytes once it is durable.
+    fn append(&self, name: &str, bytes: &[u8], through: u64) -> Result<(), String> {
+        let opened = self
+            .backend
+            .open_append(&self.path(name))
+            .map_err(|error| error.to_string())?;
+        if let Err(error) = opened.append(bytes) {
+            // An append that never began left the file as it was; one that began may have
+            // written its bytes, and the store is fenced until it is read back.
+            if !untouched(&error) {
+                self.fence();
+            }
+            return Err(error.to_string());
+        }
+        // A backend that commits later answers at once and its bytes are durable with the next
+        // commit; one that waits makes them durable here, and a failure says so.
+        match opened.sync(through) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => Ok(()),
+            Err(error) => {
+                self.fence();
+                Err(error.to_string())
+            }
+        }
+    }
+
+    /// Let the part `name` go.
+    fn remove(&self, name: &str) -> Result<(), String> {
+        match self.backend.remove(&self.path(name)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error.to_string()),
+        }
+    }
+
     /// `bytes`, a snapshot of the workspace entry's version `stored`, brought up to this build's in
-    /// the part `name`: a store of files writes the brought-up bytes there and keeps `bytes` beside
-    /// it as `<name>.v<stored>`. The record names `name` only through the index, so a crash leaves
-    /// the snapshot and journal the earlier build wrote. A store that keeps no layout older than
-    /// its build reads returns them as they are.
-    fn bring_up_part(&self, _name: &str, bytes: Vec<u8>, _stored: u32) -> Result<Vec<u8>, String> {
-        Ok(bytes)
+    /// the part `name`: the brought-up bytes are written there and `bytes` kept beside it as
+    /// `<name>.v<stored>`. The record names `name` only through the index, so a crash leaves the
+    /// snapshot and journal the earlier build wrote.
+    fn bring_up(&self, name: &str, bytes: Vec<u8>, stored: u32) -> Result<Vec<u8>, String> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if stored == super::stored::WORKSPACE_VERSION {
+                return Ok(bytes);
+            }
+            let format = super::stored::format::FORMAT;
+            let migrated = format
+                .migrate(bytes.clone(), stored)
+                .map_err(|error| error.to_string())?;
+            let path = self.path(name);
+            let mut snapshot = path.into_os_string();
+            snapshot.push(format!(".v{stored}"));
+            self.backend
+                .replace(std::path::Path::new(&snapshot), &bytes)
+                .map_err(|error| {
+                    self.fence();
+                    error.to_string()
+                })?;
+            self.write(name, &migrated)?;
+            Ok(migrated)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            // A page kept no layout older than its build reads.
+            let _ = stored;
+            Ok(bytes)
+        }
     }
-    /// Let the part `name` go. A store that cannot forget a name empties it:
-    /// an empty part names nothing.
-    fn remove_part(&self, name: &str) -> Result<(), String> {
-        self.write_part(name, &[])
+
+    /// Let go every file of `root` the record does not name ([`Self::path`] of each of `named`):
+    /// one a publication stopped before its index wrote. The copy of a snapshot an earlier build
+    /// wrote, kept beside it as `<snapshot>.v<version>`, is not the record's either, and is kept:
+    /// the newest copy of each workspace stays, so an update never loses what the build before it
+    /// read.
+    pub(crate) fn prune(&self, named: &BTreeSet<String>) {
+        let kept: BTreeSet<std::path::PathBuf> = named.iter().map(|name| self.path(name)).collect();
+        let Ok(entries) = self.backend.list(self.root) else {
+            return;
+        };
+        let held: BTreeSet<String> = kept
+            .iter()
+            .filter_map(|path| snapshot_name_of(path))
+            .collect();
+        let mut newest: BTreeMap<String, (u64, u32)> = BTreeMap::new();
+        for (path, _) in &entries {
+            if let Some((workspace, revision, version)) = kept_copy_of(path)
+                && held.contains(workspace)
+            {
+                let at = newest
+                    .entry(workspace.to_owned())
+                    .or_insert((revision, version));
+                *at = (*at).max((revision, version));
+            }
+        }
+        for (path, folder) in entries {
+            if folder || kept.contains(&path) {
+                continue;
+            }
+            if let Some((workspace, revision, version)) = kept_copy_of(&path)
+                && newest.get(workspace) == Some(&(revision, version))
+            {
+                continue;
+            }
+            if let Err(error) = self.backend.remove(&path)
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                tracing::warn!(%error, "a workspace file the record does not name was kept");
+            }
+        }
     }
+
+    fn fence(&self) {
+        if let Some(fence) = self.fence {
+            fence();
+        }
+    }
+}
+
+/// Whether a failed publication never began: the file it would have written is as it was, so the
+/// store need not be read back before it is published to again.
+fn untouched(error: &std::io::Error) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        tilo_files::native::atomic::publication_state(error)
+            == Some(tilo_files::native::atomic::PublicationState::NotPublished)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = error;
+        false
+    }
+}
+
+/// The file the part `name` is kept in: the index, and each workspace's snapshot
+/// (`<workspace>.<revision>.json`), its journal (`.log`), the list of its chunks (`.chunks`) and
+/// each chunk (`<workspace>.<digest>.chunk`).
+pub(crate) fn file_of(root: &std::path::Path, name: &str) -> std::path::PathBuf {
+    if name == INDEX_NAME {
+        return root.join("index.json");
+    }
+    let mut kind = name.chars();
+    let extension = match kind.next() {
+        Some('w') => "json",
+        Some('l') => "log",
+        Some('k') => "chunks",
+        _ => "chunk",
+    };
+    root.join(format!("{}.{extension}", kind.as_str()))
+}
+
+/// The workspace a snapshot's file names, from `<workspace>.<revision>.json`.
+fn snapshot_name_of(path: &std::path::Path) -> Option<String> {
+    let name = path.file_name()?.to_str()?;
+    let (workspace, rest) = name.strip_suffix(".json")?.split_once('.')?;
+    rest.starts_with(|first: char| first.is_ascii_digit())
+        .then_some(workspace.to_owned())
+}
+
+/// The copy of a snapshot kept beside it, from `<snapshot>.v<version>`: the workspace it belongs
+/// to, the revision its snapshot was written at, and the version whose build wrote it.
+fn kept_copy_of(path: &std::path::Path) -> Option<(&str, u64, u32)> {
+    let name = path.file_name()?.to_str()?;
+    let (base, version) = name.rsplit_once(".v")?;
+    let version = version.parse().ok()?;
+    let (workspace, revision) = base.strip_suffix(".json")?.split_once('.')?;
+    let revision = revision.parse().ok()?;
+    Some((workspace, revision, version))
 }
 
 /// The index of the record kept apart from its workspaces.
@@ -136,9 +346,7 @@ impl Journaled {
     /// starts from no record rather than from part of one. A record brought up
     /// from an earlier version that cannot be written fails here, the pair the
     /// earlier build wrote untouched.
-    pub fn open(
-        parts: &dyn JournalParts,
-    ) -> Result<Option<(Self, NativeAuthorityStorage)>, String> {
+    pub fn open(parts: &Parts<'_>) -> Result<Option<(Self, NativeAuthorityStorage)>, String> {
         let Some(index) = read_index(parts)? else {
             return Ok(None);
         };
@@ -176,13 +384,13 @@ impl Journaled {
     /// of the journal's last entry.
     fn read_workspace(
         &mut self,
-        parts: &dyn JournalParts,
+        parts: &Parts<'_>,
         workspace: WorkspaceId,
         snapshot_revision: u64,
     ) -> Result<(Read, Option<u64>), String> {
         let name = snapshot_name(workspace, snapshot_revision);
         let snapshot = parts
-            .read_part(&name)?
+            .read(&name)?
             .ok_or_else(|| format!("the record names {workspace}'s snapshot and it is missing"))?;
         self.written.insert(name.clone());
         // The layout the snapshot names: one this build writes reads as it is; an earlier one is
@@ -194,7 +402,7 @@ impl Journaled {
             return Ok((Read::Earlier(read), None));
         }
         // A snapshot this build reads as it is; one a later build wrote is refused here.
-        let snapshot = parts.bring_up_part(&name, snapshot, version)?;
+        let snapshot = parts.bring_up(&name, snapshot, version)?;
         let (stored, newest) = self.read_current(parts, workspace, snapshot_revision, &snapshot)?;
         Ok((Read::Current(Box::new(stored)), newest))
     }
@@ -205,7 +413,7 @@ impl Journaled {
     /// of a version 7 one), so that is read too.
     fn read_earlier(
         &mut self,
-        parts: &dyn JournalParts,
+        parts: &Parts<'_>,
         workspace: WorkspaceId,
         snapshot_revision: u64,
         snapshot: Vec<u8>,
@@ -214,7 +422,7 @@ impl Journaled {
         let held = journal::held_before(&snapshot)
             .map_err(|error| format!("{workspace}'s snapshot does not read: {error}"))?;
         let log = journal_name(workspace, snapshot_revision);
-        let entries = match parts.read_part(&log)? {
+        let entries = match parts.read(&log)? {
             Some(entries) => {
                 self.written.insert(log);
                 Some(entries)
@@ -222,7 +430,7 @@ impl Journaled {
             None => None,
         };
         let name = list_name(workspace, snapshot_revision);
-        let list = match parts.read_part(&name)? {
+        let list = match parts.read(&name)? {
             Some(list) => {
                 self.written.insert(name);
                 Some(list)
@@ -243,7 +451,7 @@ impl Journaled {
     /// revision of the journal's last entry. What a publication after this open appends to is kept.
     fn read_current(
         &mut self,
-        parts: &dyn JournalParts,
+        parts: &Parts<'_>,
         workspace: WorkspaceId,
         snapshot_revision: u64,
         snapshot: &[u8],
@@ -255,13 +463,13 @@ impl Journaled {
         // A snapshot an earlier build wrote holds its replica; one this
         // build wrote lists its chunks beside it.
         let list = list_name(workspace, snapshot_revision);
-        if let Some(list_bytes) = parts.read_part(&list)? {
+        if let Some(list_bytes) = parts.read(&list)? {
             let digests = read_list(&list_bytes)?;
             self.written.insert(list);
             let mut peer = Vec::new();
             for digest in &digests {
                 let chunk_name = chunk_name(workspace, digest);
-                let chunk = parts.read_part(&chunk_name)?.ok_or_else(|| {
+                let chunk = parts.read(&chunk_name)?.ok_or_else(|| {
                     format!("{workspace}'s snapshot lists a chunk that is missing")
                 })?;
                 if blake3::hash(&chunk).as_bytes() != digest {
@@ -282,7 +490,7 @@ impl Journaled {
         let mut appended = 0;
         let mut journal_revision = None;
         let log = journal_name(workspace, snapshot_revision);
-        if let Some(entries) = parts.read_part(&log)? {
+        if let Some(entries) = parts.read(&log)? {
             self.written.insert(log);
             whole = journal::read_whole(&entries);
             appended = entries.len();
@@ -315,10 +523,10 @@ impl Journaled {
     /// with an empty journal beside it, then the index naming them: the index is the commit point
     /// of a change, so a crash at any point leaves either the pair the earlier build wrote, its
     /// journal with the writes no link took yet, or the pair this build wrote. Each file is
-    /// replaced whole or not at all ([`JournalParts::write_part`]).
+    /// replaced whole or not at all ([`Parts::write`]).
     fn write_brought_up(
         &mut self,
-        parts: &dyn JournalParts,
+        parts: &Parts<'_>,
         record: &mut NativeAuthorityStorage,
         earlier: Vec<Earlier>,
     ) -> Result<(), String> {
@@ -343,7 +551,7 @@ impl Journaled {
     /// `revision`, with what that build wrote kept beside it, and the journal's entries applied.
     fn fold(
         &mut self,
-        parts: &dyn JournalParts,
+        parts: &Parts<'_>,
         read: Earlier,
         revision: u64,
     ) -> Result<StoredWorkspace, String> {
@@ -351,7 +559,7 @@ impl Journaled {
         let name = snapshot_name(workspace, revision);
         // The brought-up bytes go to the snapshot this build names, the bytes the earlier build
         // wrote kept beside it: neither is the record's until the index below is.
-        let snapshot = parts.bring_up_part(&name, read.snapshot, read.version)?;
+        let snapshot = parts.bring_up(&name, read.snapshot, read.version)?;
         self.written.insert(name);
         let mut stored: StoredWorkspace = serde_json::from_slice(&snapshot)
             .map_err(|error| format!("{workspace}'s snapshot does not read: {error}"))?;
@@ -361,7 +569,7 @@ impl Journaled {
             let mut peer = Vec::new();
             for digest in &digests {
                 let chunk_name = chunk_name(workspace, digest);
-                let chunk = parts.read_part(&chunk_name)?.ok_or_else(|| {
+                let chunk = parts.read(&chunk_name)?.ok_or_else(|| {
                     format!("{workspace}'s snapshot lists a chunk that is missing")
                 })?;
                 if blake3::hash(&chunk).as_bytes() != digest {
@@ -405,7 +613,7 @@ impl Journaled {
     /// [`Unsent`]: journal::Unsent
     fn keep_unsent(
         &mut self,
-        parts: &dyn JournalParts,
+        parts: &Parts<'_>,
         stored: &mut StoredWorkspace,
         version: u32,
         unsent: journal::Unsent,
@@ -421,7 +629,7 @@ impl Journaled {
             ];
             let mut found = None;
             for name in names {
-                if let Some(bytes) = parts.read_part(&name)? {
+                if let Some(bytes) = parts.read(&name)? {
                     self.written.insert(name);
                     found = Some(bytes);
                     break;
@@ -464,7 +672,7 @@ impl Journaled {
     /// parts it no longer names.
     fn name_pairs(
         &mut self,
-        parts: &dyn JournalParts,
+        parts: &Parts<'_>,
         record: &mut NativeAuthorityStorage,
         held: BTreeMap<WorkspaceId, u64>,
         revision: u64,
@@ -476,7 +684,7 @@ impl Journaled {
             pending: record.pending.clone(),
         };
         let bytes = serde_json::to_vec(&index).map_err(|error| error.to_string())?;
-        parts.write_part(INDEX_NAME, &bytes)?;
+        parts.write(INDEX_NAME, &bytes)?;
         self.written.insert(INDEX_NAME.to_owned());
         self.index = index;
         record.revision = revision;
@@ -545,7 +753,7 @@ impl Journaled {
     /// A part could not be written. Nothing the index names was published then.
     pub fn publish(
         &mut self,
-        parts: &dyn JournalParts,
+        parts: &Parts<'_>,
         next: &NativeAuthorityStorage,
         change: &Change,
     ) -> Result<(), String> {
@@ -556,7 +764,7 @@ impl Journaled {
     /// appended to a journal alone.
     pub(crate) fn publish_indexed(
         &mut self,
-        parts: &dyn JournalParts,
+        parts: &Parts<'_>,
         next: &NativeAuthorityStorage,
         change: &Change,
     ) -> Result<bool, String> {
@@ -608,7 +816,7 @@ impl Journaled {
             pending: next.pending.clone(),
         };
         let bytes = serde_json::to_vec(&index).map_err(|error| error.to_string())?;
-        parts.write_part(INDEX_NAME, &bytes)?;
+        parts.write(INDEX_NAME, &bytes)?;
         self.written.insert(INDEX_NAME.to_owned());
         self.index = index;
         let held = &self.index.held;
@@ -623,7 +831,7 @@ impl Journaled {
     /// says, or the journal is due a new snapshot.
     fn append(
         &mut self,
-        parts: &dyn JournalParts,
+        parts: &Parts<'_>,
         next: &NativeAuthorityStorage,
         workspace: WorkspaceId,
     ) -> Result<bool, String> {
@@ -656,7 +864,7 @@ impl Journaled {
             return Ok(false);
         }
         let name = journal_name(workspace, kept.revision);
-        parts.append_part(&name, &entry)?;
+        parts.append(&name, &entry, u64::try_from(appended).unwrap_or(u64::MAX))?;
         self.written.insert(name);
         kept.written = written;
         kept.appended = appended;
@@ -667,7 +875,7 @@ impl Journaled {
     /// not kept yet, their list, an empty journal and its fields.
     fn write_snapshot(
         &mut self,
-        parts: &dyn JournalParts,
+        parts: &Parts<'_>,
         workspace: WorkspaceId,
         revision: u64,
         stored: &StoredWorkspace,
@@ -679,7 +887,7 @@ impl Journaled {
             let digest = *blake3::hash(chunk).as_bytes();
             let name = chunk_name(workspace, &digest);
             if self.written.insert(name.clone())
-                && let Err(error) = parts.write_part(&name, chunk)
+                && let Err(error) = parts.write(&name, chunk)
             {
                 self.written.remove(&name);
                 return Err(error);
@@ -687,7 +895,7 @@ impl Journaled {
             digests.push(digest);
         }
         let list = list_name(workspace, revision);
-        parts.write_part(&list, digests.as_flattened())?;
+        parts.write(&list, digests.as_flattened())?;
         self.written.insert(list);
         let fields = StoredWorkspace {
             peer: DurablePeer::default(),
@@ -698,9 +906,9 @@ impl Journaled {
         let log = journal_name(workspace, revision);
         // The journal, empty, first: the index names the snapshot only after
         // both are there, and a journal the index does not name is let go.
-        parts.write_part(&log, &[])?;
+        parts.write(&log, &[])?;
         self.written.insert(log);
-        parts.write_part(&name, &snapshot)?;
+        parts.write(&name, &snapshot)?;
         self.written.insert(name);
         self.kept.insert(
             workspace,
@@ -719,7 +927,7 @@ impl Journaled {
     /// published over, one a publication stopped before its index wrote, a
     /// chunk no snapshot lists any more, and the parts of a workspace this
     /// device released.
-    fn prune(&mut self, parts: &dyn JournalParts) {
+    fn prune(&mut self, parts: &Parts<'_>) {
         let named = self.named();
         let gone: Vec<String> = self
             .written
@@ -728,7 +936,7 @@ impl Journaled {
             .cloned()
             .collect();
         for name in gone {
-            if let Err(error) = parts.remove_part(&name) {
+            if let Err(error) = parts.remove(&name) {
                 tracing::warn!(%error, part = %name, "a record part no longer named was kept");
                 continue;
             }
@@ -757,8 +965,8 @@ fn stored_version(name: &str, bytes: &[u8]) -> Result<u32, String> {
 }
 
 /// The index `parts` keeps, or `None` when no record is kept yet.
-fn read_index(parts: &dyn JournalParts) -> Result<Option<Index>, String> {
-    let Some(bytes) = parts.read_part(INDEX_NAME)? else {
+fn read_index(parts: &Parts<'_>) -> Result<Option<Index>, String> {
+    let Some(bytes) = parts.read(INDEX_NAME)? else {
         return Ok(None);
     };
     let index: Index = serde_json::from_slice(&bytes)
@@ -830,32 +1038,87 @@ mod tests {
     use serde::Serialize;
     use std::sync::Mutex;
 
-    /// Parts kept in memory, and what was appended to them.
-    #[derive(Default)]
+    /// A backend keeping the record's files in memory, and what was written to them.
+    #[derive(Debug, Default)]
     struct Memory {
-        parts: Mutex<BTreeMap<String, Vec<u8>>>,
-        appended: Mutex<usize>,
-        replaced: Mutex<Vec<String>>,
-        /// The bytes every part written whole held.
+        files: std::sync::Arc<Mutex<BTreeMap<std::path::PathBuf, Vec<u8>>>>,
+        appended: std::sync::Arc<Mutex<usize>>,
+        replaced: Mutex<Vec<std::path::PathBuf>>,
+        /// The bytes every file written whole held.
         rewritten: Mutex<usize>,
-        /// The part a write fails on, as a publication that stopped before it.
-        fail: Mutex<Option<String>>,
+        /// The file a write fails on, as a publication that stopped before it.
+        fail: Mutex<Option<std::path::PathBuf>>,
     }
 
-    impl JournalParts for Memory {
-        fn read_part(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
-            Ok(self
-                .parts
+    impl crate::store::Backend for Memory {
+        fn read(&self, path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+            self.files
                 .lock()
-                .map_err(|error| error.to_string())?
-                .get(name)
-                .cloned())
+                .map_err(|error| std::io::Error::other(error.to_string()))?
+                .get(path)
+                .cloned()
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
         }
 
-        fn write_part(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        fn open_read(
+            &self,
+            path: &std::path::Path,
+        ) -> std::io::Result<Box<dyn crate::store::ReadAt>> {
+            Ok(Box::new(std::io::Cursor::new(self.read(path)?)))
+        }
+
+        fn list(&self, dir: &std::path::Path) -> std::io::Result<Vec<(std::path::PathBuf, bool)>> {
+            Ok(self
+                .files
+                .lock()
+                .map_err(|error| std::io::Error::other(error.to_string()))?
+                .keys()
+                .filter(|path| path.starts_with(dir))
+                .map(|path| (path.clone(), false))
+                .collect())
+        }
+
+        fn is_dir(&self, _: &std::path::Path) -> bool {
+            false
+        }
+
+        fn is_file(&self, path: &std::path::Path) -> bool {
+            self.files
+                .lock()
+                .is_ok_and(|files| files.contains_key(path))
+        }
+
+        fn create_dir_all(&self, _: &std::path::Path) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn open_append(
+            &self,
+            path: &std::path::Path,
+        ) -> std::io::Result<Box<dyn crate::store::Appender>> {
+            self.files
+                .lock()
+                .map_err(|error| std::io::Error::other(error.to_string()))?
+                .entry(path.to_path_buf())
+                .or_default();
+            Ok(Box::new(Appending {
+                files: std::sync::Arc::clone(&self.files),
+                appended: std::sync::Arc::clone(&self.appended),
+                path: path.to_path_buf(),
+            }))
+        }
+
+        fn create(&self, path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+            self.replace(path, bytes)
+        }
+
+        fn replace(&self, path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
             let failed = {
-                let mut fail = self.fail.lock().map_err(|error| error.to_string())?;
-                if fail.as_deref() == Some(name) {
+                let mut fail = self
+                    .fail
+                    .lock()
+                    .map_err(|error| std::io::Error::other(error.to_string()))?;
+                if fail.as_deref() == Some(path) {
                     *fail = None;
                     true
                 } else {
@@ -863,36 +1126,135 @@ mod tests {
                 }
             };
             if failed {
-                return Err(format!("{name} is not written"));
+                return Err(std::io::Error::other(format!(
+                    "{} is not written",
+                    path.display()
+                )));
             }
             self.replaced
                 .lock()
-                .map_err(|error| error.to_string())?
-                .push(name.to_owned());
+                .map_err(|error| std::io::Error::other(error.to_string()))?
+                .push(path.to_path_buf());
             {
-                let mut rewritten = self.rewritten.lock().map_err(|error| error.to_string())?;
+                let mut rewritten = self
+                    .rewritten
+                    .lock()
+                    .map_err(|error| std::io::Error::other(error.to_string()))?;
                 *rewritten = rewritten.saturating_add(bytes.len());
             }
-            self.parts
+            self.files
                 .lock()
-                .map_err(|error| error.to_string())?
-                .insert(name.to_owned(), bytes.to_vec());
+                .map_err(|error| std::io::Error::other(error.to_string()))?
+                .insert(path.to_path_buf(), bytes.to_vec());
             Ok(())
         }
 
-        fn append_part(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        fn truncate(&self, path: &std::path::Path, len: u64) -> std::io::Result<()> {
+            self.files
+                .lock()
+                .map_err(|error| std::io::Error::other(error.to_string()))?
+                .get_mut(path)
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?
+                .truncate(usize::try_from(len).unwrap_or(usize::MAX));
+            Ok(())
+        }
+
+        fn rename(&self, from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+            let bytes = self.read(from)?;
+            self.files
+                .lock()
+                .map_err(|error| std::io::Error::other(error.to_string()))?
+                .remove(from);
+            self.replace(to, &bytes)
+        }
+
+        fn remove(&self, path: &std::path::Path) -> std::io::Result<()> {
+            self.files
+                .lock()
+                .map_err(|error| std::io::Error::other(error.to_string()))?
+                .remove(path)
+                .map(drop)
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))
+        }
+
+        fn remove_all(&self, _: &std::path::Path) -> std::io::Result<()> {
+            Ok(())
+        }
+
+        fn sync_dir(&self, _: &std::path::Path) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct Appending {
+        files: std::sync::Arc<Mutex<BTreeMap<std::path::PathBuf, Vec<u8>>>>,
+        appended: std::sync::Arc<Mutex<usize>>,
+        path: std::path::PathBuf,
+    }
+
+    impl crate::store::Appender for Appending {
+        fn append(&self, bytes: &[u8]) -> std::io::Result<()> {
             {
-                let mut appended = self.appended.lock().map_err(|error| error.to_string())?;
+                let mut appended = self
+                    .appended
+                    .lock()
+                    .map_err(|error| std::io::Error::other(error.to_string()))?;
                 *appended = appended.saturating_add(bytes.len());
             }
-            self.parts
+            self.files
                 .lock()
-                .map_err(|error| error.to_string())?
-                .entry(name.to_owned())
+                .map_err(|error| std::io::Error::other(error.to_string()))?
+                .entry(self.path.clone())
                 .or_default()
                 .extend_from_slice(bytes);
             Ok(())
         }
+
+        fn truncate(&self, len: u64) -> std::io::Result<()> {
+            if let Ok(mut files) = self.files.lock()
+                && let Some(file) = files.get_mut(&self.path)
+            {
+                file.truncate(usize::try_from(len).unwrap_or(usize::MAX));
+            }
+            Ok(())
+        }
+
+        fn sync(&self, _: u64) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// The parts `memory` holds, by name.
+    fn parts<'a>(memory: &'a Memory) -> Parts<'a> {
+        Parts::new(memory, std::path::Path::new(""))
+    }
+
+    /// The names of the parts `memory` holds, with their bytes.
+    fn names(memory: &Memory) -> BTreeMap<String, Vec<u8>> {
+        memory
+            .files
+            .lock()
+            .expect("the parts stand")
+            .iter()
+            .filter_map(|(path, bytes)| Some((name_of(path)?, bytes.clone())))
+            .collect()
+    }
+
+    /// The part `path` is, the inverse of [`file_of`].
+    fn name_of(path: &std::path::Path) -> Option<String> {
+        let name = path.file_name()?.to_str()?;
+        if name == "index.json" {
+            return Some(INDEX_NAME.to_owned());
+        }
+        let (stem, extension) = name.rsplit_once('.')?;
+        let prefix = match extension {
+            "json" => 'w',
+            "log" => 'l',
+            "chunks" => 'k',
+            "chunk" => 'c',
+            _ => return None,
+        };
+        Some(format!("{prefix}{stem}"))
     }
 
     fn certificate() -> Result<tilo_user_identity::DeviceCert, String> {
@@ -965,7 +1327,8 @@ mod tests {
     fn a_publication_appends_what_it_changed_and_a_reopen_reads_the_record()
     -> Result<(), Box<dyn std::error::Error>> {
         let workspace = WorkspaceId::from_u128(7);
-        let parts = Memory::default();
+        let memory = Memory::default();
+        let parts = parts(&memory);
         let first = workspace_resource(workspace, b"page-one", 1)?;
         let mut journaled = Journaled::start(&first);
         journaled.publish(
@@ -977,22 +1340,22 @@ mod tests {
             },
         )?;
         check(
-            parts
+            memory
                 .replaced
                 .lock()
                 .map_err(|error| error.to_string())?
                 .iter()
-                .any(|name| name == INDEX_NAME),
+                .any(|path| path == &parts.path(INDEX_NAME)),
             "the first publication writes the index",
         )?;
         check(
-            *parts.appended.lock().map_err(|error| error.to_string())? == 0,
+            *memory.appended.lock().map_err(|error| error.to_string())? == 0,
             "nothing to append yet",
         )?;
 
         let second = workspace_resource(workspace, b"page-onepage-two", 2)?;
-        *parts.appended.lock().map_err(|error| error.to_string())? = 0;
-        let replaced_before = parts
+        *memory.appended.lock().map_err(|error| error.to_string())? = 0;
+        let replaced_before = memory
             .replaced
             .lock()
             .map_err(|error| error.to_string())?
@@ -1005,14 +1368,14 @@ mod tests {
                 shown: false,
             },
         )?;
-        let appended = *parts.appended.lock().map_err(|error| error.to_string())?;
+        let appended = *memory.appended.lock().map_err(|error| error.to_string())?;
         check(appended > 0, "the second publication appends its change")?;
         check(
             appended < 256,
             format!("only what changed crosses: {appended} bytes"),
         )?;
         check(
-            parts
+            memory
                 .replaced
                 .lock()
                 .map_err(|error| error.to_string())?
@@ -1031,7 +1394,7 @@ mod tests {
         check(reopened.revision() == 2, "the revision was kept")?;
 
         let third = workspace_resource(workspace, b"page-onepage-twopage-three", 3)?;
-        *parts.appended.lock().map_err(|error| error.to_string())? = 0;
+        *memory.appended.lock().map_err(|error| error.to_string())? = 0;
         reopened_journal.publish(
             &parts,
             &third,
@@ -1041,7 +1404,7 @@ mod tests {
             },
         )?;
         check(
-            *parts.appended.lock().map_err(|error| error.to_string())? < 256,
+            *memory.appended.lock().map_err(|error| error.to_string())? < 256,
             "the journal continues from what was kept",
         )?;
         let read = Journaled::open(&parts)?.ok_or("the record is not kept")?.1;
@@ -1056,7 +1419,8 @@ mod tests {
     #[test]
     fn a_released_workspace_leaves_no_part_behind() -> Result<(), Box<dyn std::error::Error>> {
         let workspace = WorkspaceId::from_u128(9);
-        let parts = Memory::default();
+        let memory = Memory::default();
+        let parts = parts(&memory);
         let record = workspace_resource(workspace, b"page", 1)?;
         let mut journaled = Journaled::start(&record);
         journaled.publish(
@@ -1077,10 +1441,7 @@ mod tests {
             "the record holds no workspace after a release",
         )?;
         check(
-            parts
-                .parts
-                .lock()
-                .map_err(|error| error.to_string())?
+            names(&memory)
                 .iter()
                 .all(|(name, bytes)| name == INDEX_NAME || bytes.is_empty()),
             "every part of the released workspace is let go",
@@ -1281,7 +1642,8 @@ mod tests {
         let golden = golden_bytes(golden)?;
         let workspace = WorkspaceId::parse("40267648-f762-4c8d-89ad-c5ab27aa13b8")
             .ok_or("the golden entry's workspace")?;
-        let parts = Memory::default();
+        let memory = Memory::default();
+        let files = parts(&memory);
         let mut held = serde_json::Map::new();
         held.insert(workspace.to_string(), 1.into());
         let index = serde_json::to_vec(&serde_json::json!({
@@ -1289,12 +1651,12 @@ mod tests {
             "revision": 1,
             "held": held
         }))?;
-        parts.write_part(INDEX_NAME, &index)?;
-        parts.write_part(&snapshot_name(workspace, 1), &golden)?;
+        files.write(INDEX_NAME, &index)?;
+        files.write(&snapshot_name(workspace, 1), &golden)?;
         let held: StoredWorkspace = serde_json::from_slice(&golden)?;
         check(held.generation == 1, "the golden entry is of generation 1")?;
         check(held.frames.is_empty(), "the golden entry keeps no frame")?;
-        parts.write_part(
+        files.write(
             &journal_name(workspace, 1),
             &if version == 7 {
                 golden_bytes(RELEASED_JOURNAL)?
@@ -1304,7 +1666,7 @@ mod tests {
         )?;
         let peer = held.peer.to_vec();
         Ok(EarlierRecord {
-            parts,
+            parts: memory,
             workspace,
             peer,
         })
@@ -1343,10 +1705,11 @@ mod tests {
         answered: bool,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let EarlierRecord {
-            parts,
+            parts: memory,
             workspace,
             peer,
         } = earlier_record(version, golden, answered)?;
+        let parts = parts(&memory);
         let (mut journaled, read) = Journaled::open(&parts)?.ok_or("the record is not kept")?;
         let stored = read.stored(workspace).ok_or("the journal's workspace")?;
         check(stored.generation == 7, "the entry's change is read")?;
@@ -1382,13 +1745,9 @@ mod tests {
             reopened.generation == 7 && frames_of(reopened) == expected,
             "the next publication keeps what the entry changed",
         )?;
-        let (_, kept_now) = parts
-            .parts
-            .lock()
-            .map_err(|error| error.to_string())?
-            .iter()
+        let (_, kept_now) = names(&memory)
+            .into_iter()
             .filter(|(name, _)| name.starts_with('w'))
-            .map(|(name, bytes)| (name.clone(), bytes.clone()))
             .next_back()
             .ok_or("a snapshot is kept")?;
         check(
@@ -1408,19 +1767,22 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let (version, golden) = EARLIER[3];
         let EarlierRecord {
-            parts, workspace, ..
+            parts: memory,
+            workspace,
+            ..
         } = earlier_record(version, golden, false)?;
-        parts
+        let parts = parts(&memory);
+        memory
             .fail
             .lock()
             .map_err(|error| error.to_string())?
-            .replace(INDEX_NAME.to_owned());
+            .replace(parts.path(INDEX_NAME));
         check(
             Journaled::open(&parts).is_err(),
             "the open stops where the index is written",
         )?;
         let (pair_written, index_names_earlier) = {
-            let kept = parts.parts.lock().map_err(|error| error.to_string())?;
+            let kept = names(&memory);
             let pair_written = kept
                 .get(&snapshot_name(workspace, 2))
                 .is_some_and(|snapshot| !snapshot.is_empty())
@@ -1457,20 +1819,21 @@ mod tests {
 
     /// The parts [`RELEASED_UNSENT`] holds, each as `PART name`, its bytes and `END`.
     fn released_unsent() -> Result<Memory, Box<dyn std::error::Error>> {
-        let parts = Memory::default();
+        let memory = Memory::default();
+        let files = parts(&memory);
         let mut lines = RELEASED_UNSENT.lines();
         while let Some(line) = lines.next() {
             let name = line
                 .strip_prefix("PART ")
                 .ok_or("a part starts with its name")?;
             let hex: Vec<&str> = lines.by_ref().take_while(|line| *line != "END").collect();
-            parts.write_part(name, &golden_bytes(&hex.join(" "))?)?;
+            files.write(name, &golden_bytes(&hex.join(" "))?)?;
         }
         let workspace = WorkspaceId::parse("40267648-f762-4c8d-89ad-c5ab27aa13b8")
             .ok_or("the golden entry's workspace")?;
         let mut held = serde_json::Map::new();
         held.insert(workspace.to_string(), 1.into());
-        parts.write_part(
+        files.write(
             INDEX_NAME,
             &serde_json::to_vec(&serde_json::json!({
                 "version": INDEX_VERSION,
@@ -1478,7 +1841,7 @@ mod tests {
                 "held": held
             }))?,
         )?;
-        Ok(parts)
+        Ok(memory)
     }
 
     /// The payload of the document write `frame` sends, and whether it claims a resource.
@@ -1515,7 +1878,8 @@ mod tests {
     #[test]
     fn writes_the_released_build_had_not_sent_open_waiting_to_be_sent()
     -> Result<(), Box<dyn std::error::Error>> {
-        let parts = released_unsent()?;
+        let memory = released_unsent()?;
+        let parts = parts(&memory);
         let (mut journaled, read) = Journaled::open(&parts)?.ok_or("the record is not kept")?;
         let (&workspace, stored) = read
             .workspaces
@@ -1553,9 +1917,10 @@ mod tests {
     #[test]
     fn a_write_not_sent_that_does_not_read_keeps_the_earlier_record()
     -> Result<(), Box<dyn std::error::Error>> {
-        let parts = released_unsent()?;
+        let memory = released_unsent()?;
+        let parts = parts(&memory);
         let snapshot_name = {
-            let kept = parts.parts.lock().map_err(|error| error.to_string())?;
+            let kept = names(&memory);
             kept.keys()
                 .find(|name| name.starts_with('w'))
                 .cloned()
@@ -1563,7 +1928,7 @@ mod tests {
         };
         // The journal's entry splices the snapshot's bytes where they stand, so the write is
         // spoiled in place: its leading bytes become ones no message starts with.
-        let mut snapshot = parts.read_part(&snapshot_name)?.ok_or("the snapshot")?;
+        let mut snapshot = parts.read(&snapshot_name)?.ok_or("the snapshot")?;
         let held: serde_json::Value = serde_json::from_slice(&snapshot)?;
         let first = held
             .pointer("/publication/entries/0/bytes")
@@ -1574,12 +1939,8 @@ mod tests {
             .position(|run| run == first.as_bytes())
             .ok_or("the write stands in the snapshot")?;
         snapshot[at..at + 8].copy_from_slice(b"////////");
-        parts.write_part(&snapshot_name, &snapshot)?;
-        let before = parts
-            .parts
-            .lock()
-            .map_err(|error| error.to_string())?
-            .clone();
+        parts.write(&snapshot_name, &snapshot)?;
+        let before = names(&memory);
 
         let Err(error) = Journaled::open(&parts) else {
             return Err("the record opens without the write".into());
@@ -1589,8 +1950,14 @@ mod tests {
                 && error.contains("stays as the earlier build kept it"),
             format!("the refusal says what is kept: {error}"),
         )?;
+        // The open may write the pair it brings the workspace up with before it reads the entry
+        // and stops: the index, which is part of what the earlier build wrote, still names the
+        // earlier pair, so every part that build wrote stands as it did.
+        let after = names(&memory);
         check(
-            *parts.parts.lock().map_err(|error| error.to_string())? == before,
+            before
+                .iter()
+                .all(|(name, bytes)| after.get(name) == Some(bytes)),
             "every part the earlier build wrote stays",
         )?;
         Ok(())

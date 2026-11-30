@@ -38,7 +38,7 @@ use tilo_server_client::ServerAddress;
 use tilo_server_protocol::directory::{DirectoryEntry, DirectoryPage, Face, entry_path};
 use tilo_server_protocol::workspaces::Role;
 use tilo_session::{Options, Session};
-use tilo_session_client::{MemoryPeerStore, PeerConfig};
+use tilo_session_client::{PeerConfig, PeerFiles};
 
 use crate::common::directory::{
     community_site, held, layout, open_directory, pointer_here, recorded_layout, tile_here,
@@ -900,7 +900,7 @@ impl LoungeHost {
                     entering: None,
                 },
                 Arc::new(self.page_key.clone()) as Arc<dyn tilo_server_client::DeviceSigner>,
-                Arc::new(MemoryPeerStore::default()),
+                PeerFiles::in_memory(),
             );
             page.join_placed(&self.workspace, "Lounge")
                 .expect("the site's page joins the lounge's workspace");

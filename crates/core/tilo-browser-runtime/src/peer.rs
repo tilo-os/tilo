@@ -37,7 +37,7 @@ use tilo_server_protocol::web::{PageHost, PageHostAddress};
 use tilo_session_client::device::{Device, DeviceRefusal};
 use tilo_session_client::{Cmd, Event, InCall, Outbox};
 use tilo_session_client::{Events, FailureKind, Link, LocalState};
-use tilo_session_client::{PeerConfig, PeerEntry, PeerStore};
+use tilo_session_client::{PeerConfig, PeerFiles};
 use tilo_user_identity::{DeviceCert, RevocationEntry, RevocationList, RevocationReason};
 use tilo_workspace_keys::VAULT_SECRET_APP as CHANNEL_VAULT_APP;
 use wasm_bindgen::prelude::*;
@@ -238,25 +238,104 @@ fn page_id(keep: Option<u32>) -> u32 {
     }
 }
 
-/// The peer record in page storage: loaded before start, saved through a
-/// callback that writes it to `IndexedDB`.
-struct PageStore {
-    current: RefCell<Option<PeerEntry>>,
+/// A page peer's files where the page passes its record through a save callback: the record is
+/// loaded before start and saved through the callback, and every other file is held for the
+/// session alone.
+struct CallbackBackend {
+    record: RefCell<Option<Vec<u8>>>,
     save: Function,
 }
 
-impl PeerStore for PageStore {
-    fn load(&self) -> Option<PeerEntry> {
-        self.current.borrow().clone()
+impl std::fmt::Debug for CallbackBackend {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CallbackBackend")
+            .field("kept", &self.record.borrow().is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl tilo_peer_state::store::Backend for CallbackBackend {
+    fn read(&self, path: &std::path::Path) -> std::io::Result<Vec<u8>> {
+        if path == std::path::Path::new("record") {
+            return self
+                .record
+                .borrow()
+                .clone()
+                .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound));
+        }
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
     }
 
-    fn save(&self, record: &PeerEntry) -> Result<(), String> {
-        let bytes = postcard::to_stdvec(record).map_err(|error| error.to_string())?;
-        *self.current.borrow_mut() = Some(record.clone());
+    fn open_read(
+        &self,
+        path: &std::path::Path,
+    ) -> std::io::Result<Box<dyn tilo_peer_state::store::ReadAt>> {
+        Ok(Box::new(std::io::Cursor::new(self.read(path)?)))
+    }
+
+    fn list(&self, _: &std::path::Path) -> std::io::Result<Vec<(std::path::PathBuf, bool)>> {
+        Ok(Vec::new())
+    }
+
+    fn is_dir(&self, _: &std::path::Path) -> bool {
+        false
+    }
+
+    fn is_file(&self, path: &std::path::Path) -> bool {
+        path == std::path::Path::new("record") && self.record.borrow().is_some()
+    }
+
+    fn create_dir_all(&self, _: &std::path::Path) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn open_append(
+        &self,
+        _: &std::path::Path,
+    ) -> std::io::Result<Box<dyn tilo_peer_state::store::Appender>> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
+
+    fn create(&self, path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+        self.replace(path, bytes)
+    }
+
+    fn replace(&self, path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+        if path != std::path::Path::new("record") {
+            // Every other file is held for the session alone, as this page's store always kept
+            // them.
+            return Ok(());
+        }
         self.save
-            .call1(&JsValue::NULL, &Uint8Array::from(bytes.as_slice()).into())
-            .map(|_| ())
-            .map_err(|_| "the page store refused the write".to_string())
+            .call1(&JsValue::NULL, &Uint8Array::from(bytes).into())
+            .map_err(|_| std::io::Error::other("the page store refused the write"))?;
+        *self.record.borrow_mut() = Some(bytes.to_vec());
+        Ok(())
+    }
+
+    fn truncate(&self, _: &std::path::Path, _: u64) -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
+
+    fn rename(&self, _: &std::path::Path, _: &std::path::Path) -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+    }
+
+    fn remove(&self, path: &std::path::Path) -> std::io::Result<()> {
+        if path == std::path::Path::new("record") {
+            *self.record.borrow_mut() = None;
+            return Ok(());
+        }
+        Err(std::io::Error::from(std::io::ErrorKind::NotFound))
+    }
+
+    fn remove_all(&self, _: &std::path::Path) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn sync_dir(&self, _: &std::path::Path) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -1110,26 +1189,25 @@ fn peer_store(
     save: Option<Function>,
     channel_vault: Option<&[u8]>,
     user: &[u8; 32],
-) -> Result<Arc<dyn PeerStore>, JsError> {
+) -> Result<PeerFiles, JsError> {
     if let Some(namespace) = namespace {
         let channel_vault: [u8; 32] = channel_vault
             .and_then(|bytes| bytes.try_into().ok())
             .ok_or_else(|| js_error("a profile peer needs its 32-byte channel vault"))?;
-        return Ok(Arc::new(crate::peer_store::peer_store(
+        return Ok(crate::peer_store::peer_store(
             &namespace,
             user,
             channel_vault,
-        )?));
+        )?);
     }
-    let record = record
-        .map(|bytes| postcard::from_bytes::<PeerEntry>(&bytes))
-        .transpose()
-        .map_err(js_error)?;
     let save = save.ok_or_else(|| js_error("a peer needs a namespace or a save callback"))?;
-    Ok(Arc::new(PageStore {
-        current: RefCell::new(record),
-        save,
-    }))
+    Ok(PeerFiles::for_session(
+        Arc::new(CallbackBackend {
+            record: RefCell::new(record),
+            save,
+        }),
+        "",
+    ))
 }
 
 /// Tell the server of `workspace` its member, the page's person, goes by `name` from now on, the

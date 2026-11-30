@@ -584,7 +584,7 @@ async fn enters(
             entering: Some(entering),
         },
         std::sync::Arc::new(key.clone()),
-        std::sync::Arc::new(tilo_session_client::MemoryPeerStore::default()),
+        tilo_session_client::PeerFiles::in_memory(),
     );
     let answered = tilo_session_client::device::entered(&peer).await;
     (peer, answered)

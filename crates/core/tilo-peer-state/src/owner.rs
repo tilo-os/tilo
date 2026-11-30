@@ -7,7 +7,6 @@
 //! [`crate::enroll`] redeems an invitation with the device that issued it, and
 //! [`session`] holds the link to the device the workspace is kept on.
 mod compact;
-#[cfg(not(target_arch = "wasm32"))]
 mod file_store;
 #[cfg(test)]
 #[path = "owner/fixture_tests.rs"]
@@ -36,12 +35,13 @@ pub use crate::draft::{LocalWrite, admit_local_write, draft_local_write};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::enroll;
 pub(crate) use crate::enrollment;
+pub use file_store::{FileHost, FileStore, open_owner};
 #[cfg(not(target_arch = "wasm32"))]
-pub use file_store::{FileHost, open_file, open_file_with, owner_file_of, read_file};
+pub use file_store::{open_file, open_file_with, owner_file_of, read_file};
 #[cfg(not(target_arch = "wasm32"))]
 pub use history_content::HistoryContent;
 pub use history_keys::SealedHistoryKeys;
-pub use journaled::{JournalParts, Journaled};
+pub use journaled::{Journaled, Parts};
 pub use stored::{
     NativeAuthorityStorage, PendingEnrollmentId, PendingEnrollmentStatus, StoredPendingEnrollment,
 };

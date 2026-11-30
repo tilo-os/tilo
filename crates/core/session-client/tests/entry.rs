@@ -15,11 +15,10 @@
 )]
 
 use crate::support::new_key;
-use std::sync::Arc;
 use tilo_session_client::{Cmd, Outbox, TransportPhase};
 
 use ed25519_dalek::SigningKey;
-use tilo_session_client::MemoryPeerStore;
+use tilo_session_client::PeerFiles;
 use tilo_session_client::device::{DeviceRefusal, Entering, Held, entered, entry_request};
 use tilo_user_identity::{DeviceCapabilities, UserIdentity};
 
@@ -68,7 +67,7 @@ async fn a_device_enters_a_listed_workspace_on_its_session_and_a_closed_entry_sa
         cert.clone(),
         server_cert.clone(),
         page.clone(),
-        Arc::new(MemoryPeerStore::default()),
+        PeerFiles::in_memory(),
         entry.clone(),
     );
     peer.send(Cmd::Join(lounge.workspace_id)).unwrap();
@@ -84,7 +83,7 @@ async fn a_device_enters_a_listed_workspace_on_its_session_and_a_closed_entry_sa
         cert.clone(),
         server_cert.clone(),
         page.clone(),
-        Arc::new(MemoryPeerStore::default()),
+        PeerFiles::in_memory(),
         entry,
     );
     assert_eq!(entered(&again).await.unwrap().workspace, lounge.workspace);
@@ -132,7 +131,7 @@ async fn a_device_enters_a_listed_workspace_on_its_session_and_a_closed_entry_sa
         cert,
         server_cert,
         tab,
-        Arc::new(MemoryPeerStore::default()),
+        PeerFiles::in_memory(),
         entry,
     );
     let refused = entered(&closed).await.unwrap_err();
@@ -188,7 +187,7 @@ async fn a_visitors_page_lands_in_an_open_workspace_over_the_browsers_transport(
         cert,
         server_cert,
         page,
-        Arc::new(MemoryPeerStore::default()),
+        PeerFiles::in_memory(),
         entry,
     );
     peer.send(Cmd::Join(lounge.workspace_id)).unwrap();

@@ -388,6 +388,8 @@ impl ReadAt for io::Cursor<Vec<u8>> {
 #[derive(Debug)]
 pub struct FsBackend {
     root: PathBuf,
+    /// Whether the files written here are the owner's alone, as a device's private record is.
+    owner_only: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -401,7 +403,19 @@ mod fs_backend {
         /// The files under `root`.
         #[must_use]
         pub fn new(root: impl Into<PathBuf>) -> Self {
-            Self { root: root.into() }
+            Self {
+                root: root.into(),
+                owner_only: false,
+            }
+        }
+
+        /// The owner's private files under `root`: each written readable by its owner alone.
+        #[must_use]
+        pub fn owner_only(root: impl Into<PathBuf>) -> Self {
+            Self {
+                root: root.into(),
+                owner_only: true,
+            }
         }
 
         fn at(&self, path: &Path) -> PathBuf {
@@ -446,12 +460,11 @@ mod fs_backend {
         }
 
         fn open_append(&self, path: &Path) -> io::Result<Box<dyn Appender>> {
-            Ok(Box::new(
-                fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(self.at(path))?,
-            ))
+            let file = fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.at(path))?;
+            Ok(Box::new(Appending { file }))
         }
 
         fn create(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -461,6 +474,14 @@ mod fs_backend {
         }
 
         fn replace(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
+            if self.owner_only {
+                return tilo_files::native::atomic::replace(
+                    &self.at(path),
+                    bytes,
+                    tilo_files::native::atomic::Privacy::OwnerOnly,
+                )
+                .map_err(tilo_files::native::atomic::PublicationError::into_io_error);
+            }
             tilo_files::native::atomic::write_creating_parent(&self.at(path), bytes)
         }
 
@@ -487,17 +508,26 @@ mod fs_backend {
         }
     }
 
-    impl Appender for fs::File {
+    /// A file open for appending, made durable with the same publication [`super::append`] makes:
+    /// an append that fails may have written its bytes, which the caller fences for.
+    struct Appending {
+        file: fs::File,
+    }
+
+    impl Appender for Appending {
         fn append(&self, bytes: &[u8]) -> io::Result<()> {
-            (&*self).write_all(bytes)
+            tilo_files::native::atomic::append_to(&self.file, bytes)
+                .map_err(tilo_files::native::atomic::PublicationError::into_io_error)
         }
 
         fn truncate(&self, len: u64) -> io::Result<()> {
-            self.set_len(len)
+            self.file.set_len(len)
         }
 
         fn sync(&self, _through: u64) -> io::Result<()> {
-            self.sync_data()
+            self.file.sync_data()?;
+            tilo_files::native::atomic::appended_durably()
+                .map_err(tilo_files::native::atomic::PublicationError::into_io_error)
         }
     }
 

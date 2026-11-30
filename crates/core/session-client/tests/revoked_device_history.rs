@@ -20,14 +20,13 @@
 use crate::support::changes_since;
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use collab_types::DocumentMutation;
 use ed25519_dalek::SigningKey;
 use tilo_peer_state::StatePeer;
 use tilo_peer_state::document_frame::DocumentRoute;
-use tilo_session_client::{Cmd, Link, MemoryPeerStore, Outbox as _};
+use tilo_session_client::{Cmd, Link, Outbox as _, PeerFiles};
 use tilo_user_identity::{DeviceCapabilities, RevocationEntry, RevocationReason, UserIdentity};
 
 use crate::support::{
@@ -69,8 +68,8 @@ fn shared() -> [DocumentRoute; 3] {
     [note(), chat(), chat_messages()]
 }
 
-fn fresh() -> Arc<MemoryPeerStore> {
-    Arc::new(MemoryPeerStore::default())
+fn fresh() -> PeerFiles {
+    PeerFiles::in_memory()
 }
 
 /// Start `device` as `root`'s server on what `state` keeps, letting the people `guests`
@@ -124,7 +123,7 @@ impl World {
     }
 
     /// `device`'s session in the workspace, over what it keeps in `store`.
-    fn session(&self, device: &Device, store: Arc<MemoryPeerStore>) -> Link {
+    fn session(&self, device: &Device, store: PeerFiles) -> Link {
         let peer = start_peer_with_store(
             self.server().iroh(),
             device.cert.clone(),
