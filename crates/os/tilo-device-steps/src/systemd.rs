@@ -712,7 +712,7 @@ impl Apply for SystemdApply {
         let request = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
             "params": {"name": "tilo_do",
                 "arguments": {"path": "seats#joined", "args": {"uid": uid}}}});
-        let stream = std::os::unix::net::UnixStream::connect(&socket)
+        let stream = tilo_files::native::socket::connect(&socket)
             .map_err(|error| fail(format!("{}: {error}", socket.display())))?;
         let mut line = String::new();
         stream
