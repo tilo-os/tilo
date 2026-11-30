@@ -875,7 +875,7 @@ impl HostedWorkspace {
         let mut candidate = replica.clone();
         let (answer, changed) = change(&replica, &mut candidate)?;
         if changed {
-            self.keep_held(&mut replica, candidate, (key, now), state)?;
+            self.keep_held(&mut replica, candidate, (key, now), false, state)?;
         }
         drop(replica);
         Ok(answer)
@@ -898,7 +898,30 @@ impl HostedWorkspace {
     ) -> Result<(), String> {
         let shared = self.peer.shared();
         let mut replica = shared.lock();
-        self.keep_held(&mut replica, candidate, (key, now), state)
+        self.keep_held(&mut replica, candidate, (key, now), false, state)
+    }
+
+    /// Start the workspace's history over from a base this host signs, as the device its
+    /// governance names to make bases does once that is due, whichever device that is: a
+    /// workspace handed over in whole carries its governance in one frame, and a history no base
+    /// cut short (its maker gone quiet) outgrows it. Nothing changes when this host's device is
+    /// of no one who administers the workspace's history.
+    ///
+    /// # Errors
+    /// The base could not be built, signed or kept.
+    pub(super) fn start_history_over(
+        &mut self,
+        key: &SigningKey,
+        now: SystemTime,
+    ) -> Result<(), String> {
+        let shared = self.peer.shared();
+        let mut replica = shared.lock();
+        let candidate = replica.clone();
+        let kept = self.keep_held(&mut replica, candidate, (key, now), true, |record, _| {
+            Ok(record.collaboration.clone())
+        });
+        drop(replica);
+        kept
     }
 
     /// Keep `candidate`, a change built from `replica`, which the caller
@@ -909,12 +932,15 @@ impl HostedWorkspace {
     /// ([`StatePeer::compaction_due`]) and this host's device is one of a
     /// person the member list names as its owner or an administrator, it
     /// starts it over from a base it signs ([`StatePeer::compact_workspace`]):
-    /// the host acts through its own row, as any of their devices does.
+    /// the host acts through its own row, as any of their devices does. It
+    /// starts it over now, whichever device the governance names, when
+    /// `start_over`.
     fn keep_held(
         &mut self,
         replica: &mut PeerGuard<'_>,
         mut candidate: StatePeer,
         (key, now): (&SigningKey, SystemTime),
+        start_over: bool,
         state: impl FnOnce(
             &WorkspaceDocumentEntry,
             &StatePeer,
@@ -937,7 +963,7 @@ impl HostedWorkspace {
         // A history starting from a base that names no maker is one no server takes in as it is
         // handed the workspace: any device of an administering person's starts it over from a
         // base it signs, whichever one the governance names to make bases.
-        let restarts = candidate.base_names_no_maker();
+        let restarts = candidate.base_names_no_maker() || start_over;
         let compacts = match self.compacts(&candidate, &device, restarts) {
             Some(cert) if restarts || candidate.compaction_due(arriving) => {
                 candidate.compact_workspace(&cert, key, now)?

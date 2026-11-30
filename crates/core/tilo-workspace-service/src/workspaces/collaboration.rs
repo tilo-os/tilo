@@ -1408,6 +1408,7 @@ impl Workspaces {
                 &mut replica,
                 candidate,
                 (&self.inner.host.key, system_time(now)),
+                false,
                 |_, _| Ok(state),
             );
             drop(replica);
@@ -1528,6 +1529,7 @@ impl<'a, 'b> HeldWorkspace<'a, 'b> {
             self.replica,
             peer,
             (self.key, system_time(now)),
+            false,
             |record, peer| {
                 log(&hosted(record, peer.into(), self.answering)).map_err(|error| error.to_string())
             },

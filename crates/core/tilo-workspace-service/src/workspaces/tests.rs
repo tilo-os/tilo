@@ -2272,6 +2272,42 @@ async fn the_base_is_the_owners_signed_compaction(
     );
 }
 
+/// A device of the owner's starts the workspace's history over when asked, whichever device its
+/// governance names to make bases: a hand-over then carries the base, not the whole history.
+#[tokio::test]
+async fn the_owners_device_starts_the_history_over_for_a_hand_over() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let server = test_host(dir.path(), &key, &cert).await;
+    let workspaces = server.workspaces().clone();
+    let workspace = workspaces.create("Demo").await.unwrap().workspace;
+    // Changes past its base, too few for the history to start over by itself.
+    workspaces
+        .rename(&workspace, "Demo, renamed")
+        .await
+        .unwrap();
+    let hosted = workspaces.workspace(&workspace).await.unwrap();
+    // The generation of the base the history starts from.
+    let generation = |hosted: &HostedWorkspace| {
+        hosted
+            .peer()
+            .admitted_workspace()
+            .map_or(0, tilo_peer_state::workspace::base::generation)
+    };
+    let before = generation(&*hosted.lock().await);
+    {
+        let mut hosted = hosted.lock().await;
+        hosted.start_history_over(&key, tilo_clock::wall()).unwrap();
+        assert!(
+            generation(&hosted) > before,
+            "the history starts over from a new base"
+        );
+    }
+    the_base_is_the_owners_signed_compaction(&workspaces, &workspace, cert.user_public_key).await;
+    drop(workspaces);
+    server.shutdown().await;
+}
+
 /// A host that renamed its own certificate — the same device key, the same
 /// capabilities, a new label — serves the workspaces that certificate
 /// already hosts: a name is not what hosts a workspace, and

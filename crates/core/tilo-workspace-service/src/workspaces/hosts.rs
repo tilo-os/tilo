@@ -1055,7 +1055,13 @@ impl Workspaces {
                 .workspace(workspace)
                 .await
                 .map_err(|error| error.to_string())?;
-            let hosted = hosted.lock().await;
+            let mut hosted = hosted.lock().await;
+            // The signed member list travels whole in the hand-over's one frame: a history past what
+            // it holds starts over from a base this device signs first.
+            if member_list_bytes(&hosted)? > HAND_OVER_MEMBER_LIST_BYTES {
+                hosted.start_history_over(&self.inner.host.key, tilo_clock::wall())?;
+                self.settle(&mut hosted).await?;
+            }
             let mut bootstrap = hosted
                 .hosted(self.device_cert())
                 .bootstrap([0; 32], member.clone(), Role::Editor)
@@ -1590,6 +1596,23 @@ impl Workspaces {
             signing,
         })
     }
+}
+
+/// The most a hand-over's signed member list may weigh before the workspace's history starts over from
+/// a base: the hand-over is one action frame
+/// ([`tilo_actions::remote::MAX_REMOTE_ACTION_FRAME_BYTES`]), its bootstrap travels as hex, and
+/// the certificates and keys travel beside it.
+const HAND_OVER_MEMBER_LIST_BYTES: usize = tilo_actions::remote::MAX_REMOTE_ACTION_FRAME_BYTES / 4;
+
+/// What `hosted`'s signed member list weighs as a hand-over carries it.
+fn member_list_bytes(hosted: &HostedWorkspace) -> Result<usize, String> {
+    use tilo_peer_state::join_log::GovernanceMessages as _;
+    Ok(hosted
+        .peer()
+        .governance_messages()?
+        .iter()
+        .map(Vec::len)
+        .sum())
 }
 
 /// Another host, reached for its host operations ([`Workspaces::reach_host`]).
