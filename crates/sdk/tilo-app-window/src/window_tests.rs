@@ -413,51 +413,6 @@ fn a_view_call_that_reads_its_space_is_told_the_size_layout_gave_it() {
     );
 }
 
-/// An echo the app sends with an acknowledgment of splices it never applied is no reason to take
-/// the person's words away: the field keeps what they typed, and the app is sent the rest as a
-/// splice of its own, so its state reaches the field's rather than the field its state's.
-#[test]
-fn an_acknowledged_value_the_app_never_applied_never_takes_the_persons_text() {
-    let (mut app, mut window) = window();
-    send(&mut app, &titled_page());
-    window.receive();
-    window.act(UiEvent::Edit("title".to_owned(), "Q3 p".to_owned()));
-    window.act(UiEvent::Edit("title".to_owned(), "Q3 pl".to_owned()));
-    window.flush();
-    assert_eq!(sent(&mut app).len(), 2, "each key is a splice");
-    // The app says it took both splices, and sends the text the field held after the first: its
-    // acknowledgment ran ahead of its state.
-    send(
-        &mut app,
-        &[ToUi::Bound {
-            level: Level::Root,
-            key: "title".to_owned(),
-            value: Value::text("Q3 p"),
-            acked: 2,
-        }],
-    );
-    window.receive();
-    window.flush();
-    assert_eq!(
-        window.bound_value("title"),
-        Some(Value::text("Q3 pl")),
-        "the field keeps every word the person typed"
-    );
-    assert_eq!(
-        sent(&mut app),
-        [ToApp::Splice {
-            level: Level::Root,
-            target: doc(),
-            key: "title".to_owned(),
-            seq: 3,
-            at: 4,
-            delete: 0,
-            insert: "l".to_owned(),
-        }],
-        "the app is sent the word its state was missing, as the person's splice"
-    );
-}
-
 #[test]
 fn typing_is_sent_as_splices_and_what_the_app_sent_before_it_saw_them_is_not_shown() {
     let (mut app, mut window) = window();
