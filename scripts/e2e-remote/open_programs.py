@@ -159,6 +159,15 @@ class OpenRun(Run):
     def windows(self, box: Box) -> list[dict]:
         return box.vm.windows()
 
+    def says(self, box: Box, words: str) -> bool:
+        """Whether assistive technology on `box` hears `words`: what the shell's own parts and
+        every open app's window say."""
+        try:
+            answer = box.vm.raw({"op": "says", "text": words})
+        except VmError:
+            return False
+        return bool((answer.get("answer") or {}).get("says"))
+
     def glxgears_windows(self, box: Box) -> list[dict]:
         """Every window `box`'s shell holds, by tab, to tell one that opened from one that did
         not."""
@@ -322,7 +331,8 @@ class OpenRun(Run):
                                confirmed=True, wait_ms=20_000)
 
     def refused_without_consent(self, a: Box, b: Box, res: Result) -> None:
-        """Nobody has let Remote use B yet: its ask is refused, and B opens no window."""
+        """Nobody has let Remote use B yet: its ask is refused, A is told why, and B opens no
+        window."""
         before = {str(w.get("tab")) for w in self.glxgears_windows(b)}
         res.facts["asked"] = str(self.asks_to_open(a).status)[:600]
         # A refusal answers at once; a launch that were let through would show within seconds.
@@ -333,12 +343,23 @@ class OpenRun(Run):
             raise Failed(f"a window opened on B although nothing let Remote use B: {landed}")
         if any(GLXGEARS in json.dumps(row) for row in self.sharing(b)):
             raise Failed("B shares a glxgears window although nothing let Remote use B")
+        # What A's person is told: the grant they would have to give, in the words they would
+        # find in Settings › Access.
+        told = wait_until(lambda: self.says(a, "Settings › Access") or self.says(a, "allow it"),
+                          20, 1.0)
+        said = a.vm.exec('grep -aF "Settings › Access" '
+                         '"$HOME/.local/state/tilo/session-logs/latest.log" | tail -n 5',
+                         timeout=60, check=False)
+        res.facts["told_on_a"] = bool(told)
+        res.facts["said_on_a"] = said[-800:]
+        if not told and not said.strip():
+            raise Failed("A was not told why Remote opened nothing on B")
         a.vm.shot(self.out / "P05-refused-on-a.png")
         b.vm.shot(self.out / "P05-nothing-on-b.png")
 
     def consent(self, a: Box, b: Box, res: Result) -> None:
         """A's person lets Remote use B from here (the access root's `set-drive`), then asks
-        Remote what B has: its programs, glxgears among them, and the power menu's actions."""
+        Remote what B has: its programs, glxgears among them, and its hardware actions."""
         key = self.device_key(b)
         workspace = self.front_workspace(a)
         row = self.row_when(a, "set-drive", "access", within=60)
