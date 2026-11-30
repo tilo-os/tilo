@@ -309,8 +309,12 @@ fn imports_for(source: &str, provided: &[tilolang::PackageMeta]) -> Vec<tilolang
     known.extend(provided.iter().map(|package| package.app.clone()));
     known.extend(tilolang::PackageSource::single(source).header().0);
     let mut fleet = false;
+    let fleet_apps = fleet_apps();
     for app in used_apps(source) {
-        if known.contains(&app) {
+        // A `use` of anything but a fleet app's own directory is the platform's, another listed
+        // package's, or a name a package was published under before: the compiler resolves it
+        // from what it is given, never by building a directory here.
+        if known.contains(&app) || !fleet_apps.contains_key(&app) {
             continue;
         }
         for meta in fleet_metas(&app) {
