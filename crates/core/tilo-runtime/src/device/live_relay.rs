@@ -456,6 +456,10 @@ struct Tracks {
     device: [u8; 32],
     /// The device a scope of one device's is scoped to, when the session is in one.
     to: Option<[u8; 32]>,
+    /// The device this relay runs on. Its own daemon takes part in the sessions it relays, and a
+    /// server keeping a workspace for others is listed among its servers, never its members:
+    /// what it publishes is heard all the same.
+    relay: [u8; 32],
     /// Whether the session's device is a hosted browser environment's: it publishes its window's
     /// page and is offered nobody else's tracks, so no call, camera, screen or other window of
     /// the workspace reaches it.
@@ -488,7 +492,8 @@ impl Tracks {
         }
         // A browser environment's device is in no member list: its window's page is its own
         // publication, and it is offered nobody's track, whoever asks.
-        if !self.environment && (!listed(self.device) || !listed(name.device())) {
+        let heard = name.device() == self.relay || listed(name.device());
+        if !self.environment && (!listed(self.device) || !heard) {
             return false;
         }
         match direction {
@@ -1008,6 +1013,7 @@ impl Shared {
                 prefix: live::devices(&scope),
                 device: request.device,
                 to: scope.device_of(),
+                relay: self.device,
                 environment,
             },
             present: Present {

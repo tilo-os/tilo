@@ -286,6 +286,7 @@ fn tracks(name: &str, device: [u8; 32], environment: bool) -> Tracks {
         prefix: live::devices(&scope),
         device,
         to: None,
+        relay: [9; 32],
         environment,
     }
 }
@@ -308,6 +309,28 @@ tilo_test_env::scenario! {
         assert!(
             !offered_to(Direction::Publish, &names("ws-1", [2; 32])),
             "nobody publishes in another device's name"
+        );
+    }
+
+    phase a_member_hears_the_server_that_relays_it_though_no_member_list_names_it;
+    // The server keeping the workspace is among its servers, not its members' devices; its own
+    // daemon's presence is the board every page reads, and a member that could not hear it was
+    // refused the whole live session.
+    {
+        let offered = tracks("ws-1", [1; 32], false);
+        let listed = |device| device == [1; 32];
+        assert!(offered.current(Direction::Subscribe, &names("ws-1", [9; 32]), listed));
+        assert!(
+            !offered.current(Direction::Subscribe, &names("ws-1", [3; 32]), listed),
+            "a device neither listed nor the relay is still not heard"
+        );
+        assert!(
+            !tracks("ws-1", [3; 32], false).current(
+                Direction::Subscribe,
+                &names("ws-1", [9; 32]),
+                listed
+            ),
+            "the relay's own word lets no unlisted device in"
         );
     }
 
