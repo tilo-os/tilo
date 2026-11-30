@@ -105,6 +105,9 @@ pub struct TransportState {
     pub position_ms: f64,
     pub duration_ms: f64,
     pub volume: f64,
+    /// The machine's level was read: a band whose volume it does not know offers no control for
+    /// it, rather than a level it would be making up.
+    pub volume_known: bool,
     pub shuffle: Option<bool>,
     pub repeat: Option<TransportRepeat>,
     pub liked: Option<bool>,
@@ -1399,6 +1402,11 @@ fn present(index: usize, state: &TransportState, form: Form, handed: &[bool; CHI
     // A track whose length nothing knows has no rail to stand on and no time to read: the band
     // shows what plays and who made it, and nothing of a position it cannot tell.
     if matches!(index, ELAPSED | SCRUBBER | TOTAL) && state.duration_ms <= 0.0 {
+        return false;
+    }
+    // A level nothing read has no control to move: the band offers no volume for a machine whose
+    // volume it does not know.
+    if matches!(index, VOLUME | VOLUME_MENU) && !state.volume_known {
         return false;
     }
     let wide = form != Form::Compact;

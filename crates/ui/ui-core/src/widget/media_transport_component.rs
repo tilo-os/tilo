@@ -163,6 +163,7 @@ impl MediaTransportProps {
             position_ms: ms(self.position),
             duration_ms: ms(self.duration),
             volume: self.volume.unwrap_or(1.0),
+            volume_known: self.volume.is_some(),
             shuffle: self.shuffle,
             repeat: self.repeat,
             liked: self.liked,

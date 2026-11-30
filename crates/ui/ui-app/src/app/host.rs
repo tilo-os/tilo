@@ -1195,7 +1195,14 @@ fn lay_out_window(
                 .unwrap_or(true)
     });
     if gave_up {
-        app.set_focused_node(app.focusable_order.first().copied());
+        // The control the person was typing in left with the rebuild: the keyboard goes to the
+        // app's entry, the control they would type in next, and only to the first control of the
+        // window's order when the app names no entry at all.
+        app.set_focused_node(None);
+        app.hand_keyboard_to_app();
+        if app.focused_node.is_none() {
+            app.set_focused_node(app.focusable_order.first().copied());
+        }
     }
     // A widget asked for the keyboard in the tree this pass built — a field a page shows, or
     // one a press put the keyboard in. It takes it now that the tree stands: the request names

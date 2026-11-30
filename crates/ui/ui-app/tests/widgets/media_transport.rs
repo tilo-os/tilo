@@ -27,6 +27,7 @@ fn playing() -> TransportState {
         position_ms: 30_000.0,
         duration_ms: 120_000.0,
         volume: 0.5,
+        volume_known: true,
         shuffle: Some(false),
         repeat: Some(TransportRepeat::Off),
         liked: Some(false),
@@ -296,8 +297,27 @@ fn a_narrow_transport_folds_the_rest_behind_more() {
     );
 }
 
-fn pointer(h: &mut Driver, at: Point, state: Option<ElementState>) {
-    let device_id = winit::event::DeviceId::dummy();
+/// A band told no level offers no volume control: a screen whose machine said nothing shows no
+/// level it would be making up, beside the controls it does have.
+#[test]
+fn a_transport_told_no_level_offers_no_volume() {
+    let (h, _) = banded(
+        TransportState {
+            volume_known: false,
+            ..playing()
+        },
+        1400,
+    );
+    for id in ["transport.volume", "transport.volume-menu"] {
+        assert_eq!(control(&h, id), None, "no {id} without a level");
+    }
+    assert!(
+        control(&h, "transport.play").is_some(),
+        "the keys that play stay"
+    );
+}
+
+fn pointer(h: &mut Driver, at: Point, state: Option<ElementState>) {    let device_id = winit::event::DeviceId::dummy();
     h.dispatch_to_root(&WindowEvent::CursorMoved {
         device_id,
         position: winit::dpi::PhysicalPosition::new(at.x, at.y),

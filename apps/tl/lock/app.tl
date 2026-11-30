@@ -167,51 +167,48 @@ template view prompt(
     let lead = (height * 0.32 - 24.0).max(0.0)
     layers(fill, transition: .cross_fade) {
         if not l.unlocking {
-            // The content takes the room above the status line, and the keys and the status keep
-            // their own rows under it: at a small window or a large text the prompt never draws
-            // over what the device says. A phone keeps a section's gutter at its screen's edge,
-            // with the keys up or not, and gives its own keyboard the room the keys take. The
-            // clock's lead keeps the content where it was as what stands under it grows: a
-            // checking line, a refusal or the battery warning never moves the clock.
-            stack(
-                fill,
-                gap: if compact { .tight } else { .section },
-                padding: if compact { .section } else { .group },
-            ) {
-                if compact {
-                    // A phone's prompt takes what the status line leaves and scrolls when the
-                    // words and what plays outgrow it, never drawing over the device's line, with
-                    // its group centred in the room it has.
-                    scroll(fill, centre: true) {
-                        row(align: .center, distribute: .center) {
-                            prompt_content(l, typed, caps, keyboard, compact, width)
-                        }
-                    }
-                } else {
-                    // A monitor's prompt starts at the clock's own line and scrolls when what
-                    // plays under it outgrows the room above the device's line.
-                    scroll(fill) {
-                        stack {
-                            stack(height: lead * 1dp) {
-                            }
+            // The content takes the room above the status line, and the status keeps its own row
+            // under it: at a small window or a large text the prompt never draws over what the
+            // device says. The clock's lead keeps the content where it was as what stands under
+            // it grows: a checking line, a refusal or the battery warning never moves the clock.
+            // The device's line stands with the keys up too — the power and a battery about to
+            // give out stay reachable while the pad takes the room — and the pad itself docks
+            // full-bleed below the gutter, at the window's own edge.
+            stack(fill) {
+                stack(
+                    fill,
+                    gap: if compact { .tight } else { .section },
+                    padding: if compact { .section } else { .group },
+                ) {
+                    if compact {
+                        // A phone's prompt takes what the status line leaves and scrolls when the
+                        // words and what plays outgrow it, never drawing over the device's line,
+                        // with its group centred in the room it has.
+                        scroll(fill, centre: true) {
                             row(align: .center, distribute: .center) {
                                 prompt_content(l, typed, caps, keyboard, compact, width)
                             }
                         }
+                    } else {
+                        // A monitor's prompt starts at the clock's own line and scrolls when what
+                        // plays under it outgrows the room above the device's line.
+                        scroll(fill) {
+                            stack {
+                                stack(height: lead * 1dp) {
+                                }
+                                row(align: .center, distribute: .center) {
+                                    prompt_content(l, typed, caps, keyboard, compact, width)
+                                }
+                            }
+                        }
                     }
+                    status_row(l, keyboard, compact, width)
                 }
                 if keyboard {
-                    // The keys keep their own rows and take no share of the room above them: a
-                    // box that hugs them lets the pad dock at its foot, inside the prompt's
-                    // gutter, rather than grow past it.
-                    stack {
-                        touch_keys(l, typed, shifted, symbols)
-                    }
-                }
-                // A phone's own keyboard takes the room the device's line had: the keys are what
-                // the person needs then, and they never stand over it.
-                if not (compact and keyboard) {
-                    status_row(l, keyboard, compact, width)
+                    // The pad keeps its own rows and takes no share of the room above them; it
+                    // stands outside the prompt's gutter, so a phone's ten columns reach the
+                    // width a finger presses.
+                    touch_keys(l, typed, keyboard, shifted, symbols)
                 }
             }
         }
@@ -275,6 +272,7 @@ template view prompt_content(
             row(align: .center) {
                 password(l, typed, caps, keyboard)
             }
+            notice(l, caps)
         }
         if let m = l.media {
             row(align: .center) {
@@ -293,22 +291,6 @@ template view password(
     caps: State<Bool>,
     keyboard: State<Bool>,
 ) {
-    // What the field says under itself: a message takes a line of its own, and a field with
-    // nothing to say keeps that line empty, so the line appearing never moves what stands on the
-    // screen.
-    let said: Option<Text> = if let why = l.error {
-        .some(
-            match why {
-                .no_password => std.say("Type your password to unlock."),
-                .wrong_password => std.say("Wrong password."),
-                .unavailable => std.say(
-                    "The password could not be checked. The screen stays locked.",
-                ),
-            },
-        )
-    } else if l.checking {
-        .some("Checking…")
-    } else if caps { .some("Caps Lock is on") } else { .some(" ") }
     ui.TextInput(
         bind: typed,
         placeholder: "Password",
@@ -316,19 +298,45 @@ template view password(
         autofocus: true,
         read_only: l.checking,
         invalid: l.error != .none,
-        message: said,
-        message_tone: if l.error != .none { .error } else { .neutral },
-        message_icon: if l.error != .none {
-            .circle_alert
-        } else if l.checking { .loader_circle } else if caps { .arrow_big_up } else { .info },
         fill,
     ) {
         on changed(t): device.type_password(l, password: t).then(set(keyboard, false))
-        // What was typed stays in the field, masked, while the session checks it: a person sees
-        // their attempt still there rather than an empty field that reads as a fresh start.
-        on submit: ask_unlock(l, typed)
+        // The attempt leaves with the session when it is handed over: a refusal says why under an
+        // empty field, so the next try is a new word rather than one appended to the last, and the
+        // eye never reveals an attempt that already went.
+        on submit: ask_unlock(l, typed).then(set(typed, ""))
         on cancel: set(typed, "")
         on caps_lock(held): set(caps, held)
+    }
+}
+
+/// What the field says under itself: why the last password did not unlock, the check in flight,
+/// or Caps Lock. The line is always held, so a word appearing never moves what stands on the
+/// screen, and each word is announced as it takes the line.
+template view notice(l: device.Lock, caps: State<Bool>) {
+    stack(height: 1.5rem, align: .center) {
+        if let why = l.error {
+            let said = match why {
+                .no_password => std.say("Type your password to unlock."),
+                .wrong_password => std.say("Wrong password."),
+                .unavailable => std.say(
+                    "The password could not be checked. The screen stays locked.",
+                ),
+            }
+            row(gap: .related, align: .center) {
+                ui.Icon(.circle_alert, size: .small, tone: .danger)
+                ui.Text(said, role: .caption, live: .polite)
+            }
+        } else if l.checking {
+            ui.Spinner(label: "Checking…", beside: .caption)
+        } else if caps {
+            row(gap: .related, align: .center) {
+                ui.Icon(.arrow_big_up, size: .small, tone: .warning)
+                ui.Text("Caps Lock is on", role: .caption, live: .polite)
+            }
+        } else {
+            ui.Text(" ", role: .caption)
+        }
     }
 }
 
@@ -387,16 +395,18 @@ template view status_row(l: device.Lock, keyboard: State<Bool>, compact: Bool, w
         stack(gap: .tight, align: .stretch) {
             // A battery about to give out is the device speaking, not the password field's
             // verdict: it stands where the news stands, so its words appearing never move the
-            // prompt over it.
+            // prompt over it. With the keys up the news keeps its room for the power's row: what
+            // unlocks and what turns the machine off stay in reach of a finger.
             if failing(l) {
                 row(gap: .tight, align: .center, distribute: .center, wrap: true) {
                     ui.Text(
                         "Battery at {battery_percent(l)}%. Plug in to keep this machine running.",
                         role: .caption,
                         align: .center,
+                        live: .polite,
                     )
                 }
-            } else {
+            } else if not keyboard {
                 row(gap: .related, align: .center, distribute: .center, wrap: true) {
                     if l.status.notifications > 0 {
                         // The news reads as one cell the size of the row's other cells: a glyph and
@@ -437,15 +447,20 @@ template view status_row(l: device.Lock, keyboard: State<Bool>, compact: Bool, w
                     if l.status.layouts > 1 {
                         // The layout the person types in, quiet beside the device's other words; a
                         // press switches to the next one.
-                        ui.Chip(l.status.layout ?? "", min: 48dp) {
+                        ui.Chip(
+                            l.status.layout ?? "",
+                            description: "Switch to {l.status.next_layout ?? ""}",
+                            min: 48dp,
+                        ) {
                             on press: device.next_layout(l)
                         }
                     }
                 }
             }
-            row(gap: .related, align: .center, distribute: .center, wrap: true) {
+            row(gap: .related, align: .start, distribute: .center, wrap: true) {
                 // The keys stand on the power's own glyph line, words under them as the rest, and
-                // every cell keeps the same width so the row's pitch is even whatever its words.
+                // every cell keeps the same width so the row's pitch is even whatever its words:
+                // a word that wraps under one cell never drops that cell's glyph below the rest.
                 stack(gap: .tight, align: .center, min: cell_width, max: cell_width) {
                     ui.Button(
                         "On-screen keyboard",
@@ -491,6 +506,7 @@ template view status_row(l: device.Lock, keyboard: State<Bool>, compact: Bool, w
                         "Battery at {battery_percent(l)}%. Plug in to keep this machine running.",
                         role: .caption,
                         align: .center,
+                        live: .polite,
                     )
                 }
             }
@@ -533,7 +549,11 @@ template view status_row(l: device.Lock, keyboard: State<Bool>, compact: Bool, w
                     }
                 }
                 if l.status.layouts > 1 {
-                    ui.Chip(l.status.layout ?? "", min: 48dp) {
+                    ui.Chip(
+                        l.status.layout ?? "",
+                        description: "Switch to {l.status.next_layout ?? ""}",
+                        min: 48dp,
+                    ) {
                         on press: device.next_layout(l)
                     }
                 }
@@ -568,6 +588,7 @@ template view status_row(l: device.Lock, keyboard: State<Bool>, compact: Bool, w
 template view touch_keys(
     l: device.Lock,
     typed: State<Text>,
+    keyboard: State<Bool>,
     shifted: State<Bool>,
     symbols: State<Bool>,
 ) {
@@ -585,6 +606,7 @@ template view touch_keys(
             .then(
                 set(symbols, if key_at(symbols, i) == "!symbols" { not symbols } else { symbols }),
             )
+            .then(set(keyboard, key_at(symbols, i) != "!hide"))
     }
 }
 
@@ -631,7 +653,7 @@ fn key_rows(symbols: Bool) -> List<List<Text>> {
             ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"],
             ["@", "#", "$", "_", "&", "-", "+", "(", ")", "/"],
             ["!shift", "%", "*", "\"", "'", ":", ";", "!", "?", "!backspace"],
-            ["!symbols", ",", "!space", ".", "!return"],
+            ["!symbols", ",", "!space", ".", "!hide", "!return"],
         ]
     } else {
         [
@@ -639,7 +661,7 @@ fn key_rows(symbols: Bool) -> List<List<Text>> {
             ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"],
             ["a", "s", "d", "f", "g", "h", "j", "k", "l"],
             ["!shift", "z", "x", "c", "v", "b", "n", "m", "!backspace"],
-            ["!symbols", ",", "!space", ".", "!return"],
+            ["!symbols", ",", "!space", ".", "!hide", "!return"],
         ]
     }
 }
@@ -701,7 +723,20 @@ fn pad_key(key: Text, shifted: Bool, symbols: Bool, r: Int, c: Int) -> ui.PadKey
             name: std.say("Space"),
             icon: "",
             tone: .plain,
-            width: 5.0,
+            width: 4.0,
+            row: r,
+            column: c,
+            holds: [],
+        )
+    } else if key == "!hide" {
+        // A touch-only person puts the keys away with a key of their own: the pad covers the
+        // ground, so nothing else they can reach hides it.
+        ui.PadKey.key(
+            label: std.say("Hide keyboard"),
+            name: std.say("Hide keyboard"),
+            icon: "keyboard",
+            tone: .modifier,
+            width: 1.0,
             row: r,
             column: c,
             holds: [],

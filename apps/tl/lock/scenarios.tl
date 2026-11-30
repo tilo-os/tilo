@@ -25,7 +25,7 @@ fn staged_lock(
 ) -> device.Lock {
     return device.Lock(
         clock: "10:42",
-        date: Date("2026-11-26"),
+        date: "Thursday, 26 November",
         person: "Ada Lovelace",
         colour: .some("4f7cff"),
         error: error,

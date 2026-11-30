@@ -1081,3 +1081,37 @@ fn a_scenario_without_the_providers_grant_is_refused() {
         "the run names the grant the package lacks:\n{doc}"
     );
 }
+
+/// The capture flags reach the stage through the real command: a run restages a scenario, draws
+/// the frame partway through the transition, and says what it expected of the window, and the
+/// frame it drew is a picture of the app it shot.
+#[test]
+fn a_capture_restages_and_moves_through_the_real_command() {
+    use tilo_test_env::SpawnUnderEnvLock as _;
+
+    let lock = manifest().join("../../apps/tl/lock");
+    let scenario = lock.join("0001-plain.scenario.tl");
+    let shots = manifest().join("../../target/layout-restage");
+    let _ = std::fs::remove_dir_all(&shots);
+    let output = Command::new(env!("CARGO_BIN_EXE_tilo-layout-check"))
+        .arg(&lock)
+        .arg("--scenario-file")
+        .arg(&scenario)
+        .args(["--dump-findings", "320x568"])
+        .arg("--shots")
+        .arg(&shots)
+        .args(["--restage", "plain", "--motion", "0.5", "--expect", "text:10:42"])
+        .output_locked()
+        .expect("the check runs");
+    let said = String::from_utf8_lossy(&output.stdout).into_owned();
+    let doc = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(
+        output.status.success(),
+        "the run takes its restage, motion and expectation: {doc}{said}"
+    );
+    let shot = std::fs::read_dir(&shots).ok().is_some_and(|dir| {
+        dir.filter_map(Result::ok)
+            .any(|entry| entry.path().extension().is_some_and(|kind| kind == "png"))
+    });
+    assert!(shot, "the run writes the frame it shot at {shots:?}: {said}");
+}

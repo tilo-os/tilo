@@ -165,7 +165,7 @@ tilo_test_env::scenario! {
         let (_host, _asked, screen) = screen("plain");
         for said in [
             "10:42",
-            "2026-11-26",
+            "Thursday, 26 November",
             "Ada Lovelace",
             "2 notifications",
             "Home",
@@ -173,19 +173,6 @@ tilo_test_env::scenario! {
         ] {
             assert!(says(&screen, said), "the screen says {said:?}: {:?}", texts(screen.tree()));
         }
-        // The day reaches the view as a date, for the host to write in the person's own style and
-        // language: a lock screen says the day as its reader reads it.
-        let day = screen
-            .tree()
-            .of_kind("ui.Text")
-            .into_iter()
-            .find(|node| node.props.get("value") == Some(&Value::text("2026-11-26")))
-            .expect("the screen shows the staged day");
-        assert_eq!(
-            day.props.get("value:as"),
-            Some(&Value::text("date")),
-            "the host formats the day"
-        );
         let field = field(&screen);
         assert!(on(&field, "secret"), "the password is never shown");
         assert!(on(&field, "autofocus"), "the field holds the keyboard as the screen comes up");
@@ -230,8 +217,8 @@ tilo_test_env::scenario! {
         assert_eq!(asked.names(), ["type_password", "unlock"]);
         assert_eq!(
             screen.bound_value(&key),
-            Some(Value::text("sesame")),
-            "what was typed stays in the field, masked, while the session checks it"
+            Some(Value::text("")),
+            "the attempt leaves with the session, so the next one starts clean"
         );
     }
 
@@ -337,7 +324,10 @@ tilo_test_env::scenario! {
         const A: i64 = 20;
         const SYMBOLS: i64 = 38;
         const AT: i64 = 10;
-        const UNLOCK_ON_SYMBOLS: i64 = 34;
+        // The last row on the symbols layer: the symbols key, comma, space, full stop, the hide
+        // key and Unlock.
+        const HIDE_ON_SYMBOLS: i64 = 34;
+        const UNLOCK_ON_SYMBOLS: i64 = 35;
         for key in [SHIFT, A] {
             let pad = pad(&screen);
             screen.fire_with(&pad, "press", Some(&at(key))).unwrap();
@@ -358,9 +348,21 @@ tilo_test_env::scenario! {
             .filter_map(|(_, args)| args.into_iter().find(|(name, _)| name == "password").map(|(_, value)| value))
             .collect();
         assert_eq!(typed, [Value::text("A"), Value::text("A@")], "every change is handed to the session");
+        // The pad's own key puts it away, and the ground brings it back.
         let pad = pad(&screen);
         screen
-            .fire_with(&pad, "press", Some(&at(UNLOCK_ON_SYMBOLS)))
+            .fire_with(&pad, "press", Some(&at(HIDE_ON_SYMBOLS)))
+            .unwrap();
+        screen.poll_patches().unwrap();
+        assert!(
+            screen.tree().of_kind("ui.KeyPad").is_empty(),
+            "the pad's own hide key puts it away"
+        );
+        screen.fire(&ground, "press").unwrap();
+        screen.poll_patches().unwrap();
+        let again = screen.tree().of_kind("ui.KeyPad")[0].key.clone();
+        screen
+            .fire_with(&again, "press", Some(&at(UNLOCK_ON_SYMBOLS)))
             .unwrap();
         screen.poll_patches().unwrap();
         assert_eq!(asked.names().last().map(String::as_str), Some("unlock"));

@@ -3,7 +3,7 @@ scenario "long name" {
         device.lock_screen,
         device.Lock(
             clock: "10:42",
-            date: Date("2026-11-26"),
+            date: "Thursday, 26 November",
             person: "Maximiliana Alexandrina von Hohenberg-Wittgenstein",
             colour: .some("4f7cff"),
             error: .none,

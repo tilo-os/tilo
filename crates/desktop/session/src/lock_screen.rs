@@ -438,7 +438,7 @@ impl crate::Session {
         lock.show(Lock {
             screens: self.lock_screens(),
             clock: tilo_ui_base::clock::time_of_day(tilo_ui_base::clock::local_now()),
-            date: tilo_ui_base::clock::today(),
+            date: tilo_ui_base::format::day_heading(tilo_ui_base::clock::today(), false),
             person,
             colour,
             status: self.lock_status(),

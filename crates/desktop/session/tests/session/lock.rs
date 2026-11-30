@@ -309,7 +309,7 @@ fn a_password_typed_into_the_lock_screen_unlocks_the_session() {
 
     // A wrong password is refused, and the screen goes on showing it. The screen says it is
     // checking while the answer is on its way. The word typed shares no letters with the refusal
-    // the reading carries ("wrong password"), so finding it there would be a leak.
+    // the reading carries (its `wrong_password` case), so finding it there would be a leak.
     for keycode in spelled("omega") {
         tap(&mut session, keycode);
     }
@@ -361,12 +361,109 @@ fn a_password_typed_into_the_lock_screen_unlocks_the_session() {
     );
 }
 
+/// The refusal, the check in flight, Caps Lock and a battery about to give out are announced as
+/// they take the line under the field, and the layout chip says where it leads: a screen reader
+/// hears both, in the lock screen's own window.
+#[test]
+fn the_lock_screen_announces_what_it_says() {
+    const DISPLAY: &str = "HEADLESS-1";
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let home = private_home();
+    // Two layouts, so the screen offers the chip that says where a press leads.
+    let mut session = Session::headless(
+        Options {
+            user: "ada".to_owned(),
+            verifier: std::sync::Arc::new(Sesame),
+            collab: false,
+            app_socket: AppSocket::At(home.path().join("collab.sock")),
+            config: tilo_session::SessionConfig {
+                keyboard_layouts: vec!["us".to_owned(), "de".to_owned()],
+                ..tilo_session::SessionConfig::default()
+            },
+            ..Options::default()
+        },
+        &[OutputConfig::new(DISPLAY, WIDTH, HEIGHT)],
+    )
+    .expect("session");
+    let _client = mapped(&mut session, "org.example.Terminal");
+    invoke(&mut session, tilo_session::SESSION_RESOURCE, "lock");
+    pump(&mut session, &mut [], |session, _| {
+        session.compositor().locked()
+    });
+
+    // The chip beside the device's words says where a press leads, as the view names it.
+    let chip = lock_says(&session, "Switch to");
+    assert!(
+        chip.is_some(),
+        "the layout chip describes where it switches: {:?}",
+        lock_words(&session)
+    );
+
+    type_and_enter(&mut session, "omega");
+    pump(&mut session, &mut [], |session, _| {
+        lock_live(&session, "Wrong password.").is_some()
+    });
+    assert_eq!(
+        lock_live(&session, "Wrong password."),
+        Some(ui::accesskit::Live::Polite),
+        "the refusal is announced as it takes the line: {:?}",
+        lock_words(&session)
+    );
+}
+
+/// Every word the lock screen publishes to assistive technology, in every window the session
+/// exports: each node's name, description and value. The words the lock says are its own.
+fn lock_words(session: &Session) -> Vec<String> {
+    session
+        .a11y_windows()
+        .into_iter()
+        .flat_map(|(_, _, tree)| tree.nodes.into_iter())
+        .flat_map(|(_, node)| {
+            [node.label(), node.description(), node.value()]
+                .into_iter()
+                .flatten()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+/// What the lock screen says of `words`, on any of a node's name, description and value.
+fn lock_says(session: &Session, words: &str) -> Option<String> {
+    lock_words(session)
+        .into_iter()
+        .find(|said| said.contains(words))
+}
+
+/// How a screen reader is told of `words`: the live politeness of the first node saying them.
+fn lock_live(session: &Session, words: &str) -> Option<ui::accesskit::Live> {
+    session.a11y_windows().into_iter().find_map(|(_, _, tree)| {
+        tree.nodes.into_iter().find_map(|(_, node)| {
+            let says = [node.label(), node.description(), node.value()]
+                .into_iter()
+                .flatten()
+                .any(|said| said.contains(words));
+            says.then(|| node.live()).flatten()
+        })
+    })
+}
+
+/// Where the control the lock screen labels `words` stands, from its accessibility export.
+fn lock_place(session: &Session, words: &str) -> Option<(f64, f64, f64, f64)> {
+    session.a11y_windows().into_iter().find_map(|(_, _, tree)| {
+        tree.nodes
+            .into_iter()
+            .find(|(_, node)| node.label() == Some(words))
+            .and_then(|(_, node)| node.bounds())
+            .map(|rect| (rect.x0, rect.y0, rect.x1, rect.y1))
+    })
+}
+
 /// The lock is on screen from the first frame after the session locks — the time, whose session it
 /// is and the password field: a locked session never shows the person a blank screen that waits for
 /// a key.
 #[test]
-fn the_lock_shows_its_prompt_from_the_first_frame_after_it_locks() {
-    const DISPLAY: &str = "HEADLESS-1";
+fn the_lock_shows_its_prompt_from_the_first_frame_after_it_locks() {    const DISPLAY: &str = "HEADLESS-1";
     let _settled = tilo_ui_base::motion::testing::settled();
     let home = private_home();
     let mut session = lockable_session(
@@ -1597,5 +1694,56 @@ fn a_finger_on_the_lock_brings_up_its_keyboard() {
     type_and_enter(&mut session, "sesame");
     pump(&mut session, &mut [], |session, _| {
         !session.compositor().locked()
+    });
+}
+
+/// A touch-only person puts the keys away with the pad's own key, and the device's power stays in
+/// reach while they stand: the pad covers the ground, so nothing else they can press hides it.
+#[test]
+fn a_finger_puts_the_keys_away_with_the_pads_own_key() {
+    const DISPLAY: &str = "HEADLESS-1";
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let _clock = tilo_test_env::held_wall_clock();
+    let home = private_home();
+    let mut session = crate::common::headless_on(
+        &[OutputConfig::new(DISPLAY, WIDTH, HEIGHT)],
+        Options {
+            user: "ada".to_owned(),
+            verifier: std::sync::Arc::new(Sesame),
+            collab: false,
+            app_socket: AppSocket::At(home.path().join("collab.sock")),
+            ..Options::default()
+        },
+    );
+    let _client = mapped(&mut session, "org.example.Terminal");
+    let shots = pictures(&mut session, &[DISPLAY]);
+    invoke(&mut session, tilo_session::SESSION_RESOURCE, "lock");
+    pump(&mut session, &mut [], |session, _| {
+        session.compositor().locked()
+    });
+    until_drawn(&mut session, &[DISPLAY], &shots);
+    let before = pictures(&mut session, &[DISPLAY]);
+
+    let ground = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 8.0);
+    super::keyboard::finger(&mut session, ground);
+    left_alone(&mut session, Duration::from_millis(300));
+    let up = pictures(&mut session, &[DISPLAY]);
+    assert!(
+        apart(&up[0], &before[0]) > CLOSE,
+        "the finger brings up the lock's own keyboard"
+    );
+    for control in ["Hide keyboard", "Suspend", "Restart", "Shut down"] {
+        assert!(
+            session.controls().iter().any(|shown| shown.name == control),
+            "the keys are up and {control:?} is in reach"
+        );
+    }
+
+    let (x0, y0, x1, y1) = lock_place(&session, "Hide keyboard")
+        .expect("the pad names its own hide key where it stands");
+    super::keyboard::finger(&mut session, ((x0 + x1) / 2.0, (y0 + y1) / 2.0));
+    pump(&mut session, &mut [], |session, _| {
+        let now = pictures(session, &[DISPLAY]);
+        apart(&now[0], &before[0]) < CLOSE
     });
 }

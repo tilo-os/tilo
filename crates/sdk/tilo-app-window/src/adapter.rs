@@ -946,15 +946,9 @@ impl<'a> NodeSource<'a> {
             other => *other == Type::Text,
         };
         if text {
-            // A date or a time the view shows as its own text reads whole, in the person's style
-            // and words; a row, a chip or a card label reads as briefly as is still clear, the
-            // way lists show them.
-            let shown = if self.description.name == "Text" {
-                crate::date::shown(self.node, name)
-            } else {
-                crate::date::shown_brief(self.node, name, self.under.as_deref())
-            };
-            return shown.map(Prop::Text);
+            // A date or a time reads as briefly as is still clear, as lists show them.
+            return crate::date::shown_brief(self.node, name, self.under.as_deref())
+                .map(Prop::Text);
         }
         convert(value, ty, self.reconciler)
     }

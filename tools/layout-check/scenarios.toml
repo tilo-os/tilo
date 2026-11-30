@@ -411,6 +411,12 @@ file = "apps/tl/lock/0012-long-name.scenario.tl"
 title = "long name"
 
 [[scenario]]
+name = "lock/small-and-large"
+app = "lock"
+file = "apps/tl/lock/0013-small-and-large.scenario.tl"
+title = "a small screen beside a large one"
+
+[[scenario]]
 name = "mail/a-busy-inbox"
 app = "mail"
 file = "apps/tl/mail/0001-a-busy-inbox.scenario.tl"

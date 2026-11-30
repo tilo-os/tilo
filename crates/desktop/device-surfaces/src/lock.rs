@@ -204,8 +204,8 @@ pub struct LockDisplay {
 pub struct Lock {
     /// The time, as the person reads clocks.
     pub clock: String,
-    /// The day under it, as a date the view writes in the person's own style and language.
-    pub date: jiff::civil::Date,
+    /// The date under it.
+    pub date: String,
     /// Whose session this is: the name they go by.
     pub person: String,
     /// The colour their face wears, `rrggbb`, as their own avatar on the bar wears it.
