@@ -71,6 +71,9 @@ wire-frame = { package = "tilo-wire-frame", version = "0.1.0", path = "../../pla
 tilo-workspace-emoji = { version = "0.1.0", path = "../../core/tilo-workspace-emoji" }
 
 [dev-dependencies]
+# The self dev-dependency turns on `test-support` for this package's tests: the package sources
+# they compile (`fixtures`) are built only then.
+tilolang-tilo = { path = ".", features = ["test-support"] }
 # The vault's package as a device publishes it, which an app compiles `use tilo.vault` against.
 tilo-workspace-records = { path = "../../core/workspace-records" }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }

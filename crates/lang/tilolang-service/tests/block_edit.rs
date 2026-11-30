@@ -14,14 +14,7 @@ use crate::IntoService as _;
 use crate::fixtures::call;
 use crate::fixtures::{Replica, Workspace, field_id, target};
 
-const DISCUSSION: (&str, &str) = (
-    include_str!("../../../../apps/tl/discussion/app.tl"),
-    include_str!("../../../../apps/tl/discussion/app.ids"),
-);
-const NOTES: (&str, &str) = (
-    include_str!("../../../../apps/tl/notes/app.tl"),
-    include_str!("../../../../apps/tl/notes/app.ids"),
-);
+use tilolang_tilo::fixtures::{DISCUSSION, NOTES};
 const APP: &str = "so.tilo.notes";
 
 /// Ada's notebook, published, and a note of three paragraphs whose first and last carry a mark:

@@ -19,10 +19,7 @@ use tilolang_tilo::runtime::ids::{AppId, MemberId};
 
 use crate::fixtures::{Replica, target};
 
-const CHAT: (&str, &str) = (
-    include_str!("../../../../apps/tl/chat/app.tl"),
-    include_str!("../../../../apps/tl/chat/app.ids"),
-);
+use tilolang_tilo::fixtures::CHAT;
 const BEFORE: (&str, &str) = (
     include_str!("chat_before_direct_people/app.tl"),
     include_str!("chat_before_direct_people/app.ids"),

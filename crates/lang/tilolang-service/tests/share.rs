@@ -14,14 +14,7 @@ const TASKS_APP: &str = "so.tilo.tasks";
 const WORKSPACE: &str = "6f1c2b9e-0d4a-4c1e-9b7a-2f3d1e5c8a90";
 const SITE: &str = "https://tilo.so/";
 const ORIGIN: &str = "https://ada.tilo.cloud";
-const DISCUSSION: (&str, &str) = (
-    include_str!("../../../../apps/tl/discussion/app.tl"),
-    include_str!("../../../../apps/tl/discussion/app.ids"),
-);
-const NOTES: (&str, &str) = (
-    include_str!("../../../../apps/tl/notes/app.tl"),
-    include_str!("../../../../apps/tl/notes/app.ids"),
-);
+use tilolang_tilo::fixtures::{DISCUSSION, NOTES};
 
 /// Ada's notebook, published by the session's service, with the workspace's page to mint links
 /// under.

@@ -14,36 +14,8 @@ use tilolang_tilo::host::Host;
 
 use crate::fixtures::{Replica, action_id};
 
-const DISCUSSION: (&str, &str) = (
-    include_str!("../../../../apps/tl/discussion/app.tl"),
-    include_str!("../../../../apps/tl/discussion/app.ids"),
-);
-/// The contacts' book, with its account-association panel: the people Tasks hands work to who
-/// are not members of the workspace.
-const CONTACTS: (&str, &str) = (
-    concat!(
-        include_str!("../../../../apps/tl/contacts/app.tl"),
-        "\n",
-        include_str!("../../../../apps/tl/contacts/identities.tl")
-    ),
-    include_str!("../../../../apps/tl/contacts/app.ids"),
-);
-const NOTES: (&str, &str) = (
-    include_str!("../../../../apps/tl/notes/app.tl"),
-    include_str!("../../../../apps/tl/notes/app.ids"),
-);
-const TASKS: (&str, &str) = (
-    crate::fixtures::TASKS_SOURCE,
-    include_str!("../../../../apps/tl/tasks/app.ids"),
-);
-/// The packages Tasks runs against: its own, after the apps whose types and actions it uses. A
-/// built-in package is compiled against the ones before it, so each comes earlier.
-const TASKS_SET: &[(&str, &str)] = &[DISCUSSION, CONTACTS, NOTES, TASKS];
+use tilolang_tilo::fixtures::{CLOCKS, TASKS_SET};
 const TASKS_APP: &str = "so.tilo.tasks";
-const CLOCKS: (&str, &str) = (
-    include_str!("../../../../apps/tl/clocks/app.tl"),
-    include_str!("../../../../apps/tl/clocks/app.ids"),
-);
 const CLOCKS_APP: &str = "so.tilo.clocks";
 
 /// What one device showed and took back, and what its platform said of the notifications it

@@ -39,6 +39,9 @@ pub mod clock;
 pub mod content;
 pub mod dispatched;
 pub mod effects;
+/// The packages tests compile from source, with the scenarios staged beside them.
+#[cfg(feature = "test-support")]
+pub mod fixtures;
 #[cfg(any(unix, windows))]
 pub mod held;
 pub mod host;
