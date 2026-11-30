@@ -607,18 +607,15 @@ impl Core {
             .unwrap_or(false)
     }
 
-    /// Whether the yes that carried `journal` answers the call of `action`: the ask was for an
-    /// action that leaves, and `action` is one its own app's code calls, so their yes was for
-    /// what it reaches. Another app's action is that app's to answer.
+    /// Whether the yes that carried `journal` answers the call of `action`: `action` is one the
+    /// answered action's own app calls, so their yes was for what its code reaches. Another
+    /// app's action is that app's to answer, whichever action it is.
     fn yes_covers(&self, journal: &Journal, action: &str) -> bool {
         let top = if journal.invoked.is_empty() {
             journal.action.as_deref().unwrap_or_default()
         } else {
             journal.invoked.as_str()
         };
-        if !self.leaves(top) {
-            return false;
-        }
         let registry = self.registry.borrow();
         let package_of = |action: &str| registry.action_package(action).map(|pkg| pkg.hash.clone());
         match (package_of(top), package_of(action)) {
@@ -2372,9 +2369,9 @@ impl Core {
             // A call that confirms, made in a run the person pressed, waits for their yes even
             // where the policy allows it, as it would pressed alone.
             let confirms = !step.seed && self.step_confirms(journal, &aref);
-            // What leaves the system asks in a run the person's yes carried for something else:
-            // their yes for filing a job is no yes to a letter leaving, and their yes for one
-            // action that leaves answers what its own app's code reaches, not another app's.
+            // What leaves the system asks in a run the person's yes carried for another app:
+            // their yes for filing a job is no yes to a letter another app sends, while the app
+            // they answered answers for what its own code reaches, its own sends included.
             let outside = !step.seed
                 && journal.asked
                 && self.leaves(&aref.action)
