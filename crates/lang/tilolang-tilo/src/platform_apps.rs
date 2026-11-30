@@ -56,6 +56,12 @@ pub trait PublishedSource: Send + Sync {
 
 static SOURCE: std::sync::OnceLock<Box<dyn PublishedSource>> = std::sync::OnceLock::new();
 
+/// How long a followed root may answer nothing before it is said unreadable. The session starts
+/// its services as it starts, so a root none of them answers by now has none here: a person sees
+/// what could not be read rather than the type's defaults, which read as a device with nothing to
+/// show.
+const PENDING_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// Read the platform's published resources through `source` from now on. Called once, by the
 /// process's start; a process with none reads no platform root.
 pub fn install(source: Box<dyn PublishedSource>) {
@@ -86,6 +92,9 @@ pub struct Roots {
     /// runs as a new process. A view that reads one is told once that it cannot be read, and the
     /// window never asks for it again in this run.
     refused: std::collections::BTreeSet<String>,
+    /// When each followed root first answered nothing, by id: a root that keeps answering nothing
+    /// past [`PENDING_WAIT`] is said unreadable ([`Self::read`]).
+    pending_since: std::collections::BTreeMap<String, tilo_clock::time::Instant>,
     /// Wakes the window when a followed root publishes a reading.
     wake: Option<tilo_rt::wake::WakeHandle>,
     /// Whether the packages and their roots were loaded from the bundle.
@@ -326,10 +335,9 @@ impl Roots {
                 let Some(why) = refuse_foreign_prefs(&id, &app) else {
                     continue;
                 };
-                let unreadable =
-                    serde_json::json!({ tilolang_runtime::store::UNREADABLE: why }).to_string();
+                let reading = unreadable_reading(&why);
                 moved |= runtime
-                    .set_reading(&target, &unreadable)
+                    .set_reading(&target, &reading)
                     .unwrap_or_else(|error| {
                         tracing::warn!(%error, resource = %id, "a refused preference read was not said");
                         false
@@ -343,7 +351,17 @@ impl Roots {
                     // held — its declared defaults, or the reading it last answered — and the
                     // watch wakes the views when a reading comes. A listing stays empty rather
                     // than saying it could not be read before its app has published anything.
-                    Seen::Pending => {}
+                    // A root that keeps answering nothing is not waited on forever: past
+                    // [`PENDING_WAIT`] it is said unreadable, so a view shows what could not be
+                    // read instead of the defaults a device with nothing to show reads as.
+                    Seen::Pending => {
+                        moved |= Self::unanswered(
+                            &mut self.refused,
+                            &mut self.pending_since,
+                            target,
+                            runtime,
+                        );
+                    }
                     Seen::Reading(_) if host.reads_in_workspace(target) => {}
                     Seen::Reading(reading) => {
                         moved |= runtime.set_reading(target, &reading).unwrap_or_else(|error| {
@@ -361,11 +379,7 @@ impl Roots {
                         // reads as a device with no battery and no sound: a reading that answers
                         // replaces this one, and a refusal stands until the app runs again with
                         // a manifest that declares it.
-                        let unreadable = serde_json::Value::Object(serde_json::Map::from_iter([(
-                            tilolang_runtime::store::UNREADABLE.to_owned(),
-                            serde_json::Value::String(why.clone()),
-                        )]))
-                        .to_string();
+                        let unreadable = unreadable_reading(&why);
                         moved |= runtime.set_reading(target, &unreadable).unwrap_or_else(|error| {
                             tracing::warn!(%error, resource = %target.id_string(), "a platform reading was refused");
                             false
@@ -433,5 +447,103 @@ impl Roots {
             declared.contains(&id) || refused.contains(&id) || reads(target)
         });
         moved
+    }
+
+    /// A followed root that answered nothing: it keeps what it held until [`PENDING_WAIT`]
+    /// passes, and is said unreadable then, so a view shows what could not be read instead of
+    /// the defaults a device with nothing to show reads as. Whether that moved its reading.
+    fn unanswered(
+        refused: &mut std::collections::BTreeSet<String>,
+        pending_since: &mut std::collections::BTreeMap<String, tilo_clock::time::Instant>,
+        target: &crate::runtime::ResourceRef,
+        runtime: &crate::runtime::Runtime,
+    ) -> bool {
+        let id = target.id_string();
+        if refused.contains(&id) {
+            return false;
+        }
+        let now = tilo_clock::now();
+        match pending_since.get(&id) {
+            None => {
+                pending_since.insert(id, now);
+                false
+            }
+            Some(since) if now.saturating_duration_since(*since) >= PENDING_WAIT => {
+                pending_since.remove(&id);
+                refused.insert(id.clone());
+                let unreadable = unreadable_reading("the device did not answer");
+                let moved = runtime.set_reading(target, &unreadable).unwrap_or_else(|error| {
+                    tracing::warn!(%error, resource = %id, "a root the device did not answer was not said");
+                    false
+                });
+                tracing::debug!(resource = %id, "a platform root was not answered");
+                moved
+            }
+            Some(_) => false,
+        }
+    }
+}
+
+/// The reading a view reads as `unreadable(r)`: what could not be read, as its reason.
+fn unreadable_reading(why: &str) -> String {
+    serde_json::Value::Object(serde_json::Map::from_iter([(
+        tilolang_runtime::store::UNREADABLE.to_owned(),
+        serde_json::Value::String(why.to_owned()),
+    )]))
+    .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::host::Host;
+    use crate::resources::ResourceStore;
+    use tilolang_runtime::store::UNREADABLE;
+    use tilolang_runtime::value::Value;
+    use tilolang_runtime::{Actor, ids::MemberId};
+
+    /// A source whose root answers nothing, ever: a device service that never came up.
+    struct Nothing;
+
+    impl Reading for Nothing {
+        fn latest(&self) -> Option<Seen> {
+            Some(Seen::Pending)
+        }
+    }
+
+    /// A root no service answers is not a wait that never ends: past the wait it is said
+    /// unreadable, so a view shows what could not be read instead of the type's defaults, which
+    /// read as a device with nothing to show.
+    #[test]
+    fn a_root_no_service_answers_is_said_unreadable_after_the_wait() {
+        let host = Host::open(
+            ResourceStore::in_memory(),
+            Actor::from(MemberId::person("ada")),
+            None,
+            || None,
+        )
+        .expect("a host over the in-memory store");
+        let target = crate::runtime::ResourceRef::root(
+            "devices/ada/so.tilo.device/root-disks".to_owned(),
+            "so.tilo.device#Disks".to_owned(),
+        );
+        let mut roots = Roots {
+            followed: vec![(target.clone(), Box::new(Nothing))],
+            ..Roots::default()
+        };
+        assert!(!roots.read(&host, |_| true), "nothing is said yet");
+
+        // The wait passed with no answer: the root is said unreadable once, and not asked again.
+        let since = tilo_clock::now()
+            .checked_sub(PENDING_WAIT * 2)
+            .expect("a moment in the past");
+        roots.pending_since.insert(target.id_string(), since);
+        assert!(roots.read(&host, |_| true), "the root is said unreadable");
+        assert!(roots.refused.contains(&target.id_string()));
+        match host.runtime().read(&target, UNREADABLE) {
+            Ok(Value::Text(why)) => assert_eq!(why, "the device did not answer"),
+            other => panic!("the unreadable reason: {other:?}"),
+        }
+        assert!(!roots.read(&host, |_| true), "and it is not said again");
     }
 }

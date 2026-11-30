@@ -121,6 +121,7 @@ d-iq7enjwf = Fenster
     .w-disks = Laufwerke
     .w-drives = Drives
     .w-loading = Wird gelesen
+    .w-this-computer-s-drives-could-not = Die Laufwerke dieses Rechners konnten nicht gelesen werden
     .w-no-drives-on-this-device = Keine Laufwerke auf diesem Gerät
     .w-attach-a-drive-then-rescan = Schließe ein Laufwerk an und lies dann neu.
     .w-read-the-drives-again = Die Laufwerke neu lesen

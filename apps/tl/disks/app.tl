@@ -247,42 +247,46 @@ view window(d: Disks) {
     // choice names one, and an empty or gone choice leaves the first there is.
     let drive = disks.drives.find(item -> item.name == chosen) ?? disks.drives.first()
     let shown = drive?.name ?? ""
-    ui.NavShell(content_kind: .page, title: "Disks", sidebar_title: "Drives") {
-        sidebar: {
-            stack {
-                if let error = disks.read_error {
-                    ui.StatusLine(error, status: .error)
-                } else if not disks.serving {
-                    ui.Text("Loading", role: .caption, secondary: true)
-                }
-                if disks.drives.is_empty() and disks.serving {
-                    ui.EmptyState(
-                        "No drives on this device",
-                        message: "Attach a drive, then rescan.",
-                        icon: .hard_drive,
-                        inline: true,
-                    )
-                }
-                stack(gap: .none) {
-                    for each in disks.drives {
-                        drive_row(d, each, chosen, shown)
+    // A root the device did not answer reads as unreadable, not as a computer with no
+    // drives: the window says so and keeps its way to read them again.
+    std.readable(of: d, message: "This computer's drives could not be read") {
+        ui.NavShell(content_kind: .page, title: "Disks", sidebar_title: "Drives") {
+            sidebar: {
+                stack {
+                    if let error = disks.read_error {
+                        ui.StatusLine(error, status: .error)
+                    } else if not disks.serving {
+                        ui.Text("Loading", role: .caption, secondary: true)
+                    }
+                    if disks.drives.is_empty() and disks.serving {
+                        ui.EmptyState(
+                            "No drives on this device",
+                            message: "Attach a drive, then rescan.",
+                            icon: .hard_drive,
+                            inline: true,
+                        )
+                    }
+                    stack(gap: .none) {
+                        for each in disks.drives {
+                            drive_row(d, each, chosen, shown)
+                        }
                     }
                 }
             }
-        }
-        actions: {
-            ui.Button("Read the drives again", icon: .rotate_cw, icon_only: true) {
-                on press: device.refresh(device.disks)
+            actions: {
+                ui.Button("Read the drives again", icon: .rotate_cw, icon_only: true) {
+                    on press: device.refresh(device.disks)
+                }
             }
-        }
-        if let drive = drive {
-            drive_detail(d, disks, drive, tab, formatting, chosen_part)
-        } else {
-            ui.EmptyState(
-                "Choose a drive",
-                message: "Pick a drive on the left to see its map, its health and its partitions.",
-                icon: .hard_drive,
-            )
+            if let drive = drive {
+                drive_detail(d, disks, drive, tab, formatting, chosen_part)
+            } else {
+                ui.EmptyState(
+                    "Choose a drive",
+                    message: "Pick a drive on the left to see its map, its health and its partitions.",
+                    icon: .hard_drive,
+                )
+            }
         }
     }
     format_dialog(d, formatting, filesystem)
