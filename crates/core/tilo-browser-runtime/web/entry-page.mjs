@@ -406,6 +406,16 @@ async function showWordsOnce(identity) {
   await keepRecoveryWordsShown().catch(() => {});
 }
 
+// A page the browser kept while it opened a workspace is not resumed where it
+// stopped: what it kept was the screen it had at the moment it left, waiting on
+// a hand-over that is gone. Loading it again opens the workspace this browser
+// remembers, as coming to the site afresh does.
+globalThis.addEventListener?.('pageshow', event => {
+  if (!event.persisted) return;
+  const arrival = document.documentElement.dataset.arrival;
+  if (arrival === 'open' || arrival === 'join' || arrival === 'load') globalThis.location.reload();
+});
+
 export async function startEntryPage({mode}) {
   const status = document.getElementById('status');
   const query = new URLSearchParams(location.search);
