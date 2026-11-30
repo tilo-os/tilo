@@ -500,17 +500,15 @@ fn a_page_session_reaches_no_local_address_whatever_its_grant() {
             )
         );
     }
-    // A name is resolved by the proxy, which connects it to no address off the public internet.
-    match page.web_request(get(&server.url("/hello"), 1024), &[]) {
-        Ok(reading) => panic!("the page reached this device: {:?}", reading.head),
-        Err(ActionCallError::Unavailable { reason }) => {
-            assert!(
-                reason.starts_with(&format!("{name} could not reach localhost")),
-                "{reason}"
-            );
-        }
-        Err(other) => panic!("not reached for another reason: {other}"),
-    }
+    // A name is resolved by the proxy, which connects it to no address off the public internet
+    // and says so: `localhost` resolves to this device, and is refused in the same words.
+    assert_eq!(
+        refused(&page, get(&server.url("/hello"), 1024)),
+        format!(
+            "{name} cannot reach localhost from a shared page: a page reaches only the public \
+             internet."
+        )
+    );
 }
 
 /// Each request of a page session is recorded as the person at it, never as the app's own or

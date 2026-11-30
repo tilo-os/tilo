@@ -40,7 +40,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use launcher::egress_proxy::{Destinations, EgressDecision, EgressPolicy, LoopbackProxy};
+use launcher::egress_proxy::{Destinations, EgressDecision, EgressPolicy, LoopbackProxy, Refusal};
 use tilo_action_line::frame_line;
 use tilo_action_line_serve::{CallLanes, Take};
 use tilo_actions::InvocationId;
@@ -197,6 +197,19 @@ impl WebFetches {
         Ok(at)
     }
 
+    /// Why the proxy of `app` in `workspace` refused `host` the last time it was asked for it.
+    fn refusal(
+        &self,
+        (app, workspace): (&str, &str),
+        public_only: bool,
+        host: &str,
+    ) -> Option<Refusal> {
+        self.proxies
+            .lock_recover()
+            .get(&(workspace.to_owned(), app.to_owned(), public_only))
+            .and_then(|proxy| proxy.refusal(host))
+    }
+
     /// `app` in `workspace` reaches no network now: its proxies cut what they carry, and go.
     fn close(&self, app: &str, workspace: &str) {
         let mut proxies = self.proxies.lock_recover();
@@ -263,6 +276,12 @@ impl Bound {
             host: host.to_owned(),
             used,
         });
+    }
+
+    /// Why this connection's proxy refused `host` the last time it was asked for it.
+    fn refusal(&self, host: &str) -> Option<Refusal> {
+        self.fetches
+            .refusal((&self.app, &self.workspace), self.public_only(), host)
     }
 
     /// The app's name as the person reads it, for a refusal that comes before its grant is read.
@@ -608,10 +627,20 @@ async fn loop_hops(
         if !asked.body.is_empty() {
             request = request.body(asked.body.clone());
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|error| Unanswered::Unreached(unreached(name, asked, &error)))?;
+        let response = request.send().await.map_err(|error| {
+            // The proxy says when it refused the host for what its name resolved to: the app
+            // reads that in words, as a page session that names such an address does.
+            match bound.refusal(&asked.host) {
+                Some(Refusal::OffPublicInternet) => Unanswered::Refused(crate::i18n::t_args(
+                    "web-private-address",
+                    &[
+                        ("app", name.as_str().into()),
+                        ("host", asked.host.as_str().into()),
+                    ],
+                )),
+                None => Unanswered::Unreached(unreached(name, asked, &error)),
+            }
+        })?;
         let status = response.status();
         bound.record(&asked.host, Used::Answered(status.as_u16()));
         let next = status

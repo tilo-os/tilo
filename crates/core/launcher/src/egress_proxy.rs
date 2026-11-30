@@ -272,7 +272,29 @@ pub struct LivePolicy {
     policy: std::sync::RwLock<EgressPolicy>,
     cut: tokio::sync::broadcast::Sender<()>,
     destinations: Destinations,
+    /// Each host the proxy last refused by what it resolved to, and why: what the program it
+    /// carries for is told, in place of an unreachable host. A host it connected since is gone
+    /// from it.
+    refused: std::sync::Mutex<std::collections::HashMap<String, Refusal>>,
 }
+
+/// Why a proxy refused a host whose name its policy permits, for its caller to say so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// Every address the host resolved to is off the public internet, which this proxy never
+    /// reaches ([`Destinations::PublicOnly`]).
+    OffPublicInternet,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OffPublicInternet => f.write_str("the host is off the public internet"),
+        }
+    }
+}
+
+impl std::error::Error for Refusal {}
 
 /// Which addresses a proxy connects a permitted host to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,6 +323,39 @@ impl LivePolicy {
             policy: std::sync::RwLock::new(policy),
             cut,
             destinations,
+            refused: std::sync::Mutex::default(),
+        }
+    }
+
+    /// Why the proxy refused `host` the last time it was asked for it, if it did.
+    #[must_use]
+    pub fn refusal(&self, host: &str) -> Option<Refusal> {
+        self.refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(host)
+            .copied()
+    }
+
+    /// Keep how a connection to `host` went: a typed refusal is kept, anything else clears it.
+    fn note(&self, host: &str, outcome: &io::Result<tokio::net::TcpStream>) {
+        let refusal = outcome.as_ref().err().and_then(|error| {
+            error
+                .get_ref()
+                .and_then(|inner| inner.downcast_ref::<Refusal>())
+                .copied()
+        });
+        let mut refused = self
+            .refused
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        match refusal {
+            Some(refusal) => {
+                refused.insert(host.to_owned(), refusal);
+            }
+            None => {
+                refused.remove(host);
+            }
         }
     }
 
@@ -574,6 +629,12 @@ impl LoopbackProxy {
     /// Replace the policy this proxy enforces, cutting the connections allowed under the old one.
     pub fn set_policy(&self, policy: EgressPolicy) {
         self.policy.replace(policy);
+    }
+
+    /// Why this proxy refused `host` the last time it was asked for it, if it did.
+    #[must_use]
+    pub fn refusal(&self, host: &str) -> Option<Refusal> {
+        self.policy.refusal(host)
     }
 }
 
@@ -1518,16 +1579,14 @@ async fn serve_connection<C: AsyncRead + AsyncWrite + Unpin>(
         Protocol::Socks5 => {
             open_socks5(
                 &mut handshake,
-                (&policy, live.destinations),
+                (&policy, live),
                 stats,
                 calls.as_ref(),
                 udp_bound,
             )
             .await?
         }
-        Protocol::HttpConnect => {
-            open_http(&mut handshake, (&policy, live.destinations), stats).await?
-        }
+        Protocol::HttpConnect => open_http(&mut handshake, (&policy, live), stats).await?,
     };
     let Some(mut upstream) = upstream else {
         return Ok(());
@@ -1554,7 +1613,7 @@ async fn serve_connection<C: AsyncRead + AsyncWrite + Unpin>(
 
 async fn open_socks5<C: AsyncRead + AsyncWrite + Unpin>(
     handshake: &mut Handshake<'_, C>,
-    (policy, destinations): (&EgressPolicy, Destinations),
+    (policy, live): (&EgressPolicy, &LivePolicy),
     stats: &ProxyStats,
     calls: Option<&Arc<CallsState>>,
     udp_bound: SocketAddr,
@@ -1627,7 +1686,9 @@ async fn open_socks5<C: AsyncRead + AsyncWrite + Unpin>(
 
     // Resolution happens here, after the policy decision and per connection — never cached, never
     // pinned.
-    let upstream = match connect_upstream_to(&dest, policy, destinations).await {
+    let upstream = connect_upstream_to(&dest, policy, live.destinations).await;
+    live.note(&key, &upstream);
+    let upstream = match upstream {
         Ok(s) => s,
         Err(e) => {
             stats.failed.fetch_add(1, Ordering::Relaxed);
@@ -1714,7 +1775,7 @@ fn split_host_port(authority: &str, default_port: u16) -> Option<(String, u16)> 
 
 async fn open_http<C: AsyncRead + AsyncWrite + Unpin>(
     handshake: &mut Handshake<'_, C>,
-    (policy, destinations): (&EgressPolicy, Destinations),
+    (policy, live): (&EgressPolicy, &LivePolicy),
     stats: &ProxyStats,
 ) -> io::Result<Option<tokio::net::TcpStream>> {
     const BAD_GATEWAY: &[u8] =
@@ -1742,7 +1803,9 @@ async fn open_http<C: AsyncRead + AsyncWrite + Unpin>(
         return Ok(None);
     }
 
-    let mut upstream = match connect_upstream_to(&req.dest, policy, destinations).await {
+    let upstream = connect_upstream_to(&req.dest, policy, live.destinations).await;
+    live.note(&key, &upstream);
+    let mut upstream = match upstream {
         Ok(s) => s,
         Err(e) => {
             stats.failed.fetch_add(1, Ordering::Relaxed);
@@ -1859,16 +1922,24 @@ async fn connect_upstream_to(
     };
     let key = dest.host_key();
     let mut last = no_addresses();
+    let (mut admitted, mut off_public) = (false, false);
     for addr in addrs {
         if let Err(e) = admit_resolved(addr, &key, policy, destinations) {
+            off_public |= matches!(destinations, Destinations::PublicOnly { .. });
             last = e;
             continue;
         }
+        admitted = true;
         match tokio::time::timeout(CONNECT_TIMEOUT, tokio::net::TcpStream::connect(addr)).await {
             Ok(Ok(s)) => return Ok(s),
             Ok(Err(e)) => last = e,
             Err(_) => last = io::Error::new(io::ErrorKind::TimedOut, "upstream connect timed out"),
         }
+    }
+    // A host every address of which is off the public internet is refused, typed, so its
+    // caller can say why rather than call it unreachable.
+    if off_public && !admitted {
+        return Err(io::Error::other(Refusal::OffPublicInternet));
     }
     Err(last)
 }
