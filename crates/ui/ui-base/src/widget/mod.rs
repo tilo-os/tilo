@@ -2,11 +2,12 @@ mod contract;
 #[cfg(feature = "model")]
 pub use contract::AppActivation;
 pub use {
-    contract::COMPACT_BELOW, contract::EXPANDED_BELOW, contract::FIT_EPS, contract::HYSTERESIS,
-    contract::Length, contract::MEDIUM_BELOW, contract::MediaAspect, contract::PAGE_FRACTION,
-    contract::PrimaryScrollAction, contract::PrimaryScrollRegion, contract::PrimaryScrollResult,
-    contract::RowLeadingShape, contract::RowShape, contract::ScrollAxis, contract::ScrollMetrics,
-    contract::SkeletonShape, contract::TooltipSide, contract::Widget, contract::WidthClass,
+    contract::COMPACT_BELOW, contract::Cursor, contract::EXPANDED_BELOW, contract::FIT_EPS,
+    contract::HYSTERESIS, contract::Length, contract::MEDIUM_BELOW, contract::MediaAspect,
+    contract::PAGE_FRACTION, contract::PrimaryScrollAction, contract::PrimaryScrollRegion,
+    contract::PrimaryScrollResult, contract::RowLeadingShape, contract::RowShape,
+    contract::ScrollAxis, contract::ScrollMetrics, contract::SkeletonShape, contract::TooltipSide,
+    contract::Widget, contract::WidthClass,
 };
 mod action_directory_identity;
 pub mod bound_nodes;

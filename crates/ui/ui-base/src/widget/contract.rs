@@ -273,6 +273,56 @@ impl MediaAspect {
     }
 }
 
+/// What the pointer shows over a widget: the shape the window draws for it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cursor {
+    /// The window's own.
+    #[default]
+    Default,
+    /// Something a press acts on.
+    Pointer,
+    /// A field that takes text.
+    Text,
+    /// A place to draw or aim on.
+    Crosshair,
+    /// Something that can be dragged.
+    Grab,
+    /// Something being dragged.
+    Grabbing,
+    /// Something that moves.
+    Move,
+    /// A press that does nothing here.
+    NotAllowed,
+}
+
+crate::choice!(Cursor, "Cursor", {
+    Default => "default",
+    Pointer => "pointer",
+    Text => "text",
+    Crosshair => "crosshair",
+    Grab => "grab",
+    Grabbing => "grabbing",
+    Move => "move",
+    NotAllowed => "not_allowed",
+});
+
+impl Cursor {
+    /// The pointer a window draws for it.
+    #[must_use]
+    pub fn icon(self) -> winit::window::CursorIcon {
+        match self {
+            Self::Default => winit::window::CursorIcon::Default,
+            Self::Pointer => winit::window::CursorIcon::Pointer,
+            Self::Text => winit::window::CursorIcon::Text,
+            Self::Crosshair => winit::window::CursorIcon::Crosshair,
+            Self::Grab => winit::window::CursorIcon::Grab,
+            Self::Grabbing => winit::window::CursorIcon::Grabbing,
+            Self::Move => winit::window::CursorIcon::Move,
+            Self::NotAllowed => winit::window::CursorIcon::NotAllowed,
+        }
+    }
+}
+
 /// What leads a kind of row.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum RowLeadingShape {

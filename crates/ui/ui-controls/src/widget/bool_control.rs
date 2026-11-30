@@ -492,6 +492,13 @@ macro_rules! bool_control_widget_methods {
             self.control.rect
         }
 
+        fn cursor_shape(&self, point: vello::kurbo::Point) -> Option<winit::window::CursorIcon> {
+            self.control
+                .rect
+                .contains(point)
+                .then_some(winit::window::CursorIcon::Pointer)
+        }
+
         fn is_focusable(&self) -> bool {
             true
         }

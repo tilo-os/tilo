@@ -158,3 +158,28 @@ fn the_chosen_pill_is_bounded_against_its_track_in_every_theme() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// A strip shows the pointer over each of its segments and nothing outside them: what a person
+/// presses says it can be pressed.
+#[test]
+fn a_strip_shows_the_pointer_over_its_segments() {
+    let g = group_at(
+        vec![Segment::new("A"), Segment::new("B")],
+        0,
+        Rect::new(0.0, 0.0, 200.0, 32.0),
+    );
+    assert_eq!(
+        Widget::cursor_shape(&g, Point::new(50.0, 16.0)),
+        Some(winit::window::CursorIcon::Pointer),
+        "the hand over a segment"
+    );
+    assert_eq!(
+        Widget::cursor_shape(&g, Point::new(150.0, 16.0)),
+        Some(winit::window::CursorIcon::Pointer)
+    );
+    assert_eq!(
+        Widget::cursor_shape(&g, Point::new(250.0, 16.0)),
+        None,
+        "nothing over the strip's end"
+    );
+}

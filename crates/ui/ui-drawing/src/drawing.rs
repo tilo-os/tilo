@@ -579,6 +579,9 @@ pub struct Drawing {
     /// A radius, in logical pixels, its shapes are clipped to, so what a view zooms past its box
     /// never paints over what stands beside it. `None` clips nothing.
     pub(crate) clip: Option<f64>,
+    /// What the pointer shows over it, when its view says: a crosshair over a canvas, a hand over
+    /// what a drag moves.
+    pub(crate) cursor: Option<tilo_ui_base::widget::Cursor>,
 }
 
 /// How far a wheel notch scrolls, in logical pixels: what a line of a mouse wheel is worth here.
@@ -1179,6 +1182,13 @@ impl Widget for Drawing {
 
     fn name(&self) -> &'static str {
         "Drawing"
+    }
+
+    fn cursor_shape(&self, point: Point) -> Option<winit::window::CursorIcon> {
+        if !self.rect.contains(point) {
+            return None;
+        }
+        self.cursor.map(tilo_ui_base::widget::Cursor::icon)
     }
 
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {

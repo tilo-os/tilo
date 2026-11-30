@@ -474,3 +474,52 @@ fn a_named_theme_draws_in_its_colours() {
         );
     }
 }
+
+/// A drawing shows the cursor its view gives it over its box and nothing outside it: a canvas
+/// says where a person may draw, and a hand says the picture is being dragged.
+#[test]
+fn a_drawing_shows_the_cursor_it_is_given() {
+    use crate::drawing::DrawingProps;
+    use tilo_ui_base::component::Described as _;
+    use tilo_ui_base::widget::Cursor;
+    use tilo_ui_base::widget::Widget as _;
+
+    let mut drawing = Drawing::from_props(
+        "canvas",
+        DrawingProps {
+            cursor: Some(Cursor::Crosshair),
+            ..DrawingProps::default()
+        },
+    );
+    drawing.rect = Rect::new(10.0, 20.0, 110.0, 120.0);
+    assert_eq!(
+        drawing.cursor_shape(Point::new(50.0, 60.0)),
+        Some(winit::window::CursorIcon::Crosshair),
+        "the crosshair over the box"
+    );
+    assert_eq!(
+        drawing.cursor_shape(Point::new(5.0, 60.0)),
+        None,
+        "nothing beside it"
+    );
+
+    // The cursor follows the reading: a hand while the picture is dragged.
+    let grabbed = Drawing::from_props(
+        "canvas",
+        DrawingProps {
+            cursor: Some(Cursor::Grabbing),
+            ..DrawingProps::default()
+        },
+    );
+    let mut grabbed = grabbed;
+    grabbed.rect = drawing.rect;
+    assert_eq!(
+        grabbed.cursor_shape(Point::new(50.0, 60.0)),
+        Some(winit::window::CursorIcon::Grabbing)
+    );
+
+    // One that names none leaves the window's own.
+    let mut plain = Drawing::default();
+    plain.rect = drawing.rect;
+    assert_eq!(plain.cursor_shape(Point::new(50.0, 60.0)), None);
+}

@@ -9394,6 +9394,27 @@
           }
         },
         {
+          "name": "cursor",
+          "doc": "What the pointer shows over it: a crosshair over a canvas, a hand over what a drag moves.",
+          "type": {
+            "option": {
+              "choice": {
+                "name": "Cursor",
+                "cases": [
+                  "default",
+                  "pointer",
+                  "text",
+                  "crosshair",
+                  "grab",
+                  "grabbing",
+                  "move",
+                  "not_allowed"
+                ]
+              }
+            }
+          }
+        },
+        {
           "name": "enabled",
           "doc": "Whether a press on it runs now.",
           "type": "bool"

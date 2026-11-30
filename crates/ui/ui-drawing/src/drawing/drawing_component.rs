@@ -82,6 +82,8 @@ pub struct DrawingProps {
     /// A radius in logical pixels its shapes are clipped to, so a picture a view zooms past the
     /// drawing's box never paints over what stands beside it. Nothing clips nothing.
     pub clip: Option<f64>,
+    /// What the pointer shows over it: a crosshair over a canvas, a hand over what a drag moves.
+    pub cursor: Option<tilo_ui_base::widget::Cursor>,
     /// The wheel turned over the drawing: across it and down it, in logical pixels, positive
     /// down and to the end.
     #[component(event(value = f64, at = f64))]
@@ -122,6 +124,7 @@ impl Default for DrawingProps {
             pan_at: Event::None,
             pan_end: Event::None,
             clip: None,
+            cursor: None,
             wheel: Event::None,
             pinch: Event::None,
             enabled: true,
@@ -158,6 +161,7 @@ impl Described for Drawing {
             .as_deref()
             .and_then(tilo_ui_base::theme::Theme::named);
         self.clip = props.clip;
+        self.cursor = props.cursor;
         self.set_shapes(props.shapes);
         self.meaning = props.meaning;
         self.label = props.label;

@@ -2448,6 +2448,13 @@ impl Widget for ToggleGroup {
         }
     }
 
+    fn cursor_shape(&self, point: Point) -> Option<winit::window::CursorIcon> {
+        self.segment_rects
+            .iter()
+            .any(|segment| segment.contains(point))
+            .then_some(winit::window::CursorIcon::Pointer)
+    }
+
     fn tooltip_side(&self) -> tilo_ui_base::widget::TooltipSide {
         if self.orientation == Orientation::Vertical {
             tilo_ui_base::widget::TooltipSide::Beside

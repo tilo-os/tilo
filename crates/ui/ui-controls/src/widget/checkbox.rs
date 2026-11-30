@@ -895,6 +895,42 @@ mod tests {
     use tilo_ui_base::widget::Widget;
     use winit::event::{ElementState, MouseButton, WindowEvent};
 
+    /// A box shows the pointer over it and nothing outside it, like every other control a press
+    /// acts on.
+    #[test]
+    fn a_box_shows_the_pointer_over_it() {
+        let mut checkbox = Checkbox::bound("ack", "acknowledged").with_label("I understand.");
+        let mut tree = TaffyTree::<()>::new();
+        let mut node_map = std::collections::HashMap::new();
+        let node = checkbox.build_layout(&mut tree, &Theme::dark(), &mut node_map);
+        let mut text = TextRenderer::new();
+        tree.compute_layout_with_measure(
+            node,
+            Size {
+                width: taffy::AvailableSpace::Definite(360.0),
+                height: taffy::AvailableSpace::Definite(100.0),
+            },
+            |known, available, node_id, _, _| {
+                node_map.get(&node_id).map_or(Size::ZERO, |&ptr| unsafe {
+                    (*ptr).measure(known, available, &mut text)
+                })
+            },
+        )
+        .expect("the box lays out");
+        checkbox.apply_layout(&tree, node, Point::ZERO);
+        let middle = checkbox.control.rect.center();
+        assert_eq!(
+            Widget::cursor_shape(&checkbox, middle),
+            Some(winit::window::CursorIcon::Pointer),
+            "the hand over the box"
+        );
+        assert_eq!(
+            Widget::cursor_shape(&checkbox, Point::new(2000.0, 2000.0)),
+            None,
+            "nothing far outside it"
+        );
+    }
+
     #[test]
     fn the_release_of_the_press_a_box_took_is_the_boxs_too() {
         // A box that took a click's press takes the release that completes it: a list row it
