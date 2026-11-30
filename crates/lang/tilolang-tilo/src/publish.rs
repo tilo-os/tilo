@@ -1791,7 +1791,8 @@ pub struct Publications {
     /// reads it; anything the store cannot name lists them all again.
     listed: Vec<String>,
     /// The documents read while the store had not answered yet: what was published of each
-    /// stands, and each is read again on the next update, as if a change were written in it.
+    /// stands, and each is read again, as if a change were written in it, on the first update
+    /// the store tells of a change: one it answers again by.
     unanswered: BTreeSet<String>,
 }
 
@@ -2438,6 +2439,8 @@ impl Publications {
         // A package loaded or replaced: the documents of a type none declares any more go, and
         // those of a type one declares now are published.
         let reloaded = std::mem::replace(&mut self.packages, host.package_ids()) != self.packages;
+        // A store that tells of a change answers again: what it had not answered is read now.
+        let answering = !moved.is_empty();
         let all = std::mem::take(&mut self.fresh) || reworded || reloaded || moved.everything;
         let mut touched = Vec::new();
         let mut relabels = Some(Vec::new());
@@ -2455,7 +2458,11 @@ impl Publications {
         } else {
             // Only the documents a change was written in are read, whether the workspace holds
             // one or ten thousand, and those the store had not answered for yet.
-            let unanswered = std::mem::take(&mut self.unanswered);
+            let unanswered = if answering {
+                std::mem::take(&mut self.unanswered)
+            } else {
+                BTreeSet::new()
+            };
             for doc in moved.docs.iter().chain(unanswered.difference(&moved.docs)) {
                 self.republish(host, planner, doc, &mut relabels, &mut touched);
             }

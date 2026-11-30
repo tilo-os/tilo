@@ -193,6 +193,7 @@ fn a_record_read_while_its_store_does_not_answer_stays_published() {
     publications.update(&host, &planner);
     assert!(published(&publications), "the record is published");
 
+    // The workspace moved on while its store does not answer: every document is read again.
     port.down.set(true);
     host.store().moved();
     publications.update(&host, &planner);
@@ -201,7 +202,12 @@ fn a_record_read_while_its_store_does_not_answer_stays_published() {
         "a store that has not answered yet leaves what was published"
     );
 
+    // It answers again, and tells of a change elsewhere.
     port.down.set(false);
+    host.store()
+        .moved_records(&[collab_types::store::MovedRecord::whole(
+            "elsewhere".to_owned(),
+        )]);
     publications.update(&host, &planner);
     assert!(
         published(&publications),
