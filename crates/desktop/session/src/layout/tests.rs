@@ -372,6 +372,8 @@ fn a_record_skipped_for_its_write_is_read_once_the_write_is_done() {
 struct Hold {
     held: std::sync::atomic::AtomicBool,
     waiting: std::sync::Mutex<Vec<std::task::Waker>>,
+    /// How many writes it let through the workspace's service has taken.
+    landed: std::sync::atomic::AtomicUsize,
 }
 
 impl Hold {
@@ -414,6 +416,7 @@ impl tilo_peer_state::workspace_documents::DeviceWrites for HeldWrites {
             writing.record.to_owned(),
             changes.to_vec(),
         );
+        let landed = Arc::clone(&self.hold);
         Box::pin(async move {
             std::future::poll_fn(move |context| {
                 if hold.held() {
@@ -428,7 +431,7 @@ impl tilo_peer_state::workspace_documents::DeviceWrites for HeldWrites {
                 std::task::Poll::Ready(())
             })
             .await;
-            inner
+            let took = inner
                 .write(
                     &workspace,
                     &changes,
@@ -438,7 +441,11 @@ impl tilo_peer_state::workspace_documents::DeviceWrites for HeldWrites {
                         record: &record,
                     },
                 )
-                .await
+                .await;
+            landed
+                .landed
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            took
         })
     }
 }
@@ -917,11 +924,17 @@ fn a_layout_the_session_cannot_write_before_it_ends_is_kept() {
     );
     drop(desktops);
     // The write the session gave up on finishes now the hold is open: the next session starts from
-    // the copy it left, not from a write still under way.
+    // the copy it left, not from a write still under way. The loop is woken for the reads before
+    // too, so a wake alone does not say the write is in: each wake asks whether the service has
+    // taken it.
+    let landed = hold.landed.load(std::sync::atomic::Ordering::SeqCst);
     hold.open();
-    heard
-        .recv_timeout(std::time::Duration::from_secs(30))
-        .expect("the write wakes the loop once it is done");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while hold.landed.load(std::sync::atomic::Ordering::SeqCst) == landed {
+        heard
+            .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
+            .expect("the write wakes the loop once it is done");
+    }
 
     // The session after reads what the one before could not write, shows it, and writes it.
     let (wake, _heard) = woken();
