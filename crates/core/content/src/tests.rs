@@ -943,3 +943,68 @@ fn a_batch_of_small_items_is_kept_together_and_survives_a_restart_and_a_torn_end
         "the pack most of whose items went is removed"
     );
 }
+
+/// A backend that read the packs once learns what another backend on the root wrote since, let
+/// go of since, and compacted away since, by reading what the indexes gained.
+#[test]
+fn a_backend_that_read_the_packs_learns_what_another_wrote_since() {
+    let dir = tempfile::tempdir().unwrap();
+    let writer = ContentStore::in_dir(dir.path());
+    let reader = ContentStore::in_dir(dir.path());
+    let first: Vec<Vec<u8>> = (0..50).map(|n| varied(200 + n)).collect();
+    let first_refs: Vec<&[u8]> = first.iter().map(Vec::as_slice).collect();
+    let first_hashes: Vec<String> = writer
+        .put_public_many(&first_refs)
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(reader.read(&first_hashes[0]).as_ref(), Some(&first[0]));
+
+    // Written after the reader read the packs: appended to the same pack's index.
+    let later: Vec<Vec<u8>> = (0..50).map(|n| varied(400 + n)).collect();
+    let later_refs: Vec<&[u8]> = later.iter().map(Vec::as_slice).collect();
+    let later_hashes: Vec<String> = writer
+        .put_public_many(&later_refs)
+        .into_iter()
+        .map(Result::unwrap)
+        .collect();
+    for (item, hash) in later
+        .iter()
+        .chain(&first)
+        .zip(later_hashes.iter().chain(&first_hashes))
+    {
+        assert_eq!(reader.read(hash).as_ref(), Some(item));
+    }
+
+    // Let go of after the reader read them: once the reader reads the packs again, for an item
+    // written since, the item let go of is gone for it too.
+    let mut live: BTreeSet<String> = first_hashes.iter().chain(&later_hashes).cloned().collect();
+    live.remove(&first_hashes[3]);
+    let collected = writer.collect_unreferenced(&live).unwrap();
+    assert_eq!(collected.hashes, vec![first_hashes[3].clone()]);
+    let next = varied(1000);
+    let next_hash = writer.put_public_many(&[next.as_slice()])[0]
+        .clone()
+        .unwrap();
+    assert_eq!(reader.read(&next_hash).as_ref(), Some(&next));
+    assert!(
+        !reader.has(&first_hashes[3]),
+        "let go of by the other backend"
+    );
+    assert!(reader.has(&first_hashes[4]));
+
+    // Most of the pack let go of, it is compacted away; the reader follows without losing what
+    // was kept.
+    let live: BTreeSet<String> = later_hashes[..5].iter().cloned().collect();
+    writer.collect_unreferenced(&live).unwrap();
+    let last = varied(1100);
+    let last_hash = writer.put_public_many(&[last.as_slice()])[0]
+        .clone()
+        .unwrap();
+    assert_eq!(reader.read(&last_hash).as_ref(), Some(&last));
+    assert!(!reader.has(&first_hashes[0]));
+    assert!(!reader.has(&later_hashes[30]));
+    for (item, hash) in later.iter().zip(&later_hashes).take(5) {
+        assert_eq!(reader.read(hash).as_ref(), Some(item));
+    }
+}

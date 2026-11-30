@@ -7,7 +7,9 @@
 //! fixed-size records naming each item's address, where it sits in the pack, its length and when
 //! it was last written, and later records that let an item go. A pack is only ever appended to,
 //! by the one backend that made it, under the store's root write lock. Reading the index files
-//! again from the start is how any backend learns what the packs hold.
+//! is how any backend learns what the packs hold: each from where it last read it, so a backend
+//! reading the packs again after a write pays for what was written, never for what it read
+//! before.
 //!
 //! An item counts as kept only once its bytes and its record are flushed. A crash may still leave
 //! a record whose bytes never reached the disk, or a record cut short: the short one is passed
@@ -63,6 +65,8 @@ pub(super) struct Packs {
     writing: Option<Writing>,
     /// The store's write generation the entries were read at, once they were read.
     read_at: Option<u64>,
+    /// How far each pack's index was read, in whole records: the next read takes up there.
+    read_to: HashMap<u64, u64>,
 }
 
 struct Writing {
@@ -139,6 +143,7 @@ impl Packs {
             verified: HashSet::new(),
             writing: None,
             read_at: None,
+            read_to: HashMap::new(),
         }
     }
 
@@ -155,44 +160,60 @@ impl Packs {
         generation.is_some() && self.read_at == generation
     }
 
-    /// Read every pack's index again, as the store's write generation `generation` left them.
+    /// Read what each pack's index gained since it was last read, as the store's write
+    /// generation `generation` left them. A pack removed since (compacted away by another
+    /// backend) takes the items it kept with it, so the packs are then read whole again.
     ///
     /// # Errors
     ///
     /// The packs directory or an index could not be read.
     pub(super) fn load(&mut self, generation: Option<u64>) -> std::io::Result<()> {
-        self.entries.clear();
-        self.sizes.clear();
         self.read_at = None;
         let listed = match std::fs::read_dir(&self.dir) {
             Ok(listed) => listed,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.forget_read();
                 self.read_at = generation;
                 return Ok(());
             }
             Err(error) => return Err(error),
         };
+        let mut packs = HashSet::new();
         for entry in listed {
             let name = entry?.file_name();
-            let Some(pack) = name
+            if let Some(pack) = name
                 .to_str()
                 .and_then(|name| name.strip_suffix(".idx"))
                 .and_then(|id| u64::from_str_radix(id, 16).ok())
-            else {
-                continue;
+            {
+                packs.insert(pack);
+            }
+        }
+        if self.sizes.keys().any(|pack| !packs.contains(pack)) {
+            self.forget_read();
+        }
+        for pack in packs {
+            let from = self.read_to.get(&pack).copied().unwrap_or(0);
+            // The index before the pack's length: an item's bytes are written before the record
+            // naming it, so every record read here names bytes the length counts.
+            let records = match read_index(&self.index_path(pack), from) {
+                Ok(records) => records,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
             };
             let Ok(data_len) = std::fs::metadata(self.data_path(pack)).map(|meta| meta.len())
             else {
                 continue;
             };
-            let records = match std::fs::read(self.index_path(pack)) {
-                Ok(records) => records,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => return Err(error),
-            };
-            self.sizes.insert(pack, (data_len, 0));
-            // A record cut short by a crash is the last one: what is whole before it stands.
-            for record in records.chunks_exact(RECORD) {
+            self.sizes.entry(pack).or_insert((0, 0)).0 = data_len;
+            // A record cut short by a crash, or still being appended, is the last one: what is
+            // whole before it stands, and it is read once it is whole.
+            let whole = records.len().saturating_sub(records.len() % RECORD);
+            for record in records
+                .get(..whole)
+                .unwrap_or_default()
+                .chunks_exact(RECORD)
+            {
                 let Some((hash, packed, what)) = decode(pack, record) else {
                     continue;
                 };
@@ -208,26 +229,49 @@ impl Packs {
                                 >= (kept.written_ms, kept.pack, kept.offset)
                         };
                         if self.entries.get(&hash).is_none_or(later) {
-                            self.entries.insert(hash, packed);
+                            self.keep(hash, packed);
                         }
                     }
                     GONE if self.entries.get(&hash).is_some_and(|kept| {
                         kept.pack == packed.pack && kept.offset == packed.offset
                     }) =>
                     {
-                        self.entries.remove(&hash);
+                        self.let_go(&hash);
                     }
                     _ => {}
                 }
             }
-        }
-        for packed in self.entries.values() {
-            if let Some((_, live)) = self.sizes.get_mut(&packed.pack) {
-                *live = live.saturating_add(packed.len);
-            }
+            self.read_to.insert(pack, from.saturating_add(whole as u64));
         }
         self.read_at = generation;
         Ok(())
+    }
+
+    /// Forget what the packs were read to hold, so the next [`Self::load`] reads them whole.
+    fn forget_read(&mut self) {
+        self.entries.clear();
+        self.sizes.clear();
+        self.read_to.clear();
+    }
+
+    /// Keep `hash` at `packed`, in place of wherever it was kept before.
+    fn keep(&mut self, hash: String, packed: Packed) {
+        if let Some(before) = self.entries.insert(hash, packed)
+            && let Some((_, live)) = self.sizes.get_mut(&before.pack)
+        {
+            *live = live.saturating_sub(before.len);
+        }
+        let (_, live) = self.sizes.entry(packed.pack).or_insert((0, 0));
+        *live = live.saturating_add(packed.len);
+    }
+
+    /// Let go of `hash`, wherever it is kept.
+    fn let_go(&mut self, hash: &str) {
+        if let Some(gone) = self.entries.remove(hash)
+            && let Some((_, live)) = self.sizes.get_mut(&gone.pack)
+        {
+            *live = live.saturating_sub(gone.len);
+        }
     }
 
     /// Note that this backend moved the store from write generation `from` to `to` with a change
@@ -285,14 +329,7 @@ impl Packs {
         size.0 = appending.writing.len;
         self.writing = Some(appending.writing);
         for ((hash, _), packed) in items.iter().zip(placed) {
-            if let Some(before) = self.entries.insert((*hash).to_owned(), *packed)
-                && let Some((_, live)) = self.sizes.get_mut(&before.pack)
-            {
-                *live = live.saturating_sub(before.len);
-            }
-            if let Some((_, live)) = self.sizes.get_mut(&pack) {
-                *live = live.saturating_add(packed.len);
-            }
+            self.keep((*hash).to_owned(), *packed);
             self.verified.insert((packed.pack, packed.offset));
         }
     }
@@ -395,11 +432,8 @@ impl Packs {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error),
         }
-        self.entries.remove(hash);
+        self.let_go(hash);
         self.verified.remove(&(packed.pack, packed.offset));
-        if let Some((_, live)) = self.sizes.get_mut(&packed.pack) {
-            *live = live.saturating_sub(packed.len);
-        }
         Ok(Some(packed.len))
     }
 
@@ -452,6 +486,7 @@ impl Packs {
                 }
             }
             self.sizes.remove(&pack);
+            self.read_to.remove(&pack);
             self.verified.retain(|(verified, _)| *verified != pack);
         }
         Ok(())
@@ -475,6 +510,15 @@ impl Packs {
     pub(super) fn verified(&mut self, packed: &Packed) {
         self.verified.insert((packed.pack, packed.offset));
     }
+}
+
+/// The records of the index at `path` from byte `from` on.
+fn read_index(path: &Path, from: u64) -> std::io::Result<Vec<u8>> {
+    let mut index = File::open(path)?;
+    index.seek(SeekFrom::Start(from))?;
+    let mut records = Vec::new();
+    index.read_to_end(&mut records)?;
+    Ok(records)
 }
 
 /// The bytes of `packed`, kept in a pack under `dir`, from `from` on.
