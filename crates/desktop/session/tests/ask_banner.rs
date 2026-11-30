@@ -628,6 +628,94 @@ fn each_answers_control_is_pressed_by_what_it_does() {
     );
 }
 
+/// Two questions stand at once, each with its own Allow: a caller pressing one of them by what it
+/// does answers that question, never the other the same name also names. A tool answering the
+/// asking card for adding a device pressed the person's own "Add a device" instead.
+#[test]
+fn an_answer_pressed_by_what_it_does_is_never_another_of_its_name() {
+    let (width, height) = display();
+    let root = crate::common::private_home();
+    let socket = root.path().join("test-control.sock");
+    let (mut session, asks, raised) = session_with_control(&socket);
+    crate::common::wait_for(&mut session, "the shell", |session| {
+        session.settle_services();
+        session.step(REFRESH).expect("step");
+        crate::common::on_screen_at(session, "Open an app", width, height).map(|_| ())
+    });
+    let workspace = session
+        .handle()
+        .read(|tree| {
+            tree.active_workspace()
+                .map(|workspace| workspace.id().to_string())
+        })
+        .expect("a workspace is in front");
+    let handles = [
+        "app.network:identity:so.tilo.tube",
+        "app.network:identity:so.tilo.tube:2",
+    ];
+    let mut programs: Vec<_> = handles
+        .iter()
+        .map(|handle| asks.in_workspace(&workspace).ask(network_question(handle)))
+        .collect();
+    for handle in handles {
+        until_raised(&mut session, &raised, handle);
+    }
+    // Both questions' yeses, each a control of its own that goes by one name.
+    let allows = |session: &mut Session| {
+        session
+            .controls()
+            .into_iter()
+            .filter(|control| control.name == YES)
+            .filter_map(|control| control.identity)
+            .filter(|identity| identity.ends_with("\u{1f}approve\u{1f}resolve"))
+            .collect::<Vec<_>>()
+    };
+    let both = crate::common::wait_for(&mut session, "two questions' Allow", |session| {
+        session.settle_services();
+        session.step(REFRESH).expect("step");
+        let both = allows(session);
+        (both.len() == 2).then_some(both)
+    });
+    // The later of the two, where a press by its name alone lands on the first.
+    let (other, pressed) = (both[0].clone(), both[1].clone());
+    assert_eq!(
+        crate::common::control(
+            &mut session,
+            &socket,
+            &json!({"op": "click_named", "identity": pressed}),
+        ),
+        json!({"ok": {}}),
+        "the later Allow is activated by the action it runs"
+    );
+    crate::common::wait_for(
+        &mut session,
+        "the pressed question to be answered",
+        |session| {
+            session.settle_services();
+            session.step(REFRESH).expect("step");
+            (!allows(session).contains(&pressed)).then_some(())
+        },
+    );
+    assert_eq!(
+        allows(&mut session),
+        vec![other],
+        "the question nobody answered still stands"
+    );
+    let answered: Vec<bool> = programs
+        .iter_mut()
+        .map(|program| {
+            program
+                .until(Some(tilo_clock::now() + Duration::from_millis(500)))
+                .is_some_and(|answer| answer.is_some())
+        })
+        .collect();
+    assert_eq!(
+        answered.iter().filter(|answered| **answered).count(),
+        1,
+        "one press answers one question: {answered:?}"
+    );
+}
+
 /// The app the network test installs: a package that declares a site it reaches.
 const REACHING: &str = "so.tilo.reaching";
 
