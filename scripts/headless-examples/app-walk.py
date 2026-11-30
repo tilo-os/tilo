@@ -4840,9 +4840,15 @@ class Walk:
             (kept / f"install-{name}.txt").write_text(listed.stdout + listed.stderr)
 
     def tapps(self) -> list[Path]:
-        """The tilolang app's signed package, built against this state's runtime."""
-        return [build_tapp(package, self.out / "build" / self.variant, self.state)
-                for package in packages_of(self.spec, self.variant)]
+        """The tilolang app's signed package and the packages it is made with, built against
+        this state's runtime: `tilolang build` writes each package an app uses beside the app's
+        own, and a device installs every one, since the app calls their actions. A walk installs
+        them too, or an app that reaches another's actions (Music over the shared player) runs
+        nothing when it calls one."""
+        out = self.out / "build" / self.variant
+        for package in packages_of(self.spec, self.variant):
+            build_tapp(package, out, self.state)
+        return sorted(out.glob("*.tapp"))
 
 
 # --- building ---------------------------------------------------------------------------------
@@ -5511,7 +5517,11 @@ def main() -> int:
                     for package in packages_of(spec, variant):
                         if package not in packages:
                             packages.append(package)
-                tapps = [build_tapp(package, out / "build" / variant, state) for package in packages]
+                for package in packages:
+                    build_tapp(package, out / "build" / variant, state)
+                # Every package the builds wrote, the packages the apps are made with among
+                # them: a device installs each one, so a family's session does too.
+                tapps = sorted((out / "build" / variant).glob("*.tapp"))
                 session = Session(state)
                 began = time.monotonic()
 
