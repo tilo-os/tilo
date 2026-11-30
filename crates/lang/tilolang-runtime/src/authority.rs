@@ -6,7 +6,7 @@
 //! suspends the invocation as a suggestion. The rules are authority.md's; the platform decides
 //! them in its one policy (`tilolang_tilo::authority::TiloAuthority`, over `tilo_action_policy`).
 
-use crate::ids::{ActionId, Actor, AppId, ModuleHash};
+use crate::ids::{ActionId, Actor, AppId, MemberId, ModuleHash};
 use crate::meta::EffectClass;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +14,19 @@ pub enum Decision {
     Allow,
     Ask,
     Deny,
+}
+
+/// Why the authority refuses a call, as far as a control needs to say who can allow it: never
+/// the rules themselves. A refusal names the kind and the members who can allow it; a window
+/// names them through the members it can read, and says "a workspace owner" where it cannot.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The person turned it off themselves, in their own settings.
+    Own,
+    /// The workspace's rule: these members can allow it, by id.
+    Members(Vec<MemberId>),
+    /// The authority cannot say who can allow it.
+    Unnamed,
 }
 
 /// What the authority needs to know about the action being invoked.
@@ -59,6 +72,19 @@ pub trait Authority {
     fn undecided(&self, invoker: &Actor, chain: &[ModuleHash], action: &ActionInfo) -> bool {
         let _ = (invoker, chain, action);
         false
+    }
+
+    /// Why `invoker`'s call of `action` through `chain` is refused, where the authority can say:
+    /// whose rule refused it, and the members who can allow it. `None` when it is not refused,
+    /// or the authority does not say.
+    fn refused(
+        &self,
+        invoker: &Actor,
+        chain: &[ModuleHash],
+        action: &ActionInfo,
+    ) -> Option<Refusal> {
+        let _ = (invoker, chain, action);
+        None
     }
 
     /// Whether a rule asks `invoker` first before `action` runs: one of their own, or the

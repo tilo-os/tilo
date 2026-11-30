@@ -2434,7 +2434,7 @@ fn open_instance(
     let read = verdicts.permissions.clone();
     instance.set_verdicts(Rc::new(move |node, kind| {
         read.borrow()
-            .said(&tilo_actions::shown::ShownAction::at(node.clone(), kind))
+            .said_verdict(&tilo_actions::shown::ShownAction::at(node.clone(), kind))
     }));
     drop(in_scope);
     Opened {

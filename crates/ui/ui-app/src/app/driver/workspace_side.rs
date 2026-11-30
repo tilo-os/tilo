@@ -53,7 +53,7 @@ impl ProvidedInvocation<'_> {
         match verdict {
             Some(ActionVerdict::Allowed) => Ok(()),
             Some(ActionVerdict::AsksFirst) => Err(ApiError::ConfirmationRequired),
-            Some(ActionVerdict::Refused(why)) => Err(refused(why)),
+            Some(ActionVerdict::Refused(why)) => Err(refused(why.why)),
             None => Err(refused(format!("nothing decided {:?}", action.node))),
         }
     }

@@ -557,6 +557,26 @@ impl WorkspacePolicy {
         self.owner.as_deref()
     }
 
+    /// The workspace's owner members, by id: the owner, and any member whose whole role is the
+    /// owner's (ownership handed on). These are the members who can allow what the workspace's
+    /// own rules refuse.
+    #[must_use]
+    pub fn owner_members(&self) -> Vec<tilo_member_types::MemberId> {
+        let mut owners = Vec::new();
+        if let Some(owner) = &self.owner {
+            owners.push(tilo_member_types::MemberId::person(owner.as_str()));
+        }
+        for (person, assigned) in &self.members {
+            if assigned.whole() == Some(crate::Role::Owner) {
+                let member = tilo_member_types::MemberId::person(person.as_str());
+                if !owners.contains(&member) {
+                    owners.push(member);
+                }
+            }
+        }
+        owners
+    }
+
     /// The role a person holds: `Owner` for the owner, `None` for a non-member.
     #[must_use]
     pub fn role_of(&self, person: &str) -> Option<Role> {

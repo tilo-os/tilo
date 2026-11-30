@@ -2,7 +2,7 @@
 
 use tilo_action_policy::roles;
 
-use crate::shown::{ActionDecision, ActionVerdict, CHECKING, ShownAction};
+use crate::shown::{ActionDecision, ActionVerdict, CHECKING, Refusal, ShownAction};
 use crate::{ActionKind, ActionSpec, OperationKind, ResourceSpec};
 
 use super::*;
@@ -87,7 +87,7 @@ fn a_window_offers_what_its_device_allows_and_names_nothing_it_refuses() {
         .unwrap();
     assert_eq!(named(&moderator), Some(serde_json::json!(["post", "pin"])));
     let editor = decided(&chat, |action| match action {
-        "pin" => ActionVerdict::Refused("a moderator's".into()),
+        "pin" => ActionVerdict::Refused(Refusal::unnamed("a moderator's")),
         _ => ActionVerdict::Allowed,
     });
     let shown = editor.permitted_resource(CHAT, chat.clone()).unwrap();
@@ -102,7 +102,7 @@ fn a_window_offers_what_its_device_allows_and_names_nothing_it_refuses() {
         }),
         "a call of it says why it is refused"
     );
-    let viewer = decided(&chat, |_| ActionVerdict::Refused(REFUSED.into()));
+    let viewer = decided(&chat, |_| ActionVerdict::Refused(Refusal::unnamed(REFUSED)));
     assert!(viewer.permitted_resource(CHAT, chat).is_none());
 }
 

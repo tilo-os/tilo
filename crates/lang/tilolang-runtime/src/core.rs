@@ -149,6 +149,12 @@ pub trait NameHost {
     /// The name to show for `who`.
     fn name(&self, who: &crate::ids::Actor) -> String;
 
+    /// Whether it can name the workspace's members at all: a host that has not read the
+    /// members' resource cannot, and a view says "a workspace owner" rather than an id.
+    fn readable(&self) -> bool {
+        true
+    }
+
     /// The colour the host paints `who` in, as a slot of its presence palette: `None` leaves it
     /// to whatever draws the view.
     fn hue(&self, who: &crate::ids::Actor) -> Option<u8> {

@@ -472,7 +472,7 @@ tilo_test_env::scenario! {
         permissions.update(|verdicts| {
             verdicts.take_missed();
             let refused = crate::shown_actions::decide(&verdicts.asked(), |_| {
-                crate::shown_actions::ActionVerdict::Refused(crate::shown_actions::REFUSED.into())
+                crate::shown_actions::ActionVerdict::Refused(crate::shown_actions::Refusal::unnamed(crate::shown_actions::REFUSED))
             });
             verdicts.decide(&refused);
         });

@@ -99,7 +99,7 @@ pub mod words;
 mod work_calls;
 mod written;
 
-pub use authority::{ActionInfo, Authority, Decision};
+pub use authority::{ActionInfo, Authority, Decision, Refusal};
 pub use blob::{BlobHost, FileRequest, FileValue, SaveRequest};
 pub use canvas::CanvasHost;
 pub use catalogue::{Signature, SignatureKind, catalogue};

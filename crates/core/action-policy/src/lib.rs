@@ -48,6 +48,7 @@ mod workspace;
 
 pub use acting::{
     ActingPolicy, Invocation, admit_invocation, answer_at, asker_of, granted_to, grantee_of,
+    verdict_at,
 };
 pub use admission::{Admission, Asker, Invoked, Reach, Refused, admit};
 pub use content::{ContentLimit, ContentPolicy, KeptLimits, Raises};

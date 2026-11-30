@@ -211,9 +211,16 @@ impl Verdicts {
         }
         match self.verdict(question) {
             Some(ActionVerdict::Allowed | ActionVerdict::AsksFirst) => None,
-            Some(ActionVerdict::Refused(why)) => Some(why.clone()),
+            Some(ActionVerdict::Refused(refused)) => Some(refused.why.clone()),
             None => Some(CHECKING.to_owned()),
         }
+    }
+
+    /// What the device said of `question`, as it said it: `None` while it is on its way, and
+    /// while the window has not asked it.
+    #[must_use]
+    pub fn said_verdict(&self, question: &ShownAction) -> Option<ActionVerdict> {
+        self.verdict(question).cloned()
     }
 
     /// Admit the person's own call of `action` on `resource`, published by `app`, with the typed

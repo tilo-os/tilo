@@ -9,7 +9,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use tilo_ui::shown_actions::{ActionDecision, ActionVerdict, REFUSED, ShownAction, UNAVAILABLE};
+use tilo_ui::shown_actions::{
+    ActionDecision, ActionVerdict, REFUSED, Refusal, ShownAction, UNAVAILABLE,
+};
 use tilo_ui_base::permissions::{MemberId, Role, policy};
 
 /// The stand-in device of a harness's window. Clones share the access it decides by.
@@ -118,7 +120,7 @@ impl HarnessDevice {
                 .as_deref()
                 .is_some_and(|workspace| workspace != access.workspace())
             {
-                return ActionVerdict::Refused(UNAVAILABLE.into());
+                return ActionVerdict::Refused(Refusal::unnamed(UNAVAILABLE));
             }
             let context = policy::Context::at_secs(now);
             // Whether the app reaches outside is the workspace's say over the app.
@@ -142,7 +144,7 @@ impl HarnessDevice {
             ) {
                 (policy::Answer::Allow, spent) if spent.is_empty() => ActionVerdict::Allowed,
                 (policy::Answer::Allow | policy::Answer::Ask, _) => ActionVerdict::AsksFirst,
-                (policy::Answer::Deny, _) => ActionVerdict::Refused(REFUSED.into()),
+                (policy::Answer::Deny, _) => ActionVerdict::Refused(Refusal::unnamed(REFUSED)),
             }
         })
     }
@@ -299,7 +301,7 @@ mod tests {
             policy::Answer::Deny,
             "another field stays refused"
         );
-        assert_eq!(shown.refusal(&add_line), Some(REFUSED));
+        assert_eq!(shown.refusal(&add_line), Some(Refusal::unnamed(REFUSED)));
 
         // A typed edit carries its field's value: one of the title is decided as the title is,
         // one of another field as any change the agent's grants do not name.

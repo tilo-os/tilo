@@ -64,6 +64,12 @@ impl NameHost for Installed {
     fn name(&self, who: &Actor) -> String {
         installed(who)
     }
+
+    /// The catalogue names nobody from a roster: a view that must name an owner says "a
+    /// workspace owner" until the members' resource is read.
+    fn readable(&self) -> bool {
+        false
+    }
 }
 
 /// The names a view shows people by: what the host read of the workspace's members' resource
@@ -108,6 +114,15 @@ impl HostNames {
 }
 
 impl NameHost for HostNames {
+    fn readable(&self) -> bool {
+        let Some(host) = self.host.upgrade() else {
+            return false;
+        };
+        let host = host.borrow();
+        host.as_ref()
+            .is_some_and(|host| !host.member_rows().is_empty())
+    }
+
     fn name(&self, who: &Actor) -> String {
         let Some(member) = who.member_id() else {
             return self.otherwise.name(who);

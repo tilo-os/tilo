@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tilo_actions::remote::{ActionProvider as _, Caller};
-use tilo_actions::shown::{ActionVerdict, NOT_HERE, ShownAction, ShownAsk};
+use tilo_actions::shown::{ActionVerdict, NOT_HERE, Refusal, ShownAction, ShownAsk};
 use tilo_actions::{ActionKind, ActionNeed};
 
 use crate::RuntimeServices as _;
@@ -85,7 +85,7 @@ fn a_window_reads_what_its_device_says_of_each_action_it_shows() {
     );
     assert_eq!(
         said(&away),
-        Some(ActionVerdict::Refused(NOT_HERE.into())),
+        Some(ActionVerdict::Refused(Refusal::unnamed(NOT_HERE))),
         "a workspace this device does not keep is refused in words the person reads"
     );
 }

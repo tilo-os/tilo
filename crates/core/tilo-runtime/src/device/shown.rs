@@ -17,8 +17,8 @@ use tilo_actions::remote::{
     InvocationState, Pending, ReceiptStatus, pending,
 };
 use tilo_actions::shown::{
-    ActionDecision, ActionVerdict, NOT_HERE, ShownAction, ShownAsk, UNAVAILABLE, UNREADABLE,
-    decide, decisions_revision,
+    ActionDecision, ActionVerdict, NOT_HERE, Refusal, ShownAction, ShownAsk, UNAVAILABLE,
+    UNREADABLE, decide, decisions_revision,
 };
 use tilo_broker_core::BrokerActor;
 use tilo_broker_core::services::WorkspaceAuthority;
@@ -179,16 +179,16 @@ fn decide_shown(
     let without_clock = now.is_none();
     decide(&asked, |action| {
         if without_clock {
-            return ActionVerdict::Refused(UNREADABLE.into());
+            return ActionVerdict::Refused(Refusal::unnamed(UNREADABLE));
         }
         let action = standing(action);
         if workspace_of(&action).is_none() {
-            return ActionVerdict::Refused(NOT_HERE.into());
+            return ActionVerdict::Refused(Refusal::unnamed(NOT_HERE));
         }
         verdicts
             .get(&action)
             .cloned()
-            .unwrap_or_else(|| ActionVerdict::Refused(UNREADABLE.into()))
+            .unwrap_or_else(|| ActionVerdict::Refused(Refusal::unnamed(UNREADABLE)))
     })
 }
 

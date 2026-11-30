@@ -86,6 +86,9 @@ mod secret_focus;
 #[path = "hosted/controls.rs"]
 mod controls;
 
+#[path = "hosted/refusal_shots.rs"]
+mod refusal_shots;
+
 #[path = "hosted/chat.rs"]
 mod chat;
 

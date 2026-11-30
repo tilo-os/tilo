@@ -227,7 +227,7 @@ pub fn answer_at(
 /// The verdict of `answer_at`, kept whole: what it was decided by, so admission can tell the
 /// answer a person gave in advance ([`Authority::answered_in_advance`]) from one asking them
 /// now.
-fn verdict_at<'a>(
+pub fn verdict_at<'a>(
     authority: &'a Authority<'_>,
     (node, kind, privileged): (&TreePath, tilo_action_types::ActionKind, bool),
     ceiling: Option<Reach>,

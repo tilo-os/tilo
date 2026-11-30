@@ -2,7 +2,7 @@
 //! it this way, with the actor's ordinary answer in the workspace that keeps the node.
 
 use tilo_action_policy::Answer;
-use tilo_actions::shown::{ActionVerdict, NOT_HERE, REFUSED, ShownAction};
+use tilo_actions::shown::{ActionVerdict, NOT_HERE, REFUSED, Refusal, ShownAction};
 use tilo_desktop_model::Workspace;
 
 use crate::BrokerActor;
@@ -21,7 +21,7 @@ impl BrokerActor {
         now: u64,
     ) -> ActionVerdict {
         let Some(workspace) = workspace else {
-            return ActionVerdict::Refused(NOT_HERE.into());
+            return ActionVerdict::Refused(Refusal::unnamed(NOT_HERE));
         };
         // Whether the app reaches outside is the workspace's say over the app.
         if let Some(verdict) = tilo_actions::shown::reach_verdict(
@@ -39,10 +39,28 @@ impl BrokerActor {
             return verdict;
         }
         let node = workspace.policy.node().join(&action.node);
-        match self.verdict_in(workspace, &node, action.kind_needed, action.privileged, now) {
+        // Who can allow a refusal: the member who gave the grant that refused it, or the
+        // workspace's owners where none names one. The person who owns the workspace can allow
+        // their own rules themselves.
+        let owners = workspace.policy.owner_members();
+        let actor = self.acts_as_person().map(tilo_actions::MemberId::person);
+        let (answer, spent, allow) = self.with_authority_in(workspace, |authority| {
+            let verdict = tilo_action_policy::verdict_at(
+                authority,
+                (&node, action.kind_needed, action.privileged),
+                self.ceiling,
+                &tilo_action_policy::Context::at_secs(now),
+            );
+            let allow = tilo_actions::shown::allowance(&verdict, actor.as_ref(), owners.clone());
+            (verdict.answer, verdict.spent(), allow)
+        });
+        match (answer, spent) {
             (Answer::Allow, spent) if spent.is_empty() => ActionVerdict::Allowed,
             (Answer::Allow | Answer::Ask, _) => ActionVerdict::AsksFirst,
-            (Answer::Deny, _) => ActionVerdict::Refused(REFUSED.into()),
+            _ => ActionVerdict::Refused(Refusal {
+                why: REFUSED.into(),
+                allow,
+            }),
         }
     }
 

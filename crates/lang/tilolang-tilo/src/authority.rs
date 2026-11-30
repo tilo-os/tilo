@@ -28,7 +28,7 @@ use tilo_action_policy::{
 };
 use tilo_member_types::MemberId;
 use tilolang_runtime::meta::Meta;
-use tilolang_runtime::{ActionInfo, Actor, Authority, Decision, ModuleHash};
+use tilolang_runtime::{ActionInfo, Actor, Authority, Decision, ModuleHash, Refusal};
 
 use crate::meta::{MetaExt as _, action_kind};
 
@@ -37,7 +37,8 @@ pub type AccessSource = dyn Fn() -> Option<MemberAccess>;
 
 /// What the device of a window says its person may do of an action, by the action's node below
 /// the window's workspace and its kind: `None` until it said.
-pub type VerdictSource = dyn Fn(&TreePath, tilo_action_types::ActionKind) -> Option<Answer>;
+pub type VerdictSource =
+    dyn Fn(&TreePath, tilo_action_types::ActionKind) -> Option<tilo_actions::shown::ActionVerdict>;
 
 /// The workspace a host without an access decides in.
 const NO_WORKSPACE: &str = "local";
@@ -322,7 +323,7 @@ impl Authority for TiloAuthority {
                     &tilo_actions::shown::ShownAction::reach(app, capability).node,
                     tilo_action_types::ActionKind::Outside,
                 )
-                .map(|answer| answer == Answer::Allow),
+                .map(|verdict| verdict.answer() == Answer::Allow),
                 None => Some(true),
             };
         };
@@ -358,7 +359,7 @@ impl Authority for TiloAuthority {
         let verdicts = self.verdicts.borrow();
         let verdicts = verdicts.as_ref()?;
         Some(tilo_actions::shown::held_role(|question| {
-            verdicts(&question.node, question.kind_needed)
+            verdicts(&question.node, question.kind_needed).map(|verdict| verdict.answer())
         }))
     }
 
@@ -369,11 +370,11 @@ impl Authority for TiloAuthority {
     }
 
     fn decide(&self, invoker: &Actor, chain: &[ModuleHash], action: &ActionInfo) -> Decision {
-        let (answer, device) = self.judged(invoker, chain, action);
+        let (answer, device, _) = self.judged(invoker, chain, action);
         let decided = decision(answer.min(match device {
             DeviceSays::Nothing => Answer::Allow,
             DeviceSays::NotYet => Answer::Deny,
-            DeviceSays::Said(said) => said,
+            DeviceSays::Said(verdict) => verdict.answer(),
         }));
         if decided != Decision::Deny {
             self.carry(invoker, action);
@@ -382,7 +383,21 @@ impl Authority for TiloAuthority {
     }
 
     fn undecided(&self, invoker: &Actor, chain: &[ModuleHash], action: &ActionInfo) -> bool {
-        matches!(self.judged(invoker, chain, action), (answer, DeviceSays::NotYet) if answer != Answer::Deny)
+        matches!(
+            self.judged(invoker, chain, action),
+            (answer, DeviceSays::NotYet, _) if answer != Answer::Deny
+        )
+    }
+
+    /// Why the call is refused, where it is: the device's own answer when it refuses, which is
+    /// what a window shows, and the workspace's rules otherwise.
+    fn refused(
+        &self,
+        invoker: &Actor,
+        chain: &[ModuleHash],
+        action: &ActionInfo,
+    ) -> Option<Refusal> {
+        self.judged(invoker, chain, action).2
     }
 }
 
@@ -412,7 +427,7 @@ impl TiloAuthority {
 }
 
 /// What the person's device says of a call made in their window.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum DeviceSays {
     /// Nothing: the call is not one the device bounds here (no window, an agent's, the app's
     /// own, a read, or one the dispatch already admitted).
@@ -420,7 +435,7 @@ enum DeviceSays {
     /// It bounds the call and has not said yet.
     NotYet,
     /// What it said.
-    Said(Answer),
+    Said(tilo_actions::shown::ActionVerdict),
 }
 
 impl TiloAuthority {
@@ -436,7 +451,7 @@ impl TiloAuthority {
         invoker: &Actor,
         chain: &[ModuleHash],
         action: &ActionInfo,
-    ) -> (Answer, DeviceSays) {
+    ) -> (Answer, DeviceSays, Option<Refusal>) {
         let access = (self.access)();
         let state = self.state.borrow();
         let workspace = access
@@ -548,14 +563,14 @@ impl TiloAuthority {
         // code nobody installed asks before everything but its own documents.
         // Code run by no one a grant names (an automation's) holds nothing.
         let Some(runner) = person.map(Grantee::person).or_else(|| grantee(invoker)) else {
-            return (Answer::Deny, DeviceSays::Nothing);
+            return (Answer::Deny, DeviceSays::Nothing, Some(Refusal::Unnamed));
         };
         let mut authors: Vec<(Author, Vec<Grant>)> = Vec::new();
         for module in chain {
             let trusted = state.trusted.contains(module);
             let (author, own) = if let Some(writer) = module.writer() {
                 let Some(writer_grantee) = grantee(&writer) else {
-                    return (Answer::Deny, DeviceSays::Nothing);
+                    return (Answer::Deny, DeviceSays::Nothing, Some(Refusal::Unnamed));
                 };
                 let own = authorship::code_grants(workspace, &writer_grantee, trusted);
                 (Author::Block(writer_grantee), own)
@@ -605,7 +620,8 @@ impl TiloAuthority {
             });
         }
         let cx = Context::at_time(tilo_clock::wall()).with_earlier_ids(&earlier);
-        let answer = policy.decide(&node, action_kind(action.class), &cx).answer;
+        let verdict = policy.decide(&node, action_kind(action.class), &cx);
+        let answer = verdict.answer;
         // A Shortcut's run is decided within the rules its person saved with it, at any depth.
         // Its step itself (no code led to it) the runner decided within them, at the node the
         // catalogue names it by. What an action they allow calls through its own package code is
@@ -633,6 +649,7 @@ impl TiloAuthority {
         // A window's person: what their device says bounds what they change or reach outside from
         // the window. A read touches only what the device synced here. A call the dispatch
         // delivered was admitted on the caller's device, theirs or another member's.
+        // What the device's verdict says, and who can allow a refusal, as the device said it.
         let device = match &*self.verdicts.borrow() {
             Some(verdicts)
                 if window
@@ -646,7 +663,37 @@ impl TiloAuthority {
             }
             _ => DeviceSays::Nothing,
         };
-        (answer, device)
+        // Who could allow a refusal the workspace's own rules gave: a member the deciding grant
+        // names, or the workspace's owners. The person who owns the workspace can allow their
+        // own rules themselves.
+        let owners = access
+            .as_ref()
+            .map_or_else(Vec::new, |access| access.policy.owner_members());
+        let actor = person.map(MemberId::person);
+        let refusal = match &device {
+            // The device refused it and the rules did not: its answer is what the window shows.
+            DeviceSays::Said(tilo_actions::shown::ActionVerdict::Refused(refused))
+                if answer != Answer::Deny =>
+            {
+                Some(refusal_of(refused.allow.clone()))
+            }
+            _ if answer == Answer::Deny => Some(refusal_of(tilo_actions::shown::allowance(
+                &verdict,
+                actor.as_ref(),
+                owners,
+            ))),
+            _ => None,
+        };
+        (answer, device, refusal)
+    }
+}
+
+/// The runtime's refusal from the device's answer: the kind and the members, never the rules.
+fn refusal_of(allow: tilo_actions::shown::Allow) -> Refusal {
+    match allow {
+        tilo_actions::shown::Allow::Own => Refusal::Own,
+        tilo_actions::shown::Allow::Members(members) => Refusal::Members(members),
+        tilo_actions::shown::Allow::Unnamed => Refusal::Unnamed,
     }
 }
 

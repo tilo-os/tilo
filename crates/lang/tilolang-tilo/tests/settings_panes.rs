@@ -300,10 +300,8 @@ fn settings_at_a_window(access: MemberAccess) -> (Host, tilolang::Compiled) {
         let question = tilo_actions::shown::ShownAction::at(node.clone(), kind);
         Some(
             match tilo_actions::shown::role_verdict(&question, || Some(access.role(&cx))) {
-                Some(tilo_actions::shown::ActionVerdict::Allowed) | None => {
-                    tilo_action_policy::Answer::Allow
-                }
-                Some(_) => tilo_action_policy::Answer::Deny,
+                Some(verdict) => verdict,
+                None => tilo_actions::shown::ActionVerdict::Allowed,
             },
         )
     }));

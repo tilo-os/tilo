@@ -11,9 +11,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use tilo_action_policy::{Level, Segment, TreePath};
+use tilo_action_policy::{Answer, Level, Segment, TreePath};
 
-use crate::{ActionKind, ActionNeed};
+use crate::{ActionKind, ActionNeed, MemberId};
 
 /// The provider a device answers a window's shown actions on, and the app it is published under.
 pub const PROVIDER: &str = "tilo.shown";
@@ -364,7 +364,93 @@ pub enum ActionVerdict {
     AsksFirst,
     /// They may not, and why, as the person reads it: refused by the workspace's grants, or the
     /// workspace is not kept where the device could ask it.
-    Refused(String),
+    Refused(Refusal),
+}
+
+impl ActionVerdict {
+    /// The answer a person's control shows of this verdict.
+    #[must_use]
+    pub fn answer(&self) -> Answer {
+        match self {
+            Self::Allowed => Answer::Allow,
+            Self::AsksFirst => Answer::Ask,
+            Self::Refused(_) => Answer::Deny,
+        }
+    }
+}
+
+/// Why an action is refused, and who can allow it.
+///
+/// This goes to an app's window, which is untrusted code: it carries only what the window needs
+/// to say the next step, never the grants or the reasoning that refused. The window names the
+/// members it lists through the workspace's members it can read, and says "a workspace owner"
+/// where it cannot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Refusal {
+    /// Why, as the device says it in the person's words.
+    pub why: String,
+    /// Who can allow it, where the device can say.
+    pub allow: Allow,
+}
+
+impl Refusal {
+    /// A refusal that names no one who can allow it: the workspace's own reach, a role, or a
+    /// device that could not be read.
+    #[must_use]
+    pub fn unnamed(why: impl Into<String>) -> Self {
+        Self {
+            why: why.into(),
+            allow: Allow::Unnamed,
+        }
+    }
+}
+
+/// Who can allow a refused action.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Allow {
+    /// The person turned it off themselves, in their own settings.
+    Own,
+    /// The workspace's rule: these members can allow it, by id.
+    Members(Vec<MemberId>),
+    /// The device cannot name who: nobody is sent to.
+    Unnamed,
+}
+
+/// The [`Allow`] a refused verdict has, from the policy verdict that refused it, the member
+/// acting (`actor`), and the workspace's owner members. The person who turned it off themselves,
+/// or who administers the workspace, can allow it; otherwise the member a grant names, or the
+/// workspace's owners, can.
+#[must_use]
+pub fn allowance(
+    verdict: &tilo_action_policy::Verdict<'_>,
+    actor: Option<&MemberId>,
+    owners: Vec<MemberId>,
+) -> Allow {
+    use tilo_action_policy::Refuser;
+    let actor_owns_workspace = actor.is_some_and(|actor| owners.contains(actor));
+    match verdict.refused_by() {
+        Some(Refuser::Settings) => Allow::Own,
+        // The person administers the workspace: nobody else can allow what their own rules
+        // refuse, so it is theirs to change.
+        Some(Refuser::Workspace) if actor_owns_workspace => Allow::Own,
+        Some(Refuser::Workspace) => {
+            match verdict
+                .deciding()
+                .and_then(tilo_action_policy::Decision::grant)
+            {
+                // The grant that refused names who gave it: the person themselves, or a member
+                // who can allow it.
+                Some(grant) => match grant.granted_by.as_member() {
+                    Some(member) if Some(member) == actor => Allow::Own,
+                    Some(member) => Allow::Members(vec![member.clone()]),
+                    None => Allow::Members(owners),
+                },
+                // Nobody's grant covers it, or a cap refuses it: the owners can allow.
+                None => Allow::Members(owners),
+            }
+        }
+        None => Allow::Unnamed,
+    }
 }
 
 /// What the workspace `workspace`, with `grants`, says of a [`ShownAction::reach`] question:
@@ -385,7 +471,7 @@ pub fn reach_verdict<'a>(
             && cx.covers(&grant.node, &node)
     });
     Some(if stopped {
-        ActionVerdict::Refused(REACH_REFUSED.into())
+        ActionVerdict::Refused(Refusal::unnamed(REACH_REFUSED))
     } else {
         ActionVerdict::Allowed
     })
@@ -403,7 +489,7 @@ pub fn role_verdict(
     Some(if held() == Some(asked) {
         ActionVerdict::Allowed
     } else {
-        ActionVerdict::Refused(NOT_ROLE.into())
+        ActionVerdict::Refused(Refusal::unnamed(NOT_ROLE))
     })
 }
 
@@ -594,10 +680,10 @@ impl ShownVerdicts {
     /// Why `action` is refused here, in words a person reads: its verdict's, or that it is still
     /// being checked; `None` when it is not refused.
     #[must_use]
-    pub fn refusal(&self, action: &ShownAction) -> Option<&str> {
+    pub fn refusal(&self, action: &ShownAction) -> Option<Refusal> {
         match self.verdict(action) {
-            None | Some(None) => Some(CHECKING),
-            Some(Some(ActionVerdict::Refused(why))) => Some(why),
+            None | Some(None) => Some(Refusal::unnamed(CHECKING)),
+            Some(Some(ActionVerdict::Refused(refused))) => Some(refused.clone()),
             Some(Some(_)) => None,
         }
     }
@@ -625,7 +711,7 @@ mod tests {
             Answer::Deny,
             "refused until its verdict arrives"
         );
-        assert_eq!(shown.refusal(&action), Some(CHECKING));
+        assert_eq!(shown.refusal(&action), Some(Refusal::unnamed(CHECKING)));
         shown.decide(&[ActionDecision {
             action: action.clone(),
             verdict: ActionVerdict::Allowed,
@@ -640,15 +726,15 @@ mod tests {
         let other = ShownAction::app("board", ActionKind::Undoable);
         assert_eq!(
             shown.refusal(&other),
-            Some(CHECKING),
+            Some(Refusal::unnamed(CHECKING)),
             "what was not asked about is not allowed"
         );
         let decisions = [ActionDecision {
             action: action.clone(),
-            verdict: ActionVerdict::Refused("no".into()),
+            verdict: ActionVerdict::Refused(Refusal::unnamed("no")),
         }];
         shown.decide(&decisions);
-        assert_eq!(shown.refusal(&action), Some("no"));
+        assert_eq!(shown.refusal(&action), Some(Refusal::unnamed("no")));
         assert_eq!(shown.answer(&action), Answer::Deny);
         assert_eq!(
             decisions_revision(&decisions),
@@ -669,7 +755,7 @@ mod tests {
         let kept_any = at(task().resource("list-b"));
         let app = ShownAction::app("tasks", ActionKind::Undoable);
         let mut shown = ShownVerdicts::default().asking([declared.clone(), app.clone()]);
-        let refused = || ActionVerdict::Refused("kept from you".into());
+        let refused = || ActionVerdict::Refused(Refusal::unnamed("kept from you"));
         shown.decide(&[
             ActionDecision {
                 action: declared,
@@ -690,7 +776,10 @@ mod tests {
         ]);
         let made_under_kept = at(task().resource("list-b").item("new-1").action("complete"));
         assert_eq!(shown.answer(&made_under_kept), Answer::Deny);
-        assert_eq!(shown.refusal(&made_under_kept), Some("kept from you"));
+        assert_eq!(
+            shown.refusal(&made_under_kept),
+            Some(Refusal::unnamed("kept from you"))
+        );
         let unpublished_under_kept = at(task().resource("list-b").item("new-1").action("seed"));
         assert_eq!(
             shown.answer(&unpublished_under_kept),

@@ -62,7 +62,9 @@ impl Host for Broker {
                         now,
                     ),
                     None => tilo_app::shown_actions::ActionVerdict::Refused(
-                        "only a member or their agent acts here".into(),
+                        tilo_app::shown_actions::Refusal::unnamed(
+                            "only a member or their agent acts here",
+                        ),
                     ),
                 };
                 ActionDecision { action, verdict }
