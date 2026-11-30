@@ -29,6 +29,25 @@ pub struct Second {
 
 impl Drop for Second {
     fn drop(&mut self) {
+        // A test that fails prints this computer's own account of what it did: its daemon and
+        // its mounts run as processes of their own, so nothing else of it reaches the output.
+        if std::thread::panicking() {
+            let root = self
+                .log
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new("."));
+            eprintln!(
+                "this computer's daemon:\n{}\n{}",
+                std::fs::read_to_string(&self.log).unwrap_or_default(),
+                std::fs::read_to_string(root.join("daemon.err")).unwrap_or_default(),
+            );
+            for name in ["fs.log", "fs.err"] {
+                eprintln!(
+                    "this computer's mount {name}:\n{}",
+                    std::fs::read_to_string(self.home.join(name)).unwrap_or_default()
+                );
+            }
+        }
         let _ = self.daemon.kill();
         let _ = self.daemon.wait();
         for mount in self.mounts.get_mut() {
@@ -265,10 +284,12 @@ impl Second {
             }
             assert!(
                 Instant::now() < deadline,
-                "the workspace's folder mounts at {}: {}\n{}",
+                "the workspace's folder mounts at {}: {}\n{}\nthis computer's daemon: {}\n{}",
                 tree.display(),
                 std::fs::read_to_string(&log).unwrap_or_default(),
                 std::fs::read_to_string(self.home.join("fs.err")).unwrap_or_default(),
+                std::fs::read_to_string(&self.log).unwrap_or_default(),
+                std::fs::read_to_string(self.log.with_file_name("daemon.err")).unwrap_or_default(),
             );
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -298,10 +319,11 @@ fn show(env: &[(String, OsString)], workspace: &str) {
             .map(|(_, value)| PathBuf::from(value))
     };
     // The device directory the daemon keeps its records in: its account's state, under
-    // `tilo/device`. A profile named apart moves the daemon's sockets and lock, not the place
-    // its login and records live.
-    let state = named("XDG_STATE_HOME")
-        .or_else(|| named(tilo_machine::DAEMON_PROFILE_VAR).map(|profile| profile.join("state")))
+    // `tilo/device`. A daemon serving a profile named apart keeps its state in that profile's,
+    // as the runtime names the profile's state home in its own environment.
+    let state = named(tilo_machine::DAEMON_PROFILE_VAR)
+        .map(|profile| profile.join("state"))
+        .or_else(|| named("XDG_STATE_HOME"))
         .expect("this computer names where it keeps its device state");
     let records = state.join("tilo").join("device").join("records");
     std::fs::create_dir_all(&records).expect("the device's records");
