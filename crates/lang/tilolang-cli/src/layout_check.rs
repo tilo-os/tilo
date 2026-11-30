@@ -1145,21 +1145,13 @@ pub(crate) const WORKER_STACK: usize = 32 * 1024 * 1024;
 
 /// Start `worker` on a thread of the scope with a window's stack, and say why one could not start:
 /// the work it would have taken then has nobody to run it.
-///
-/// The worker runs its app's background work itself, on a pump the window's frames drive: a timer
-/// or a decode lands where its frames put it, not where the machine's threads got to it, so two
-/// runs of one check do the same work.
 fn spawn_worker<'scope, 'env>(
     scope: &'scope std::thread::Scope<'scope, 'env>,
     worker: impl FnOnce() + Send + 'scope,
 ) -> Result<(), String> {
-    let pumped = tilo_ui_base::background::Pumped::new();
     std::thread::Builder::new()
         .stack_size(WORKER_STACK)
-        .spawn_scoped(scope, move || {
-            let _background = pumped.background().enter();
-            worker();
-        })
+        .spawn_scoped(scope, worker)
         .map(drop)
         .map_err(|error| format!("a worker could not start: {error}"))
 }
