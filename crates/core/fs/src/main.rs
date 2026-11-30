@@ -247,6 +247,11 @@ fn main() -> Result<()> {
     if let Some(code) = tilo_automerge_isolate::dispatch_early() {
         std::process::exit(i32::from(code));
     }
+    // A confined files service runs this program as its mount helper.
+    #[cfg(target_os = "linux")]
+    if let Some(code) = tilo_fs::cloud::confinement::dispatch_early() {
+        std::process::exit(code);
+    }
     let cli = Cli::parse();
     // What the daemon says goes to its standard error, which its service's log keeps: its
     // warnings, and what the cloud service does with each file account.

@@ -1052,7 +1052,7 @@ impl ChildMount {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let _ = Command::new("fusermount3")
+        let _ = Command::new(crate::fuse_session::fusermount_program())
             .arg("-u")
             .arg(&self.mount_point)
             .status();

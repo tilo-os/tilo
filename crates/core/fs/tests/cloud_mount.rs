@@ -22,7 +22,7 @@ use runtime_fs::cloud::{
     CloudClient, CloudMount, CloudRequest, CloudResponse, CloudSocket, FileReply, FileRequest,
     MountHealth,
 };
-use tilo_fs::cloud::credential::{MountReply, ToMount};
+use tilo_fs::cloud::credential::{MountReply, ToMount, line};
 use tilo_fs::cloud::service::dispatch;
 use tilo_fs::cloud::volume::{DEFAULT_IDLE_POLL_MAX, ROOT_INO};
 use tilo_fs::cloud::{CloudService, CloudVolume, InProcessLauncher, ServiceConfig, VolumeConfig};
@@ -1661,4 +1661,100 @@ fn an_sftp_volume_lists_writes_and_sees_a_change_from_the_server() {
     assert_eq!(listed, ["arrived.txt", "hello.txt", "made.txt"]);
     assert_eq!(read_all(&volume, "arrived.txt"), b"new on the server");
     assert_eq!(health.lock().unwrap().last(), Some(&MountHealth::Healthy));
+}
+
+/// An account mounts from inside the confinement the person's session runs the files service in.
+/// The mount, confined as the service and everything it starts is, cannot mount by itself: it
+/// asks the session's mounter, which runs `fusermount3` for a folder under `~/Remote`, and the
+/// account's files read through the kernel. Asked for a folder elsewhere, the mounter refuses, and
+/// a mount whose state would be written outside what it is allowed does not start.
+#[test]
+fn a_confined_mount_serves_its_account_through_the_sessions_mounter() {
+    use std::io::{BufRead as _, Write as _};
+    use std::process::Stdio;
+    use tilo_fs::cloud::confinement::Confinement;
+
+    tilo_test_env::require_capability!(
+        Fuse,
+        fuse_available(),
+        "requires /dev/fuse and fusermount3"
+    );
+    let server = FakeDav::nextcloud();
+    server.put("Docs/hello.txt", b"hello from the cloud");
+    let home = tempfile::tempdir().unwrap();
+    let mut account = accounts::Account::new("cloud-1", "nextcloud");
+    account.display_name = "Cloud".into();
+    account.config =
+        serde_json::json!({"server_url": server.server_url().as_str(), "username": USER});
+    let spec = tilo_fs::cloud::providers::spec_for(&account).expect("a mountable account");
+    let confinement = Confinement {
+        shim: tilo_test_env::sibling_binary("launcher", "tilo-launcher"),
+        program: tilo_test_env::package_binary!("fs"),
+        mounts_root: home.path().join("Remote"),
+        state_root: home.path().join("state"),
+        sockets: Vec::new(),
+    };
+    let mount = confinement.mounts_root.join("Cloud");
+    let start = |state: &Path| {
+        std::fs::create_dir_all(&mount).unwrap();
+        let confined = confinement
+            .command([
+                "mount-cloud".as_ref(),
+                "--mount-point".as_ref(),
+                mount.as_os_str(),
+                "--state-dir".as_ref(),
+                state.as_os_str(),
+            ])
+            .unwrap();
+        let mut confined = confined;
+        confined
+            .command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        let (mut child, mounter) = confined.spawn().unwrap();
+        std::thread::spawn(move || mounter.serve());
+        let mut stdin = child.stdin.take().unwrap();
+        stdin
+            .write_all(&line(&ToMount::Start(spec.clone())))
+            .unwrap();
+        stdin
+            .write_all(&line(&ToMount::Credential((&credential()).into())))
+            .unwrap();
+        stdin.flush().unwrap();
+        (child, stdin)
+    };
+
+    // State outside what the mount may write: it does not start, and nothing is written there.
+    let outside = home.path().join("Documents/cloud-1");
+    let (mut refused, stdin) = start(&outside);
+    let status = refused.wait().unwrap();
+    drop(stdin);
+    assert!(
+        !status.success(),
+        "a mount writing outside its state does not start"
+    );
+    assert!(!outside.exists(), "nothing is written outside its state");
+
+    let (mut child, stdin) = start(&confinement.state_root.join("cloud-1"));
+    let stdout = child.stdout.take().unwrap();
+    let ready = std::io::BufReader::new(stdout)
+        .lines()
+        .map_while(Result::ok)
+        .any(|said| said == tilo_fs::cloud::credential::READY_LINE);
+    assert!(ready, "the confined mount is ready");
+    assert_eq!(
+        std::fs::read_to_string(mount.join("Docs/hello.txt")).unwrap(),
+        "hello from the cloud"
+    );
+    // Its stdin ending asks it to unmount through the mounter and end.
+    drop(stdin);
+    assert!(
+        child.wait().unwrap().success(),
+        "the mount unmounts and ends"
+    );
+    assert!(
+        std::fs::read_dir(&mount).unwrap().next().is_none(),
+        "the folder is unmounted"
+    );
 }

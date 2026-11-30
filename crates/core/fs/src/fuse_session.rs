@@ -130,7 +130,7 @@ fn trace(what: &str) {
 /// Run `fusermount3 -u` on `listed`, lazily when `detach`: whether it unmounted.
 #[cfg(target_os = "linux")]
 fn fusermount(listed: &Path, detach: bool) -> io::Result<bool> {
-    let mut command = std::process::Command::new(FUSERMOUNT);
+    let mut command = std::process::Command::new(fusermount_program());
     command.arg("-u").arg("-q");
     if detach {
         command.arg("-z");
@@ -150,6 +150,14 @@ fn end_connection(_mount_point: &Path) -> io::Result<bool> {
 
 /// The helper an unprivileged process mounts FUSE through.
 pub const FUSERMOUNT: &str = "fusermount3";
+
+/// The helper this process mounts and unmounts through: the one fuser is told to use
+/// (`FUSERMOUNT_PATH`, which a confined files service names its session's stand-in by), else
+/// [`FUSERMOUNT`].
+#[must_use]
+pub fn fusermount_program() -> std::ffi::OsString {
+    std::env::var_os("FUSERMOUNT_PATH").unwrap_or_else(|| FUSERMOUNT.into())
+}
 
 /// Whether this user can mount FUSE: the device `dev_fuse` exists and
 /// [`FUSERMOUNT`] is an executable on `path`.

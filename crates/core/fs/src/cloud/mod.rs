@@ -17,6 +17,7 @@
 
 pub mod account_source;
 pub mod backup_store;
+pub mod confinement;
 pub mod credential;
 pub mod fuse;
 pub mod providers;

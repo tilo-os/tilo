@@ -8,3 +8,4 @@ pub mod loader_preflight;
 #[cfg(target_os = "linux")]
 pub mod read_exclusion;
 pub mod seccomp;
+pub mod shim_args;

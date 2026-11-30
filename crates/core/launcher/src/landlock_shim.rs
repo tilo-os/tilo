@@ -4,6 +4,7 @@
 //! and execs the app; it refuses the launch when the kernel cannot enforce them.
 
 use std::ffi::CString;
+#[cfg(test)]
 use std::path::PathBuf;
 
 use landlock::RestrictionStatus;
@@ -14,138 +15,7 @@ use crate::landlock::{
     outcome_from_status,
 };
 
-/// Hidden subcommand token.
-pub const SANDBOX_EXEC_SUBCOMMAND: &str = "__sandbox-exec";
-
-/// Parsed form of the shim argv.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct ShimArgs {
-    /// Read-only paths (read + exec) — sandbox-side.
-    pub ro: Vec<PathBuf>,
-    /// Read-only data projections that never permit execution.
-    pub ro_noexec: Vec<PathBuf>,
-    /// Read-write paths (full FS access) — sandbox-side.
-    pub rw: Vec<PathBuf>,
-    /// Writable data projections that never permit execution.
-    pub rw_noexec: Vec<PathBuf>,
-    /// Deny all TCP bind/connect (ABI ≥ 4).
-    pub net_restricted: bool,
-    /// egress proxy socket, sandbox-side — when set, the shim starts the loopback relay before
-    /// restricting itself.
-    pub egress_proxy: Option<PathBuf>,
-    /// Loopback port the relay listens on, and the only TCP port the app is permitted to connect to.
-    pub egress_proxy_port: Option<u16>,
-    /// The sandbox end of a calling app's datagram pair: when set, the shim starts the UDP relay
-    /// with it, and no app process keeps the descriptor.
-    pub egress_udp_fd: Option<i32>,
-    /// Skip Landlock entirely.
-    pub no_landlock: bool,
-    /// Accept Landlock not, or only partially, enforced: a system-store app on a provider-sandboxed
-    /// machine ([`crate::provider_sandbox`]).
-    pub landlock_best_effort: bool,
-    /// Connected broker descriptors intentionally handed to the app.
-    pub keep_fds: Vec<i32>,
-    /// The app argv passed to `execvp` after restricting.
-    pub command: Vec<String>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum ShimParseError {
-    DanglingValue(String),
-    UnknownFlag(String),
-    MissingSeparator,
-    EmptyCommand,
-}
-
-impl std::fmt::Display for ShimParseError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            ShimParseError::DanglingValue(flag) => {
-                write!(f, "flag `{flag}` expects a path argument")
-            }
-            ShimParseError::UnknownFlag(flag) => write!(f, "unknown sandbox flag `{flag}`"),
-            ShimParseError::MissingSeparator => write!(f, "missing `--` separator"),
-            ShimParseError::EmptyCommand => write!(f, "no command after `--`"),
-        }
-    }
-}
-
-impl std::error::Error for ShimParseError {}
-
-impl ShimArgs {
-    /// Parse the slice AFTER the `__sandbox-exec` token.
-    pub fn parse(args: &[String]) -> Result<ShimArgs, ShimParseError> {
-        let mut parsed = ShimArgs::default();
-        let mut i: usize = 0;
-        let mut saw_separator = false;
-
-        while i < args.len() {
-            let Some(arg) = args.get(i) else { break };
-            match arg.as_str() {
-                "--" => {
-                    saw_separator = true;
-                    let rest_start = i.saturating_add(1);
-                    parsed
-                        .command
-                        .extend_from_slice(args.get(rest_start..).unwrap_or(&[]));
-                    break;
-                }
-                "--net-restricted" => parsed.net_restricted = true,
-                "--no-landlock" => parsed.no_landlock = true,
-                "--landlock-best-effort" => parsed.landlock_best_effort = true,
-                "--ro" | "--ro-noexec" | "--rw" | "--rw-noexec" | "--net-proxy"
-                | "--net-proxy-port" | "--net-udp-fd" | "--keep-fd" => {
-                    let value = args
-                        .get(i.saturating_add(1))
-                        .ok_or_else(|| ShimParseError::DanglingValue(arg.clone()))?;
-                    match arg.as_str() {
-                        "--ro" => parsed.ro.push(PathBuf::from(value)),
-                        "--ro-noexec" => parsed.ro_noexec.push(PathBuf::from(value)),
-                        "--rw" => parsed.rw.push(PathBuf::from(value)),
-                        "--rw-noexec" => parsed.rw_noexec.push(PathBuf::from(value)),
-                        "--net-proxy" => parsed.egress_proxy = Some(PathBuf::from(value)),
-                        "--net-udp-fd" => {
-                            parsed.egress_udp_fd = Some(
-                                value
-                                    .parse()
-                                    .map_err(|_| ShimParseError::DanglingValue(arg.clone()))?,
-                            );
-                        }
-                        "--keep-fd" => {
-                            let fd: i32 = value
-                                .parse()
-                                .map_err(|_| ShimParseError::DanglingValue(arg.clone()))?;
-                            if !(3..=1024).contains(&fd) {
-                                return Err(ShimParseError::DanglingValue(arg.clone()));
-                            }
-                            parsed.keep_fds.push(fd);
-                        }
-                        // A port we can't parse must not silently become "no port", which would leave
-                        // the app pinned by Landlock to nothing, unable to reach the relay at all.
-                        _ => {
-                            parsed.egress_proxy_port = Some(
-                                value
-                                    .parse()
-                                    .map_err(|_| ShimParseError::DanglingValue(arg.clone()))?,
-                            );
-                        }
-                    }
-                    i = i.saturating_add(1);
-                }
-                _ => return Err(ShimParseError::UnknownFlag(arg.clone())),
-            }
-            i = i.saturating_add(1);
-        }
-
-        if !saw_separator {
-            return Err(ShimParseError::MissingSeparator);
-        }
-        if parsed.command.is_empty() {
-            return Err(ShimParseError::EmptyCommand);
-        }
-        Ok(parsed)
-    }
-}
+pub use sandbox_core::shim_args::{SANDBOX_EXEC_SUBCOMMAND, ShimArgs, ShimParseError};
 
 /// The Landlock ruleset a parsed shim invocation installs — pure, so the exact policy is unit-testable
 /// without restricting the test process.
@@ -169,6 +39,15 @@ pub fn ruleset_spec(args: &ShimArgs) -> RulesetSpec {
         .extend(args.rw_noexec.iter().map(|path| crate::landlock::FsRule {
             path: path.clone(),
             access: AccessFs::from_all(crate::landlock::FS_ABI) & !AccessFs::Execute,
+        }));
+    // Folders and nothing else: no file, link or socket is made beneath, and with no `Refer`
+    // nothing is moved in from elsewhere, so every path under one resolves to a folder under it.
+    spec.rules
+        .extend(args.dirs.iter().map(|path| crate::landlock::FsRule {
+            path: path.clone(),
+            access: (AccessFs::from_read(crate::landlock::FS_ABI) & !AccessFs::Execute)
+                | AccessFs::MakeDir
+                | AccessFs::RemoveDir,
         }));
     if args.landlock_best_effort {
         // A kernel without Landlock, or with an older ABI, then reports not or partially enforced

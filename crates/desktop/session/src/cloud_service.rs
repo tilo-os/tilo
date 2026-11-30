@@ -10,6 +10,11 @@
 //! It is the one path that starts the service: a login's graphical session starts it at sign-in,
 //! starts it again with growing pauses while it ends by itself, and stops it when the login ends.
 //! Nothing else starts a second one, so the mounts have one owner and one control socket.
+//!
+//! It runs confined ([`fs::cloud::confinement`]), through the launcher's Landlock shim: it
+//! reads the system, writes its state and sockets, makes the account folders under `~/Remote`
+//! and nothing else, and mounts them through the mounter this session serves for it. A computer
+//! with no launcher to confine it with does not run it at all.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -81,8 +86,16 @@ fn signal(pid: i32, signal: libc::c_int) {
 /// computer installs no `fs` program.
 pub(crate) fn start(api: &Path, programs: &Arc<Programs>) -> Option<()> {
     let program = helper()?;
+    let Some(shim) = tilo_app_launch::PlanContext::find_launcher() else {
+        tracing::warn!(
+            "no tilo-launcher is installed to confine the files service: it is not started"
+        );
+        return None;
+    };
     let mounts = tilo_paths::home()?.join("Remote");
     let state = tilo_paths::state_dir()?.join("tilo/cloud");
+    let control = tilo_fs_client::cloud::default_socket()?;
+    let files = tilo_fs_client::cloud::default_files_socket()?;
     // The session starts it, so the person's act is already given: its connection at the API
     // socket is handed over before it can make one.
     programs.started_here(&program);
@@ -90,10 +103,15 @@ pub(crate) fn start(api: &Path, programs: &Arc<Programs>) -> Option<()> {
     let pid = Arc::new(AtomicI32::new(0));
     let (thread_stop, thread_pid) = (Arc::clone(&stop), Arc::clone(&pid));
     let api = api.to_path_buf();
-    let places = Places { mounts, state };
+    let places = Places {
+        mounts,
+        state,
+        control,
+        files,
+    };
     let thread = std::thread::Builder::new()
         .name("tilo-cloud-service".to_owned())
-        .spawn(move || supervise(&program, &api, &places, &thread_stop, &thread_pid))
+        .spawn(move || supervise(&program, &shim, &api, &places, &thread_stop, &thread_pid))
         .map_err(|error| tracing::warn!(%error, "the files service cannot be started"))
         .ok()?;
     *RUNNING
@@ -120,41 +138,96 @@ pub fn stop() {
     }
 }
 
-/// Where the service keeps its mounts and the state of each account.
+/// Where the service keeps its mounts and the state of each account, and the sockets it serves.
 struct Places {
     mounts: PathBuf,
     state: PathBuf,
+    /// Its account control socket, in a directory of its own that Settings is granted.
+    control: PathBuf,
+    /// Its file socket, in a directory beside that grant.
+    files: PathBuf,
 }
 
-/// Keep `program` serving `api` until `stop` is told: start it, wait for it to end, and start it
-/// again after a pause that grows while it ends at once.
-fn supervise(program: &Path, api: &Path, places: &Places, stop: &AtomicBool, pid: &AtomicI32) {
+impl Places {
+    /// What `program` is allowed, confined by the launcher's shim at `shim`.
+    fn confinement(&self, program: &Path, shim: &Path) -> fs::cloud::confinement::Confinement {
+        fs::cloud::confinement::Confinement {
+            shim: shim.to_path_buf(),
+            program: program.to_path_buf(),
+            mounts_root: self.mounts.clone(),
+            state_root: self.state.clone(),
+            sockets: [&self.control, &self.files]
+                .into_iter()
+                .filter_map(|socket| socket.parent().map(Path::to_path_buf))
+                .collect(),
+        }
+    }
+
+    /// The service's command line, after the program.
+    fn arguments(&self, program: &Path) -> Vec<std::ffi::OsString> {
+        [
+            SUBCOMMAND.as_ref(),
+            "--mounts-root".as_ref(),
+            self.mounts.as_os_str(),
+            "--state-root".as_ref(),
+            self.state.as_os_str(),
+            "--fs-binary".as_ref(),
+            program.as_os_str(),
+            "--control-socket".as_ref(),
+            self.control.as_os_str(),
+            "--file-socket".as_ref(),
+            self.files.as_os_str(),
+        ]
+        .into_iter()
+        .map(std::ffi::OsStr::to_os_string)
+        .collect()
+    }
+}
+
+/// Keep `program` serving `api` until `stop` is told, confined by `shim`: start it, wait for it
+/// to end, and start it again after a pause that grows while it ends at once.
+fn supervise(
+    program: &Path,
+    shim: &Path,
+    api: &Path,
+    places: &Places,
+    stop: &AtomicBool,
+    pid: &AtomicI32,
+) {
     let mut pause = RESTART_LEAST;
     loop {
         if stop.load(Ordering::SeqCst) {
             return;
         }
-        let mut command = std::process::Command::new(program);
-        command
-            .arg(SUBCOMMAND)
-            .arg("--mounts-root")
-            .arg(&places.mounts)
-            .arg("--state-root")
-            .arg(&places.state)
-            .arg("--fs-binary")
-            .arg(program)
-            .env(tilo_paths::login::API_SOCKET_ENV, api);
+        let mut confined = match places
+            .confinement(program, shim)
+            .command(places.arguments(program))
+        {
+            Ok(confined) => confined,
+            Err(error) => {
+                // Never started without its confinement: it waits and is tried again.
+                tracing::warn!(%error, "the files service's confinement cannot be made");
+                if wait(pause, stop) {
+                    return;
+                }
+                pause = pause.saturating_mul(2).min(RESTART_MOST);
+                continue;
+            }
+        };
+        let command = &mut confined.command;
+        command.env(tilo_paths::login::API_SOCKET_ENV, api);
         // The service is the login's: it ends when the session does, however the session ends.
         // Sync is batch work the person never waits on, so it yields to everything they do.
         #[cfg(target_os = "linux")]
         {
             use std::os::unix::process::CommandExt as _;
-            // SAFETY: both calls are async-signal-safe, and set one flag and one priority in the
+            // SAFETY: plain syscalls, async-signal-safe: one flag and the priorities, set in the
             // child before it runs the program.
             unsafe {
                 command.pre_exec(|| {
                     libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-                    libc::nice(19);
+                    // A priority the kernel will not lower is no reason to keep the files away.
+                    let _ = launcher::performance::apply_background_hints();
                     Ok(())
                 });
             }
@@ -162,9 +235,16 @@ fn supervise(program: &Path, api: &Path, places: &Places, stop: &AtomicBool, pid
             command.process_group(0);
         }
         let started = std::time::Instant::now();
-        match command.spawn() {
-            Ok(mut child) => {
+        match confined.spawn() {
+            Ok((mut child, mounter)) => {
                 pid.store(i32::try_from(child.id()).unwrap_or(0), Ordering::SeqCst);
+                // Its mounts are asked of this session for as long as it or one of them runs.
+                if let Err(error) = std::thread::Builder::new()
+                    .name("tilo-cloud-mounts".to_owned())
+                    .spawn(move || mounter.serve())
+                {
+                    tracing::warn!(%error, "the files service's mounts cannot be answered");
+                }
                 let _ = child.wait();
                 pid.store(0, Ordering::SeqCst);
                 if stop.load(Ordering::SeqCst) {
@@ -180,17 +260,25 @@ fn supervise(program: &Path, api: &Path, places: &Places, stop: &AtomicBool, pid
         }
         let waking = pause.min(RESTART_MOST);
         pause = pause.saturating_mul(2).min(RESTART_MOST);
-        // A stop asked while the service is restarting is answered before the wait is over.
-        let deadline = std::time::Instant::now()
-            .checked_add(waking)
-            .unwrap_or_else(std::time::Instant::now);
-        while std::time::Instant::now() < deadline {
-            if stop.load(Ordering::SeqCst) {
-                return;
-            }
-            std::thread::sleep(Duration::from_millis(100).min(waking));
+        if wait(waking, stop) {
+            return;
         }
     }
+}
+
+/// Wait `waking`, or less when `stop` is told meanwhile: whether it was. A stop asked while the
+/// service is restarting is answered before the wait is over.
+fn wait(waking: Duration, stop: &AtomicBool) -> bool {
+    let deadline = std::time::Instant::now()
+        .checked_add(waking)
+        .unwrap_or_else(std::time::Instant::now);
+    while std::time::Instant::now() < deadline {
+        if stop.load(Ordering::SeqCst) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100).min(waking));
+    }
+    stop.load(Ordering::SeqCst)
 }
 
 /// The `fs` program this login installs: beside this session's own image, else where the image
@@ -234,6 +322,29 @@ mod tests {
         (path, runs)
     }
 
+    /// Where a test's service keeps its folders and sockets, all under `dir`.
+    fn places(dir: &Path) -> Places {
+        Places {
+            mounts: dir.join("Remote"),
+            state: dir.join("state"),
+            control: dir.join("run/tilo-fs-cloud/control.sock"),
+            files: dir.join("run/tilo-fs-cloud-files/files.sock"),
+        }
+    }
+
+    /// A stand-in for the launcher's shim that runs the command after `--` as it is: for the
+    /// tests of when the service runs, not of what it may do.
+    fn passing_shim(dir: &Path) -> PathBuf {
+        let path = dir.join("shim");
+        std::fs::write(
+            &path,
+            "#!/bin/sh\nwhile [ \"$1\" != -- ]; do shift; done\nshift\nexec \"$@\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
     fn started(runs: &Path) -> usize {
         std::fs::read_to_string(runs)
             .map(|text| text.lines().count())
@@ -248,14 +359,12 @@ mod tests {
         let (program, runs) = program(dir.path(), "fs", "exit 1");
         let stop = Arc::new(AtomicBool::new(false));
         let pid = Arc::new(AtomicI32::new(0));
-        let places = Places {
-            mounts: dir.path().join("Remote"),
-            state: dir.path().join("state"),
-        };
+        let places = places(dir.path());
+        let shim = passing_shim(dir.path());
         let (thread_stop, thread_pid) = (Arc::clone(&stop), Arc::clone(&pid));
         let api = dir.path().join("api.sock");
         let thread = std::thread::spawn(move || {
-            supervise(&program, &api, &places, &thread_stop, &thread_pid);
+            supervise(&program, &shim, &api, &places, &thread_stop, &thread_pid);
         });
         // Two starts: the first run, and one after it ended.
         let deadline = std::time::Instant::now()
@@ -279,14 +388,12 @@ mod tests {
         let (program, runs) = program(dir.path(), "fs", "sleep 60");
         let stop = Arc::new(AtomicBool::new(false));
         let pid = Arc::new(AtomicI32::new(0));
-        let places = Places {
-            mounts: dir.path().join("Remote"),
-            state: dir.path().join("state"),
-        };
+        let places = places(dir.path());
+        let shim = passing_shim(dir.path());
         let (thread_stop, thread_pid) = (Arc::clone(&stop), Arc::clone(&pid));
         let api = dir.path().join("api.sock");
         let thread = std::thread::spawn(move || {
-            supervise(&program, &api, &places, &thread_stop, &thread_pid);
+            supervise(&program, &shim, &api, &places, &thread_stop, &thread_pid);
         });
         let deadline = std::time::Instant::now()
             .checked_add(std::time::Duration::from_secs(20))
@@ -305,5 +412,103 @@ mod tests {
         };
         running.stop();
         assert_eq!(started(&runs), 1, "a stopped service is not started again");
+    }
+
+    /// The service the session starts runs in the launcher's confinement: it writes its state
+    /// and makes account folders under `~/Remote`, and reads nothing of the person's elsewhere,
+    /// nor writes there: a folder of theirs elsewhere is neither read, listed nor written, and a
+    /// file (not a folder) under `~/Remote` and the folder its own program is in are not written.
+    #[test]
+    fn the_started_files_service_writes_its_state_and_nothing_else() {
+        let dir = tempfile::tempdir().unwrap();
+        let places = places(dir.path());
+        let elsewhere = dir.path().join("Documents");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let report = places.state.join("report");
+        let attempt = |what: &str, how: &str| {
+            format!(
+                "if {how} 2>/dev/null; then echo '{what}: done'; else echo '{what}: refused'; fi"
+            )
+        };
+        std::fs::write(elsewhere.join("letter"), "private").unwrap();
+        let body = [
+            attempt(
+                "reading elsewhere",
+                &format!("cat '{}' > /dev/null", elsewhere.join("letter").display()),
+            ),
+            attempt(
+                "listing elsewhere",
+                &format!("ls '{}' > /dev/null", elsewhere.display()),
+            ),
+            attempt(
+                "elsewhere",
+                &format!("echo planted > '{}'", elsewhere.join("planted").display()),
+            ),
+            attempt(
+                "beside its program",
+                &format!("echo planted > '{}'", bin.join("planted").display()),
+            ),
+            attempt(
+                "a file under Remote",
+                &format!(
+                    "echo planted > '{}'",
+                    places.mounts.join("planted").display()
+                ),
+            ),
+            attempt(
+                "a folder under Remote",
+                &format!("mkdir '{}'", places.mounts.join("Cloud").display()),
+            ),
+            attempt(
+                "its state",
+                &format!("echo kept > '{}'", places.state.join("kept").display()),
+            ),
+        ]
+        .join("\n");
+        let program = bin.join("fs");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\n{{\n{body}\n}} > '{partial}'\nmv '{partial}' '{report}'\nexec sleep 60\n",
+                partial = places.state.join("report.part").display(),
+                report = report.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let shim = tilo_test_env::sibling_binary("launcher", "tilo-launcher");
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let pid = Arc::new(AtomicI32::new(0));
+        let (thread_stop, thread_pid) = (Arc::clone(&stop), Arc::clone(&pid));
+        let api = dir.path().join("api.sock");
+        let thread = std::thread::spawn(move || {
+            supervise(&program, &shim, &api, &places, &thread_stop, &thread_pid);
+        });
+        let said = tilo_test_env::wait_for("the confined service's report", || {
+            std::fs::read_to_string(&report).ok()
+        });
+        Running {
+            stop,
+            pid,
+            thread: Some(thread),
+        }
+        .stop();
+        assert_eq!(
+            said.lines().collect::<Vec<_>>(),
+            [
+                "reading elsewhere: refused",
+                "listing elsewhere: refused",
+                "elsewhere: refused",
+                "beside its program: refused",
+                "a file under Remote: refused",
+                "a folder under Remote: done",
+                "its state: done",
+            ],
+        );
+        assert!(!elsewhere.join("planted").exists());
+        assert!(dir.path().join("Remote/Cloud").is_dir());
     }
 }

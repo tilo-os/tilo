@@ -90,6 +90,28 @@ fn apply_game_io_priority() -> libc::c_long {
     unsafe { libc::syscall(libc::SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0, game_ioprio()) }
 }
 
+/// The lowest priority within the ordinary best-effort I/O class: batch work that never starves.
+pub const BACKGROUND_IO_PRIORITY: libc::c_int = 7;
+
+/// Make this process and its children batch work the person never waits on: the lowest CPU
+/// share (nice 19) and the lowest best-effort I/O priority, so everything they use comes first,
+/// as a background slice's weights would give it. Only plain syscalls: callable between `fork`
+/// and `exec`.
+#[cfg(target_os = "linux")]
+pub fn apply_background_hints() -> std::io::Result<()> {
+    // SAFETY: setpriority and ioprio_set consume scalar values only.
+    let niced = unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 19) };
+    if niced != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let ioprio = (IOPRIO_CLASS_BEST_EFFORT << IOPRIO_CLASS_SHIFT) | BACKGROUND_IO_PRIORITY;
+    // SAFETY: as above.
+    if unsafe { libc::syscall(libc::SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0, ioprio) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Apply the bounded game scheduling profile to this process and its children.
 #[cfg(target_os = "linux")]
 pub fn apply_game_performance_hints() -> std::io::Result<()> {
