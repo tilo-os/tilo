@@ -388,7 +388,8 @@ impl Local {
     }
 
     /// Take every object the workspaces' live sessions heard since the last call: a member's presence
-    /// frame, or a call's voice or pictures. Whether any did.
+    /// frame, or a call's voice or pictures. Whether a presence frame changed who is here, which
+    /// the roster then draws.
     fn hear_live(&self, client: &Presence) -> bool {
         let own = client.publisher();
         let topics: Vec<(tilo_desktop_model::WorkspaceId, String)> = client
@@ -456,8 +457,7 @@ impl Local {
                 if from == own {
                     continue;
                 }
-                client.heard_body(&workspace, from, &object.body);
-                heard = true;
+                heard |= client.heard_body(&workspace, from, &object.body);
             }
         }
         heard
@@ -727,7 +727,9 @@ impl Hosting {
     }
 
     fn pass(&self, client: &Presence) {
-        self.local.hear_live(client);
+        if self.local.hear_live(client) {
+            self.touched(client);
+        }
     }
 }
 
@@ -1145,7 +1147,7 @@ impl Client {
     /// Take what the workspaces' live sessions heard since the last call, on a session whose peer
     /// network is its daemon's: the live links the daemon gave it stand for the workspaces, and
     /// what they carry is taken as the client's own board reads it. Nothing on a client whose own
-    /// thread already hears them. Whether any did.
+    /// thread already hears them. Whether who is here changed: the roster draws it on this pass.
     #[cfg(target_os = "linux")]
     pub(crate) fn follow_live(&self) -> bool {
         let topics: Vec<(tilo_desktop_model::WorkspaceId, String)> = {
@@ -1158,9 +1160,14 @@ impl Client {
                 .map(|workspace| (workspace, workspace.to_string()))
                 .collect()
         };
-        self.hosting
-            .local
-            .hear_live_in(&self.presence, self.presence.publisher(), topics)
+        let moved =
+            self.hosting
+                .local
+                .hear_live_in(&self.presence, self.presence.publisher(), topics);
+        if moved {
+            self.hosting.touched(&self.presence);
+        }
+        moved
     }
 
     /// The workspaces the device's daemon keeps, as this client reads them: what the live rows
