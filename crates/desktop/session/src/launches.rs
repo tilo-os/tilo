@@ -167,11 +167,13 @@ pub struct Launches {
 /// and the daemon checks again then that the app may still start there.
 #[derive(Default)]
 struct Ahead {
-    /// The app lists' number the decisions were made at: an install, an update or a removal moves
-    /// it, and every decision kept is let go then and made again.
-    grants: u64,
+    /// The installed packages the decisions were made for ([`crate::lists::AppLists::packages`]):
+    /// an install, an update or a removal moves it, and every decision kept is let go then and
+    /// made again. Reading the same packages again moves nothing, so an idle device keeps its
+    /// decisions instead of ordering a launch of every app on each reading.
+    packages: u64,
     /// Each app's decision by app and workspace: `None` while it is asked for, or once it was
-    /// refused, so it is not asked again until the lists move.
+    /// refused, so it is not asked again until the packages change.
     decided: BTreeMap<(String, String), Option<runtime_collab::wire::shell::LaunchOrder>>,
     /// A decision is being asked for: one at a time, off every open's path.
     asking: bool,
@@ -180,11 +182,11 @@ struct Ahead {
 }
 
 impl Ahead {
-    /// The app of `apps` to have decided next in `workspace` at the lists' number `grants`, if
-    /// none is being asked for, and the decisions let go since the lists moved.
+    /// The app of `apps` to have decided next in `workspace` for the installed packages
+    /// `packages`, if none is being asked for, and the decisions let go since they changed.
     fn next<'a>(
         &mut self,
-        grants: u64,
+        packages: u64,
         workspace: &str,
         apps: impl IntoIterator<Item = &'a str>,
     ) -> (
@@ -192,8 +194,8 @@ impl Ahead {
         Option<String>,
     ) {
         let mut stale = Vec::new();
-        if self.grants != grants {
-            self.grants = grants;
+        if self.packages != packages {
+            self.packages = packages;
             stale.extend(std::mem::take(&mut self.decided).into_values().flatten());
         }
         if self.asking {
@@ -215,17 +217,17 @@ impl Ahead {
         (stale, next)
     }
 
-    /// Keep `order`, the daemon's decision of `app` in `workspace` asked at the lists' number
-    /// `grants`; answered back when the lists moved since, to be let go.
+    /// Keep `order`, the daemon's decision of `app` in `workspace` asked for the installed
+    /// packages `packages`; answered back when they changed since, to be let go.
     fn answered(
         &mut self,
-        grants: u64,
+        packages: u64,
         key: &(String, String),
         order: runtime_collab::wire::shell::LaunchOrder,
     ) -> Option<runtime_collab::wire::shell::LaunchOrder> {
         self.asking = false;
         match self.decided.get_mut(key) {
-            Some(slot @ None) if self.grants == grants => {
+            Some(slot @ None) if self.packages == packages => {
                 *slot = Some(order);
                 None
             }
@@ -361,14 +363,15 @@ impl Launches {
         let Some(shell) = self.shell.get().cloned() else {
             return;
         };
-        let Some((grants, lists)) = self
+        let Some(lists) = self
             .applications
             .lock_recover()
             .as_ref()
-            .map(crate::lists::Lists::snapshot)
+            .map(crate::lists::Lists::latest)
         else {
             return;
         };
+        let packages = lists.packages;
         let workspace = self.front.lock_recover().clone();
         // A package opens in a workspace: with none in front there is neither an open to decide
         // ahead of nor a launch into nothing that would run.
@@ -376,7 +379,7 @@ impl Launches {
             return;
         }
         let (stale, next) = self.ahead.lock_recover().next(
-            grants,
+            packages,
             &workspace,
             lists
                 .launchable
@@ -403,11 +406,21 @@ impl Launches {
                 return;
             };
             let stale = match answer {
-                Ok(order) => launches.ahead.lock_recover().answered(grants, &key, order),
+                Ok(order) => {
+                    tracing::debug!(
+                        app = %key.0,
+                        ticket = order.ticket,
+                        "a launch was decided ahead"
+                    );
+                    launches
+                        .ahead
+                        .lock_recover()
+                        .answered(packages, &key, order)
+                }
                 Err(error) => {
                     tilo_failure::ignored!(
                         "an app refused ahead (one with no window) is decided when it is opened, \
-                         and asked for again once the lists move",
+                         and asked for again once the packages change",
                         tracing::debug!(app = %key.0, %error, "no launch was decided ahead")
                     );
                     launches.ahead.lock_recover().asking = false;
@@ -893,15 +906,16 @@ impl Launches {
             .is_some_and(|lists| lists.latest().files_open(app))
     }
 
-    /// A number that moves whenever the app lists are read again: an install, an update or a
-    /// removal, which may change what an app declares it reads. A reading refused at one number
-    /// is decided again at the next. Zero before any lists are read.
+    /// A number that moves on an install, an update or a removal, which may change what an app
+    /// declares it reads ([`crate::lists::AppLists::packages`]); reading the same packages again
+    /// moves nothing. A reading refused at one number is decided again at the next. Zero before
+    /// any lists are read.
     #[must_use]
     pub fn grants(&self) -> u64 {
         self.applications
             .lock_recover()
             .as_ref()
-            .map_or(0, |lists| lists.snapshot().0)
+            .map_or(0, |lists| lists.latest().packages)
     }
 
     /// Whether the signed manifest of the app `app` declares the resource kind `kind`
@@ -1701,7 +1715,7 @@ mod tests {
 
     /// An open of an app takes the launch the daemon decided ahead for it, for the open's own tab,
     /// and nothing else does: an open naming a record, an agent's or one that shows nothing asks
-    /// the daemon itself. The lists moving lets every decision kept go, to be made again.
+    /// the daemon itself. The packages changing lets every decision kept go, to be made again.
     #[test]
     fn an_open_takes_the_launch_decided_ahead_for_its_app() {
         use runtime_collab::wire::shell::{LaunchAsk, LaunchOrder, OrderCommand};

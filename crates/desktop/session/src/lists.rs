@@ -54,6 +54,11 @@ pub struct AppLists {
     /// every kind in one list: the same apps as above, with where each came
     /// from and so the one way it leaves the list.
     pub tools: Vec<ListedApp>,
+    /// What the installed packages are, as one number: each package's id, version and where its
+    /// manifest and payload lie, with when its manifest was written. It moves on an install, an
+    /// update or a removal, and never on a reading that found the same packages: what a launch
+    /// decided ahead of an open is kept against.
+    pub packages: u64,
 }
 
 impl AppLists {
@@ -147,6 +152,7 @@ impl AppLists {
         let catalogue = catalogue.offered(&present, &blocks).cloned().collect();
         let launchable = launchable(&installed, &scan.entries);
         let tools = listed_apps(&installed, &scan.entries, &icons);
+        let packages = packages(&installed);
         Self {
             applications,
             named,
@@ -159,6 +165,7 @@ impl AppLists {
             launchable,
             files_open,
             tools,
+            packages,
         }
     }
 
@@ -439,6 +446,30 @@ fn resource_kinds(
         .collect()
 }
 
+/// The number [`AppLists::packages`] is: the installed packages as the daemon decides a launch of
+/// them, in their id's order.
+fn packages(installed: &[app_catalogue::apps::InstalledApp]) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut packages: Vec<&app_catalogue::apps::InstalledApp> = installed.iter().collect();
+    packages.sort_unstable_by(|one, other| one.app_id.cmp(&other.app_id));
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for app in packages {
+        let written = std::fs::metadata(&app.manifest_path)
+            .and_then(|metadata| metadata.modified())
+            .ok();
+        (
+            app.app_id.as_str(),
+            app.version.as_str(),
+            &app.manifest_path,
+            &app.payload_root,
+            app.has_gui,
+            written,
+        )
+            .hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 /// Each app's declared reach of the action API, from its signed manifest: the ceiling the broker
 /// admits its calls against.
 fn declared(
@@ -501,12 +532,13 @@ impl Lists {
     /// cannot be watched.
     #[must_use]
     pub fn of_device() -> Self {
-        Self::follow("tilo-search-lists", AppLists::directories(), AppLists::read).unwrap_or_else(
-            |error| {
+        let lists = Self::follow("tilo-search-lists", AppLists::directories(), AppLists::read)
+            .unwrap_or_else(|error| {
                 tracing::warn!(%error, "the app lists do not follow the device");
                 Self::fixed(AppLists::read())
-            },
-        )
+            });
+        lists.on_change(|| tracing::debug!("the app lists were read again"));
+        lists
     }
 
     /// The lists as last read. Never touches the disk: the same value until a change was read.
