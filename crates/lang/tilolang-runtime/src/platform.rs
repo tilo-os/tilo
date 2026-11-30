@@ -8,10 +8,11 @@
 
 use std::rc::Rc;
 
+use crate::authority::Refusal;
 use crate::core::{Args, Core, HResult, trap};
 use crate::engine::Wasm;
 use crate::handles::{FrameKind, ViewState};
-use crate::ids::{Actor, AppId};
+use crate::ids::{Actor, AppId, MemberId};
 use crate::meta::{ActionMeta, Meta, ParamMeta, TypeMeta};
 use crate::registry::Package;
 use crate::render::Offer;
@@ -1316,6 +1317,43 @@ impl Core {
                     "tilolang-names-more",
                     &args(&[("first", &first), ("second", &second), ("count", &rest)]),
                     &format!("{first}, {second} and {rest} others"),
+                )
+            }
+        }
+    }
+
+    /// What several people are called, as a sentence offers one of them: "Bo", "Bo or Scout",
+    /// "Bo, Scout or Kit", and past three "Bo, Scout or 3 others".
+    pub(crate) fn either(&self, people: &[String]) -> String {
+        let args = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+            pairs
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+                .collect()
+        };
+        let first = people.first().cloned().unwrap_or_default();
+        let second = people.get(1).cloned().unwrap_or_default();
+        match people.len() {
+            0 | 1 => first,
+            2 => self.word_args(
+                "tilolang-names-or-two",
+                &args(&[("first", &first), ("second", &second)]),
+                &format!("{first} or {second}"),
+            ),
+            3 => {
+                let third = people.get(2).cloned().unwrap_or_default();
+                self.word_args(
+                    "tilolang-names-or-three",
+                    &args(&[("first", &first), ("second", &second), ("third", &third)]),
+                    &format!("{first}, {second} or {third}"),
+                )
+            }
+            more => {
+                let rest = more.saturating_sub(2).to_string();
+                self.word_args(
+                    "tilolang-names-or-more",
+                    &args(&[("first", &first), ("second", &second), ("count", &rest)]),
+                    &format!("{first}, {second} or {rest} others"),
                 )
             }
         }
@@ -3114,17 +3152,19 @@ impl Core {
     /// Whether the action `action`, offered with `args` on a target, applies where it is offered
     /// and can run on it now, as `viewer` sees it: the conditions its target and place decide,
     /// the person's state, and the availability its own app publishes
-    /// ([`Self::refused_now`]). The answer is `(applies, available, why it cannot run)`; the
-    /// reason is empty while it can.
+    /// ([`Self::refused_now`]). The answer is `(applies, available, why it cannot run, where the
+    /// person can allow it themselves)`; the reason is empty while it can, and the page stands
+    /// only for a refusal they can turn back on.
     fn offered_state(
         &self,
         action: &ActionMeta,
         args: &[Value],
         viewer: &Actor,
-    ) -> HResult<(bool, bool, String)> {
+    ) -> HResult<(bool, bool, String, Option<String>)> {
         let mut applies = true;
         let mut available = true;
         let mut why = String::new();
+        let mut open = None;
         // An action the person's state denies them (a viewer's change) stands disabled too.
         if let (Some(refused), _) =
             self.decided(&action.id, args, (viewer, false), Decides::Applies)?
@@ -3134,12 +3174,10 @@ impl Core {
             why = refused;
         } else if !self.may_decide(viewer, &action.id) {
             available = false;
-            why = self.word_args(
-                "tilolang-ask-denied",
-                &[],
-                "You don't have permission to make this change here. Ask a workspace owner for \
-                 access.",
-            );
+            let refusal = self
+                .info_of(&action.id)
+                .and_then(|info| self.authority.refused(viewer, &[], &info));
+            (why, open) = self.refusal_words(refusal);
         } else if let (Some(refused), _) =
             self.decided(&action.id, args, (viewer, false), Decides::Requirement)?
         {
@@ -3151,7 +3189,74 @@ impl Core {
             available = false;
             why = refused;
         }
-        Ok((applies, available, why))
+        Ok((applies, available, why, open))
+    }
+
+    /// The words a control shows for `refusal`, and the page where the person can turn it back
+    /// on when it is their own setting. A refusal of the workspace's that names its owners reads
+    /// with their names; one that names nobody, or a window that cannot read the members, says
+    /// "a workspace owner".
+    fn refusal_words(&self, refusal: Option<Refusal>) -> (String, Option<String>) {
+        match refusal {
+            Some(Refusal::Own) => (
+                self.word_args(
+                    "tilolang-ask-denied-own",
+                    &[],
+                    "You turned this off in Permissions.",
+                ),
+                Some("settings://permissions".to_owned()),
+            ),
+            Some(Refusal::Members(members)) => match self.member_names(&members) {
+                Some(owners) => (
+                    self.word_args(
+                        "tilolang-ask-denied-members",
+                        &[("owners".to_owned(), owners)],
+                        "You don't have permission to make this change here. Ask { $owners } for \
+                         access.",
+                    ),
+                    None,
+                ),
+                None => (self.refusal_unnamed(), None),
+            },
+            Some(Refusal::Unnamed) | None => (self.refusal_unnamed(), None),
+        }
+    }
+
+    /// What a refusal says when no member who can allow it is named.
+    fn refusal_unnamed(&self) -> String {
+        self.word_args(
+            "tilolang-ask-denied",
+            &[],
+            "You don't have permission to make this change here. Ask a workspace owner for \
+             access.",
+        )
+    }
+
+    /// The display names of `members`, as the workspace's members name them, joined as a choice
+    /// ("Ana or Bo"): `None` when this window cannot read the members, and so names nobody.
+    fn member_names(&self, members: &[MemberId]) -> Option<String> {
+        self.read_person();
+        let host = self.names.borrow();
+        let host = host.as_ref()?;
+        // A host that has not read the workspace's members cannot name them.
+        if !host.readable() {
+            return None;
+        }
+        let mut names = Vec::new();
+        for member in members {
+            let who = Actor::from(member.clone());
+            let name = host.name(&who);
+            // A window that cannot read the members has no name for them, and must not show
+            // their id: it says that a workspace owner can allow it instead.
+            if name.is_empty() || name == who.id() {
+                return None;
+            }
+            names.push(name);
+        }
+        if names.is_empty() {
+            return None;
+        }
+        Some(self.either(&names))
     }
 
     /// An offered action as a `host.Action`: presented for the target (its label, icon and
@@ -3192,7 +3297,7 @@ impl Core {
         // run on it now: a menu leaves out what cannot apply, and a control for what cannot run
         // stands disabled with the reason.
         let viewer = self.viewer_here()?;
-        let (applies, available, why) = self.offered_state(action, &shown.args, &viewer)?;
+        let (applies, available, why, open) = self.offered_state(action, &shown.args, &viewer)?;
         // An action that still asks for something opens its form: its label says so, as a menu
         // item that opens a dialog does. What it asks is what this offer left unbound — the
         // parameters after the ones it gave, the target and its places among them — so a
@@ -3248,6 +3353,9 @@ impl Core {
             Value::Bool(available),
             Value::Text(why),
             Value::Bool(applies),
+            // Where the person can allow it themselves, when they turned it off: the Settings
+            // page a link beside the control opens. Empty when nobody here can name a page.
+            open.map_or_else(Value::none, |open| Value::some(Value::Text(open))),
             // After its fields, the action's id, which `a.is(edit)` compares
             // (`tilolang::host::action_id_at`).
             Value::Text(action.id.clone()),

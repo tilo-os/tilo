@@ -135,7 +135,10 @@ const GROUP: usize = 9;
 const AVAILABLE: usize = 10;
 const REASON: usize = 11;
 const APPLIES: usize = 12;
-const ID: usize = 13;
+/// Where the person can allow the action themselves, when they turned it off: the Settings page
+/// a link beside the control opens.
+const OPEN: usize = 13;
+const ID: usize = 14;
 
 impl Core {
     /// The host's surfaces for the tree a boundary rendered: each item's menu, and the window's
@@ -946,6 +949,7 @@ impl Core {
             } else {
                 self.put_in_part(shell, part, node)?;
             }
+            self.put_allow_link(shell, part, &action, index)?;
         }
         // What the view left unplaced stands in the bar's own "…", beside what does not fit in
         // its row: one bar has one overflow button, and the app's own menu beside it is a second "…" with
@@ -1014,6 +1018,7 @@ impl Core {
             let node =
                 Self::action_button(action, &format!("{key}~{part}~action-{index}"), None, false);
             self.put_in_part(shell, part, node)?;
+            self.put_allow_link(shell, part, action, index)?;
         }
         Ok(())
     }
@@ -1500,6 +1505,27 @@ impl Core {
                 .insert("press".to_owned(), Value::Action(run.clone()));
         }
         node
+    }
+
+    /// The link beside a control the person can allow themselves: it opens the page Settings
+    /// keeps their answers on, through the `ui.Link` a window already opens settings pages with.
+    /// A control refused by the workspace's rules names who can allow it instead, and gets none.
+    fn put_allow_link(
+        &self,
+        shell: usize,
+        part: &str,
+        action: &Value,
+        index: usize,
+    ) -> Result<(), RuntimeError> {
+        let Some(open) = opt_text(action, OPEN) else {
+            return Ok(());
+        };
+        let key = self.key(shell)?;
+        let mut link = empty("ui.Link", &format!("{key}~{part}~open-{index}"));
+        link.props.insert("url".to_owned(), Value::text(open));
+        let label = self.word_args("tilolang-open-permissions", &[], "Open Permissions");
+        link.props.insert("label".to_owned(), Value::text(label));
+        self.put_in_part(shell, part, link)
     }
 
     /// What an action is called, as the offer said: the words of its declaration, in the

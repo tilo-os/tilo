@@ -2,7 +2,8 @@
 //! after it offers it the same: what a person sees never flickers between disabled and enabled
 //! while the answer is on its way. Pressed while the answer is on its way, the call is decided by
 //! the device: when it refuses, the control stands disabled at the next render with the designed
-//! reason, saying why it was refused and who can allow it.
+//! reason, saying why it was refused and who can allow it. A change the person turned off
+//! themselves also offers the page they can turn it back on, through a link beside the control.
 
 #[cfg(test)]
 mod cases {
@@ -18,8 +19,10 @@ mod cases {
     use std::rc::Rc;
 
     use crate::support::*;
-    use tilolang_runtime::ids::{Actor, ModuleHash};
-    use tilolang_runtime::{ActionInfo, Authority, Decision, InvokeOutcome, Runtime, Value};
+    use tilolang_runtime::ids::{Actor, MemberId, ModuleHash};
+    use tilolang_runtime::{
+        ActionInfo, Authority, Decision, InvokeOutcome, NameHost, Refusal, Runtime, Value, Words,
+    };
 
     const SOURCE: &str = r#"app so.tilo.answer "Answer"
 
@@ -45,16 +48,51 @@ view door(d: Door) {
 }
 "#;
 
-    /// The person's device bounds the call and has not said yet; it says `said` once it does.
-    struct Undecided(Rc<Cell<Option<Decision>>>);
+    /// The person's device bounds the call and has not said yet; it says `said` once it does, and
+    /// refuses it with `refusal` when it says no.
+    struct Undecided {
+        said: Rc<Cell<Option<Decision>>>,
+        refusal: Option<Refusal>,
+    }
 
     impl Authority for Undecided {
         fn decide(&self, _: &Actor, _: &[ModuleHash], _: &ActionInfo) -> Decision {
-            self.0.get().unwrap_or(Decision::Deny)
+            self.said.get().unwrap_or(Decision::Deny)
         }
 
         fn undecided(&self, _: &Actor, _: &[ModuleHash], _: &ActionInfo) -> bool {
-            self.0.get().is_none()
+            self.said.get().is_none()
+        }
+
+        fn refused(&self, _: &Actor, _: &[ModuleHash], _: &ActionInfo) -> Option<Refusal> {
+            self.refusal.clone()
+        }
+    }
+
+    /// The names the window reads from the workspace's members: Ana, and everyone else by id.
+    struct Ana;
+
+    impl NameHost for Ana {
+        fn name(&self, who: &Actor) -> String {
+            match who {
+                Actor::Member(MemberId::Person(_)) => "Ana".to_owned(),
+                _ => who.id().to_owned(),
+            }
+        }
+    }
+
+    /// The words without a catalogue: each source stands, with its arguments put in.
+    struct Plain;
+
+    impl Words for Plain {
+        fn add(&self, _: &[(String, String)]) {}
+        fn add_used(&self, _: &[(String, String)]) {}
+        fn word(&self, _: &str, args: &[(String, String)], source: &str) -> String {
+            let mut out = source.to_owned();
+            for (name, value) in args {
+                out = out.replace(&format!("{{ ${name} }}"), value);
+            }
+            out
         }
     }
 
@@ -73,6 +111,50 @@ view door(d: Door) {
         }
     }
 
+    /// The links in `node`, each as what it says and the page it opens.
+    fn links(node: &tilolang_runtime::UiNode, out: &mut Vec<(String, String)>) {
+        if node.kind == "ui.Link" {
+            let label = match node.props.get("label") {
+                Some(Value::Text(label)) => label.clone(),
+                _ => String::new(),
+            };
+            let url = match node.props.get("url") {
+                Some(Value::Text(url)) => url.clone(),
+                _ => String::new(),
+            };
+            out.push((label, url));
+        }
+        for child in &node.children {
+            links(child, out);
+        }
+    }
+
+    /// The shell's header action nodes in `node`, as the keys a person presses.
+    fn action_keys(node: &tilolang_runtime::UiNode, out: &mut Vec<String>) {
+        if node.key.contains("~actions~action-") {
+            out.push(node.key.clone());
+        }
+        for child in &node.children {
+            action_keys(child, out);
+        }
+    }
+
+    /// The controls and links a render shows for the door's action.
+    type Shown = (Vec<(bool, String)>, Vec<(String, String)>);
+
+    /// The control and the link a render shows for the door's action.
+    fn shown(rt: &Runtime, app: &App, root: &tilolang_runtime::ResourceRef) -> Shown {
+        let view = rt
+            .open_view(&me(), &app.view("door"), vec![Value::resource(root)])
+            .expect("the door's view");
+        let mut offered = Vec::new();
+        offers(view.tree(), &mut offered);
+        assert!(!offered.is_empty(), "the shell offers its action");
+        let mut opens = Vec::new();
+        links(view.tree(), &mut opens);
+        (offered, opens)
+    }
+
     tilo_test_env::scenario! {
         fn an_action_the_device_has_not_answered_is_offered_the_same_until_it_does;
 
@@ -80,45 +162,39 @@ view door(d: Door) {
         {
             let app = App::compile(SOURCE, &[]);
             let said = Rc::new(Cell::new(None));
-            let rt = Runtime::new(ResourceStore::in_memory(), Undecided(Rc::clone(&said)))
-                .expect("a runtime");
+            let rt = Runtime::new(
+                ResourceStore::in_memory(),
+                Undecided { said: Rc::clone(&said), refusal: None },
+            )
+            .expect("a runtime");
             app.load(&rt);
             let root = rt.create_root("Door").expect("the door's root");
-            let offered = |rt: &Runtime| {
-                let view = rt
-                    .open_view(&me(), &app.view("door"), vec![Value::resource(&root)])
-                    .expect("the door's view");
-                // The shell's header action for the door: the offer a person presses.
-                let mut found = Vec::new();
-                offers(view.tree(), &mut found);
-                assert!(!found.is_empty(), "the shell offers its action");
-                found
-            };
-            let first = offered(&rt);
+            let first = shown(&rt, &app, &root);
             assert_eq!(
                 first,
-                offered(&rt),
+                shown(&rt, &app, &root),
                 "a render with nothing changed offers the action as it stood"
             );
             assert!(
-                first.iter().all(|(enabled, _)| *enabled),
+                first.0.iter().all(|(enabled, _)| *enabled),
                 "an answer on its way is no denial, and draws nothing refused: {first:?}"
             );
         }
 
-        phase a_refusal_once_given_stands_and_the_control_says_why;
+        phase a_refusal_the_person_set_themselves_offers_the_page_they_can_allow_it_on;
         {
             let app = App::compile(SOURCE, &[]);
             let said = Rc::new(Cell::new(None));
-            let rt = Runtime::new(ResourceStore::in_memory(), Undecided(Rc::clone(&said)))
-                .expect("a runtime");
+            let rt = Runtime::new(
+                ResourceStore::in_memory(),
+                Undecided { said: Rc::clone(&said), refusal: Some(Refusal::Own) },
+            )
+            .expect("a runtime");
             app.load(&rt);
             let root = rt.create_root("Door").expect("the door's root");
-            let open = || {
-                rt.open_view(&me(), &app.view("door"), vec![Value::resource(&root)])
-                    .expect("the door's view")
-            };
-            let view = open();
+            let view = rt
+                .open_view(&me(), &app.view("door"), vec![Value::resource(&root)])
+                .expect("the door's view");
             let mut keys = Vec::new();
             action_keys(view.tree(), &mut keys);
             let [key] = keys.as_slice() else {
@@ -131,31 +207,95 @@ view door(d: Door) {
                 InvokeOutcome::Denied,
                 "the device refused the call it had not answered for"
             );
-            // The device now says Deny. The next render leaves the control disabled, saying why
-            // it was refused and who can allow it, as the designed refusal does everywhere.
             said.set(Some(Decision::Deny));
-            let mut after = Vec::new();
-            offers(open().tree(), &mut after);
+            let (offered, opens) = shown(&rt, &app, &root);
             assert_eq!(
-                after,
+                offered,
+                vec![(false, "You turned this off in Permissions.".to_owned())],
+                "the next render leaves the control disabled, saying the person turned it off"
+            );
+            assert_eq!(
+                opens,
+                vec![("Open Permissions".to_owned(), "settings://permissions".to_owned())],
+                "and a link beside it opens the page they can turn it back on"
+            );
+        }
+
+        phase a_refusal_the_workspace_gave_names_its_owners;
+        {
+            let app = App::compile(SOURCE, &[]);
+            let said = Rc::new(Cell::new(None));
+            let rt = Runtime::new(
+                ResourceStore::in_memory(),
+                Undecided {
+                    said: Rc::clone(&said),
+                    refusal: Some(Refusal::Members(vec![MemberId::person("ana")])),
+                },
+            )
+            .expect("a runtime");
+            rt.set_name_host(Ana);
+            rt.set_words(Plain);
+            app.load(&rt);
+            let root = rt.create_root("Door").expect("the door's root");
+            let view = rt
+                .open_view(&me(), &app.view("door"), vec![Value::resource(&root)])
+                .expect("the door's view");
+            let mut keys = Vec::new();
+            action_keys(view.tree(), &mut keys);
+            let [key] = keys.as_slice() else {
+                panic!("the shell offers one action: {keys:?}");
+            };
+            assert_eq!(view.press(key).expect("the press"), InvokeOutcome::Denied);
+            said.set(Some(Decision::Deny));
+            let (offered, opens) = shown(&rt, &app, &root);
+            assert_eq!(
+                offered,
+                vec![(
+                    false,
+                    "You don't have permission to make this change here. Ask Ana for access."
+                        .to_owned()
+                )],
+                "the refusal names the owner who can allow it"
+            );
+            assert!(opens.is_empty(), "there is no page of the person's own to open");
+        }
+
+        phase a_refusal_a_window_cannot_name_names_a_workspace_owner;
+        {
+            let app = App::compile(SOURCE, &[]);
+            let said = Rc::new(Cell::new(None));
+            let rt = Runtime::new(
+                ResourceStore::in_memory(),
+                Undecided {
+                    said: Rc::clone(&said),
+                    refusal: Some(Refusal::Members(vec![MemberId::person("ana")])),
+                },
+            )
+            .expect("a runtime");
+            // No name host: the window cannot read the members, so it names nobody.
+            app.load(&rt);
+            let root = rt.create_root("Door").expect("the door's root");
+            let view = rt
+                .open_view(&me(), &app.view("door"), vec![Value::resource(&root)])
+                .expect("the door's view");
+            let mut keys = Vec::new();
+            action_keys(view.tree(), &mut keys);
+            let [key] = keys.as_slice() else {
+                panic!("the shell offers one action: {keys:?}");
+            };
+            assert_eq!(view.press(key).expect("the press"), InvokeOutcome::Denied);
+            said.set(Some(Decision::Deny));
+            let (offered, _) = shown(&rt, &app, &root);
+            assert_eq!(
+                offered,
                 vec![(
                     false,
                     "You don't have permission to make this change here. Ask a workspace owner \
                      for access."
                         .to_owned()
                 )],
-                "the next render shows the refusal at the control: disabled, with its reason"
+                "a window that cannot read the members names no one, and sends the person to an owner"
             );
-        }
-    }
-
-    /// The shell's header action nodes in `node`, as the keys a person presses.
-    fn action_keys(node: &tilolang_runtime::UiNode, out: &mut Vec<String>) {
-        if node.key.contains("~actions~action-") {
-            out.push(node.key.clone());
-        }
-        for child in &node.children {
-            action_keys(child, out);
         }
     }
 }

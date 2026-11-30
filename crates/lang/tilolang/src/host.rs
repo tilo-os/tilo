@@ -278,6 +278,13 @@ pub const VALUE_TYPES: &[ValueType] = &[
                  conditions its target and place decide hold. A menu leaves one that does not \
                  apply out; a palette lists it, disabled with `reason`.",
             ),
+            (
+                "open",
+                "Option<Text>",
+                "Where the person can allow the action themselves, when they turned it off: the \
+                 Settings page a link beside the control opens, in `settings://` form. Empty \
+                 when nobody here can name a page.",
+            ),
         ],
     },
     ValueType {

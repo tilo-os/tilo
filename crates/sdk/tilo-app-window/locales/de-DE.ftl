@@ -20,6 +20,13 @@ tilolang-suggestion-says = { $name } schlägt vor:
 tilolang-suggested-by = vorgeschlagen von { $name }
 tilolang-ask-always = Immer erlauben
 tilolang-ask-denied = Du darfst diese Änderung hier nicht vornehmen. Bitte eine Person, die den Arbeitsbereich verwaltet, um Zugriff.
+# A change the person turned off themselves, in Settings' Permissions, which they can turn back
+# on there: the control beside it opens that page.
+tilolang-ask-denied-own = Du hast das in den Berechtigungen ausgeschaltet.
+# The same refusal, naming the workspace's owners who can allow it ("Ask Ada or Bo for access").
+tilolang-ask-denied-members = Du darfst diese Änderung hier nicht vornehmen. Bitte { $owners } um Zugriff.
+# The link beside a control the person turned off: it opens Settings' Permissions page.
+tilolang-open-permissions = Berechtigungen öffnen
 tilolang-ask-needs-approval = Diese Änderung muss zuerst bestätigt werden.
 tilolang-also-writes = Schreibt außerdem in { $app }: { $what }
 tilolang-did-changed = hat { $field } geändert
@@ -55,6 +62,10 @@ tilolang-marked-seen = { $count ->
 tilolang-names-two = { $first } und { $second }
 tilolang-names-three = { $first }, { $second } und { $third }
 tilolang-names-more = { $first }, { $second } und { $count } weitere
+# The same, offering one of several people who can allow a change ("Ask Ada or Bo").
+tilolang-names-or-two = { $first } oder { $second }
+tilolang-names-or-three = { $first }, { $second } oder { $third }
+tilolang-names-or-more = { $first }, { $second } oder { $count } weitere
 
 tilolang-invocation-pending = Wartet
 tilolang-invocation-done = Erledigt

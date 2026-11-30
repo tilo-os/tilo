@@ -24,6 +24,13 @@ tilolang-suggestion-says = { $name } suggests:
 tilolang-suggested-by = suggested by { $name }
 tilolang-ask-always = Always allow
 tilolang-ask-denied = You don't have permission to make this change here. Ask a workspace owner for access.
+# A change the person turned off themselves, in Settings' Permissions, which they can turn back
+# on there: the control beside it opens that page.
+tilolang-ask-denied-own = You turned this off in Permissions.
+# The same refusal, naming the workspace's owners who can allow it ("Ask Ada or Bo for access").
+tilolang-ask-denied-members = You don't have permission to make this change here. Ask { $owners } for access.
+# The link beside a control the person turned off: it opens Settings' Permissions page.
+tilolang-open-permissions = Open Permissions
 tilolang-ask-needs-approval = That change needs approval first.
 # What else a call writes, one line each, under the question that allows it: the app that keeps
 # the record, and what the step does there ("Also writes to Passwords: Record where an entry was
@@ -72,6 +79,10 @@ tilolang-marked-seen = { $count ->
 tilolang-names-two = { $first } and { $second }
 tilolang-names-three = { $first }, { $second } and { $third }
 tilolang-names-more = { $first }, { $second } and { $count } others
+# The same, offering one of several people who can allow a change ("Ask Ada or Bo").
+tilolang-names-or-two = { $first } or { $second }
+tilolang-names-or-three = { $first }, { $second } or { $third }
+tilolang-names-or-more = { $first }, { $second } or { $count } others
 
 tilolang-invocation-pending = Waiting
 tilolang-invocation-done = Done
