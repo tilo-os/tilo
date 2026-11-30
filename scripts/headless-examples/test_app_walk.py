@@ -665,6 +665,19 @@ class HoldingAWalkToItsBaseline(unittest.TestCase):
         self.assertEqual([r["step"] for r in walk.compare(measured, held)["regressions"]],
                          ["open"])
 
+    def test_a_walked_step_is_held_to_its_wait_and_not_to_the_walks_shots(self):
+        # As the walk records it: Chat opened in under three seconds, then the walk spent seven
+        # more on its light and dark shots. The summary the check compares keeps both apart.
+        report = {"walk": "chat", "live": "tl", "commit": "c0ffee", "variants": {"tl": {
+            "steps": [{"id": "open", "took_ms": 10245, "measured_ms": 2893, "shots_ms": 7100,
+                       "theme_wait_ms": 0, "controls": ["Channels"]}]}}}
+        before = found(("open", True, 3413), live="tl", variant="tl")
+        self.assertEqual(walk.compare(walk.summary(report), before)["regressions"], [])
+        report["variants"]["tl"]["steps"][0]["measured_ms"] = 7500
+        self.assertEqual([r["why"] for r in
+                          walk.compare(walk.summary(report), before)["regressions"]],
+                         ["slower: 7500 ms, was 3413 ms"])
+
     def test_the_replacement_is_held_to_what_a_person_got_on_main(self):
         """The tilolang shell, after the Rust one is deleted, is held to the
         Rust shell's baseline: the walk is of the switcher, not of a binary."""

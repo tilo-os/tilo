@@ -5422,8 +5422,10 @@ def summary(report: dict) -> dict:
                     step["id"]: {
                         "walked": "failed" not in step,
                         "took_ms": step.get("took_ms"),
-                        **({"theme_wait_ms": step["theme_wait_ms"]}
-                           if "theme_wait_ms" in step else {}),
+                        # What a person waited, and the walk's own shots: `compare` holds a
+                        # step to the first and never to the second.
+                        **{key: step[key] for key in ("measured_ms", "shots_ms", "theme_wait_ms")
+                           if key in step},
                         **({"failed": step["failed"]} if "failed" in step else {}),
                         **({"controls": step["controls"]} if "controls" in step else {}),
                         **({"catalogue": step["catalogue"]} if "catalogue" in step else {}),
