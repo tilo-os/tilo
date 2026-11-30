@@ -146,9 +146,23 @@ fn split_path(text: &str) -> Option<(&str, Option<&str>)> {
         return None;
     }
     let last = rest.rsplit('/').next().unwrap_or(rest);
-    // A path's step is `field:item`; the field is never part of the item's id.
-    let item = last.split_once(':').map_or(last, |(_, item)| item);
+    // A path's step is `field:item`; the field is never part of the item's id. Only a field's
+    // name stands before that colon: a step that is a key of its own (a reading's
+    // `feed~this~all-time~kind:notes.Note~0`) is the item whole, colons and all.
+    let item = match last.split_once(':') {
+        Some((field, item)) if is_field_name(field) => item,
+        _ => last,
+    };
     (!item.is_empty()).then_some((doc, Some(item)))
+}
+
+/// Whether `text` is a field's name, as a path's `field:item` step starts with one.
+fn is_field_name(text: &str) -> bool {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Whether `doc` is a package's root document: `root-<type id>`, at the top of the tree or under
@@ -1108,6 +1122,35 @@ pub(crate) fn declared_default(ty: &Ty, default: Option<&Json>) -> Result<Value,
 
 #[cfg(test)]
 mod tests {
+    use super::split_id;
+
+    /// A path's step names its field before the item; a reading's key that holds a colon of its
+    /// own (an Activity page narrowed to one kind or one record) is the item whole, so the
+    /// session is asked for the reading the view named.
+    #[test]
+    fn a_key_with_a_colon_is_one_item_and_a_field_step_names_its_item() {
+        assert_eq!(
+            split_id("notes/items:n1"),
+            Some(("notes", Some("n1"))),
+            "a field's step"
+        );
+        assert_eq!(
+            split_id("workspace.activity/feed~this~all-time~kind:tl.so.tilo.tally.Tally~0"),
+            Some((
+                "workspace.activity",
+                Some("feed~this~all-time~kind:tl.so.tilo.tally.Tally~0")
+            ))
+        );
+        assert_eq!(
+            split_id("workspace.activity/feed~this~all-time~resource:tl:so.tilo.tally:root-x~0"),
+            Some((
+                "workspace.activity",
+                Some("feed~this~all-time~resource:tl:so.tilo.tally:root-x~0")
+            ))
+        );
+        assert_eq!(split_id("workspace.activity/feed~this~all-time~-~0").map(|(_, item)| item), Some(Some("feed~this~all-time~-~0")));
+    }
+
     use super::*;
 
     tilo_test_env::scenario! {
