@@ -3848,10 +3848,11 @@ fn device_session(width: i32, height: i32) -> Session {
     device_session_over(width, height, Device { charging: true })
 }
 
-/// The same session over `device` .
+/// The same session over `device` , taking part in the app wire for what presence arrives over it.
 fn device_session_over(width: i32, height: i32, device: Device) -> Session {
     let mut session = Session::headless(
         Options {
+            sync: Some(crate::common::untethered(PERSON)),
             services: vec![
                 Box::new(settings_sections::service::SettingsService::new()),
                 Box::new(speaker()),

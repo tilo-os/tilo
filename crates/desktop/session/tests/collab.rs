@@ -879,6 +879,9 @@ fn message_from_the_card(press_message: impl FnOnce(&mut Session, (f64, f64, f64
 
     let host = Rc::new(Host::default());
     let mut session = crate::common::headless(Options {
+        // The person's presence comes over the app wire, as it does on a desktop they signed in
+        // on: who is here is what the card shows.
+        sync: Some(crate::common::untethered(crate::common::PERSON)),
         apps: Some(host.clone() as Rc<dyn AppActions>),
         // Chat stands on this device, as its lists name it: the card offers a conversation only
         // where the app that holds one is here.
@@ -974,7 +977,12 @@ fn message_from_the_card(press_message: impl FnOnce(&mut Session, (f64, f64, f64
 #[test]
 fn a_persons_card_offers_everyone_here() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = crate::common::headless(Options::default());
+    let mut session = crate::common::headless(Options {
+        // The person's presence comes over the app wire, as it does on a desktop they signed in
+        // on: who is here is what the card shows.
+        sync: Some(crate::common::untethered(crate::common::PERSON)),
+        ..Options::default()
+    });
     ada_arrives(&mut session);
     press_faces(&mut session);
     press_named(&mut session, "Ada");
