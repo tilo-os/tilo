@@ -24,8 +24,7 @@ use crate::workspace_membership::WorkspaceMembershipCommand;
 /// The map of the workspace document that keeps what each call allows, by channel.
 pub(crate) const CALLS: &str = "calls_v1";
 
-/// What each call allows, by channel, and the person each member device is.
-pub type CallGate = (BTreeMap<String, CallRule>, BTreeMap<[u8; 32], String>);
+use runtime_collab::wire::shell::view::CallGate;
 
 impl StatePeer {
     /// Apply a call command; `None` for every other command.

@@ -52,7 +52,6 @@ mod app_versions;
 mod calls;
 pub(crate) use app_versions::{APP_VERSIONS, apps_in_map, with_installed_apps};
 pub use app_versions::{InstalledApp, WorkspaceApps};
-pub use calls::CallGate;
 pub(crate) mod package_registries;
 pub(crate) mod package_trust;
 pub use package_registries::{CHANNELS, PackageRegistry};
@@ -116,7 +115,6 @@ pub use checkpoints::{CHECKPOINT_CHECKS_KEY, CheckpointCheck};
 mod compaction_set;
 mod quarantine;
 mod sealed_compaction;
-pub use quarantine::Quarantined;
 mod sealed_history;
 mod unsent_bases;
 pub use sealed_compaction::{

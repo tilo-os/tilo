@@ -1,13 +1,15 @@
 //! How a workspace this device holds stands for its person
-//! ([`tilo_peer_state::workspace_view::WorkspaceReading`]), read off the replica it keeps: what the
+//! ([`runtime_collab::wire::shell::WorkspaceReading`]), read off the replica it keeps: what the
 //! device's daemon publishes to its person's shell.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use collab_types::signer::DeviceSigner;
+use runtime_collab::wire::shell::{
+    DeviceChoiceReading, Holder, Hosting, NotDeletable, Part, WorkspaceReading,
+};
 use tilo_desktop_model::WorkspaceId;
 use tilo_peer_state::StatePeer;
-use tilo_peer_state::workspace_view::{Holder, Hosting, NotDeletable, WorkspaceReading};
 use tilo_workspace_join::Role;
 
 /// Who a reading is for: the device's person, the device, and what signs as it.
@@ -243,7 +245,7 @@ impl HostElsewhere {
 }
 
 /// `part` of the workspace `peer` holds, read for the device `device` and encoded as the shell
-/// reads it ([`tilo_peer_state::workspace_view::Part`]).
+/// reads it ([`runtime_collab::wire::shell::Part`]).
 ///
 /// # Errors
 /// The part does not encode.
@@ -251,9 +253,9 @@ pub fn part(
     peer: &StatePeer,
     person: [u8; 32],
     device: [u8; 32],
-    part: tilo_peer_state::workspace_view::Part,
+    part: runtime_collab::wire::shell::Part,
 ) -> Result<Vec<u8>, serde_json::Error> {
-    use tilo_peer_state::workspace_view::{CallGateReading, Part};
+    use runtime_collab::wire::shell::{CallGateReading, Part};
     let now = tilo_clock::wall();
     match part {
         Part::Revocations => serde_json::to_vec(&peer.revocations()),
@@ -278,7 +280,6 @@ pub fn part(
         ),
         Part::Devices => {
             use crate::workspaces::person_workspace::devices::{DEVICES, Devices, KeyKind};
-            use tilo_peer_state::workspace_view::DeviceChoiceReading;
             let devices = peer
                 .document(DEVICES.0, DEVICES.1)
                 .and_then(|bytes| tilo_resource::Replica::<Devices>::load(&bytes).ok())

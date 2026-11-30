@@ -121,7 +121,7 @@ impl Admitted {
             )
             .await
             .unwrap();
-        let invitation = join::encode_invitation_text(&invitation.signed_invitation);
+        let invitation = tilo_workspace_join::encode_invitation_text(&invitation.signed_invitation);
         let directory = tempfile::tempdir().unwrap();
         let owner =
             tilo_peer_state::owner::open_file(&directory.path().join("joined-workspaces.json"))

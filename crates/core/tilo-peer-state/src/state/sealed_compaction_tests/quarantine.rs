@@ -3,7 +3,8 @@
 //! brings it back through the same admission every write takes.
 
 use super::*;
-use crate::{AdmissionError, NotAdmitted, Quarantined};
+use crate::{AdmissionError, NotAdmitted};
+use runtime_collab::wire::shell::view::Quarantined;
 
 const OTHER: &str = "tab:2";
 

@@ -90,7 +90,7 @@ async fn a_computer_joins_a_public_workspace_through_its_open_entry() {
     let joining = || async {
         tilo_test_env::within(
             "the entry answers",
-            crate::device::shell::listed(&own, tilo_peer_state::workspace_view::JOIN, &asked),
+            crate::device::shell::listed(&own, runtime_collab::wire::shell::JOIN, &asked),
         )
         .await
         .map(|joined| {

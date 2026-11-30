@@ -10,10 +10,29 @@
 
 use std::collections::BTreeMap;
 
-use crate::join::Role;
+use collab_types::Role;
 use serde::{Deserialize, Serialize};
 use tilo_action_policy::WorkspacePolicy;
 use tilo_workspace_join::{Member, MemberList};
+
+/// What a workspace's calls allow: the rule of each channel, and the person of each member
+/// device (by device key).
+pub type CallGate = (
+    BTreeMap<String, collab_types::calls::CallRule>,
+    BTreeMap<[u8; 32], String>,
+);
+
+/// A record whose stored sealed history this device refused when it opened the workspace, and
+/// why: its history is not read until a device of the workspace sends it again whole.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Quarantined {
+    /// The app whose record it is.
+    pub app: String,
+    /// The record.
+    pub record: String,
+    /// What the stored history failed: the check's own words.
+    pub reason: String,
+}
 
 /// The person's workspaces on this device: a list of [`Listed`].
 pub const LIST: &str = "account/workspaces";
@@ -39,7 +58,7 @@ pub const BRANCH: &str = "branch";
 pub const DELETE: &str = "delete";
 
 /// A workspace's action that writes one change to its people and settings, signed as the device
-/// that asks: `{command}`, a [`crate::workspace_membership::WorkspaceMembershipCommand`]. The
+/// that asks: `{command}`, a the workspace membership command. The
 /// workspace's admission decides it, as it decides every member's change.
 pub const MEMBERSHIP: &str = "membership";
 
@@ -87,7 +106,7 @@ pub enum Part {
     /// What its calls allow and whose each member device is, a [`CallGateReading`].
     CallGate,
     /// Where the devices keeping it are reached, as each signed it: a list of
-    /// [`crate::join::TransportHint`].
+    /// [`tilo_workspace_join::TransportHint`].
     Keeping,
     /// The apps the workspace runs, each its id and, where it names one it runs no version of
     /// yet, the reason: a list of pairs.
@@ -146,15 +165,15 @@ pub struct CallGateReading {
 }
 
 impl CallGateReading {
-    /// The gate as [`crate::CallGate`] holds it.
+    /// The gate as [`CallGate`] holds it.
     #[must_use]
-    pub fn gate(self) -> crate::CallGate {
+    pub fn gate(self) -> CallGate {
         (self.rules, self.persons.into_iter().collect())
     }
 }
 
-impl From<crate::CallGate> for CallGateReading {
-    fn from((rules, persons): crate::CallGate) -> Self {
+impl From<CallGate> for CallGateReading {
+    fn from((rules, persons): CallGate) -> Self {
         Self {
             rules,
             persons: persons.into_iter().collect(),
@@ -278,9 +297,9 @@ pub struct WorkspaceReading {
     pub write_refusals: Vec<neighbour_wire::WriteRefusal>,
     /// The records whose stored history the device refused when it opened the workspace, with
     /// why: not read until a device of the workspace sends their history again
-    /// ([`crate::StatePeer::quarantined`]).
+    /// (the quarantined records).
     #[serde(default)]
-    pub quarantined: Vec<crate::Quarantined>,
+    pub quarantined: Vec<Quarantined>,
     /// When the links out of it lapse, in nanoseconds since the Unix epoch: whoever redeems one
     /// dials this device while one is open.
     pub open_links: Vec<u64>,

@@ -164,7 +164,7 @@ fn a_follower_reads_a_workspace_founded_after_it_subscribed() {
             }
         })
         .expect("the runtime runs");
-    let reading: tilo_peer_state::workspace_view::WorkspaceReading =
+    let reading: runtime_collab::wire::shell::WorkspaceReading =
         serde_json::from_slice(&reading).expect("a standing reads");
     assert_eq!(
         reading.id, id,

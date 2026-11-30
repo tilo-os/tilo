@@ -347,7 +347,7 @@ mod tests {
             [9; 32],
             Arc::new(NoAsks),
         );
-        let standing = tilo_peer_state::workspace_view::WorkspaceReading {
+        let standing = runtime_collab::wire::shell::WorkspaceReading {
             id: id.to_owned(),
             hosting: Some(tilo_session_client::workspace_view::Hosting {
                 host: "Their laptop".to_owned(),
@@ -357,7 +357,7 @@ mod tests {
             ..Default::default()
         };
         view.apply(
-            &tilo_peer_state::workspace_view::resource(id),
+            &runtime_collab::wire::shell::resource(id),
             Some(&serde_json::to_string(&standing).expect("a standing")),
         )
         .expect("the standing reads");

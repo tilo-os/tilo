@@ -998,7 +998,7 @@ impl TestDaemon {
         let id = workspace.to_string();
         self.view
             .apply(
-                &tilo_peer_state::workspace_view::resource(&id),
+                &runtime_collab::wire::shell::resource(&id),
                 Some(&serde_json::to_string(&reading).expect("a reading encodes")),
             )
             .expect("the view reads the workspace");
@@ -1503,7 +1503,7 @@ impl tilo_actions::remote::ActionProvider for GovernanceCall {
             let workspace = workspace.to_owned();
             // A change to the workspace's people and settings is the device's own, signed with
             // its key, as the daemon's shell answers it.
-            if request.target.address.action == tilo_peer_state::workspace_view::MEMBERSHIP {
+            if request.target.address.action == runtime_collab::wire::shell::MEMBERSHIP {
                 let command: Result<
                     tilo_peer_state::workspace_membership::WorkspaceMembershipCommand,
                     String,

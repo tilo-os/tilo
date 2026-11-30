@@ -749,7 +749,7 @@ async fn a_computer_holding_the_root_alone_has_no_workspace_of_the_persons() {
 /// keys, and it reads back as it was.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_founded_workspaces_standing_crosses_as_json() {
-    use tilo_peer_state::workspace_view::WorkspaceReading;
+    use runtime_collab::wire::shell::WorkspaceReading;
     use tilo_workspace_service::workspaces::standing;
 
     let (own, _directory, _, cert, _) = ServiceWorkspaces::test_of_person().await;

@@ -1381,10 +1381,10 @@ fn the_shell_the_daemon_starts_reaches_its_workspaces_and_no_other_process_of_th
         );
         let listed = shell
             .standing()
-            .snapshot(tilo_peer_state::workspace_view::LIST)
+            .snapshot(runtime_collab::wire::shell::LIST)
             .await
             .unwrap();
-        let listed: Vec<tilo_peer_state::workspace_view::Listed> =
+        let listed: Vec<runtime_collab::wire::shell::Listed> =
             serde_json::from_str(&listed.reading.expect("the workspace list reads")).unwrap();
         assert!(
             listed

@@ -767,8 +767,8 @@ fn tilo_do_and_an_agent_reach_what_the_session_serves_at_the_daemons_socket() {
                     RemoteActionTarget {
                         provider: tilo_action_policy::agent_answers::ACCOUNT_APP.into(),
                         address: ActionAddress::new(
-                            tilo_peer_state::workspace_view::LIST,
-                            tilo_peer_state::workspace_view::CREATE,
+                            runtime_collab::wire::shell::LIST,
+                            runtime_collab::wire::shell::CREATE,
                         ),
                     },
                     first,

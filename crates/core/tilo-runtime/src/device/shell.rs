@@ -20,6 +20,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use collab_types::signer::DeviceSigner;
+use runtime_collab::wire::shell::{
+    BRANCH, CREATE, DELETE, FIRST, JOIN, LIST, Listed, MEMBERSHIP, PLACE, Part, RENAME, SHOW,
+    UNLIST, part as part_resource, resource,
+};
 use runtime_collab::wire::{Event, Receipt};
 use serde_json::{Map, Value};
 use tilo_actions::InvocationUpdate;
@@ -30,10 +34,6 @@ use tilo_actions::remote::{
 use tilo_app_host::services::{PublishedResources, Reading, ResourceWatch};
 use tilo_app_host::shell::{ShellActions, ShellCaller, ShellDispatch, ShellLinks, ShellServices};
 use tilo_desktop_model::WorkspaceId;
-use tilo_peer_state::workspace_view::{
-    BRANCH, CREATE, DELETE, FIRST, JOIN, LIST, Listed, MEMBERSHIP, PLACE, Part, RENAME, SHOW,
-    UNLIST, part as part_resource, resource,
-};
 use tilo_server_protocol::servers::person_workspace_id;
 use tilo_user_identity::DeviceCert;
 use tilo_workspace_service::device_documents::{ServiceDocuments, ServiceWrites};

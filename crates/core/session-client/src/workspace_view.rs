@@ -1,5 +1,5 @@
 //! The person's workspaces as the desktop reads them: how each one stands, as the device's daemon
-//! publishes it (`tilo_peer_state::workspace_view`), and the asks the desktop makes of them
+//! publishes it (`runtime_collab::wire::shell`), and the asks the desktop makes of them
 //! through the daemon.
 //!
 //! The desktop keeps no copy of any workspace. It watches the daemon's readings and holds the
@@ -13,21 +13,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub use runtime_collab::wire::shell::{
+    CREATE, DeviceChoiceReading, Holder, Hosting, LIST, Listed, NotDeletable, PLACE, Part, RENAME,
+    SHOW, UNLIST, WorkspaceReading,
+};
+use runtime_collab::wire::shell::{CallGateReading, part_of, workspace_of};
 use tilo_action_policy::WorkspacePolicy;
 use tilo_desktop_model::WorkspaceId;
 use tilo_lock::MutexRecover as _;
-use tilo_peer_state::workspace_view::{CallGateReading, part_of, workspace_of};
-pub use tilo_peer_state::workspace_view::{
-    DeviceChoiceReading, Holder, Hosting, LIST, Listed, NotDeletable, PLACE, Part, RENAME, SHOW,
-    UNLIST, WorkspaceReading,
-};
 use tilo_server_protocol::device_tickets::{ISSUE, target as device_ticket};
 use tilo_server_protocol::workspaces::{HOST_ACTIONS_PROVIDER, HOST_WORKSPACES_RESOURCE};
 use tilo_workspace_join::{Member, MemberList, Role};
 
 use crate::engine::ServiceAnswer;
 
-pub use tilo_peer_state::workspace_view::MEMBERSHIP;
+pub use runtime_collab::wire::shell::MEMBERSHIP;
 
 /// The daemon's actions, as the desktop asks them: what changes a workspace, founds, joins or
 /// leaves one, and what its key access, membership and the host answer.
@@ -233,7 +233,7 @@ impl WorkspaceView {
     /// What `workspace`'s calls allow and whose each member device is; nothing for a workspace
     /// the daemon has not said of.
     #[must_use]
-    pub fn call_gate(&self, workspace: &str) -> tilo_peer_state::CallGate {
+    pub fn call_gate(&self, workspace: &str) -> runtime_collab::wire::shell::CallGate {
         WorkspaceId::parse(workspace)
             .and_then(|id| self.part::<CallGateReading>(id, Part::CallGate))
             .unwrap_or_default()
@@ -494,7 +494,7 @@ impl WorkspaceView {
             .asks
             .account(
                 LIST,
-                tilo_peer_state::workspace_view::CREATE,
+                runtime_collab::wire::shell::CREATE,
                 serde_json::Map::from_iter([
                     ("name".to_owned(), name.into()),
                     ("id".to_owned(), workspace.to_string().into()),
@@ -520,7 +520,7 @@ impl WorkspaceView {
     ) -> impl std::future::Future<Output = Result<(WorkspaceId, String), String>> + use<> {
         let asked = self.asks.account(
             LIST,
-            tilo_peer_state::workspace_view::FIRST,
+            runtime_collab::wire::shell::FIRST,
             serde_json::Map::new(),
         );
         async move {

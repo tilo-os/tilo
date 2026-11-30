@@ -154,8 +154,8 @@ impl WorkspaceNodeActions for WorkspaceNodes {
 mod tests {
     use std::sync::mpsc;
 
+    use runtime_collab::wire::shell::{WorkspaceReading, resource};
     use tilo_actions::remote::{InvokeRequest, PendingPoll};
-    use tilo_peer_state::workspace_view::{WorkspaceReading, resource};
     use tilo_session_client::engine::ServiceAnswer;
     use tilo_session_client::workspace_view::ShellAsks;
 

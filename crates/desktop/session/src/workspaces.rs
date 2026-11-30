@@ -641,8 +641,8 @@ impl crate::Shared {
             "join: the join is presented to the device's daemon"
         );
         let asked = view.ask_account(
-            tilo_peer_state::workspace_view::LIST,
-            tilo_peer_state::workspace_view::JOIN,
+            runtime_collab::wire::shell::LIST,
+            runtime_collab::wire::shell::JOIN,
             arguments,
         );
         self.directory_store

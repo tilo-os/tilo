@@ -1224,7 +1224,7 @@ pub fn admit(
         invocation: tilo_actions::InvocationId::new(),
         target: RemoteActionTarget::workspace_governance(
             workspace,
-            tilo_peer_state::workspace_view::MEMBERSHIP,
+            runtime_collab::wire::shell::MEMBERSHIP,
         ),
         argument: InvokeArgument::Json(arguments),
         context: None,
@@ -1263,8 +1263,8 @@ pub fn found_workspace(
     let target = RemoteActionTarget {
         provider: tilo_action_policy::agent_answers::ACCOUNT_APP.to_owned(),
         address: tilo_actions::ActionAddress::new(
-            tilo_peer_state::workspace_view::LIST.to_owned(),
-            tilo_peer_state::workspace_view::CREATE.to_owned(),
+            tilo_session_client::workspace_view::LIST.to_owned(),
+            tilo_session_client::workspace_view::CREATE.to_owned(),
         ),
     };
     let arguments = Map::from_iter([

@@ -48,7 +48,7 @@ impl HeldWorkspace {
         Listed {
             peer: (&self.peer.0).into(),
             host: &self.host,
-            workspace_id: join::WorkspaceId::parse(WORKSPACE).unwrap(),
+            workspace_id: tilo_workspace_join::WorkspaceId::parse(WORKSPACE).unwrap(),
             generation: self.generation,
             governance_messages: None,
         }
@@ -249,7 +249,7 @@ fn a_device_whose_certificate_expires_while_it_runs_keeps_its_membership() {
     let joined_at = SystemTime::now();
     let joined_ns = tilo_peer_state::fixture::ns(joined_at);
     let owner_copy = JoinAnswer(MemoryWorkspaces::new(&device, &key, joined_at));
-    let workspace_id = join::WorkspaceId::parse(WORKSPACE).unwrap();
+    let workspace_id = tilo_workspace_join::WorkspaceId::parse(WORKSPACE).unwrap();
     let hint = WorkspaceDeviceHintV1 {
         version: 1,
         holds_keys: true,
@@ -289,7 +289,7 @@ fn a_device_whose_certificate_expires_while_it_runs_keeps_its_membership() {
         hint.clone(),
         joined_at,
     );
-    let verified = join::decode_and_verify_invitation(
+    let verified = tilo_workspace_join::decode_and_verify_invitation(
         &issued.signed_invitation,
         Some(first.user_public_key),
         &RevocationList::new(),
@@ -299,7 +299,7 @@ fn a_device_whose_certificate_expires_while_it_runs_keeps_its_membership() {
     let JoinTransportResponse::Challenge(challenge) = answer(
         &owner_copy,
         first.device_public_key,
-        JoinTransportRequest::Challenge(join::JoinChallengeRequest {
+        JoinTransportRequest::Challenge(tilo_workspace_join::JoinChallengeRequest {
             signed_invitation: issued.signed_invitation.clone(),
             device_cert: first.clone(),
             request_id: [95; 32],
@@ -308,7 +308,7 @@ fn a_device_whose_certificate_expires_while_it_runs_keeps_its_membership() {
     ) else {
         panic!("the host challenges the slot");
     };
-    let redemption = join::verify_connection_redemption(
+    let redemption = tilo_workspace_join::verify_connection_redemption(
         &issued.signed_invitation,
         &first,
         [95; 32],
@@ -325,8 +325,8 @@ fn a_device_whose_certificate_expires_while_it_runs_keeps_its_membership() {
         joined_at,
     )
     .unwrap();
-    let complete = join::JoinCompleteRequest {
-        proof: join::sign_join_proof(challenge.challenge, &slot_key).unwrap(),
+    let complete = tilo_workspace_join::JoinCompleteRequest {
+        proof: tilo_workspace_join::sign_join_proof(challenge.challenge, &slot_key).unwrap(),
         admission,
     };
     let member_path = directory.path().join("member.json");
@@ -372,12 +372,14 @@ fn a_device_whose_certificate_expires_while_it_runs_keeps_its_membership() {
         answer(
             &owner_copy,
             slot_key.verifying_key().to_bytes(),
-            JoinTransportRequest::MembershipChallenge(join::MembershipChallengeRequest {
-                workspace_id,
-                device_cert: device_cert.clone(),
-                request_id: [seed; 32],
-                delegation: None,
-            }),
+            JoinTransportRequest::MembershipChallenge(
+                tilo_workspace_join::MembershipChallengeRequest {
+                    workspace_id,
+                    device_cert: device_cert.clone(),
+                    request_id: [seed; 32],
+                    delegation: None,
+                },
+            ),
             later,
         )
     };
@@ -391,8 +393,8 @@ fn a_device_whose_certificate_expires_while_it_runs_keeps_its_membership() {
     let JoinTransportResponse::MembershipComplete(renewal) = answer(
         &owner_copy,
         slot_key.verifying_key().to_bytes(),
-        JoinTransportRequest::MembershipComplete(join::MembershipCompleteRequest {
-            proof: collab_types::signer::answered_now(join::sign_membership_proof(
+        JoinTransportRequest::MembershipComplete(tilo_workspace_join::MembershipCompleteRequest {
+            proof: collab_types::signer::answered_now(tilo_workspace_join::sign_membership_proof(
                 challenge.challenge,
                 &slot_key,
             ))

@@ -80,12 +80,10 @@ pub mod store;
 pub mod transport;
 mod verified_certificate;
 pub mod workspace;
-pub use state::CallGate;
 pub use state::ChangeRefused;
 pub use state::DocumentKeysBasis;
 /// A state of a workspace's governance, kept to ask which heads it holds.
 pub use state::GovernanceHeads;
-pub use state::Quarantined;
 pub use state::WorkspaceApps;
 pub use state::mail_send_lease;
 pub use state::{
@@ -130,7 +128,6 @@ pub mod outbox;
 pub mod owner;
 mod vouched;
 pub mod workspace_documents;
-pub mod workspace_view;
 
 pub mod durability;
 

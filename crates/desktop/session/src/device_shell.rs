@@ -13,9 +13,9 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use runtime_collab::ShellClient;
+use runtime_collab::wire::shell::{LIST, Listed, Part, part as part_resource, resource};
 use tilo_actions::remote::{InvokeRequest, RemoteActionTarget};
 use tilo_lock::MutexRecover as _;
-use tilo_peer_state::workspace_view::{LIST, Listed, Part, part as part_resource, resource};
 use tilo_session_client::engine::ServiceAnswer;
 use tilo_session_client::workspace_view::{ShellAsks, WorkspaceView};
 

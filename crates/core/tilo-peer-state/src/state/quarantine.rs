@@ -10,25 +10,13 @@
 //! watermark again, the record leaves quarantine and its new history is what is stored.
 //!
 //! Which records are set aside, and why, is part of how the workspace stands for its person
-//! ([`crate::workspace_view::WorkspaceReading::quarantined`]).
+//! (the published reading's quarantined records).
 use super::backend::{SealedLog, StoredDocument};
 use super::sealed_history::Refused;
 use super::{Route, StatePeer};
-use serde::{Deserialize, Serialize};
+use runtime_collab::wire::shell::view::Quarantined;
 use std::collections::BTreeMap;
 use std::sync::Arc;
-
-/// A record whose stored sealed history this replica refused when it restored, and why: its
-/// history is not read until a device of the workspace sends it again whole.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Quarantined {
-    /// The app whose record it is.
-    pub app: String,
-    /// The record.
-    pub record: String,
-    /// What the stored history failed: the check's own words.
-    pub reason: String,
-}
 
 /// A record's stored sealed history set aside, as it was stored, and why.
 pub(super) struct Quarantine {

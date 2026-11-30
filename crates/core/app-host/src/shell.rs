@@ -6,7 +6,7 @@
 //! connection is answered from [`ShellServices`]: the device's own documents, read for the device
 //! and written as it (the daemon signs and seals them with the device's key), every action through
 //! the device's one dispatch as its person ([`ShellActions`]), and the workspaces' standing as
-//! published resources ([`tilo_peer_state::workspace_view`]). The providers the shell serves are
+//! published resources ([`runtime_collab::wire::shell`]). The providers the shell serves are
 //! registered with that dispatch for as long as its link lasts.
 
 use std::future::Future;
@@ -496,7 +496,7 @@ pub struct ShellServices {
     pub document_writes: Arc<dyn Fn() -> DocumentWrites + Send + Sync>,
     /// The device's one dispatch, as the shell's person reaches it.
     pub actions: Arc<dyn ShellActions>,
-    /// The workspaces' standing ([`tilo_peer_state::workspace_view`]), watched as published resources.
+    /// The workspaces' standing ([`runtime_collab::wire::shell`]), watched as published resources.
     pub standing: Arc<dyn PublishedResources>,
     /// The resources this device's services publish to the apps attached to it (its server
     /// settings): the shell link reads and changes them as the app it names, so a session's apps

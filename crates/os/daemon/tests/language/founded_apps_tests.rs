@@ -208,8 +208,8 @@ fn founds_and_answers(runtime: &tokio::runtime::Runtime, shell: &runtime_collab:
             tilo_actions::remote::RemoteActionTarget {
                 provider: tilo_action_policy::agent_answers::ACCOUNT_APP.into(),
                 address: tilo_actions::ActionAddress::new(
-                    tilo_peer_state::workspace_view::LIST,
-                    tilo_peer_state::workspace_view::CREATE,
+                    runtime_collab::wire::shell::LIST,
+                    runtime_collab::wire::shell::CREATE,
                 ),
             },
             first,

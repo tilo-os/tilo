@@ -197,7 +197,7 @@ impl Desktop {
             )
             .await
             .expect("the workspace's holder issues an invitation");
-        join::encode_invitation_text(&issued.signed_invitation)
+        tilo_workspace_join::encode_invitation_text(&issued.signed_invitation)
     }
 
     /// Redeem `invitation` with the desktop that issued it over the network and

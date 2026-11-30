@@ -42,6 +42,9 @@ ed25519-dalek.workspace = true
 base64.workspace = true
 web-time = { version = "1", features = ["serde"] }
 collab-types = { package = "tilo-collab-types", path = "../collab-types" }
+# The shell wire's document and workspace-reading shapes, and the traits a device's own roles
+# read and write through. Portable vocabulary only: a page builds it too.
+runtime-collab = { package = "tilo-runtime-collab", path = "../runtime-collab", default-features = false }
 collab-admission = { package = "tilo-collab-admission", path = "../collab-admission" }
 # A record is published under an app id, in the one spelling apps use.
 tilo-app-id = { path = "../tilo-app-id" }

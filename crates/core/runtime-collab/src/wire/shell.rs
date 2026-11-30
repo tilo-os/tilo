@@ -10,7 +10,7 @@
 //! runs as, is not the shell. A shell connection asks six things of the daemon:
 //!
 //! - the documents of the workspaces the device holds, read for the device itself and written as
-//!   it: [`ShellCall`] carries what `tilo_peer_state::workspace_documents::DeviceDocuments` and
+//!   it: [`ShellCall`] carries what the device's document service and
 //!   `DeviceWrites` ask, and the daemon signs and seals each write with the device's key, so the
 //!   shell holds no key of any workspace;
 //! - any action, as the person, as a `tilo_actions::remote::RemoteActionFrame` the daemon's one
@@ -35,6 +35,14 @@
 //! handle or its link.
 
 use serde::{Deserialize, Serialize};
+
+pub mod view;
+
+pub use view::{
+    BRANCH, CREATE, CallGate, CallGateReading, DELETE, FIRST, Holder, Hosting, JOIN, LIST, Listed,
+    MEMBERSHIP, NotDeletable, Part, Quarantined, WorkspaceReading, part, part_of, resource,
+    workspace_of,
+};
 
 /// What a shell link opens with, before its first call: as long as an app's launch marker, which
 /// it is told apart from. The one-use secret the daemon made for the link follows it.
@@ -956,7 +964,7 @@ pub enum ShellReply {
     /// A [`ShellCall::Workspaces`].
     Workspaces(Vec<String>),
     /// A [`ShellCall::Write`]: the workspace holds it, or why it took nothing of it, as
-    /// `tilo_peer_state::owner::WriteRefusal` JSON.
+    /// `WriteRefusal` JSON.
     Written(Result<(), String>),
     /// A [`ShellCall::Served`]: `Ok` once the serving device holds each write, `Err` with why it
     /// refused one. `None` when the workspace has no serving device to ask: one the device keeps
