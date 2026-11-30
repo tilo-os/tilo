@@ -701,11 +701,36 @@ impl Apply for SystemdApply {
     }
 
     fn joined_person(&mut self, uid: u32) -> Result<(), DaemonError> {
-        run(
-            "tell the daemon whose account the machine's person is",
-            Command::new("/usr/bin/tilo").args(["do", "seats#joined", &format!("uid={uid}")]),
-        )
-        .map(drop)
+        use std::io::{BufRead as _, Write as _};
+        let socket = Path::new(tilo_machine::DAEMON_SOCKETS).join(tilo_machine::DAEMON_NATIVE);
+        let fail = |detail: String| DaemonError::Apply {
+            step: "tell the daemon whose account the machine's person is".into(),
+            detail,
+        };
+        // The seats' action as root calls it on the daemon's native endpoint, as `pam_tilo` says
+        // who signed in.
+        let request = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "tilo_do",
+                "arguments": {"path": "seats#joined", "args": {"uid": uid}}}});
+        let stream = std::os::unix::net::UnixStream::connect(&socket)
+            .map_err(|error| fail(format!("{}: {error}", socket.display())))?;
+        let mut line = String::new();
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(30)))
+            .and_then(|()| writeln!(&stream, "{request}"))
+            .and_then(|()| std::io::BufReader::new(&stream).read_line(&mut line))
+            .map_err(|error| fail(format!("{}: {error}", socket.display())))?;
+        let answer: serde_json::Value = serde_json::from_str(&line)
+            .map_err(|error| fail(format!("the daemon answered {line:?}: {error}")))?;
+        let refused = answer
+            .get("result")
+            .and_then(|result| result.get("isError"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+        if answer.get("error").is_some() || refused {
+            return Err(fail(format!("the daemon refused: {answer}")));
+        }
+        Ok(())
     }
 
     fn remove_user(&mut self, user: &str) -> Result<(), DaemonError> {

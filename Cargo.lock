@@ -17341,6 +17341,7 @@ dependencies = [
  "tilo-device-protocol",
  "tilo-files",
  "tilo-identity",
+ "tilo-machine",
  "tilo-package-store",
  "tilo-paths",
  "tilo-runtime-bundle",
