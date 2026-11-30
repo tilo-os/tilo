@@ -984,6 +984,13 @@ mod tests {
                 )
                 .await
                 .expect("this device's own workspace service opens");
+            // This device founds its person's workspaces: their own workspace, which names it
+            // as the device that does, is founded before any other.
+            tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+                service.workspaces(),
+            )
+            .await
+            .expect("this device founds its person's own workspace");
             let invitation = service
                 .place_own_workspace(workspace, "Shell", cert)
                 .await
