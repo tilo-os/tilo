@@ -1644,10 +1644,12 @@ impl Sync {
         // Reading the changes a chunk holds beyond what the peer has walks that chunk's
         // document, and a folder written into in bulk has many chunks to walk: it goes to the
         // blocking pool, so the workers answering the holder's clients and the agents stay free.
+        let encoding = Instant::now();
         let writes = in_turns(&self.namespace, due, 1, |namespace, (chunk, sent)| {
             namespace.document_write(chunk, &sent, WRITE_BUDGET)
         })
         .await;
+        let encoding = encoding.elapsed();
         let writes = match writes {
             Ok(writes) => writes,
             Err(error) => {
@@ -1655,6 +1657,9 @@ impl Sync {
                 return;
             }
         };
+        let chunks = writes.len();
+        let carried: usize = writes.iter().map(|write| write.changes.len()).sum();
+        let sending = Instant::now();
         let (mut more, mut unsent) = (false, 0_usize);
         for write in writes {
             // What the write carries, not what the namespace holds now: the mount keeps
@@ -1682,6 +1687,14 @@ impl Sync {
         }
         self.unsent = unsent;
         self.dirty_since = (waiting || more).then_some(since);
+        tracing::debug!(
+            target: "tilo_fs::speed",
+            chunks,
+            bytes = carried,
+            ?encoding,
+            sending = ?sending.elapsed(),
+            "a pass of the tree's sync sent what changed"
+        );
     }
 
     /// The chunks of `dirty` that can go out now, with the heads each was last handed to the

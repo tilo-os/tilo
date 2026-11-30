@@ -38,11 +38,23 @@ impl TreeSync {
         acting: Option<tilo_actions::ActionContext>,
         change: impl FnOnce(&mut crate::namespace::Namespace) -> Result<R, String>,
     ) -> Result<R, String> {
+        let opened = std::time::Instant::now();
         self.wait_open(CHANGE_OPEN_WITHIN).await?;
+        let opened = opened.elapsed();
+        let built = std::time::Instant::now();
         let changed = self.change_now(acting, change)?;
+        let built = built.elapsed();
         self.whole.store(true, std::sync::atomic::Ordering::Relaxed);
         self.wake.notify_waiters();
+        let sent = std::time::Instant::now();
         self.wait_sent(CHANGE_SENT_WITHIN).await?;
+        tracing::debug!(
+            target: "tilo_fs::speed",
+            ?opened,
+            ?built,
+            sent = ?sent.elapsed(),
+            "a change of the tree was made here and went out"
+        );
         Ok(changed)
     }
 
