@@ -1,8 +1,11 @@
-//! Who holds an app's connection, as its owner meets it: their first start here holds the
-//! connections that ran before anyone recorded a holder, so Mail keeps running as theirs; one
-//! they let go stays stopped, however often the services start again, and Settings reads it as
-//! nobody's, until their Reconnect holds it and its program starts again. Only the device's own
-//! person holds one: another member, their agent, or another app is refused in words.
+//! Who holds an app's connection, as its owner meets it: their first start holds the connections
+//! that ran before anyone recorded a holder, once for the workspace, so Mail keeps running as
+//! theirs; one they let go stays stopped, however often and on whichever of their devices the
+//! services start again, and Settings reads it as nobody's, until their Reconnect holds it and
+//! its program starts again. A workspace made after the start has its connections held by its
+//! person's connect of an account. Settings lists only the connections that have something
+//! connected. Only the device's own person holds one: another member, their agent, or another
+//! app is refused in words.
 
 #![allow(
     clippy::unwrap_used,
@@ -12,12 +15,15 @@
 )]
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use collab_types::WorkspaceId;
+use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 use tilo_actions::remote::{ActionCallError, Caller};
-use tilo_app_id::apps::{MAIL, SETTINGS};
-use tilo_user_identity::DeviceCert;
+use tilo_app_id::apps::{CALENDAR, MAIL, SETTINGS};
+use tilo_dav::discovery::CalendarCollection;
+use tilo_user_identity::{DeviceCapabilities, DeviceCert};
 use tilo_workspace_records::accounts as workspace_accounts;
 use tilo_workspace_service::work::{
     HostConnections, Ineligible, NotTaken, Order, StartRefusal, Turn, connection_delegate,
@@ -25,7 +31,10 @@ use tilo_workspace_service::work::{
 };
 use tilo_workspace_service::workspaces::actions::ServiceWorkspaceActions;
 
-use crate::fixtures::{TestHost, admit, caller, hosted, hosting_device, test_host};
+use crate::fixtures::{
+    TestHost, admit, caller, device_cert, hosted, hosting_device, member_service, shared_with,
+    test_host,
+};
 use crate::person_vault::vault_tests::ask_at;
 
 /// Takes a turn without waiting for any other device.
@@ -65,6 +74,9 @@ impl HostConnections for MailHere {
     fn stop(&self, _: &str, _: &str) {}
 }
 
+/// The mail account the owner's workspace keeps.
+const ACCOUNT: &str = "owner@example.test";
+
 /// The owner's workspace, kept on their own device, which runs Mail.
 struct Owned {
     workspaces: crate::PersonServices,
@@ -77,7 +89,19 @@ struct Owned {
 }
 
 impl Owned {
+    /// The workspace, with a mail account Mail's connection serves.
     async fn new() -> Self {
+        let owned = Self::empty().await;
+        owned
+            .workspaces
+            .keep_mail_account_as_added(&owned.workspace, ACCOUNT)
+            .await
+            .expect("the workspace keeps a mail account");
+        owned
+    }
+
+    /// The workspace, with nothing connected.
+    async fn empty() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let (key, owner) = hosting_device();
         let host = test_host(dir.path(), &key, &owner).await;
@@ -106,8 +130,8 @@ impl Owned {
 
     /// Mail's connection as the accounts reading Settings follows shows it.
     async fn shown(&self) -> Value {
-        let reading = self.workspaces.accounts_reading(&self.workspace, &[]).await;
-        reading["connections"]
+        listed(&self.workspaces, &self.workspace)
+            .await
             .as_array()
             .expect("the reading lists the connections")
             .iter()
@@ -139,6 +163,11 @@ impl Owned {
         )
         .await
     }
+}
+
+/// The connections the accounts reading Settings follows lists for `workspace`.
+async fn listed(workspaces: &crate::PersonServices, workspace: &str) -> Value {
+    workspaces.accounts_reading(workspace, &[]).await["connections"].clone()
 }
 
 /// The words `answer` refuses in.
@@ -238,4 +267,140 @@ async fn only_the_devices_own_person_holds_a_connection() {
         assert_eq!(refused(what, asked), words, "{what}");
     }
     assert_eq!(owned.holder().await, None, "nobody holds it");
+}
+
+/// A workspace with nothing connected lists no connection, held or not, though Mail is installed:
+/// Settings shows no "nobody holds" row for it. Once the workspace keeps a mail account, Mail's
+/// connection is listed, as nobody's until someone holds it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_a_connection_with_something_connected_is_listed() {
+    let owned = Owned::empty().await;
+    assert_eq!(listed(&owned.workspaces, &owned.workspace).await, json!([]));
+    owned.workspaces.adopt_connections().await;
+    assert_eq!(
+        owned.holder().await,
+        None,
+        "nothing connected, nothing adopted"
+    );
+    assert_eq!(listed(&owned.workspaces, &owned.workspace).await, json!([]));
+
+    owned
+        .workspaces
+        .keep_mail_account_as_added(&owned.workspace, ACCOUNT)
+        .await
+        .expect("the workspace keeps a mail account");
+    assert_eq!(
+        listed(&owned.workspaces, &owned.workspace).await,
+        json!([{ "app": MAIL, "held": false, "mine": false }])
+    );
+}
+
+/// The workspace adopts its connections once, whichever device of the owner's does it: the
+/// desktop adopts Mail's, the owner lets it go, and their laptop's first start after that adopts
+/// nothing, so it stays nobody's.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_connection_let_go_stays_unheld_through_another_devices_first_start() {
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let laptop = device_cert(
+        &SigningKey::from_bytes(&[1; 32]),
+        "laptop",
+        DeviceCapabilities::member(),
+    );
+    let (desktop, laptop, created, invitation) = shared_with(one.path(), "Ours", 62, laptop).await;
+    let workspace = created.workspace;
+    let on_desktop = &crate::PersonServices::of(desktop.workspaces());
+    on_desktop
+        .keep_mail_account_as_added(&workspace, ACCOUNT)
+        .await
+        .expect("the workspace keeps a mail account");
+    on_desktop.adopt_connections().await;
+    let owner = hex::encode(laptop.1.user_public_key);
+    assert_eq!(
+        connection_delegate(on_desktop, &workspace, MAIL).await,
+        Some(owner),
+        "the desktop's first start adopts Mail's connection as the owner's"
+    );
+    hold_connection(on_desktop, &workspace, MAIL, false)
+        .await
+        .expect("the owner lets Mail's connection go");
+
+    let laptop = member_service(two.path(), laptop).await;
+    laptop.workspaces().join_member(&invitation).await.unwrap();
+    let on_laptop = &crate::PersonServices::of(laptop.workspaces());
+    let reading = workspace.clone();
+    tilo_test_env::within("the adoption and the let-go reach the laptop", async move {
+        while !(on_laptop.connections_adopted(&reading).await
+            && listed(on_laptop, &reading).await
+                == json!([{ "app": MAIL, "held": false, "mine": false }]))
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+
+    on_laptop.adopt_connections().await;
+    assert_eq!(
+        connection_delegate(on_laptop, &workspace, MAIL).await,
+        None,
+        "the laptop's first start adopts nothing the workspace adopted once"
+    );
+    assert_eq!(
+        listed(on_laptop, &workspace).await,
+        json!([{ "app": MAIL, "held": false, "mine": false }])
+    );
+}
+
+/// A workspace made after the start is not adopted; the person's own connect of an account in it
+/// holds its connections, so its apps run for them with nothing else asked of them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_workspace_made_after_the_start_is_held_by_its_persons_connect() {
+    const PASSWORD: &str = "made-up-calendar-password-5813";
+    let owned = Owned::new().await;
+    owned.workspaces.adopt_connections().await;
+    owned
+        .workspaces
+        .discover_calendars_through(|server, _, password| {
+            if password != PASSWORD {
+                return Err("server rejected the saved credential".to_owned());
+            }
+            Ok(vec![CalendarCollection {
+                href: format!("{server}dav/family/"),
+                name: "Family".to_owned(),
+                read_only: false,
+            }])
+        });
+
+    let (later, later_id, service) = hosted(&owned.workspaces).await;
+    assert!(!owned.workspaces.connections_adopted(&later).await);
+    assert_eq!(
+        connection_delegate(&owned.workspaces, &later, MAIL).await,
+        None
+    );
+
+    ask_at(
+        &service,
+        later_id,
+        (&owned.owner, &caller(&owned.owner)),
+        workspace_accounts::target(workspace_accounts::ADD_CALENDAR),
+        json!({
+            "server": "dav.example.org",
+            "username": ACCOUNT,
+            "password": PASSWORD,
+            "name": "Family",
+        }),
+    )
+    .await
+    .expect("the owner connects their calendar");
+    for app in [CALENDAR, MAIL] {
+        assert_eq!(
+            connection_delegate(&owned.workspaces, &later, app).await,
+            Some(owned.owner_id()),
+            "the owner's connect holds {app}'s connection"
+        );
+    }
+    assert_eq!(
+        listed(&owned.workspaces, &later).await,
+        json!([{ "app": CALENDAR, "held": true, "mine": true }]),
+        "the calendar is connected, and no mail"
+    );
 }

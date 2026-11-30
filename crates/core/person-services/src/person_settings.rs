@@ -425,13 +425,13 @@ impl crate::PersonServices {
         // An account added from an entry of the workspace's vault is that entry's use,
         // decided at the vault as well: the same path a provider's key takes.
         if action == workspace_accounts::ADD_MAIL_WITH_ITEM {
-            self.allowed(reach, caller, Store::MAIL, action, request)
+            let reach = self
+                .allowed(reach, caller, Store::MAIL, action, request)
                 .await?;
-            return Box::pin(self.vault_use_invoke(
-                workspace_id,
-                caller,
-                certificate,
-                (&request.target, request),
+            return Box::pin(self.add_mail_with_item(
+                reach,
+                (workspace_id, caller, certificate),
+                request,
             ))
             .await;
         }
@@ -507,6 +507,30 @@ impl crate::PersonServices {
         // The person connecting an account themselves holds the workspace's connections nobody
         // holds yet, so the app that keeps the account runs for them.
         self.hold_unheld(&here, &reach, connects, &answered).await;
+        answered
+    }
+
+    /// Add the mail account `request` names from an entry of the workspace's vault, for `reach`,
+    /// allowed: a connect of an account, so its person holds the connections nobody holds.
+    async fn add_mail_with_item(
+        &self,
+        reach: tilo_workspace_service::workspaces::workspace_stores::Reach,
+        (workspace_id, caller, certificate): (
+            Option<collab_types::WorkspaceId>,
+            &Caller,
+            Option<&DeviceCert>,
+        ),
+        request: &InvokeRequest,
+    ) -> Result<Value, ActionCallError> {
+        let answered = Box::pin(self.vault_use_invoke(
+            workspace_id,
+            caller,
+            certificate,
+            (&request.target, request),
+        ))
+        .await;
+        self.hold_unheld(&reach.workspace.to_string(), &reach, true, &answered)
+            .await;
         answered
     }
 
