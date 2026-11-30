@@ -242,6 +242,7 @@ async function packApp(
 
   const bun = readFileSync(join(kit, "bun.provides"), "utf8").trim();
   const runtime = readFileSync(join(kit, "app.runtime"), "utf8").trim();
+  const native = readFileSync(join(kit, "native.required"), "utf8").trim();
   const manifest = join(dir, "manifest.toml");
   writeFileSync(
     manifest,
@@ -265,7 +266,7 @@ landlock = "strict"
 mode = "off"
 
 [sandbox.services]
-native = "required@40"
+native = "${native}"
 
 [entrypoint]
 type = "cli"

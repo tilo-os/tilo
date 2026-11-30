@@ -73,6 +73,7 @@ APP_RUNTIME=0.0.1
 #   runtimes/<version>/                 the bun runtime's signed bundle and the app runtime's,
 #                                       where TILO_RUNTIME_BUNDLE_DIR finds them installed
 #   bun.provides, app.runtime           what an app's manifest names them by
+#   native.required                     the native interface it asks for
 #   tilo-app-package                    what the suite packs and signs the app with
 #   runtimes/<tilolang version>/        the tilolang runtime bundle, which a tilolang app's
 #                                       entrypoint executes
@@ -87,6 +88,10 @@ app_kit() {
   "$bin/tilo-runtime-bundle" build --version "$APP_RUNTIME" --out "$kit/runtimes/$APP_RUNTIME" \
     --identity "$kit/publisher.json" >/dev/null
   printf 'tilo-runtime/%s\n' "$APP_RUNTIME" > "$kit/app.runtime"
+  # The native interface this tree serves, as the Discord bridge's manifest asks for it: an app of
+  # the suite's asks for the same, never a version this daemon no longer provides.
+  sed -n 's/^native = "\(required@[0-9]*\)"$/\1/p' apps/tl/discord/app.toml > "$kit/native.required"
+  test -s "$kit/native.required"
   # bun from its pinned release (os/external-assets/github-assets.tsv), baked into a runtime
   # bundle exactly as its registry package is, with the SDK's addon an app imports from it.
   work=$(mktemp -d "${TMPDIR:-/tmp}/sdk-native-kit.XXXXXX")
