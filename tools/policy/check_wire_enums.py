@@ -368,12 +368,21 @@ def diff_problems(
     return problems
 
 
+def _breaks_changed(root: Path, span: list[str]) -> bool:
+    """Whether `BREAKS` differs across `span` (so a new waiver could have been added)."""
+    out = _git(root, "diff", "--name-only", *span, "--", BREAKS.as_posix())
+    return bool(out.strip())
+
+
 def against(base: str, root: Path = ROOT, head: str | None = None) -> list[str]:
     """What the enums of `head`'s tree (or this working tree) break of `base`, from where
     the two meet: a variant `base` gained after `head` branched is no removal."""
     base = _git(root, "merge-base", base, head or "HEAD").strip()
     span = [base, head] if head else [base]
     changed, renamed = _diff_changes(root, span)
+    breaks_touched = _breaks_changed(root, span)
+    if not changed and not breaks_touched:
+        return []
     before, now = {}, {}
     for path in changed:
         if (text := _revision_text(root, f"{base}:{path}")) is not None:
@@ -386,6 +395,8 @@ def against(base: str, root: Path = ROOT, head: str | None = None) -> list[str]:
             text = current.read_text(errors="replace") if current.is_file() else None
         if text is not None:
             now[target] = wire_enums(text)
+    if not breaks_touched and not diff_problems(before, now, set(), renamed):
+        return []
     allowed = breaks(root)
     stored = stored_types(root)
     return stored_breaks(root, allowed, stored, base, renamed) + diff_problems(
@@ -431,6 +442,9 @@ def stored_breaks(
 def staged(root: Path = ROOT) -> list[str]:
     """What the enums of `root`'s index break of HEAD's tree."""
     changed, renamed = _diff_changes(root, ["--cached"])
+    breaks_touched = _breaks_changed(root, ["--cached"])
+    if not changed and not breaks_touched:
+        return []
     before, now = {}, {}
     for path in changed:
         if (text := _revision_text(root, f"HEAD:{path}")) is not None:
@@ -438,6 +452,8 @@ def staged(root: Path = ROOT) -> list[str]:
         target = renamed.get(path, path)
         if (text := _revision_text(root, f":{target}")) is not None:
             now[target] = wire_enums(text)
+    if not breaks_touched and not diff_problems(before, now, set(), renamed):
+        return []
     allowed = breaks(root)
     stored = stored_types(root)
     return stored_breaks(root, allowed, stored, "HEAD", renamed) + diff_problems(
