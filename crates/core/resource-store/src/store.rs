@@ -542,6 +542,11 @@ impl Store {
             }
             let touched = if let Some(doc) = self.docs.get(&write.doc) {
                 collab_types::touch::touched(doc, &write.doc, &write.change)
+            } else if collab_types::touch::content_of(&write.doc).is_some() {
+                // A content document's id names all it touches: nothing of it is read, so a
+                // document the batch makes is not built here only to be built again as it is
+                // judged and kept.
+                collab_types::touch::touched(&Automerge::new(), &write.doc, &write.change)
             } else {
                 let doc = made.entry(write.doc.as_str()).or_default();
                 let touched = collab_types::touch::touched(doc, &write.doc, &write.change);

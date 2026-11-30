@@ -1846,6 +1846,74 @@ mod tests {
         assert!(heads(workspaces, &workspace, "plan").await.is_empty());
     }
 
+    /// A write of several changes of a record is kept whole or not at all: one whose last change
+    /// the store refuses keeps none of the changes before it, and the record reads as it stood;
+    /// the same changes without the refused one are all kept.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_write_with_a_refused_change_keeps_none_of_its_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, workspace) = kitchen(dir.path()).await;
+        let workspaces = host.workspaces();
+        let me = caller_of(workspaces, &workspace).acting().by.clone();
+        let mut note = note(workspaces, &workspace, "plan", "Before", &me).await;
+        let founded = heads(workspaces, &workspace, "plan").await;
+        let before = note.get_heads();
+        for title in ["First", "Second"] {
+            note.put(automerge::ROOT, "title", title).unwrap();
+            commit(&mut note, &typed_by(&me));
+        }
+        let kept = note.get_heads();
+        note.put(automerge::ROOT, "title", "Published").unwrap();
+        commit(
+            &mut note,
+            &Stamp {
+                verb: "publish".to_owned(),
+                ..typed_by(&me)
+            },
+        );
+
+        let refused = write(workspaces, &workspace, "plan", note.save_after(&before)).await;
+        assert!(refused.is_err(), "{refused:?}");
+        assert_eq!(
+            heads(workspaces, &workspace, "plan").await,
+            founded,
+            "none of the write's changes is kept"
+        );
+        assert_eq!(
+            title_in(workspaces, &workspace, "plan").await.as_deref(),
+            Some("Before")
+        );
+
+        let mut good = automerge::AutoCommit::load(&note.save()).unwrap();
+        let good = good.fork_at(&kept).unwrap().save_after(&before);
+        write(workspaces, &workspace, "plan", good)
+            .await
+            .expect("the changes the store admits are kept");
+        assert_eq!(
+            title_in(workspaces, &workspace, "plan").await.as_deref(),
+            Some("Second")
+        );
+        assert_ne!(heads(workspaces, &workspace, "plan").await, founded);
+
+        // A write that founds its record is judged whole as well: its placement and admitted
+        // first change are not kept when a later change of it is refused.
+        let mut fresh = automerge::AutoCommit::new();
+        fresh.put(automerge::ROOT, "title", "Draft").unwrap();
+        commit(&mut fresh, &typed_by(&me));
+        fresh.put(automerge::ROOT, "title", "Published").unwrap();
+        commit(
+            &mut fresh,
+            &Stamp {
+                verb: "publish".to_owned(),
+                ..typed_by(&me)
+            },
+        );
+        let refused = write(workspaces, &workspace, "fresh", fresh.save()).await;
+        assert!(refused.is_err(), "{refused:?}");
+        assert!(heads(workspaces, &workspace, "fresh").await.is_empty());
+        assert_eq!(title_in(workspaces, &workspace, "fresh").await, None);
+    }
+
     /// One change larger than a frame is written and read back whole: it is kept as segments,
     /// and the store takes it once all of them are here.
     #[tokio::test(flavor = "current_thread")]
