@@ -1,5 +1,0 @@
-reason = "The signed app release that brings the store up to the interfaces main serves measured the Discord bridge at 2,395,136 bytes on x86_64, 166,912 over its budget, so nothing could be published and the store's apps kept needing interfaces a current Tilo no longer serves. The amount is the excess rounded up to 64 KiB, measured by t run rc7f22683f8"
-run = "rc7f22683f8"
-
-[apps."so.tilo.discord"]
-x86_64 = 196608

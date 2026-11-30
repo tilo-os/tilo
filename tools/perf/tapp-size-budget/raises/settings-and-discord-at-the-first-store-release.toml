@@ -4,5 +4,3 @@ run = "rcdf25c1f4e"
 [apps."so.tilo.settings"]
 x86_64 = 196608
 
-[apps."so.tilo.discord"]
-aarch64 = 131072

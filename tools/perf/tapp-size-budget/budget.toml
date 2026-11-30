@@ -132,8 +132,8 @@ x86_64 = 983040
 aarch64 = 917504
 
 [apps."so.tilo.discord"]
-x86_64 = 2228224
-aarch64 = 1507328
+x86_64 = 1769472
+aarch64 = 1769472
 
 [apps."so.tilo.disk-usage"]
 x86_64 = 655360
