@@ -2711,6 +2711,7 @@ impl Workspaces {
             links.insert(workspace_id, link.clone());
         }
         let following = self.follow_member(&name, &link);
+        self.keep_member_governance(&name, &link);
         let (up, waiting) = tokio::sync::watch::channel(false);
         drop(waiting);
         if let Ok(mut ups) = self.inner.member.up.lock() {
@@ -3074,6 +3075,45 @@ impl Workspaces {
     /// handed to the apps following it; group governance goes to this device's
     /// key service; content pieces and asks are handled as the workspace's link
     /// handles them.
+    /// Keep the member copy `workspace` on disk each time its link moves its governance or the
+    /// revocations it holds, at once: the link takes the serving device's changes into the copy's
+    /// replica, which only its record keeps. Kept only when a document write next kept the
+    /// record, a governance change the copy synced was lost with a stop before then, and the copy
+    /// started again read the governance before it: a member it removed, a revocation or a grant
+    /// it took back, in force again on a device its host no longer reaches. Ends with the link.
+    fn keep_member_governance(&self, workspace: &str, link: &DirectSync) {
+        let standing = |peer: &tilo_peer_state::StatePeer| {
+            (peer.governance().heads(), peer.revocations().len())
+        };
+        // Nothing is taken as kept: the first move keeps the copy as it stands, whatever came
+        // before the link did.
+        let mut kept = None;
+        let mut moved = link.changes();
+        let workspaces = self.downgrade();
+        let name = workspace.to_owned();
+        tokio::spawn(async move {
+            while moved.changed().await.is_ok() {
+                let Some(workspaces) = workspaces.upgrade() else {
+                    return;
+                };
+                let Ok(state) = workspaces.workspace(&name).await else {
+                    return;
+                };
+                let mut hosted = state.lock().await;
+                let now = Some(standing(&hosted.peer()));
+                if now == kept {
+                    continue;
+                }
+                match hosted.persist() {
+                    Ok(()) => kept = now,
+                    Err(error) => {
+                        tracing::warn!(%name, %error, "a member copy did not keep the governance its link took in; it keeps it with its next change");
+                    }
+                }
+            }
+        });
+    }
+
     fn follow_member(&self, workspace: &str, link: &DirectSync) -> tokio::task::AbortHandle {
         let name = workspace.to_owned();
         let workspaces = self.downgrade();

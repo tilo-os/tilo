@@ -173,52 +173,96 @@ async fn a_deletion_the_owner_did_not_sign_keeps_the_copy() {
     );
 }
 
-/// The owner revokes a stolen phone, and the workspace's governance carries the revocation to a
-/// member's copy. The phone then signs a deletion dated before its revocation, and the host ends
-/// the member's link with it: the device refuses it, and keeps its copy, readable, marked as one
-/// its host no longer admits it to.
-#[tokio::test]
-async fn a_deletion_a_revoked_device_backdated_keeps_the_copy() {
-    let (away, member) = joined("Stolen", 45).await;
-    let (key, cert) = phone(OWNER_ROOT);
-    let now = tilo_clock::unix_now_ns();
+/// A revocation of `phone`, the owner's device, signed by the owner's root now.
+fn revoked(phone: &DeviceCert) -> tilo_user_identity::RevocationEntry {
     let mut revocation = tilo_user_identity::RevocationEntry {
-        user_public_key: cert.user_public_key,
-        revoked_device_public_key: cert.device_public_key,
-        revoked_at_ns: now,
+        user_public_key: phone.user_public_key,
+        revoked_device_public_key: phone.device_public_key,
+        revoked_at_ns: tilo_clock::unix_now_ns(),
         reason: tilo_user_identity::RevocationReason::Stolen,
         signature: [0; 64],
     };
     tilo_user_identity::sign_revocation_entry(&mut revocation, &SigningKey::from_bytes(&OWNER_ROOT))
         .expect("the owner's root signs the revocation");
+    revocation
+}
+
+/// The owner revokes `phone` on the serving device, and the governance carries it to `member`'s
+/// copy: waits until the copy holds it.
+async fn revoke_synced(away: &Away, member: &TestHost, phone: &DeviceCert) {
     away.serving
         .workspaces()
-        .take_revocations(vec![revocation])
+        .take_revocations(vec![revoked(phone)])
         .await
         .expect("the owner's device takes the revocation in");
     let copies = member.workspaces().clone();
-    let (workspace, revoked) = (away.workspace.clone(), cert.clone());
+    let (workspace, phone) = (away.workspace.clone(), phone.clone());
     tilo_test_env::within("the copy's governance carries the revocation", async move {
         while !copies
             .state(&workspace)
             .await
-            .is_some_and(|state| state.governance().signer_revoked(&revoked))
+            .is_some_and(|state| state.governance().signer_revoked(&phone))
         {
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
         }
     })
     .await;
-    let backdated = deletion_at((key, cert), &away.workspace, now - 3_600_000_000_000);
+}
+
+/// The owner revokes a stolen phone, and the workspace's governance carries the revocation to a
+/// member's copy just before the member's device stops. The phone then signs a deletion dated
+/// before its revocation: the device back from disk refuses it, and keeps its copy, readable,
+/// marked as one its host no longer admits it to.
+#[tokio::test]
+async fn a_deletion_a_revoked_device_backdated_keeps_the_copy() {
+    let (away, member) = joined("Stolen", 45).await;
+    let (key, cert) = phone(OWNER_ROOT);
+    revoke_synced(&away, &member, &cert).await;
+    member.shutdown().await;
+    let backdated = deletion_at(
+        (key, cert),
+        &away.workspace,
+        tilo_clock::unix_now_ns() - 3_600_000_000_000,
+    );
     away.serving
         .workspaces()
         .delete(&away.workspace, Some(backdated))
         .await
         .expect("the host keeps what it was handed");
 
-    stands(&member, &away, Status::NotAdmitted).await;
+    let member = back(&away, Status::NotAdmitted).await;
     assert!(
         still_readable(&member, &away.workspace, "Stolen").await,
         "the copy stays, and what it holds reads"
+    );
+}
+
+/// A revocation the copy's governance took in just before its device stopped is in force when the
+/// device starts again, with no device left to sync it from: the copy kept it as it came.
+#[tokio::test]
+async fn a_revocation_synced_before_a_stop_holds_after_it() {
+    let (away, member) = joined("Kept", 46).await;
+    let (_, cert) = phone(OWNER_ROOT);
+    revoke_synced(&away, &member, &cert).await;
+    member.shutdown().await;
+    let Away {
+        serving,
+        member_state,
+        device,
+        workspace,
+        _serving_state,
+    } = away;
+    serving.shutdown().await;
+
+    let member = member_service(member_state.path(), device).await;
+    let state = member
+        .workspaces()
+        .state(&workspace)
+        .await
+        .expect("the copy opens again");
+    assert!(
+        state.governance().signer_revoked(&cert),
+        "the revocation the copy synced is still in force"
     );
 }
 
