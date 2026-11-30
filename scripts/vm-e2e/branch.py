@@ -6,28 +6,33 @@
 tools/ci/vm-e2e-branch.sh runs it as the e2e-branch check. The boxes reach each other on the
 network tilo-vm gives the VMs of one host (`tilolan0`, 198.18.0.0/16), and nothing else.
 
-A person sets one box up once, with their keys, and branches boxes off it that start
-configured and then work on their own (`tilo-vm vm branch`, docs/architecture/workspace.md,
-"A machine copied from another"). This proves it with this tree's dev disk and tilo-vm:
+A person sets one box up once and branches boxes off it that start configured and then work on
+their own (`tilo-vm vm branch`, docs/architecture/workspace.md, "A machine copied from
+another"). The person is one identity, whose private key stays on the host (the CI host's own
+Tilo, tools/ci/vm-host-person.sh): every box is a device that identity certified, and none holds
+the key. This proves it with this tree's dev disk and tilo-vm:
 
-1. `box` boots and records its machine; a person signs in as the VM's person
-   (`account create --identity device`: the session's own onboarding creates the identity in the
-   machine's identity tree and certifies the machine) and sets the box up: a Secret Service
-   secret, a login in their passwords vault,
-   `~/.gitconfig`, an SSH key, and a workspace of their own with a window on its shell.
+1. `box` boots, records its machine and joins the host's person as tilo-vm starts it (the person
+   says yes on their own shell there). The person signs in on box (`account create --identity
+   device`): the session is theirs, on the device certificate box holds from them, with no root
+   of theirs on box, and it keeps a setting across a restart of the session. They set the box
+   up: a Secret Service secret, a login in their passwords vault, `~/.gitconfig`, an SSH key,
+   and a workspace of their own with a window on its shell.
 2. `box` is stopped and branched into `a` and `b`, all three on one local network beside their
-   own way out; they boot (b once box has done its part, where the host has no room for three).
+   own way out; each branch re-keys as it boots and its person certifies the new key on their
+   host's shell, and they boot (b once box has done its part, where the host has no room for
+   three).
 3. Each branch has a device key of its own (the source's and the other branch's differ), a
-   machine record of its own UUID, a valid certificate under the same person's root, the
+   machine record of its own UUID, a certificate of its own under the person's identity, the
    person's secret, passwords vault, SSH key and git config readable as them, and a
    machine id and SSH host keys of its own; `box` keeps its own. The daemon's key is a 0600
    tilo:tilo file in a 0700 tilo:tilo directory with the daemon active, and no branch holds
    its source's sealed group state.
-4. A joined computer's copy re-keys: no certificate for its key and no group key until the
-   person lets it in; then a ticket certifies it and it holds the workspace's keys.
-5. `box` and `a` hold the workspace: a window opened on either shows on the other, also
-   after both reboot.
-6. `vm rm box` leaves `a` and `b` bootable.
+4. `box` and `a` read and write the workspace under their certificates: a window opened on either
+   shows on the other, also after both reboot.
+5. The person revokes `b` from their host: their record of devices marks it revoked, and `b`
+   loses the workspace: what box writes no longer reaches it, while `a` still reads it.
+6. `vm rm box` leaves `a` bootable.
 
 Everything goes through `tilo-vm` (scripts/vm-acceptance/acceptance/vm.py): `account exec` as
 the person, `vm ssh` as root, `control` for the desktop. The report (report.json,
@@ -52,14 +57,12 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "vm-acceptance"))
 
-from acceptance.vm import (APPROVE, DEVICE_YES, Invoked, TiloVm, VmError, address, completed,  # noqa: E402
-                           first_json, label, opens, wait_until)
+from acceptance.vm import (REVOKE_YES, HostShell, Invoked, TiloVm, VmError, address,  # noqa: E402
+                           completed, first_json, label, opens, wait_until)
 
 ACCOUNT = "me"
 SOURCE, BRANCHES = "box", ("a", "b")
 NAMES = (SOURCE, *BRANCHES)
-# A computer that joined the person (their certificate, no root), and the account a disk installs.
-JOINED, JOINED_COPY, IMAGE_ACCOUNT = "c", "d", "tester"
 # The boxes' local network (tools/ci/vm-e2e-branch.sh's bridge): each box's address on it and
 # the MAC of its NIC there.
 OUTPUT = "1280x800"
@@ -159,6 +162,8 @@ for g in state/state/tilo/device/own/groups/*; do [ -f "$g" ] && echo "GROUP=${g
 # Secret Service gives back for the secret and the API key (as digests), and their files.
 PERSON_FACTS = r"""
 echo "USER=$(id -un)"
+# The person's private key stays where it lives (their host): none of their stores here holds it.
+echo "ROOT-KEYS=$(find ~/.config/tilo ~/.local/share/tilo -name 'privkey*' 2>/dev/null | wc -l)"
 echo "IDENTITY-BEGIN"; tilo-identity --json status 2>&1; echo "IDENTITY-END"
 echo "STORE=$(tilo-secret-service status 2>&1 | head -1)"
 # The store keeps an item for the program that stored it: read it back as secret-tool, which
@@ -512,14 +517,57 @@ def sign_in(facts: dict, run: Run) -> None:
     ident = p.get("identity") or {}
     facts["identity"] = ident
     expect((ident.get("identity") or {}).get("id"), f"the person has no identity: {ident}")
-    expect(ident.get("this_device"), f"box holds no valid certificate for the person: {ident}")
-    # Where the person's root is decides how a branch is certified: at boot by the root in the
-    # machine's identity tree, else at the person's next sign-in by the root in their record.
+    this = ident.get("this_device") or {}
+    expect(this, f"box holds no valid certificate for the person: {ident}")
     m = machine_facts(run, SOURCE, "S02-box")
-    facts["root_in_machine_tree"] = m.get("ROOT-HERE") == "yes"
+    expect(this.get("device") == m.get("DEVICE-PUBLIC"),
+           f"the certificate names device {this.get('device')}, box's key is {m.get('DEVICE-PUBLIC')}")
+    # The certificate is the host's person's: box is one of the devices their host lists.
+    listed = {d.get("device"): d for d in host_devices()}
+    facts["host_lists_box"] = listed.get(m.get("DEVICE-PUBLIC"))
+    expect(facts["host_lists_box"], f"the host's person lists no device {m.get('DEVICE-PUBLIC')}: "
+                                    f"{sorted(listed)}")
+    # Their private key stays on their host: neither the machine's tree nor the person's own
+    # stores on box hold it.
+    expect(m.get("ROOT-HERE") != "yes", "the person's root is in box's identity tree")
+    expect(p.get("ROOT-KEYS") == "0", f"the person's stores on box hold {p.get('ROOT-KEYS')} private keys")
     keep_actions(run, SOURCE, "S02")
     # The same diagnosis as at a boot that misses its shell, of a session at its shell.
     run.write("S02-box-diagnosis-session.txt", identity_diagnosis(run.vm(SOURCE)))
+
+
+def setting_kept(facts: dict, run: Run) -> None:
+    """A setting the person changes in their session on box is still theirs after the session
+    restarts: the device's daemon keeps it, as it keeps their workspaces, and a session it did not
+    start would keep none."""
+    box = run.vm(SOURCE)
+    keep_awake(box)
+    said = box.exec(f"tilo do {APPEARANCE}#set-mode value=dark 2>&1; echo exit=$?", check=False)
+    facts["set"] = said.strip()[-600:]
+    expect(said.strip().endswith("exit=0"), f"`tilo do {APPEARANCE}#set-mode` said {facts['set']!r}")
+    box.run("account", "restart", ACCOUNT, timeout=300, account=False)
+    wait_session(box)
+    def mode() -> str | None:
+        read = box.exec(f"tilo read {APPEARANCE} --json 2>&1", check=False)
+        facts["read"] = read.strip()[-600:]
+        found = found_key(read, "mode")
+        return found if found == "dark" else None
+    expect(wait_until(mode, 60, interval=2.0),
+           f"after the session restarted, {APPEARANCE} reads {facts.get('read')!r}, not the dark mode")
+
+
+# The person's appearance, which `tilo do` sets as a script sets any setting.
+APPEARANCE = "settings/appearance"
+
+
+def host_devices() -> list[dict]:
+    """The person's devices as their host lists them (`tilo device ls --json`, as the run's user,
+    whose Tilo holds the person's root)."""
+    proc = subprocess.run(["tilo", "device", "ls", "--json"], capture_output=True, text=True,
+                          timeout=120)
+    if proc.returncode != 0:
+        raise Failed(f"`tilo device ls` on the host: {(proc.stderr or proc.stdout).strip()[-600:]}")
+    return json.loads(proc.stdout)
 
 
 def configure(facts: dict, run: Run) -> None:
@@ -869,10 +917,10 @@ def tabs_in(state: dict, id: str) -> dict:
     return {g["id"]: [t.get("title") for t in g.get("tabs") or []] for g in groups_in(state, id)}
 
 
-def edit_shows_on(run: Run, ws: dict, writer: str, reader: str, label: str, timeout: float = 300) -> dict:
-    """A window `writer` opens on the workspace's shell shows on `reader`'s shell: a window
-    group `reader` did not show before, the one the writer opened (by id, or by its tabs'
-    titles where the shell names it differently there)."""
+def window_reaches(run: Run, ws: dict, writer: str, reader: str, timeout: float) -> tuple:
+    """`writer` opens a window on the workspace's shell; the window group `reader`'s shell shows
+    for it within `timeout` (by id, or by its tabs' titles where the shell names it differently
+    there), else None. The group's id, and what showed."""
     w, r = run.vm(writer), run.vm(reader)
     select_workspace(r, ws["id"])
     before = tabs_in(r.state(), ws["id"])
@@ -891,7 +939,15 @@ def edit_shows_on(run: Run, ws: dict, writer: str, reader: str, label: str, time
         new = {g: t for g, t in theirs.items() if g not in before}
         return new if gid in new or (mine and mine in new.values()) else None
 
-    seen = wait_until(arrived, timeout, interval=2.0)
+    return gid, wait_until(arrived, timeout, interval=2.0)
+
+
+def edit_shows_on(run: Run, ws: dict, writer: str, reader: str, label: str, timeout: float = 300) -> dict:
+    """A window `writer` opens on the workspace's shell shows on `reader`'s shell: a window
+    group `reader` did not show before, the one the writer opened (by id, or by its tabs'
+    titles where the shell names it differently there)."""
+    gid, seen = window_reaches(run, ws, writer, reader, timeout)
+    w, r = run.vm(writer), run.vm(reader)
     if not seen:
         run.write(f"{label}-{writer}-state.json", json.dumps(w.state(), indent=1))
         run.write(f"{label}-{reader}-state.json", json.dumps(r.state(), indent=1))
@@ -907,79 +963,6 @@ def edit_shows_on(run: Run, ws: dict, writer: str, reader: str, label: str, time
                      f"{tabs_in(w.state(), ws['id']).get(gid)}) did not show on {reader} within "
                      f"{timeout:.0f}s; {reader} shows {tabs_in(r.state(), ws['id'])}")
     return {"group": gid, "shown": {str(k): v for k, v in seen.items()}}
-
-
-# -- a joined computer, and a copy of it -------------------------------------------------
-
-
-def device_ticket(run: Run, name: str) -> str:
-    """A ticket `name` gives another computer: `tilo device add` asks the person, who says yes on
-    the asking card their own shell there shows (pressed through its control socket, as their
-    click is: only the person's own shell answers it), and prints the ticket."""
-    vm, state = run.vm(name), "/tmp/tilo-device-add.json"
-    vm.exec(f"rm -f {state}.err; setsid sh -c 'tilo device add --json >{state} "
-            f"2>{state}.err' </dev/null >/dev/null 2>&1 & echo started", check=False)
-    pressed: list[str] = []
-
-    def made():
-        try:
-            answer = first_json(vm.exec(f"cat {state} 2>/dev/null || true", check=False))
-        except VmError:
-            answer = None
-        if isinstance(answer, dict) and answer.get("ticket"):
-            return answer["ticket"]
-        try:
-            listed = first_json(vm.run("control", "raw",
-                                       json.dumps({"op": "list_targets", "doing": "resolve"}),
-                                       timeout=60, check=False)) or {}
-        except VmError:
-            listed = {}
-        targets = (listed.get("answer") or listed).get("targets") or []
-        yes = next((t["identity"] for t in targets
-                    if t.get("name") == DEVICE_YES
-                    and t.get("identity", "").split("\x1f")[-2:-1] == [APPROVE]), None)
-        if yes and yes not in pressed:
-            vm.run("control", "raw", json.dumps({"op": "click_named", "identity": yes}), timeout=60)
-            pressed.append(yes)
-        return None
-
-    ticket = wait_until(made, 240, interval=3.0)
-    if not ticket:
-        raise Failed(f"{name} printed no ticket: "
-                     + vm.exec(f"cat {state}.err 2>/dev/null || true", check=False)[-800:])
-    return ticket
-
-
-def join_and_copy_gate(facts: dict, run: Run, disk: Path, source: dict, ws: dict) -> None:
-    """A computer that joined the person is copied: the copy re-keys and, until the person lets
-    its key in, holds no certificate for it and no group key; then a ticket certifies it."""
-    joined, copy = run.vm(JOINED), run.vm(JOINED_COPY)
-    joined.vm_cmd("create", JOINED, "--image", str(disk), "--heads", "1", "--resolution", OUTPUT,
-                  "--memory-mb", str(GUEST_MB), "--cpus", "2", timeout=900)
-    joined.vm_cmd("start", JOINED, timeout=900)
-    ticket = device_ticket(run, SOURCE)
-    joined.root_exec(f"su - {IMAGE_ACCOUNT} -c " + shlex.quote(f"tilo login {shlex.quote(ticket)}"),
-                     timeout=300)
-    joined.vm_cmd("stop", JOINED, timeout=600)
-    joined.vm_cmd("branch", JOINED, JOINED_COPY, "--no-admit", timeout=900)
-    copy.vm_cmd("start", JOINED_COPY, timeout=900)
-    copy.vm_cmd("account", "create", ACCOUNT, "--headful", "--outputs", f"{OUTPUT}@1", timeout=900)
-    wait_session(copy)
-    m, person = machine_facts(run, JOINED_COPY, "S03g"), person_facts(run, JOINED_COPY, "S03g")
-    cert = (person.get("identity") or {}).get("this_device")
-    expect(not cert and not m["GROUP"] and m.get("PENDING-LABEL"),
-           f"{JOINED_COPY} is not a device waiting to be let in: {cert}, {m['GROUP']}, "
-           f"{m.get('PENDING-LABEL')!r}")
-    # The person lets the new device in: a ticket from a computer holding their root, taken up on
-    # the copy, which the issuer certifies for the key the copy made.
-    ticket = device_ticket(run, SOURCE)
-    copy.root_exec(f"su - {IMAGE_ACCOUNT} -c " + shlex.quote(f"tilo login {shlex.quote(ticket)}"),
-                   timeout=300)
-    copy.run("account", "restart", ACCOUNT, timeout=300, account=False)
-    keys = wait_until(lambda: machine_facts(run, JOINED_COPY, "S03h")["GROUP"], 300, interval=15.0)
-    expect(keys, f"{JOINED_COPY} got no keys after the person let it in ({m.get('ROOT-HERE')!r})")
-    for name in (JOINED_COPY, JOINED):
-        run.vm(name).vm_cmd("rm", name, "--force", timeout=600, check=False)
 
 
 # -- branching ----------------------------------------------------------------------
@@ -1190,8 +1173,10 @@ def steps(run: Run, args) -> None:
     run.step("S01", "box boots on this image and records its machine", boot_box, run, args.disk, GUEST_MB)
     if not run.passed("S01"):
         return
-    run.step("S02", "a person signs in on box: the VM's person, certified by their root",
-             sign_in, run)
+    run.step("S02", "a person signs in on box: their session, on the certificate box holds from "
+             "their host, with no key of theirs on box", sign_in, run)
+    run.step("S02b", "a setting the person changes on box is still theirs after the session "
+             "restarts", setting_kept, run)
     run.step("S03", "the person sets box up: a Secret Service secret, git, an SSH key", configure, run)
     # The workspace first: the apps the person sets up next open in it, so their records are on
     # box's disk, and so on each branch's. A window a branch opens where its app has no record
@@ -1211,9 +1196,6 @@ def steps(run: Run, args) -> None:
     log_sync(run.vm(SOURCE))
     run.step("S03e", "box stopped and started again comes up at its shell", cold_boot, run)
     ws = next((s["facts"].get("workspace") for s in run.steps if s["id"] == "S03c"), None)
-    if ws:
-        run.step("S03f", "a joined computer's copy is nobody's device until it is let in",
-                 join_and_copy_gate, run, args.disk, source, ws)
     run.step("S04", "box is stopped and branched into a and b", branch, run)
     if not run.passed("S04"):
         return
@@ -1231,8 +1213,8 @@ def steps(run: Run, args) -> None:
                          "SSH host keys", judge_machine, run, name, source, others)
             devices[name] = m or machine_facts(run, name, f"S06-{name}")
         for name in names:
-            run.step(f"S07-{name}", f"{name}: a valid certificate under the person's root, and the "
-                     "person's secret, SSH key and git config", judge_person, run, name,
+            run.step(f"S07-{name}", f"{name}: a certificate of its own under the person's identity, "
+                     "and the person's secret, SSH key and git config", judge_person, run, name,
                      source_person, source_ident, devices, passwords)
 
     run.step("S05", "box boots beside them", boot, run, (SOURCE,))
@@ -1260,7 +1242,12 @@ def steps(run: Run, args) -> None:
     if not together:
         run.step("S05-b", "b boots again, with a stopped to make room", boot_later, run)
         judge(("b",))
-    run.step("S13", "vm rm box leaves a and b bootable", remove_source, run)
+    run.step("S14", "the person revokes b from their host, which lists it revoked", revoke, run,
+             devices)
+    if ws and run.passed("S14"):
+        run.step("S15", "b, revoked, loses the workspace: box's edits reach it no more and its own "
+                 "reach nobody, while a still reads the workspace", revoked_loses, run, ws, together)
+    run.step("S13", "vm rm box leaves a bootable", remove_source, run)
 
 
 def hosts_of(vm: TiloVm) -> list[dict]:
@@ -1317,13 +1304,55 @@ def reboot(facts: dict, run: Run, names: tuple[str, ...]) -> None:
     expect(not over, f"setup or identity recovery stood over the shell after a reboot: {over}")
 
 
+def revoke(facts: dict, run: Run, devices: dict) -> None:
+    """The person revokes b from their host (`tilo device revoke`), saying yes on the asking card
+    their own shell there shows: their record of devices marks it revoked."""
+    key = (devices.get("b") or {}).get("DEVICE-PUBLIC")
+    expect(key, f"b's device key is not known: {devices.get('b')}")
+    facts["device"] = key
+    host = HostShell.here(run.out / "host-shell.log")
+    expect(host, "the run has no host shell to say yes on")
+    with host.confirming_devices(REVOKE_YES):
+        proc = subprocess.run(["tilo", "device", "revoke", key, "--reason", "retired", "--yes"],
+                              capture_output=True, text=True, timeout=600)
+    facts["said"] = (proc.stdout + proc.stderr).strip()[-800:]
+    expect(proc.returncode == 0, f"`tilo device revoke` on the host: {facts['said']}")
+    listed = {d.get("device"): d for d in host_devices()}
+    facts["listed"] = listed.get(key)
+    expect((listed.get(key) or {}).get("revoked"),
+           f"the host lists b as {listed.get(key)} after revoking it")
+
+
+def revoked_loses(facts: dict, run: Run, ws: dict, together: bool) -> None:
+    """b, revoked, holds the workspace no more: a window box opens there does not reach b, and one
+    b opens reaches nobody. a, still the person's device, reads what box writes."""
+    # Where the host has room for two boxes alone, box and b run now (S05-b), and a waits.
+    for writer, reader in ((SOURCE, "b"), ("b", SOURCE)):
+        try:
+            _, seen = window_reaches(run, ws, writer, reader, 120)
+        except Failed as exc:
+            # b's shell shows the workspace no more, or offers no window in it: it lost it. Box
+            # failing to open a window is box's failure.
+            if writer != "b" and not str(exc).startswith("b has no workspace"):
+                raise
+            seen = None
+            facts[f"{writer}_to_{reader}_lost"] = str(exc)[:400]
+        facts[f"{writer}_to_{reader}"] = bool(seen)
+        expect(not seen, f"a window {writer} opened reached {reader} after b was revoked: {seen}")
+    if not together:
+        run.vm("b").vm_cmd("stop", "b", timeout=600)
+        run.vm("a").vm_cmd("start", "a", timeout=900)
+        wait_session(run.vm("a"))
+    facts["box_to_a"] = edit_shows_on(run, ws, SOURCE, "a", "S15")
+
+
 def remove_source(facts: dict, run: Run) -> None:
     run.vm(SOURCE).vm_cmd("rm", SOURCE, "--force", timeout=600)
-    for name in BRANCHES:
-        run.vm(name).vm_cmd("restart", name, timeout=900)
-        wait_session(run.vm(name))
-        m = machine_facts(run, name, f"S13-{name}")
-        expect(m.get("RECORD") == m.get("UUID"), f"{name} after box was removed: {m}")
+    run.vm("b").vm_cmd("stop", "b", timeout=600, check=False)
+    run.vm("a").vm_cmd("restart", "a", timeout=900)
+    wait_session(run.vm("a"))
+    m = machine_facts(run, "a", "S13-a")
+    expect(m.get("RECORD") == m.get("UUID"), f"a after box was removed: {m}")
 
 
 def finish(run: Run, meta: dict, args) -> int:
