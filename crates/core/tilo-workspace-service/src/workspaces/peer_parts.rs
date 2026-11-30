@@ -339,24 +339,23 @@ impl PeerParts {
         }
     }
 
-    /// `parts`, the list the workspace file of hash `file` names, as the changes its log kept
-    /// after that file leave it, each change of the record above it handed to `take` in order.
-    /// Whether the log held any.
+    /// `parts`, the list the workspace file of hash `file` and `len` bytes names, as the changes
+    /// its log kept after it leave it, each change of the record above it handed to `take` in
+    /// order: what a start goes on from, and the next whole write is weighed by.
     pub(super) fn logged(
         &self,
-        file: &blake3::Hash,
+        (hash, len): (blake3::Hash, u64),
         parts: &mut Vec<PeerPart>,
         take: &mut dyn FnMut(&[u8]) -> Result<(), String>,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         let dir = self.files.log.dir();
         let (_, marked) = change_log::segments(&dir)?;
-        let hash = file;
         let held = marked
             .iter()
             .rev()
             .find(|(_, marked)| marked.as_slice() == hash.as_bytes())
             .map(|(segment, _)| *segment);
-        let mut any = false;
+        let mut tail = 0_u64;
         for record in self.files.log.records()? {
             if record.kind != change_log::Kind::Peer
                 || held.is_some_and(|held| record.at.segment <= held)
@@ -371,11 +370,11 @@ impl PeerParts {
             if let Some(change) = change.record {
                 take(&change).map_err(at)?;
             }
-            any = true;
+            tail = tail.saturating_add(record.body.len().saturating_add(change_log::HEADER) as u64);
         }
         // The file holds every change of the segments it was marked in, and of every segment
         // when the log kept none after it.
-        let holds = if any {
+        let holds = if tail > 0 {
             held
         } else {
             self.files.log.lock().segments.last().copied().max(held)
@@ -385,22 +384,38 @@ impl PeerParts {
                 .log
                 .release_opened(change_log::Holder::Peer, holds);
         }
-        Ok(any)
+        let mut log = self.files.log.lock();
+        (log.whole, log.logged) = (len, tail);
+        drop(log);
+        Ok(())
     }
 
     /// `peer`'s durable state as parts for the workspace file, in memory: what
     /// [`Self::stage`] writes, or a [`FileWrite`] made of them later.
     pub(super) fn name(&mut self, peer: &StatePeer) -> Result<Vec<PeerPart>, String> {
+        self.follow(peer)?;
+        let mut staged = HashMap::new();
+        Ok(self
+            .last
+            .parts()
+            .map(|part| self.name_part(part, &mut staged))
+            .collect())
+    }
+
+    /// Take `peer`'s durable state as the state changes are told apart from, its large parts
+    /// staged: named by no list yet ([`Self::written`]).
+    pub(super) fn follow(&mut self, peer: &StatePeer) -> Result<(), String> {
         let layout = peer.durable_stretches()?;
         let mut staged = HashMap::new();
-        let mut named = Vec::with_capacity(layout.count());
         for part in layout.parts() {
-            named.push(self.name_part(part, &mut staged));
+            if part.len() >= STORED_PART {
+                self.name_part(part, &mut staged);
+            }
         }
         self.staged = staged;
         self.last = layout;
         self.based = false;
-        Ok(named)
+        Ok(())
     }
 
     /// `part` as a list names it, a large one staged in `staged`.
@@ -423,23 +438,24 @@ impl PeerParts {
         }
     }
 
-    /// Note whether `parts`, the list just written, names the state last named position for
-    /// position: changes are logged against it from then on only if it does.
-    pub(super) fn written(&mut self, parts: &[PeerPart]) {
-        self.based = parts.len() == self.last.count()
-            && parts
-                .iter()
-                .zip(self.last.parts())
-                .all(|(named, part)| match named {
-                    PeerPart::Inline(bytes) => bytes.as_slice() == &part[..],
-                    PeerPart::Stored { digest, len } => {
-                        *len == part.len() as u64
-                            && self
-                                .staged
-                                .get(&address(part))
-                                .is_some_and(|(_, staged)| staged == digest)
-                    }
-                });
+    /// Note whether `parts`, the list written or read back, names the state last named position
+    /// for position: changes are logged against it only if it does. A large part a logged change
+    /// held is named by the file the next whole write writes it to.
+    pub(super) fn written(&mut self, parts: &mut [PeerPart]) -> bool {
+        self.based = parts.len() == self.last.count();
+        for (named, part) in parts.iter_mut().zip(self.last.parts()) {
+            let len = part.len() as u64;
+            let digest = self.staged.get(&address(part)).map(|(_, digest)| *digest);
+            let stored = digest.map(|digest| PeerPart::Stored { digest, len });
+            self.based &= match named {
+                PeerPart::Inline(bytes) => bytes.as_slice() == &part[..],
+                PeerPart::Stored { .. } => stored.as_ref() == Some(&*named),
+            };
+            if let (true, Some(stored)) = (self.based, stored) {
+                *named = stored;
+            }
+        }
+        self.based
     }
 
     /// Append what `peer` changed since the state last named or logged to the change log, with

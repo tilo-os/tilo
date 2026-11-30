@@ -8,8 +8,7 @@ const APP: &str = "so.tilo.notes";
 
 /// A record's large state is stored in files of its own, written as the change log's
 /// compaction: a governance change appends what it changed to the log, the large record only
-/// when it changed, and the workspace opens to what it committed, its large parts then in their
-/// files.
+/// when it changed, and the workspace opens to what it committed.
 #[test]
 fn a_large_record_is_stored_apart_and_logged_only_when_it_changes() {
     use automerge::transaction::Transactable as _;
@@ -74,8 +73,9 @@ fn a_large_record_is_stored_apart_and_logged_only_when_it_changes() {
     assert_eq!(second.len(), first.len());
     assert_ne!(second, first);
 
-    // The start writes the workspace whole: every large part it names in a file of its own.
-    let restored = HostedWorkspace::open(workspace.path.clone(), None).unwrap();
+    // The start reads the large parts from the log and writes nothing; the next whole write
+    // puts every large part it names in a file of its own.
+    let mut restored = HostedWorkspace::open(workspace.path.clone(), None).unwrap();
     assert_eq!(
         restored.peer().document(APP, "plan"),
         workspace.peer().document(APP, "plan")
@@ -85,6 +85,7 @@ fn a_large_record_is_stored_apart_and_logged_only_when_it_changes() {
         workspace.peer().governance().generation()
     );
     assert_eq!(stored(&restored), second);
+    restored.write_whole().unwrap();
     assert_eq!(
         restored.parts.file_count(),
         second.len(),

@@ -496,56 +496,12 @@ pub(crate) fn kept_report(
     path: &Path,
     surfaces: &[(String, tilo_actions::surface::Surface)],
 ) -> Result<(String, crate::readers_report::WorkspaceReport), String> {
-    // A record of an older layout is brought up by opening it, which writes: a report never
-    // writes, so it says what it found instead.
-    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let (version, _) = postcard::take_from_bytes::<u32>(&bytes)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    if version != DOCUMENT_VERSION {
+    // A record or state of an older layout is brought up by opening it, which writes: a report
+    // never writes, so it says what it found instead.
+    let (stored, peer, older) = read_kept(path, &peer_parts::PeerParts::reading(path), false)?;
+    if older {
         return Err(format!(
-            "{}: a workspace record of version {version}, which this build opens by writing it",
-            path.display()
-        ));
-    }
-    let mut stored: document_format::StoredResource =
-        postcard::from_bytes(&bytes).map_err(|error| {
-            format!(
-                "{}: {} version {version}: {error}",
-                path.display(),
-                document_format::FORMAT.name
-            )
-        })?;
-    // The state's parts are read as they are, with the changes logged after the file, and a
-    // state of an older layout is refused like an old record: opening it writes the parts in
-    // today's layout and the file that names them.
-    let reading = peer_parts::PeerParts::reading(path);
-    reading
-        .logged(&blake3::hash(&bytes), &mut stored.peer, &mut |_| Ok(()))
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    let kept = reading
-        .load(&stored.peer)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
-    let (state_version, _) = postcard::take_from_bytes::<u32>(&kept)
-        .map_err(|error| format!("{}: peer state: {error}", path.display()))?;
-    if state_version != tilo_peer_state::DURABLE_VERSION {
-        return Err(format!(
-            "{}: a peer state of version {state_version}, which this build opens by writing it",
-            path.display()
-        ));
-    }
-    let owner = stored.owner.clone();
-    let peer = StatePeer::restore(
-        &kept,
-        &stored.workspace,
-        owner.clone(),
-        vec![owner],
-        RevocationList::new(),
-        tilo_clock::wall(),
-    )
-    .map_err(|error| format!("{}: peer state: {error}", path.display()))?;
-    if !peer.has_governance() {
-        return Err(format!(
-            "{}: restored workspace has no governance",
+            "{}: a peer state of an older layout, which this build opens by writing it",
             path.display()
         ));
     }
@@ -558,6 +514,73 @@ pub(crate) fn kept_report(
         name,
         crate::readers_report::WorkspaceReport::of(&store, members),
     ))
+}
+
+/// The record kept at `path`, with the changes its log kept after the file was last written
+/// whole, and the replica restored from the durable state its parts name, and whether that
+/// state is of an older layout, which an opening writes again in this build's: what an opening
+/// starts from, and what a report reads. The record names the workspace's owner, a fact of its membership that every holder
+/// keeps as it was handed over: the device opening it only writes what this host changes, and is
+/// never taken for the owner. A record of an older version loads through
+/// [`document_format`]'s declaration when `bring_up` (the file left as it is), and is refused
+/// otherwise.
+fn read_kept(
+    path: &Path,
+    parts: &peer_parts::PeerParts,
+    bring_up: bool,
+) -> Result<(WorkspaceDocumentEntry, StatePeer, bool), String> {
+    let at = |error: String| format!("{}: {error}", path.display());
+    let bytes = std::fs::read(path).map_err(|error| at(error.to_string()))?;
+    // What the change log beside the file follows it by.
+    let file = (blake3::hash(&bytes), bytes.len() as u64);
+    let (version, _) = postcard::take_from_bytes::<u32>(&bytes).map_err(|error| {
+        at(format!(
+            "a workspace record names its version first: {error}"
+        ))
+    })?;
+    let bytes = if bring_up {
+        document_format::FORMAT
+            .bring_up(path, bytes, version)
+            .map_err(|error| error.to_string())?
+    } else if version == DOCUMENT_VERSION {
+        bytes
+    } else {
+        return Err(at(format!(
+            "a workspace record of version {version}, which this build opens by writing it"
+        )));
+    };
+    let stored: document_format::StoredResource =
+        postcard::from_bytes(&bytes).map_err(|error| {
+            at(format!(
+                "{} version {version}: {error}",
+                document_format::FORMAT.name
+            ))
+        })?;
+    let mut record = WorkspaceDocumentEntry::read(stored).map_err(at)?;
+    let collaboration = &mut record.collaboration;
+    parts
+        .logged(file, &mut record.peer, &mut |change| {
+            document_format::take_change(collaboration, change)
+        })
+        .map_err(|error| at(format!("workspace change log: {error}")))?;
+    let kept = parts
+        .load(&record.peer)
+        .map_err(|error| at(format!("peer state parts: {error}")))?;
+    let older = postcard::take_from_bytes::<u32>(&kept)
+        .is_ok_and(|(version, _)| version < tilo_peer_state::DURABLE_VERSION);
+    let peer = StatePeer::restore(
+        &kept,
+        &record.workspace,
+        record.owner.clone(),
+        vec![record.owner.clone()],
+        RevocationList::new(),
+        tilo_clock::wall(),
+    )
+    .map_err(|error| at(format!("peer state: {error}")))?;
+    if !peer.has_governance() {
+        return Err(at("restored workspace has no governance".into()));
+    }
+    Ok((record, peer, older))
 }
 
 /// The count of `peer`'s members that stand now, and the name its governance gives the
@@ -583,83 +606,26 @@ impl HostedWorkspace {
         self.device.is_some()
     }
     fn open(path: PathBuf, device: Option<&DeviceKeys>) -> Result<Self, String> {
-        let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
-        // What the change log beside the file follows it by.
-        let file = blake3::hash(&bytes);
-        let (version, _) = postcard::take_from_bytes::<u32>(&bytes).map_err(|error| {
-            format!(
-                "{}: a workspace record names its version first: {error}",
-                path.display()
-            )
-        })?;
-        // A record of any version loads through [`document_format`]'s declaration,
-        // which names the one version it brings up: a record of another version
-        // is refused with the version it holds, and the file is left as it is.
-        let bytes = document_format::FORMAT
-            .bring_up(&path, bytes, version)
-            .map_err(|error| error.to_string())?;
-        let stored: document_format::StoredResource =
-            postcard::from_bytes(&bytes).map_err(|error| {
-                format!(
-                    "{}: {} version {version}: {error}",
-                    path.display(),
-                    document_format::FORMAT.name
-                )
-            })?;
-        // The record names the workspace's owner, a fact of its membership
-        // that every holder keeps as it was handed over; the device opening
-        // it only writes what this host changes, and is never taken for the
-        // owner.
-        let mut record = WorkspaceDocumentEntry::read(stored)
-            .map_err(|error| format!("{}: {error}", path.display()))?;
         let mut parts = peer_parts::PeerParts::open(&path)?;
-        // The changes kept after the file was last written whole.
-        let collaboration = &mut record.collaboration;
-        let logged = parts
-            .logged(&file, &mut record.peer, &mut |change| {
-                document_format::take_change(collaboration, change)
-            })
-            .map_err(|error| format!("workspace change log: {error}"))?;
-        let kept = parts
-            .load(&record.peer)
-            .map_err(|error| format!("peer state parts: {error}"))?;
-        // A state an earlier build kept in an older layout is brought up as it is restored, and
-        // written again in this build's layout once the workspace is open, so no later start
-        // reads the older one.
-        let older = postcard::take_from_bytes::<u32>(&kept)
-            .is_ok_and(|(version, _)| version < tilo_peer_state::DURABLE_VERSION);
-        let mut peer = StatePeer::restore(
-            &kept,
-            &record.workspace,
-            record.owner.clone(),
-            vec![record.owner.clone()],
-            RevocationList::new(),
-            tilo_clock::wall(),
-        )
-        .map_err(|error| format!("peer state: {error}"))?;
+        let (mut record, mut peer, older) = read_kept(&path, &parts, true)?;
         select_exact_admission(&mut peer)?;
-        if !peer.has_governance() {
-            return Err("restored workspace has no governance".into());
-        }
-        drop(kept);
-        // The state as this build names it, its parts written before the workspace file that
-        // names them. The file is written again when it names the state otherwise: a state of
-        // an older layout, one its change log moved past, or one whose parts a restore holds
-        // split otherwise. Changes are logged against the list the file names, part for part.
-        let today = parts.stage(&peer)?;
-        let again = older || logged || today != record.peer;
-        if !again {
+        // The file and its log's changes are the state as it was kept: changes go on being
+        // logged against the list they name, part for part, and the log keeps its changes until
+        // the next whole write takes them in. Only a state of an older layout, or one a restore
+        // holds split otherwise, is written whole again now, its parts before the file.
+        parts.follow(&peer)?;
+        let again = older || !parts.written(&mut record.peer);
+        if again {
+            record.peer = parts.stage(&peer)?;
+        } else {
             // Parts an interrupted write left behind.
             parts.collect(&record.peer);
         }
         let mut workspace = Self::assemble(record, peer, path, parts, device)?;
         if again {
-            workspace.record.peer = today;
             workspace
                 .write_whole()
                 .map_err(|error| format!("workspace written again whole: {error}"))?;
-        } else {
-            workspace.parts.written(&workspace.record.peer);
         }
         Ok(workspace)
     }
@@ -760,7 +726,7 @@ impl HostedWorkspace {
             self.unsure();
             return Err(error);
         }
-        self.parts.written(&self.record.peer);
+        self.parts.written(&mut self.record.peer);
         self.receipts = document_format::LoggedReceipts::of(&self.record.collaboration);
         self.publish_invitations();
         Ok(())

@@ -84,7 +84,8 @@ fn segments(path: &std::path::Path) -> Vec<u64> {
 }
 
 /// A member's write leaves the workspace file as it was and appends to its change log; a start
-/// reads the changes over the file, large records' parts with them, and writes it whole again.
+/// reads the changes over the file, large records' parts with them, and writes nothing: the
+/// changes stay in the log, and what is written after the start follows them.
 #[test]
 fn a_write_is_appended_and_read_back_over_the_file() {
     let dir = tempfile::tempdir().unwrap();
@@ -107,13 +108,20 @@ fn a_write_is_appended_and_read_back_over_the_file() {
     // The part ends as a killed process does.
     drop(workspace);
 
-    let reopened = opened(&path, &["first", "large", "second"]);
-    assert!(
-        segments(&path).is_empty(),
-        "the start wrote the file whole, and its log holds nothing more"
+    let mut reopened = opened(&path, &["first", "large", "second"]);
+    assert_eq!(
+        std::fs::read(&path).unwrap(),
+        file,
+        "a start leaves the workspace file as it was"
+    );
+    write(&mut reopened, &key, "third", false).unwrap();
+    assert_eq!(
+        segments(&path).len(),
+        2,
+        "the write after the start is in a segment after the ones it read"
     );
     drop(reopened);
-    opened(&path, &["first", "large", "second"]);
+    opened(&path, &["first", "large", "second", "third"]);
 }
 
 /// A part that ended as the file was written whole starts on everything it answered: before the
@@ -137,18 +145,22 @@ fn a_part_ending_inside_a_whole_write_loses_nothing() {
     let mut reopened = opened(&path, &["first", "second"]);
 
     // Ended after the file was replaced, before its segments went: the mark names the file, so
-    // its segment is not read again, and the change logged after it is.
+    // its segments are not read again, and the change logged after them is.
     write(&mut reopened, &key, "third", false).unwrap();
-    let [segment] = segments(&path)[..] else {
-        panic!("the start left the log empty, and the write is in one segment")
-    };
-    let held = std::fs::read(log.join(segment.to_string())).unwrap();
+    let read = |segment: u64| std::fs::read(log.join(segment.to_string())).unwrap();
+    let held: Vec<(u64, Vec<u8>)> = segments(&path).into_iter().map(|n| (n, read(n))).collect();
     let written = reopened.file_write().unwrap();
     let holds = written.holds;
-    assert_eq!(holds, segment, "the file written whole holds the segment");
+    assert_eq!(
+        Some(holds),
+        held.last().map(|(segment, _)| *segment),
+        "the file written whole holds every segment"
+    );
     reopened.parts.files().write(&written).unwrap();
     write(&mut reopened, &key, "fourth", false).unwrap();
-    std::fs::write(log.join(holds.to_string()), held).unwrap();
+    for (segment, bytes) in held {
+        std::fs::write(log.join(segment.to_string()), bytes).unwrap();
+    }
     std::fs::write(
         log.join(format!("{holds}.done")),
         blake3::hash(&std::fs::read(&path).unwrap()).as_bytes(),

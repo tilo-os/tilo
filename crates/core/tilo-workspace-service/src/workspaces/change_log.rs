@@ -162,12 +162,15 @@ pub(super) fn frame(kind: Kind, body: &[u8]) -> Result<Vec<u8>, String> {
         Kind::Documents => len | DOCUMENTS,
         Kind::Frames => len | FRAMES,
     };
-    let mut framed = Vec::with_capacity(body.len().saturating_add(12));
+    let mut framed = Vec::with_capacity(body.len().saturating_add(HEADER));
     framed.extend_from_slice(&len.to_le_bytes());
     framed.extend_from_slice(&check(body));
     framed.extend_from_slice(body);
     Ok(framed)
 }
+
+/// The bytes of a frame before its body: its length and its check.
+pub(super) const HEADER: usize = 12;
 
 /// The first eight bytes of the BLAKE3 hash of `body`: what tells a record appended whole from
 /// one cut short.
