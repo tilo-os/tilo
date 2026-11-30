@@ -63,6 +63,8 @@ mod clipboard;
 mod packages;
 #[path = "hosted/place_switch.rs"]
 mod place_switch;
+#[path = "hosted/remote_form.rs"]
+mod remote_form;
 
 use packages::{package, package_of};
 

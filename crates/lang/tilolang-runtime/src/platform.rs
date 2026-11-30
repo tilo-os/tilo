@@ -122,6 +122,19 @@ pub fn label_of(action: &ActionMeta) -> String {
     }
 }
 
+/// `label` as a command for `action` reads where a person picks it, a bar's control and a
+/// palette's row alike: one that still asks for something (`asks`) opens its form, and says so
+/// with "…", as a menu item that opens a dialog does. The app's primary action says its words
+/// whole: it is the window's main command, and the row's one labelled control reads what it does
+/// rather than a form-opening mark beside a key hint.
+#[must_use]
+pub fn command_label(action: &ActionMeta, mut label: String, asks: bool) -> String {
+    if asks && action.role.as_deref() != Some("primary") && !label.ends_with('…') {
+        label.push('…');
+    }
+    label
+}
+
 /// Whether the parameter type `name` (as metadata writes it) names the record type `id`:
 /// either that type itself, or one of the types of a union it is written as
 /// (`TextChannel | Thread`).
@@ -3310,11 +3323,7 @@ impl Core {
             .position(|arg| *arg == Value::Missing)
             .unwrap_or(shown.args.len());
         let role = action.role.clone().unwrap_or_default();
-        // The app's primary action says its whole words: the row's one labelled control reads
-        // what it does rather than a form-opening mark beside a key hint.
-        if role != "primary" && action.unbound(bound).next().is_some() && !label.ends_with('…') {
-            label.push('…');
-        }
+        let label = command_label(action, label, action.unbound(bound).next().is_some());
         let params = shown
             .rest
             .iter()

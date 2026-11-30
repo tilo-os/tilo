@@ -463,7 +463,7 @@ fn build_of(
 /// how many parameters it publishes: the rest of the declared ones are the form's.
 fn naming_of(action: &ActionMeta, given: usize, words: &dyn Words) -> (String, String) {
     // What the platform calls the action, as the compiler derived it, in the reader's words.
-    let mut label = label_of(
+    let label = label_of(
         words,
         &action.id,
         &tilolang_runtime::platform::label_of(action),
@@ -473,19 +473,18 @@ fn naming_of(action: &ActionMeta, given: usize, words: &dyn Words) -> (String, S
     } else {
         said_of(words, &action.id, "doc", None, &action.doc)
     };
-    // A command the person choosing it still has to answer for opens its form: its label says
-    // so with "…", as the runtime's own surfaces say it. What the spec is given is what it does
-    // not ask for — the target, the resource it runs against — and the parameters after it are
-    // the form's. The form's own placeholder names the command without the dots, which ask.
-    if action
+    // A command the person choosing it still has to answer for opens its form, and is named as
+    // the runtime's own surfaces name it. What the spec is given is what it does not ask for —
+    // the target, the resource it runs against — and the parameters after it are the form's. The
+    // form's own placeholder names the command without the dots, which ask.
+    let asks = action
         .unbound(action.params.len().saturating_sub(given))
         .next()
-        .is_some()
-        && !label.ends_with('…')
-    {
-        label.push('…');
-    }
-    (label, placeholder)
+        .is_some();
+    (
+        tilolang_runtime::platform::command_label(action, label, asks),
+        placeholder,
+    )
 }
 
 /// The action's spec, under the name its declaration keeps: planned when it runs when it takes

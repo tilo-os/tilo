@@ -90,6 +90,7 @@ pub(super) fn package_of(app: &str) -> &'static str {
         "so.tilo.camera" => "../../../apps/tl/camera",
         "so.tilo.calendar" => "../../../apps/tl/calendar",
         "so.tilo.contacts" => "../../../apps/tl/contacts",
+        "so.tilo.remote" => "../../../apps/tl/remote",
         "so.tilo.word-processor" => "../../../apps/tl/word-processor",
         "so.tilo.ebook" => "../../../apps/tl/ebook",
         "so.tilo.diffmerge" => "../../../apps/tl/diffmerge",

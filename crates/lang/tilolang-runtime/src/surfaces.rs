@@ -172,14 +172,20 @@ impl Core {
         // Only what the window's own place offers: an action that reads a row over it has
         // none on a window's page. What the view already drew in the window's bar with its own
         // controls — the "+" that makes the thing the sidebar lists, the page's own button for
-        // what it shows — stands there alone, not again beside them as the target's action.
-        let headed = self.header_actions(shell)?;
+        // what it shows — stands there alone, not again beside them as the target's action. A
+        // control of the view's own on an action's key is that command too, whatever it runs:
+        // the app's "Add account" that opens its own form is the window's primary on the New
+        // chord, and one key is one command.
+        let (headed, keyed) = self.header_actions(shell)?;
         let acted: Vec<Value> = self
             .actions_on(&target, &Value::none())
             .map_err(trapped)?
             .into_iter()
             .filter(|action| flag(action, APPLIES))
             .filter(|action| opt_text(action, ID).is_none_or(|id| !headed.contains(&id.to_owned())))
+            .filter(|action| {
+                opt_text(action, KEY).is_none_or(|key| !keyed.iter().any(|own| same_key(own, key)))
+            })
             .collect();
         self.costs
             .publish(u64::try_from(acted.len()).unwrap_or(u64::MAX));
@@ -418,26 +424,39 @@ impl Core {
     /// headers stand: the sidebar's head and its places (a section's add), and the controls the
     /// view draws in its columns' header rows. A control the view drew stands where the view put
     /// it, alone: the target's action of the same name is not placed again in a header row, so
-    /// the person finds each action once.
-    fn header_actions(&self, shell: usize) -> Result<Vec<String>, RuntimeError> {
-        let mut ids = Vec::new();
+    /// the person finds each action once. With them, the keys those controls are pressed on.
+    fn header_actions(&self, shell: usize) -> Result<(Vec<String>, Vec<String>), RuntimeError> {
+        let (mut ids, mut keys) = (Vec::new(), Vec::new());
         for name in [SIDEBAR, SIDEBAR_ACTIONS, ACTIONS, OVERVIEW_ACTIONS] {
             if let Some(head) = self.part(shell, name)? {
-                self.applied_ids(head, &mut ids)?;
+                self.applied_ids(head, &mut ids, &mut keys)?;
             }
         }
-        Ok(ids)
+        Ok((ids, keys))
     }
 
-    /// The ids of the actions the controls under `at` apply, at any depth.
-    fn applied_ids(&self, at: usize, out: &mut Vec<String>) -> Result<(), RuntimeError> {
+    /// The ids of the actions the controls under `at` apply, and the keys they are pressed on,
+    /// at any depth.
+    fn applied_ids(
+        &self,
+        at: usize,
+        out: &mut Vec<String>,
+        keys: &mut Vec<String>,
+    ) -> Result<(), RuntimeError> {
         for value in self.events(at)?.into_values() {
             if let Value::Action(run) = value {
                 out.push(run.action);
             }
         }
+        let key = self.props(at)?.remove("key");
+        if let Some(key) = match &key {
+            Some(Value::Opt(Some(held))) => text_of(Some(held)),
+            key => text_of(key.as_ref()),
+        } {
+            keys.push(key.to_owned());
+        }
         for child in self.children(at)? {
-            self.applied_ids(child, out)?;
+            self.applied_ids(child, out, keys)?;
         }
         Ok(())
     }
@@ -1644,6 +1663,17 @@ fn opt_flag(action: &Value, at: usize) -> Option<bool> {
         Some(Value::Bool(flag)) => Some(*flag),
         _ => None,
     }
+}
+
+/// Whether the keys a control and an action declare are one chord, however each spells it
+/// (`Ctrl+N`, `ctrl + n`).
+fn same_key(one: &str, other: &str) -> bool {
+    let chord = |key: &str| -> Vec<String> {
+        key.split('+')
+            .map(|part| part.trim().to_lowercase())
+            .collect()
+    };
+    chord(one) == chord(other)
 }
 
 /// Whether a control's event `run` applies the action `id`, first of a `.then` if it is one.
