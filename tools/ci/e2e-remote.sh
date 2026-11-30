@@ -14,6 +14,9 @@
 #   e2e-remote.sh remote-use  what e2e-remote-use runs: A and B lend each other a camera, a
 #                           microphone, a scanner and a game controller over the live link
 #                           between them (scripts/e2e-remote/remote_use.py)
+#   e2e-remote.sh remote-programs  what e2e-remote-programs runs: A opens a legacy program of
+#                           B's through Remote and closes it again from either side
+#                           (scripts/e2e-remote/open_programs.py)
 #
 # `t test e2e-remote --test hold`, or a scripts/e2e-remote/HOLD in the working tree, keeps the
 # micro-VM and its guests up for an hour after the run, whatever its outcome, for `t vm ssh`
@@ -26,6 +29,7 @@ arch=x86_64
 case ${1:-} in
   '') name=e2e-remote script=scripts/e2e-remote/run.py ;;
   remote-use) name=e2e-remote-use script=scripts/e2e-remote/remote_use.py ;;
+  remote-programs) name=e2e-remote-programs script=scripts/e2e-remote/open_programs.py ;;
   *) echo "unknown scenario: $1" >&2; exit 2 ;;
 esac
 work=/var/tmp/$name

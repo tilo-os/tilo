@@ -213,6 +213,24 @@ Documents/Scans, presses on B's virtual pad. It also declines, ends uses by brin
 to the front, and turns the Continuity switches off. A real webcam, microphone, document-feeder
 scanner and controller are left to physical hardware.
 
+## A program of one device opened from the other: `e2e-remote-programs`
+
+```sh
+t test e2e-remote-programs            # this tree's dev disk, two boxes, in a micro-VM with KVM
+t test e2e-remote-programs --test hold
+```
+
+One person's two devices use one's hardware and open its programs from the other
+(`scripts/e2e-remote/open_programs.py`, driven by `tools/ci/e2e-remote.sh remote-programs`).
+Box A is made by onboarding and branched into box B with `tilo-vm vm branch`, so the two are
+certified devices of one person. With Remote in front on A, its person saves B as a Tilo device
+and asks what only B has; before the workspace lets Remote drive B the ask is refused and nothing
+opens, and once the person allows it (`set-drive`) B's programs and hardware actions come back.
+A then runs the power menu on B, and opens glxgears there: B starts it in a window of the
+person's workspace and shares the window back to A, and B's window bar says it was opened from
+A, with the way to close it. A closes it from here, then opens it again and closes it on B by
+B's own Close. A real OpenGL program does its own rendering on the device that runs it.
+
 ## The console channel
 
 The installer and the greeter run under `cage`, straight from greetd, before
