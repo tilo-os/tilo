@@ -47,6 +47,8 @@ use super::HostedWorkspace;
 
 #[cfg(test)]
 mod acting_tests;
+#[cfg(test)]
+mod own_record_tests;
 
 /// The name this device's work keeps the calls other devices bring its providers under, while
 /// they wait in their asked records for their person's yes.
@@ -1207,6 +1209,63 @@ fn hosted(provider: &str) -> bool {
     provider == tilo_actions::remote::WORKSPACE_GOVERNANCE_PROVIDER
 }
 
+impl Answers {
+    /// Answer `request`, a call `call` on the caller's own shell record (its address's resource),
+    /// in the workspace the caller was admitted to: a read answers the record as its document,
+    /// read through the device's one record reader and decided there as every read of it is.
+    fn own_shell_record(
+        &self,
+        caller: &Caller,
+        request: &InvokeRequest,
+        call: collab_types::ShellRecordCall,
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        let (Some(reads), Some(workspace)) = (self.resource_reads(), caller.workspace()) else {
+            return Pending::ready(Err(ActionCallError::Unavailable {
+                reason: tilo_actions::remote::RESOURCE_READS_UNAVAILABLE.into(),
+            }));
+        };
+        if call != collab_types::ShellRecordCall::Read {
+            return Pending::ready(Err(ActionCallError::UnknownAction));
+        }
+        let read = tilo_actions::remote::ResourceReadRequest {
+            workspace: workspace.to_owned(),
+            app: tilo_app_id::apps::SHELL.to_owned(),
+            record: request.target.address.resource.clone(),
+            joined: false,
+            after: None,
+            wait_ms: None,
+            answer: tilo_actions::remote::ReadAnswer::Document,
+        };
+        let (caller, invocation) = (caller.clone(), request.invocation);
+        let (completer, answer) = tilo_actions::remote::pending();
+        self.work.runtime.spawn(async move {
+            let read = reads.answer_read(&caller, 0, read).await;
+            completer.complete(match read {
+                tilo_actions::remote::RemoteActionMessage::ResourceReading {
+                    result: Ok(readings),
+                    ..
+                } => Ok(InvocationReceipt {
+                    invocation,
+                    status: tilo_actions::remote::ReceiptStatus::Completed {
+                        output: ActionOutput {
+                            value: Some(serde_json::Value::String(readings)),
+                            resources: Vec::new(),
+                        },
+                    },
+                }),
+                tilo_actions::remote::RemoteActionMessage::ResourceReading {
+                    result: Err(refused),
+                    ..
+                } => Err(refused),
+                _ => Err(ActionCallError::Unavailable {
+                    reason: "the record's read answered something else".into(),
+                }),
+            });
+        });
+        answer
+    }
+}
+
 impl ActionProvider for Answers {
     /// Records are read by the device's one reader ([`super::RecordReads`]): the workspaces it
     /// holds for another device's certificate there, every other caller by the apps it serves.
@@ -1312,6 +1371,11 @@ impl ActionProvider for Answers {
         caller: &Caller,
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        // A person's call on their own shell record, which their page on another member's
+        // computer signed: answered from this device's copy of their own workspace.
+        if let Some((_, call)) = collab_types::shell_own_record_call(&request.target) {
+            return self.own_shell_record(caller, &request, call);
+        }
         // An agent another of the person's devices handed its session to acts here under the
         // workspace's grants naming it, as one of this device's own does: its answer decides a
         // step its grants ask first, and nobody else had to let it in.
