@@ -140,6 +140,11 @@ impl Device {
         self.computer.session_with(options)
     }
 
+    /// The computer this device is, as its sessions are started on it.
+    pub(crate) const fn computer(&self) -> &crate::common::Device {
+        &self.computer
+    }
+
     /// What this device numbers `n` as.
     fn id(&self, n: u64) -> u64 {
         tilo_desktop_model::compose_id(self.salt, n)

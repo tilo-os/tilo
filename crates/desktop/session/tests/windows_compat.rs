@@ -697,6 +697,17 @@ fn set_up_probe_on(data: &Path, runtime: &str) -> (Catalogue, String, String) {
     (catalogue, program.entry_id, program.app_id)
 }
 
+/// This computer as the machine runs it: its daemon, founded as a computer's first set-up founds
+/// its person, which holds the workspaces and the layout every session of these tests shows. Each
+/// session is that person's, on the link the daemon makes for it
+/// ([`crate::common::Device::session_with`]); `home`, where the test sets up the programs, the
+/// keepers and the displays, is named to the process again.
+fn computer(home: &mut tilo_test_env::TestHome) -> crate::common::Device {
+    let computer = crate::common::device_daemon(crate::common::device_home(), None);
+    crate::common::its_own_home(home);
+    computer
+}
+
 /// Start this test binary as a launcher of the manager reading `dir`.
 fn start_manager(dir: &Path) -> std::process::Child {
     std::process::Command::new(std::env::current_exe().expect("this test binary"))
@@ -708,7 +719,8 @@ fn start_manager(dir: &Path) -> std::process::Child {
 
 #[test]
 fn the_windows_apps_manager_starts_a_program_on_the_session_display() {
-    let home = tilo_test_env::TestHome::new().expect("a home");
+    let mut home = tilo_test_env::TestHome::new().expect("a home");
+    let computer = computer(&mut home);
     let (catalogue, entry, _app_id) = set_up_probe(home.data());
     let planned = Arc::new(Mutex::new(None));
     let probe = home.home().join("probe");
@@ -741,7 +753,7 @@ fn the_windows_apps_manager_starts_a_program_on_the_session_display() {
         Some(std::env::current_exe().expect("this test binary")),
     ));
     let launches = Arc::new(Launches::default());
-    let mut session = crate::common::headless(Options {
+    let mut session = computer.session_with(Options {
         collab: false,
         launch: Some(Rc::clone(&apps)),
         launches: Arc::clone(&launches),
@@ -954,6 +966,9 @@ fn manager_steps() {
 /// A session whose Windows programs are kept behind keepers, through restarts of the desktop.
 struct KeptRig {
     home: tilo_test_env::TestHome,
+    /// The computer every desktop of the rig is a session of ([`computer`]): one, as a computer
+    /// started again is the same daemon holding the same workspaces.
+    computer: crate::common::Device,
     state: PathBuf,
     catalogue: Catalogue,
     entry: String,
@@ -1032,8 +1047,9 @@ impl KeptRig {
     /// A rig whose program is routed to the runtime `runtime` names ([`set_up_probe_on`]).
     fn on(runtime: &str) -> Self {
         let mut home = tilo_test_env::TestHome::new().expect("a home");
+        let computer = computer(&mut home);
         let (catalogue, entry, app_id) = set_up_probe_on(home.data(), runtime);
-        let state = crate::common::device_in(&mut home);
+        let state = home.state().to_path_buf();
         let probe = home.home().join("probe");
         fs::create_dir_all(&probe).unwrap();
         let keeper = home.home().join("keeper");
@@ -1047,6 +1063,7 @@ impl KeptRig {
         let root = home.runtime().join("kept");
         Self {
             home,
+            computer,
             state,
             catalogue,
             entry,
@@ -1163,7 +1180,7 @@ impl KeptRig {
     /// A desktop on the device keeping its state at `state`, taking up what the keepers hold
     /// `following` an in-place restart.
     fn start_at(&self, following: bool, state: &Path) -> KeptDesktop {
-        self.start_beside(None, following, state)
+        self.start_beside(&self.computer, following, state)
     }
 
     /// The compatibility service the desktop runs, from what the rig stands in for.
@@ -1216,11 +1233,11 @@ impl KeptRig {
         })
     }
 
-    /// [`Self::start_at`] as the shell of `device`'s daemon, whose workspaces hold the layout the
-    /// test left: `None` for a desktop of its own, with no daemon to read one from.
+    /// [`Self::start_at`] as a session of `computer`, whose daemon's workspaces hold the layout
+    /// the desktop shows.
     fn start_beside(
         &self,
-        device: Option<&crate::layout::Device>,
+        computer: &crate::common::Device,
         following: bool,
         state: &Path,
     ) -> KeptDesktop {
@@ -1242,10 +1259,7 @@ impl KeptRig {
             teardown: Box::new(move || asked.get()),
             ..Options::default()
         };
-        let mut session = match device {
-            Some(device) => device.session_with(options),
-            None => crate::common::headless(options),
-        };
+        let mut session = computer.session_with(options);
         let display = self
             .home
             .runtime()
@@ -1274,6 +1288,16 @@ impl KeptRig {
             ending,
             workspace,
         }
+    }
+
+    /// The command line the session last handed the launcher for a Windows program, an argument
+    /// each: the desktop starts its other windows through the launcher too.
+    fn program_handed(&self) -> Vec<String> {
+        tilo_app_launch::kept::testing::launcher_starts(&self.home.home().join("tilo-launcher"))
+            .into_iter()
+            .rev()
+            .find(|handed| handed.iter().any(|arg| arg == "windows-program"))
+            .unwrap_or_default()
     }
 
     /// The pids of the program's starts.
@@ -1356,7 +1380,7 @@ fn a_windows_program_stays_open_through_an_in_place_restart() {
     // The real launcher takes the session's command line: Wine needs no X11, so neither the
     // session's launch nor the keeper it names asks for one.
     let handed =
-        tilo_app_launch::kept::testing::launcher_handed(&rig.home.home().join("tilo-launcher"));
+        rig.program_handed();
     assert!(
         !handed.contains(&"--x11".to_owned()),
         "the launch asks its keeper for no X11 display: {handed:?}"
@@ -1642,7 +1666,7 @@ fn grant_network(desktop: &mut KeptDesktop, rig: &KeptRig, name: &str) {
         .expect("the workspace in front");
     workspace.sandbox.push(
         CapOverride::grant(
-            Grantee::person("tester"),
+            Grantee::person(rig.computer.person.as_str()),
             Scope::NetHost(name.to_owned()),
             Access::Write,
         )
@@ -1849,7 +1873,7 @@ fn a_proton_program_shows_through_its_keepers_x11_display_and_stays_open() {
     let answers = first.manage(&rig, "first", &["launch"]);
     assert_eq!(answers[0]["result"], "launched", "{answers:?}");
     let handed =
-        tilo_app_launch::kept::testing::launcher_handed(&rig.home.home().join("tilo-launcher"));
+        rig.program_handed();
     assert!(
         handed.contains(&"--x11".to_owned()),
         "the launch asks its keeper for an X11 display"
@@ -1932,7 +1956,7 @@ fn an_administrator_opens_a_wine_program_with_proton_and_it_stays_open() {
     assert_eq!(program["recommended_route"], "wine", "{answers:?}");
     assert_eq!(answers[3]["result"], "launched", "{answers:?}");
     let handed =
-        tilo_app_launch::kept::testing::launcher_handed(&rig.home.home().join("tilo-launcher"));
+        rig.program_handed();
     assert!(
         handed.contains(&"--x11".to_owned()),
         "a program opened with Proton asks its keeper for an X11 display: {handed:?}"
@@ -2212,7 +2236,7 @@ fn a_saved_tab_of_another_workspace_starts_nothing() {
     fs::create_dir_all(path.parent().expect("the directory")).unwrap();
     fs::write(&path, seen.to_string()).unwrap();
 
-    let mut second = rig.start_beside(Some(&device), false, &device.state);
+    let mut second = rig.start_beside(device.computer(), false, &device.state);
     let (tab, note) = crate::common::wait_for(&mut second.session, "the tab's note", |session| {
         crate::layout::tabs(session)
             .into_iter()
@@ -2376,7 +2400,7 @@ fn a_remote_app_window_stays_open_through_an_in_place_restart() {
     let answers = first.manage(&rig, "first", &["launch-vm", "list"]);
     assert_eq!(answers[0]["result"], "launched", "{answers:?}");
     let launched =
-        tilo_app_launch::kept::testing::launcher_handed(&rig.home.home().join("tilo-launcher"));
+        rig.program_handed();
     assert!(
         launched.contains(&"--x11".to_owned()),
         "the presentation asks its keeper for an X11 display: {launched:?}"
@@ -2547,7 +2571,8 @@ fn setup_exe() -> Vec<u8> {
 /// program it installed is listed, alone: not the placeholders Wine writes into every prefix.
 #[test]
 fn an_installer_approved_for_a_private_capsule_lists_what_it_installed() {
-    let home = tilo_test_env::TestHome::new().expect("a home");
+    let mut home = tilo_test_env::TestHome::new().expect("a home");
+    let computer = computer(&mut home);
     // The catalogue knows the probe alone; the installer is routed as any unknown one is.
     let (catalogue, _, _) = set_up_probe(&home.home().join("elsewhere"));
     let store = home.data().join("tilo/windows-compat");
@@ -2567,7 +2592,7 @@ fn an_installer_approved_for_a_private_capsule_lists_what_it_installed() {
         Some(std::env::current_exe().expect("this test binary")),
     ));
     let launches = Arc::new(Launches::default());
-    let mut session = crate::common::headless(Options {
+    let mut session = computer.session_with(Options {
         collab: false,
         launch: Some(Rc::clone(&apps)),
         launches: Arc::clone(&launches),
