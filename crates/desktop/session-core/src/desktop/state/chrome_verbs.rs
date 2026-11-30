@@ -552,25 +552,19 @@ impl DesktopHandle {
         Ok(left.name)
     }
 
-    /// Put `workspace` after the others and, when `go` , go there, with a strip of its own made
-    /// here when `fresh_strip` — a workspace a site lets this computer into comes with the strips
-    /// its site holds, and a strip made here would stand on this device only. A desktop that shows
-    /// no workspace goes to the one it gets whatever `go` says: there is nowhere else to stay.
-    fn open_workspace(
-        &self,
-        mut tree: Layout,
-        mut workspace: Workspace,
-        fresh_strip: bool,
-        go: bool,
-    ) {
+    /// Put `workspace` after the others and, when `go` , go there, standing it on one empty strip:
+    /// the row a window opens in before the workspace's own layout reaches this device. The
+    /// layout's strips replace it when it arrives (the session's layout look leaves the start
+    /// strip behind), and one a window was opened in before then is the person's and stays. A
+    /// desktop that shows no workspace goes to the one it gets whatever `go` says: there is
+    /// nowhere else to stay.
+    fn open_workspace(&self, mut tree: Layout, mut workspace: Workspace, go: bool) {
         let id = workspace.id();
         let go = go || tree.active_workspace().is_none();
-        if fresh_strip {
-            let strip = Strip::new(StripId(self.mint_id()), "");
-            let strip_id = strip.id;
-            workspace.strips.push(strip);
-            tree.active_strip.insert(id, strip_id);
-        }
+        let strip = Strip::new(StripId(self.mint_id()), "");
+        let strip_id = strip.id;
+        workspace.strips.push(strip);
+        tree.active_strip.insert(id, strip_id);
         tree.workspaces.push(workspace);
         if go {
             tree.active = id;
@@ -595,7 +589,6 @@ impl DesktopHandle {
     ) -> Result<(), String> {
         let rules = self.shared.borrow().rules.clone();
         let mut tree = self.read(Clone::clone);
-        let joining = join.is_some();
         let workspace = if let Some(id) = join {
             let Some(joined) = WorkspaceId::parse(id) else {
                 return Err(t("desktop-joined-workspace-unknown"));
@@ -627,7 +620,7 @@ impl DesktopHandle {
                 workspace_names::made(name, &tree.workspaces),
             )
         };
-        self.open_workspace(tree, workspace, !joining, !background);
+        self.open_workspace(tree, workspace, !background);
         Ok(())
     }
 
