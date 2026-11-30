@@ -12,15 +12,45 @@
       "id": "new",
       "said": "Start a blank artwork",
       "ops": [
-        { "theme": false },
-        { "launch": true },
-        { "wait_for": "actions" },
-        { "wait_for": { "shown": "New artwork" } },
-        { "press_any": ["New artwork"] },
-        { "wait_for": { "shown": { "prefix": "Untitled artwork" } } },
-        { "press_any": [{ "prefix": "Untitled artwork" }] },
-        { "wait_for": "Add layer" },
-        { "targets": true }
+        {
+          "theme": false
+        },
+        {
+          "launch": true
+        },
+        {
+          "wait_for": "actions"
+        },
+        {
+          "wait_for": {
+            "shown": "tl:so.tilo.canvas:root-wngt6wa6\u001fnew_artwork"
+          }
+        },
+        {
+          "press_any": [
+            "tl:so.tilo.canvas:root-wngt6wa6\u001fnew_artwork"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": {
+              "prefix": "Untitled artwork"
+            }
+          }
+        },
+        {
+          "press_any": [
+            {
+              "prefix": "Untitled artwork"
+            }
+          ]
+        },
+        {
+          "wait_for": "Add layer"
+        },
+        {
+          "targets": true
+        }
       ]
     },
     {
@@ -28,9 +58,33 @@
       "said": "Paint a stroke across the artwork",
       "ops": {
         "tl": [
-          { "press_any": ["Paint", "Add layer"] },
-          { "drag": [[200, 200], [320, 260], [440, 240]] },
-          { "wait_for": { "prefix": "Layers" } }
+          {
+            "press_any": [
+              "Paint",
+              "Add layer"
+            ]
+          },
+          {
+            "drag": [
+              [
+                200,
+                200
+              ],
+              [
+                320,
+                260
+              ],
+              [
+                440,
+                240
+              ]
+            ]
+          },
+          {
+            "wait_for": {
+              "prefix": "Layers"
+            }
+          }
         ]
       }
     },
@@ -39,8 +93,25 @@
       "said": "Add a layer and paint on it",
       "ops": {
         "tl": [
-          { "press_any": ["Add layer"] },
-          { "drag": [[240, 300], [360, 340]] }
+          {
+            "press_any": [
+              {
+                "doing": "add_layer"
+              }
+            ]
+          },
+          {
+            "drag": [
+              [
+                240,
+                300
+              ],
+              [
+                360,
+                340
+              ]
+            ]
+          }
         ]
       }
     },
@@ -48,8 +119,18 @@
       "id": "export",
       "said": "Export the artwork as a picture",
       "ops": [
-        { "press_any": ["Export"] },
-        { "wait_for": { "shown": { "prefix": "Format:" } } }
+        {
+          "press_any": [
+            "Export"
+          ]
+        },
+        {
+          "wait_for": {
+            "shown": {
+              "prefix": "Format:"
+            }
+          }
+        }
       ]
     }
   ]
