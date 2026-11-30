@@ -87,6 +87,18 @@ const STALE_AFTER_MS: u64 = 60_000;
 /// The bytes the pushes being gathered take together at most: a push past it
 /// is dropped, and its writer pushes it again later.
 const GATHERING_BYTES: u64 = 1 << 30;
+/// How long content that arrived waits for the content after it before it is
+/// written, at most: a folder's contents arrive together, and one write pays
+/// the disk once for all of them rather than once a content.
+const GATHER_FOR: Duration = Duration::from_millis(1000);
+/// How long content that arrived waits once nothing more comes: a push of one
+/// file is written at once, and a folder that goes on arriving gathers to
+/// [`GATHER_FOR`] or [`GATHER_MOST`].
+const GATHER_QUIET: Duration = Duration::from_millis(8);
+/// The most contents one write takes: a folder may arrive faster than a disk
+/// keeps it, and a write of everything that waited would hold every content's
+/// answer back until the last of them.
+const GATHER_MOST: usize = 8192;
 /// The window a member's hourly intake bounds what the host takes in of their
 /// files over.
 const HOUR_MS: u64 = 3_600_000;
@@ -1182,6 +1194,7 @@ impl KeptContent {
     async fn keep_arrivals(self: Arc<Self>) {
         loop {
             self.arrived.notified().await;
+            self.gather_arrivals().await;
             let arrivals = std::mem::take(&mut self.state.lock_recover().arrivals);
             let mut by_workspace: BTreeMap<String, Vec<Arrival>> = BTreeMap::new();
             for (workspace, arrived) in arrivals {
@@ -1189,6 +1202,27 @@ impl KeptContent {
             }
             for (workspace, arrived) in by_workspace {
                 self.keep_arrived(&workspace, arrived).await;
+            }
+        }
+    }
+
+    /// Wait while more content arrives to be written with what came first:
+    /// until [`GATHER_MOST`] came, [`GATHER_FOR`] went, or nothing came for
+    /// [`GATHER_QUIET`]. One write pays the disk once for a folder's contents,
+    /// and a write for each of them paid it once a content.
+    async fn gather_arrivals(&self) {
+        let started = tokio::time::Instant::now();
+        loop {
+            if self.state.lock_recover().arrivals.len() >= GATHER_MOST {
+                return;
+            }
+            let left = GATHER_FOR.saturating_sub(started.elapsed());
+            if left.is_zero()
+                || tokio::time::timeout(left.min(GATHER_QUIET), self.arrived.notified())
+                    .await
+                    .is_err()
+            {
+                return;
             }
         }
     }
