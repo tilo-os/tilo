@@ -46,6 +46,7 @@ view door(d: Door) {
         }
     }
 }
+
 "#;
 
     /// The person's device bounds the call and has not said yet; it says `said` once it does, and
@@ -181,7 +182,31 @@ view door(d: Door) {
             );
         }
 
-        phase a_refusal_the_person_set_themselves_offers_the_page_they_can_allow_it_on;
+        phase nothing_refused_offers_no_permissions_link_anywhere;
+        {
+            let app = App::compile(SOURCE, &[]);
+            let said = Rc::new(Cell::new(Some(Decision::Allow)));
+            let rt = Runtime::new(
+                ResourceStore::in_memory(),
+                Undecided { said: Rc::clone(&said), refusal: None },
+            )
+            .expect("a runtime");
+            app.load(&rt);
+            let root = rt.create_root("Door").expect("the door's root");
+            let (offered, opens) = shown(&rt, &app, &root);
+            assert!(!offered.is_empty(), "the bar offers its actions");
+            assert!(
+                offered.iter().all(|(enabled, _)| *enabled),
+                "nothing is refused: {offered:?}"
+            );
+            assert!(
+                opens.is_empty(),
+                "nothing refused, and no page offered anywhere: {opens:?}"
+            );
+        }
+
+        phase a_refusal_the_person_set_themselves_says_so;
+
         {
             let app = App::compile(SOURCE, &[]);
             let said = Rc::new(Cell::new(None));
@@ -212,12 +237,11 @@ view door(d: Door) {
             assert_eq!(
                 offered,
                 vec![(false, "You turned this off in Permissions.".to_owned())],
-                "the next render leaves the control disabled, saying the person turned it off"
+                "the next render leaves one control disabled, saying the person turned it off"
             );
-            assert_eq!(
-                opens,
-                vec![("Open Permissions".to_owned(), "settings://permissions".to_owned())],
-                "and a link beside it opens the page they can turn it back on"
+            assert!(
+                opens.is_empty(),
+                "the way to the page is never a header-row control: {opens:?}"
             );
         }
 
@@ -285,7 +309,8 @@ view door(d: Door) {
             };
             assert_eq!(view.press(key).expect("the press"), InvokeOutcome::Denied);
             said.set(Some(Decision::Deny));
-            let (offered, _) = shown(&rt, &app, &root);
+            let (offered, opens) = shown(&rt, &app, &root);
+            assert!(opens.is_empty(), "no link stands in the bar: {opens:?}");
             assert_eq!(
                 offered,
                 vec![(

@@ -135,9 +135,6 @@ const GROUP: usize = 9;
 const AVAILABLE: usize = 10;
 const REASON: usize = 11;
 const APPLIES: usize = 12;
-/// Where the person can allow the action themselves, when they turned it off: the Settings page
-/// a link beside the control opens.
-const OPEN: usize = 13;
 const ID: usize = 14;
 
 impl Core {
@@ -949,13 +946,6 @@ impl Core {
             } else {
                 self.put_in_part(shell, part, node)?;
             }
-            // The way to allow it stands beside the control in the window's own bar, never in
-            // the overview strip beside its title.
-            if part == ACTIONS
-                && let Some(link) = self.allow_link(&action, &format!("{key}~{part}~open-{index}"))
-            {
-                self.put_in_part(shell, part, link)?;
-            }
         }
         // What the view left unplaced stands in the bar's own "…", beside what does not fit in
         // its row: one bar has one overflow button, and the app's own menu beside it is a second "…" with
@@ -1111,13 +1101,6 @@ impl Core {
             let child = self.push(node)?;
             self.insert(line, beside, child)?;
             beside = beside.saturating_add(1);
-            // A change the person turned off offers the page they can turn it back on, beside
-            // the control it refused.
-            if let Some(link) = self.allow_link(action, &format!("{key}~open-{index}")) {
-                let child = self.push(link)?;
-                self.insert(line, beside, child)?;
-                beside = beside.saturating_add(1);
-            }
         }
         // A view that placed every action it offers leaves nothing for the action API: it opens on
         // nothing, so it does not stand there.
@@ -1517,18 +1500,6 @@ impl Core {
                 .insert("press".to_owned(), Value::Action(run.clone()));
         }
         node
-    }
-
-    /// The link beside a control the person can allow themselves: it opens the page Settings
-    /// keeps their answers on, through the `ui.Link` a window already opens settings pages with.
-    /// A control refused by the workspace's rules names who can allow it instead, and gets none.
-    fn allow_link(&self, action: &Value, key: &str) -> Option<NodeBuild> {
-        let open = opt_text(action, OPEN)?;
-        let mut link = empty("ui.Link", key);
-        link.props.insert("url".to_owned(), Value::text(open));
-        let label = self.word_args("tilolang-open-permissions", &[], "Open Permissions");
-        link.props.insert("label".to_owned(), Value::text(label));
-        Some(link)
     }
 
     /// What an action is called, as the offer said: the words of its declaration, in the

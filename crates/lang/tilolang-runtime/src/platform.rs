@@ -163,6 +163,8 @@ fn system_row(label: String, icon: &str, run: ActionRef, group: Option<String>, 
         Value::Bool(true),
         Value::text(""),
         Value::Bool(true),
+        // Where the person can allow it themselves: a system offer is never refused, so none.
+        Value::none(),
         Value::text(id),
     ])
 }
