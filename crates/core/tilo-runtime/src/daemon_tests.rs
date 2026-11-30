@@ -3691,12 +3691,21 @@ fn a_founding_link_is_never_an_apps_or_another_programs() {
     // session's, and the device's own actions answer what it asks of them.
     let app_answers = std::sync::Arc::clone(&native);
     native.serve_apps(Box::new(move |stream, slot, seated, _app| {
-        if super::asks_the_seats(&stream) {
-            super::serve_a_seat(&stream, &seated);
-            Ok(())
-        } else {
-            app_answers.device_only(stream, slot, seated)
+        let (first, rest, descriptors) = super::first_line(&stream, Vec::new())?;
+        let asks = serde_json::from_slice::<Value>(first.strip_suffix(b"\n").unwrap_or(&first))
+            .is_ok_and(|request| super::Seats::asks(&request));
+        if asks {
+            super::serve_the_read_seat(&stream, &seated, first, rest, descriptors);
+            return Ok(());
         }
+        // The device's own actions answer it, on a thread of its own as the app's connection is
+        // served.
+        let answers = std::sync::Arc::clone(&app_answers);
+        std::thread::spawn(move || {
+            let _slot = slot;
+            answers.device_answered(stream, &seated, (first, rest, descriptors));
+        });
+        Ok(())
     }));
     let sockets = root.join("sockets");
     std::fs::create_dir_all(&sockets).unwrap();
@@ -3938,6 +3947,59 @@ fn who_answers_while_the_persons_part_has_not_started() {
     assert!(
         waited < Duration::from_secs(5),
         "the daemon answered who only once the person's part was waited for: {waited:?}"
+    );
+}
+
+/// A caller that follows a call this device took is recognised by the request it sends, not by a
+/// look at the socket a moment after it opens: one whose request arrives in two parts, the second
+/// later than a look would wait, is still a follow, and is answered rather than refused as a
+/// connection the person's part has not taken.
+#[test]
+fn a_follow_that_arrives_in_two_parts_is_still_recognised() {
+    use io::{BufRead as _, Write as _};
+    use serde_json::json;
+    use std::sync::atomic::Ordering;
+
+    let founded = founded_daemon(true);
+    FOUNDING_PEER.store(founded.uid, Ordering::SeqCst);
+    let stream = std::os::unix::net::UnixStream::connect(&founded.socket).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    let mut writer = stream.try_clone().unwrap();
+    let invocation = tilo_actions::InvocationId::new().0.to_string();
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "tilo_do",
+            "arguments": {"path": "devices#info", "args": {},
+                "invocation_id": invocation, "wait_ms": 100},
+            "_meta": {"so.tilo.mcp": {"structured": true}}},
+    })
+    .to_string();
+    // The first part names the call's action alone; the invocation it follows comes with the
+    // second, later than a second-long look at the socket would have waited.
+    let at = request
+        .find("\"invocation_id\"")
+        .expect("the request names the invocation it follows");
+    let (head, tail) = request.split_at(at);
+    write!(writer, "{head}").unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    writeln!(writer, "{tail}").unwrap();
+    let mut line = String::new();
+    io::BufReader::new(stream)
+        .read_line(&mut line)
+        .expect("the device answers the follow it was sent");
+    let answer: serde_json::Value = serde_json::from_str(&line).unwrap();
+    assert_ne!(
+        answer["result"]["isError"], true,
+        "a follow read whole is answered, not refused: {answer}"
+    );
+    assert_eq!(
+        answer["result"]["structuredContent"]["status"], "ok",
+        "the call it follows is answered: {answer}"
+    );
+    assert!(
+        !line.contains("isn't ready for its person yet"),
+        "the follow was refused as a connection the person's part had not taken: {answer}"
     );
 }
 

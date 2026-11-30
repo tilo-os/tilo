@@ -1819,7 +1819,17 @@ pub(crate) fn serve_tenant_for_test(session: &Arc<Daemon>, tenant: &Tenant) -> i
 }
 
 /// A connection the native endpoint takes, with the slot it counts against and who it is.
-type Take = Box<dyn Fn(Stream, ConnectionSlot, Seated) -> io::Result<()> + Send + Sync>;
+type Take = Box<
+    dyn Fn(Stream, Option<NativeFirst>, ConnectionSlot, Seated) -> io::Result<()> + Send + Sync,
+>;
+
+/// A native connection's first message, read once: its first line, the bytes that followed it in
+/// the same message, and the descriptors sent with it.
+type NativeFirst = (
+    Vec<u8>,
+    Vec<u8>,
+    Vec<runtime_portal::process_link::Descriptor>,
+);
 
 /// A connection from an app the daemon started: the app it runs and the workspace it runs in,
 /// with the slot it counts against and who it is.
@@ -1895,8 +1905,8 @@ impl Native {
         let _ = self.tenant.set(serving);
     }
 
-    /// Serve `stream` the device's own actions, as the account `seated` asks them.
-    fn device_only(&self, stream: Stream, slot: ConnectionSlot, seated: Seated) -> io::Result<()> {
+    /// The endpoint the device's own actions are served on, as the account `seated` asks them.
+    fn device_endpoint(&self, seated: &Seated) -> Endpoint<crate::device::unclaimed::DeviceOnly> {
         let answers = self.answers.seated(seated.clone());
         // The device answers its own actions for the account that asks them. On this computer's
         // daemon that account is the person's, and a program of theirs is answered there as the
@@ -1948,7 +1958,20 @@ impl Native {
             connections: None,
             acting: None,
         }
-        .take(stream, slot, Some(seated))
+    }
+
+    /// Serve `stream` the device's own actions, as the account `seated` asks them.
+    fn device_only(&self, stream: Stream, slot: ConnectionSlot, seated: Seated) -> io::Result<()> {
+        self.device_endpoint(&seated)
+            .take(stream, slot, Some(seated))
+    }
+
+    /// Serve `stream`, whose first message was read, the device's own actions: what a follow of
+    /// a call this device keeps is answered by, its request read as it came rather than guessed
+    /// at through the socket.
+    fn device_answered(&self, stream: Stream, seated: &Seated, read: NativeFirst) {
+        self.device_endpoint(seated)
+            .serve_first(stream, read, Some(seated));
     }
 
     /// Serve every connection from now on with `endpoint`, the person's.
@@ -1956,8 +1979,10 @@ impl Native {
         &self,
         endpoint: Endpoint<H>,
     ) {
-        let take: Take =
-            Box::new(move |stream, slot, seated| endpoint.take(stream, slot, Some(seated)));
+        let take: Take = Box::new(move |stream, read, slot, seated| match read {
+            Some(read) => endpoint.take_read(stream, read, slot, Some(seated)),
+            None => endpoint.take(stream, slot, Some(seated)),
+        });
         *self.person.lock_recover() = Some(Arc::new(take));
         let _told = self.started.0.lock_recover();
         self.started.1.notify_all();
@@ -2107,7 +2132,7 @@ impl Native {
         {
             self.device_only(stream, slot, seated)
         } else {
-            person(stream, slot, seated)
+            person(stream, None, slot, seated)
         };
         if let Err(error) = served {
             tracing::debug!(%error, "a native connection was not served");
@@ -2117,14 +2142,18 @@ impl Native {
     /// Serve `stream`, which came while the person's services start: at once when it asks the
     /// seats, follows a call, asks the device key, or asks the device's own package cache, and
     /// otherwise once the person's part takes it, within [`WAITED_WITHIN`], or with why it is not
-    /// served.
+    /// served. What it asks is read from its first message, with the descriptors sent with it: a
+    /// follow whose bytes arrive a moment after it opens is a follow all the same, where a look at
+    /// the socket a second in could take it for nothing of the person's.
     fn wait_for_the_person(self: &Arc<Self>, stream: Stream, slot: ConnectionSlot, seated: Seated) {
-        // A caller following a call this device already took reads its stage
-        // where the device keeps it: answered here, not once the person's part
-        // starts. The call's progress is what a founding waits on.
-        // What the device key does is answered at once too, from the key the
-        // daemon took: never after the person's services start or a workspace is
-        // admitted, which a signature does not depend on.
+        let (first, rest, descriptors) = match first_line(&stream, Vec::new()) {
+            Ok(read) => read,
+            Err(error) => {
+                tracing::debug!(%error, "a native connection was not read");
+                return;
+            }
+        };
+        let line = first.strip_suffix(b"\n").unwrap_or(&first);
         // The device's own package cache answers its actions the same way on the account's own
         // daemon: an install of a development build, a runtime bundle or an image is the
         // device's, and waits for no workspace of the person's. A system daemon serves every
@@ -2135,20 +2164,20 @@ impl Native {
         // seats hold themselves until their services run. The part's start waits out what the
         // network answers — a relay's net report among it — so a `who` that waited for it was
         // answered far later than the session asking it could wait.
-        if asks_the_seats(&stream) {
-            serve_a_seat(&stream, &seated);
+        if serde_json::from_slice::<Value>(line).is_ok_and(|request| Seats::asks(&request)) {
+            serve_the_read_seat(&stream, &seated, first, rest, descriptors);
             return;
         }
-        if follows_a_call(&stream)
-            || asks_the_device_key(&stream)
-            || (personal && asks_the_devices_own_actions(&stream))
+        // A caller following a call this device already took reads its stage where the device
+        // keeps it: answered here, not once the person's part starts. The call's progress is what
+        // a founding waits on. What the device key does is answered at once too, from the key the
+        // daemon took: never after the person's services start or a workspace is admitted, which
+        // a signature does not depend on.
+        if follows_a_call(line)
+            || asks_the_device_key_in(line)
+            || (personal && asks_the_devices_own_actions(line))
         {
-            if let Err(error) = self.device_only(stream, slot, seated) {
-                tracing::debug!(
-                    %error,
-                    "a native connection following a call was not served"
-                );
-            }
+            self.device_answered(stream, &seated, (first, rest, descriptors));
             return;
         }
         let deadline = Instant::now()
@@ -2171,27 +2200,10 @@ impl Native {
                 .0;
         };
         drop(told);
-        // A person's part that has not started in time is said, never waited on
-        // for as long as it is broken: the caller would otherwise wait forever.
+        // A person's part that has not started in time is said, never waited on for as long as it
+        // is broken: the caller would otherwise wait forever. Its request was read before the
+        // connection is answered, so the client reads why it is not served rather than a reset.
         let Some(person) = person else {
-            // The request is read before the connection is answered: closing it
-            // with the request unread sends the client a reset, and it reads
-            // that instead of why it is not served.
-            let (first, rest, descriptors) = match first_line(&stream, Vec::new()) {
-                Ok(read) => read,
-                Err(error) => {
-                    tracing::debug!(%error, "a native connection was not read");
-                    return;
-                }
-            };
-            let line = first.strip_suffix(b"\n").unwrap_or(&first);
-            // A session asking for its shell is served by the seats, which wait
-            // for the person's services themselves: its shell starts once they
-            // run, rather than the start being refused a few seconds in.
-            if serde_json::from_slice::<Value>(line).is_ok_and(|request| Seats::asks(&request)) {
-                serve_the_read_seat(&stream, &seated, first, rest, descriptors);
-                return;
-            }
             crate::device::serve::refuse(
                 &stream,
                 "Tilo on this computer isn't ready for its person yet: run `tilo status` \
@@ -2199,7 +2211,7 @@ impl Native {
             );
             return;
         };
-        if let Err(error) = person(stream, slot, seated) {
+        if let Err(error) = person(stream, Some((first, rest, descriptors)), slot, seated) {
             tracing::debug!(%error, "a native connection that waited while the person's services started was not served");
         }
     }
@@ -2697,8 +2709,46 @@ impl<H: tilo_actions::remote::ActionProvider + Clone + Send + Sync + 'static> En
         Ok(())
     }
 
+    /// [`Self::take`] for a connection whose first message, with its descriptors, was read before
+    /// the part that takes it ran.
+    fn take_read(
+        &self,
+        stream: Stream,
+        read: NativeFirst,
+        slot: ConnectionSlot,
+        seated: Option<Seated>,
+    ) -> io::Result<()> {
+        let endpoint = self.clone();
+        std::thread::Builder::new()
+            .name("tilo-native-mcp".into())
+            .spawn(move || {
+                let _slot = slot;
+                endpoint.serve_first(stream, read, seated.as_ref());
+            })?;
+        Ok(())
+    }
+
     /// Serve `stream` on this thread until it ends, `read` being what was read of it already.
     pub(crate) fn serve(&self, stream: Stream, read: Vec<u8>, seated: Option<&Seated>) {
+        let read = match first_line(&stream, read) {
+            Ok(read) => read,
+            Err(error) => {
+                tracing::debug!(%error, "native runtime client socket");
+                return;
+            }
+        };
+        self.serve_first(stream, read, seated);
+    }
+
+    /// Serve `stream` on this thread until it ends, its first message `read` already: `first` is
+    /// its first line, `rest` what followed it in the same message, and `descriptors` what it
+    /// sent with it.
+    fn serve_first(
+        &self,
+        stream: Stream,
+        (mut first, rest, descriptors): NativeFirst,
+        seated: Option<&Seated>,
+    ) {
         let held = self
             .connections
             .as_ref()
@@ -2710,14 +2760,7 @@ impl<H: tilo_actions::remote::ActionProvider + Clone + Send + Sync + 'static> En
         }
         // The first line says whether the client asks to be carried to another device's MCP
         // server, or to have a shell started; anything else is served here, that line first. A
-        // descriptor sent with it (a session's window connection, on its start) comes along.
-        let (mut first, rest, descriptors) = match first_line(&stream, read) {
-            Ok(read) => read,
-            Err(error) => {
-                tracing::debug!(%error, "native runtime client socket");
-                return;
-            }
-        };
+        // descriptor sent with it (a session's window connection, on its start) came along.
         let follow = match stream.try_clone() {
             Ok(clone) => clone,
             Err(error) => {
@@ -3176,33 +3219,16 @@ fn read_some(stream: &Stream) -> io::Result<Vec<u8>> {
     Ok(chunk.get(..taken).unwrap_or_default().to_vec())
 }
 
-/// Whether `stream`'s first line follows a call by its invocation: the request a caller makes
-/// while it waits on a call the device took. The line is looked at without being read, so the
-/// endpoint that serves the connection reads it, descriptors and all, as it always has.
-#[cfg(unix)]
-fn follows_a_call(stream: &Stream) -> bool {
-    use rustix::net::RecvFlags;
-    // What follows an invocation id is written as the connection opens: a client that says
-    // nothing by then is no follow, and waits as any other connection does.
-    const SAYS_WITHIN: Duration = Duration::from_secs(1);
-    const SAYS: &[u8] = b"\"invocation_id\"";
-    let mut line = [0_u8; 512];
-    if stream.set_read_timeout(Some(SAYS_WITHIN)).is_err() {
-        return false;
-    }
-    let read = match rustix::net::recv(stream, &mut line[..], RecvFlags::PEEK) {
-        Ok((read, _)) => read,
-        Err(_) => 0,
-    };
-    let _ = stream.set_read_timeout(None);
-    line.get(..read)
-        .is_some_and(|read| read.windows(SAYS.len()).any(|window| window == SAYS))
-}
-
-/// No Unix socket to look at: a Windows pipe's first line is left to the endpoint that serves it.
-#[cfg(not(unix))]
-fn follows_a_call(_stream: &Stream) -> bool {
-    false
+/// Whether `line`, a native connection's first line, follows a call by its invocation: the
+/// request a caller makes while it waits on a call the device took. The line was read whole, so a
+/// caller whose request arrived a moment late, or in two messages, is a follow all the same.
+fn follows_a_call(line: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(line).is_ok_and(|request| {
+        request
+            .pointer("/params/arguments/invocation_id")
+            .and_then(Value::as_str)
+            .is_some()
+    })
 }
 
 /// Whether `stream`'s first line asks what the device key does ([`crate::device::key_use`]): one
@@ -3265,6 +3291,11 @@ fn asks_the_device_key(stream: &Stream) -> bool {
     else {
         return false;
     };
+    asks_the_device_key_in(line)
+}
+
+/// Whether `line`, a native connection's first line, asks what the device key does.
+fn asks_the_device_key_in(line: &[u8]) -> bool {
     let Ok(request) = serde_json::from_slice::<Value>(line) else {
         return false;
     };
@@ -3285,23 +3316,12 @@ fn asks_the_device_key(stream: &Stream) -> bool {
             })
 }
 
-/// Whether `stream`'s first line is the action wire asking what the device keeps itself: its
-/// package cache ([`package_actions::PROVIDER`]) and the id a development build of an app runs
-/// under ([`tilo_device_identity::login::DEV_ID`]). Both are the device's, answered by the part
-/// that keeps its key, never by the person's part that is starting. Looked at without being
-/// read, so whoever serves the connection reads it as it always has.
-fn asks_the_devices_own_actions(stream: &Stream) -> bool {
+/// Whether `line`, a native connection's first line, is the action wire asking what the device
+/// keeps itself: its package cache ([`package_actions::PROVIDER`]) and the id a development build
+/// of an app runs under ([`tilo_device_identity::login::DEV_ID`]). Both are the device's,
+/// answered by the part that keeps its key, never by the person's part that is starting.
+fn asks_the_devices_own_actions(line: &[u8]) -> bool {
     use tilo_actions::remote::RemoteActionMessage;
-    /// How long a request has to say itself on the connection it opens.
-    const SAYS_WITHIN: Duration = Duration::from_secs(1);
-    let mut line = vec![0_u8; 64 * 1024];
-    let read = tilo_socket::peek(stream, &mut line, SAYS_WITHIN).unwrap_or(0);
-    let Some(line) = line
-        .get(..read)
-        .and_then(|read| read.split(|byte| *byte == b'\n').next())
-    else {
-        return false;
-    };
     let Ok(frame) = tilo_actions::remote::RemoteActionFrame::decode(line) else {
         return false;
     };
@@ -3348,37 +3368,8 @@ fn first_message(
     }
 }
 
-/// Whether `stream`'s first line asks the seats ([`Seats::asks`]): who the connection is, a shell
-/// started or waited for, or the link a shell is admitted by. Looked at without being read, so
-/// whoever serves the connection reads it, descriptors and all, as it always has.
-fn asks_the_seats(stream: &Stream) -> bool {
-    /// How long a request has to say itself on the connection it opens.
-    const SAYS_WITHIN: Duration = Duration::from_secs(1);
-    let mut line = vec![0_u8; 64 * 1024];
-    let read = tilo_socket::peek(stream, &mut line, SAYS_WITHIN).unwrap_or(0);
-    let Some(line) = line
-        .get(..read)
-        .and_then(|read| read.split(|byte| *byte == b'\n').next())
-    else {
-        return false;
-    };
-    serde_json::from_slice::<Value>(line).is_ok_and(|request| Seats::asks(&request))
-}
-
-/// Answer `stream` as a client of the seats, reading the first line it sent.
-fn serve_a_seat(stream: &Stream, seated: &Seated) {
-    let (first, rest, descriptors) = match first_line(stream, Vec::new()) {
-        Ok(read) => read,
-        Err(error) => {
-            tracing::debug!(%error, "a native connection was not read");
-            return;
-        }
-    };
-    serve_the_read_seat(stream, seated, first, rest, descriptors);
-}
-
-/// [`serve_a_seat`] for a first line already read, with what followed it and the descriptors it
-/// carried.
+/// Answer `stream` as a client of the seats, its first line read already with what followed it
+/// and the descriptors it carried.
 fn serve_the_read_seat(
     stream: &Stream,
     seated: &Seated,
