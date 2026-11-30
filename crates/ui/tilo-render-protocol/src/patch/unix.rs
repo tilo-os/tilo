@@ -6,8 +6,9 @@
 //!
 //! The socket never blocks, and a sender never waits on its reader: a batch the socket has no room
 //! for while the other side is busy waits here, in order, and goes as soon as the next send,
-//! receive or wait finds room. A full socket is the other side being slow, never the connection
-//! failing, so nothing the person did is lost to it.
+//! receive or wait finds room. Its host wakes this end once the socket has room while one waits
+//! ([`Transport::waits_for_room`]). A full socket is the other side being slow, never the
+//! connection failing, so nothing the person did is lost to it.
 
 use std::collections::VecDeque;
 use std::io;
@@ -99,6 +100,10 @@ impl Transport for ChannelTransport {
         }
         self.unsent.push_back(batch);
         self.send_unsent()
+    }
+
+    fn waits_for_room(&self) -> bool {
+        !self.unsent.is_empty()
     }
 
     fn recv(&mut self) -> Result<Option<Vec<u8>>, WireError> {
@@ -213,9 +218,14 @@ mod tests {
             })
             .collect();
         for batch in &sent {
-            sender.send(batch.clone()).expect("a full socket is no failure");
+            sender
+                .send(batch.clone())
+                .expect("a full socket is no failure");
         }
-        assert!(!sender.unsent.is_empty(), "more was sent than the socket holds");
+        assert!(
+            !sender.unsent.is_empty(),
+            "more was sent than the socket holds"
+        );
         let mut received = Vec::new();
         while received.len() < sent.len() {
             match reader.recv().expect("reads") {
@@ -241,7 +251,10 @@ mod tests {
         for _ in 0..count {
             asking.send(vec![7_u8; 600]).expect("sends");
         }
-        assert!(!asking.unsent.is_empty(), "more was sent than the socket holds");
+        assert!(
+            !asking.unsent.is_empty(),
+            "more was sent than the socket holds"
+        );
         let answered = std::thread::spawn(move || {
             let mut read = 0;
             while read < count {

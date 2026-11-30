@@ -1068,6 +1068,13 @@ pub trait Transport {
     fn wait(&mut self) -> Result<bool, WireError> {
         Ok(false)
     }
+
+    /// Whether something sent waits for the other side to make room for it. It goes on this
+    /// end's next send, receive or wait, so a host whose window sends nothing more wakes the
+    /// window once the connection can take it, rather than leaving it until the person acts again.
+    fn waits_for_room(&self) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]

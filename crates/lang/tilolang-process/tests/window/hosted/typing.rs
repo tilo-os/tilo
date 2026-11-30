@@ -482,3 +482,79 @@ fn ten_thousand_characters_typed_key_by_key_reach_the_apps_document_whole() {
     );
     assert_eq!(stored, typed);
 }
+
+/// The window's own end of a connection whose other end the test reads: what the app was sent.
+fn hosted_of(window: &mut Driver) -> &mut HostedWindow {
+    window
+        .root_widget_mut()
+        .as_any_mut()
+        .and_then(|any| any.downcast_mut::<HostedWindow>())
+        .expect("the window is the hosted window")
+}
+
+/// The window sends more than the connection holds while its app is busy, then the app reads it
+/// all and answers nothing, and the person does nothing more: what waited for room goes anyway.
+/// Nothing arriving and no key wakes the window then, so the connection having room again does.
+#[test]
+fn what_waited_for_room_goes_once_the_app_read_though_it_answers_nothing() {
+    use tilo_render_protocol::patch::{ToApp, Transport as _, decode_batch};
+    let (ours, theirs) = Channel::pair().expect("the instance's patch connection");
+    let mut app = ChannelTransport::new(ours).expect("the app's end");
+    let mut window = Driver::new(
+        ui::State::new(),
+        Box::new(HostedWindow::over(theirs)),
+        VIEWPORT,
+    );
+    window.relayout();
+    // Calls the window serves, each one batch to the app: more than the connection holds.
+    let call = vec![b'x'; 4_000];
+    let mut sent = 0_usize;
+    while !hosted_of(&mut window)
+        .view()
+        .expect("the window is connected")
+        .waits_for_room()
+    {
+        hosted_of(&mut window).serve_call(call.clone(), None);
+        sent = sent.saturating_add(1);
+        assert!(sent < 100_000, "the connection holds whatever is sent");
+    }
+    for _ in 0..50 {
+        hosted_of(&mut window).serve_call(call.clone(), None);
+        sent = sent.saturating_add(1);
+    }
+    // From here the app reads and sends nothing, and the window draws only a frame it was woken
+    // for.
+    let mut served = 0_usize;
+    let began = std::time::Instant::now();
+    loop {
+        while let Some(batch) = app.recv().expect("the app reads") {
+            let messages: Vec<ToApp> = decode_batch(&batch).expect("a batch");
+            served = served.saturating_add(
+                messages
+                    .iter()
+                    .filter(|message| matches!(message, ToApp::Serving { call, .. } if !call.is_empty()))
+                    .count(),
+            );
+        }
+        if served == sent {
+            break;
+        }
+        assert!(
+            began.elapsed() < std::time::Duration::from_secs(20),
+            "the app was handed {served} of the {sent} calls sent, and nothing wakes the window \
+             to send the rest"
+        );
+        if window.park_until(
+            tilo_process_services::time::now() + std::time::Duration::from_millis(20),
+        ) {
+            window.relayout();
+        }
+    }
+    assert!(
+        !hosted_of(&mut window)
+            .view()
+            .expect("the window is connected")
+            .waits_for_room(),
+        "nothing waits any more"
+    );
+}

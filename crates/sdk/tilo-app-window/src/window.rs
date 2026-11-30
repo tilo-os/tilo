@@ -2526,6 +2526,14 @@ impl AppWindow {
         self.out.push(answer);
     }
 
+    /// Whether what the window sent waits for its app to read enough to make room for it: its
+    /// host wakes the window once the connection can take it ([`Transport::waits_for_room`]),
+    /// and the window's next receive hands it over.
+    #[must_use]
+    pub fn waits_for_room(&self) -> bool {
+        self.transport.waits_for_room()
+    }
+
     /// Whether the window holds a message for the app it has not sent: a space a layout gave a
     /// view, what the person did, a row asked for. An embedder that only sends when it has
     /// something to say asks this, so a window nothing touches hands the app what its frame gave

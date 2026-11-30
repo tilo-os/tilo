@@ -121,6 +121,15 @@ struct Watch {
     /// pipe it holds, so the instance sees its window close and ends.
     #[cfg(windows)]
     stop: std::sync::Arc<std::os::windows::io::OwnedHandle>,
+    /// Set while what the window sent waits for room in the connection: the thread then wakes
+    /// the window once the instance read enough to make it, so it goes though the instance sends
+    /// nothing back and the person does nothing more.
+    #[cfg(unix)]
+    room: Arc<std::sync::atomic::AtomicBool>,
+    /// Written when the window starts waiting for room: the thread, waiting on the connection,
+    /// waits for room in it from then on.
+    #[cfg(unix)]
+    rearm: std::io::PipeWriter,
     /// The thread, joined as the window goes: once it is, the window holds nothing of the
     /// connection, and the instance's next turn finds it closed.
     thread: Option<std::thread::JoinHandle<()>>,
@@ -139,10 +148,14 @@ impl Watch {
         let hung_up = Arc::clone(&gone);
         let waking = Arc::clone(&wake);
         let (stopped, stop) = std::io::pipe().ok()?;
+        let (mut rearmed, rearm) = std::io::pipe().ok()?;
+        let room = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let wants_room = Arc::clone(&room);
         let thread = std::thread::Builder::new()
             .name("tilolang-patches".into())
             .spawn(move || {
                 loop {
+                    let room = wants_room.load(std::sync::atomic::Ordering::Acquire);
                     let mut poll = [
                         libc::pollfd {
                             fd: stopped.as_raw_fd(),
@@ -151,12 +164,21 @@ impl Watch {
                         },
                         libc::pollfd {
                             fd: fd.as_raw_fd(),
+                            events: if room {
+                                libc::POLLIN | libc::POLLOUT
+                            } else {
+                                libc::POLLIN
+                            },
+                            revents: 0,
+                        },
+                        libc::pollfd {
+                            fd: rearmed.as_raw_fd(),
                             events: libc::POLLIN,
                             revents: 0,
                         },
                     ];
-                    // SAFETY: two initialized pollfds naming descriptors this thread owns.
-                    let ready = unsafe { libc::poll(poll.as_mut_ptr(), 2, -1) };
+                    // SAFETY: three initialized pollfds naming descriptors this thread owns.
+                    let ready = unsafe { libc::poll(poll.as_mut_ptr(), 3, -1) };
                     if ready < 0 {
                         if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
                         {
@@ -167,6 +189,16 @@ impl Watch {
                     // The window went: what the thread holds of the connection goes with it.
                     if poll[0].revents != 0 {
                         return;
+                    }
+                    // The window waits for room now: wait for it too, from the next poll on.
+                    if poll[2].revents != 0 {
+                        let mut drained = [0_u8; 64];
+                        if std::io::Read::read(&mut rearmed, &mut drained).is_err() {
+                            return;
+                        }
+                    }
+                    if poll[1].revents == 0 {
+                        continue;
                     }
                     flag.mark();
                     waking
@@ -197,6 +229,8 @@ impl Watch {
             resume,
             wake,
             stop: Some(stop),
+            room,
+            rearm,
             thread: Some(thread),
         })
     }
@@ -297,6 +331,21 @@ impl Watch {
             *wake = running;
         }
     }
+
+    /// Whether what the window sent waits for room in the connection: while it does, the thread
+    /// wakes the window once there is room, as it does when something arrives.
+    #[cfg(unix)]
+    fn wait_for_room(&self, waits: bool) {
+        let was = self.room.swap(waits, std::sync::atomic::Ordering::AcqRel);
+        if waits && !was {
+            // A full pipe already holds a wake the thread has not taken: it reads this anyway.
+            let _ = std::io::Write::write(&mut &self.rearm, &[0]);
+        }
+    }
+
+    /// A pipe never fills on Windows: what the window sends goes when it is sent.
+    #[cfg(windows)]
+    fn wait_for_room(&self, _waits: bool) {}
 
     /// The window took what arrived: wait for more.
     fn took(&self) {
@@ -617,6 +666,17 @@ struct Connected {
     /// What each place is called, by its id, from the outputs the app last sent: a refusal or a
     /// drop is said by the name the person gave it.
     labels: std::collections::BTreeMap<String, String>,
+}
+
+impl Connected {
+    /// What the window owes its instance, sent; what the connection has no room for yet waits
+    /// for the watch to wake the window once it has.
+    fn flush(&mut self) {
+        self.view.flush();
+        if let Some(watch) = &self.watch {
+            watch.wait_for_room(self.view.waits_for_room());
+        }
+    }
 }
 
 /// The person's picker for each instance this process was admitted for, by its instance: the
@@ -982,7 +1042,7 @@ impl HostedWindow {
         else {
             return false;
         };
-        connected.view.flush();
+        connected.flush();
         // An instance that hung up sends nothing more: nothing is left to wait for.
         let Some(watch) = connected.watch.as_ref().filter(|watch| !watch.gone()) else {
             return false;
@@ -1014,11 +1074,11 @@ impl HostedWindow {
     /// ([`tilo_render_protocol::patch::ToApp::Serving`]). Nothing before the window connected.
     pub fn serve_call(&mut self, call: Vec<u8>, invoker: Option<String>) {
         if let Some(connected) = &mut self.connected {
-            connected.view.flush();
+            connected.flush();
             connected
                 .view
                 .tell(tilo_render_protocol::patch::ToApp::Serving { call, invoker });
-            connected.view.flush();
+            connected.flush();
         }
     }
 
@@ -1028,7 +1088,7 @@ impl HostedWindow {
     pub fn hand_desktop(&mut self, layout: String) {
         if let Some(connected) = &mut self.connected {
             connected.view.hand_desktop(layout);
-            connected.view.flush();
+            connected.flush();
         }
     }
 
@@ -1160,6 +1220,7 @@ impl HostedWindow {
             activation.set(true);
         }
         if let Some(watch) = &connected.watch {
+            watch.wait_for_room(connected.view.waits_for_room());
             watch.took();
         }
         received
@@ -1292,12 +1353,12 @@ impl ui::undo::LocalUndo for HostedWindow {
             return false;
         };
         // What the person typed before asking goes first: the undo takes it back too.
-        connected.view.flush();
+        connected.flush();
         connected.view.tell(match request {
             ui::undo::UndoRequest::Undo => tilo_render_protocol::patch::ToApp::Undo,
             ui::undo::UndoRequest::Redo => tilo_render_protocol::patch::ToApp::Redo,
         });
-        connected.view.flush();
+        connected.flush();
         true
     }
 }
@@ -1354,7 +1415,7 @@ impl ui::widget::WindowHistory for HostedWindow {
     ) -> Result<(), String> {
         let connected = self.connected.as_mut().ok_or("History is unavailable")?;
         ui::widget::WindowHistory::invoke_window_history_control(&mut connected.view, control)?;
-        connected.view.flush();
+        connected.flush();
         Ok(())
     }
 }
@@ -1506,7 +1567,7 @@ impl ui::widget::Decorator for HostedWindow {
             }
             // What the window answered the instance as it took what arrived — keys typed after
             // a press it just heard ran — goes at once, not on a frame that may not come.
-            connected.view.flush();
+            connected.flush();
         }
         self.content_mut().sync(state, path);
         if let Some(connected) = &mut self.connected {
@@ -1521,7 +1582,7 @@ impl ui::widget::Decorator for HostedWindow {
         }
         let received = match &mut self.connected {
             Some(connected) => {
-                connected.view.flush();
+                connected.flush();
                 // The bar's Try again on the app's save asks the app to submit it once more.
                 if self
                     .saves
@@ -1571,7 +1632,7 @@ impl ui::widget::Decorator for HostedWindow {
         self.content_mut().handle_event(event, ctx);
         // What the person did goes to the instance at once, not on the next frame.
         if let Some(connected) = &mut self.connected {
-            connected.view.flush();
+            connected.flush();
         }
     }
 
