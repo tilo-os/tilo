@@ -839,6 +839,24 @@ pub struct Reply {
     pub body: Vec<u8>,
 }
 
+/// Why a client could not be built: the reason in words a person can act on, never a library's
+/// summary of it. A device that carries no certificate authority says which file it lacks, and
+/// what is wrong with it; anything else is told with the causes it was wrapped in, because
+/// `builder error` alone names neither what failed nor where.
+fn no_client(error: &(dyn std::error::Error + 'static), lacks: Option<String>) -> String {
+    if let Some(lacks) = lacks {
+        return format!("no connection: {lacks}");
+    }
+    let mut said = error.to_string();
+    let mut cause = error.source();
+    while let Some(inner) = cause {
+        said.push_str(": ");
+        said.push_str(&inner.to_string());
+        cause = inner.source();
+    }
+    format!("no connection: {said}")
+}
+
 /// One request over this device's network, for the language's journaled `web.*` mode: the
 /// method, the URL, the headers and an optional body, bounded by `max_body` and `timeout`.
 ///
@@ -857,7 +875,7 @@ pub fn fetch(
         .user_agent(concat!("tilo-network-client/", env!("CARGO_PKG_VERSION")))
         .timeout(timeout)
         .build()
-        .map_err(|error| format!("no connection: {error}"))?;
+        .map_err(|error| no_client(&error, tilo_net::lacks_authorities()))?;
     let method = tilo_net::Method::from_bytes(method.as_bytes())
         .map_err(|error| format!("invalid method: {error}"))?;
     let mut request = client.request(method, url);
@@ -908,6 +926,61 @@ pub fn fetch(
 mod fetch_tests {
     use super::*;
     use test_http::{Reply as Served, Responder};
+
+    /// A library's summary of a failed build, with the one cause it hides: what reqwest hands a
+    /// caller that builds a client on a device with no trust store.
+    #[derive(Debug)]
+    struct BuildFailed;
+
+    impl std::fmt::Display for BuildFailed {
+        fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            out.write_str("builder error")
+        }
+    }
+
+    impl std::error::Error for BuildFailed {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            Some(&NoBundle)
+        }
+    }
+
+    #[derive(Debug)]
+    struct NoBundle;
+
+    impl std::fmt::Display for NoBundle {
+        fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            out.write_str(
+                "failed to open the system certificate bundle: entity not found at \
+                 '/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem'",
+            )
+        }
+    }
+
+    impl std::error::Error for NoBundle {}
+
+    /// A client nothing can build is refused with the reason it was wrapped in, never with the
+    /// library's `builder error`, which names neither the fault nor the file.
+    #[test]
+    fn a_client_that_cannot_be_built_says_why_not_just_builder_error() {
+        let said = no_client(&BuildFailed, None);
+        assert!(
+            said.contains("/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem"),
+            "the refusal names the file it could not read: {said}"
+        );
+        assert!(!said.ends_with("builder error"), "{said}");
+    }
+
+    /// A device that carries no certificate authority says so in the words a person acts on,
+    /// naming the file and what is wrong with it, and the library's summary is not passed on.
+    #[test]
+    fn a_device_with_no_authorities_names_what_it_lacks() {
+        let lacks = "this program has no certificate authorities to check a server's identity \
+                     with (failed to open the system certificate bundle: entity not found at \
+                     '/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem')"
+            .to_owned();
+        let said = no_client(&BuildFailed, Some(lacks.clone()));
+        assert_eq!(said, format!("no connection: {lacks}"));
+    }
 
     /// The one path `web.get` and `web.post` take: any method, its headers both ways, a body
     /// sent and read whole, and the answer's status and headers.
