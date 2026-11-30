@@ -49,6 +49,22 @@ if [[ $1 == outputs && $3 == --to ]]; then
     printf '%s\n' "${written[0]} (unchanged)" "${written[@]:1}"
     exit 0
 fi
+# A `t cargo build` runs in the session's own build on t and lands each program in the checkout's
+# ./target, under its profile, as t does.
+if [[ $1 == cargo && $2 == build ]]; then
+    shift 2
+    profile=debug
+    words=("$@")
+    for ((i = 0; i < ${#words[@]}; i++)); do
+        [[ ${words[i]} != --profile ]] || profile=${words[i+1]}
+    done
+    d=$PWD/target/$profile; mkdir -p "$d"
+    while (($#)); do
+        [[ $1 != --bin ]] || { printf 'from t cargo\n' > "$d/$2"; shift; }
+        shift
+    done
+    exit 0
+fi
 exit 9
 """
 
@@ -300,13 +316,30 @@ class NestedSessionBuildTests(unittest.TestCase):
             self.assertTrue((out / ".tilo-build-provenance").exists())
             self.assertTrue((out / "thin-app" / ".tilo-build-provenance").exists())
 
-            # One program again, as `cargo headless swap` asks: its piece from t, moved in place.
-            result = subprocess.run(
-                ["bash", "dist/dev/nested-session-build.sh", "--program", "tilo-launcher", str(out)],
-                cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual((out / "bin" / "tilo-launcher").read_text(), "from session-host\n")
+            # One program again, as `cargo headless swap` asks: that program alone, built by t in
+            # the session's own build there, which lands it in the checkout's target directory;
+            # moved in place from there. A program the checkout had built is put back after.
+            landed = ROOT / "target" / "lounge-local" / "tilo-launcher"
+            kept = landed.read_bytes() if landed.is_file() else None
+            asked_before = len(calls.read_text().splitlines())
+            try:
+                result = subprocess.run(
+                    ["bash", "dist/dev/nested-session-build.sh", "--program", "tilo-launcher",
+                     str(out)],
+                    cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
+                )
+            finally:
+                if kept is None:
+                    landed.unlink(missing_ok=True)
+                else:
+                    landed.write_bytes(kept)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((out / "bin" / "tilo-launcher").read_text(), "from t cargo\n")
+            swap = calls.read_text().splitlines()[asked_before:]
+            self.assertEqual([line for line in swap if line.startswith("outputs")], [], swap)
+            (build,) = [line for line in swap if line.startswith("cargo build")]
+            self.assertIn("--bin tilo-launcher", build)
+            self.assertEqual(build.count("--bin"), 1, build)
             refused = subprocess.run(
                 ["bash", "dist/dev/nested-session-build.sh", "--program", "notes", str(out)],
                 cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
