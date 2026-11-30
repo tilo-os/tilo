@@ -1603,11 +1603,17 @@ impl Core {
         };
         match decision {
             // What confirms on a person's own press does so even where the policy allows it:
-            // the policy says they may, the yes says they mean to.
+            // the policy says they may, the yes says they mean to. A requirement that refuses
+            // them is said first: nobody is asked to confirm what would be refused once they did.
             Decision::Allow
                 if pressed.is_some_and(|press| self.press_confirms(aref, press.shift)) =>
             {
-                self.wait_on_person(aref)
+                match self.unmet(aref, invoker) {
+                    Ok(Some(reason)) | Err(HostFail::Trap(reason)) => {
+                        Err(RuntimeError::Trap(reason))
+                    }
+                    Ok(None) | Err(HostFail::Suspend) => self.wait_on_person(aref),
+                }
             }
             Decision::Allow => ran(self.run_as(&ctx, aref, (person, pressed))?),
             Decision::Deny => Ok(InvokeOutcome::Denied),
