@@ -57,9 +57,8 @@ THIN_APP_WRAPPER=/proc/self/cwd/tools/ci/rustc-thin-app-wrapper.sh
 # compiler cache's answer for the old one is served (checked after the build, below).
 lazy_link_sha=$(sha256sum "$REPO/tools/ci/runtime-dylib-lazy-link.py" | cut -c1-16)
 lazy_link_dir="$TARGET_DIR/lazy-link/$lazy_link_sha"
-mkdir -p "$lazy_link_dir"
-install -m 0755 "$REPO/tools/ci/runtime-dylib-lazy-link.py" "$lazy_link_dir/runtime-dylib-lazy-link.py"
-export TILO_LAZY_LINK_SCRIPT="$lazy_link_dir/runtime-dylib-lazy-link.py"
+# The copy is made below, once the request is known to name packages in the graph and a build
+# will follow: an unknown package fails before a target directory exists.
 # Whether this runs in a t job, which gives every compile its own wrapper and the compiler cache
 # (RUSTC_WRAPPER, with T_CACHE_SOCKET). The job's cargo is plain cargo behind that wrapper, and
 # takes the size wrapper below as configuration; `t cargo`'s own front end refuses it before any
@@ -272,6 +271,9 @@ done
 # The request names packages in the graph, so a build will follow: make the build directory and
 # settle the front end's refusal before anything else is written or built. An unknown package
 # fails above, before a target directory exists.
+mkdir -p "$lazy_link_dir"
+install -m 0755 "$REPO/tools/ci/runtime-dylib-lazy-link.py" "$lazy_link_dir/runtime-dylib-lazy-link.py"
+export TILO_LAZY_LINK_SCRIPT="$lazy_link_dir/runtime-dylib-lazy-link.py"
 if [ "$t_job" -eq 0 ] && [ "$BUILD_PHASE" != verify ]; then
     mkdir -p "$TARGET_DIR"
     front_end_refusal || exit 1

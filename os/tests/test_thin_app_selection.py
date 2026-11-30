@@ -240,10 +240,11 @@ app-sdk = { path = "../../app_sdk" }
             for name, overrides, config in cases:
                 with self.subTest(compiler_source=name):
                     marker.unlink(missing_ok=True)
-                    # Cargo keeps a compiler's `-vV` answer (a failure included) in the
-                    # compiler home, keyed by the compiler, and replays it instead of
-                    # running the compiler again. A fresh home per case makes this case's
-                    # run probe the compiler this case selected.
+                    # Cargo keeps a compiler's `-vV` answer (a failure included) in the build
+                    # directory (`target/.rustc_info.json`), keyed by the compiler, and
+                    # replays it instead of running the compiler again. A fresh compiler home
+                    # and build directory per case make this case's run probe the compiler
+                    # this case selected.
                     shutil.rmtree(cargo_home, ignore_errors=True)
                     cargo_home.mkdir()
                     if config is not None:
@@ -252,7 +253,9 @@ app-sdk = { path = "../../app_sdk" }
                         result = self.run_command(
                             "bash", "os/scripts/build-thin-apps.sh",
                             PATH=str(tools) + os.pathsep + os.environ["PATH"],
-                            CARGO_HOME=str(cargo_home), **overrides,
+                            CARGO_HOME=str(cargo_home),
+                            CARGO_TARGET_DIR=str(self.root / "targets" / name.replace(" ", "-")),
+                            **overrides,
                         )
                         self.assertNotEqual(result.returncode, 0, "probe compiler unexpectedly succeeded")
                         self.assertTrue(marker.exists(), result.stdout + result.stderr)
