@@ -16,7 +16,7 @@ SUPPORT = {
     "tilo-unlock-helper",
     "tilo-flight-log",
     "tilo-app-package-cli",
-    "install",
+    "package-actions",
     "tilo-runtime-bundle",
     "cli-shim",
     "app-cli",

@@ -715,7 +715,7 @@ class WrapperHandedProgramTests(unittest.TestCase):
     # Package whose shards go through the wrapper -> the programs they need, built in this order.
     PROGRAMS = {
         "tilo-agent-session": ("tilolang-process",),
-        "package-actions": ("tilolang-process",),
+        "package-actions": ("app",),
     }
 
     def run_wrapper(self, packages: str, handed: tuple[str, ...] = (), broken: str = "",
@@ -822,9 +822,9 @@ class WrapperHandedProgramTests(unittest.TestCase):
 
     def test_a_handed_program_that_cannot_run_fails_instead_of_building(self):
         # Building here would hide a broken handoff and compile the program in every shard again.
-        result, ran, _ = self.run_wrapper("package-actions", broken="tilolang-process")
+        result, ran, _ = self.run_wrapper("package-actions", broken="app")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("NEXTEST_BIN_EXE_tilolang-process", result.stderr)
+        self.assertIn("NEXTEST_BIN_EXE_app", result.stderr)
         self.assertEqual(ran, [])
 
     def test_the_jobs_environment_carries_no_per_package_value(self):
