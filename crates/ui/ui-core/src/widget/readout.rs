@@ -451,8 +451,13 @@ impl Widget for Readout {
             return Size::ZERO;
         };
         let size = row.measure(known, available, text);
+        // No wider than the room it is given: a pill over a narrow screen keeps its gutters.
+        let width = known.width.unwrap_or_else(|| match available.width {
+            taffy::AvailableSpace::Definite(room) => size.width.min(room),
+            _ => size.width,
+        });
         Size {
-            width: known.width.unwrap_or(size.width),
+            width,
             height: known.height.unwrap_or(size.height),
         }
     }

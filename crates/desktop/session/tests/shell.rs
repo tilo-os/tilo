@@ -323,8 +323,16 @@ fn show_volume(session: &mut Session) {
 /// asks again a moment later and must show the same pill, so a shot taken mid-fade is refused.
 fn rest_shot(width: i32, height: i32, light: bool, name: &str) -> tilo_compositor::Screenshot {
     let mut session = shot_session(width, height, light);
+    let shown = std::time::Instant::now();
     show_volume(&mut session);
-    let rest = settled(&mut session, name);
+    // The entrance is a spring, and a pass of this renderer can come before it is over: the shot
+    // waits out the whole fade in the reader's own time before it is taken.
+    let mut rest = settled(&mut session, name);
+    while shown.elapsed() < Duration::from_millis(300) {
+        session.step(Duration::from_millis(16)).expect("step");
+    }
+    rest = session.compositor().screenshot("HEADLESS-1").unwrap();
+    save_whole(&rest, name);
     session.step(Duration::from_millis(50)).expect("step");
     let later = session.compositor().screenshot("HEADLESS-1").unwrap();
     assert!(
@@ -441,12 +449,17 @@ fn leaving_frame(
         return;
     };
     let at_rest = difference_in(before, rest, room);
-    let halfway = i64::try_from(at_rest / 2).unwrap_or(i64::MAX);
+    // Held at instants the test names, the close's spring is read at its own progress rather
+    // than wherever the machine's frames happened to fall: the frame nearest 57 % of the rest is
+    // the one saved, and the test refuses anything outside 40–70 %.
+    let close = std::time::Instant::now();
+    let target = at_rest * 57 / 100;
     let mut frames = Vec::new();
-    for pause in [0_u64, 25, 50, 75] {
-        if pause > 0 {
-            std::thread::sleep(Duration::from_millis(pause));
-        }
+    for offset in [30_u64, 50, 70, 90, 110, 130, 150] {
+        let at = close
+            .checked_add(Duration::from_millis(offset))
+            .unwrap_or(close);
+        let _pinned = tilo_ui_base::motion::pin_frame_at(at);
         session.step(Duration::from_millis(1)).expect("step");
         frames.push(session.compositor().screenshot("HEADLESS-1").unwrap());
     }
@@ -457,9 +470,16 @@ fn leaving_frame(
             drawn > 0 && drawn < at_rest
         })
         .min_by_key(|frame| {
-            (i64::try_from(difference_in(before, frame, room)).unwrap_or(i64::MAX) - halfway).abs()
+            i64::try_from(difference_in(before, frame, room))
+                .unwrap_or(i64::MAX)
+                .abs_diff(i64::try_from(target).unwrap_or(i64::MAX))
         });
     if let Some(frame) = picked {
+        let drawn = difference_in(before, frame, room);
+        assert!(
+            drawn * 10 > at_rest * 4 && drawn * 10 < at_rest * 7,
+            "{name}: the close is held at {drawn} of {at_rest}, not between 40 and 70 percent"
+        );
         save_whole(frame, name);
     }
 }
