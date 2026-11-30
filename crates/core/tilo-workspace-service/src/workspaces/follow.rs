@@ -507,7 +507,9 @@ impl HostedWorkspace {
             Ok(Some(keys)) => keys,
             Ok(None) => return Err(BehindRefusal::Keys),
             // Asked for with the lock let go: the compaction is taken once they are here.
-            Err(super::wanted_keys::Unkept::Keys(wanted)) => {
+            Err(
+                super::wanted_keys::Unkept::Keys(wanted) | super::wanted_keys::Unkept::Busy(wanted),
+            ) => {
                 wanted.ask_later();
                 return Err(BehindRefusal::Keys);
             }

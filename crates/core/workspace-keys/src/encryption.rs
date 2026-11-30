@@ -2437,6 +2437,16 @@ impl SharedKeys {
         Some(operation(&mut service))
     }
 
+    /// Whether the service is in a pass of its own, holding its lock: a lookup that never waits
+    /// answers that the keys are not here yet while it is, though the keys it holds are here.
+    #[must_use]
+    pub fn in_a_pass(&self) -> bool {
+        matches!(
+            self.inner.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        )
+    }
+
     // The native owner can hold a workspace lock when it examines history.
     // The key pump reads governance in the opposite order, so defer if busy.
     pub(crate) fn held_history_keys(
@@ -2878,6 +2888,13 @@ impl KeyProvider {
     /// The current service, if a broker with one is running.
     pub fn get(&self) -> Option<SharedKeys> {
         self.slot.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    /// Whether the installed service is in a pass of its own ([`SharedKeys::in_a_pass`]): a
+    /// lookup that never waits answers that the keys are not here yet while it is.
+    #[must_use]
+    pub fn in_a_pass(&self) -> bool {
+        self.get().is_some_and(|service| service.in_a_pass())
     }
 
     /// [`SharedKeys::generation`] of the service installed now, 0

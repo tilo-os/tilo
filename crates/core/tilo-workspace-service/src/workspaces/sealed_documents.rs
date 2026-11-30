@@ -39,9 +39,7 @@ const COMPACTION_RETRY: usize = 256;
 
 use crate::documents::device_keys::{DeviceKeys, GroupKeysAnswer};
 use crate::documents::sealed::DocumentKeyAsk;
-pub(crate) use crate::documents::sealed::{
-    DocumentKeys, read_document_keys, read_document_keys_for,
-};
+pub(crate) use crate::documents::sealed::{DocumentKeys, read_document_keys};
 
 use super::wanted_keys::{Unkept, WantedKeys, looked_up};
 
@@ -233,10 +231,11 @@ impl HostedWorkspace {
     ///
     /// # Errors
     ///
-    /// [`Unkept::Keys`] when the document's own group holds no keys here yet:
-    /// they are asked for with the lock let go. Otherwise the document is sealed
-    /// and this server's device does not take part in its channel, or the
-    /// channel's keys cannot be read.
+    /// [`Unkept::Keys`] when the group holds no keys here yet and [`Unkept::Busy`]
+    /// while the key service is in a pass of its own: either way they are asked
+    /// for with the lock let go. Otherwise the document is sealed and this
+    /// server's device does not take part in its channel, or the channel's keys
+    /// cannot be read.
     pub(super) async fn document_keys(
         &self,
         app: &str,
@@ -253,23 +252,12 @@ impl HostedWorkspace {
             .peer()
             .requires_document_keys(app, document, tilo_clock::wall())?;
         let named = self.resources.known_readers(document);
-        if scoped {
-            // A document's own group is founded by whichever of its devices first needs its keys:
-            // this host reads the document, so it opens the group, with the lock let go.
-            let ask = DocumentKeyAsk::of(device, self.workspace(), (app, document), true, named)?;
-            return looked_up(device, ask).await.map(Some);
-        }
-        Ok(Some(
-            read_document_keys_for(
-                device,
-                self.workspace(),
-                (app, document),
-                false,
-                false,
-                named,
-            )
-            .await?,
-        ))
+        // A document's own group is founded by whichever of its devices first needs its keys:
+        // this host reads the document, so it opens the group. Keys that are not here yet, a
+        // group still being founded or the key service in a pass of its own, are waited for with
+        // the workspace's lock let go by whoever wanted them ([`Unkept::Keys`]).
+        let ask = DocumentKeyAsk::of(device, self.workspace(), (app, document), scoped, named)?;
+        looked_up(device, ask).await.map(Some)
     }
 }
 
@@ -760,7 +748,7 @@ impl Workspaces {
         }
         let keys = match workspace.document_keys(app, record).await {
             Ok(Some(keys)) => keys,
-            Err(Unkept::Keys(wanted)) => {
+            Err(Unkept::Keys(wanted) | Unkept::Busy(wanted)) => {
                 wanted.ask_later();
                 return Ok(());
             }
@@ -882,7 +870,7 @@ impl Workspaces {
                     now,
                 ),
                 Ok(None) => continue,
-                Err(Unkept::Keys(wanted)) => {
+                Err(Unkept::Keys(wanted) | Unkept::Busy(wanted)) => {
                     wanted.ask_later();
                     Err("its keys are not here yet".to_owned())
                 }

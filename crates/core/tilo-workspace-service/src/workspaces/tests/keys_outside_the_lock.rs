@@ -301,3 +301,75 @@ async fn an_action_made_again_for_its_keys_holds_back_none_of_its_records_later_
     }
     server.shutdown().await;
 }
+
+/// A write reads a record's keys twice: drafting it, and admitting it under the workspace's
+/// lock. The key service can be in a pass of its own for the second read though it answered the
+/// first, and a document's group can still be being founded: the keys that are not here yet are
+/// waited for with the lock let go, and the write is made once they answer, never refused as
+/// holding none. A new record sealed to its own readers' group is no exception.
+#[tokio::test]
+async fn a_write_whose_keys_are_in_a_pass_is_made_once_they_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, cert) = hosting_device();
+    let keys = Arc::new(TestGroupKeys::default());
+    let server = test_host_holding(dir.path(), &key, &cert, Arc::clone(&keys)).await;
+    let workspaces = server.workspaces().clone();
+    workspaces.set_member_device(Arc::new(crate::workspaces::MemberDevice {
+        cert: cert.clone(),
+        signer: Arc::new(key.clone()),
+    }));
+    declare_app(&server, APP, &surface());
+    let workspace = workspaces.create("Notes").await.unwrap().workspace;
+    crate::workspaces::fixtures::install_app(&workspaces, &workspace, APP)
+        .await
+        .unwrap();
+    // Someone is kept from reading the workspace: each record is sealed to a group of its own,
+    // so the note's first write founds the group its keys come from.
+    let someone_reads_nothing = tilo_action_policy::Grant::new(
+        "someone-reads-nothing",
+        tilo_action_policy::Grantee::person(hex::encode([7; 32])),
+        tilo_action_policy::TreePath::workspace(&workspace),
+        tilo_action_types::KindSet::READ,
+        tilo_action_policy::Answer::Deny,
+        tilo_action_policy::Grantee::person(hex::encode(cert.user_public_key)),
+    );
+    given(&workspaces, &workspace, &cert, [someone_reads_nothing]).await;
+
+    // The key service is in a pass when the write's admission looks for the new record's keys,
+    // as its pump holding the service makes a lookup that never waits answer.
+    keys.key_service_in_a_pass(1);
+    let note = (NOTE, "first");
+    let written = tokio::time::timeout(
+        AT_ONCE,
+        workspaces.own_resource_command(
+            &workspace,
+            APP,
+            titled(note, "Find the number"),
+            Vec::new(),
+        ),
+    )
+    .await
+    .expect("the write is answered")
+    .expect("the write is made once its keys answer");
+    assert!(
+        matches!(written, Reply::Written),
+        "the new note is written: {written:?}"
+    );
+    let read = workspaces
+        .own_resource_command(
+            &workspace,
+            APP,
+            Command::Get {
+                kind: NOTE.to_owned(),
+                id: note.1.to_owned(),
+            },
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(read, Reply::Resource(Some(_))),
+        "the note reads back: {read:?}"
+    );
+    server.shutdown().await;
+}

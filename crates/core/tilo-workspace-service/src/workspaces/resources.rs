@@ -2640,15 +2640,17 @@ impl Workspaces {
             .ok_or("this device holds no group keys")?;
         let scoped = hosted.peer().requires_document_keys(app, document, now)?;
         // The draft found the group's keys: they are looked up, not waited for under the lock.
-        let keys = super::sealed_documents::read_document_keys_for(
+        // The key service can be in a pass of its own all the same, and a document's group can
+        // still be being founded: keys that are not here yet are waited for with the lock let
+        // go, and the write made again ([`super::wanted_keys::write_with_keys`]).
+        let ask = crate::documents::sealed::DocumentKeyAsk::of(
             device_keys,
             hosted.workspace(),
             (app, document),
             scoped,
-            false,
             Some(write.readers.clone()),
-        )
-        .await?;
+        )?;
+        let keys = super::wanted_keys::looked_up(device_keys, ask).await?;
         // The frames the write goes out as, built where it is admitted: the keep carries these
         // rather than framing the same envelopes a second time.
         let frames =

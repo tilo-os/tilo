@@ -200,6 +200,12 @@ pub struct TestGroupKeys {
     /// Whether opening a group waits until it is let go ([`Self::hold_openings`]), and how many
     /// openings wait now.
     openings: tokio::sync::watch::Sender<(bool, usize)>,
+    /// How many lookups that never wait the key service is in a pass for: it answers that the
+    /// keys are not here yet that many times, as its pump holds it, though it holds them.
+    passes: std::sync::atomic::AtomicUsize,
+    /// Whether the lookup answered last was one the pass hid the keys from, for
+    /// [`GroupKeys::in_a_pass`].
+    pass_answered: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for TestGroupKeys {
@@ -211,6 +217,8 @@ impl Default for TestGroupKeys {
             behind: Mutex::default(),
             paused: std::sync::atomic::AtomicBool::new(false),
             openings: tokio::sync::watch::Sender::new((false, 0)),
+            passes: std::sync::atomic::AtomicUsize::new(0),
+            pass_answered: std::sync::atomic::AtomicUsize::new(0),
         }
     }
 }
@@ -236,6 +244,17 @@ impl TestGroupKeys {
             .wait_for(|(_, waiting)| *waiting > 0)
             .await
             .expect("the fixture's openings");
+    }
+
+    /// The key service is in a pass: its next `lookups` lookups that never wait answer that the
+    /// keys are not here yet, as its pump holding it makes them, though the keys it holds are
+    /// here, and each says it looked during a pass ([`GroupKeys::in_a_pass`]). A lookup that
+    /// waits reads them as ever, so what wanted them goes on once the pass is over.
+    pub fn key_service_in_a_pass(&self, lookups: usize) {
+        self.pass_answered
+            .store(0, std::sync::atomic::Ordering::Release);
+        self.passes
+            .store(lookups, std::sync::atomic::Ordering::Release);
     }
 
     /// Simulate startup of a device service whose persisted keys are not open yet.
@@ -367,6 +386,48 @@ impl GroupKeys for TestGroupKeys {
                 .insert(workspace.to_owned(), keys.clone());
             Some(Ok(keys))
         })
+    }
+
+    /// The fixture's keys as a lookup that never waits: a key service in a pass
+    /// ([`Self::key_service_in_a_pass`]) answers that they are not here yet, as the device's
+    /// service answers while its pump holds it; else it answers the keys it holds.
+    fn group_keys_now<'a>(
+        &'a self,
+        workspace: &'a str,
+        readers: &'a str,
+    ) -> GroupKeysAnswerFuture<'a> {
+        if self
+            .passes
+            .fetch_update(
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+                |passes| passes.checked_sub(1),
+            )
+            .is_ok()
+        {
+            self.pass_answered
+                .store(1, std::sync::atomic::Ordering::Release);
+            return Box::pin(std::future::ready(None));
+        }
+        let _ = readers;
+        let group = neighbour_wire::KeyScope::parse(workspace)
+            .expect("a key scope")
+            .group()
+            .to_string();
+        let held = {
+            let keys = self.held.lock().expect("the fixture's keys");
+            keys.get(&group).cloned()
+        };
+        Box::pin(std::future::ready(Some(held.map_or_else(
+            || Err("this channel has no keys yet".to_owned()),
+            Ok,
+        ))))
+    }
+
+    fn in_a_pass(&self) -> bool {
+        self.pass_answered
+            .swap(0, std::sync::atomic::Ordering::AcqRel)
+            == 1
     }
 
     fn keys_changed<'a>(&'a self, _workspace: &'a str, after: u64) -> KeysChangedFuture<'a> {

@@ -252,6 +252,10 @@ impl GroupKeys for DeviceGroupKeys {
         })
     }
 
+    fn in_a_pass(&self) -> bool {
+        self.keys.in_a_pass()
+    }
+
     fn keys_changed<'a>(&'a self, workspace: &'a str, after: u64) -> KeysChangedFuture<'a> {
         Box::pin(async move {
             let workspace = tilo_desktop_model::WorkspaceId::parse(workspace)?;

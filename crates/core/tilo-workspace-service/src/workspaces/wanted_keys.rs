@@ -68,14 +68,19 @@ impl WantedKeys {
 
 /// The keys `ask` names, looked up and never waited for: what a holder of a workspace's lock
 /// reads a document's keys with. [`Unkept::Keys`] when this device holds none of the group yet,
-/// or while its key service is busy with a pass of its own: the ask is made again where the
-/// write is, and the group is joined by the pump.
+/// and [`Unkept::Busy`] while its key service is in a pass of its own: either way the ask is
+/// made again where the write is, with the lock let go.
 pub(in crate::workspaces) async fn looked_up(
     device: &DeviceKeys,
     ask: DocumentKeyAsk,
 ) -> Result<DocumentKeys, Unkept> {
     match device.group_keys_now(&ask.group, ask.readers()).await {
         Some(Ok(keys)) => Ok(ask.with_keys_now(device, keys).await),
+        Some(Err(_)) | None if device.in_a_pass() => Err(Unkept::Busy(WantedKeys::new(
+            device,
+            ask.group.clone(),
+            ask.readers().to_owned(),
+        ))),
         Some(Err(_)) | None => Err(Unkept::Keys(WantedKeys::new(
             device,
             ask.group.clone(),
@@ -91,6 +96,10 @@ pub(in crate::workspaces) enum Unkept {
     /// It needs keys this device does not hold yet: they are waited for with the lock let go,
     /// and the write is made again.
     Keys(WantedKeys),
+    /// Its keys are here, but the key service was in a pass of its own when the write looked:
+    /// the lookup waited the pass out, and the write is made again. Unlike [`Self::Keys`], the
+    /// same keys may answer again: they were never absent.
+    Busy(WantedKeys),
 }
 
 impl From<String> for Unkept {
@@ -109,7 +118,9 @@ impl std::fmt::Debug for Unkept {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Refused(why) => f.write_str(why),
-            Self::Keys(wanted) => write!(f, "waiting for the keys of {}", wanted.group),
+            Self::Keys(wanted) | Self::Busy(wanted) => {
+                write!(f, "waiting for the keys of {}", wanted.group)
+            }
         }
     }
 }
@@ -130,6 +141,12 @@ impl KeyWaits {
         let wanted = match unkept {
             Unkept::Refused(why) => return Err(why),
             Unkept::Keys(wanted) => wanted,
+            // The keys were here and the pass that hid them is waited out: they are no arrival
+            // the write looked for and found gone, so they are not kept against it.
+            Unkept::Busy(wanted) => {
+                wanted.arrive().await?;
+                return Ok(());
+            }
         };
         let keys = wanted.arrive().await?;
         if let Some((group, readers, answered)) = &self.0

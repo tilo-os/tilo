@@ -79,6 +79,14 @@ pub trait GroupKeys: collab_types::signer::MaybeSendSync + 'static {
         self.group_keys(workspace, readers, false)
     }
 
+    /// Whether the device's key service is in a pass of its own right now: a lookup that never
+    /// waits answers that the keys are not here yet while it is, though the keys it holds are
+    /// here. What wanted them waits for them with its workspace's lock let go rather than
+    /// counting them absent.
+    fn in_a_pass(&self) -> bool {
+        false
+    }
+
     /// Wait until the keys or access of `workspace`'s groups change after `after` (0 at first),
     /// and answer the value to wait from next: at once when they changed since. `None` when this
     /// device never says, so a wait for keys it does not hold yet would never end.
