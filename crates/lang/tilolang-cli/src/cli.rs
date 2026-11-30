@@ -36,7 +36,7 @@ const RELEASE_VERSION: &str = match option_env!("TILO_CLI_VERSION") {
                   Start with `tilolang guide` for short offline workflows.\n\n\
                   Run `tilolang new` for an interactive setup, or provide a name \
                   and flags for a reproducible, non-interactive scaffold. Then \
-                  use `add`, `locale`, `check`, `scenario`, `dev`, `test`, `run`, `build`, `shot`, `inspect`, and `package` from anywhere inside the app; `--target linux|macos` picks the platform. Use `ui` to construct validated serialized screens."
+                  use `add`, `locale`, `check`, `scenario`, `dev`, `test`, `run`, `build`, `shot`, `inspect`, and `package` from anywhere inside the app; `--target linux|macos` picks the platform."
 )]
 struct Cli {
     /// Write one JSON document describing the result to stdout. Progress and
@@ -65,7 +65,7 @@ enum Command {
         #[arg(long, requires = "name")]
         file: Option<String>,
     },
-    /// Add a screen, reusable component, headless scenario, or translation catalog.
+    /// Add a headless scenario, host capability, or CI workflow.
     Add(AddArgs),
     /// Keep translation catalogs structurally aligned with the source locale.
     Locale(LocaleArgs),
@@ -104,8 +104,6 @@ enum Command {
     Shot(ShotArgs),
     /// Write the post-layout widget and accessibility tree without opening a window.
     Inspect(InspectArgs),
-    /// Create and edit validated serialized UI object graphs.
-    Ui(UiArgs),
     /// Build, assemble, sign, and verify an installable Tilo package.
     Package(PackageArgs),
     /// Capture and seal a reusable compiler interface for an exact native SDK.
@@ -168,29 +166,10 @@ struct AddArgs {
 
 #[derive(Subcommand)]
 enum AddCommand {
-    /// Add a validated serialized screen under ui/.
-    Screen {
-        /// Lowercase kebab-case screen name.
-        name: String,
-        /// Visible starter heading. Defaults to a title made from the name.
-        #[arg(long)]
-        title: Option<String>,
-        /// Common screen shape to scaffold.
-        #[arg(long, value_enum, default_value = "blank")]
-        template: tilo_app_builder::ScreenTemplate,
-        /// Add a button on this existing screen that pushes the new screen.
-        #[arg(long)]
-        link_from: Option<String>,
-        #[command(flatten)]
-        options: AddOptions,
-    },
     /// Add a headless action sequence under tests/scenarios/.
     Scenario {
         /// Lowercase kebab-case scenario name.
         name: String,
-        /// Derive actions from a registered graph screen reachable from main.
-        #[arg(long)]
-        screen: Option<String>,
         #[command(flatten)]
         options: AddOptions,
     },
@@ -218,39 +197,6 @@ enum AddCommand {
         /// Forgejo (`codeberg-small` on Codeberg).
         #[arg(long)]
         runs_on: Option<String>,
-        #[command(flatten)]
-        options: AddOptions,
-    },
-    /// Register a Fluent translation catalog under locales/, writing it from the source locale
-    /// when it is not there yet.
-    Locale {
-        /// BCP-47-style locale, for example de, en-GB, or zh-Hant-TW.
-        locale: String,
-        #[command(flatten)]
-        options: AddOptions,
-    },
-    /// Add a reusable Rust component under src/components/.
-    Component {
-        /// Lowercase kebab-case component name.
-        name: String,
-        /// Common component shape to scaffold.
-        #[arg(long, value_enum, default_value = "display")]
-        template: tilo_app_builder::ComponentTemplate,
-        /// Also insert the first display or form instance into this graph screen.
-        #[arg(long)]
-        mount: Option<String>,
-        /// Stable mounted node id. Defaults to a unique component-name id.
-        #[arg(long, requires = "mount")]
-        id: Option<String>,
-        /// Mounted node parent. Defaults to root.
-        #[arg(long, requires = "mount")]
-        parent: Option<String>,
-        /// Mounted child position. Defaults to appending.
-        #[arg(long, requires = "mount")]
-        index: Option<usize>,
-        /// Mounted component props as one JSON object. Defaults to starter copy.
-        #[arg(long, requires = "mount")]
-        props: Option<String>,
         #[command(flatten)]
         options: AddOptions,
     },
@@ -322,128 +268,6 @@ enum LocaleCommand {
         #[arg(long)]
         dry_run: bool,
     },
-}
-
-#[derive(clap::Args)]
-struct UiArgs {
-    #[command(subcommand)]
-    command: UiCommand,
-}
-
-#[derive(Subcommand)]
-enum UiCommand {
-    /// Open the graph in the native hierarchy, preview, and property editor.
-    Edit {
-        file: PathBuf,
-        /// Override the tilo-ui-builder executable.
-        #[arg(long)]
-        builder: Option<OsString>,
-    },
-    /// Create an accessible starter screen.
-    Init {
-        file: PathBuf,
-        #[arg(long, default_value = "New screen")]
-        title: String,
-        #[arg(long)]
-        force: bool,
-    },
-    /// Print the node hierarchy.
-    Tree { file: PathBuf },
-    /// Validate a graph against the toolkit schema.
-    Validate { file: PathBuf },
-    /// Rewrite a graph in canonical formatting.
-    Format { file: PathBuf },
-    /// Insert a node into a row or column.
-    Insert {
-        file: PathBuf,
-        #[arg(long)]
-        parent: String,
-        #[arg(long)]
-        index: usize,
-        #[command(flatten)]
-        source: NodeSourceArgs,
-    },
-    /// Insert an app-owned component without hand-writing a complete node.
-    Component {
-        file: PathBuf,
-        /// Registered kebab-case component factory name.
-        name: String,
-        /// Stable semantic node id. Defaults to the component name, made unique.
-        #[arg(long)]
-        id: Option<String>,
-        /// Row or column that receives the component.
-        #[arg(long, default_value = "root")]
-        parent: String,
-        /// Child position. Defaults to appending to the parent.
-        #[arg(long)]
-        index: Option<usize>,
-        /// Component props as one JSON object.
-        #[arg(long, default_value = "{}")]
-        props: String,
-    },
-    /// Remove a node and its subtree.
-    Remove {
-        file: PathBuf,
-        #[arg(long)]
-        id: String,
-    },
-    /// Replace a node in place, including the root.
-    Replace {
-        file: PathBuf,
-        #[arg(long)]
-        id: String,
-        #[command(flatten)]
-        source: NodeSourceArgs,
-    },
-    /// Reorder or reparent a subtree.
-    Move {
-        file: PathBuf,
-        #[arg(long)]
-        id: String,
-        #[arg(long)]
-        parent: String,
-        #[arg(long)]
-        index: usize,
-    },
-    /// Change one node property without replacing the complete node.
-    Set {
-        file: PathBuf,
-        #[arg(long)]
-        id: String,
-        /// Dot-separated serialized property, for example `text.value`.
-        #[arg(long)]
-        property: String,
-        #[command(flatten)]
-        edit: PropertyEditArgs,
-    },
-    /// Apply a JSON array of graph edits as one validated publication.
-    Apply {
-        file: PathBuf,
-        /// JSON file containing tagged insert/remove/replace/move/set operations.
-        edits: PathBuf,
-    },
-}
-
-#[derive(clap::Args)]
-#[group(id = "node-source", required = true, multiple = false)]
-struct NodeSourceArgs {
-    /// Inline JSON object for one node.
-    #[arg(long, group = "node-source")]
-    node: Option<String>,
-    /// File containing one node JSON object.
-    #[arg(long, group = "node-source")]
-    node_file: Option<PathBuf>,
-}
-
-#[derive(clap::Args)]
-#[group(id = "property-edit", required = true, multiple = false)]
-struct PropertyEditArgs {
-    /// JSON value, or an unquoted string when JSON parsing does not apply.
-    #[arg(long, group = "property-edit")]
-    value: Option<String>,
-    /// Remove the property so its schema default applies.
-    #[arg(long, group = "property-edit")]
-    unset: bool,
 }
 
 #[derive(clap::Args)]
@@ -1135,7 +959,7 @@ fn run_command(command: Command, interactive: bool) -> Result<Value> {
         Command::Examples { name, file } => {
             run_examples(name.as_deref(), file.as_deref(), interactive)
         }
-        Command::Add(args) => run_add(args, interactive),
+        Command::Add(args) => run_add(args),
         Command::Locale(args) => run_locale(args),
         Command::Scenario(args) => run_scenario(args),
         Command::Doctor(args) => run_doctor(args),
@@ -1151,7 +975,6 @@ fn run_command(command: Command, interactive: bool) -> Result<Value> {
         Command::Dev(args) => run_dev(args),
         Command::Shot(args) => run_shot(args),
         Command::Inspect(args) => run_inspect(args),
-        Command::Ui(args) => run_ui(args),
         Command::Package(args) => run_package(args),
         #[cfg(target_os = "linux")]
         Command::Sdk(args) => run_sdk(args, interactive),
@@ -1314,7 +1137,6 @@ impl Command {
             Self::Dev(_) => "dev",
             Self::Shot(_) => "shot",
             Self::Inspect(_) => "inspect",
-            Self::Ui(_) => "ui",
             Self::Package(_) => "package",
             #[cfg(target_os = "linux")]
             Self::Sdk(_) => "sdk",
@@ -1429,16 +1251,11 @@ fn run_locale(args: LocaleArgs) -> Result<Value> {
     }
 }
 
-fn run_add(args: AddArgs, interactive: bool) -> Result<Value> {
+fn run_add(args: AddArgs) -> Result<Value> {
     let Some(command) = args.command else {
-        anyhow::ensure!(
-            interactive,
-            "an artifact subcommand is required with --json; use `tilolang add screen`, `tilolang add component`, `tilolang add scenario`, or `tilolang add locale`"
+        anyhow::bail!(
+            "an artifact subcommand is required; use `tilolang add scenario`, `tilolang add capability`, or `tilolang add ci`"
         );
-        let start = std::env::current_dir()?;
-        let outcome = tilo_app_builder::add_app_artifact_interactive(&start)?;
-        print_add_outcome(&outcome);
-        return Ok(outcome.to_json());
     };
     let (artifact, options) = match command {
         AddCommand::Capability {
@@ -1454,69 +1271,8 @@ fn run_add(args: AddArgs, interactive: bool) -> Result<Value> {
         } => {
             return run_add_ci(forge, runs_on.as_deref(), &options);
         }
-        AddCommand::Screen {
-            name,
-            title,
-            template,
-            link_from,
-            options,
-        } => (
-            tilo_app_builder::AddArtifact::Screen {
-                name,
-                title,
-                template,
-                link_from,
-            },
-            options,
-        ),
-        AddCommand::Scenario {
-            name,
-            screen,
-            options,
-        } => (
-            tilo_app_builder::AddArtifact::Scenario { name, screen },
-            options,
-        ),
-        AddCommand::Locale { locale, options } => {
-            (tilo_app_builder::AddArtifact::Locale { locale }, options)
-        }
-        AddCommand::Component {
-            name,
-            template,
-            mount,
-            id,
-            parent,
-            index,
-            props,
-            options,
-        } => {
-            let artifact = if let Some(screen) = mount {
-                let mut mount = match template {
-                    tilo_app_builder::ComponentTemplate::Display => {
-                        tilo_app_builder::ComponentMount::display(screen, &name)
-                    }
-                    tilo_app_builder::ComponentTemplate::Form => {
-                        tilo_app_builder::ComponentMount::form(screen, &name)
-                    }
-                    _ => anyhow::bail!(
-                        "--mount supports --template display and --template form; tree, list, table, and text templates must be constructed from Rust"
-                    ),
-                };
-                mount.id = id;
-                mount.parent = parent.unwrap_or_else(|| "root".into());
-                mount.index = index;
-                if let Some(props) = props {
-                    mount.props = props;
-                }
-                tilo_app_builder::AddArtifact::GraphComponent {
-                    name,
-                    template,
-                    mount,
-                }
-            } else {
-                tilo_app_builder::AddArtifact::Component { name, template }
-            };
-            (artifact, options)
+        AddCommand::Scenario { name, options } => {
+            (tilo_app_builder::AddArtifact::Scenario { name }, options)
         }
     };
     let start = options.app.map_or_else(std::env::current_dir, Ok)?;
@@ -1568,145 +1324,6 @@ fn print_add_outcome(outcome: &tilo_app_builder::AddOutcome) {
     if let Some(command) = &outcome.next_command {
         println!("Next: {command}");
     }
-}
-
-fn run_ui(args: UiArgs) -> Result<Value> {
-    let report = match args.command {
-        UiCommand::Edit { file, builder } => {
-            let _ = tilo_app_builder::load_ui_graph(&file)?;
-            tilo_app_builder::ui_builder_plan(&file, builder)?.execute()?;
-            json!({"file": file, "action": "edit"})
-        }
-        UiCommand::Init { file, title, force } => {
-            tilo_app_builder::init_ui_graph(&file, &title, force)?;
-            println!("Created {}", file.display());
-            json!({"file": file, "action": "create"})
-        }
-        UiCommand::Tree { file } => {
-            let tree = tilo_app_builder::ui_graph_tree(&file)?;
-            print!("{tree}");
-            json!({"file": file, "tree": tree})
-        }
-        UiCommand::Validate { file } => {
-            let document = tilo_app_builder::load_ui_graph(&file)?;
-            println!(
-                "Valid UI graph: {} nodes (version {})",
-                document.nodes().len(),
-                document.version
-            );
-            json!({"file": file, "valid": true, "nodes": document.nodes().len(), "version": document.version})
-        }
-        UiCommand::Format { file } => {
-            tilo_app_builder::format_ui_graph(&file)?;
-            println!("Formatted {}", file.display());
-            json!({"file": file, "action": "format"})
-        }
-        UiCommand::Insert {
-            file,
-            parent,
-            index,
-            source,
-        } => {
-            let node = read_ui_node(source)?;
-            ui_graph_edit(
-                &file,
-                tilo_app_builder::UiGraphEdit::Insert {
-                    parent,
-                    index,
-                    node,
-                },
-            )?
-        }
-        UiCommand::Component {
-            file,
-            name,
-            id,
-            parent,
-            index,
-            props,
-        } => run_ui_component(
-            &file,
-            tilo_app_builder::UiComponentInsert {
-                name,
-                id,
-                parent,
-                index,
-                props,
-            },
-        )?,
-        UiCommand::Remove { file, id } => {
-            ui_graph_edit(&file, tilo_app_builder::UiGraphEdit::Remove { id })?
-        }
-        UiCommand::Replace { file, id, source } => {
-            let node = read_ui_node(source)?;
-            ui_graph_edit(&file, tilo_app_builder::UiGraphEdit::Replace { id, node })?
-        }
-        UiCommand::Move {
-            file,
-            id,
-            parent,
-            index,
-        } => ui_graph_edit(
-            &file,
-            tilo_app_builder::UiGraphEdit::Move { id, parent, index },
-        )?,
-        UiCommand::Set {
-            file,
-            id,
-            property,
-            edit,
-        } => {
-            let graph_edit = match (edit.value, edit.unset) {
-                (Some(source), false) => tilo_app_builder::UiGraphEdit::SetProperty {
-                    id,
-                    property,
-                    value: parse_ui_property_value(source),
-                },
-                (None, true) => tilo_app_builder::UiGraphEdit::UnsetProperty { id, property },
-                _ => anyhow::bail!("choose exactly one of --value or --unset"),
-            };
-            ui_graph_edit(&file, graph_edit)?
-        }
-        UiCommand::Apply { file, edits } => run_ui_apply(&file, &edits)?,
-    };
-    Ok(report)
-}
-
-fn ui_graph_edit(file: &Path, edit: tilo_app_builder::UiGraphEdit) -> Result<Value> {
-    tilo_app_builder::edit_ui_graph(file, edit)?;
-    println!("Updated {}", file.display());
-    Ok(json!({"file": file, "action": "update"}))
-}
-
-fn run_ui_component(file: &Path, request: tilo_app_builder::UiComponentInsert) -> Result<Value> {
-    let id = tilo_app_builder::insert_ui_component(file, request)?;
-    println!("Inserted {id} in {}", file.display());
-    Ok(json!({"file": file, "action": "insert", "id": id}))
-}
-
-fn run_ui_apply(file: &Path, edits: &Path) -> Result<Value> {
-    let source = std::fs::read_to_string(edits)
-        .with_context(|| format!("reading UI graph edits {}", edits.display()))?;
-    let edits = tilo_app_builder::parse_ui_graph_edits(&source)?;
-    let count = edits.len();
-    tilo_app_builder::edit_ui_graph_batch(file, edits)?;
-    println!("Applied {count} edits to {}", file.display());
-    Ok(json!({"file": file, "action": "apply", "edits": count}))
-}
-
-fn parse_ui_property_value(source: String) -> serde_json::Value {
-    serde_json::from_str(&source).unwrap_or(serde_json::Value::String(source))
-}
-
-fn read_ui_node(source: NodeSourceArgs) -> Result<tilo_ui_graph::UiNode> {
-    let source = match (source.node, source.node_file) {
-        (Some(source), None) => source,
-        (None, Some(path)) => std::fs::read_to_string(&path)
-            .map_err(anyhow::Error::from)
-            .with_context(|| format!("reading UI node {}", path.display()))?,
-        _ => anyhow::bail!("provide exactly one of --node or --node-file"),
-    };
-    tilo_app_builder::parse_ui_node(&source)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
@@ -3407,17 +3024,6 @@ mod tests {
         };
         assert_eq!(package.features, ["sqlite", "telemetry"]);
 
-        // A typed property value is read as JSON when it is JSON, as text otherwise.
-        assert_eq!(
-            parse_ui_property_value("true".into()),
-            serde_json::json!(true)
-        );
-        assert_eq!(parse_ui_property_value("24".into()), serde_json::json!(24));
-        assert_eq!(
-            parse_ui_property_value("Recent projects".into()),
-            serde_json::json!("Recent projects")
-        );
-
         // A signed native SDK is a Linux package path: its runtime is named by bundle,
         // publisher and root together, a compiler interface only beside a runtime, and an SDK
         // target alias is refused when the package is made.
@@ -3556,38 +3162,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn ui_apply_reads_and_publishes_one_complete_batch() {
-        let temp = tempfile::tempdir().expect("temp dir");
-        let graph = temp.path().join("main.json");
-        let edits = temp.path().join("edits.json");
-        tilo_app_builder::init_ui_graph(&graph, "Projects", false).unwrap();
-        std::fs::write(
-                &edits,
-                r#"[
-                  {"op":"set-property","id":"title","property":"text.value","value":"Recent projects"},
-                  {"op":"insert","parent":"root","index":2,"node":{"type":"button","id":"open","label":"Open"}}
-                ]"#,
-            )
-            .unwrap();
-
-        run_ui(UiArgs {
-            command: UiCommand::Apply {
-                file: graph.clone(),
-                edits,
-            },
-        })
-        .expect("apply batch through CLI handler");
-
-        let document = tilo_app_builder::load_ui_graph(&graph).unwrap();
-        assert!(document.node("open").is_some());
-        assert!(
-            std::fs::read_to_string(graph)
-                .unwrap()
-                .contains("Recent projects")
-        );
-    }
-    /// Each template writes a tilolang package under the app's own id, with an ids lock the
     /// compiler drew, and the package compiles.
     #[test]
     fn new_templates_write_tilolang_packages_that_compile() {

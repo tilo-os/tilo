@@ -22194,15 +22194,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tilo-ui-builder"
-version = "0.1.0"
-dependencies = [
- "tilo-app",
- "tilo-files",
- "workspace-hack",
-]
-
-[[package]]
 name = "tilo-ui-capture"
 version = "0.1.0"
 dependencies = [
@@ -23641,7 +23632,6 @@ dependencies = [
  "tilo-test-env",
  "tilo-ui-app",
  "tilo-ui-base",
- "tilo-ui-graph",
  "tilo-ui-nav",
  "tilolang",
  "tilolang-tilo",

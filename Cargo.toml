@@ -210,7 +210,6 @@ members = [
     "tools/tilo-local",
     "tools/tilo-vm",
     "crates/os/tilo-device-protocol",
-    "tools/ui-builder",
     "crates/ui/ui-graph",
     "tools/ui-examples",
     "tools/click-test-client",

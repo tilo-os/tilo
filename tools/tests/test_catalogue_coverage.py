@@ -65,7 +65,7 @@ def stale(files: dict[str, str]) -> list[tuple[str, str]]:
     with tree(files) as root:
         found = coverage.stale_registries(Path(root))
         for _, _, _, fix in found:
-            assert fix.startswith("tilolang "), fix
+            assert fix.startswith(("tilolang ", "register ")), fix
         return [(registry.relative_to(root).as_posix(), reason)
                 for _, registry, reason, _ in found]
 
@@ -183,7 +183,7 @@ class CatalogueCoverageTests(unittest.TestCase):
             "app/src/locales.rs": "ui::embedded_catalog!(pub static CATALOG, [\"en-US\"]);\n",
         }), [])
 
-    def test_a_catalog_the_registry_does_not_name_is_reported_with_add_locale(self):
+    def test_a_catalog_the_registry_does_not_name_is_reported_with_its_registration(self):
         self.assertEqual(stale({
             "app/locales/en-US.ftl": SOURCE,
             "app/locales/de-DE.ftl": "a = Titel\n    .doc = Was es ist.\n\nb = Einstellungen\n",
@@ -193,7 +193,7 @@ class CatalogueCoverageTests(unittest.TestCase):
             "app/locales/en-US.ftl": SOURCE,
             "app/locales/de-DE.ftl": "a = Titel\n",
             "app/src/locales.rs": REGISTRY,
-        }), ["tilolang add locale de-DE"])
+        }), ["register de-DE in src/locales.rs"])
 
     def test_a_registered_locale_with_no_catalog_is_reported(self):
         self.assertEqual(stale({

@@ -1501,10 +1501,10 @@ readers = [
 
 [[cargo]]
 package = "tilo-app-builder"
-# Scaffolding and the dev loop locate the SDK and the UI builder in the tree;
+# Scaffolding and the dev loop locate the SDK in the tree;
 # standalone scaffolds embed the workspace's lock, patches, profiles and toolchain.
 inputs = [
-  "crates/sdk/tilo-app/Cargo.toml", "crates/ui/ui-core/Cargo.toml", "tools/ui-builder/Cargo.toml",
+  "crates/sdk/tilo-app/Cargo.toml", "crates/ui/ui-core/Cargo.toml",
   ".cargo/config.toml",
   # Task guides are embedded by the CLI from the published documentation.
   "docs/developers/tasks/",

@@ -1,8 +1,8 @@
 use std::path::Path;
 use std::process::{Command, Output};
-use tilo_test_env::SpawnUnderEnvLock as _;
 
 use serde_json::Value;
+use tilo_test_env::SpawnUnderEnvLock as _;
 
 fn tilo_app(dir: &Path, args: &[&str]) -> Output {
     Command::new(tilo_test_env::package_binary!("tilolang"))
@@ -395,49 +395,6 @@ tilo_test_env::scenario! {
         assert!(
             report["usage"].as_str().unwrap().contains("Usage"),
             "{report}"
-        );
-    }
-
-    phase child_process_output_moves_to_stderr;
-    {
-        let dir = tempfile::tempdir().unwrap();
-        let graph = dir.path().join("main.json");
-        let init = tilo_app(
-            dir.path(),
-            &["ui", "init", graph.to_str().unwrap(), "--json"],
-        );
-        assert_eq!(document(&init)["result"]["action"], "create");
-
-        // Installed by a separate process: a sibling test thread forking while we
-        // hold a writable descriptor on the script would make its exec ETXTBSY.
-        let draft = dir.path().join("noisy-builder.draft");
-        std::fs::write(&draft, "#!/bin/sh\necho builder-noise-on-stdout\n").unwrap();
-        let builder = dir.path().join("noisy-builder");
-        let installed = Command::new("install")
-            .arg("-m")
-            .arg("755")
-            .arg(&draft)
-            .arg(&builder)
-            .status_locked()
-            .unwrap();
-        assert!(installed.success());
-        let output = tilo_app(
-            dir.path(),
-            &[
-                "ui",
-                "edit",
-                graph.to_str().unwrap(),
-                "--builder",
-                builder.to_str().unwrap(),
-                "--json",
-            ],
-        );
-        assert!(output.status.success(), "{output:?}");
-        let report = document(&output);
-        assert_eq!(report["result"]["action"], "edit");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("builder-noise-on-stdout"),
-            "child output stays visible on stderr"
         );
     }
 

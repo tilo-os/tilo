@@ -1237,10 +1237,6 @@
       "libraries": 1154173481,
       "tests": 1272626216
     },
-    "tilo-ui-builder": {
-      "libraries": 0,
-      "tests": 2856520
-    },
     "tilo-ui-graph": {
       "libraries": 14535914,
       "tests": 7316328

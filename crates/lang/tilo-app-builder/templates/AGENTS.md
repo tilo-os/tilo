@@ -49,7 +49,7 @@ tilolang check                     # quality check, including audited scenarios
 ```
 
 A failed rebuild leaves the last good app running. Use `tilolang add --help`
-for components, screens, scenarios, translations, capabilities and CI.
+for scenarios, capabilities and CI.
 Declare host capabilities in `tilo-app.toml`; keep optional capabilities
 optional and handle unavailable hosts through the SDK.
 

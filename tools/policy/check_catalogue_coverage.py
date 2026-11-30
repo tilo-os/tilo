@@ -272,8 +272,8 @@ def stale_registries(root: Path) -> list[tuple[str, Path, str, str]]:
     `tilolang` owns the file, so every difference here is one an edit of the
     catalogs left behind: the commit that edited them is the one that should
     have carried the registry. A locale its catalog set has and the registry
-    does not is the one case a person adds, with `tilolang add locale`; every
-    other is `tilolang locale sync`."""
+    does not is one a person registers there; every other is `tilolang locale
+    sync`."""
     found = []
     for catalogue in catalogues(root):
         if catalogue.stem != SOURCE_LOCALE:
@@ -292,7 +292,7 @@ def stale_registries(root: Path) -> list[tuple[str, Path, str, str]]:
         if unregistered:
             found.append((unit, registry,
                           f"locales/{unregistered[0]}.ftl is not registered",
-                          f"tilolang add locale {unregistered[0]}"))
+                          f"register {unregistered[0]} in {REGISTRY}"))
             continue
         missing = [locale for locale in registered if locale not in catalogs]
         if missing:
