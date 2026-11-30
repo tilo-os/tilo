@@ -110,6 +110,24 @@ fn a_save_pressed_while_the_typing_before_it_is_queued_runs_after_it() {
     );
 }
 
+/// A click that focuses a field takes the keys typed straight after it, before the window drew a
+/// frame: the first letter is the field's, never lost to the control the keyboard was in before.
+#[test]
+fn a_click_that_focuses_a_field_takes_the_keys_typed_straight_after_it() {
+    let (mut app, saved) = window(false);
+    let field = find_rect(app.root_widget.as_ref(), "name")
+        .unwrap_or_else(|| panic!("the window draws the name field"));
+    click(&mut app, field.center());
+    // The person types at once, before a frame carried the focus the click asked for.
+    app.surface_input(&Window, char_key("A"), false);
+    press_from_shell(&mut app, "Save", "Button", None);
+    assert_eq!(
+        saved.borrow().as_slice(),
+        ["A"],
+        "the first key is the field the click focused"
+    );
+}
+
 /// A save the shell presses with no input queued for the window runs at once: the ordering
 /// holds no press back that has nothing before it.
 #[test]

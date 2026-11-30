@@ -301,3 +301,32 @@ fn a_burst_into_the_calculators_expression_reaches_the_app_whole() {
 fn a_burst_into_the_calculators_expression_reaches_the_app_whole_in_the_live_window() {
     a_burst_into_the_expression(Session::open(CALCULATOR, "ada", Window::live));
 }
+
+/// A click that puts the keyboard in a field takes the first keys typed straight after it, with no
+/// frame between: a person who clicks an empty note's title and types at once keeps every letter.
+#[test]
+fn a_click_in_a_field_takes_the_first_keys_typed_straight_after_it() {
+    let mut session = Session::live_notes();
+    let plus = session.control(&session.doing("Notebook", "new_note"));
+    session.window.click_at(plus.0, plus.1);
+    session.settle();
+    // The keyboard leaves the new note's title for its body: the title is empty and elsewhere.
+    let body = session.body();
+    session.window.click_at(body.0, body.1);
+    session.settle();
+    let title = session.field("title");
+    session.window.click_at(title.0, title.1);
+    // The person types at once, before the window drew a frame between the click and the keys.
+    session.window.type_text("Q3");
+    session.settle();
+    assert_eq!(
+        session.field_value("title"),
+        Some(tilo_app_window::Value::Text("Q3".to_owned())),
+        "the first keys are the field the click focused"
+    );
+    assert_eq!(
+        body_text(&mut session).trim_end(),
+        "",
+        "and none of them went to the field the keyboard was in"
+    );
+}

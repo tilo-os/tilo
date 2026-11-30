@@ -352,10 +352,13 @@ fn child_sent(sent: &Sent) -> Option<tilo_actions::remote::InvokeRequest> {
         .iter()
         .rev()
         .find_map(|request| match request {
+            // A place the app asks the system to show is no call its code made.
             CollabRequest::RemoteAction {
                 message: RemoteActionMessage::Invoke(request),
                 ..
-            } => Some(request.clone()),
+            } if request.target.address.action != collab_types::app_actions::OPEN => {
+                Some(request.clone())
+            }
             _ => None,
         })
 }

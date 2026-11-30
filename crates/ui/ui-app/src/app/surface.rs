@@ -216,6 +216,9 @@ impl App {
         if ends_press {
             self.input.pointer_replay.end_press();
         }
+        // The keyboard a press asked for lands before the input after it: the keys typed straight
+        // after a click are the field's, never lost to the control the keyboard was in before it.
+        self.apply_focus_request();
         if !handled && let Some(event) = candidate {
             return self.keep_unhandled_input(event);
         }

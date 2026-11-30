@@ -578,6 +578,9 @@ pub struct App {
     /// on it replaces every node id, and a name is what finds the same control
     /// again when nothing in the new tree reports itself as focused.
     focus_anchor: Option<String>,
+    /// A focus request a widget made that the tree it names had not drawn yet: the host asks
+    /// again once it has, so the keyboard lands where the person's press asked, never lost.
+    pending_focus: Option<String>,
     /// Opt-in: focuses the first focusable widget after initial layout, so the app is keyboard-usable
     /// without a click.
     pub autofocus_first: bool,

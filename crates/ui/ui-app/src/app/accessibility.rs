@@ -950,13 +950,20 @@ impl App {
     /// so a field it shows (the PIN a receiver asks for once it is chosen) takes the keyboard and
     /// one behind it does not. Whether the requested control has the keyboard now.
     pub(super) fn apply_focus_request(&mut self) -> bool {
-        let Some(id) = self.root_widget.take_focus_request() else {
-            return false;
+        // The newest request wins; one the tree had not drawn yet waits here for it, so asking
+        // before the frame that draws the control loses no focus.
+        let id = match self.root_widget.take_focus_request() {
+            Some(id) => id,
+            None => match self.pending_focus.take() {
+                Some(id) => id,
+                None => return false,
+            },
         };
         // No control: the tree ends the keyboard's place in an editor (a bound editor the view
         // rebuilt for another record, or a view asking for none).
         if id.is_empty() {
             if self.accessibility.focus_trap_active {
+                self.pending_focus = Some(id);
                 return false;
             }
             self.set_focused_node(None);
@@ -966,8 +973,10 @@ impl App {
             self.inspect_node(node, |widget| widget.test_id() == Some(id.as_str()))
                 .unwrap_or(false)
         });
-        if target.is_some() {
-            self.set_focused_node(target);
+        if let Some(target) = target {
+            self.set_focused_node(Some(target));
+        } else {
+            self.pending_focus = Some(id);
         }
         target.is_some()
     }

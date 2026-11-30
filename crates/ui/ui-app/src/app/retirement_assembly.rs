@@ -380,6 +380,7 @@ pub(super) fn assemble(mut assembly: AppAssemblyOwnership) -> Box<App> {
         focused_node,
         focusable_order,
         focus_anchor: None,
+        pending_focus: None,
         autofocus_first,
         autofocus_on_structure_change,
         appearance_reconcile,
