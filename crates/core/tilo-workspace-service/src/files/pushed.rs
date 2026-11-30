@@ -7,6 +7,7 @@
 //! first push goes is pushed twice.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
@@ -32,10 +33,35 @@ pub struct WrittenPushes {
     shared: Arc<Shared>,
 }
 
-#[derive(Default)]
 struct Shared {
     files: Mutex<Files>,
     wrote: Notify,
+    workspaces: Workspaces,
+    workspace: String,
+    /// The versions written and not pushed yet ([`Files::unpushed`]): the workspace counts
+    /// them as going while they are read to push.
+    unpushed: Arc<AtomicUsize>,
+}
+
+impl Shared {
+    /// Change the files, counting again what is not pushed yet under their lock, so two changes
+    /// count in the order they were made. Whether the count started or stopped being none, to
+    /// tell with no lock held ([`Self::tell`]).
+    fn change<T>(&self, change: impl FnOnce(&mut Files) -> T) -> (T, bool) {
+        let mut files = self.files.lock_recover();
+        let changed = change(&mut files);
+        let unpushed = files.unpushed();
+        let before = self.unpushed.swap(unpushed, Ordering::AcqRel);
+        drop(files);
+        (changed, (before == 0) != (unpushed == 0))
+    }
+
+    /// Tell whoever waits for what goes to look again, when `moved`.
+    fn tell(&self, moved: bool) {
+        if moved {
+            self.workspaces.unpushed_moved(&self.workspace);
+        }
+    }
 }
 
 /// Each file's newest version not pushed yet, and what its push still waits for.
@@ -46,6 +72,8 @@ struct Files {
     /// The content each file's push waits for the host to keep; `None` while it is being read
     /// to push.
     going: BTreeMap<u64, Option<Vec<String>>>,
+    /// How many of `going` are being read to push.
+    reading: usize,
 }
 
 impl Files {
@@ -68,12 +96,25 @@ impl Files {
             self.newest.remove(file);
             self.going.insert(*file, None);
         }
+        self.reading = self.reading.saturating_add(due.len());
         due
     }
 
     /// `file`'s push went out, and waits for the host to keep `content`.
     fn pushed(&mut self, file: u64, content: Vec<String>) {
-        self.going.insert(file, Some(content));
+        if self
+            .going
+            .insert(file, Some(content))
+            .is_some_and(|was| was.is_none())
+        {
+            self.reading = self.reading.saturating_sub(1);
+        }
+    }
+
+    /// The versions written and not pushed yet: each file's newest that waits, and each being
+    /// read to push.
+    fn unpushed(&self) -> usize {
+        self.newest.len().saturating_add(self.reading)
     }
 }
 
@@ -85,7 +126,14 @@ impl WrittenPushes {
     /// folder up would leave it waiting.
     #[must_use]
     pub fn start(workspaces: Workspaces, workspace: WorkspaceId, kept: Kept) -> Self {
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            files: Mutex::default(),
+            wrote: Notify::new(),
+            workspaces: workspaces.clone(),
+            workspace: workspace.to_string(),
+            unpushed: Arc::default(),
+        });
+        workspaces.count_unpushed(&shared.workspace, &shared.unpushed);
         drop(tilo_rt::part().handle().spawn(push(
             Arc::downgrade(&shared),
             workspaces,
@@ -97,8 +145,17 @@ impl WrittenPushes {
 
     /// `file` (its inode) now holds `version`.
     pub fn wrote(&self, file: u64, version: Hash) {
-        self.shared.files.lock_recover().wrote(file, version);
+        let ((), moved) = self.shared.change(|files| files.wrote(file, version));
+        self.shared.tell(moved);
         self.shared.wrote.notify_one();
+    }
+}
+
+impl Drop for WrittenPushes {
+    /// What was not pushed is pushed no more, and no longer counted as going.
+    fn drop(&mut self) {
+        let unpushed = self.shared.unpushed.swap(0, Ordering::AcqRel);
+        self.shared.tell(unpushed > 0);
     }
 }
 
@@ -111,10 +168,11 @@ async fn push(shared: Weak<Shared>, workspaces: Workspaces, workspace: Workspace
         };
         let moved = workspaces.content_moved();
         // The whole run of pushes is decided under the state's lock once, not once each.
-        let due = {
+        let (due, moved_unpushed) = {
             let going = workspaces.going_now(&name);
-            held.files.lock_recover().due(|content| going.any(content))
+            held.change(|files| files.due(|content| going.any(content)))
         };
+        held.tell(moved_unpushed);
         if due.is_empty() {
             tokio::select! {
                 () = held.wrote.notified() => {}
@@ -143,10 +201,13 @@ async fn push(shared: Weak<Shared>, workspaces: Workspaces, workspace: Workspace
         })
         .await
         .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
-        let mut files = held.files.lock_recover();
-        for (file, content) in pushed {
-            files.pushed(file, content);
-        }
+        // Handed to the pushes, which count what it is made of as going until the host keeps it.
+        let ((), moved_unpushed) = held.change(|files| {
+            for (file, content) in pushed {
+                files.pushed(file, content);
+            }
+        });
+        held.tell(moved_unpushed);
     }
 }
 
@@ -231,5 +292,65 @@ mod tests {
         assert!(files.due(going).is_empty(), "the first is still being read");
         files.pushed(1, Vec::new());
         assert_eq!(files.due(going), vec![(1, version(2))]);
+    }
+
+    /// A version is on this device alone from the moment it is written, and still while what it
+    /// is made of is read to push: what a folder says only it holds, and what a device leaving
+    /// the workspace waits for, count it. A folder of a hundred thousand files is read for many
+    /// seconds before the last of them is pushed, and meanwhile the earlier pushes are kept.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_version_being_read_to_push_is_still_going() {
+        let scratch = tempfile::tempdir().unwrap();
+        let (key, cert) = crate::workspaces::fixtures::hosting_device();
+        let host = crate::workspaces::fixtures::test_host(scratch.path(), &key, &cert).await;
+        let workspaces = host.workspaces().clone();
+        let workspace = WorkspaceId::from_u128(0x7075_7368);
+        let name = workspace.to_string();
+        // The manifest's read waits until the test lets it end.
+        let (reading, read_began) = std::sync::mpsc::channel::<()>();
+        let (end_read, read_ends) = std::sync::mpsc::channel::<()>();
+        let read_ends = Mutex::new(read_ends);
+        let kept: Kept = Arc::new(move |_| {
+            let _ = reading.send(());
+            let _ = read_ends.lock_recover().recv();
+            None
+        });
+        let written = WrittenPushes::start(workspaces.clone(), workspace, kept);
+        assert_eq!(workspaces.content_going(&name), 0, "nothing is written yet");
+
+        written.wrote(1, version(1));
+        assert_eq!(
+            workspaces.content_going(&name),
+            1,
+            "a version written is going before its push starts"
+        );
+        tokio::task::spawn_blocking(move || read_began.recv_timeout(Duration::from_secs(30)))
+            .await
+            .unwrap()
+            .expect("the version is read to push");
+        assert_eq!(
+            workspaces.content_going(&name),
+            1,
+            "a version being read to push is going"
+        );
+        assert_eq!(
+            workspaces
+                .content_delivered(&name, Duration::from_millis(200))
+                .await,
+            1,
+            "a device leaving waits for the version being read"
+        );
+
+        // Read, it is handed to the pushes, which count it from then on: this workspace has no
+        // host to push it to here, so nothing of it goes on.
+        end_read.send(()).unwrap();
+        assert_eq!(
+            workspaces
+                .content_delivered(&name, Duration::from_secs(30))
+                .await,
+            0,
+            "a version handed to the pushes is no longer counted as being read"
+        );
+        drop(written);
     }
 }

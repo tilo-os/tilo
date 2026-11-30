@@ -21,6 +21,8 @@
 //! once no member holds it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use automerge::{AutoCommit, ObjId, ObjType, ROOT, ReadDoc as _, ScalarValueRef, ValueRef};
@@ -61,6 +63,10 @@ struct Pushed {
     /// The records being read for what they name, with whether another write
     /// of theirs landed since the read began.
     reading: BTreeMap<(String, String, String), bool>,
+    /// By workspace, how many versions each of this device's folders wrote and has not pushed
+    /// yet, as it counts them ([`Workspaces::count_unpushed`]): a version still being read to
+    /// push is on this device alone as much as one pushed and not answered.
+    unpushed: BTreeMap<String, Vec<std::sync::Weak<AtomicUsize>>>,
 }
 
 struct Going {
@@ -481,17 +487,40 @@ impl Workspaces {
     }
 
     /// How many contents this device pushed to the host of `workspace` that
-    /// the host has not said it keeps: what is on this device alone.
+    /// the host has not said it keeps, and how many versions its folders wrote
+    /// and have not pushed yet: what is on this device alone.
     #[must_use]
     pub fn content_going(&self, workspace: &str) -> usize {
-        self.inner
-            .content
-            .pushes
-            .state
-            .lock_recover()
-            .going
+        let state = self.inner.content.pushes.state.lock_recover();
+        let going = state.going.get(workspace).map_or(0, BTreeMap::len);
+        let unpushed: usize = state
+            .unpushed
             .get(workspace)
-            .map_or(0, BTreeMap::len)
+            .into_iter()
+            .flatten()
+            .filter_map(std::sync::Weak::upgrade)
+            .map(|count| count.load(Ordering::Acquire))
+            .sum();
+        drop(state);
+        going.saturating_add(unpushed)
+    }
+
+    /// Count `unpushed`, the versions a folder of `workspace` wrote here and has not pushed yet,
+    /// as going ([`Self::content_going`]) for as long as it lives: between a write and its push
+    /// the folder reads what the version is made of, and the version is on this device alone
+    /// meanwhile, though nothing of it is pushed yet.
+    pub(crate) fn count_unpushed(&self, workspace: &str, unpushed: &Arc<AtomicUsize>) {
+        let mut state = self.inner.content.pushes.state.lock_recover();
+        let counted = state.unpushed.entry(workspace.to_owned()).or_default();
+        counted.retain(|count| count.strong_count() > 0);
+        counted.push(Arc::downgrade(unpushed));
+        drop(state);
+    }
+
+    /// A folder of `workspace` started or stopped holding versions it has not pushed: whoever
+    /// waits for what goes looks again.
+    pub(crate) fn unpushed_moved(&self, workspace: &str) {
+        self.going_moved(workspace);
     }
 
     /// The pushes of `workspace` still going, for a caller deciding many of them at once: each
