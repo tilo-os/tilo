@@ -17,7 +17,9 @@
     reason = "test fixtures: a failed step is the assertion, and a session lives for its whole test"
 )]
 
-use crate::common::{OVERVIEW_SEARCH, WORKSPACE_NAME, press, press_at, press_where, type_text};
+use crate::common::{
+    LAUNCHER_SEARCH, OVERVIEW_SEARCH, WORKSPACE_NAME, press, press_at, press_where, type_text,
+};
 use std::collections::HashMap;
 use std::io::BufRead as _;
 use std::rc::Rc;
@@ -1178,6 +1180,23 @@ fn the_launcher_opens_from_the_bar_and_searches_windows() {
     crate::common::wait_for(&mut session, "the launcher's rows", |session| {
         (says(session, "Overview") && says(session, "Notifications")).then_some(())
     });
+    // What is typed there is the shell's search: the query reaches the search resource the shell
+    // publishes, and the launcher stays open over the rows it found.
+    press(&mut session, LAUNCHER_SEARCH);
+    type_text(&mut session, "quarterly");
+    until(&mut session, |session| {
+        session.resources().iter().any(|resource| {
+            resource.id.as_str() == "desktop:shell"
+                && resource.children.iter().any(|child| {
+                    child.id.as_str() == tilo_session_core::desktop::verbs::SEARCH_RESOURCE
+                        && child.label == "quarterly"
+                })
+        })
+    });
+    assert!(
+        session.shell_control(LAUNCHER_SEARCH).is_some(),
+        "the launcher stays open over what the search finds"
+    );
     keep(&mut session, "shell-launcher");
     // Closing it from the shell's reading puts the shell back at rest.
     session

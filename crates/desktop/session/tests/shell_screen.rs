@@ -23,6 +23,7 @@ use tilo_compositor::{InputEvent, OutputConfig};
 use tilo_desktop_model::{Layout, Strip, StripId, Workspace, WorkspaceId};
 use tilo_session::{Options, Session};
 use tilolang_service::ResourceService;
+use ui::kurbo::Rect;
 
 use crate::common::shot;
 use crate::common::switcher;
@@ -1588,4 +1589,51 @@ fn walk_switcher_in_app_scope_closes_when_no_window_is_in_front() {
         "an emptied walk closes immediately even before the reveal delay"
     );
     assert!(switcher::panel(&session).is_none());
+}
+/// The card the walk reached wears the person's colour at its edge, and the cards it passed do not:
+/// which window Alt+Tab would go to reads at a glance, whatever the theme.
+#[test]
+fn the_walked_card_wears_the_accent_at_its_edge() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = switcher::session();
+    switcher::hold_alt_tab(&mut session);
+    switcher::until_drawn(&mut session);
+    switcher::settle(&mut session);
+    let view = switcher::panel(&session).expect("the panel is up");
+    // The cards where the shell drew them, and the frame it drew: the same pass, so a card's
+    // bounds are where its edge's pixels are.
+    let cards = switcher::page_of(&session);
+    let frame = shot(&mut session, "switcher-ring");
+    // The shell draws the reached card's edge in the accent of the theme it draws with: Tilo dark,
+    // as the headless runner's inputs say, worn in the colour of the person at this machine. They
+    // chose none, so it is the one their identity derives.
+    let person = Options::default().person;
+    let ring = tilo_ui_base::theme::Theme::dark()
+        .with_your_colour(tilo_ui_base::tokens::PresenceHue::of_identity(&person))
+        .tokens
+        .colors
+        .intent
+        .accent
+        .to_rgba8();
+    let ring = [ring.r, ring.g, ring.b];
+    let chosen = cards
+        .iter()
+        .find(|(at, _)| *at == view.selected)
+        .expect("the reached card is drawn");
+    let nearest = |card: Rect| switcher::nearest_edge_pixel(&frame, card, ring);
+    assert!(
+        nearest(chosen.1) <= 24,
+        "the reached card's edge is the person's colour: {ring:?} against {}",
+        nearest(chosen.1)
+    );
+    for (at, card) in &cards {
+        if *at == view.selected {
+            continue;
+        }
+        assert!(
+            nearest(*card) > 60,
+            "card {at} the walk passed is not ringed: {} from {ring:?}",
+            nearest(*card)
+        );
+    }
 }
