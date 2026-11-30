@@ -214,16 +214,19 @@ pub enum ReceiptRefusal {
     MigrationAsHistory { app: String, document: String },
 }
 
-/// The node of the published tree `action` acts on in `record`.
+/// The node of the published tree `action` acts on in `record`, in the tree of `app`: the app
+/// that made the change, which a store's document shared by several apps takes from the write
+/// rather than from the app its route was first made under.
 #[must_use]
 pub fn claim_node(
+    app: &str,
     document: &WrittenDocument<'_>,
     surface: &dyn ReceiptSurface,
     action: &ClaimedAction,
 ) -> TreePath {
     let resource = tilo_actions::resource_node(
         &TreePath::workspace(document.workspace),
-        document.app,
+        app,
         surface.kind(),
         &published_resource(document.document),
     );
@@ -441,6 +444,10 @@ pub fn check_claims(
         // when it wrote it: its edits of whole records bound what it may write, and grant nothing
         // beside the verb.
         let store_verb = claim.action.store_verb();
+        // The app the change is decided in: the one it was made through, which a store's
+        // document shared by several apps keeps per change, or the app its route was made under
+        // for a write naming none (a device's own edit of the record).
+        let app = claim_app(claim, document);
         for member in claim.action.members() {
             let store_member = store_verb.is_some();
             let kind = match member {
@@ -468,7 +475,7 @@ pub fn check_claims(
                 footprint.extend(surface.footprint(member));
                 continue;
             }
-            let node = claim_node(document, surface, member);
+            let node = claim_node(app, document, surface, member);
             if !allows(claim.invoker.as_deref(), &node, kind) {
                 return Err(ReceiptRefusal::NotGranted {
                     node: node.to_string(),
@@ -636,23 +643,47 @@ pub fn published_resource(document: &str) -> String {
     }
 }
 
+/// The app a change is decided in: the one it was made through, which a store's document shared
+/// by several apps keeps per change, or the app its route was made under for a write naming none
+/// (a device's own edit of the record).
+#[must_use]
+pub fn claim_app<'a>(claim: &'a ChangeClaim, document: &'a WrittenDocument<'_>) -> &'a str {
+    invoker_app(claim.invoker.as_deref()).unwrap_or(document.app)
+}
+
+/// The app `invoker` made a change through, when it names one.
+#[must_use]
+pub fn invoker_app(invoker: Option<&tilo_member_types::Acting>) -> Option<&str> {
+    invoker
+        .and_then(|invoker| invoker.app().or_else(|| invoker.by.app()))
+        .map(tilo_member_types::AppId::as_str)
+}
+
 /// The node of a document, `workspace › app › resource`, as a change is
 /// decided without its app's surface: a part or chunk is decided as the
 /// resource its tree is published under ([`published_resource`]).
 #[must_use]
 pub fn written_node(document: &WrittenDocument<'_>) -> TreePath {
-    let resource = if crate::decided_as_app_record(document.app, document.document) {
+    written_node_in(document.app, document)
+}
+
+/// [`written_node`] in the tree of `app`: the app the change was made through
+/// ([`claim_app`]), which a store's document shared by several apps keeps per change rather than
+/// from the app its route was made under.
+#[must_use]
+pub fn written_node_in(app: &str, document: &WrittenDocument<'_>) -> TreePath {
+    let resource = if crate::decided_as_app_record(app, document.document) {
         String::new()
     } else {
         published_resource(document.document)
     };
-    let app = TreePath::workspace(document.workspace).app(document.app);
+    let tree = TreePath::workspace(document.workspace).app(app);
     // A sealed record (the vault, the mailbox) is decided at its kind,
     // as every reader of it decides it ([`crate::document_node`]), whether or not an app here
     // publishes a surface for it.
-    match crate::workspace_document::sealed_kind(document.app, &resource) {
-        Some(kind) => app.kind(kind),
-        None => app,
+    match crate::workspace_document::sealed_kind(app, &resource) {
+        Some(kind) => tree.kind(kind),
+        None => tree,
     }
     .resource(resource)
 }

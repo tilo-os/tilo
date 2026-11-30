@@ -2360,6 +2360,128 @@ async fn two_processes_of_one_app_keep_every_change_of_one_resource() {
     server.shutdown().await;
 }
 
+// USER REQUIREMENT: the apps' processes on one device keep the host's own state of their own
+// apps in the one store document of the kind: each app's write is decided in its own tree,
+// whatever app the document's route was first made under.
+#[tokio::test]
+async fn two_apps_keep_each_its_state_in_one_shared_document() {
+    use serde_json::json;
+    use tilo_resource_store::Stamp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(TestGroupKeys::default());
+    let (key, cert) = hosting_device_with(tilo_user_identity::DeviceCapabilities::member());
+    let server = test_host_holding(dir.path(), &key, &cert, Arc::clone(&keys)).await;
+    let workspaces = server.workspaces().clone();
+    workspaces.set_member_device(Arc::new(MemberDevice {
+        cert: cert.clone(),
+        signer: Arc::new(key.clone()),
+    }));
+    let workspace = workspaces.create("Shared state").await.unwrap().workspace;
+    let (pdf, word) = ("so.tilo.pdf-viewer", "so.tilo.word-processor");
+    let surface = serde_json::json!({
+        "format": 2,
+        "resources": [{
+            "kind": PERSONAL,
+            "label": "Your place in the app",
+            "version": 1,
+            "readers": {"author": {}},
+            "verbs": [{
+                "id": "view-state",
+                "kind": "undoable",
+                "label": "Keep a view's state",
+                "writes": ["record"],
+            }],
+        }],
+    });
+    let surface = collab_types::surface::canonical_json(&surface.to_string()).expect("a surface");
+    for app in [pdf, word] {
+        declare_app(&server, app, surface.as_bytes());
+        install_app_rooted(&workspaces, &workspace, app)
+            .await
+            .unwrap_or_else(|error| panic!("{app} is installed: {error}"));
+    }
+    let process = |app: &str| {
+        ResourceRequestContext::authenticated(
+            app,
+            workspace.clone(),
+            tilo_actions::remote::Caller::authenticated(
+                cert.user_public_key,
+                cert.device_public_key,
+            )
+            .in_workspace(workspace.clone())
+            .through_app(app),
+        )
+        .of_app_process()
+    };
+    let (theirs, ours) = (process(pdf), process(word));
+    let person = tilo_member_types::PersonId::from_root(cert.user_public_key).to_string();
+    let stamp = |app: &str, invocation: &str| {
+        let acting = tilo_actions::Acting::by_app(app)
+            .acting_for(tilo_actions::Acting::person(person.clone()));
+        Stamp {
+            verb: "view-state".to_owned(),
+            invoker: Stamp::by(&acting.by),
+            acted_for: Some(person.clone()),
+            invocation: invocation.to_owned(),
+            ..Stamp::default()
+        }
+    };
+    let record = |app: &str| format!("{app}@ada");
+    let keep = |app: &str| {
+        Command::Batch(vec![
+            Command::Put {
+                kind: PERSONAL.to_owned(),
+                id: record(app),
+                resource: Resource::default(),
+                stamp: stamp(app, &format!("make-{app}")),
+            },
+            Command::Edit {
+                kind: PERSONAL.to_owned(),
+                id: record(app),
+                edits: vec![collab_types::store::wire::Edit::MapPut {
+                    field: "views".to_owned(),
+                    key: "start".to_owned(),
+                    value: json!(true),
+                }],
+                stamp: stamp(app, &format!("view-{app}")),
+            },
+        ])
+    };
+    // The app that writes first makes the document's route; the other writes it after, and both
+    // keep what each wrote.
+    workspaces
+        .resource_command(&theirs, keep(pdf))
+        .await
+        .unwrap_or_else(|error| panic!("{pdf} keeps its state: {error}"));
+    workspaces
+        .resource_command(&ours, keep(word))
+        .await
+        .unwrap_or_else(|error| panic!("{word} keeps its state: {error}"));
+    for (app, view) in [(pdf, &&theirs), (word, &&ours)] {
+        let held = workspaces
+            .resource_command(
+                view,
+                Command::Content {
+                    kind: PERSONAL.to_owned(),
+                    id: record(app),
+                },
+            )
+            .await
+            .unwrap();
+        let Reply::Content(Some(content)) = held else {
+            panic!("{app}'s state reads back: {held:?}");
+        };
+        assert_eq!(
+            content["views"]["start"],
+            json!(true),
+            "{app}'s state reads back: {content}"
+        );
+    }
+    drop(workspaces);
+    server.shutdown().await;
+}
+
 // USER REQUIREMENT: an app's own process writes the records of the kinds its surface declares,
 // and no other app's: a store document holds the placements of many apps' kinds, so a write
 // aimed at another app's kind there is refused.

@@ -2599,7 +2599,13 @@ impl Workspaces {
         let now = tilo_clock::wall();
         // A document of the workspace's store is signed for the app whose route already holds
         // it, whichever app's process writes it ([`routed_app`]).
-        let routed = routed_app(hosted, &hosted.peer(), app, document);
+        let routed = routed_app(
+            hosted,
+            &hosted.peer(),
+            &self.inner.host.surfaces,
+            app,
+            document,
+        );
         let app = routed.as_str();
         hosted.may_start(author, (app, document), now)?;
         // A staged edit is a delta. Recover its signed base from the same
@@ -4265,7 +4271,13 @@ impl Workspaces {
             writes.chunk_by(|a, b| a.doc == b.doc).collect();
         // The app each document of the write is signed for: its own app's, or the app whose
         // route already holds a document of the workspace's store ([`routed_app`]).
-        let apps = routed_apps(&hosted, &candidate, &app, &batches);
+        let apps = routed_apps(
+            &hosted,
+            &candidate,
+            &self.inner.host.surfaces,
+            &app,
+            &batches,
+        );
         let requests = self
             .admit_batches(
                 &hosted,
@@ -4559,6 +4571,7 @@ fn by_document(writes: &mut [tilo_resource_store::Written]) {
 fn routed_apps(
     hosted: &HostedWorkspace,
     peer: &tilo_peer_state::StatePeer,
+    surfaces: &collab_types::app_surface::Surfaces,
     app: &str,
     batches: &[&[tilo_resource_store::Written]],
 ) -> Vec<String> {
@@ -4567,14 +4580,15 @@ fn routed_apps(
         .map(|batch| {
             batch.first().map_or_else(
                 || app.to_owned(),
-                |write| routed_app(hosted, peer, app, &write.doc),
+                |write| routed_app(hosted, peer, surfaces, app, &write.doc),
             )
         })
         .collect()
 }
 
 /// The app a document is written under: `app` for an app's own document, and for a document of
-/// the workspace's store the app whose route already holds it.
+/// the workspace's store the app whose route already holds it, where that app's surface declares
+/// the document's kind.
 ///
 /// A store's document is one document, whichever app's process writes it: the placements of one
 /// reader set hold the resources of many apps' kinds, and a person's own state of one kind is
@@ -4582,9 +4596,14 @@ fn routed_apps(
 /// holder keeps the document by, so a second app's write continues that app's history rather than
 /// founding a second copy of the same document under its own name, as the record's own app names
 /// a change whichever store opened the record ([`collab_types::app_surface::app_of_kind`]).
+///
+/// A route app whose surface declares none of the document's kind cannot sign its write — the
+/// store reads the type of what a write names from the app's surface — so such a document keeps
+/// the writing app's route.
 pub(super) fn routed_app(
     hosted: &HostedWorkspace,
     peer: &tilo_peer_state::StatePeer,
+    surfaces: &collab_types::app_surface::Surfaces,
     app: &str,
     document: &str,
 ) -> String {
@@ -4595,9 +4614,19 @@ pub(super) fn routed_app(
     if hosted.resources.store_mut().document(document).is_none() {
         return app.to_owned();
     }
+    let kind = collab_types::claim::store_content_kind(document)
+        .or_else(|| collab_types::placed_owner(document));
     peer.records()
         .into_iter()
-        .find(|(_, held)| held == document)
+        .find(|(held_app, held)| {
+            held == document
+                && kind.is_none_or(|kind| {
+                    surfaces
+                        .kinds_of(held_app)
+                        .iter()
+                        .any(|declared| declared == kind)
+                })
+        })
         .map_or_else(|| app.to_owned(), |(held_app, _)| held_app)
 }
 

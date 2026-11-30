@@ -706,7 +706,7 @@ fn posts(
 fn a_part_or_chunk_is_decided_at_the_resource_its_tree_is_published_under() {
     let part = format!("derived:part.0@{CHAIN}");
     let chain_resource = format!("chain:{CHAIN}");
-    let node = claim_node(&posted(&part), &Messages, &post()).to_string();
+    let node = claim_node(CHAT, &posted(&part), &Messages, &post()).to_string();
     assert!(
         node.ends_with(&format!("resource:{chain_resource}/action:post")),
         "{node}"
@@ -754,7 +754,7 @@ fn a_change_naming_another_chain_is_refused_where_that_chain_is_granted() {
     })
     .unwrap();
     let part = format!("derived:part.0@{CHAIN}");
-    let node = claim_node(&posted(&part), &Messages, &named_elsewhere).to_string();
+    let node = claim_node(CHAT, &posted(&part), &Messages, &named_elsewhere).to_string();
     assert!(
         node.contains(&format!("resource:chain:{CHAIN}/")),
         "the document's own chain decides: {node}"

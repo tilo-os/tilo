@@ -165,7 +165,7 @@ pub(super) fn write_node() -> TreePath {
         action: ActionKey::new(FILES, TREE, "write"),
         item: None,
     };
-    claim_node(&tree(), &Tree, &action)
+    claim_node(FILES, &tree(), &Tree, &action)
 }
 
 tilo_test_env::scenario! {

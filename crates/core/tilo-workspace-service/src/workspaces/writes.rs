@@ -122,7 +122,13 @@ impl Workspaces {
         let (envelopes, author) = loop {
             let hosted = said_if_long("the workspace's lock", state.lock()).await;
             if commit.is_none() {
-                routed = super::resources::routed_app(&hosted, &hosted.peer(), &routed, document);
+                routed = super::resources::routed_app(
+                    &hosted,
+                    &hosted.peer(),
+                    &self.inner.host.surfaces,
+                    &routed,
+                    document,
+                );
             }
             let app = routed.as_str();
             let picked = match sealed {

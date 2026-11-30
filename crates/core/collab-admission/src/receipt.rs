@@ -520,10 +520,11 @@ fn decide_as_document_edit(
     allows: &Allows<'_>,
     (imported, signer): (Option<&Acting>, Option<&Acting>),
 ) -> Result<Receipt, ReceiptRefusal> {
-    let record = written_node(document);
-    // Each change is decided as who made it ([`crate::claim::maker_of`]) at the record, or a
-    // store's change at the verb it was written under, which admits no other edit.
-    let at_verb = |verb: Option<&str>| match verb {
+    // Each change is decided as who made it ([`crate::claim::maker_of`]) at the record of the
+    // tree it was made through ([`invoker_app`]), or a store's change at the verb it was written
+    // under, which admits no other edit: a store's document is one across the apps that keep
+    // their state in it, so each of their changes is judged in its own app's tree.
+    let at_verb = |record: &TreePath, verb: Option<&str>| match verb {
         Some(verb) => record.clone().action(verb),
         None => record.clone(),
     };
@@ -550,29 +551,36 @@ fn decide_as_document_edit(
                     (crate::claim::Maker::Nobody, Some(person)) => Some(person.clone()),
                     (crate::claim::Maker::Nobody, None) => return Err(ReceiptRefusal::NoInvoker),
                 };
+                let record = collab_types::receipt::written_node_in(
+                    collab_types::receipt::invoker_app(invoker.as_ref()).unwrap_or(document.app),
+                    document,
+                );
                 for node in action
                     .iter()
                     .flat_map(|action| moderated_nodes(&record, action))
                 {
                     invokers.push((invoker.clone(), node));
                 }
-                invokers.push((invoker, at_verb(verb.as_deref())));
+                invokers.push((invoker, at_verb(&record, verb.as_deref())));
             }
         }
         // A write this receiver cannot read is decided by its signed claims ([`sealed_invoker`]).
         None => {
             for claim in claims {
-                let node = at_verb(claim.action.store_verb());
                 let invoker = sealed_invoker(claim, (imported, signer))?;
+                let record = collab_types::receipt::written_node_in(
+                    collab_types::receipt::invoker_app(invoker.as_ref()).unwrap_or(document.app),
+                    document,
+                );
                 for moderated in moderated_nodes(&record, &claim.action) {
                     invokers.push((invoker.clone(), moderated));
                 }
-                invokers.push((invoker, node));
+                invokers.push((invoker, at_verb(&record, claim.action.store_verb())));
             }
         }
     }
     if invokers.is_empty() {
-        invokers.push((None, record.clone()));
+        invokers.push((None, written_node(document)));
     }
     if let Some((_, node)) = invokers
         .iter()
