@@ -18,8 +18,8 @@ def load(name: str, path: Path):
 
 TOOLS = Path(__file__).parents[1]
 capability = load("capability", TOOLS / "ci/capability_filter.py")
-# What a t.toml family tests, as the nested-sandbox check reads it.
-families = load("nested_sandboxes_test", TOOLS / "tests/test_nested_sandboxes.py")
+# What a t.toml family tests, as tools/tests/families.py reads it.
+families = load("families_test", TOOLS / "tests/families.py")
 
 FAILED = "bwrap exited with exit status: 1"
 

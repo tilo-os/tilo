@@ -2,15 +2,14 @@
 # tree (tools/ci/nextest_filters.py), so a pull request tested on top of main
 # filters main's package names, not the ones its own workflow file knew.
 
-# Software-Vulkan goldens. Under the affected-package shards their atomic
-# rasterisation changes with runner load, producing repeatable false pixel
-# deltas even though the same canonical image passes while isolated. Nightly
-# verifies them on an idle renderer after its parallel suite has drained and
-# the visual-baselines workflow renders candidates for exactly these tests.
-# Keep identical to the gpu-golden override in nextest.toml.
-golden = """
-(package(tilo-ui-app) and test(typography_visual_regression::))
-"""
+# The visual goldens' filter is nextest.toml's `gpu-golden` override: that is
+# where nextest applies it, and tools/ci/nextest_filters.py prints it from
+# there as GOLDEN_FILTER for the workflows and the CI wrapper. Under the
+# affected-package shards their atomic rasterisation changes with runner load,
+# producing repeatable false pixel deltas even though the same canonical image
+# passes while isolated. Nightly verifies them on an idle renderer after its
+# parallel suite has drained and the visual-baselines workflow renders
+# candidates for exactly these tests.
 
 # Suites that drive real FUSE daemons or an emulated TPM with LUKS2 images
 # and take tens of seconds each. Pull-request shards skip them; pushes to

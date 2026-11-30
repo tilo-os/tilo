@@ -13,12 +13,16 @@ A cargo family's build of named packages gets them through workspace-unify
 gateway's client dependents too; a family without a unify package names its
 packages' features in its own t.toml args (tools/tests/test_nextest_policy.py
 holds them to this table). What ships without them is checked by
-DEFAULT_BUILDS_ALSO_CHECKED. Keep package argument strings separate from
+t.toml's clippy-shipped family. Keep package argument strings separate from
 feature flags.
 """
 from __future__ import annotations
 
 import sys
+import tomllib
+from pathlib import Path
+
+T_CONFIG = Path(__file__).resolve().parents[2] / "t.toml"
 
 NATIVE_TEST_FEATURES = {
     "tilo-model-gateway": ("local-models", "host-backend", "runtime-client"),
@@ -95,15 +99,12 @@ NATIVE_TEST_FEATURES = {
 # A package can also get a feature from a dependent alone: `collaboration`'s
 # built-in transport is what the toolkit and every app enable, so its own tests
 # in a unified run never compile the build an app without one uses.
-DEFAULT_BUILDS_ALSO_CHECKED = (
-    "tilo-collaboration",
-    "imager",
-    "tilo-crypto",
-    "tilo-model-gateway",
-    "tilo-net",
-    "tilo-test-env",
-    "tilo-workspace-service",  # no default features: this run lints the apps-only build.
-)
+def default_builds_also_checked() -> tuple[str, ...]:
+    """The packages whose default build is also checked: t.toml's clippy-shipped family, which
+    the `default-builds-{arch}` check builds."""
+    families = {family["name"]: family
+                for family in tomllib.loads(T_CONFIG.read_text(encoding="utf-8"))["cargo"]}
+    return tuple(families["clippy-shipped"]["packages"])
 
 
 def arguments(packages: list[str]) -> list[str]:
@@ -114,7 +115,7 @@ def arguments(packages: list[str]) -> list[str]:
 
 def default_builds(packages: list[str]) -> list[str]:
     """The selected packages whose default build clippy checks separately."""
-    return sorted(set(packages) & set(DEFAULT_BUILDS_ALSO_CHECKED))
+    return sorted(set(packages) & set(default_builds_also_checked()))
 
 
 def package_name(spec: str) -> str:
@@ -126,7 +127,7 @@ def package_name(spec: str) -> str:
 def main(argv: list[str]) -> None:
     if argv == ["--default-builds", "--all"]:
         # Every such package, to build their tests as they ship.
-        print(" ".join(sorted(DEFAULT_BUILDS_ALSO_CHECKED)))
+        print(" ".join(sorted(default_builds_also_checked())))
         return
     defaults = bool(argv) and argv[0] == "--default-builds"
     if defaults:

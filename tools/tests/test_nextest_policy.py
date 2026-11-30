@@ -19,6 +19,7 @@ FILTERS = REPO / ".config" / "nextest-filters.toml"
 T_NEXTEST = REPO / "tools" / "ci" / "nextest.sh"
 T_TOML = REPO / "t.toml"
 sys.path.insert(0, str(REPO / "tools" / "ci"))
+import nextest_filters  # noqa: E402
 import package_features  # noqa: E402
 
 
@@ -29,8 +30,8 @@ def load(name: str, path: Path):
     return module
 
 
-# What a `[[cargo]]` family tests, as the nested-sandbox check reads it.
-families = load("nested_sandboxes_test", Path(__file__).with_name("test_nested_sandboxes.py"))
+# What a `[[cargo]]` family tests, as tools/tests/families.py reads it.
+families = load("families_test", Path(__file__).with_name("families.py"))
 
 COST_TABLE = REPO / "crates" / "lang" / "tilolang-process" / "tests" / "window" / "hosted" / "cost.rs"
 DUMP = "import json, os; print(json.dumps(dict(os.environ)))"
@@ -367,21 +368,6 @@ class NextestPolicyTests(unittest.TestCase):
         self.assertEqual(len(printing), 1, printing)
         self.assertIn(f"test(={COST_TABLE_MODULE}{test.group(1)})", printing[0])
 
-    def test_every_golden_selection_names_the_same_tests(self) -> None:
-        # PR shards exclude the goldens, nightly verifies them on an idle
-        # renderer and the refresh workflow renders candidates for them.
-        # Diverging copies would verify or refresh a different set.
-        config = tomllib.loads(NEXTEST.read_text(encoding="utf-8"))
-        filters = {
-            f"nextest {profile}": override["filter"]
-            for profile in ("default", "ci")
-            for override in effective_overrides(config, profile)
-            if override.get("test-group") == "gpu-golden"
-        }
-        filters["shared"] = tomllib.loads(FILTERS.read_text(encoding="utf-8"))["golden"]
-        normalised = {name: " ".join(value.split()) for name, value in filters.items()}
-        self.assertEqual(len(set(normalised.values())), 1, normalised)
-
     def test_checks_read_filters_from_the_tested_tree(self) -> None:
         self.assertIn("import nextest_filters", T_NEXTEST.read_text(encoding="utf-8"))
         output = subprocess.run([sys.executable, str(REPO / "tools/ci/nextest_filters.py")],
@@ -427,10 +413,7 @@ class NextestPolicyTests(unittest.TestCase):
         # A removed key must not leave a `$..._FILTER` reference behind:
         # nextest parses the composed expression, and an empty `not ()` is a
         # missing expression (exit 94) before any test is selected.
-        defined = {
-            f"{key.upper()}_FILTER"
-            for key in tomllib.loads(FILTERS.read_text(encoding="utf-8"))
-        }
+        defined = set(nextest_filters.filters())
         consumers = [T_NEXTEST]
         referenced: set[str] = set()
         for path in consumers:

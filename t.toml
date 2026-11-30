@@ -107,8 +107,8 @@ env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "
 # The workspace packages whose own sources differ between x86_64 and aarch64. Their tests and
 # lints run once per architecture (`test-x86_64`, `test-aarch64`, `clippy-x86_64`,
 # `clippy-aarch64`): a result on one says nothing about the other, which a check that requires no
-# architecture would let it stand for. `package-sets` fails while this list and
-# `python3 -I tools/ci/package_sets.py per-arch` disagree.
+# architecture would let it stand for. The per-architecture families' exclude lists leave these
+# packages to `test-{arch}` and `clippy-{arch}`.
 #
 # app-cli compat-service env-tools hardware-report imager install launcher launcher-macos
 # local-model-service os-actions tilo-app-builder tilo-capture tilo-daemon tilo-device-steps
@@ -151,9 +151,8 @@ exclude = [
 ]
 # The tests that start sandboxes of their own need nested namespaces, which a job's sandbox does
 # not give them: the session's own tests are here too, because installing an app and opening it is
-# the launcher's sandbox, built with bubblewrap in a user namespace of its own. The packages are
-# tools/ci/nested-sandboxes.toml's, an edit there moving this list with it
-# (tools/tests/test_nested_sandboxes.py fails while the two disagree).
+# the launcher's sandbox, built with bubblewrap in a user namespace of its own. This list is the
+# one place a package's nested tests are named.
 isolation = { nested = ["launcher", "ush", "tilo-fs", "tilo-runtime", "tilo-device-steps", "tilo-sandbox-core", "tilo-runtime-bundle", "tilo-session", "tilo-session-client", "tilo-net", "tilo-daemon"] }
 # The apps the session's tests start (`tilo_test_env::sibling_binary`), as the session-siblings
 # setup in .config/nextest.toml names them for both packages:
@@ -398,11 +397,10 @@ matrix = { arch = ["x86_64", "aarch64"] }
 # configuration, whose banned methods include std's clocks, which panic in a browser page and which
 # the root clippy.toml cannot ban for every target (tools/ci/wasm_clippy_conf.py says why).
 # tools/ci/page-clippy.sh, this family's wrapper, writes that configuration and exports it, so
-# every build here is linted under it. The crates are `python3 -I tools/ci/package_sets.py wasm`
-# and the page's entry, and tools/tests/test_package_sets.py fails while this list and the set
-# derived there disagree. No `unify`: workspace-unify is a host crate that builds nothing for
-# wasm32, no native family shares a unit with these, and the page's own build compiles each of
-# them with the features cargo resolves for it.
+# every build here is linted under it. The crates are this list, which
+# `python3 -I tools/ci/package_sets.py wasm` also reads. No `unify`: workspace-unify is a host
+# crate that builds nothing for wasm32, no native family shares a unit with these, and the page's
+# own build compiles each of them with the features cargo resolves for it.
 [[cargo]]
 name = "clippy-page"
 on = ["dispatch", "idle", "stable"]
@@ -423,8 +421,8 @@ packages = [
 # the feature set that ships, beside the union of features workspace-unify gives them in every
 # other clippy family. A lint that only saw the unified shape never compiles code the default
 # build leaves out. `default-builds-{arch}` compiles their tests when dispatched; this lints them
-# on every change. No `unify`: the default feature set is the point, and
-# tools/tests/test_package_sets.py fails while this list and that table disagree.
+# on every change, and `python3 tools/ci/package_features.py --default-builds --all` prints this
+# list. No `unify`: the default feature set is the point.
 [[cargo]]
 name = "clippy-shipped"
 on = ["dispatch", "idle", "stable"]
@@ -472,8 +470,7 @@ gate = true
 # `wrapper`: the page's clippy configuration bans std's clocks for lints, and a compile alone
 # needs none of it. No `unify`: workspace-unify builds nothing for wasm32, and the page's own
 # build compiles each of these with the features cargo resolves for it. The packages are
-# clippy-page's, and tools/tests/test_package_sets.py fails while either list disagrees with the
-# set derived there.
+# clippy-page's.
 [[cargo]]
 name = "check-page"
 egress = { to = ["code.tilo.so:443"], pinned = true }

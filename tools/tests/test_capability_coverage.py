@@ -27,7 +27,7 @@ def load(name: str, path: Path):
 
 TOOLS = Path(__file__).parents[1]
 capability = load("capability_for_coverage", TOOLS / "ci/capability_filter.py")
-families = load("nested_sandboxes_for_coverage", TOOLS / "tests/test_nested_sandboxes.py")
+families = load("families_for_coverage", TOOLS / "tests/families.py")
 
 # The probes (tilo_test_env::PROBES) each of t's isolation levels passes, as t's README describes
 # them and the probe reports them there:

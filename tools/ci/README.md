@@ -103,7 +103,6 @@ publications build from.
   `goldens`, `wasm`), scheduled at 03:00, and the environment publish chains
   run on their own crons; the artifact builds carry their own nightly schedule.
 
-The test packages `tools/ci/nested-sandboxes.toml` lists start sandboxes of their own
+The test packages t.toml's `isolation.nested` lists start sandboxes of their own
 (bubblewrap): their tests need a runner that lets an unprivileged process create user
-namespaces. `python3 tools/ci/nested_sandboxes.py` prints them, one per line; a test shard
-warns when its runner refuses user namespaces.
+namespaces. A test shard warns when its runner refuses user namespaces.
