@@ -15,6 +15,9 @@
 
 use serde::{Deserialize, Serialize};
 pub mod device_answers;
+#[cfg(test)]
+#[path = "device_answers_tests.rs"]
+mod device_answers_tests;
 pub mod net;
 pub mod sandbox;
 

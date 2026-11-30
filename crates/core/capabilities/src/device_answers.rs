@@ -87,11 +87,17 @@ pub struct DeviceGrants {
     store: Arc<OnceLock<AnswersRecord>>,
     /// The answers given for this session, by app and capability.
     session: Arc<Mutex<BTreeMap<(String, DeviceCap), Answer>>>,
+    /// The answers kept on this device that the person's record does not show yet: what they
+    /// answered holds from the moment they answer, not once their record has caught up.
+    written: Arc<Mutex<Written>>,
     /// What the workspaces refuse their apps, as `(workspace, app, device)`.
     refused: Arc<Mutex<BTreeSet<DeviceRefusal>>>,
     /// What this device's apps were allowed at the last look ([`Self::taken_back`]).
     seen: Arc<Mutex<BTreeSet<(String, DeviceCap)>>>,
 }
+
+/// Answers by app and capability, each with how long it stands.
+type Written = BTreeMap<(String, DeviceCap), (Answer, Lifetime)>;
 
 /// A workspace refusing one of its apps a device: `(workspace, app, device)`.
 pub type DeviceRefusal = (String, String, DeviceCap);
@@ -104,6 +110,7 @@ impl DeviceGrants {
         Self {
             store: Arc::default(),
             session: Arc::default(),
+            written: Arc::default(),
             refused: Arc::default(),
             seen: Arc::default(),
         }
@@ -163,12 +170,36 @@ impl DeviceGrants {
         }
         let store = self.store.get()?;
         let now = Some(tilo_clock::unix_now_ms());
+        if let Some(written) = self.written_here().get(&(app.to_owned(), cap)) {
+            return Some(*written).filter(|(_, lifetime)| lifetime.is_live_at(now));
+        }
         let this = Self::this_device(store);
         (store.kept)()
             .into_iter()
             .find(|kept| kept.device == this && kept.app == app && kept.cap == cap)
             .filter(|kept| kept.lifetime.is_live_at(now))
             .map(|kept| (kept.answer, kept.lifetime))
+    }
+
+    /// The answers kept on this device that the person's record does not show yet, by app and
+    /// capability: each one the record shows now is its own again.
+    fn written_here(&self) -> Written {
+        let mut written = self.written.lock_recover();
+        if written.is_empty() {
+            return BTreeMap::new();
+        }
+        if let Some(store) = self.store.get() {
+            let this = Self::this_device(store);
+            for kept in (store.kept)() {
+                let key = (kept.app.clone(), kept.cap);
+                if kept.device == this
+                    && written.get(&key) == Some(&(kept.answer, kept.lifetime))
+                {
+                    written.remove(&key);
+                }
+            }
+        }
+        written.clone()
     }
 
     /// Keep what the person answered for `app` and `cap` on this device for
@@ -189,6 +220,9 @@ impl DeviceGrants {
                         .insert((app.to_owned(), cap), answer);
                     return;
                 };
+                self.written
+                    .lock_recover()
+                    .insert((app.to_owned(), cap), (answer, lifetime));
                 (store.answer)(DeviceAnswer {
                     device: Self::this_device(store),
                     app: app.to_owned(),
@@ -213,10 +247,17 @@ impl DeviceGrants {
                 .lock_recover()
                 .remove(&(app.to_owned(), cap))
                 .is_some();
+        let written = this
+            && self
+                .written
+                .lock_recover()
+                .remove(&(app.to_owned(), cap))
+                .is_some();
         let Some(store) = self.store.get() else {
             return session;
         };
-        let kept = (store.kept)()
+        let kept = written
+            || (store.kept)()
             .iter()
             .any(|kept| kept.device == device && kept.app == app && kept.cap == cap);
         if !kept {
@@ -243,11 +284,22 @@ impl DeviceGrants {
             .filter(|(_, answer)| **answer == Answer::Allow)
             .map(|(key, _)| key.clone())
             .collect();
+        let written = self.written_here();
+        let now = Some(tilo_clock::unix_now_ms());
+        allowed.extend(
+            written
+                .iter()
+                .filter(|(_, (answer, lifetime))| {
+                    *answer == Answer::Allow && lifetime.is_live_at(now)
+                })
+                .map(|(key, _)| key.clone()),
+        );
         allowed.extend(
             self.kept()
                 .into_iter()
                 .filter(|kept| kept.this_device && kept.answer.answer == Answer::Allow)
-                .map(|kept| (kept.answer.app, kept.answer.cap)),
+                .map(|kept| (kept.answer.app, kept.answer.cap))
+                .filter(|key| !written.contains_key(key)),
         );
         allowed.sort();
         allowed.dedup();
