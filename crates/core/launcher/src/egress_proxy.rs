@@ -975,38 +975,74 @@ fn udp_reply(from: SocketAddr, data: &[u8]) -> Vec<u8> {
 }
 
 /// Is `ip` a public internet address: never this device or a private, link-local, unique-local,
-/// multicast or documentation one? What a call sends a datagram to, and all a page's visitor
-/// reaches ([`Destinations::PublicOnly`]). `test_loopback` is a test's own server.
+/// site-local, multicast, reserved or documentation one, nor one of those wrapped in an IPv6
+/// address (IPv4-mapped, IPv4-compatible, NAT64 or 6to4)? The one decision of what a call sends
+/// a datagram to and all a page's visitor reaches ([`Destinations::PublicOnly`]).
+/// `test_loopback` is a test's own server.
 #[must_use]
 pub fn is_public(ip: IpAddr, test_loopback: bool) -> bool {
-    // Before folding: `Ipv6Addr::to_ipv4` maps `::1` to `0.0.0.1`, which would read as public.
-    if ip.is_loopback() {
+    let (public, loopback) = match ip {
+        IpAddr::V4(v4) => public_v4(v4),
+        IpAddr::V6(v6) => public_v6(v6),
+    };
+    if loopback {
         return test_loopback;
     }
-    let ip = canonical_ip(ip);
-    if ip.is_loopback() {
-        return test_loopback;
+    // An address this machine holds is this device, however public its range.
+    public && !is_device_local(ip)
+}
+
+/// Whether an IPv4 address is public, and whether it is loopback.
+fn public_v4(v4: std::net::Ipv4Addr) -> (bool, bool) {
+    if v4.is_loopback() {
+        return (false, true);
     }
-    if is_device_local(ip) {
-        return false;
+    let [a, b, c, _] = v4.octets();
+    // This network, private, shared (carrier-grade NAT), link-local, the protocol assignments,
+    // documentation, benchmarking, multicast, reserved and broadcast.
+    let off = a == 0
+        || a == 10
+        || (a == 100 && (64..=127).contains(&b))
+        || (a == 169 && b == 254)
+        || (a == 172 && (16..=31).contains(&b))
+        || (a == 192 && b == 0 && (c == 0 || c == 2))
+        || (a == 192 && b == 168)
+        || (a == 198 && (b == 18 || b == 19))
+        || (a == 198 && b == 51 && c == 100)
+        || (a == 203 && b == 0 && c == 113)
+        || a >= 224;
+    (!off, false)
+}
+
+/// Whether an IPv6 address is public, and whether it is loopback: an IPv4 address it wraps is
+/// decided as that address.
+fn public_v6(v6: std::net::Ipv6Addr) -> (bool, bool) {
+    if v6.is_loopback() {
+        return (false, true);
     }
-    match ip {
-        IpAddr::V4(v4) => {
-            !(v4.is_private()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.is_multicast()
-                || v4.is_documentation()
-                || matches!(v4.octets(), [100, 64..128, ..] | [0, ..]))
-        }
-        IpAddr::V6(v6) => {
-            !(v6.is_unspecified()
-                || v6.is_multicast()
-                || v6.is_unique_local()
-                || v6.is_unicast_link_local()
-                || matches!(v6.segments(), [0x2001, 0x0db8, ..]))
-        }
+    if v6.is_unspecified() {
+        return (false, false);
+    }
+    let [_, _, s0, s1, s2, s3, .., e0, e1, e2, e3] = v6.octets();
+    let after_prefix = public_v4(std::net::Ipv4Addr::new(s0, s1, s2, s3));
+    let at_end = public_v4(std::net::Ipv4Addr::new(e0, e1, e2, e3));
+    match v6.segments() {
+        // IPv4-compatible (`::a.b.c.d`), IPv4-mapped (`::ffff:a.b.c.d`) and NAT64's well-known
+        // prefix (`64:ff9b::/96`) wrap an IPv4 address at their end.
+        [0, 0, 0, 0, 0, 0 | 0xffff, ..] | [0x64, 0xff9b, 0, 0, 0, 0, ..] => at_end,
+        // 6to4 (`2002::/16`) wraps an IPv4 address after its prefix.
+        [0x2002, ..] => after_prefix,
+        // NAT64's local-use prefix (`64:ff9b:1::/48`) is a network's own; documentation and
+        // discard are no host's.
+        [0x64, 0xff9b, 1, ..] | [0x2001, 0x0db8, ..] | [0x0100, 0, 0, 0, ..] => (false, false),
+        // Multicast, unique-local, link-local and site-local.
+        [first, ..] => (
+            !(first & 0xff00 == 0xff00
+                || first & 0xfe00 == 0xfc00
+                || first & 0xffc0 == 0xfe80
+                || first & 0xffc0 == 0xfec0),
+            false,
+        ),
     }
 }
 
@@ -1995,32 +2031,81 @@ fn serve_relay_limited(
 mod tests {
     use super::*;
 
-    /// Only a public internet address is public: never this device by either loopback, the
-    /// v6 loopback folded to `0.0.0.1`, a LAN, link-local or unique-local address.
+    /// Only a public internet address is public, however an address off it is spelled: every
+    /// private, loopback, link-local, unique-local, site-local, shared, reserved and multicast
+    /// range, and each of them wrapped in IPv6, is refused; public ones in either family pass.
     #[test]
     fn only_a_public_internet_address_is_public() {
-        for local in [
-            "127.0.0.1",
-            "::1",
+        let refused = [
+            // Wrapped in IPv6: mapped, compatible, NAT64 and 6to4.
             "::ffff:127.0.0.1",
-            "0.0.0.1",
+            "::ffff:10.0.0.1",
+            "::ffff:192.168.1.1",
+            "::127.0.0.1",
+            "64:ff9b::7f00:1",
+            "64:ff9b::a00:1",
+            "64:ff9b::c0a8:101",
+            "64:ff9b:1::808:808",
+            "2002:7f00:1::",
+            "2002:c0a8:101::",
+            // IPv6 of its own.
+            "::1",
+            "::",
+            "fe80::1",
+            "febf::1",
+            "fc00::1",
+            "fd12:3456::1",
+            "fec0::1",
+            "feff::1",
+            "ff02::1",
+            "ff0e::1",
+            "2001:db8::1",
+            "100::1",
+            // IPv4.
             "0.0.0.0",
-            "192.168.1.10",
+            "0.1.2.3",
+            "127.0.0.1",
+            "127.255.255.254",
             "10.0.0.1",
+            "10.255.255.255",
+            "172.16.0.1",
+            "172.31.255.255",
+            "192.168.1.1",
             "169.254.1.1",
             "100.64.0.1",
-            "fd00::1",
-            "fe80::1",
-        ] {
-            assert!(!is_public(local.parse().unwrap(), false), "{local} is not public");
+            "100.127.255.255",
+            "192.0.0.8",
+            "198.18.0.1",
+            "224.0.0.1",
+            "239.255.255.250",
+            "240.0.0.1",
+            "255.255.255.255",
+        ];
+        for address in refused {
+            assert!(
+                !is_public(address.parse().unwrap(), false),
+                "{address} is off the public internet"
+            );
         }
-        for public in ["93.184.216.34", "2606:2800:220:1::1"] {
-            assert!(is_public(public.parse().unwrap(), false), "{public} is public");
+        let public = [
+            "93.184.216.34",
+            "1.1.1.1",
+            "172.32.0.1",
+            "100.128.0.1",
+            "::ffff:93.184.216.34",
+            "64:ff9b::5db8:d822",
+            "2606:2800:220:1::1",
+            "2a00:1450:4001::200e",
+        ];
+        for address in public {
+            assert!(is_public(address.parse().unwrap(), false), "{address} is public");
         }
-        assert!(
-            is_public("::1".parse().unwrap(), true),
-            "a test's own server on loopback counts when the test says so"
-        );
+        for loopback in ["127.0.0.1", "::1", "::ffff:127.0.0.1", "64:ff9b::7f00:1"] {
+            assert!(
+                is_public(loopback.parse().unwrap(), true),
+                "a test's own server on {loopback} counts when the test says so"
+            );
+        }
     }
     use std::net::TcpStream;
 
