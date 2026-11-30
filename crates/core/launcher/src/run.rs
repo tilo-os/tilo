@@ -2829,7 +2829,10 @@ fn build_entry_argv(
             Ok((argv, None, passthrough_argv.clone()))
         }
         LaunchMode::Native => {
-            let program = native_program(manifest, capabilities)?
+            // The program is the package's own, in its payload: never under the runtime a
+            // tilolang package's entrypoint runs.
+            let program = crate::sandbox::payload_mount_for(&manifest.package_id)
+                .join(native_program(manifest, capabilities)?)
                 .display()
                 .to_string();
             let argv = crate::sandbox::build_bwrap_argv_for_entry(
@@ -4667,6 +4670,38 @@ mod native_part_tests {
         assert!(native_part_gpu(&native, &allowed));
         assert!(!native_part_gpu(&LaunchOptions::default(), &allowed));
         assert!(!crate::gpu::granted(&manifest, &allowed, false));
+    }
+
+    #[test]
+    fn a_tilolang_packages_native_part_runs_from_its_payload_not_its_runtime() {
+        let target = tilo_app_package::manifest::Native::host_target().expect("a Linux target");
+        // A tilolang package's entrypoint is its runtime's process; its native part is its own.
+        let manifest: ManifestView = crate::manifest::test_manifest(
+            "id = \"com.example.shapes\"\nversion = \"0.1.0\"\nkind = \"app\"",
+            &format!(
+                "[entrypoint]\nbin = \"bin/tilolang-process\"\nruntime = \"tilolang/1.0.0\"\n\n\
+                 [native.programs]\n{target} = \"native/{target}/shapes\"\n"
+            ),
+        );
+        let (_, allowed) = native_package(true);
+        let opts = LaunchOptions {
+            mode: LaunchMode::Native,
+            ..LaunchOptions::default()
+        };
+        let (argv, _, _) = build_initial_argv(
+            &manifest,
+            Path::new("/host/pkg"),
+            &opts,
+            None,
+            &[],
+            None,
+            &allowed,
+        )
+        .expect("allowed");
+        assert_eq!(
+            argv.last().map(String::as_str),
+            Some(format!("/var/tilo-apps/com.example.shapes/native/{target}/shapes").as_str())
+        );
     }
 }
 
