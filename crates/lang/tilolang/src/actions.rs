@@ -149,9 +149,10 @@ fn call_action() -> ActionMeta {
             },
         ],
         result: Some("tilo.invocations.Invocation".to_string()),
-        // A call is a read of the action it names: what it changes is the called action's own
-        // change, decided where that action runs. Classed outside, every call asked the person
-        // first, a read of another provider's state included.
+        // The call has no effect of its own to class: the dispatch admits the action it names by
+        // that action's own kind, grants and asks, exactly as a direct call of it, and refuses an
+        // address that names nothing. What the calling action is classed as adds nothing to that,
+        // so it is not made to ask its person before every call, a plain read included.
         class: EffectClass::Read,
         leaves: false,
         reaches: Vec::new(),
@@ -387,7 +388,7 @@ mod tests {
         assert_eq!(
             call.class,
             EffectClass::Read,
-            "a call reads the action it names; what that action changes is decided where it runs"
+            "a call adds no effect of its own; the action it names is admitted by its own kind"
         );
     }
 }

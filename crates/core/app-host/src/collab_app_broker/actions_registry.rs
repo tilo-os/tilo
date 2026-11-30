@@ -5,7 +5,9 @@
 //! app. `call` turns an address (`<app id>/<resource id>#<action>`) into the target the
 //! catalogue lists and invokes it as the running invocation's child, with the caller unchanged:
 //! the person, or the attested app acting for them. Nothing is elevated; the target's own
-//! policy, confirmation and refusal apply. A `call` that names another of the person's devices
+//! policy, confirmation and refusal apply. The call has no effect class of its own: the action
+//! it names is admitted by that action's own kind, exactly as the app's direct call of it is, and
+//! an address that names no action is refused rather than admitted as anything. A `call` that names another of the person's devices
 //! is the own-device invocation an app's Rust code makes ([`tilo_action_services::own_device`]),
 //! decided there by the grant letting the app drive that device.
 
