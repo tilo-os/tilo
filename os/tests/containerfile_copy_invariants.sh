@@ -66,8 +66,10 @@ instructions="$(containerfile_instructions "$containerfile" | awk -v stages=" $(
 # Removing the package payloads no Tilo path loads at the end of the system layer, the
 # last that changes packages, instead of in the rootfs's cleanup that every change to the
 # binaries runs again, adds one RUN (160).
-[ "$instructions" -le 160 ] || {
-  echo "rootfs layer budget exceeded: $instructions instructions (maximum 160)" >&2
+# Writing the image's role and build files, the two facts the old single image-flavour word
+# carried, adds one RUN (161).
+[ "$instructions" -le 161 ] || {
+  echo "rootfs layer budget exceeded: $instructions instructions (maximum 161)" >&2
   exit 1
 }
 
