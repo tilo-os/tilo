@@ -93,10 +93,35 @@ impl WindowEmoji {
                 return None;
             }
         };
+        self.bring_up(&record);
         record.wake_on_arrival(self.wake.clone());
         let record = Rc::new(record);
         *self.record.borrow_mut() = Some(Rc::clone(&record));
         Some(record)
+    }
+
+    /// Bring `record` to the version this build reads, as every holder of
+    /// it does before reading it: a record kept by an older build is
+    /// rewritten once, the same change on every device.
+    fn bring_up(&self, record: &StoredResource) {
+        if record.read(tilo_resource::evolution::needs_migrate::<Record>) != Some(true) {
+            return;
+        }
+        let id = record.checkout().id.route().to_owned();
+        let migrated = self
+            .records
+            .store_of(OWNER)
+            .map(|store| store.workspace())
+            .map_err(|error| error.to_string())
+            .and_then(|workspace| {
+                record.edit(false, |doc| {
+                    tilo_resource::founding::bring_up_resource::<Record>(&workspace, &id, doc)
+                        .map_err(|error| error.to_string())
+                })
+            });
+        if let Err(error) = migrated {
+            tracing::warn!(%error, "the workspace's emoji did not migrate");
+        }
     }
 
     /// The record as last read, read again when it moved. `None` while it
