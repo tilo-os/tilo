@@ -214,6 +214,7 @@ struct AppOptions {
     connections: Vec<String>,
     engine: Option<String>,
     rust: Option<String>,
+    native: Option<String>,
     splash_budget: Option<u32>,
 }
 
@@ -645,15 +646,20 @@ impl<'a> Parser<'a> {
                     "the runtime bundle the app shows a page with, such as \
                      \"tilo-runtime/2026.10.23-chromium\"",
                 )?);
-            } else if key.name == "rust" {
-                if out.rust.is_some() {
-                    return self.fail(key.span, "`rust:` is given twice".to_owned());
+            } else if key.name == "rust" || key.name == "native" {
+                let native = key.name == "native";
+                let given = if native { &out.native } else { &out.rust };
+                if given.is_some() {
+                    return self.fail(key.span, format!("`{}:` is given twice", key.name));
                 }
                 let span = self.span();
-                let dir = self.plain_string(
+                let dir = self.plain_string(if native {
+                    "the directory of the native program's Rust crate the package carries, beside \
+                     its sources, such as \"native\""
+                } else {
                     "the directory of the Rust crate the package carries, beside its sources, \
-                     such as \"rust\"",
-                )?;
+                     such as \"rust\""
+                })?;
                 let path = std::path::Path::new(&dir);
                 if dir.is_empty()
                     || path.is_absolute()
@@ -664,12 +670,17 @@ impl<'a> Parser<'a> {
                     return self.fail(
                         span,
                         format!(
-                            "`rust: {dir:?}` is no directory of the package: it names one beside \
-                             its sources, such as `rust: \"rust\"`"
+                            "`{key}: {dir:?}` is no directory of the package: it names one beside \
+                             its sources, such as `{key}: \"{key}\"`",
+                            key = key.name
                         ),
                     );
                 }
-                out.rust = Some(dir);
+                if native {
+                    out.native = Some(dir);
+                } else {
+                    out.rust = Some(dir);
+                }
             } else if key.name == "splash_budget" {
                 if out.splash_budget.is_some() {
                     return self.fail(key.span, "`splash_budget:` is given twice".to_owned());
@@ -742,8 +753,8 @@ impl<'a> Parser<'a> {
                         format!(
                             "an app has an `icon:`, a `category:`, a `tagline:`, `keywords:`, \
                              `previously:`, `splash_budget:`, `resources:`, `windows:`, \
-                             `document:`, `web:`, `connections:`, `schemes:`, `engine:` and \
-                             `rust:`, not `{}:`",
+                             `document:`, `web:`, `connections:`, `schemes:`, `engine:`, \
+                             `rust:` and `native:`, not `{}:`",
                             key.name
                         ),
                     );
@@ -1114,6 +1125,7 @@ impl<'a> Parser<'a> {
                 schemes: options.schemes,
                 engine: options.engine,
                 rust: options.rust,
+                native: options.native,
                 span: start.to(Span::new(self.prev_end(), self.prev_end())),
             }
         } else {
@@ -1170,6 +1182,7 @@ impl<'a> Parser<'a> {
                         schemes: options.schemes,
                         engine: options.engine,
                         rust: options.rust,
+                        native: options.native,
                         span: start.to(Span::new(self.prev_end(), self.prev_end())),
                     });
                 }

@@ -107,6 +107,21 @@ impl PackageMeta {
             _ => None,
         }
     }
+
+    /// Every file of the payload that runs as a program: the entrypoint's binary
+    /// ([`Self::executable_path`]) and the native part's program for each target.
+    pub fn executable_paths(&self) -> Vec<String> {
+        let mut paths: Vec<String> = self.executable_path().into_iter().collect();
+        paths.extend(
+            self.manifest
+                .native
+                .programs
+                .values()
+                .filter_map(|path| path.to_str())
+                .map(|path| path.trim_start_matches("./").replace('\\', "/")),
+        );
+        paths
+    }
 }
 
 /// A collection path is relative, non-empty, and has no `..`, `.` or empty

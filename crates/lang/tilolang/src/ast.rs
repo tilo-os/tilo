@@ -79,6 +79,12 @@ pub struct AppHeader {
     /// runtime runs it in the package's own wasm sandbox, with nothing to reach, and answers the
     /// package's `engine.call` and `engine.view` with it.
     pub rust: Option<String>,
+    /// `(native: "native")`: the directory, beside the package's sources, of the Rust crate of the
+    /// package's native part: a program of its own the build compiles for each target it
+    /// supports and carries in the package's payload. It runs only when the person gives the
+    /// package its own process on their device, in the package's sandbox, and its actions are
+    /// the package's.
+    pub native: Option<String>,
     pub span: Span,
 }
 

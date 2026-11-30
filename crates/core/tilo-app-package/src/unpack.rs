@@ -110,7 +110,7 @@ pub fn unpack(
     std::fs::create_dir_all(dest_dir)?;
     // Only a unix tree carries execute bits to set.
     #[cfg(unix)]
-    let executable = meta.executable_path();
+    let executable = meta.executable_paths();
     for (rel_path, hash) in &meta.collection.entries {
         let out_path = dest_dir.join(rel_path);
         if let Some(parent) = out_path.parent() {
@@ -132,7 +132,7 @@ pub fn unpack(
             return Err(UnpackError::PayloadHashMismatch(rel_path.clone()));
         }
         #[cfg(unix)]
-        if executable.as_deref() == Some(rel_path.as_str()) {
+        if executable.iter().any(|path| path == rel_path) {
             use std::os::unix::fs::PermissionsExt;
             let mut perm = file.metadata()?.permissions();
             perm.set_mode(perm.mode() | 0o111);

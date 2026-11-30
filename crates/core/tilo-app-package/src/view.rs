@@ -64,6 +64,9 @@ pub struct ManifestView {
     /// `[package.dev]` when this is a development build: the device that built it and the app it
     /// is a build of. What a shell shows as the dev marking.
     pub dev: Option<crate::manifest::DevBuild>,
+    /// `[native.programs]`: the package's native part, its program for each Rust target as a
+    /// path of the payload. Empty for a package that carries none.
+    pub native: BTreeMap<String, std::path::PathBuf>,
 }
 
 impl ManifestView {
@@ -120,8 +123,18 @@ impl TryFrom<Manifest> for ManifestView {
             providers,
             cli,
             capabilities,
+            native,
             ..
         } = manifest;
+        // A program the launcher starts from the payload: a path that could leave it is refused.
+        for (target, program) in &native.programs {
+            if !program.to_str().is_some_and(crate::package::is_safe_path) {
+                return Err(ManifestReadError::Parse(format!(
+                    "the native part's program for {target} is no file of the payload: {}",
+                    program.display()
+                )));
+            }
+        }
         let capabilities = capabilities
             .required
             .into_iter()
@@ -178,6 +191,7 @@ impl TryFrom<Manifest> for ManifestView {
             opens_secondary,
             continuity,
             capabilities,
+            native: native.programs,
         })
     }
 }

@@ -1526,11 +1526,11 @@ fn assembled(
             .unwrap_or_else(|| meta.app.clone());
         let source = source_manifest(&package.dir)?;
         let program = source_program(&package.dir, &id)?;
-        let files = match &program {
+        let mut files = match &program {
             Some(program) => program_files(&package.dir, program)?,
             None => Vec::new(),
         };
-        let manifest = manifest_text(
+        let mut manifest = manifest_text(
             meta,
             &id,
             Some(&source),
@@ -1539,6 +1539,20 @@ fn assembled(
             options,
             publisher,
         );
+        // The package's native part, built for this machine's target and carried in the payload
+        // beside the module: the manifest names it, so it is signed with the package.
+        if let Some(native) = package.source.native_crate() {
+            let built = tilolang::carried_native::build(&package.dir.join(&native))
+                .map_err(|why| format!("{}: {why}", package.dir.display()))?;
+            let path = built.payload_path();
+            let _ = write!(
+                manifest,
+                "\n[native.programs]\n{} = {}\n",
+                built.target,
+                toml_string(&path.to_string_lossy())
+            );
+            files.push((path, built.program));
+        }
         let digest = digest(&manifest, &bundle, &files)?;
         apps.push(Assembled {
             app: id,

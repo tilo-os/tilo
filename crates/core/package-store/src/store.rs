@@ -717,7 +717,7 @@ impl PackageStore {
         let record = tmp.join(staging_name(meta.id, "pkg"));
         let result = (|| -> Result<(), StoreError> {
             create_shared_dir(&tree).map_err(crate::io_at("create", &tree))?;
-            let executable = meta.executable_path();
+            let executable = meta.executable_paths();
             let image = Self::image_tree(content, meta, &tree)?;
             for (rel, hash) in &meta.collection.entries {
                 let target = tree.join(rel);
@@ -732,7 +732,7 @@ impl PackageStore {
                 // signed collection.
                 let runs = match &image {
                     Some(spec) => spec.is_executable(rel),
-                    None => executable.as_deref() == Some(rel.as_str()),
+                    None => executable.iter().any(|path| path == rel),
                 };
                 set_mode(&target, if runs { 0o555 } else { 0o444 })
                     .map_err(crate::io_at("set mode of", &target))?;

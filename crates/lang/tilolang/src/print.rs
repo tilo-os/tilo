@@ -54,6 +54,9 @@ pub fn print_file(header: Option<&AppHeader>, items: &[Item], comments: &[Commen
         if let Some(rust) = &app.rust {
             options.push(format!("rust: {}", quote(rust)));
         }
+        if let Some(native) = &app.native {
+            options.push(format!("native: {}", quote(native)));
+        }
         if !app.keywords.is_empty() {
             let words: Vec<String> = app.keywords.iter().map(|word| quote(word)).collect();
             options.push(format!("keywords: [{}]", words.join(", ")));

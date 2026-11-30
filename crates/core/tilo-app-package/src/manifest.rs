@@ -64,6 +64,40 @@ pub struct Manifest {
     /// launch.
     #[serde(default, skip_serializing_if = "Capabilities::is_empty")]
     pub capabilities: Capabilities,
+    /// `[native]` block — the package's native part: a program of its own, built for each target
+    /// it runs on, which a device starts only once the person gives the package its own process
+    /// there. Signed with the rest of the manifest, like the payload it names.
+    #[serde(default, skip_serializing_if = "Native::is_empty")]
+    pub native: Native,
+}
+
+/// `[native]` — a package's native part, as `tilolang build` writes it from the package's
+/// `native:` crate.
+///
+/// ```toml
+/// [native.programs]
+/// x86_64-unknown-linux-gnu = "native/x86_64-unknown-linux-gnu/shapes"
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Native {
+    /// The part's program for each Rust target it was built for, as a file of the payload.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub programs: std::collections::BTreeMap<String, PathBuf>,
+}
+
+impl Native {
+    /// Whether the package carries no native part.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.programs.is_empty()
+    }
+
+    /// The program built for `target`, as a path of the payload.
+    #[must_use]
+    pub fn program_for(&self, target: &str) -> Option<&std::path::Path> {
+        self.programs.get(target).map(PathBuf::as_path)
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]

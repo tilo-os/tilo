@@ -150,6 +150,16 @@ impl PackageSource {
             .find_map(|f| parse_file_at(&f.text, 0, 0).0.header)
             .and_then(|header| header.rust)
     }
+
+    /// The directory of the crate of the package's native part (`native: "native"` in its `app`
+    /// header), relative to the package's own: `None` for a package that carries none.
+    #[must_use]
+    pub fn native_crate(&self) -> Option<String> {
+        self.files
+            .iter()
+            .find_map(|f| parse_file_at(&f.text, 0, 0).0.header)
+            .and_then(|header| header.native)
+    }
 }
 
 /// The catalogues in `dir`'s `locales/`, `(locale, Fluent text)` by file stem, sorted; none when it has

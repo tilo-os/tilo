@@ -101,6 +101,7 @@ pub fn manifest(package_id: &str, bin: &str, net: &str) -> ManifestView {
         continuity: launcher::manifest::ContinuityContract::default(),
         capabilities: Vec::new(),
         dev: None,
+        native: BTreeMap::default(),
     }
 }
 
