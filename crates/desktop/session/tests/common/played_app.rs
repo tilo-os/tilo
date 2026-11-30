@@ -64,6 +64,18 @@ pub struct Played {
     hosted: std::sync::Arc<Mutex<Hosting>>,
     /// The test's own directory: where a host launch's workspace stands for the launcher.
     root: PathBuf,
+    /// The windows the children were handed on their links, not taken yet.
+    windows: Mutex<Vec<HandedWindow>>,
+}
+
+/// A window a child was handed on its link, as a window process is: the window's end of its patch
+/// connection to the instance the device runs, and of the connection the device signs the
+/// person's presses at it on.
+struct HandedWindow {
+    app: String,
+    workspace: String,
+    patch: OwnedFd,
+    presses: Option<OwnedFd>,
 }
 
 /// The tilolang runs the session hands this test, which plays them as their host.
@@ -148,6 +160,7 @@ impl Played {
             children: Mutex::new(Vec::new()),
             hosted: std::sync::Arc::default(),
             root: root.to_path_buf(),
+            windows: Mutex::new(Vec::new()),
         }
     }
 
@@ -169,6 +182,12 @@ impl Played {
                 Some(self.launcher.path().to_owned()),
             )
             .hosting_runs_in(std::sync::Arc::new(move |device, handed, fds| {
+                // A window's run is the device's to run, whose presses only it signs: the test
+                // plays runs that show nothing, and is a window's process instead
+                // ([`Self::open_window`]).
+                if fds.patch.is_some() {
+                    return device.hand_over(handed, fds);
+                }
                 let mut hosting = hosted.lock().expect("the hosted runs");
                 let Some(at) = hosting.wanted.iter().position(|(app, workspace)| {
                     *app == handed.app && *workspace == handed.workspace
@@ -292,6 +311,59 @@ impl Played {
                 self.accepted(app, workspace)
             },
         );
+    }
+
+    /// Open a window of `app` in `workspace` as the person does, through the session's own launch
+    /// path: the daemon decides it, the device runs its instance, and the window process the
+    /// session hands the window to is a child of this test, which hands the window's ends back
+    /// here. What the test then does at the window is what a window process does: each press is
+    /// signed by the device before it reaches the instance. Runs the session's frames until the
+    /// window is handed here and the launch answered.
+    ///
+    /// # Panics
+    /// The session refused the launch, or no child was handed the window.
+    #[track_caller]
+    pub fn open_window(&self, session: &mut Session, app: &str, workspace: &str) -> Window {
+        // The launch is answered by the session's loop, which the test turns on this thread.
+        let asked = {
+            let launches = std::sync::Arc::clone(&self.launches);
+            let (app, workspace) = (app.to_owned(), workspace.to_owned());
+            std::thread::spawn(move || {
+                launches.ask(
+                    tilo_app_launch::Launch::Package { app, open: None },
+                    &workspace,
+                    tilo_app_host::services::LaunchPlace::Focus,
+                    None,
+                )
+            })
+        };
+        let handed = super::wait_for(
+            session,
+            format!("the window of {app} in {workspace} to reach its window process"),
+            |_| {
+                self.accepted(app, workspace);
+                self.take_window(app, workspace)
+            },
+        );
+        super::wait_for(
+            session,
+            format!("the launch of {app}'s window in {workspace} to be answered"),
+            |_| asked.is_finished().then_some(()),
+        );
+        asked
+            .join()
+            .expect("the asking thread")
+            .unwrap_or_else(|why| panic!("the session opens {app} in {workspace}: {why}"));
+        Window::over(handed)
+    }
+
+    /// The window of `app` in `workspace` a child was handed, taken.
+    fn take_window(&self, app: &str, workspace: &str) -> Option<HandedWindow> {
+        let mut windows = self.windows.lock().expect("the handed windows");
+        let at = windows
+            .iter()
+            .position(|window| window.app == app && window.workspace == workspace)?;
+        Some(windows.remove(at))
     }
 
     /// The connections of a run of `app` in `workspace` the session handed this test, taken:
@@ -427,13 +499,29 @@ impl Played {
                 .set_read_timeout(Some(tilo_test_env::hang_bound()))
                 .expect("the child answers at once");
             let mut buffer = [0u8; 1024];
-            let Some((read, _)) = runtime_portal::message::receive(control.as_fd(), &mut buffer)
+            let Some((read, fds)) = runtime_portal::message::receive(control.as_fd(), &mut buffer)
                 .ok()
                 .flatten()
             else {
                 continue;
             };
             let said = runtime_portal::message::decode(&buffer[..read]);
+            // A window a child was handed on its link: its ends, on a connection of their own.
+            if let [b"window", app, workspace] = said.as_slice() {
+                let mut fds = fds.into_iter();
+                if let Some(patch) = fds.next() {
+                    self.windows
+                        .lock()
+                        .expect("the handed windows")
+                        .push(HandedWindow {
+                            app: String::from_utf8_lossy(app).into_owned(),
+                            workspace: String::from_utf8_lossy(workspace).into_owned(),
+                            patch,
+                            presses: fds.next(),
+                        });
+                }
+                continue;
+            }
             let [launched, pid, played, held] = said.as_slice() else {
                 continue;
             };
@@ -558,6 +646,12 @@ fn the_child() {
     if announced.is_err() {
         return;
     }
+    // A window process's link, when the session handed one with the release: the windows it is
+    // handed there go to the test, which is the window from then on.
+    if let Some(link) = runtime_portal::launch_hold::take_window_link() {
+        let control = PathBuf::from(std::env::var_os(CONTROL).unwrap_or_default());
+        std::thread::spawn(move || hand_windows(&link, &control));
+    }
     let mut buffer = [0u8; 1024];
     // The test says when to join: a connection closes only when the test that played the app is
     // gone, so nothing polls and nothing waits for a time.
@@ -588,6 +682,170 @@ fn the_child() {
                     &[],
                 );
             }
+        }
+    }
+}
+
+/// Hand each window the session hands this window process on `link` to the test at `control`:
+/// the window's patch connection and its presses connection, which the session sends before it
+/// asks for the window, named by the app and workspace the window is of. The link is kept open
+/// for as long as the session keeps it, as a window process keeps it.
+fn hand_windows(link: &OwnedFd, control: &Path) {
+    use runtime_portal::process_link::{Packet as _, ToProcess};
+    let mut patches = std::collections::BTreeMap::new();
+    let mut bound: Option<(String, String)> = None;
+    while let Ok(Some(message)) = ToProcess::receive(link) {
+        let instance = match message {
+            ToProcess::Patch {
+                instance,
+                patch,
+                presses,
+            } => {
+                patches.insert(instance, (patch, presses));
+                continue;
+            }
+            ToProcess::Bind { binding, .. } => {
+                bound = Some((binding.app.clone(), binding.workspace.clone()));
+                binding.window.instance
+            }
+            ToProcess::Window { request, .. } => request.instance,
+            _ => continue,
+        };
+        let (Some((app, workspace)), Some((patch, presses))) =
+            (bound.as_ref(), patches.remove(&instance))
+        else {
+            continue;
+        };
+        let Ok(test) = UnixStream::connect(control) else {
+            return;
+        };
+        let mut fds = vec![patch.as_fd()];
+        fds.extend(presses.as_ref().map(std::os::fd::AsFd::as_fd));
+        if runtime_portal::message::send(
+            test.as_fd(),
+            &[b"window", app.as_bytes(), workspace.as_bytes()],
+            &fds,
+        )
+        .is_err()
+        {
+            return;
+        }
+    }
+}
+
+/// A window of an app the test is, as a window process is: what it sends its instance over the
+/// patch connection, each press signed by the device first, and what the instance sends it,
+/// taken as it comes so the instance never waits on the window.
+pub struct Window {
+    transport: std::sync::Arc<Mutex<tilo_render_protocol::patch::unix::ChannelTransport>>,
+    presses: OwnedFd,
+    taking: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Window {
+    /// The window over the ends a child was handed.
+    fn over(handed: HandedWindow) -> Self {
+        let presses = handed
+            .presses
+            .unwrap_or_else(|| panic!("the window of {} has no presses connection", handed.app));
+        let channel = tilo_render_protocol::channel::Channel::from_socket(handed.patch)
+            .expect("the window's patch connection");
+        let watched = channel
+            .as_fd()
+            .try_clone_to_owned()
+            .expect("the patch connection, to wait on");
+        let transport = tilo_render_protocol::patch::unix::ChannelTransport::new(channel)
+            .expect("the window's transport");
+        let transport = std::sync::Arc::new(Mutex::new(transport));
+        let taking = Self::taker(std::sync::Arc::clone(&transport), watched);
+        Self {
+            transport,
+            presses,
+            taking: Some(taking),
+        }
+    }
+
+    /// What takes what the instance sends over `transport`, on a thread of its own, until the
+    /// connection ends.
+    fn taker(
+        transport: std::sync::Arc<Mutex<tilo_render_protocol::patch::unix::ChannelTransport>>,
+        watched: OwnedFd,
+    ) -> std::thread::JoinHandle<()> {
+        use tilo_render_protocol::patch::Transport as _;
+        std::thread::spawn(move || {
+            loop {
+                let mut ready = libc::pollfd {
+                    fd: std::os::fd::AsRawFd::as_raw_fd(&watched),
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                // SAFETY: one pollfd, for a descriptor this thread owns.
+                if unsafe { libc::poll(&raw mut ready, 1, -1) } < 0 {
+                    return;
+                }
+                loop {
+                    let received = transport.lock().expect("the window's transport").recv();
+                    match received {
+                        Ok(Some(_)) => {}
+                        Ok(None) => break,
+                        Err(_) => return,
+                    }
+                }
+            }
+        })
+    }
+
+    /// Press `message` at the window as the person: the device signs a call for the press on the
+    /// window's presses connection, and the instance carries the press out serving it, as a
+    /// window process sends a press ([`tilo_app_window::window::press_of`]).
+    ///
+    /// # Panics
+    /// `message` is no press, or the device signed none for it.
+    pub fn press(&self, message: tilo_render_protocol::patch::ToApp) {
+        use runtime_portal::device_processes::{Press, PressSigned};
+        use runtime_portal::packet::Packet as _;
+        use tilo_render_protocol::patch::{ToApp, Transport as _};
+        let act = tilo_app_window::window::press_of(&message)
+            .unwrap_or_else(|| panic!("{message:?} is no press"));
+        Press {
+            act: serde_json::Value::Object(act).to_string(),
+        }
+        .send(&self.presses)
+        .expect("the window asks the device to sign its press");
+        let (call, invoker) = match PressSigned::receive(&self.presses) {
+            Ok(Some(PressSigned::Signed { call, invoker })) => (call, invoker),
+            other => panic!("the device signs the person's press: {other:?}"),
+        };
+        let batch = tilo_render_protocol::patch::encode_batch(&[
+            ToApp::Serving {
+                call,
+                invoker: Some(invoker),
+            },
+            message,
+            ToApp::Serving {
+                call: Vec::new(),
+                invoker: None,
+            },
+        ])
+        .expect("the press encodes");
+        self.transport
+            .lock()
+            .expect("the window's transport")
+            .send(batch)
+            .expect("the instance takes the press");
+    }
+}
+
+impl Drop for Window {
+    fn drop(&mut self) {
+        let _ = self
+            .transport
+            .lock()
+            .expect("the window's transport")
+            .channel()
+            .shut_down();
+        if let Some(taking) = self.taking.take() {
+            let _ = taking.join();
         }
     }
 }

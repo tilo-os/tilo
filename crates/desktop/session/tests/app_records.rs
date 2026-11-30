@@ -474,6 +474,20 @@ fn a_task_checked_in_the_apps_window_is_read_at_the_api() {
 
 /// Add the task `title` in `host`'s window as `me`, as the list's entry does: the app's own
 /// action, run in the window as theirs. The window reads it back on a later turn.
+/// The Tasks app's list of tasks, as `host` reads it.
+fn tasks_list(host: &Host) -> Option<ResourceRef> {
+    let tasks = host
+        .package(TASKS)?
+        .meta
+        .types
+        .iter()
+        .find(|ty| ty.name == "Tasks")?
+        .id
+        .clone();
+    let id = host.store().resources_of(&tasks).ok()?.into_iter().next()?;
+    ResourceRef::parse_id(&id, tasks)
+}
+
 fn add_task(host: &Host, me: &tilo_actions::Actor, title: &str) -> Option<()> {
     let package = host.package(TASKS)?;
     let tasks = package
@@ -506,7 +520,9 @@ fn add_task(host: &Host, me: &tilo_actions::Actor, title: &str) -> Option<()> {
 
 /// A task the person adds in the Tasks window is theirs: every version of it in the workspace's
 /// store names them, so its row says they made it rather than the app, and the window marks none
-/// of it as a change someone else made that they have not seen.
+/// of it as a change someone else made that they have not seen. The window is a real one: the
+/// device runs its instance and signs the person's press of New task, which is what makes the
+/// task's writes theirs and not the app's.
 #[test]
 fn a_task_added_in_the_window_is_the_persons_and_marks_nothing_for_them() {
     let _settled = tilo_ui_base::motion::testing::settled();
@@ -515,12 +531,28 @@ fn a_task_added_in_the_window_is_the_persons_and_marks_nothing_for_them() {
     let (mut session, workspace, played) = session(root.path(), std::sync::Arc::clone(&launches));
     let me = me();
 
+    let window = played.open_window(&mut session, TASKS, &workspace);
+    let pressed = std::sync::atomic::AtomicBool::new(false);
     let (versions, unseen) = in_window(&mut session, &played, &workspace, TASKS_WINDOW, |host| {
         let Some((milk, _, _)) = tasks_in(host)
             .into_iter()
             .find(|(_, title, _)| title == "Milk")
         else {
-            add_task(host, &me, "Milk")?;
+            // The person presses New task at the window, once, naming the task Milk.
+            let list = tasks_list(host)?;
+            if !pressed.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                window.press(tilo_render_protocol::patch::ToApp::Invoke {
+                    address: tilo_actions::ActionAddress::new(
+                        tilolang_tilo::naming::resource_id(TASKS, &list.id_string()),
+                        "new_task",
+                    ),
+                    argument: Some(format!(
+                        "{}{}",
+                        tilo_actions::ARGUMENTS_JSON_PREFIX,
+                        json!({"title": "Milk"})
+                    )),
+                });
+            }
             return None;
         };
         let versions = host.runtime().versions(&milk).ok()?;
