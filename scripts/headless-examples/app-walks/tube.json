@@ -36,10 +36,13 @@
           "select_row": "Search YouTube"
         },
         {
+          "click": {
+            "menuitem": "Search YouTube"
+          }
+        },
+        {
           "wait_for": {
-            "shown": {
-              "menuitem": "Search YouTube"
-            }
+            "shown": "Over 20 min"
           }
         },
         {
