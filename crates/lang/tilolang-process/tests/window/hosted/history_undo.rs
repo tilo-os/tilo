@@ -310,3 +310,122 @@ fn a_checkpoint_is_restored_after_a_review_and_undo_takes_the_restore_back() {
     window.invoke(None, None, &record, "undo", &one).unwrap();
     assert_eq!(titles(&mut window), ["Call the landlord", "Book the van"]);
 }
+
+/// What the app's history answers `verb` with, asked of the record `record` with `asked`.
+fn asked_of_history(
+    session: &mut Session,
+    record: &str,
+    verb: &str,
+    asked: &serde_json::Map<String, serde_json::Value>,
+) -> serde_json::Value {
+    session
+        .invoke(None, None, record, verb, asked)
+        .unwrap_or_else(|why| panic!("{verb} answers: {why:?}"))
+        .value
+        .unwrap_or(serde_json::Value::Null)
+}
+
+/// The items a diff from the version `from` to now names.
+fn differing(session: &mut Session, record: &str, from: &str) -> Vec<String> {
+    let mut asked = serde_json::Map::new();
+    asked.insert("from".to_owned(), from.into());
+    let compared = asked_of_history(session, record, "diff", &asked);
+    compared["items"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a diff lists what differs: {compared}"))
+        .iter()
+        .map(|item| item["item"].as_str().unwrap_or_default().to_owned())
+        .collect()
+}
+
+/// A Tasks window's history: the person names the version the tasks stand at, adds a task, and
+/// asks what differs from it (the added task, and nothing once they go back), then restores it.
+#[test]
+fn a_tasks_window_says_what_differs_from_its_checkpoint_and_goes_back_to_it() {
+    let mut window = Session::tasks();
+    let root = root(&mut window);
+    let add = action(&window, &root, "new_task");
+    let record = tilolang_tilo::naming::package_resource_id(TASKS);
+    window
+        .invoke(None, None, &root, &add, &titled("Call the landlord"))
+        .unwrap();
+    let mut named = serde_json::Map::new();
+    named.insert("name".to_owned(), "Before the move".into());
+    asked_of_history(&mut window, &record, "checkpoint", &named);
+    window
+        .invoke(None, None, &root, &add, &titled("Pack the boxes"))
+        .unwrap();
+    let packing =
+        tilolang_tilo::naming::resource_id(TASKS, &task(&window, "Pack the boxes").id_string());
+    let differs = differing(&mut window, &record, "Before the move");
+    assert!(
+        differs.contains(&packing),
+        "the task added since differs: {differs:?}"
+    );
+    let mut restore = serde_json::Map::new();
+    restore.insert("version".to_owned(), "Before the move".into());
+    asked_of_history(&mut window, &record, "restore", &restore);
+    assert_eq!(titles(&mut window), ["Call the landlord"]);
+    assert!(
+        !differing(&mut window, &record, "Before the move").contains(&packing),
+        "once restored, the task added since differs no more"
+    );
+}
+
+/// Where a Terminal window's session runs, as the window keeps it.
+fn terminal_target(session: &Session) -> String {
+    use tilolang_tilo::runtime::Value;
+    let host = session.instance_host();
+    let root = host.root_of(TERMINAL).expect("the window's session");
+    match host.runtime().read(&root, "target") {
+        Ok(Value::Text(target)) => target,
+        other => panic!("the session's target reads {other:?}"),
+    }
+}
+
+const TERMINAL: &str = "so.tilo.terminal";
+
+/// A Terminal window's history: the person names the version the window's session stands at,
+/// moves it to their own shell, asks what differs (the session), and goes back to the version.
+#[test]
+fn a_terminal_window_says_what_differs_from_its_checkpoint_and_goes_back_to_it() {
+    let mut window = Session::new(TERMINAL, "ada");
+    window.settle();
+    let session = window
+        .instance()
+        .published()
+        .iter()
+        .find(|d| {
+            d.address.resource.starts_with(&format!("tl:{TERMINAL}:"))
+                && d.address.action == "record_target"
+        })
+        .map(|d| d.address.resource.clone())
+        .expect("the window's session is published");
+    let record = tilolang_tilo::naming::package_resource_id(TERMINAL);
+    let mut target = serde_json::Map::new();
+    target.insert("target".to_owned(), "environment".into());
+    window
+        .invoke(None, None, &session, "record_target", &target)
+        .unwrap();
+    let mut named = serde_json::Map::new();
+    named.insert("name".to_owned(), "In the environment".into());
+    asked_of_history(&mut window, &record, "checkpoint", &named);
+    target.insert("target".to_owned(), "host".into());
+    window
+        .invoke(None, None, &session, "record_target", &target)
+        .unwrap();
+    assert_eq!(terminal_target(&window), "host");
+    let differs = differing(&mut window, &record, "In the environment");
+    assert!(
+        differs.contains(&session),
+        "the window's session differs: {differs:?}"
+    );
+    let mut restore = serde_json::Map::new();
+    restore.insert("version".to_owned(), "In the environment".into());
+    asked_of_history(&mut window, &record, "restore", &restore);
+    assert_eq!(
+        terminal_target(&window),
+        "environment",
+        "the window runs where it did at the version"
+    );
+}

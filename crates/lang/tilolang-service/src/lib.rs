@@ -45,11 +45,12 @@ mod calls;
 pub mod notices;
 
 /// The history verbs a published root answers here: undo and redo through the store's undo, and
-/// its versions as the store keeps them.
-const HISTORY_VERBS: [&str; 7] = [
+/// its versions as the store keeps them, and what differs from one of them now.
+const HISTORY_VERBS: [&str; 8] = [
     "undo",
     "redo",
     "history",
+    "diff",
     "restore",
     "checkpoint",
     "review-restore",
@@ -1048,9 +1049,7 @@ pub fn history(
         HistoryView::ReviewRestore { version, paths } => {
             return review_restore(host, trees, version, paths);
         }
-        HistoryView::Diff { .. } => {
-            return Err("only the history of a resource is offered here".to_owned());
-        }
+        HistoryView::Diff { from, to } => return diff(host, trees, from, to.as_deref()),
     };
     let reads = host.reads_for(reader);
     let mut versions = Vec::new();
@@ -1184,8 +1183,41 @@ fn review_restore(
     if selected.is_empty() {
         return Err("nothing of what you asked for differs from that version".to_owned());
     }
-    // Each by the id it is published under; one made after the version, or removed since, by
-    // the app's that publishes them.
+    let items = published_items(host, trees, &selected);
+    let review = verbs::review::RestoreReview::new(vec![version.to_owned()], review.live, selected);
+    Ok(serde_json::json!({ "review": review, "items": items }))
+}
+
+/// What differs between the version `from` (a change, a checkpoint, or a checkpoint's name) of
+/// the published resources `trees` and how they stand now: each resource, by the id it is
+/// published under. The store compares a version with now alone, so a later version `to` is
+/// refused in words that say so.
+fn diff(
+    host: &Host,
+    trees: &[&ResourceSpec],
+    from: &str,
+    to: Option<&str>,
+) -> Result<Json, String> {
+    if to.is_some_and(|to| !to.trim().is_empty()) {
+        return Err(
+            "a diff here compares a version with how things stand now: leave out `to`".to_owned(),
+        );
+    }
+    let refs: Vec<ResourceRef> = trees
+        .iter()
+        .flat_map(|tree| published_refs(host, tree))
+        .collect();
+    let review = host
+        .store()
+        .review_restore(&refs, from)
+        .map_err(|error| error.to_string())?;
+    let items = published_items(host, trees, &review.differing);
+    Ok(serde_json::json!({ "from": from, "to": "now", "items": items }))
+}
+
+/// Each of the store's `ids` by the id it is published under in `trees`; one made after a
+/// version, or removed since, by the app's that publishes them.
+fn published_items(host: &Host, trees: &[&ResourceSpec], ids: &[String]) -> Vec<Json> {
     let mut published = BTreeMap::new();
     let mut app = None;
     for tree in trees {
@@ -1199,8 +1231,7 @@ fn review_restore(
         });
     }
     let app = app.unwrap_or_default();
-    let items: Vec<Json> = selected
-        .iter()
+    ids.iter()
         .map(|id| {
             let item = published
                 .get(id)
@@ -1208,9 +1239,7 @@ fn review_restore(
                 .unwrap_or_else(|| resource_id(&app, id));
             serde_json::json!({ "item": item })
         })
-        .collect();
-    let review = verbs::review::RestoreReview::new(vec![version.to_owned()], review.live, selected);
-    Ok(serde_json::json!({ "review": review, "items": items }))
+        .collect()
 }
 
 /// The scalar a register holds for `value`.
