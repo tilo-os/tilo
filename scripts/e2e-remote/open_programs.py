@@ -165,6 +165,21 @@ class OpenRun(Run):
         return any(str(row.get("tab")) == str(tab) and row.get("pictured") is True
                    for row in self.received(box))
 
+    def tile_of(self, box: Box, tab) -> dict | None:
+        """The tile the shell `box` holds in the tab `tab`, as its layout spells it."""
+        for workspace in (self.shell(box).get("workspace_tree") or {}).get("workspaces") or []:
+            for strip in workspace.get("strips") or []:
+                for group in strip.get("window_groups") or []:
+                    for held in group.get("tabs") or []:
+                        if str(held.get("id")) == str(tab):
+                            return held.get("tile")
+        return None
+
+    def hosted_tile(self, box: Box, tab) -> dict | None:
+        """The tile of the tab `tab` when it shows a window that runs on another device."""
+        tile = self.tile_of(box, tab)
+        return tile if isinstance(tile, dict) and "HostedWindow" in tile else None
+
     def device_key(self, box: Box) -> str:
         key = (box.identity.get("this_device") or {}).get("device") or ""
         if not key:
@@ -174,6 +189,15 @@ class OpenRun(Run):
     def front(self, box: Box, app: str, res: Result, timeout: float = OPEN_S) -> None:
         """Bring `app` to the front on `box`, as the person opening it from the shell does."""
         res.facts.setdefault("opened", []).append(f"{box.letter}:{app}")
+
+        def shown() -> bool:
+            try:
+                return any(w.get("app_id") == app and w.get("rect") for w in box.vm.windows())
+            except VmError:
+                return False
+
+        if shown():
+            return
 
         def opened() -> bool:
             try:
@@ -186,12 +210,6 @@ class OpenRun(Run):
 
         if not wait_until(opened, 120, 2.0):
             raise Failed(f"{box.name} lists no app {app} to open")
-
-        def shown() -> bool:
-            try:
-                return any(w.get("app_id") == app and w.get("rect") for w in box.vm.windows())
-            except VmError:
-                return False
 
         # An app the person has not opened here before may ask first, as their click answers.
         deadline = time.monotonic() + timeout
@@ -220,8 +238,11 @@ class OpenRun(Run):
             return None
         return next((row for row in rows if address(row)[1] == action), None)
 
-    def row_when(self, box: Box, action: str, within: float = 120) -> dict:
-        row = wait_until(lambda: self.row(box, action) or self.row(box, action, ""),
+    def row_when(self, box: Box, action: str, query: str | None = None,
+                 within: float = 120) -> dict:
+        """The row whose action is `action`, waiting until the session lists it. `query` narrows
+        what the session is asked for (an app's rows, say), then everything is read."""
+        row = wait_until(lambda: self.row(box, action, query) or self.row(box, action, ""),
                          within, 1.0)
         if row is None:
             raise Failed(f"{box.name} lists no {action} action")
@@ -278,7 +299,7 @@ class OpenRun(Run):
         self.front(a, REMOTE, res)
         key = self.device_key(b)
         label = (b.identity.get("this_device") or {}).get("label") or "Laptop"
-        row = self.row_when(a, "add_connection")
+        row = self.row_when(a, "add_connection", REMOTE)
         res.facts["command"] = (row.get("action") or {}).get("address")
         answer = a.vm.invoke_row(row, {"name": label, "host": key, "kind": "tilo"},
                                  confirmed=True, wait_ms=30_000)
@@ -286,11 +307,11 @@ class OpenRun(Run):
         if not isinstance(answer.status, dict) or "Completed" not in answer.status:
             raise Failed(f"Remote did not save B as a device: {answer.status!r}")
         # What Remote asks now is on that connection.
-        row = self.row_when(a, "open_on_device")
+        row = self.row_when(a, "open_on_device", REMOTE)
         res.facts["open_row"] = (row.get("action") or {}).get("address")
 
     def asks_to_open(self, a: Box, label: str = GLXGEARS_NAME) -> object:
-        row = self.row_when(a, "open_on_device")
+        row = self.row_when(a, "open_on_device", REMOTE)
         return a.vm.invoke_row(row, {"program": GLXGEARS, "label": label},
                                confirmed=True, wait_ms=20_000)
 
@@ -314,10 +335,7 @@ class OpenRun(Run):
         Remote what B has: its programs, glxgears among them, and the power menu's actions."""
         key = self.device_key(b)
         workspace = self.front_workspace(a)
-        row = wait_until(lambda: self.row(a, "set-drive") or self.row(a, "set-drive", "access"),
-                         60, 1.0)
-        if row is None:
-            raise Failed(f"{a.name} lists no set-drive action")
+        row = self.row_when(a, "set-drive", "access", within=60)
         answer = a.vm.invoke_row(row, {"workspace": workspace, "app": REMOTE, "device": key,
                                        "kinds": "all", "allowed": True},
                                  confirmed=True, wait_ms=30_000)
@@ -397,21 +415,17 @@ class OpenRun(Run):
         res.facts["opened_from"] = row.get("opened_from")
         b.vm.shot(self.out / "P08-opened-on-b.png")
 
-        # The window reaches A's shell, as one running on B, and its pictures arrive.
+        # The window reaches A's shell: its pictures arrive, in a tab the shell holds as a
+        # window that runs on B.
         pictured = wait_until(lambda: self.pictured_on(a, tab) or None, REACH_S, 2.0)
         res.facts["received_on_a"] = json.dumps(self.received(a), ensure_ascii=False)[:900]
         if not pictured:
             raise Failed("the window B shares did not reach A's shell")
-
-        def drawn():
-            return next((w for w in self.windows(a)
-                         if str(w.get("tab")) == tab and w.get("rect")), None)
-
-        here = wait_until(drawn, REACH_S, 2.0)
-        res.facts["window_on_a"] = json.dumps(here, ensure_ascii=False)[:600] if here else None
-        if not here:
-            raise Failed(f"A's shell draws no window of B's opened program: "
-                         f"{json.dumps(self.windows(a))[:900]}")
+        tile = wait_until(lambda: self.hosted_tile(a, tab) or None, REACH_S, 2.0)
+        res.facts["tile_on_a"] = json.dumps(tile, ensure_ascii=False)[:600] if tile else None
+        if not tile:
+            raise Failed(f"A's shell holds no tab for B's opened program: "
+                         f"{json.dumps(self.shell(a).get('workspace_tree'))[:900]}")
         a.vm.shot(self.out / "P08-window-on-a.png")
 
     def close_from_a(self, a: Box, b: Box, res: Result) -> None:
