@@ -2610,7 +2610,7 @@ class Walk:
     #: How long a theme switch waits for the window to draw a frame in it (`settle_theme`).
     THEME_FRAME_WITHIN = 3.0
 
-    def settle_theme(self, dark: bool, switched: bool, before: int) -> None:
+    def settle_theme(self, dark: bool, switched: bool, before: int) -> dict:
         """Wait until the display shows the theme a window draws: a new theme
         reaches a window on the next frame it draws, and the display shows that
         frame on the next frame it presents. A window's frame count moves when
@@ -2618,7 +2618,9 @@ class Walk:
         so a shot taken on the count alone is the frame from before the theme. A
         theme that was already shown draws nothing again for it."""
         if not switched:
-            return
+            return {}
+        took = {}
+        began = time.monotonic()
         # A window the walk has closed holds nothing to draw the theme: the display
         # alone shows the switch, and the frame after it is waited for below. A window
         # draws a new theme on its next frame or two; one that commits none (a window the
@@ -2631,14 +2633,18 @@ class Walk:
                             self.THEME_FRAME_WITHIN, 0.05)
             except Failed:
                 pass
+            took["window_frame_ms"] = round((time.monotonic() - began) * 1000)
         # A display frame the session presents after the window's commit composes
         # what it sent, since the commit is what asks for that frame.
+        began = time.monotonic()
         presented = self.session.presented_frames()
         try:
             until_value(f"the display to present the {'dark' if dark else 'light'} theme",
                         lambda: self.session.presented_frames() > presented, 20, 0.02)
         except Failed:
             pass
+        took["present_ms"] = round((time.monotonic() - began) * 1000)
+        return took
 
     # -- the ops a step file may name ------------------------------------------------------
 
@@ -4266,8 +4272,14 @@ class Walk:
         else:
             # The switch reaches the window on the frame after it, and the display
             # on the frame after that: the step stands in the theme once it shows.
+            # Where a slow switch went: the person's action, the window's frame in the theme,
+            # and the display presenting it.
             before = (self.window_of() or {}).get("frames") or 0
-            self.settle_theme(bool(value), self.set_dark(bool(value)), before)
+            began = time.monotonic()
+            switched = self.set_dark(bool(value))
+            asked = round((time.monotonic() - began) * 1000)
+            return {"theme": "dark" if value else "light", "asked_ms": asked,
+                    **self.settle_theme(bool(value), switched, before)}
         return {"theme": "dark" if value else "light"}
 
     def op_close(self, _value) -> dict:

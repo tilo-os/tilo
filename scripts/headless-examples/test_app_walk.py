@@ -1314,7 +1314,7 @@ class AnAppThemeOpWaitsForTheDisplay(unittest.TestCase):
     def test_the_op_waits_for_the_display_to_present_the_switch(self):
         session = self.Session("light")
         found = self.walked(session).op_theme(True)
-        self.assertEqual(found, {"theme": "dark"})
+        self.assertEqual(found["theme"], "dark")
         self.assertEqual(session.invoked, ["set-dark-mode"])
         self.assertGreaterEqual(len(session.presented_reads), 2,
                                 "the window's frame, then the display's")
@@ -1322,14 +1322,14 @@ class AnAppThemeOpWaitsForTheDisplay(unittest.TestCase):
     def test_a_theme_already_shown_presented_nothing_again(self):
         session = self.Session("dark")
         found = self.walked(session).op_theme(True)
-        self.assertEqual(found, {"theme": "dark"})
+        self.assertEqual(found["theme"], "dark")
         self.assertEqual(session.invoked, [])
         self.assertEqual(session.presented_reads, [])
 
     def test_a_window_the_walk_closed_waits_for_the_display_alone(self):
         session = self.Session("light", closed=True)
         found = self.walked(session).op_theme(True)
-        self.assertEqual(found, {"theme": "dark"})
+        self.assertEqual(found["theme"], "dark")
         self.assertEqual(session.invoked, ["set-dark-mode"])
         self.assertGreaterEqual(len(session.presented_reads), 2,
                                 "the display presents the switch, and the shot reads it")
