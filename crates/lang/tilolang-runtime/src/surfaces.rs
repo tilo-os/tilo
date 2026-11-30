@@ -1129,7 +1129,8 @@ impl Core {
     /// The line the title `index` of `parent` stands on, and the place beside it: `parent`
     /// itself when it lays its children in a row, else a row made for the title, which takes its
     /// place among `parent`'s children with the title in it. A title spans the line it is on, so
-    /// what stands beside it stands at the line's end.
+    /// what stands beside it stands at the line's end — and stays there at every width: a title
+    /// too long for the line wraps its own words, never pushing the "…" onto a line of its own.
     fn title_line(
         &self,
         parent: usize,
@@ -1151,10 +1152,6 @@ impl Core {
         let mut line = empty(ROW, &format!("{key}~line"));
         line.props.insert(GAP.to_owned(), Value::text("related"));
         line.props.insert(ALIGN.to_owned(), Value::text("start"));
-        // A line narrower than the title and what stands beside it wraps instead of squeezing
-        // them into each other: the title keeps its line, and the views and the actions stand
-        // under it on a phone.
-        line.props.insert("wrap".to_owned(), Value::Bool(true));
         let line = self.push(line)?;
         self.insert(line, 0, title)?;
         self.remove(parent, index)?;
