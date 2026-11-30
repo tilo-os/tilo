@@ -3420,11 +3420,17 @@ fn trigger_words(t: Trigger) -> Text {
     } else if t.kind == .resource_time { "A time a record holds comes" } else { "A source changes" }
 }
 
+/// The app a trigger watches, by the name a person knows it by: the device's installed apps
+/// name it, and an app this computer does not have stands as the id its trigger keeps.
+fn app_words(id: Text) -> Text {
+    device.apps.installed.find(a -> a.key == id)?.name ?? id
+}
+
 fn trigger_detail(t: Trigger) -> Text {
     if t.kind == .keyboard {
         t.chord
     } else if t.kind == .app_opened {
-        t.app_id
+        app_words(t.app_id)
     } else if t.kind == .schedule_day {
         "{t.hour.to_int()}:{t.minute.to_int()} {weekday_words(t.weekdays)}"
     } else if t.kind == .schedule_every {
@@ -3448,9 +3454,9 @@ fn trigger_detail(t: Trigger) -> Text {
     } else if t.kind == .resource_changed {
         t.record_kind
     } else if t.kind == .app_event {
-        "{t.app_id} {t.event_kind}"
+        "{app_words(t.app_id)} {t.event_kind}"
     } else if t.kind == .incoming_message {
-        "{t.app_id} {t.from}"
+        "{app_words(t.app_id)} {t.from}"
     } else if t.kind == .nearby_device {
         t.device
     } else if t.kind == .resource_time { "{t.record_kind} {t.time_field}" } else { t.record_kind }

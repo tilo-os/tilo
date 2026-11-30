@@ -122,7 +122,15 @@ fn case_of(field: &tilolang_runtime::UiNode, label: &str) -> String {
 /// trigger puts the trigger in the draft, with the app the form holds.
 #[test]
 fn the_trigger_form_fills_and_adds_a_trigger() {
-    let (_host, mut view) = window();
+    let (host, mut view) = window();
+    // The device names the app the trigger watches, as a person knows it: Chat, never its id.
+    crate::fixtures::set_reading(
+        &host,
+        "session:apps",
+        &serde_json::json!({
+            "installed": [{"key": "so.tilo.chat", "name": "Chat", "icon": "", "category": ""}]
+        }),
+    );
     for _ in 0..8 {
         view.poll_patches().expect("the window draws");
     }
@@ -175,7 +183,7 @@ fn the_trigger_form_fills_and_adds_a_trigger() {
         .expect("the draft lists its trigger");
     assert_eq!(
         row.props.get("secondary"),
-        Some(&tilolang_runtime::Value::text("so.tilo.chat")),
-        "the trigger is for the app the form held"
+        Some(&tilolang_runtime::Value::text("Chat")),
+        "the trigger names the app the form held, by the name a person knows it by"
     );
 }
