@@ -758,7 +758,9 @@ impl SetKeyFromItem {
 }
 
 /// A provider after its models were asked for ([`REFRESH_MODELS`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema,
+)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ListedModels {
     /// The provider, with the models now kept for it: the list it answered,
@@ -770,7 +772,7 @@ pub struct ListedModels {
 }
 
 /// Why a provider's list of models could not be read.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum ListingProblem {
     /// No key is kept for the provider, so it was not asked.
