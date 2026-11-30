@@ -5955,7 +5955,22 @@ impl Hosted {
         let connection = &self.connection;
         self.page_prompts
             .withdraw_all(|request| connection.manager().send(request));
+        // Its window is gone: the invocations the device addresses to the app now belong to the
+        // window that replaces it, or to an instance the device starts with no window. This one
+        // takes no more of them, while the runs it already made finish, so a window's close never
+        // leaves a connection the device keeps handing work to with no window to answer it.
+        if let Err(error) = self.connection.manager().stop_invocations() {
+            tracing::debug!(%error, "an instance whose window closed takes invocations on");
+        }
         self.instance.window_closed();
+    }
+
+    /// Whether this instance takes the invocations the device addresses to its app's document:
+    /// `false` once its window closed, whose replacement takes them, while what it already runs
+    /// finishes.
+    #[must_use]
+    pub fn takes_invocations(&self) -> bool {
+        !self.connection.manager().invocations_stopped()
     }
 
     /// Whether the person's press is still on its way through the dispatch, or a run of the

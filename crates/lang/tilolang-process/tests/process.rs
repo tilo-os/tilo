@@ -40,6 +40,9 @@ mod chat;
 /// An app's calls of another app's action, through the dispatch.
 #[path = "process/children.rs"]
 mod children;
+/// A window closes: its instance leaves the app's invocations to the window that replaces it.
+#[path = "process/closed_window.rs"]
+mod closed_window;
 /// A job outlives its window and its process, and its end reaches the app.
 #[path = "process/jobs.rs"]
 mod jobs;

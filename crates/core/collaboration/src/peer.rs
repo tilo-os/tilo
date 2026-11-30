@@ -56,6 +56,21 @@ pub trait PeerTransport {
     /// transport: a peer answered on a thread of its own calls it, so what
     /// it carries is not left waiting for an unrelated frame.
     fn set_wake(&mut self, _wake: Box<dyn Fn() + Send + Sync>) {}
+
+    /// Take no more invocations, as [`super::CollabTransport::stop_invocations`] asks: the peer
+    /// ends the streams it feeds this connection and keeps taking what the connection sends. A
+    /// peer with no streams to end has nothing to do.
+    ///
+    /// # Errors
+    /// The peer serves no invocation streams here.
+    fn stop_invocations(&mut self) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Whether every stream ended after [`Self::stop_invocations`].
+    fn invocations_stopped(&self) -> bool {
+        false
+    }
 }
 
 /// Drives a host-owned [`PeerTransport`] through the manager's single
@@ -226,6 +241,25 @@ impl super::CollabTransport for PeerTransportAdapter {
         if self.closed.is_none() {
             self.peer.set_wake(wake);
         }
+    }
+
+    fn stop_invocations(&mut self) -> Result<(), super::TransportError> {
+        self.check_owner();
+        if self.closed.is_some() {
+            return Err(super::TransportError::Closed);
+        }
+        self.peer.stop_invocations().map_err(|error| {
+            tilo_failure::ignored!(
+                "the caller is told the peer takes no more invocations",
+                tracing::debug!(%error, "collaboration peer cannot stop its invocations")
+            );
+            super::TransportError::Unsupported
+        })
+    }
+
+    fn invocations_stopped(&self) -> bool {
+        self.check_owner();
+        self.closed.is_none() && self.peer.invocations_stopped()
     }
 
     fn refused_change(&self) -> Option<String> {

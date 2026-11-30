@@ -178,7 +178,7 @@ fn hand_over(shell: &Shell) -> Result<ShellReply, String> {
         .ok_or("this shell link was made for no seat, so no account hands its processes over")?;
     Ok(ShellReply::Processes {
         socket: shell.services.socket.clone(),
-        secret: shell.services.links.processes(seat_account(seat)),
+        secret: shell.services.links.processes(seat),
     })
 }
 
@@ -200,12 +200,6 @@ fn agent_mcp(
                 .await,
         ))
     }
-}
-
-/// The account of `seat`, which is numbered by its account and process
-/// (`tilo_runtime::seats::seat_id`).
-fn seat_account(seat: u64) -> u32 {
-    u32::try_from(seat >> 32).unwrap_or(u32::MAX)
 }
 
 /// An app's connection a shell handed over and vouched for by the ticket of a launch the daemon

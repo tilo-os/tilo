@@ -4932,7 +4932,7 @@ fn shell_services(
     // reached through this device alone.
     // Its windows' instances are handed to the device's tilolang processes on the native
     // endpoint, where the kernel names the account handing them over.
-    if let Some(processes) = shell_processes(parts.apps, parts.workspaces) {
+    if let Some(processes) = shell_processes(parts.apps, parts.workspaces, parts.shell_links) {
         parts.shell_links.serve_processes(processes);
     }
     // While no shell is linked, no Tilo session draws a tilolang app's window: the daemon opens it.
@@ -5099,6 +5099,7 @@ fn launch_signer(workspaces: &Arc<ServiceWorkspaces>) -> Arc<apps::attested::Sig
 fn shell_processes(
     apps: &Arc<apps::Apps>,
     workspaces: &Arc<ServiceWorkspaces>,
+    shell_links: &Arc<tilo_app_host::shell::ShellLinks>,
 ) -> Option<tilo_app_host::shell::ShellProcesses> {
     #[cfg(target_os = "linux")]
     {
@@ -5117,6 +5118,12 @@ fn shell_processes(
         processes.read_content_from(content);
         follow_content_changes(&processes, workspaces.copies());
         processes.decide_verdicts_with(Arc::new(DeviceVerdicts(workspaces.copies().clone())));
+        // What a session handed over ends with it: a process serves one seat's windows, and a
+        // launch after that seat's session ends starts a process of its own.
+        shell_links.when_seat_ends({
+            let processes = Arc::clone(&processes);
+            Arc::new(move |session| processes.seat_ended(session))
+        });
         Some(processes.for_the_shell(
             Box::new(move |workspace| documents.workspaces().iter().any(|has| has == workspace)),
             Arc::clone(apps) as Arc<dyn crate::device::processes::Origins>,

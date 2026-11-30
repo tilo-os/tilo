@@ -838,6 +838,8 @@ impl Instances {
                 locale: self.locale.lock_recover().clone(),
                 link_home: self.link_home(workspace),
                 apart,
+                // The daemon starts this one itself, for a call no session served.
+                session: None,
             })
             .map(|_| instance)
             .map_err(|error| {

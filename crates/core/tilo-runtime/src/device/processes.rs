@@ -256,6 +256,10 @@ struct Host {
     builds: HashMap<String, Build>,
     /// Since when it runs no call: it ends [`IDLE`] after.
     idle_since: Option<Instant>,
+    /// The sessions whose seats handed it the instances it runs: the process ends when the last
+    /// of them does, since what it drew was that session's windows. Empty for a process the
+    /// daemon started on its own (a call that shows nothing), which no session served.
+    sessions: std::collections::HashSet<u64>,
 }
 
 /// The build of an app a process runs: its module's hash.
@@ -311,12 +315,21 @@ pub struct Instance {
     /// process of its own, with storage of its own that goes with it, so nothing of theirs is
     /// in memory or on disk beside the device's own instances or past the session.
     pub apart: bool,
+    /// The session whose seat handed the instance over, when a person's shell did: the process
+    /// it runs in ends with that session, since what it draws is that session's window. None for
+    /// a call the daemon starts on its own, which no session served.
+    pub session: Option<u64>,
 }
 
 #[cfg(target_os = "linux")]
 impl Instance {
-    /// The instance a session handed over, with the connections it opened for it.
-    fn handed(instance: HandedInstance, fds: HandedFds, origin: Option<Descriptor>) -> Self {
+    /// The instance the shell of `session` handed over, with the connections it opened for it.
+    fn handed(
+        instance: HandedInstance,
+        fds: HandedFds,
+        origin: Option<Descriptor>,
+        session: u64,
+    ) -> Self {
         Self {
             app: instance.app,
             workspace: instance.workspace,
@@ -337,6 +350,7 @@ impl Instance {
             link_home: instance.link_home,
             // The shell hands over its own person's windows.
             apart: false,
+            session: Some(session),
         }
     }
 }
@@ -1037,7 +1051,7 @@ impl Processes {
         signs: Arc<SignsPresses>,
     ) -> tilo_app_host::shell::ShellProcesses {
         let (processes, has) = (Arc::clone(self), Arc::<Has>::from(has));
-        Arc::new(move |connection: Descriptor| {
+        Arc::new(move |connection: Descriptor, session: u64| {
             let (processes, has, origins, signs) = (
                 Arc::clone(&processes),
                 Arc::clone(&has),
@@ -1046,7 +1060,7 @@ impl Processes {
             );
             let answering = std::thread::Builder::new()
                 .name("tilolang-handover".into())
-                .spawn(move || processes.answer(&connection, &*has, &*origins, signs));
+                .spawn(move || processes.answer(&connection, session, &*has, &*origins, signs));
             if let Err(error) = answering {
                 tracing::error!(%error, "a hand-over to the processes was not answered");
             }
@@ -1058,6 +1072,7 @@ impl Processes {
     fn answer(
         self: &Arc<Self>,
         connection: &Descriptor,
+        session: u64,
         has: &Has,
         origins: &dyn Origins,
         signs: Arc<SignsPresses>,
@@ -1072,7 +1087,7 @@ impl Processes {
         };
         let answer = match asked {
             ToDevice::Instance { instance, fds } => {
-                FromDevice::Handed(self.take_handed(*instance, fds, has, (origins, signs)))
+                FromDevice::Handed(self.take_handed(*instance, fds, has, (origins, signs), session))
             }
             ToDevice::Locale(locale) => {
                 self.locale_changed(&locale);
@@ -1148,6 +1163,7 @@ impl Processes {
         mut fds: HandedFds,
         has: &Has,
         (origins, signs): (&dyn Origins, Arc<SignsPresses>),
+        session: u64,
     ) -> Result<bool, String> {
         if !has(&instance.workspace) {
             return Err(format!(
@@ -1164,7 +1180,7 @@ impl Processes {
         // The instance reaches its app's origin connector, which the daemon runs, as the daemon's
         // own instances do.
         let origin = origins.connection(&app, &instance.workspace)?;
-        self.hand_over_now(Instance::handed(instance, fds, origin))
+        self.hand_over_now(Instance::handed(instance, fds, origin, session))
             .map_err(|error| {
                 tracing::error!(
                     %error,
@@ -1267,7 +1283,7 @@ impl Processes {
             workspace_content: sealed.workspace_content,
         };
         let sealed_us = began.elapsed().as_micros();
-        let started = self.send(&key, &request, &fds, build)?;
+        let started = self.send(&key, &request, &fds, build, instance.session)?;
         // The workspace's content is read from its store, which waits: off this call, which may
         // come on the app runtime's own thread. The instance is told it once it is read.
         #[cfg(target_os = "linux")]
@@ -1501,12 +1517,16 @@ impl Processes {
         request: &InstanceRequest,
         fds: &InstanceFds,
         build: Build,
+        session: Option<u64>,
     ) -> std::io::Result<bool> {
         let mut processes = self.running();
         if let Some(process) = processes.get_mut(key) {
             match send_instance(&process.socket, request, fds) {
                 Ok(()) => {
                     process.idle_since = None;
+                    if let Some(session) = session {
+                        process.sessions.insert(session);
+                    }
                     process
                         .instances
                         .insert(request.instance, request.app.clone());
@@ -1537,6 +1557,7 @@ impl Processes {
             .instances
             .insert(request.instance, request.app.clone());
         process.builds.insert(request.app.clone(), build);
+        process.sessions.extend(session);
         processes.insert(key.clone(), process);
         self.follow_reinstalls();
         Ok(true)
@@ -1806,6 +1827,7 @@ impl Processes {
             generation,
             builds: HashMap::new(),
             idle_since: None,
+            sessions: std::collections::HashSet::new(),
         })
     }
 
@@ -1983,6 +2005,7 @@ impl Processes {
             generation,
             builds: HashMap::new(),
             idle_since: None,
+            sessions: std::collections::HashSet::new(),
         })
     }
 
@@ -2196,6 +2219,36 @@ impl Processes {
         };
         for process in closed {
             // The process lets its link go and ends once it runs nothing.
+            let _ = ToProcess::Finish.send(&process.socket);
+        }
+    }
+
+    /// The session whose seat is `session` ended: every process it handed instances to ends with
+    /// it, since what it draws is that session's windows and the connection it reads them
+    /// through. What it was running ends too, as it would have with the session; the next session
+    /// starts a process of its own, a spare where one waits.
+    pub(crate) fn seat_ended(&self, session: u64) {
+        let closed: Vec<Host> = {
+            let mut processes = self.running();
+            let ended: Vec<HostKey> = processes
+                .iter_mut()
+                .filter_map(|(key, process)| {
+                    (process.sessions.remove(&session) && process.sessions.is_empty())
+                        .then(|| key.clone())
+                })
+                .collect();
+            let closed: Vec<Host> = ended
+                .iter()
+                .filter_map(|key| processes.remove(key))
+                .collect();
+            drop(processes);
+            closed
+        };
+        for process in closed {
+            // The process lets its link go and ends once it runs nothing: what it held belonged
+            // to the session that ended. What waited on a start of it is told here, since this
+            // process is no longer one the follow thread finds to tell.
+            self.starts_end(&process, "the session that served it ended");
             let _ = ToProcess::Finish.send(&process.socket);
         }
     }
@@ -3139,7 +3192,7 @@ mod tests {
                 runtime_portal::device_processes::Device::over(Arc::new(
                     move || -> std::io::Result<OwnedFd> {
                         let (ours, theirs) = runtime_portal::packet::pair()?;
-                        handing(theirs);
+                        handing(theirs, 0);
                         Ok(ours)
                     },
                 ))
@@ -3478,6 +3531,7 @@ mod tests {
                 locale: runtime_portal::process_link::Locale::default(),
                 link_home: None,
                 apart,
+                session: None,
             };
             (page, vec![patch_peer, collaboration_peer, identity_peer])
         }
@@ -3573,6 +3627,7 @@ mod tests {
                     locale: runtime_portal::process_link::Locale::default(),
                     link_home: None,
                     apart: false,
+                    session: None,
                 })
                 .unwrap();
             assert!(started, "the daemon starts the process itself");
@@ -3990,6 +4045,7 @@ mod tests {
                 generation: 1,
                 builds,
                 idle_since: None,
+                sessions: std::collections::HashSet::new(),
             };
             processes.running().insert(key(workspace, NOTES), process);
         }
@@ -4067,6 +4123,63 @@ mod tests {
         }
     }
 
+    /// A process serves the windows one session handed it: when that seat's shell link ends, the
+    /// process ends with it, while a process the daemon started on its own, and one another
+    /// session still uses, is left running.
+    #[test]
+    fn a_session_ending_ends_the_processes_it_served() {
+        const SERVED: &str = "7a110d00-0000-4000-8000-0000000000b1";
+        const OWN: &str = "7a110d00-0000-4000-8000-0000000000b2";
+        const OTHER: &str = "7a110d00-0000-4000-8000-0000000000b3";
+        let processes = processes(std::env::temp_dir());
+        let (served_ours, served_theirs) = runtime_portal::process_link::pair().unwrap();
+        let (own_ours, _own_theirs) = runtime_portal::process_link::pair().unwrap();
+        let (other_ours, _other_theirs) = runtime_portal::process_link::pair().unwrap();
+        for (workspace, socket, sessions) in [
+            (SERVED, served_ours, std::collections::HashSet::from([7])),
+            (OWN, own_ours, std::collections::HashSet::new()),
+            (OTHER, other_ours, std::collections::HashSet::from([8])),
+        ] {
+            processes.running().insert(
+                key(workspace, NOTES),
+                Host {
+                    socket: Arc::new(socket),
+                    instances: HashMap::from([(7, NOTES.to_owned())]),
+                    generation: 1,
+                    builds: HashMap::new(),
+                    idle_since: None,
+                    sessions,
+                },
+            );
+        }
+        let running = |workspace: &str| {
+            processes
+                .instances()
+                .into_iter()
+                .any(|running| running.workspace == workspace && running.app == NOTES)
+        };
+
+        processes.seat_ended(7);
+        assert!(
+            !running(SERVED),
+            "the process the session served ends with it"
+        );
+        assert!(running(OWN), "a process no session served runs on");
+        assert!(
+            running(OTHER),
+            "a process another session still serves runs on"
+        );
+        assert!(
+            matches!(
+                ToProcess::receive(&served_theirs).unwrap(),
+                Some(ToProcess::Finish)
+            ),
+            "the process the session served is told nothing more comes"
+        );
+        // The other two are told nothing: their peers stay open, for a process that keeps
+        // running.
+    }
+
     /// A process whose last window closed runs on, so the app opened again finds it, and ends only
     /// once nothing called it for [`IDLE`]; a process still running a call is never ended as idle.
     #[test]
@@ -4085,6 +4198,7 @@ mod tests {
                     generation: 1,
                     builds: HashMap::new(),
                     idle_since: None,
+                    sessions: std::collections::HashSet::new(),
                 },
             );
         }

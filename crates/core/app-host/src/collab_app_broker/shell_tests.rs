@@ -554,7 +554,7 @@ impl Device {
 fn processes_fake(reached: Arc<std::sync::atomic::AtomicUsize>) -> crate::shell::ShellProcesses {
     use runtime_portal::device_processes::{FromDevice, ToDevice};
     use runtime_portal::packet::Packet as _;
-    Arc::new(move |connection| {
+    Arc::new(move |connection, _seat| {
         reached.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         std::thread::spawn(move || {
             if matches!(ToDevice::receive(&connection), Ok(Some(ToDevice::Running))) {

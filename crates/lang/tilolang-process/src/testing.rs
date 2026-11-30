@@ -832,6 +832,9 @@ pub struct Broker {
     joined: Option<RouteSpec>,
     /// The store slow to answer the reads this connection makes, when the test makes it so.
     slow: Option<Rc<Slow>>,
+    /// Whether this connection stopped taking invocations, as a window that closed asks: what a
+    /// test reads to see the host gave them up before a new window of the app took them.
+    stopped_invocations: Cell<bool>,
 }
 
 impl Broker {
@@ -857,6 +860,7 @@ impl Broker {
             routes: Rc::default(),
             joined: None,
             slow: None,
+            stopped_invocations: Cell::new(false),
         }
     }
 
@@ -1097,5 +1101,14 @@ impl PeerTransport for Broker {
 
     fn take_action_directory_requests(&mut self) -> Vec<ActionDirectoryRequest> {
         std::mem::take(&mut self.directory.borrow_mut().asked)
+    }
+
+    fn stop_invocations(&mut self) -> Result<(), String> {
+        self.stopped_invocations.set(true);
+        Ok(())
+    }
+
+    fn invocations_stopped(&self) -> bool {
+        self.stopped_invocations.get()
     }
 }

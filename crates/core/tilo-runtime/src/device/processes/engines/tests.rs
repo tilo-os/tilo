@@ -130,6 +130,7 @@ fn run_app(processes: &Processes, app: &str) -> (HostKey, u64, Descriptor) {
             generation,
             builds: HashMap::new(),
             idle_since: None,
+            sessions: std::collections::HashSet::new(),
         },
     );
     (key, generation, theirs)

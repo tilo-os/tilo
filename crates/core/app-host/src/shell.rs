@@ -37,6 +37,9 @@ pub struct ShellCaller {
 /// Who a shell link was made for, and the seat it is for, if any.
 pub type ShellLink = (ShellCaller, Option<u64>);
 
+/// What is told a seat whose shell link ended ([`ShellLinks::when_seat_ends`]).
+pub type SeatEnding = Arc<dyn Fn(u64) + Send + Sync>;
+
 /// The shell links the daemon made and no shell took yet: each a one-use secret the daemon
 /// sends on a connection it opens itself, then hands to the shell it starts. And the hand-overs
 /// to the device's tilolang processes a linked shell asked for ([`Self::processes`]), which the
@@ -53,6 +56,9 @@ pub struct ShellLinks {
     /// Woken when a seat's link ends ([`Self::ended`]): what a wait for the seat to be free
     /// returns on, rather than look again and again.
     freed: std::sync::Condvar,
+    /// What is told each seat whose shell link ended ([`Self::when_seat_ends`]): what the daemon
+    /// ends with the session that served it.
+    endings: std::sync::Mutex<Vec<SeatEnding>>,
 }
 
 impl ShellLinks {
@@ -127,7 +133,19 @@ impl ShellLinks {
     /// The seat's shell link ended: its seat takes a new one from now on.
     pub fn ended(&self, seat: u64) {
         lock(&self.live).remove(&seat);
+        // What the session that ended was serving is told after its seat is free, so what it
+        // names next starts rather than waits on it.
+        let endings = lock(&self.endings).clone();
+        for ending in endings {
+            ending(seat);
+        }
         self.freed.notify_all();
+    }
+
+    /// Tell `ending` each seat whose shell link ends, as the device's processes are told: what
+    /// they served for that session ends with it.
+    pub fn when_seat_ends(&self, ending: SeatEnding) {
+        lock(&self.endings).push(ending);
     }
 
     /// Whether the seat's link ended within `within`: waited for by a shell that takes the seat
@@ -158,25 +176,25 @@ impl ShellLinks {
         self.serving.get().is_some()
     }
 
-    /// A secret admitting one hand-over to the device's tilolang processes from the account
-    /// `uid`: what a linked shell is answered when it asks to hand them an instance. `uid` is the
-    /// account of the seat the shell's link was made for, which the kernel named when the link
-    /// was asked for; the secret admits that account alone, once, within
-    /// [`PROCESSES_SECRET_LIFETIME`].
+    /// A secret admitting one hand-over to the device's tilolang processes for `seat`: what a
+    /// linked shell is answered when it asks to hand them an instance. Its account is the one of
+    /// the seat the shell's link was made for, which the kernel named when the link was asked
+    /// for; the secret admits that account alone, once, within
+    /// [`PROCESSES_SECRET_LIFETIME`], and names the session what it hands over belongs to.
     #[must_use]
-    pub fn processes(&self, uid: u32) -> [u8; 32] {
-        self.mint_processes(uid, tilo_clock::now())
+    pub fn processes(&self, seat: u64) -> [u8; 32] {
+        self.mint_processes(seat, tilo_clock::now())
     }
 
     /// [`Self::processes`], as though minted at `minted`: what a test of a secret that outlived
     /// its lifetime mints with.
     #[cfg(any(test, feature = "test-support"))]
     #[must_use]
-    pub fn processes_minted_at(&self, uid: u32, minted: tilo_clock::time::Instant) -> [u8; 32] {
-        self.mint_processes(uid, minted)
+    pub fn processes_minted_at(&self, seat: u64, minted: tilo_clock::time::Instant) -> [u8; 32] {
+        self.mint_processes(seat, minted)
     }
 
-    fn mint_processes(&self, uid: u32, minted: tilo_clock::time::Instant) -> [u8; 32] {
+    fn mint_processes(&self, seat: u64, minted: tilo_clock::time::Instant) -> [u8; 32] {
         let secret: [u8; 32] = rand::random();
         let mut waiting = lock(&self.processes);
         // A secret no shell spent in time admits nothing, and is not kept.
@@ -184,7 +202,8 @@ impl ShellLinks {
         waiting.retain(|kept| !kept.expired(now));
         waiting.push(ProcessesSecret {
             secret,
-            uid,
+            uid: u32::try_from(seat >> 32).unwrap_or(u32::MAX),
+            seat,
             minted,
         });
         secret
@@ -233,7 +252,7 @@ impl ShellLinks {
             .serving
             .get()
             .ok_or("no tilolang process can start on this device")?;
-        processes(packets);
+        processes(packets, taken.seat);
         Ok(())
     }
 }
@@ -243,10 +262,11 @@ impl ShellLinks {
 pub const PROCESSES_SECRET_LIFETIME: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A hand-over to the device's tilolang processes a linked shell asked for: the secret, the
-/// account it admits, and when it was minted.
+/// account it admits, the session whose seat it was minted for, and when it was minted.
 struct ProcessesSecret {
     secret: [u8; 32],
     uid: u32,
+    seat: u64,
     minted: tilo_clock::time::Instant,
 }
 
@@ -267,8 +287,8 @@ fn same_secret(kept: &[u8; 32], presented: &[u8; 32]) -> bool {
 
 /// The device's tilolang processes, as the shell reaches them: each takes one connection, a
 /// packet socket the shell's admitted connection carried, and answers the one ask on it
-/// (`runtime_portal::device_processes`).
-pub type ShellProcesses = Arc<dyn Fn(runtime_portal::packet::Descriptor) + Send + Sync>;
+/// (`runtime_portal::device_processes`), for the session whose seat handed it over.
+pub type ShellProcesses = Arc<dyn Fn(runtime_portal::packet::Descriptor, u64) + Send + Sync>;
 
 fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex

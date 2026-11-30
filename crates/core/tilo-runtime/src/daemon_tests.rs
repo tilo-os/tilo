@@ -1398,7 +1398,7 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
     let reached = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     shells.links.serve_processes({
         let reached = std::sync::Arc::clone(&reached);
-        std::sync::Arc::new(move |_| {
+        std::sync::Arc::new(move |_, _seat| {
             reached.fetch_add(1, Ordering::SeqCst);
         })
     });
@@ -1408,32 +1408,34 @@ fn the_system_daemon_answers_each_account_as_who_signed_in() {
             .map(drop)
             .map_err(|error| error.to_string())
     };
+    // The seat an account's own shell holds: its account, and the shell's process.
+    let seat_of = |uid: u32| u64::from(uid) << 32;
     let handed = || reached.load(Ordering::SeqCst);
     // Hers, from her account: handed over once, and never again.
-    let secret = shells.links.processes(ADA);
+    let secret = shells.links.processes(seat_of(ADA));
     hand(ADA, &secret).unwrap();
     assert_eq!(handed(), 1, "her hand-over reached the processes");
     let refused = hand(ADA, &secret).unwrap_err();
     assert!(refused.contains("spent"), "a secret admits once: {refused}");
     // Her valid secret from any other account is refused, and spent by being shown.
     for by in [BOB, DAEMON, ROOT] {
-        let secret = shells.links.processes(ADA);
+        let secret = shells.links.processes(seat_of(ADA));
         let refused = hand(by, &secret).unwrap_err();
         assert!(refused.contains("refused"), "{by}: {refused}");
         let refused = hand(ADA, &secret).unwrap_err();
         assert!(refused.contains("spent"), "{by} spent it: {refused}");
     }
-    let refused = hand(DAEMON, &shells.links.processes(ADA)).unwrap_err();
+    let refused = hand(DAEMON, &shells.links.processes(seat_of(ADA))).unwrap_err();
     assert!(refused.contains("another account"), "{refused}");
     // Another account's own valid secret admits that account, never her.
-    let bobs = shells.links.processes(BOB);
+    let bobs = shells.links.processes(seat_of(BOB));
     let refused = hand(ADA, &bobs).unwrap_err();
     assert!(refused.contains("another account"), "{refused}");
     // A secret older than its lifetime admits nothing.
     let minted = tilo_clock::now()
         .checked_sub(tilo_app_host::shell::PROCESSES_SECRET_LIFETIME)
         .unwrap();
-    let old = shells.links.processes_minted_at(ADA, minted);
+    let old = shells.links.processes_minted_at(seat_of(ADA), minted);
     let refused = hand(ADA, &old).unwrap_err();
     assert!(refused.contains("lifetime"), "{refused}");
     // One the daemon never minted admits nothing.
