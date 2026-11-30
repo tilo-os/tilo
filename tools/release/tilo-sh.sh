@@ -12,6 +12,8 @@
 #      network: tilo/infra's committed pins on a scratch volume, then the release on that same
 #      volume, as Argo's rollout replaces them. Every setting the manifests give must be one the
 #      images read, every pod must answer, and the Lounge must stay itself across the upgrade.
+#      The committed pins' pods start while t still builds the images: they need nothing of the
+#      release.
 #   4. One commit to tilo/infra's main, pushed. Argo rolls it out; this waits until tilo.sh and
 #      eu1.tilo.sh report the release's commit.
 #
@@ -72,6 +74,14 @@ say "tilo.sh runs $(git -C "$repo" log -1 --format='%h %cs %s' "$live" 2>/dev/nu
 
 work=${TILO_RELEASE_WORK:-$repo/.claude/scratch/tilo-sh-release}
 mkdir -p "$(dirname -- "$work")"
+preflight=(uv run -q --no-project --with pyyaml python3 "$here/tilo_sh_preflight.py" --infra "$infra" --work "$work")
+[[ -z $state ]] || preflight+=(--state "$state")
+# The live pods' step of the preflight, beside the build (step 3 goes on from its volume).
+live=
+if ((${#images[@]} == 0)); then
+  "${preflight[@]}" --live-only > "$work.live.log" 2>&1 &
+  live=$!
+fi
 
 # -- 1. the images -----------------------------------------------------------------------------
 if ((${#images[@]} == 0)); then
@@ -124,8 +134,11 @@ done
 git -C "$infra" --no-pager diff --stat >&2
 
 # -- 3. the preflight --------------------------------------------------------------------------
-preflight=(uv run -q --no-project --with pyyaml python3 "$here/tilo_sh_preflight.py" --infra "$infra" --work "$work")
-[[ -z $state ]] || preflight+=(--state "$state")
+if [[ -n $live ]]; then
+  wait "$live" || { cat "$work.live.log" >&2; die "the preflight's live pods failed: their logs are in $work/logs; nothing was pushed"; }
+  cat "$work.live.log" >&2
+  preflight+=(--live-ran)
+fi
 "${preflight[@]}" || die "the preflight failed: its pods' logs are in $work/logs; nothing was pushed"
 took "preflight passed"
 

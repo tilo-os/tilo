@@ -20,11 +20,13 @@ directory of its own must leave every file of the earlier one as it was, and be 
 after its restart as before it.
 
 With --state DIR the volume starts as a copy of DIR (the live relay's state, read-only) instead of
-empty, and step 1 is skipped when --no-base says so.
+empty, and step 1 is skipped when --no-base says so. Step 1 needs nothing of the release, so a
+release starts it while its images are still being built (--live-only), and the run that has the
+pins goes on from the volume it left (--live-ran).
 
-Before starting anything it checks every TILO_* variable a manifest sets against the image it is
-set for: a name no file in the image mentions is one the build no longer reads (a renamed or
-dropped setting), which a pod would otherwise ignore or refuse.
+Before starting the release's pods it checks every TILO_* variable a manifest sets against the
+image it is set for: a name no file in the image mentions is one the build no longer reads (a
+renamed or dropped setting), which a pod would otherwise ignore or refuse.
 
 Only the pods' own images run (registry.tilo.so/tilo/...); a sidecar of another image (Caddy, a
 Python helper) is left out and named. A container that serves (one with ports) is started with its
@@ -37,7 +39,7 @@ over HTTPS at its web_listen, by the name its web_tls files are for. The certifi
 name comes from Let's Encrypt in production; here one is made for that name, and the answer must
 verify against it.
 
-usage: tilo_sh_preflight.py --infra DIR --work DIR [--base REV] [--state DIR] [--no-base]
+usage: tilo_sh_preflight.py --infra DIR --work DIR [--base REV] [--state DIR] [--no-base | --live-only | --live-ran]
 """
 
 from __future__ import annotations
@@ -621,11 +623,26 @@ def main() -> None:
     parser.add_argument("--base", default="HEAD", help="the tilo/infra revision production runs (HEAD)")
     parser.add_argument("--state", type=Path, help="a copy of the relay's state volume to start on")
     parser.add_argument("--no-base", action="store_true", help="with --state: start the release on it directly")
+    parser.add_argument("--live-only", action="store_true", help="run step 1 alone, before the release's pins exist")
+    parser.add_argument("--live-ran", action="store_true", help="step 1 ran in --work (--live-only): go on from it")
     a = parser.parse_args()
     infra, work = a.infra.resolve(), a.work.resolve()
-    shutil.rmtree(work, ignore_errors=True)
-    work.mkdir(parents=True)
+    if not a.live_ran:
+        shutil.rmtree(work, ignore_errors=True)
+        work.mkdir(parents=True)
     secrets_ = Secrets(infra, work)
+    volume = work / "volumes" / "tilo-sh-relay-state"
+    if a.state and not a.live_ran:
+        say(f"the relay's volume starts as a copy of {a.state}")
+        shutil.copytree(a.state, volume, symlinks=True)
+    live_state = None
+    if not a.no_base:
+        base = render(tree_at(infra, a.base, work / "base-tree"))
+        live_state = state_of(base, secrets_, work)
+        if not a.live_ran:
+            step("live", base, secrets_, work, same_host=bool(a.state))
+    if a.live_only:
+        return
 
     release = render(infra)
     problems = unread_settings(release)
@@ -633,15 +650,6 @@ def main() -> None:
         die("the release's manifests set what its images do not read:\n  " + "\n  ".join(problems))
     say("every TILO_* setting the manifests give is one its image reads")
 
-    volume = work / "volumes" / "tilo-sh-relay-state"
-    if a.state:
-        say(f"the relay's volume starts as a copy of {a.state}")
-        shutil.copytree(a.state, volume, symlinks=True)
-    live_state = None
-    if not a.no_base:
-        base = render(tree_at(infra, a.base, work / "base-tree"))
-        live_state = state_of(base, secrets_, work)
-        step("live", base, secrets_, work, same_host=bool(a.state))
     release_state = state_of(release, secrets_, work)
     if release_state is None:
         die("the release runs no Lounge server")
