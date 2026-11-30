@@ -1823,16 +1823,16 @@ heavy = true
 [[check]]
 name = "real-fuse-mounts-build"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "set -eu\nmkdir -p \"$CARGO_TARGET_DIR/vm\"\n# Read every message before copying: cargo fails with a broken pipe if its output\n# is closed while it is still writing build messages.\ncargo test --locked -p tilo-fs --test it --bin fs --no-run --message-format json | python3 -c '\nimport json, os, shutil, sys\nnames = {\"it\": \"tilo-fs-it\"}\nout = os.path.join(os.environ[\"CARGO_TARGET_DIR\"], \"vm\")\nfor message in map(json.loads, sys.stdin):\n    if message.get(\"reason\") == \"compiler-artifact\" and message.get(\"executable\") and message[\"target\"][\"name\"] in names:\n        shutil.copy(message[\"executable\"], os.path.join(out, names[message[\"target\"][\"name\"]]))\n'\n"
+run = "set -eu\nmkdir -p \"$CARGO_TARGET_DIR/vm\"\n# The launcher is the sandbox shim the confined files service runs under. Its build sets text in\n# the pinned font catalog, which this job fetches from the tree it already reaches.\nexport TILO_FONT_ASSET_CACHE=\"$CARGO_TARGET_DIR/font-artifacts\"\npython3 -I tools/font-catalog.py root crates/ui/ui-core/assets/fonts --scope fixtures --cache \"$TILO_FONT_ASSET_CACHE\"\ncargo build --locked -p launcher --bin tilo-launcher\ncp \"$CARGO_TARGET_DIR/debug/tilo-launcher\" \"$CARGO_TARGET_DIR/vm/tilo-launcher\"\n# Read every message before copying: cargo fails with a broken pipe if its output\n# is closed while it is still writing build messages.\ncargo test --locked -p tilo-fs --test it --bin fs --no-run --message-format json | python3 -c '\nimport json, os, shutil, sys\nnames = {\"it\": \"tilo-fs-it\"}\nout = os.path.join(os.environ[\"CARGO_TARGET_DIR\"], \"vm\")\nfor message in map(json.loads, sys.stdin):\n    if message.get(\"reason\") == \"compiler-artifact\" and message.get(\"executable\") and message[\"target\"][\"name\"] in names:\n        shutil.copy(message[\"executable\"], os.path.join(out, names[message[\"target\"][\"name\"]]))\n'\n"
 requires = ["arch=x86_64"]
-outputs = ["/target/vm/tilo-fs-it", "/target/debug/fs"]
+outputs = ["/target/vm/tilo-fs-it", "/target/vm/tilo-launcher", "/target/debug/fs"]
 on = ["dispatch", "idle", "stable"]
 heavy = true
 
 [[check]]
 name = "real-fuse-mounts"
 run = "# The mount serves callers that switch to other uids, and the kernel only lets a namespace map\n# a uid range it holds a capability for; a nested check has no capability and maps its own uid\n# alone, so switching to another uid fails. The micro-VM runs the check as real root.\nset -eu\ncd crates/core/fs\n/target/vm/tilo-fs-it integration_test:: --nocapture --test-threads=1\n/target/vm/tilo-fs-it cloud_mount:: --nocapture --test-threads=1\n/target/vm/tilo-fs-it files_mount:: --nocapture --test-threads=1\n"
-env = { TILO_FS_FUSE_REQUIRED = "1", TILO_REQUIRE_FUSE = "1" }
+env = { TILO_FS_FUSE_REQUIRED = "1", TILO_REQUIRE_FUSE = "1", TILO_SIBLING_BIN_tilo_launcher = "/target/vm/tilo-launcher" }
 needs = ["real-fuse-mounts-build"]
 requires = ["arch=x86_64"]
 isolation = "vm"
