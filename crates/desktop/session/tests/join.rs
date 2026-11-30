@@ -12,86 +12,36 @@
               lives until the apps it serves are done"
 )]
 
-use std::path::{Path, PathBuf};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
+use std::sync::Arc;
 
 use automerge::transaction::Transactable as _;
 use runtime_collab::CollabClient;
 use tilo_desktop_model::{Layout, Workspace, WorkspaceId};
-use tilo_device_identity::IdentityPaths;
-use tilo_identity::provisioning::{FILE_SECRETS_ENV, IdentityStorage};
-use tilo_service::LoopWake;
+use tilo_session::daemon_fixture::TestDaemon;
 use tilo_session::{AppLists, AppSocket, Launches, Lists, Options, Session};
 
 use crate::common::held::{WORKSPACE, actor, opened};
+use crate::common::played_app::Played;
 
 /// The app whose record the channel carries.
 const APP: &str = "so.tilo.notes";
+/// The kind of `APP`'s record the apps change: a note.
+const NOTE: &str = "tl.so.tilo.notes.Note";
 /// The record of `APP` the apps change.
 const RECORD: &str = "uuid:5c07c075-0000-4000-8000-0000000000aa";
 
-/// The person's keys, as the identity store holds them for this device.
-#[derive(Clone)]
-struct Keys {
-    /// The public root of the person's identity, as the workspace's owner.
-    root: [u8; 32],
+/// The workspace the apps run in.
+fn workspace() -> uuid::Uuid {
+    uuid::Uuid::parse_str(WORKSPACE).expect("a workspace id")
 }
 
-/// The person's keys, and the identity they were provisioned in.
-struct Person {
-    keys: Keys,
-    /// The device key this process took as the daemon's, which the session signs with here: let go
-    /// of with the identity's files.
-    _taken_key: tilo_device_identity::persist::DeviceKeyLock,
-    // The environment the identity was provisioned in, restored before the directories it names are
-    // removed.
-    _env: tilo_test_env::ScopedEnv,
-    _root: tempfile::TempDir,
-}
-
-fn person() -> Person {
-    let root = tempfile::tempdir().expect("a directory for the identity");
-    let xdg = root.path().join("config");
-    let system = root.path().join("system");
-    let mut env = tilo_test_env::ScopedEnv::new();
-    // This device's settings documents live in the document store under the
-    // data home: a fresh one per person keeps a joined device out of another
-    // case's settings.
-    env.set("XDG_CONFIG_HOME", &xdg)
-        .set("XDG_DATA_HOME", root.path().join("data"))
-        .set("TILO_IDENTITY_ROOT", &system)
-        .set(FILE_SECRETS_ENV, "1");
-    // The account's own store below the identity directory, where every reader looks, and the
-    // person's devices a certificate is checked against before anything signs with it.
-    tilo_identity::sources::test_trust::install();
-    let personal = tilo_identity::store::account_identity_dir(&xdg.join("tilo/identity"));
-    let paths = IdentityPaths::under(&system);
-    // This process stands in for the machine's daemon: it takes the device key first, and keeps it
-    // while the sessions this person's tests run sign with it.
-    let taken_key = tilo_identity::provisioning::provisioned_as_its_daemon(
-        &personal,
-        &paths,
-        IdentityStorage::Files,
-    )
-    .expect("this computer's identity");
-    let cert = tilo_device_identity::persist::read_owner_cert(&paths)
-        .expect("this device's certificate")
-        .expect("the owner's certificate");
-    let keys = Keys {
-        root: cert.user_public_key,
-    };
-    Person {
-        keys,
-        _taken_key: taken_key,
-        _env: env,
-        _root: root,
-    }
-}
-
-/// A shell showing the workspace, known by its id, owned by the person.
-fn layout(person: &Keys) -> Layout {
+/// A shell showing the workspace, known by its id, owned by the device's person.
+fn layout(owner: &[u8; 32]) -> Layout {
     let workspace = WorkspaceId::parse(WORKSPACE).expect("a workspace id");
     let mut workspace = Workspace::new(workspace, "Session");
-    workspace.policy.set_owner(actor(&person.root));
+    workspace.policy.set_owner(actor(owner));
     Layout {
         workspaces: vec![workspace.clone()],
         active: workspace.id(),
@@ -99,50 +49,67 @@ fn layout(person: &Keys) -> Layout {
     }
 }
 
-/// A session serving the apps it starts on `socket` , with the person's shell and this device's
-/// identity.
-fn session(socket: &Path, person: &Keys) -> Session {
-    session_of(socket, person, &[APP], None)
+/// The session the apps talk to, and the app this test plays on it: a device's daemon of the
+/// test's own, holding the workspace the apps run in, deciding their launches and serving the app
+/// wire the session attests their connections on.
+struct Served {
+    session: Session,
+    played: Played,
+    /// The daemon the session runs on, kept for as long as it does.
+    _daemon: TestDaemon,
 }
 
-/// A session serving `apps` as the apps it started, keeping its state — and so its broker's
-/// admission journal — at `state` when it is given one.
-fn session_of(socket: &Path, person: &Keys, apps: &[&str], state: Option<&Path>) -> Session {
-    serving(socket, person, apps, state, Lists::default())
-}
-
-/// [`session_of`] for a device whose app lists are `lists` : what the action API lists as each
-/// app's offers and declared capabilities.
-fn serving(
-    socket: &Path,
-    person: &Keys,
-    apps: &[&str],
-    state: Option<&Path>,
-    lists: Lists,
-) -> Session {
-    // The apps speak from this test's own process, so the launches the session would have recorded
-    // for them name that process.
-    let launches = std::sync::Arc::new(Launches::default());
-    for app in apps {
-        launches.started(std::process::id(), app, WORKSPACE, true);
+fn served(root: &Path, lists: Lists) -> Served {
+    let socket = root.join("collab.sock");
+    let daemon = TestDaemon::writing_and_deciding(&[WORKSPACE], &lists);
+    // The apps are installed in the workspace, as the person installs them there: what gives each
+    // its own records.
+    for app in [APP, SETTINGS] {
+        daemon.install_app_in(WORKSPACE, app);
     }
-    let mut session = crate::common::headless(Options {
-        collab: false,
-        wake: LoopWake::default(),
-        app_socket: AppSocket::At(socket.to_path_buf()),
+    let owner = daemon.certificate().user_public_key;
+    let launches = Arc::new(Launches::default());
+    let played = Played::new(root, Arc::clone(&launches), &socket);
+    let mut session = crate::common::headless(played.starting(Options {
+        app_socket: AppSocket::At(socket),
         person: "Ada".to_owned(),
-        launches,
-        state: state.map(Path::to_path_buf),
+        services: vec![Box::new(settings_sections::service::SettingsService::new())],
         lists,
+        shell_link: Some(daemon.shell_link()),
         ..Options::default()
-    });
-    session.handle().replace_tree(layout(person));
+    }));
+    session.handle().replace_tree(layout(&owner));
     for _ in 0..4 {
         session
             .step(std::time::Duration::from_millis(1))
             .expect("step");
     }
-    session
+    Served {
+        session,
+        played,
+        _daemon: daemon,
+    }
+}
+
+/// The app's connection to the session's services, as the launcher hands an app one: the one the
+/// session admits as the launch the daemon recorded.
+fn connect(played: &Played, app: &str) -> UnixStream {
+    played
+        .wire(app, workspace())
+        .expect("the app the session launched connects")
+}
+
+/// The app's end of the connection the session admitted, on the wire `stream` ; called inside the
+/// runtime the app's side of the wire runs on.
+fn client(stream: UnixStream) -> CollabClient {
+    stream
+        .set_nonblocking(true)
+        .expect("the connection is ready for the runtime");
+    let stream = tokio::net::UnixStream::from_std(stream).expect("a runtime stream");
+    let (reader, writer) = stream.into_split();
+    let (client, carrying) = CollabClient::over(reader, writer);
+    tokio::spawn(carrying);
+    client
 }
 
 /// The channel key of `app` 's record in the workspace.
@@ -181,6 +148,16 @@ fn change(key: &str, value: &str) -> Vec<u8> {
     document.save_after(&[])
 }
 
+/// The app's note in the workspace, opened as a window of Notes opens one: naming the kind of
+/// record it is, which the device founds it as.
+async fn note(
+    client: &CollabClient,
+) -> Result<runtime_collab::RecordHandle, runtime_portal::NotAvailable> {
+    let record = client.record(&channel(), NOTE);
+    record.sealed().await?;
+    Ok(record)
+}
+
 /// The device's store's answer to `command` about the channel's record.
 async fn ask(
     channel: &runtime_collab::RecordHandle,
@@ -210,6 +187,22 @@ async fn write(channel: &runtime_collab::RecordHandle, key: &str, value: &str) {
         matches!(reply, collab_types::store::wire::Reply::Written),
         "the session takes the app's change: {reply:?}"
     );
+}
+
+/// The lists of a device whose app `app` declared it may invoke the workspace's actions, as an
+/// installed Settings manifest does: the ceiling the daemon admits its calls against.
+fn invoking(app: &str) -> Lists {
+    Lists::fixed(AppLists {
+        declared: [(
+            app.to_owned(),
+            tilo_app_host::app_actions::AppActionAccess {
+                query: false,
+                invoke: true,
+            },
+        )]
+        .into(),
+        ..AppLists::default()
+    })
 }
 
 /// The record as the store holds it, every change of it read.
@@ -253,25 +246,14 @@ fn until_the_apps_are_done<T>(session: &mut Session, received: &std::sync::mpsc:
         session
             .step(std::time::Duration::from_millis(1))
             .expect("step");
-        received.try_recv().ok()
+        match received.try_recv() {
+            Ok(done) => Some(done),
+            Err(std::sync::mpsc::TryRecvError::Empty) => None,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                panic!("the apps' thread ended without finishing their calls")
+            }
+        }
     })
-}
-
-/// An app connected to the session's app wire as `APP` in `WORKSPACE` , as the launcher hands it the
-/// connection.
-fn connect(socket: &PathBuf, app: &str) -> CollabClient {
-    let mut stream =
-        std::os::unix::net::UnixStream::connect(socket).expect("the app wire's socket");
-    launcher::services::write_collab_handoff(&mut stream, app, WORKSPACE)
-        .expect("the launcher names the app on the connection");
-    stream
-        .set_nonblocking(true)
-        .expect("the connection is ready for the runtime");
-    let stream = tokio::net::UnixStream::from_std(stream).expect("a runtime stream");
-    let (reader, writer) = stream.into_split();
-    let (client, carrying) = CollabClient::over(reader, writer);
-    tokio::spawn(carrying);
-    client
 }
 
 /// What the session answers to `message` on `handle` , as the status it leaves the invocation in.
@@ -306,7 +288,7 @@ async fn answered(
 
 /// Settings, the app the session launched, joins its workspace's channel and lists the desktop's
 /// shortcuts through the session's services: the answer it gets back from the settings it holds.
-fn settings_lists_shortcuts(socket: &PathBuf) -> tilo_actions::remote::ReceiptStatus {
+fn settings_lists_shortcuts(wire: UnixStream) -> tilo_actions::remote::ReceiptStatus {
     use tilo_actions::remote::{
         InvokeArgument, InvokeRequest, RemoteActionMessage, RemoteActionTarget,
     };
@@ -315,56 +297,72 @@ fn settings_lists_shortcuts(socket: &PathBuf) -> tilo_actions::remote::ReceiptSt
         .build()
         .expect("a runtime for the app");
     runtime.block_on(async {
-        let settings = connect(socket, SETTINGS);
+        let settings = client(wire);
         let handle = opened(&settings, &settings_channel())
             .await
             .expect("the app the session launched joins its workspace's channel");
-        let invocation = tilo_actions::InvocationId::new();
-        let status = answered(
-            &handle,
-            RemoteActionMessage::Invoke(InvokeRequest {
-                asks: false,
-                invocation,
-                target: RemoteActionTarget {
-                    provider: tilo_actions::remote::workspace_provider(WORKSPACE),
-                    address: tilo_actions::ActionAddress::new("keyboard-shortcuts", "list"),
-                },
-                argument: InvokeArgument::None,
-                context: None,
-                confirmation: None,
-                on_behalf_of: None,
-                revision: None,
-                wait_ms: Some(5_000),
-                appearance: None,
-                signed: None,
-            }),
-        )
-        .await;
-        if status.is_terminal() {
-            return status;
+        // The session's shortcuts reach the daemon a moment after it serves its seat: an app
+        // asks again while the service it waits on starts, and so does this one.
+        let deadline = std::time::Instant::now() + tilo_test_env::hang_bound();
+        loop {
+            let invocation = tilo_actions::InvocationId::new();
+            let status = answered(
+                &handle,
+                RemoteActionMessage::Invoke(InvokeRequest {
+                    asks: false,
+                    invocation,
+                    target: RemoteActionTarget {
+                        provider: tilo_actions::remote::workspace_provider(WORKSPACE),
+                        address: tilo_actions::ActionAddress::new("keyboard-shortcuts", "list"),
+                    },
+                    argument: InvokeArgument::None,
+                    context: None,
+                    confirmation: None,
+                    on_behalf_of: None,
+                    revision: None,
+                    wait_ms: Some(5_000),
+                    appearance: None,
+                    signed: None,
+                }),
+            )
+            .await;
+            let status = if status.is_terminal() {
+                status
+            } else {
+                answered(
+                    &handle,
+                    RemoteActionMessage::Observe {
+                        correlation: 0,
+                        invocation,
+                        wait_ms: Some(5_000),
+                        seen: None,
+                    },
+                )
+                .await
+            };
+            let starting = matches!(
+                &status,
+                tilo_actions::remote::ReceiptStatus::Rejected {
+                    error: tilo_actions::remote::ActionCallError::UnknownAction
+                }
+            );
+            if !starting || std::time::Instant::now() >= deadline {
+                return status;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
-        answered(
-            &handle,
-            RemoteActionMessage::Observe {
-                correlation: 0,
-                invocation,
-                wait_ms: Some(5_000),
-                seen: None,
-            },
-        )
-        .await
     })
 }
 
 /// The settings `app` reads over the session's API, as the JSON document the session answered:
 /// joined as the launch the session recorded for it.
-fn settings_read(socket: &PathBuf, app: &str) -> serde_json::Value {
+fn settings_read(wire: UnixStream, app: &str) -> serde_json::Value {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("a runtime for the app");
     runtime.block_on(async {
-        let client = connect(socket, app);
+        let client = client(wire);
         let handle = opened(&client, &document_channel(app))
             .await
             .expect("the app the session launched joins its workspace's channel");
@@ -385,18 +383,18 @@ struct Joined {
 
 /// Two apps of this device, each on its own connection, both opening the workspace's record as
 /// the device's person, each writing a change and reading the other's.
-fn apps(socket: &PathBuf) -> Joined {
+fn apps(first: UnixStream, second: UnixStream) -> Joined {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("a runtime for the apps");
     runtime.block_on(async {
-        let first = connect(socket, APP);
-        let second = connect(socket, APP);
-        let first_record = opened(&first, &channel())
+        let first = client(first);
+        let second = client(second);
+        let first_record = note(&first)
             .await
             .expect("an app the session launched opens its workspace's record");
-        let second_record = opened(&second, &channel()).await.expect("so does another");
+        let second_record = note(&second).await.expect("so does another");
         write(&first_record, "from-the-first", "hello").await;
         let heard = record(&second_record).await;
         write(&second_record, "from-the-second", "there").await;
@@ -412,17 +410,17 @@ fn apps(socket: &PathBuf) -> Joined {
 #[test]
 fn two_apps_of_the_device_read_each_others_changes_of_its_workspaces_record() {
     let home = crate::common::private_home();
-    let socket = home.path().join("collab.sock");
-    let person = person();
-    let mut session = session(&socket, &person.keys);
+    let mut room = served(home.path(), Lists::default());
+    room.played.start(&mut room.session, APP, WORKSPACE);
+    let first = connect(&room.played, APP);
+    let second = connect(&room.played, APP);
 
     let (done, received) = std::sync::mpsc::channel();
-    let app_wire = socket;
     let apps = std::thread::spawn(move || {
-        let joined = apps(&app_wire);
+        let joined = apps(first, second);
         let _ = done.send(joined);
     });
-    let joined = until_the_apps_are_done(&mut session, &received);
+    let joined = until_the_apps_are_done(&mut room.session, &received);
     apps.join().expect("the apps' thread");
 
     let heard = joined.first_reads;
@@ -446,18 +444,15 @@ fn two_apps_of_the_device_read_each_others_changes_of_its_workspaces_record() {
 fn settings_lists_the_desktop_shortcuts_over_the_sessions_api() {
     use tilo_actions::remote::ReceiptStatus;
     let home = crate::common::private_home();
-    let socket = home.path().join("collab.sock");
-    let person = person();
-    let state = home.path().join("state");
-    std::fs::create_dir_all(&state).expect("a state directory");
-    let mut session = session_of(&socket, &person.keys, &[SETTINGS], Some(&state));
+    let mut room = served(home.path(), invoking(SETTINGS));
+    room.played.start(&mut room.session, SETTINGS, WORKSPACE);
+    let wire = connect(&room.played, SETTINGS);
 
     let (done, received) = std::sync::mpsc::channel();
-    let app_wire = socket;
     std::thread::spawn(move || {
-        let _ = done.send(settings_lists_shortcuts(&app_wire));
+        let _ = done.send(settings_lists_shortcuts(wire));
     });
-    let status = until_the_apps_are_done(&mut session, &received);
+    let status = until_the_apps_are_done(&mut room.session, &received);
 
     let ReceiptStatus::Completed { output } = status else {
         panic!("Settings lists the desktop's shortcuts: {status:?}");
@@ -481,21 +476,8 @@ fn settings_lists_the_desktop_shortcuts_over_the_sessions_api() {
 /// none reads the shared sections only.
 #[test]
 fn the_settings_app_the_app_lists_allow_reaches_every_section() {
-    let person = person();
-    // A section the session keeps and no app reads as a shared one: what only the device's own
-    // settings app may see. It is set on a device whose session is not running, as `tilo` sets it
-    // there: kept for the session that follows, and left at once for what the device's processes
-    // read. A device whose session never ran has not named its key yet, so its sections stand
-    // where the settings outside the session make them: `devices//settings/power`.
-    settings_store::outside::set_on_this_device(
-        &settings_store::placement::address(settings_store::power::SECTION, None, "").id,
-        &settings_store::workspace::verb("blank_minutes"),
-        &serde_json::json!(7),
-    )
-    .expect("the session keeps the power settings");
-
-    let settings = settings_of(&person.keys, SETTINGS, &[(SETTINGS, true)]);
-    let notes = settings_of(&person.keys, APP, &[(APP, false)]);
+    let settings = settings_of(SETTINGS, &[(SETTINGS, true)]);
+    let notes = settings_of(APP, &[(APP, false)]);
     assert_eq!(
         settings["power"]["blank_minutes"], 7,
         "the device's settings app reads the whole document: {settings}"
@@ -508,10 +490,20 @@ fn the_settings_app_the_app_lists_allow_reaches_every_section() {
 
 /// What `app` reads of the settings over the session's API, in a session whose app lists say of
 /// each of `declared` whether its manifest asks for the device's system settings reach.
-fn settings_of(person: &Keys, app: &str, declared: &[(&str, bool)]) -> serde_json::Value {
+fn settings_of(app: &str, declared: &[(&str, bool)]) -> serde_json::Value {
     use tilo_app_host::services::LaunchableApplication;
     let home = crate::common::private_home();
-    let socket = home.path().join("collab.sock");
+    // A section the session keeps and no app reads as a shared one: what only the device's own
+    // settings app may see. It is set on a device whose session is not running, as `tilo` sets it
+    // there: kept for the session that follows, and left at once for what the device's processes
+    // read. A device whose session never ran has not named its key yet, so its sections stand
+    // where the settings outside the session make them: `devices//settings/power`.
+    settings_store::outside::set_on_this_device(
+        &settings_store::placement::address(settings_store::power::SECTION, None, "").id,
+        &settings_store::workspace::verb("blank_minutes"),
+        &serde_json::json!(7),
+    )
+    .expect("the session keeps the power settings");
     let lists = AppLists {
         launchable: declared
             .iter()
@@ -530,12 +522,13 @@ fn settings_of(person: &Keys, app: &str, declared: &[(&str, bool)]) -> serde_jso
             .collect(),
         ..AppLists::default()
     };
-    let mut session = serving(&socket, person, &[app], None, Lists::fixed(lists));
+    let mut room = served(home.path(), Lists::fixed(lists));
+    room.played.start(&mut room.session, app, WORKSPACE);
+    let wire = connect(&room.played, app);
     let (done, received) = std::sync::mpsc::channel();
-    let app_wire = socket;
     let called = app.to_owned();
     std::thread::spawn(move || {
-        let _ = done.send(settings_read(&app_wire, &called));
+        let _ = done.send(settings_read(wire, &called));
     });
-    until_the_apps_are_done(&mut session, &received)
+    until_the_apps_are_done(&mut room.session, &received)
 }

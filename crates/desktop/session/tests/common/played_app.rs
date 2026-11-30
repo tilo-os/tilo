@@ -477,6 +477,41 @@ impl Played {
         Ok((wire, identity))
     }
 
+    /// The connection of `app`'s child to the app wire alone, naming the launch the session
+    /// admitted it by: the connection a test that reads and invokes the session's services itself
+    /// speaks on, without the identity a window joins its route with.
+    ///
+    /// # Errors
+    /// The app is not playing in `workspace`, or the child refused the connection.
+    pub fn wire(&self, app: &str, workspace: uuid::Uuid) -> Result<UnixStream, String> {
+        if let Some((wire, _identity)) = self.take_handed(app, workspace) {
+            return Ok(wire);
+        }
+        let mut children = self.children.lock().expect("the playing apps");
+        let child = children
+            .iter_mut()
+            .find(|child| {
+                child.app == app
+                    && uuid::Uuid::parse_str(&child.workspace).is_ok_and(|held| held == workspace)
+            })
+            .ok_or_else(|| format!("{app} is not playing in {workspace}"))?;
+        runtime_portal::message::send(child.control.as_fd(), &[b"wire"], &[])
+            .map_err(|error| format!("the app takes its orders: {error}"))?;
+        let mut buffer = [0u8; 1024];
+        let (read, fds) = runtime_portal::message::receive(child.control.as_fd(), &mut buffer)
+            .map_err(|error| format!("the app answers: {error}"))?
+            .ok_or_else(|| "the app's child ended before it answered".to_owned())?;
+        let [wire] = fds.as_slice() else {
+            return Err(format!(
+                "the app's connection: {}",
+                String::from_utf8_lossy(&buffer[..read])
+            ));
+        };
+        Ok(UnixStream::from(
+            wire.try_clone().map_err(|error| error.to_string())?,
+        ))
+    }
+
     /// Whether a child plays `app` in `workspace`.
     fn playing(&self, app: &str, workspace: &str) -> bool {
         self.children
@@ -658,7 +693,33 @@ fn the_child() {
     while let Ok(Some((read, _))) =
         runtime_portal::message::receive(config.control.as_fd(), &mut buffer)
     {
-        if runtime_portal::message::decode(&buffer[..read]) != [b"connect".as_slice()] {
+        let asked = runtime_portal::message::decode(&buffer[..read]);
+        // A test that speaks the app's wire itself, and signs nothing as the app, takes the wire
+        // alone: the identity connection is made only for a window that joins its route on it.
+        if asked == [b"wire".as_slice()] {
+            match config.connect_wire() {
+                Ok(wire) => {
+                    let sent = runtime_portal::message::send(
+                        config.control.as_fd(),
+                        &[b"wired"],
+                        &[wire.as_fd()],
+                    );
+                    if sent.is_err() {
+                        return;
+                    }
+                    drop(wire);
+                }
+                Err(error) => {
+                    let _ = runtime_portal::message::send(
+                        config.control.as_fd(),
+                        &[b"refused", error.to_string().as_bytes()],
+                        &[],
+                    );
+                }
+            }
+            continue;
+        }
+        if asked != [b"connect".as_slice()] {
             continue;
         }
         match config.connect() {
@@ -875,12 +936,19 @@ impl Config {
     /// One connection of the app, as the launcher hands it to a window: the app's wire, with its
     /// handoff naming the launch, and its identity, with the handshake naming the same.
     fn connect(&self) -> std::io::Result<(UnixStream, UnixStream)> {
-        let mut wire = UnixStream::connect(&self.wire)?;
-        launcher::services::write_collab_handoff(&mut wire, &self.app, &self.workspace)?;
-        wire.flush()?;
+        let wire = self.connect_wire()?;
         let mut identity = UnixStream::connect(&self.identity)?;
         launcher::services::write_identity_handshake(&mut identity, &self.app, &self.workspace)?;
         identity.flush()?;
         Ok((wire, identity))
+    }
+
+    /// The app's wire alone, its handoff naming the launch: a test that reads and invokes the
+    /// session's services itself, and signs nothing as the app.
+    fn connect_wire(&self) -> std::io::Result<UnixStream> {
+        let mut wire = UnixStream::connect(&self.wire)?;
+        launcher::services::write_collab_handoff(&mut wire, &self.app, &self.workspace)?;
+        wire.flush()?;
+        Ok(wire)
     }
 }

@@ -206,7 +206,7 @@ impl TestDaemon {
     /// open the session's link to it. The daemon carries out the shell's window steps on the
     /// apps it admits, as a device's daemon does.
     pub fn launching(launcher: Option<Arc<dyn LauncherServices>>) -> Self {
-        Self::start_as(hosting_device(), None, launcher, None)
+        Self::start_as(hosting_device(), None, launcher, None, None)
     }
 
     /// A daemon that decides its shell's launches: a package the shell asks for runs in the
@@ -219,6 +219,7 @@ impl TestDaemon {
             None,
             None,
             Some(Arc::new(TestLauncher::default())),
+            None,
         )
     }
 
@@ -227,7 +228,7 @@ impl TestDaemon {
     /// first, so the two daemons carry each other's writes to it. Both hold the workspace's keys.
     pub fn two_devices(workspace: WorkspaceId, name: &str) -> (Self, Self) {
         let keys = Arc::new(TestGroupKeys::default());
-        let first = Self::start_as(hosting_device(), Some(Arc::clone(&keys)), None, None);
+        let first = Self::start_as(hosting_device(), Some(Arc::clone(&keys)), None, None, None);
         first.found(workspace, name);
         let person = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
         let second = Self::start_as(
@@ -237,6 +238,7 @@ impl TestDaemon {
                 tilo_user_identity::DeviceCapabilities::member(),
             ),
             Some(keys),
+            None,
             None,
             None,
         );
@@ -280,6 +282,7 @@ impl TestDaemon {
         keys: Option<Arc<TestGroupKeys>>,
         launcher: Option<Arc<dyn LauncherServices>>,
         decides: Option<Arc<dyn tilo_app_host::shell::ShellLauncher>>,
+        lists: Option<&crate::lists::Lists>,
     ) -> Self {
         let runtime = tilo_rt::app();
         let dir = tempfile::tempdir().expect("a state directory");
@@ -307,14 +310,31 @@ impl TestDaemon {
         runtime
             .block_on(async { tilo_workspace_service::resource_actions::register(&workspaces) })
             .expect("the runtime runs");
-        // Whether the daemon serves its shell's apps at all: through the launcher it was given, or
-        // by deciding the launches itself. Only a daemon that starts no app has no identity to
-        // answer an app's connection with.
-        let apps_served = launcher.is_some() || decides.is_some();
+        // The apps a test's session lists, where the test gives them: a device's daemon reads its
+        // installed catalogue for what a service may open and what each app declared it may do on
+        // the API, and a test's daemon reads the lists its session keeps.
+        let catalogue = lists.map(crate::lists::Lists::latest);
+        let applications = catalogue.as_ref().map(|catalogue| {
+            Arc::new(Applications(catalogue.launchable.clone())) as Arc<dyn LauncherServices>
+        });
+        let deciding = decides.is_some();
+        if deciding {
+            // What this process signs the evidence of the calls it admits as: the device's
+            // certificate and the key it took, as a device's daemon names them.
+            tilo_app_host::serve_receipts_as(
+                cert.clone(),
+                Arc::new(key.clone()) as Arc<dyn collab_types::signer::DeviceSigner>,
+            );
+        }
+        // Whether the daemon serves its shell's apps at all: through the launcher it was given, the
+        // apps its session lists, or by deciding the launches itself. Only a daemon that starts no
+        // app has no identity to answer an app's connection with.
+        let apps_served = launcher.is_some() || applications.is_some() || deciding;
         // The launcher this test starts its apps through execs them without a launcher's launch
         // hold, so an app can reach the daemon before the session has recorded its launch.
-        let launcher =
-            launcher.map(|launcher| Arc::new(Held(launcher)) as Arc<dyn LauncherServices>);
+        let launcher = launcher
+            .map(|launcher| Arc::new(Held(launcher)) as Arc<dyn LauncherServices>)
+            .or(applications);
         let links = Arc::new(ShellLinks::default());
         // The person's workspaces as the daemon publishes them to the shell: the same reading the
         // device's own daemon makes, following what changes here, so the session that links to
@@ -350,6 +370,7 @@ impl TestDaemon {
                 )
         };
         let seat = tilo_app_host::seat::Seat::new(workspaces.providers(), runtime.handle().clone());
+        let forwarding = seat.forwarders();
         let shell_published = Arc::new(readings());
         let apps_published = Arc::new(
             readings().serving_the_rest(Arc::new(tilo_app_host::seat::SeatPublished::new(seat))),
@@ -358,6 +379,31 @@ impl TestDaemon {
             // The apps it admits read what this device publishes, the session's seat among it, as
             // they do on a device's daemon.
             published: Some(apps_published),
+            // What only the desktop session signed in here answers, reached through the seat it
+            // serves on the shell link, as a device's daemon reaches it.
+            audio_output: deciding.then(|| Arc::clone(&forwarding.audio_output)),
+            call_media: deciding.then(|| Arc::clone(&forwarding.call_media)),
+            continuations: deciding.then(|| Arc::clone(&forwarding.continuations)),
+            workspace_nodes: deciding.then(|| Arc::clone(&forwarding.workspace_nodes)),
+            keyboard_shortcuts: deciding.then(|| Arc::clone(&forwarding.keyboard_shortcuts)),
+            browser_service_sessions: deciding
+                .then(|| Arc::clone(&forwarding.browser_service_sessions)),
+            file_clipboard: deciding.then(|| Arc::clone(&forwarding.file_clipboard)),
+            // The device's one store, which the apps it serves write their records in: their
+            // changes are decided against the workspace's policy as a device's are.
+            resources: deciding.then(|| {
+                Arc::new(tilo_app_host::service_resources::ServiceResources::of(
+                    host.host(),
+                )) as Arc<dyn tilo_app_host::services::ResourceServices>
+            }),
+            // Where an invocation's evidence is kept while its app answers.
+            journal_root: deciding.then(|| dir.path().join("action-journal")),
+            // What each app of the session's lists declared it may do on the API: the ceiling an
+            // app's query and invoke are admitted against.
+            app_action_access: catalogue.map(|catalogue| {
+                Arc::new(move |app: &str| catalogue.declared.get(app).copied().unwrap_or_default())
+                    as tilo_app_host::app_actions::AppActionAccessResolver
+            }),
             shell: Some(Arc::new(ShellServices {
                 links: Arc::clone(&links),
                 socket: socket.clone(),
@@ -412,6 +458,16 @@ impl TestDaemon {
             })
             .expect("the runtime runs")
             .expect("the daemon's dispatch starts");
+        if deciding && let Some(broker) = dispatch.fanout.app_broker() {
+            // The device's one record reader: what an app's change of a record is decided
+            // against, as a device's daemon decides it, with the apps the broker serves, which
+            // name the actor an app's call is decided as.
+            broker.serve_records(tilo_workspace_service::workspaces::RecordReads::with_apps(
+                &workspaces,
+                &broker,
+                None,
+            ));
+        }
         let (reads, writes, shell) = tilo_session_client::daemon_documents::on_daemon(
             Ok(link(&socket, &links, &cert)),
             runtime.handle().clone(),
@@ -775,17 +831,18 @@ impl TestDaemon {
         elsewhere: Option<(&str, [u8; 32])>,
         launcher: Option<Arc<dyn LauncherServices>>,
     ) -> Self {
-        Self::writing_deciding_for(workspaces, elsewhere, launcher, None)
+        Self::writing_deciding_for(workspaces, elsewhere, launcher, None, None)
     }
 
     /// [`Self::writing`] whose daemon also decides its shell's launches, as [`Self::deciding`]
     /// does: what a test that plays an app in one of these workspaces needs.
-    pub fn writing_and_deciding(workspaces: &[&str]) -> Self {
+    pub fn writing_and_deciding(workspaces: &[&str], lists: &crate::lists::Lists) -> Self {
         Self::writing_deciding_for(
             workspaces,
             None,
             None,
             Some(Arc::new(TestLauncher::default())),
+            Some(lists),
         )
     }
 
@@ -794,8 +851,9 @@ impl TestDaemon {
         elsewhere: Option<(&str, [u8; 32])>,
         launcher: Option<Arc<dyn LauncherServices>>,
         decides: Option<Arc<dyn tilo_app_host::shell::ShellLauncher>>,
+        lists: Option<&crate::lists::Lists>,
     ) -> Self {
-        let daemon = Self::holding_launched_for(workspaces, elsewhere, launcher, decides);
+        let daemon = Self::holding_launched_for(workspaces, elsewhere, launcher, decides, lists);
         let service = daemon.workspaces().clone();
         service.set_member_device(Arc::new(tilo_workspace_service::workspaces::MemberDevice {
             cert: daemon.cert.clone(),
@@ -819,7 +877,7 @@ impl TestDaemon {
 
     /// A daemon holding each of `workspaces`.
     pub fn holding(workspaces: &[&str]) -> Self {
-        Self::holding_launched_for(workspaces, None, None, None)
+        Self::holding_launched_for(workspaces, None, None, None, None)
     }
 
     /// A daemon holding each of `workspaces`, and the one `elsewhere` names founded for its
@@ -829,8 +887,9 @@ impl TestDaemon {
         elsewhere: Option<(&str, [u8; 32])>,
         launcher: Option<Arc<dyn LauncherServices>>,
         decides: Option<Arc<dyn tilo_app_host::shell::ShellLauncher>>,
+        lists: Option<&crate::lists::Lists>,
     ) -> Self {
-        let daemon = Self::start_as(hosting_device(), None, launcher, decides);
+        let daemon = Self::start_as(hosting_device(), None, launcher, decides, lists);
         for workspace in workspaces {
             let id = WorkspaceId::parse(workspace).expect("a workspace");
             match elsewhere {
@@ -859,6 +918,21 @@ impl TestDaemon {
     /// session's view read how it stands, as the daemon publishes it.
     pub fn found(&self, workspace: WorkspaceId, name: &str) {
         self.found_for(workspace, name, None);
+    }
+
+    /// Install `app` in `workspace`, as the workspace's install action leaves it for the person
+    /// this device acts for: the version this test declares for the app, which gives it its own
+    /// records there.
+    pub fn install_app_in(&self, workspace: &str, app: &str) {
+        let workspaces = self.workspaces().clone();
+        tilo_rt::app()
+            .block_on(tilo_workspace_service::workspaces::fixtures::install_app(
+                &workspaces,
+                workspace,
+                app,
+            ))
+            .expect("the runtime runs")
+            .expect("the workspace installs the app");
     }
 
     /// [`Self::found`] for `owner`, when named: the workspace is theirs, and this device stays
@@ -1178,6 +1252,31 @@ impl tilo_app_host::shell::ShellLauncher for TestLauncher {
             adopt.windowless,
             None,
         ))
+    }
+}
+
+/// The apps a test's device has, as its session's lists name them: what a service may open. The
+/// daemon starts no process of them — the session starts each launch the daemon decides, and the
+/// test plays the app's process ([`crate::daemon_fixture::TestDaemon::deciding`]).
+struct Applications(Vec<LaunchableApplication>);
+
+impl LauncherServices for Applications {
+    fn applications(&self) -> Vec<LaunchableApplication> {
+        self.0.clone()
+    }
+
+    fn launch(
+        &self,
+        app: &str,
+        _: &tilo_desktop_model::Workspace,
+        _: Option<&str>,
+        _: &LaunchPlace,
+    ) -> Result<(), String> {
+        Err(format!("{app} is no app this test's daemon starts"))
+    }
+
+    fn attest_process(&self, _: u32, _: &str, _: &str) -> bool {
+        false
     }
 }
 
