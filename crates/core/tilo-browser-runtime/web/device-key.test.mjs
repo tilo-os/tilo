@@ -509,6 +509,25 @@ test("a person root is kept in the same store as the tab's device key, as the id
   await deviceKey.close();
 });
 
+test('a person kept before the key fields moved up is still read', async () => {
+  const storage = memoryStorage();
+  const seed = new Uint8Array(32).fill(5);
+  const publicKey = new Uint8Array(32).fill(9);
+  await storage.put(PERSON_KEY, JSON.stringify({
+    display_name: 'Ada',
+    avatar_color: [1, 2, 3],
+    threshold_identity: {
+      single_device: true, group_public_key: [...publicKey],
+      threshold: 1, total_shares: 1, share_index: 1, secret_bytes: [...seed],
+    },
+    created_at: '2026-08-30T00:00:00Z',
+    schema_version: 1,
+  }));
+  const kept = await readPerson(storage);
+  assert.equal(kept.record.threshold_identity, undefined);
+  assert.deepEqual(rootOfPerson(kept.record), {seed, publicKey});
+});
+
 test('a root this page writes and a root a computer keeps are the same record', () => {
   const fixture = readFileSync(new URL('../../tilo-identity/tests/fixtures/identity-record.json', import.meta.url), 'utf8');
   const record = JSON.parse(fixture);

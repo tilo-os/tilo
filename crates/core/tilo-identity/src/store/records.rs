@@ -782,6 +782,7 @@ mod ondisk {
     use tilo_identity_client::KeyProtection;
 
     #[derive(Debug, Deserialize, Serialize)]
+    #[serde(try_from = "KeptRecord")]
     pub struct IdentityRecord {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub profile_photo: Option<tilo_identity_client::ProfilePhoto>,
@@ -805,6 +806,68 @@ mod ondisk {
         pub schema_version: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub secret_ref: Option<SecretReference>,
+    }
+
+    /// A record as any build of this store wrote it. Records written before the key fields moved
+    /// up keep them in a `threshold_identity` block; every computer and browser that made its
+    /// person then still holds one, and reading it as nobody would found a second person in
+    /// that person's place (or refuse to start them at all).
+    #[derive(Deserialize)]
+    struct KeptRecord {
+        #[serde(default)]
+        profile_photo: Option<tilo_identity_client::ProfilePhoto>,
+        display_name: String,
+        avatar_color: [u8; 3],
+        #[serde(default)]
+        single_device: Option<bool>,
+        #[serde(default)]
+        group_public_key: Option<[u8; 32]>,
+        #[serde(default, with = "zeroizing_bytes_codec")]
+        secret_bytes: Zeroizing<Vec<u8>>,
+        #[serde(default)]
+        threshold_identity: Option<KeptKeys>,
+        #[serde(default)]
+        created_at: String,
+        schema_version: u32,
+        #[serde(default)]
+        secret_ref: Option<SecretReference>,
+    }
+
+    /// The key fields of a record written before they moved up.
+    #[derive(Deserialize)]
+    struct KeptKeys {
+        single_device: bool,
+        group_public_key: [u8; 32],
+        #[serde(default, with = "zeroizing_bytes_codec")]
+        secret_bytes: Zeroizing<Vec<u8>>,
+    }
+
+    impl TryFrom<KeptRecord> for IdentityRecord {
+        type Error = String;
+
+        fn try_from(mut kept: KeptRecord) -> Result<Self, Self::Error> {
+            let (single_device, group_public_key, secret_bytes) =
+                match kept.threshold_identity.take() {
+                    Some(keys) => (keys.single_device, keys.group_public_key, keys.secret_bytes),
+                    None => (
+                        kept.single_device.ok_or("missing field `single_device`")?,
+                        kept.group_public_key
+                            .ok_or("missing field `group_public_key`")?,
+                        std::mem::take(&mut kept.secret_bytes),
+                    ),
+                };
+            Ok(Self {
+                profile_photo: kept.profile_photo,
+                display_name: kept.display_name,
+                avatar_color: kept.avatar_color,
+                single_device,
+                group_public_key,
+                secret_bytes,
+                created_at: kept.created_at,
+                schema_version: kept.schema_version,
+                secret_ref: kept.secret_ref,
+            })
+        }
     }
 
     impl IdentityRecord {
@@ -1576,6 +1639,37 @@ mod tests {
                 VerifyingKey::from_bytes(&on_disk.group_public_key).unwrap();
             vk.verify(msg, &sig)
                 .expect("a minted identity must be able to sign for itself");
+        }
+
+        // A computer or browser that made its person before the key fields moved up keeps them
+        // in a nested block; its person is still the one it reads, root and all.
+        phase a_record_written_with_the_nested_key_block_is_read;
+        {
+            let secret = [5u8; 32];
+            let public = SigningKey::from_bytes(&secret).verifying_key().to_bytes();
+            let bytes = serde_json::to_vec(&serde_json::json!({
+                "display_name": "Ada",
+                "avatar_color": [1, 2, 3],
+                "threshold_identity": {
+                    "single_device": true,
+                    "group_public_key": public,
+                    "threshold": 1,
+                    "total_shares": 1,
+                    "share_index": 1,
+                    "secret_bytes": secret.to_vec(),
+                },
+                "created_at": "2026-08-30T00:00:00Z",
+                "schema_version": 1,
+            }))
+            .unwrap();
+            let record = IdentityRecord::from_json_bytes(&bytes).unwrap();
+            assert!(record.single_device);
+            assert_eq!(record.group_public_key, public);
+            assert_eq!(record.secret_bytes.as_slice(), &secret);
+            let metadata = load_metadata_from_bytes(&bytes).unwrap();
+            assert_eq!(metadata.group_public_key, public);
+            assert!(metadata.single_device, "the nested root is held here");
+            load_from_bytes(&bytes).expect("the nested root signs for its person");
         }
 
         phase unknown_schema_version_is_refused;

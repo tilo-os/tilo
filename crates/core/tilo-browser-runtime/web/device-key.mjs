@@ -534,8 +534,16 @@ const writeJson = async (storage, key, value) => {
  * back from its JSON), the envelope that opens it elsewhere (or `null`), and
  * the revocations its root signed. */
 export async function readPerson(storage) {
-  const record = await readJson(storage, PERSON_KEY);
-  if (!record) return null;
+  const kept = await readJson(storage, PERSON_KEY);
+  if (!kept) return null;
+  // A browser that made its person before the key fields moved up keeps them
+  // in a `threshold_identity` block: it is still that person.
+  const {threshold_identity: keys, ...record} = kept;
+  if (keys) {
+    record.single_device = keys.single_device;
+    record.group_public_key = keys.group_public_key;
+    if (keys.secret_bytes) record.secret_bytes = keys.secret_bytes;
+  }
   return {
     record,
     envelope: await readJson(storage, PERSON_ENVELOPE_KEY),
