@@ -3261,6 +3261,72 @@ view editor(d: Draft) {
     }
 }
 
+/// The formatting the shared editor applies, asked of it by these controls: what a person
+/// presses reaches the words as formatting, which the message carries to its recipients as its
+/// formatted alternative beside the words themselves. A message written as plain text keeps its
+/// words alone: its formatting controls stand away until it is formatted again.
+template view formatting_tools(
+    d: Draft,
+    formats: State<Int>,
+    format_ask: State<Option<Text>>,
+    link_open: State<Bool>,
+    link_target: State<Text>,
+) {
+    // The formatting the shared editor applies, asked of it by these controls: what a person
+    // presses reaches the words as formatting, which the message carries to its recipients
+    // as its formatted alternative beside the words themselves. A message written as plain
+    // text keeps its words alone: its formatting controls stand away until it is formatted
+    // again.
+    row(gap: .tight, align: .center, wrap: true) {
+        ui.Button("Plain text", icon: .file_text, role: .plain, size: .small, toggled: d.plain) {
+            on press: plain_text(d)
+        }
+        if not d.plain {
+            ui.Button("Bold", icon: .bold, icon_only: true) {
+                on press: set(formats, formats + 1).then(set(format_ask, "bold:{formats}"))
+            }
+            ui.Button("Italic", icon: .italic, icon_only: true) {
+                on press: set(formats, formats + 1).then(set(format_ask, "italic:{formats}"))
+            }
+            ui.Button("Underline", icon: .underline, icon_only: true) {
+                on press: set(formats, formats + 1).then(set(format_ask, "underline:{formats}"))
+            }
+            ui.Button("Bulleted list", icon: .list, icon_only: true) {
+                on press: set(formats, formats + 1).then(set(format_ask, "bullets:{formats}"))
+            }
+            ui.Button("Numbered list", icon: .list_ordered, icon_only: true) {
+                on press: set(formats, formats + 1).then(set(format_ask, "numbers:{formats}"))
+            }
+            ui.Button("Heading", icon: .heading_2, icon_only: true) {
+                on press: set(formats, formats + 1).then(set(format_ask, "heading:2:{formats}"))
+            }
+            ui.Button("Quote", icon: .quote, icon_only: true) {
+                on press: set(formats, formats + 1).then(set(format_ask, "style:quote:{formats}"))
+            }
+            ui.Button("Link", icon: .link, icon_only: true) {
+                on press: set(link_open, not link_open)
+            }
+        }
+        spacer()
+    }
+    if link_open {
+        row(gap: .tight) {
+            ui.TextInput(bind: link_target, placeholder: "https://example.org", fill) {
+                on submit: set(formats, formats + 1)
+                    .then(set(format_ask, "link:{link_target}:{formats}"))
+                    .then(set(link_open, false))
+                    .then(set(link_target, ""))
+            }
+            ui.Button("Add link", icon: .check, icon_only: true) {
+                on press: set(formats, formats + 1)
+                    .then(set(format_ask, "link:{link_target}:{formats}"))
+                    .then(set(link_open, false))
+                    .then(set(link_target, ""))
+            }
+        }
+    }
+}
+
 /// The message being written: whom it goes to, what it says, the files it carries and the
 /// conversation it answers.
 view compose_form(d: Draft) {
@@ -3414,60 +3480,16 @@ view compose_form(d: Draft) {
         }
     }
     input(bind: d.subject, placeholder: "Subject")
-    // The formatting the shared editor applies, asked of it by these controls: what a person
-    // presses reaches the words as formatting, which the message carries to its recipients
-    // as its formatted alternative beside the words themselves. A message written as plain
-    // text keeps its words alone: its formatting controls stand away until it is formatted
-    // again.
-    row(gap: .tight, align: .center, wrap: true) {
-        ui.Button("Plain text", icon: .file_text, role: .plain, size: .small, toggled: d.plain) {
-            on press: plain_text(d)
-        }
-        if not d.plain {
-            ui.Button("Bold", icon: .bold, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "bold:{formats}"))
-            }
-            ui.Button("Italic", icon: .italic, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "italic:{formats}"))
-            }
-            ui.Button("Underline", icon: .underline, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "underline:{formats}"))
-            }
-            ui.Button("Bulleted list", icon: .list, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "bullets:{formats}"))
-            }
-            ui.Button("Numbered list", icon: .list_ordered, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "numbers:{formats}"))
-            }
-            ui.Button("Heading", icon: .heading_2, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "heading:2:{formats}"))
-            }
-            ui.Button("Quote", icon: .quote, icon_only: true) {
-                on press: set(formats, formats + 1).then(set(format_ask, "style:quote:{formats}"))
-            }
-            ui.Button("Link", icon: .link, icon_only: true) {
-                on press: set(link_open, not link_open)
-            }
-        }
-        spacer()
-    }
-    if link_open {
-        row(gap: .tight) {
-            ui.TextInput(bind: link_target, placeholder: "https://example.org", fill) {
-                on submit: set(formats, formats + 1)
-                    .then(set(format_ask, "link:{link_target}:{formats}"))
-                    .then(set(link_open, false))
-                    .then(set(link_target, ""))
-            }
-            ui.Button("Add link", icon: .check, icon_only: true) {
-                on press: set(formats, formats + 1)
-                    .then(set(format_ask, "link:{link_target}:{formats}"))
-                    .then(set(link_open, false))
-                    .then(set(link_target, ""))
-            }
-        }
+    // A phone's column opens on the writing: the formatting controls stand under the message
+    // there, where they are reached with the words they change. A desktop's column keeps them
+    // over it, in reach before the writing begins.
+    if not space.compact {
+        formatting_tools(d, formats, format_ask, link_open, link_target)
     }
     ui.BlockEditor(bind: d.body, placeholder: "Write your message", format: format_ask)
+    if space.compact {
+        formatting_tools(d, formats, format_ask, link_open, link_target)
+    }
     // What a person or an agent reviewing the message wrote about it: beside what it says,
     // and never sent. A draft an agent left notes on shows them at once.
     row(gap: .tight, align: .center) {
