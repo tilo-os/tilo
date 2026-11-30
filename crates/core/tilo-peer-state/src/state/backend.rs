@@ -743,6 +743,10 @@ pub(super) struct PeerCore {
     /// that follow: walking every certificate of a workspace of hundreds for each frame cost
     /// it the size of its member list for every one of them.
     pub(super) approved: Shared<std::sync::Mutex<Option<Approving>>>,
+    /// The base of the governance's history and the bytes it holds, once read: what each
+    /// governance change weighs what was written since against ([`StatePeer::compaction_due`]),
+    /// a change whose size grows with the workspace's records, built again by no write.
+    pub(super) base_weight: Shared<std::sync::Mutex<Option<(automerge::ChangeHash, usize)>>>,
 }
 impl Clone for PeerCore {
     fn clone(&self) -> Self {
@@ -761,6 +765,7 @@ impl Clone for PeerCore {
             exact_admissions: self.exact_admissions.clone(),
             exact_selected: self.exact_selected,
             approved: self.approved.clone(),
+            base_weight: self.base_weight.clone(),
         }
     }
 }

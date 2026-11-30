@@ -117,6 +117,12 @@ pub fn dependency_state(
     heads.sort();
     heads.dedup();
     let mut before = before.clone();
+    // A change written on what the document holds is read against the document itself: a fork
+    // at its own heads built the whole document again.
+    if heads == before.get_heads() {
+        before.set_actor(automerge::ActorId::random());
+        return Ok(before);
+    }
     before
         .fork_at(&heads)
         .map_err(|error| MembershipRefusal::Position(error.to_string()))

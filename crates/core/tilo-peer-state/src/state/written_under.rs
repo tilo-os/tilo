@@ -375,6 +375,7 @@ impl StatePeer {
                 exact_admissions: crate::admission::ExactAdmissions::default(),
                 exact_selected: false,
                 approved: Shared::default(),
+                base_weight: Shared::default(),
             },
             surfaces: self.surfaces.clone(),
             app_surfaces: self.app_surfaces.clone(),

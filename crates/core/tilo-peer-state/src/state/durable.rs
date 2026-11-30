@@ -783,6 +783,7 @@ impl StatePeer {
                 exact_selected: exact_admissions.is_some(),
                 exact_admissions: exact_admissions.unwrap_or_default(),
                 approved: Shared::default(),
+                base_weight: Shared::default(),
             },
             surfaces: process_default().0,
             app_surfaces: process_default().1,
@@ -958,7 +959,9 @@ fn encode_document(route: &Route, entry: &Document) -> Result<backend::EncodedDo
             entry
                 .covered_snapshot
                 .as_ref()
-                .map(|snapshot| snapshot.0.bytes.as_slice()),
+                // Written whole, as `DurableDocument` reads it: element by element, as a slice
+                // serializes, writes the same bytes at a call each.
+                .map(|snapshot| serde_bytes::Bytes::new(&snapshot.0.bytes)),
         ),
         Vec::new(),
     )?;

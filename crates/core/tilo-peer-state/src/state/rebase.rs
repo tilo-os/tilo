@@ -1,6 +1,7 @@
 //! A workspace's document starting over from a base ([`workspace::base`]).
 use super::{StatePeer, err, workspace};
 use automerge::ReadDoc as _;
+use tilo_lock::MutexRecover as _;
 
 impl StatePeer {
     /// Start the workspace's document over from a base holding its state as
@@ -146,9 +147,19 @@ impl StatePeer {
         };
         let mut doc = automerge::AutoCommit::clone(held);
         let base = workspace::base::root(&mut doc);
-        let base_weight = base
-            .and_then(|base| doc.get_change_by_hash(&base))
-            .map_or(0, |change| change.raw_bytes().len());
+        let base_weight = base.map_or(0, |base| {
+            let weighed = *self.core.base_weight.lock_recover();
+            if let Some((weighed_base, weight)) = weighed
+                && weighed_base == base
+            {
+                return weight;
+            }
+            let weight = doc
+                .get_change_by_hash(&base)
+                .map_or(0, |change| change.raw_bytes().len());
+            *self.core.base_weight.lock_recover() = Some((base, weight));
+            weight
+        });
         let past = doc.get_changes(base.as_slice());
         let weight: usize = past.iter().map(|change| change.raw_bytes().len()).sum();
         if past.len() >= MAX_CHANGES_PAST_BASE
