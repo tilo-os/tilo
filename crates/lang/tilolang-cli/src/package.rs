@@ -50,13 +50,18 @@ pub const PLATFORMS: &str = "[\"linux\", \"macos\", \"web\"]";
 /// build` generates, in the same shape the Rust apps' manifests carry, so one manifest and one
 /// validation cover both: a core app's external AT-SPI acceptance scenario, and the kinds of the
 /// person's own state it reads beyond its records (the device's list of installed apps), which
-/// the person sees as the app's grant.
+/// the person sees as the app's grant, and the host capabilities it asks for.
 #[derive(Default, serde::Deserialize)]
 struct SourceManifest {
     #[serde(default)]
     accessibility: Option<tilo_app_package::manifest::Accessibility>,
     #[serde(default)]
     resources: SourceResources,
+    /// The host capabilities the package asks for beyond what its code uses: the system's own
+    /// Settings asks to change every setting (`settings.system`), which only a package the
+    /// system lists the publisher of holds.
+    #[serde(default)]
+    capabilities: Option<DeclaredCapabilities>,
 }
 
 /// A `tilo-app.toml`'s `[resources]`: the kinds the app declares beside its own records'.
@@ -850,7 +855,10 @@ fn manifest_text(
         .collect();
     let providers_ext: Vec<String> = providers_ext.iter().map(|ext| toml_string(ext)).collect();
     let origins = connection_kinds(meta);
-    let plan = sandbox_plan(meta, program);
+    let mut plan = sandbox_plan(meta, program);
+    if let Some(declared) = source.and_then(|source| source.capabilities.as_ref()) {
+        plan.declare_capabilities(&declared.required, &declared.optional);
+    }
     let capabilities = plan.capabilities();
     let namespaces = plan.namespaces();
     let services = services_block(program);
@@ -2054,6 +2062,46 @@ mod tests {
         let declared = kinds(Some(&source));
         assert_eq!(declared[..own.len()], own[..], "its own kinds stay first");
         assert_eq!(declared[own.len()..], ["so.tilo.device.apps".to_owned()]);
+    }
+
+    /// The system's Settings asks, in its own `tilo-app.toml`, to change every setting, and its
+    /// signed manifest carries the ask: what the store admits only from the system's app
+    /// publisher.
+    #[test]
+    fn the_systems_settings_asks_to_change_every_setting() {
+        let meta = PackageMeta {
+            app: "so.tilo.settings".into(),
+            ..PackageMeta::default()
+        };
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/settings");
+        let source = source_manifest(&dir).expect("Settings' tilo-app.toml reads");
+        let manifest = manifest_text(
+            &meta,
+            "so.tilo.settings",
+            Some(&source),
+            None,
+            &[],
+            &BuildOptions::default(),
+            Some("00"),
+        );
+        let parsed: toml::Value = toml::from_str(&manifest).expect("the manifest is TOML");
+        let optional = parsed["capabilities"]["optional"]
+            .as_array()
+            .expect("the manifest lists the capabilities it may use");
+        assert!(
+            optional.iter().any(|name| name.as_str() == Some("settings.system")),
+            "{optional:?}"
+        );
+        let other = manifest_text(
+            &meta,
+            "so.tilo.settings",
+            None,
+            None,
+            &[],
+            &BuildOptions::default(),
+            Some("00"),
+        );
+        assert!(!other.contains("settings.system"), "only a declared package asks: {other}");
     }
 
     /// A package's held connections run in its connection process, launched once per kind, and

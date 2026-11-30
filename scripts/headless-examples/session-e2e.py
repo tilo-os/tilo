@@ -854,7 +854,8 @@ def prepare(build: Path, state: Path, out: Path) -> list[Path]:
     tilolang = next(p for p in (state / "bin/tilolang", build / "bin/tilolang") if p.exists())
     for name in TL_APPS:
         run([tilolang, "build", "--locked", REPO / "apps/tl" / name, "--search", REPO / "apps/tl",
-             "--out", built, "--tilo-runtime", f"tilo-runtime/{runtime}"])
+             "--out", built, "--tilo-runtime", f"tilo-runtime/{runtime}",
+             "--identity", state / "keys/publisher.json"])
         tapps.append(built / f"{name}.tapp")
     return tapps
 

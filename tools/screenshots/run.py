@@ -386,6 +386,7 @@ def build_tapp(plan: Plan, state: Path, out: Path) -> Path:
         str(tilolang_tool()), "build", "--locked", str(REPO / directory),
         "--search", str(REPO / "apps/tl"), "--out", str(out),
         "--tilo-runtime", f"tilo-runtime/{runtime}",
+        "--identity", str(real_apps.publisher_identity(state)),
     ])
     tapp = out / f"{tapp_name(directory)}.tapp"
     if not tapp.is_file():
@@ -841,17 +842,18 @@ def prepare_states(states: dict[str, Path], plans: list[Plan], work: Path) -> di
         built.mkdir(parents=True, exist_ok=True)
         tapps.append(build_tapp(plan, base, built))
     for state in states.values():
-        install_tapps(state, tapps)
+        install_tapps(state, tapps, real_apps.app_publisher(base))
     return {
         size: (state, {plan.app: seed_journal(plan, state) for plan in plans})
         for size, state in states.items()
     }
 
-def install_tapps(state: Path, tapps: list[Path]) -> None:
-    """Install the signed packages into `state`'s own store, once, so every session of it opens
-    them without installing anything: the session script's own install path."""
+def install_tapps(state: Path, tapps: list[Path], publisher: str) -> None:
+    """Install the signed packages, signed by `publisher`, into `state`'s own store, once, so
+    every session of it opens them without installing anything: the session script's own
+    install path."""
     argv = [str(real_apps.SESSION), "--no-build", "--prepare-only", "--headless",
-            "--apps", "", "--state", str(state)]
+            "--apps", "", "--state", str(state), "--app-publisher", publisher]
     for tapp in tapps:
         argv += ["--install-tapp", str(tapp)]
     real_apps.run(argv, cwd=REPO)

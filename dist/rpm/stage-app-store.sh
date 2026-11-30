@@ -107,6 +107,22 @@ export TILO_LAUNCHER_PATH=/usr/libexec/tilo/tilo-launcher
 # (dist/dev/nested-session.sh installs the same collection the same way).
 # A package that uses other apps pins their modules and leaves them out; with no registry here,
 # each installs after the apps it uses.
+# The key the collection's apps are signed with is the system's own app publisher: its apps
+# alone may ask for the system's settings (package_store::system_settings). Listed before any
+# install reads it, in the store the installs write and in the system store the device reads,
+# root's and written by no one else once installed.
+app_publisher=$(python3 - "$work/index.json" <<'PY'
+import json, pathlib, re, sys
+key = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")).get("app_publisher")
+if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key):
+    raise SystemExit("app collection names no app publisher key")
+print(key)
+PY
+)
+for list in "$store/system-app-publishers" "$stage/usr/share/tilo-apps/system-app-publishers"; do
+    printf '%s\n' "$app_publisher" > "$list"
+    chmod 0644 "$list"
+done
 install_order=$(python3 -I "$repo_root/tools/apps/tapp_install_order.py" "$work"/tapp/*.tapp)
 mapfile -t packages <<<"$install_order"
 for package in "${packages[@]}"; do

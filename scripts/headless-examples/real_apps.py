@@ -173,6 +173,19 @@ def search_answer_shown(answer: dict, query: str, wanted=()) -> bool:
     return all(any(name in title for title in titles) for name in wanted)
 
 
+def publisher_identity(state: Path) -> Path:
+    """The key the session script generated for `state`, which never leaves it: what signs the
+    packages built for the state, and what its system store lists as the system's own app
+    publisher (dist/dev/nested-session.sh)."""
+    return state / "keys/publisher.json"
+
+
+def app_publisher(state: Path) -> str:
+    """The public half of `state`'s key, hex-encoded: what another state is told to list as its
+    app publisher (`Session.start(app_publishers=...)`) when it is handed packages built here."""
+    return (state / "keys/runtime-publishers.txt").read_text().split()[0]
+
+
 def session_account():
     """The account the session runs as, or None when this caller is the session's
     own user already.
@@ -646,8 +659,11 @@ def build(*, apps: str = APPS, remote: str | None = None) -> None:
         raise Failed(f"the nested-session build failed ({result.returncode})")
 
 
-def prepare(state: Path, *, apps: str = APPS, built: bool = False, remote=None) -> None:
-    """Install `apps` and their runtime into `state`, ready for a session."""
+def prepare(state: Path, *, apps: str = APPS, built: bool = False, remote=None,
+            app_publishers: list[str] | None = None) -> None:
+    """Install `apps` and their runtime into `state`, ready for a session. `app_publishers` are
+    listed as the system's own app publishers beside the state's key, as `Session.start` lists
+    them."""
     if built:
         build(apps=apps, remote=remote)
     if not (BUILD / "bin/tilo-session").is_file():
@@ -656,8 +672,11 @@ def prepare(state: Path, *, apps: str = APPS, built: bool = False, remote=None) 
             "dist/dev/nested-session-build.sh (through a remote exec when this "
             "machine has no toolchain)"
         )
-    run([str(SESSION), "--no-build", "--prepare-only", "--headless", "--apps", apps,
-         "--state", str(state)], cwd=REPO)
+    argv = [str(SESSION), "--no-build", "--prepare-only", "--headless", "--apps", apps,
+            "--state", str(state)]
+    for key in app_publishers or []:
+        argv += ["--app-publisher", key]
+    run(argv, cwd=REPO)
 
 
 def tl_packages(state: Path, out: Path, names: list[str], *, build: bool = False) -> list[Path]:
@@ -676,7 +695,8 @@ def tl_packages(state: Path, out: Path, names: list[str], *, build: bool = False
         before = {path for path in out.glob("*.tapp")}
         run([str(tool), "build", "--locked", str(REPO / "apps/tl" / name),
              "--search", str(REPO / "apps/tl"),
-             "--out", str(out), "--tilo-runtime", f"tilo-runtime/{runtime}"], cwd=REPO)
+             "--out", str(out), "--tilo-runtime", f"tilo-runtime/{runtime}",
+             "--identity", str(publisher_identity(state))], cwd=REPO)
         # The package is named by the app it declares, not by the directory it is written in:
         # `apps/tl/pdf` makes `pdf-viewer.tapp` (the PDF Viewer). Take the one package the
         # build just wrote, whichever name that app gives it.
@@ -848,6 +868,7 @@ class Session:
               tag: str = "session", tapps: list[Path] | None = None,
               env: dict | None = None,
               session_args: list[str] | None = None,
+              app_publishers: list[str] | None = None,
               abort: Callable[[], str | None] | None = None,
               prepare: Callable[[], tuple[dict, dict]] | None = None) -> "Session":
         """Start the session on its state. `fresh` forgets the saved desktop, so
@@ -858,7 +879,9 @@ class Session:
         backend's options. `abort` is asked while the session starts, and a
         reason it gives ends the wait at once with that reason, for a start
         whose failure the wait would outlast (a service the session was told
-        to rely on). `prepare` runs once the session's state is the account's
+        to rely on). `app_publishers` are the public keys of the other states
+        whose packages `tapps` holds, listed as the system's own app publishers
+        beside this state's key. `prepare` runs once the session's state is the account's
         and before its process starts: what a login does at that point, such
         as sign the account in to the machine's daemon, answered as the
         environment it adds and the descriptors handed on (`name`: `fd`)."""
@@ -878,7 +901,8 @@ class Session:
         # back — its apps, the tapps it installed and the arguments it was given
         # — so a person who signs in again meets the desktop they had.
         self._started_with = {"apps": apps, "tapps": tapps, "env": env,
-                              "session_args": session_args, "out": self._launch_out,
+                              "session_args": session_args, "app_publishers": app_publishers,
+                              "out": self._launch_out,
                               "abort": abort, "prepare": prepare}
         # The launcher has errexit enabled and writes its progress before
         # starting the desktop. A stale handle on a VM's shared output mount
@@ -893,6 +917,8 @@ class Session:
             argv.append("--fresh-desktop")
         for tapp in tapps or []:
             argv += ["--install-tapp", str(tapp)]
+        for key in app_publishers or []:
+            argv += ["--app-publisher", key]
         if session_args:
             # Last: everything after the script's `--` is the session's own.
             argv += ["--", *session_args]

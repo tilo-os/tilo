@@ -503,7 +503,10 @@ if (( ${#failed_apps[@]} > 0 )); then
     drop_failed_apps "$out/failed-apps"
 fi
 
-python3 - "$plan" "$out/tapp" "$out/index.json" "$(uname -m)" "${GITHUB_SHA:-unknown}" "$runtime_id" <<'PY'
+# The index names the key the apps are signed with: a system that installs the collection lists
+# it as its own app publisher, whose apps alone may ask for the system's settings.
+python3 - "$plan" "$out/tapp" "$out/index.json" "$(uname -m)" "${GITHUB_SHA:-unknown}" "$runtime_id" \
+    "$pubkey" <<'PY'
 import hashlib, json, pathlib, sys
 plan = json.load(open(sys.argv[1], encoding="utf-8"))
 directory = pathlib.Path(sys.argv[2])
@@ -512,7 +515,8 @@ for app in plan["catalog"]:
     path = next(directory.glob(f"{app['name']}-{app['version']}-*.tapp"))
     entries.append({**app, "runtime": sys.argv[6], "file": path.name,
                     "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
-json.dump({"format": 1, "architecture": sys.argv[4], "source": sys.argv[5], "apps": entries},
+json.dump({"format": 1, "architecture": sys.argv[4], "source": sys.argv[5],
+           "app_publisher": sys.argv[7].lower(), "apps": entries},
           open(sys.argv[3], "w", encoding="utf-8"), indent=2, sort_keys=True)
 PY
 (cd "$out" && find tapp runtime runtime-package/language -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS \

@@ -2050,7 +2050,8 @@ class Devices:
                   or (daemon.poll() is not None and daemon_died()), 120, 0.1)
         session = Session(state)
         session.start(apps=apps, fresh=True, out=logs, tag=tag, tapps=tapps,
-                      session_args=session_args, env=session_env)
+                      session_args=session_args, env=session_env,
+                      app_publishers=[real_apps.app_publisher(first.state)])
         began = self.lap(name, "start", began)
         root = "identity/user-identity/pubkey.bin"
         if (state / root).read_bytes() != (first.state / root).read_bytes():
@@ -2153,7 +2154,9 @@ def start_devices(spec: dict, variant: str, session: Session, state: Path, out: 
             name = entry["name"]
             began = time.monotonic()
             own = state.parent / f"{state.name}-{name}"
-            prepare_state(own, apps, build=False)
+            # Listed before the device's daemon starts: the walk's packages are signed with the
+            # first device's key, which never leaves its state.
+            prepare_state(own, apps, build=False, app_publishers=[real_apps.app_publisher(state)])
             devices.lap(name, "prepare", began)
             devices.add(name, own, apps=apps, tapps=tapps, out=out, tag=f"{variant}-{name}",
                         session_args=session_args_of(spec, variant, name),
@@ -5120,7 +5123,8 @@ def build_tapp(name: str, out: Path, state: Path) -> Path:
     # rather than writing one mid-walk, which the session would see as a package no commit has.
     run([str(tool), "build", "--locked", str(REPO / "apps/tl" / name),
          "--search", str(REPO / "apps/tl"),
-         "--out", str(out), "--tilo-runtime", f"tilo-runtime/{runtime}"])
+         "--out", str(out), "--tilo-runtime", f"tilo-runtime/{runtime}",
+         "--identity", str(real_apps.publisher_identity(state))])
     tapp = out / f"{tapp_name(name)}.tapp"
     if not tapp.is_file():
         raise Failed(f"tilolang build made no {tapp}")
@@ -5164,9 +5168,11 @@ def pdf_with_pages(text: str, pages: int = 1) -> bytes:
     return bytes(pdf)
 
 
-def prepare_state(state: Path, apps: str, build: bool) -> None:
+def prepare_state(state: Path, apps: str, build: bool,
+                  app_publishers: list[str] | None = None) -> None:
     real_apps.prepare(state, apps=apps, built=build,
-                      remote=os.environ.get("TILO_NESTED_SESSION_BUILD_EXEC"))
+                      remote=os.environ.get("TILO_NESTED_SESSION_BUILD_EXEC"),
+                      app_publishers=app_publishers)
 
 
 # --- the walk file ----------------------------------------------------------------------------

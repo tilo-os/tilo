@@ -23,3 +23,10 @@ kinds = [
     "so.tilo.session.magnifier",
     "so.tilo.session.clipboard",
 ]
+
+# Settings is the app that changes the system's settings: every section of the person's and this
+# device's settings. A package holds that only when the system lists its publisher among its app
+# publishers (`system-app-publishers`); any other that asks for it is refused at install. Optional:
+# a system that has no such settings (macOS) runs Settings without it.
+[capabilities]
+optional = ["settings.system"]

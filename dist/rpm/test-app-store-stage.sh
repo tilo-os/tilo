@@ -28,7 +28,7 @@ version = "2026.07+native.0123456789abcdef0123456789abcdef"
 publisher_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 EOF
 cat > "$release/index.json" <<'EOF'
-{"apps":[{"runtime":"tilo-runtime/2026.07+native.0123456789abcdef0123456789abcdef"}]}
+{"app_publisher":"abababababababababababababababababababababababababababababababab","apps":[{"runtime":"tilo-runtime/2026.07+native.0123456789abcdef0123456789abcdef"}]}
 EOF
 (cd "$release" && find tapp runtime -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS \
     && sha256sum index.json >> SHA256SUMS \
@@ -139,6 +139,10 @@ if FIXTURE_NO_SIDECAR=1 TILO_ENV_RUNTIME_DIR=$env_runtime \
 fi
 grep -Fq 'command shim without its sidecar' "$work/no-sidecar.log"
 test "$(stat -c %a "$stage/usr/share/tilo-apps/registry.toml")" = 644
+# The collection's app publisher, and no other key, is the system's own.
+test "$(cat "$stage/usr/share/tilo-apps/system-app-publishers")" = \
+    abababababababababababababababababababababababababababababababab
+test "$(stat -c %a "$stage/usr/share/tilo-apps/system-app-publishers")" = 644
 test "$(stat -c %a "$stage/usr/lib/tilo-runtime/2026.07+native.0123456789abcdef0123456789abcdef/bundle.toml")" = 644
 test "$(stat -c %a "$stage/usr/lib/tilo-runtime/2026.07+native.0123456789abcdef0123456789abcdef/libfixture.so")" = 755
 test -x "$stage/usr/lib/tilo-apps/bin/settings-cli"

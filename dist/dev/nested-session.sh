@@ -23,6 +23,10 @@
 #                      builds (the default) or a subset of it, possibly none.
 #   --install-tapp FILE  also install this signed package (repeatable): a
 #                      tilolang app `tilolang run` built for this session.
+#   --app-publisher KEY  also list this Ed25519 public key (hex) as the system's
+#                      own app publisher (repeatable): the key another
+#                      session's state signed the packages handed in with
+#                      --install-tapp with. The state's own key is always listed.
 #   --state DIR        state directory (default: $XDG_STATE_HOME/tilo-nested)
 #   --no-build         use the last build in target/nested-session (or in
 #                      $TILO_NESTED_SESSION_BUILD, where a check hands its
@@ -92,6 +96,7 @@ print_runtime=0
 until_stdin_closes=0
 community=
 install_tapps=()
+app_publishers=()
 ready_out=
 session_args=()
 
@@ -109,6 +114,7 @@ while (($#)); do
     case $1 in
         --apps) apps=${2?--apps needs a list}; shift 2 ;;
         --install-tapp) install_tapps+=("$(realpath -m "${2:?--install-tapp needs a file}")"); shift 2 ;;
+        --app-publisher) app_publishers+=("${2:?--app-publisher needs a key}"); shift 2 ;;
         --ready) ready_out=$(realpath -m "${2:?--ready needs a file}"); shift 2 ;;
         --state) state=${2:?--state needs a directory}; shift 2 ;;
         --no-build) build=0; shift ;;
@@ -450,7 +456,7 @@ for name in "${tl_apps[@]}"; do
     rm -rf "$out"
     mkdir -p "$out"
     "$bin/tilolang" build --locked "$repo_root/apps/tl/$name" --search "$repo_root/apps/tl" \
-        --out "$out" --tilo-runtime "$runtime_id" \
+        --out "$out" --tilo-runtime "$runtime_id" --identity "$identity" \
         || die "could not build apps/tl/$name"
     # The build writes the app's package beside those of the packages it uses (Notes'
     # Discussion, Settings' Files): every one is installed, so the app is there to open, and a
@@ -623,6 +629,20 @@ if [[ -n $env_runtime_id && ! -d $system_store/pkgs/${env_runtime_id#tapp:} ]]; 
     env -u TILO_APPS_SYSTEM_DIR "$repo_root/os/scripts/install-env-runtime.sh" "$build_out/env-runtime" \
         "$system_store" "$system_store" "$bin/app"
 fi
+
+# The publishers whose apps this system ships as its own, which alone may ask for
+# the system's settings (package_store::system_settings): this state's key, which
+# signs the apps installed below, and the keys of the states whose packages it is
+# handed. The key is generated for this state and never leaves it; like an image
+# build, the list is written before any daemon starts, and is the store's own
+# (not group- or world-writable), or the store refuses to read it.
+mkdir -p "$system_store"
+for key in ${app_publishers[@]+"${app_publishers[@]}"}; do
+    [[ $key =~ ^[0-9a-fA-F]{64}$ ]] || die "--app-publisher $key is not a hex Ed25519 public key"
+done
+printf '%s\n' "$pubkey" ${app_publishers[@]+"${app_publishers[@]}"} > "$system_store/system-app-publishers.new"
+chmod 0644 "$system_store/system-app-publishers.new"
+mv -f "$system_store/system-app-publishers.new" "$system_store/system-app-publishers"
 
 # --- 7. Apps -------------------------------------------------------------------
 # The translations the build packed, where a device keeps the ones the person

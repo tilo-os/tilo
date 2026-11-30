@@ -123,7 +123,7 @@ class Person:
             # committed (app.ids) rather than writing them.
             run([str(tool), "build", "--locked", str(REPO / "apps/tl" / name), "--search",
                  str(REPO / "apps/tl"), "--out", str(built), "--tilo-runtime",
-                 f"tilo-runtime/{runtime}"])
+                 f"tilo-runtime/{runtime}", "--identity", str(self.state / "keys/publisher.json")])
             package = built / f"{name}.tapp"
             if not package.is_file():
                 raise Failed(f"tilolang build made no {package}")

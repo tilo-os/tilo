@@ -214,12 +214,25 @@ initial_rows="$(grep -c '^\[\[entry\]\]' "$STORE/registry.toml" 2>/dev/null || t
 # --- source-package signing identity ---------------------------------------
 # The caller's IDENTITY_JSON when it names one, else minted here and discarded
 # with the stage dir. The signature's job (binding manifest to payload during
-# install) is done once the packages are unpacked into the store, and the key
-# is in no trust list. It does name every package: the publisher key is in the
+# install) is done once the packages are unpacked into the store. The key's one
+# trust is the store's list of the system's own app publishers (below), whose
+# apps alone may ask for the system's settings. It does name every package: the publisher key is in the
 # signed root, whose hash is the package id and the payload tree's directory
 # name. So a key minted per build gives identical binaries new paths in every
 # image; Build / OS dev passes one identity for all its builds instead
 # (os/Containerfile).
+# The publisher whose apps this image ships as its own, the one key whose
+# packages may ask for the system's settings (package_store::system_settings):
+# listed before any install reads it, and the store's own, not group- or
+# world-writable, or the store refuses to read it. Nothing on a running system
+# adds to it.
+list_app_publisher() {
+    local list="$STORE/system-app-publishers"
+    mkdir -p "$STORE"
+    grep -qxi "$1" "$list" 2>/dev/null || printf '%s\n' "${1,,}" >> "$list"
+    chmod 0644 "$list"
+}
+
 prebuilt=0
 if [ -n "$TAPP_DIR" ] && compgen -G "$TAPP_DIR/*.tapp" >/dev/null; then
     prebuilt=1
@@ -236,6 +249,7 @@ else
     fi
     [ -z "$PUBKEY_OUT" ] || { mkdir -p "$(dirname "$PUBKEY_OUT")"; printf '%s\n' "$PUBKEY" > "$PUBKEY_OUT"; }
     msg "signing as ed25519:$PUBKEY"
+    list_app_publisher "$PUBKEY"
 fi
 
 # `app` writes a PATH shim per declared CLI command and needs the
@@ -369,6 +383,7 @@ if [ "$prebuilt" = 1 ]; then
             || { failed+=("$(basename "$tapp"): publisher identity is missing"); continue; }
         if [ -z "$PUBKEY" ]; then
             PUBKEY=$package_pubkey
+            list_app_publisher "$PUBKEY"
         elif [ "$PUBKEY" != "$package_pubkey" ]; then
             failed+=("$(basename "$tapp"): collection mixes publisher identities")
             continue
@@ -583,6 +598,16 @@ expected_rows=$((initial_rows + ${#shipped[@]} + ${#runtime_shipped[@]}))
 [ "$rows" = "$expected_rows" ] \
     || die "registry has $rows row(s), expected $initial_rows existing + ${#shipped[@]} apps + ${#runtime_shipped[@]} runtimes installed"
 msg "registry.toml lists $rows package(s)"
+
+# The image's apps alone may change every setting: its list of its own app
+# publishers names the key it signed them with and no other, so no key a
+# development session or another build listed reaches a release.
+if [ -n "$PUBKEY" ]; then
+    listed=$(grep -v '^[[:space:]]*\(#\|$\)' "$STORE/system-app-publishers" 2>/dev/null || true)
+    [ "$listed" = "${PUBKEY,,}" ] \
+        || die "$STORE/system-app-publishers must list only the app publisher ed25519:${PUBKEY,,}, and lists: $(tr '\n' ' ' <<<"$listed")"
+    msg "system-app-publishers lists only the app publisher ed25519:${PUBKEY,,}"
+fi
 
 # Every runtime build a shipped app pins -- the Browser's engine, and the
 # tilolang runtime every tilolang package names -- must ship with the image at
