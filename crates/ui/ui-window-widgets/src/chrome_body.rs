@@ -97,6 +97,9 @@ pub struct ChromeBody {
     resting_style: Option<taffy::Style>,
     container: Container,
     rect: Rect,
+    /// The body's own paint changed since the frame that last drew it: its material, the edge it
+    /// stands on or the ground it covers, none of which anything it holds marks as damage.
+    dirty: bool,
 }
 
 impl Described for ChromeBody {
@@ -135,6 +138,9 @@ impl Described for ChromeBody {
             resting_style: None,
             container,
             rect: Rect::ZERO,
+            // A body just built has painted no band yet: whatever stands under it draws its
+            // ground again.
+            dirty: true,
         };
         if let Some(content) = body {
             built.container.set_child(content);
@@ -147,17 +153,28 @@ impl Described for ChromeBody {
     }
 
     fn set_props(&mut self, props: ChromeProps) -> bool {
+        let shape = props.shape.unwrap_or_default();
+        // The container is built with the shape's own inset and hug, so the host builds the
+        // body again around what it holds when the shape changes.
+        if shape != self.shape {
+            return false;
+        }
+        let edge = props.edge.unwrap_or_default();
+        let material = props.material.unwrap_or_default();
+        let over = props.over.unwrap_or_default();
+        // The body's ground is its own paint, and nothing it holds marks it: a body made of
+        // another material, standing on another edge or over another ground repaints its band.
+        if edge != self.edge || material != self.material || over != self.over {
+            self.dirty = true;
+        }
         self.name = props.name;
-        self.shape = props.shape.unwrap_or_default();
-        self.edge = props.edge.unwrap_or_default();
-        self.material = props.material.unwrap_or_default();
-        self.over = props.over.unwrap_or_default();
+        self.edge = edge;
+        self.material = material;
+        self.over = over;
         if self.reserve != props.reserve {
             self.reserve = props.reserve;
             self.resting_style = None;
         }
-        // The body in the part is reconciled in place; what the body is made of changed, so
-        // the container is built again around it by the host when the shape changed.
         true
     }
 }
@@ -405,13 +422,23 @@ impl Decorator for ChromeBody {
         }
     }
 
-    /// The body paints only where its content changed: a bar at rest draws nothing.
+    /// The body paints where its content or its own ground changed: a bar at rest draws nothing.
     fn needs_redraw(&self) -> bool {
-        self.container.needs_redraw() || self.container.needs_animation_frame()
+        self.dirty || self.container.needs_redraw() || self.container.needs_animation_frame()
     }
 
     fn collect_damage(&self, regions: &mut Vec<Rect>) {
         self.container.collect_damage(regions);
+        // The band is the body's own ground, which no content of it marks: a body made of
+        // another material repaints all of it.
+        if self.dirty {
+            regions.push(Decorator::get_rect(self));
+        }
+    }
+
+    fn mark_drawn(&mut self) {
+        self.dirty = false;
+        self.container.mark_drawn();
     }
 
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
