@@ -11,12 +11,12 @@ use vello::peniko::{Color, Fill};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
+use tilo_ui_base::scroll::scrollbar::{PressOutcome, Scrollbar};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::ScrollMetrics;
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
-use tilo_ui_controls::{widget::scrollbar::PressOutcome, widget::scrollbar::Scrollbar};
 
 #[path = "hex_grid/hex_grid_component.rs"]
 mod component;

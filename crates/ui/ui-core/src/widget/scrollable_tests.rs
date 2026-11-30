@@ -1050,7 +1050,7 @@ tilo_test_env::scenario! {
     phase an_overflowing_view_settles_without_a_thumb;
     {
         use tilo_process_services::time::testing::with_monotonic_time;
-        use tilo_ui_controls::widget::scrollbar::BAR_HOLD_MS;
+        use tilo_ui_base::scroll::scrollbar::BAR_HOLD_MS;
         // Content that really overflows, as a dock does on a phone: once the frame has settled
         // and nobody is scrolling or reaching for it, no bar shows.
         let mut s = both(1200.0, 300.0);

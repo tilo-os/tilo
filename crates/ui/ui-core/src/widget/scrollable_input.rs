@@ -6,7 +6,7 @@ use super::{
     CursorMoveOutcome, FIT_EPS, HOLD_INITIAL_MS, LINE_STEP, PAGE_FRACTION, Scrollable, TrackHold,
     deadline_after, f32_of_f64,
 };
-use tilo_ui_controls::widget::scrollbar::PressOutcome;
+use tilo_ui_base::scroll::scrollbar::PressOutcome;
 use vello::kurbo::Point;
 use winit::event::{MouseScrollDelta, TouchPhase};
 use winit::keyboard::{Key, NamedKey};

@@ -1307,7 +1307,7 @@ impl ActivityTimeline {
         if viewport <= 0.0 {
             return;
         }
-        let scroll = tilo_ui_controls::widget::scroll_region::reveal_offset(
+        let scroll = tilo_ui_base::scroll::reveal_offset(
             self.scroll_y,
             viewport,
             top..bottom,

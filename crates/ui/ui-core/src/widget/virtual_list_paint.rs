@@ -21,7 +21,7 @@ impl VirtualRows {
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         self.painted_lifts.clear();
         self.painted_chevrons.clear();
-        self.corners = tilo_ui_controls::widget::scrollbar::SurfaceCorners::seen(theme, transform);
+        self.corners = tilo_ui_base::scroll::scrollbar::SurfaceCorners::seen(theme, transform);
         self.reduce_motion = theme.reduce_motion;
         if self.reduce_motion {
             self.scroll.momentum.stop();
@@ -317,7 +317,7 @@ impl VirtualRows {
             scene.fill(
                 vello::peniko::Fill::NonZero,
                 transform,
-                tilo_ui_controls::widget::scrollbar::track_color(theme),
+                tilo_ui_base::scroll::scrollbar::track_color(theme),
                 None,
                 &RoundedRect::from_rect(track, track.width() / 2.0),
             );

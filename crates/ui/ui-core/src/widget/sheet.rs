@@ -17,6 +17,7 @@ use winit::keyboard::{Key, NamedKey};
 use crate::widget::find_bar::{FindMatch, FindOptions, Findable};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::presence::{SpotMark, draw_peer_spots};
+use tilo_ui_base::scroll::scrollbar::Scrollbar;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::ScrollMetrics;
@@ -24,7 +25,6 @@ use tilo_ui_base::{surface::Region, surface::edge_on};
 use tilo_ui_base::{text_edit::EditCore, text_edit::Motion};
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle, text_render::TextWeight};
 use tilo_ui_base::{widget::EventCtx, widget::NodeId, widget::TaffyTreeExt, widget::Widget};
-use tilo_ui_controls::widget::scrollbar::Scrollbar;
 
 /// A zero-based cell: its column, then its row.
 pub type Addr = (u32, u32);

@@ -24,6 +24,7 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{text_render::TextKind, text_render::TextRenderer};
 
+use tilo_ui_base::scroll::scrollbar::{PressOutcome, Scrollbar};
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::ScrollMetrics;
 use tilo_ui_base::{
@@ -32,7 +33,6 @@ use tilo_ui_base::{
     virtual_viewport::WheelStep,
 };
 use tilo_ui_base::{widget::Element, widget::SkeletonShape, widget::TaffyTreeExt, widget::Widget};
-use tilo_ui_controls::{widget::scrollbar::PressOutcome, widget::scrollbar::Scrollbar};
 
 /// One line of `role` as the renderer will lay it out: the role's resolved size times its leading,
 /// so a band sized from this at layout time agrees with the line the widget measures and centres at
@@ -749,7 +749,7 @@ pub struct DataTableCore {
     gutter: f64,
     /// The rounded corners of the window this sits in, learned where it last drew: its bars keep out of
     /// them.
-    corners: tilo_ui_controls::widget::scrollbar::SurfaceCorners,
+    corners: tilo_ui_base::scroll::scrollbar::SurfaceCorners,
     bleed: f64,
     /// Dragging the body scrolls it (touch always does).
     drag_scroll_enabled: bool,
@@ -1170,7 +1170,7 @@ impl DataTableCore {
             compact: false,
             default_row_h: ROW_HEIGHT,
             gutter: f64::from(tilo_ui_base::tokens::Metrics::BASE.scrollbar_gutter),
-            corners: tilo_ui_controls::widget::scrollbar::SurfaceCorners::default(),
+            corners: tilo_ui_base::scroll::scrollbar::SurfaceCorners::default(),
             bleed: f64::from(tilo_ui_base::tokens::Spacing::BASE.s2),
             drag_scroll_enabled: false,
             on_row_context: None,
@@ -2390,10 +2390,10 @@ impl DataTableCore {
             return None;
         }
         let track = self.corners.clear(
-            tilo_ui_controls::widget::scrollbar::vertical_track(self.body_rect(), self.gutter),
+            tilo_ui_base::scroll::scrollbar::vertical_track(self.body_rect(), self.gutter),
             true,
         );
-        if track.height() <= tilo_ui_controls::widget::scrollbar::MIN_THUMB_LEN.min(1.0) {
+        if track.height() <= tilo_ui_base::scroll::scrollbar::MIN_THUMB_LEN.min(1.0) {
             return None;
         }
         Some(track)
@@ -2414,7 +2414,7 @@ impl DataTableCore {
         }
         let band = self.columns_band();
         let body = self.body_rect();
-        let track = tilo_ui_controls::widget::scrollbar::horizontal_track(
+        let track = tilo_ui_base::scroll::scrollbar::horizontal_track(
             Rect::new(
                 band.x0,
                 body.y1,
@@ -2424,7 +2424,7 @@ impl DataTableCore {
             self.gutter,
         );
         let track = self.corners.clear(track, false);
-        (track.width() > tilo_ui_controls::widget::scrollbar::MIN_THUMB_LEN).then_some(track)
+        (track.width() > tilo_ui_base::scroll::scrollbar::MIN_THUMB_LEN).then_some(track)
     }
 
     fn set_h_offset(&mut self, offset: f64) {
@@ -2460,7 +2460,7 @@ impl DataTableCore {
             scene.fill(
                 vello::peniko::Fill::NonZero,
                 transform,
-                tilo_ui_controls::widget::scrollbar::track_color(theme),
+                tilo_ui_base::scroll::scrollbar::track_color(theme),
                 None,
                 &RoundedRect::from_rect(track, track.width().min(track.height()) / 2.0),
             );
@@ -4102,7 +4102,7 @@ impl Widget for DataTableCore {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
-        self.corners = tilo_ui_controls::widget::scrollbar::SurfaceCorners::seen(theme, transform);
+        self.corners = tilo_ui_base::scroll::scrollbar::SurfaceCorners::seen(theme, transform);
         self.reduce_motion = theme.reduce_motion;
         self.motion = theme.motion();
         self.scroll.momentum.set_view(

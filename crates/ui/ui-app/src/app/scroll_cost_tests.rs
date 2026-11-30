@@ -30,12 +30,12 @@ use super::*;
 use crate::app::{AppSurface, SurfaceDamage};
 use crate::widget::data_table::{ColumnDef, ColumnWidth, DataTable};
 use crate::widget::{
-    CodeEditor, Column, ListRow, ScrollRegion, Scrollable, Text, TreeMarks, VecListModel,
-    VirtualList,
+    CodeEditor, Column, ListRow, Scrollable, Text, TreeMarks, VecListModel, VirtualList,
 };
 use std::collections::HashMap;
 use std::rc::Rc;
 use tilo_process_services::time::testing::with_monotonic_time;
+use tilo_ui_base::scroll::ScrollViewport;
 use vello::kurbo::Rect;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -182,10 +182,10 @@ fn tree_view(branches: u64, leaves: u64) -> Box<dyn Widget> {
     )
 }
 
-/// A transcript painted line by line inside a [`ScrollRegion`], as chat,
+/// A transcript painted line by line inside a [`ScrollViewport`], as chat,
 /// a terminal's scrollback or a calculator's history paint theirs.
 struct Transcript {
-    region: ScrollRegion,
+    region: ScrollViewport,
     rect: Rect,
     lines: usize,
     scrolled: bool,
@@ -280,7 +280,7 @@ impl Widget for Transcript {
 
 fn transcript(lines: usize) -> Box<dyn Widget> {
     Box::new(Transcript {
-        region: ScrollRegion::vertical(),
+        region: ScrollViewport::vertical(),
         rect: Rect::ZERO,
         lines,
         scrolled: false,

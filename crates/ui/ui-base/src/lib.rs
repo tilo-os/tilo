@@ -204,6 +204,7 @@ pub mod scene_parts;
 pub mod screen_reader;
 pub mod screen_reader_chord;
 pub mod screen_reader_touch;
+pub mod scroll;
 pub mod scroll_copy;
 pub mod secret_paint;
 pub mod selection;

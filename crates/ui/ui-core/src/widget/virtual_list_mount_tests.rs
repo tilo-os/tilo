@@ -190,7 +190,7 @@ tilo_test_env::scenario! {
             list.set_scroll_offset(offset);
             let bottom = list.scrollbar_thumb().expect("scrollbar remains visible");
             assert!(bottom.y0 > top.y0);
-            let track = tilo_ui_controls::widget::scrollbar::vertical_track(list.rect, list.gutter);
+            let track = tilo_ui_base::scroll::scrollbar::vertical_track(list.rect, list.gutter);
             assert!((bottom.y1 - track.y1).abs() < 0.001);
         }
     }

@@ -108,6 +108,15 @@ pub enum DialogActionOrder {
     PrimaryFirst,
 }
 
+/// Whether `modifiers` make a scroll a zoom: the platform's command modifier, without Alt.
+#[must_use]
+pub fn is_zoom_modifier(
+    conventions: PlatformConventions,
+    modifiers: winit::keyboard::ModifiersState,
+) -> bool {
+    conventions.command_modifier_down(modifiers) && !modifiers.alt_key()
+}
+
 /// Host-selected conventions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlatformConventions {

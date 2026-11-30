@@ -9,11 +9,11 @@ use vello::peniko::{BlendMode, Fill};
 use winit::event::WindowEvent;
 
 use crate::widget::floating_surface;
-use crate::widget::scroll_region::ScrollRegion;
 use crate::widget::spinner::Spinner;
 use crate::widget::{PanelAlign, PopoverSide};
 use tilo_ui_base::motion::Extent;
 use tilo_ui_base::paint::PaintCtx;
+use tilo_ui_base::scroll::ScrollViewport;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
@@ -244,7 +244,7 @@ pub struct FloatingList<R: FloatingRow> {
     marked: Option<usize>,
     /// The rows' scrolling: where they are scrolled to, the bar beside them
     /// while they overflow, and the wheel over them.
-    scroll: ScrollRegion,
+    scroll: ScrollViewport,
     theme: Theme,
     max_visible: usize,
     max_height: Option<f64>,
@@ -294,7 +294,7 @@ impl<R: FloatingRow> FloatingList<R> {
             hover: None,
             cell: 0,
             marked: None,
-            scroll: ScrollRegion::vertical().with_no_bars(),
+            scroll: ScrollViewport::vertical().with_no_bars(),
             theme: Theme::dark(),
             max_visible: DEFAULT_MAX_VISIBLE,
             max_height: None,
@@ -426,13 +426,13 @@ impl<R: FloatingRow> FloatingList<R> {
     /// thumb scrolls as every bar does.
     #[must_use]
     pub fn with_scrollbar(mut self) -> Self {
-        self.scroll = ScrollRegion::vertical();
+        self.scroll = ScrollViewport::vertical();
         self
     }
 
     /// Keep the bar over the rows' edge instead of beside them (a menu).
     pub fn set_overlaid_bars(&mut self) {
-        self.scroll = ScrollRegion::vertical().with_overlaid_bars();
+        self.scroll = ScrollViewport::vertical().with_overlaid_bars();
     }
 
     /// Set the rows' label role; see [`Self::with_text_role`].

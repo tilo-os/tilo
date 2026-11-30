@@ -10,12 +10,9 @@ use vello::kurbo::{Affine, Point, Rect, RoundedRect};
 use vello::peniko::Fill;
 
 use crate::color_compat::ColorCompat;
+use tilo_ui_base::scroll::scrollbar::{BarFade, PressOutcome, Scrollbar, thumb_color};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::ScrollMetrics;
-use tilo_ui_controls::{
-    widget::scrollbar::BarFade, widget::scrollbar::PressOutcome, widget::scrollbar::Scrollbar,
-    widget::scrollbar::thumb_color,
-};
 
 /// A vertical overlay scroll bar.
 #[derive(Debug)]

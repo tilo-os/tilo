@@ -11,9 +11,9 @@ use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
 use super::scrollbar::{BarFade, PressOutcome, Scrollbar};
-use tilo_ui_base::theme::Theme;
-use tilo_ui_base::widget::ScrollAxis;
-use tilo_ui_base::{widget::PAGE_FRACTION, widget::ScrollMetrics};
+use crate::theme::Theme;
+use crate::widget::ScrollAxis;
+use crate::{widget::PAGE_FRACTION, widget::ScrollMetrics};
 use tilo_ui_paint::color_compat::ColorCompat;
 
 /// The offset along one axis that moves the least from `offset` to show `band` (content
@@ -31,16 +31,16 @@ pub fn reveal_offset(offset: f64, view: f64, band: std::ops::Range<f64>, max: f6
 }
 
 #[derive(Debug)]
-pub struct ScrollRegion {
+pub struct ScrollViewport {
     axis: ScrollAxis,
     viewport: Rect,
     content: Vec2,
     offset: Vec2,
-    vbar: Scrollbar,
+    pub(crate) vbar: Scrollbar,
     hbar: Scrollbar,
     fade: BarFade,
     /// The bar gutter and line step from the theme, at the last
-    /// [`ScrollRegion::set_viewport`].
+    /// [`ScrollViewport::set_viewport`].
     gutter: f64,
     line: f64,
     cursor: Point,
@@ -59,20 +59,20 @@ pub struct ScrollRegion {
     persisted: Option<Rc<Cell<(f32, f32)>>>,
     /// What the frame being drawn shows of the content, and what the last
     /// frame the host presented showed ([`Self::offer_copy`]).
-    shown: tilo_ui_base::scroll_copy::ShownFrames<RegionShown>,
+    shown: crate::scroll_copy::ShownFrames<RegionShown>,
     /// The rounded corners of the window the region sits in, learned where
     /// it last drew: its bars keep out of them.
-    corners: Cell<crate::widget::scrollbar::SurfaceCorners>,
+    corners: Cell<super::scrollbar::SurfaceCorners>,
     /// Wheel and touchpad motion along the region's main axis: a detented
     /// wheel's notches and a touchpad flick glide on as every scroller's do
-    /// ([`tilo_ui_base::virtual_viewport::glide_step`]), in the frames the host
+    /// ([`crate::virtual_viewport::glide_step`]), in the frames the host
     /// asks for and steps through [`Self::advance`].
-    glide: tilo_ui_base::virtual_viewport::ScrollMomentum,
+    glide: crate::virtual_viewport::ScrollMomentum,
     /// The motion toward what the host asked to show ([`Self::glide_to`]).
-    scroll_to: tilo_ui_base::motion::ScrollTo,
+    scroll_to: crate::motion::ScrollTo,
     /// The theme's motion, at the last [`Self::set_viewport`], and device
     /// pixels per logical pixel where the region last handled input.
-    motion: tilo_ui_base::tokens::EffectiveMotion,
+    motion: crate::tokens::EffectiveMotion,
     device_scale: f64,
     /// The content's opacity in the frame being drawn and in the frame on
     /// screen: below 1 while it fades in after a long jump, when no copy of
@@ -95,7 +95,7 @@ struct RegionShown {
     thumbs: Vec<(Rect, vello::peniko::Color)>,
 }
 
-impl tilo_ui_base::scroll_copy::Shown for RegionShown {
+impl crate::scroll_copy::Shown for RegionShown {
     fn scroll(&self) -> Vec2 {
         self.offset
     }
@@ -117,7 +117,7 @@ impl tilo_ui_base::scroll_copy::Shown for RegionShown {
     }
 }
 
-impl ScrollRegion {
+impl ScrollViewport {
     #[must_use]
     pub fn new(axis: ScrollAxis) -> Self {
         Self {
@@ -138,11 +138,11 @@ impl ScrollRegion {
             bars: true,
             line_step: None,
             persisted: None,
-            shown: tilo_ui_base::scroll_copy::ShownFrames::default(),
-            corners: Cell::new(crate::widget::scrollbar::SurfaceCorners::default()),
-            glide: tilo_ui_base::virtual_viewport::ScrollMomentum::new(),
-            scroll_to: tilo_ui_base::motion::ScrollTo::new(),
-            motion: tilo_ui_base::tokens::EffectiveMotion::default(),
+            shown: crate::scroll_copy::ShownFrames::default(),
+            corners: Cell::new(super::scrollbar::SurfaceCorners::default()),
+            glide: crate::virtual_viewport::ScrollMomentum::new(),
+            scroll_to: crate::motion::ScrollTo::new(),
+            motion: crate::tokens::EffectiveMotion::default(),
             device_scale: 1.0,
             fade_drawn: Cell::new(1.0),
             fade_shown: 1.0,
@@ -299,8 +299,8 @@ impl ScrollRegion {
         );
         if let Some(cell) = &self.persisted {
             cell.set((
-                tilo_ui_base::num::f32_of_f64(self.offset.x),
-                tilo_ui_base::num::f32_of_f64(self.offset.y),
+                crate::num::f32_of_f64(self.offset.x),
+                crate::num::f32_of_f64(self.offset.y),
             ));
         }
     }
@@ -312,7 +312,7 @@ impl ScrollRegion {
         self.clamp();
         let moved = self.offset != before;
         if moved {
-            self.fade.wake(tilo_process_services::time::now());
+            self.fade.wake(crate::time::now());
         }
         moved
     }
@@ -320,7 +320,7 @@ impl ScrollRegion {
     /// Scroll to `offset` (clamped), at once.
     pub fn set_offset(&mut self, offset: Vec2) {
         self.glide.stop();
-        self.scroll_to.take_over(tilo_ui_base::motion::frame_now());
+        self.scroll_to.take_over(crate::motion::frame_now());
         self.offset = offset;
         self.clamp();
     }
@@ -328,9 +328,9 @@ impl ScrollRegion {
     /// Move to `offset` (clamped) the way a view moves to what it was asked to show (a find's
     /// next match, a search hit opened): a short jump the person just asked for glides there
     /// and a long one fades in at the target; one nobody asked for, or under reduced motion,
-    /// lands ([`tilo_ui_base::motion::ScrollTo`]).
+    /// lands ([`crate::motion::ScrollTo`]).
     pub fn glide_to(&mut self, offset: Vec2) {
-        let now = tilo_ui_base::motion::frame_now();
+        let now = crate::motion::frame_now();
         let max = self.max_offset();
         let target = Vec2::new(offset.x.clamp(0.0, max.x), offset.y.clamp(0.0, max.y));
         let shown = self.content_rect();
@@ -342,7 +342,7 @@ impl ScrollRegion {
             self.motion,
             now,
         );
-        if jump == tilo_ui_base::motion::ScrollJump::Glide {
+        if jump == crate::motion::ScrollJump::Glide {
             self.follow_scroll_to(now);
         } else {
             self.scroll_by(target - self.offset);
@@ -351,7 +351,7 @@ impl ScrollRegion {
 
     /// Follow a [`Self::glide_to`] in progress to where it is drawn at
     /// `now`; returns whether the offset moved.
-    fn follow_scroll_to(&mut self, now: tilo_process_services::time::Instant) -> bool {
+    fn follow_scroll_to(&mut self, now: crate::time::Instant) -> bool {
         let Some(at) = self
             .scroll_to
             .offset_in_device_pixels(now, self.device_scale)
@@ -415,9 +415,9 @@ impl ScrollRegion {
 
     /// The offset the content is drawn at: where it is scrolled, and past
     /// an end by the give fingers pull it there with
-    /// ([`tilo_ui_base::motion::RubberBand`]).
+    /// ([`crate::motion::RubberBand`]).
     fn drawn_offset(&self) -> Vec2 {
-        let give = self.glide.give(tilo_ui_base::motion::frame_now());
+        let give = self.glide.give(crate::motion::frame_now());
         if self.glides_vertically() {
             self.offset + Vec2::new(0.0, give)
         } else {
@@ -437,7 +437,7 @@ impl ScrollRegion {
         Rect::from_origin_size(self.drawn_offset().to_point(), shown.size())
     }
 
-    fn v_metrics(&self) -> ScrollMetrics {
+    pub(crate) fn v_metrics(&self) -> ScrollMetrics {
         ScrollMetrics::new(self.content.y, self.content_rect().height(), self.offset.y)
     }
 
@@ -445,7 +445,7 @@ impl ScrollRegion {
         ScrollMetrics::new(self.content.x, self.content_rect().width(), self.offset.x)
     }
 
-    fn v_track(&self, theme: &Theme) -> Option<Rect> {
+    pub(crate) fn v_track(&self, theme: &Theme) -> Option<Rect> {
         (self.bars && self.overflows_vertically()).then(|| {
             let shown = self.inside_gutters();
             let gutter = Rect::new(shown.x1, self.viewport.y0, self.viewport.x1, shown.y1);
@@ -502,11 +502,9 @@ impl ScrollRegion {
     /// scrolls as copies ([`Self::offer_copy`]); [`Self::paint`] notes it.
     pub fn note_shown(&self, transform: Affine, theme: &Theme) {
         self.fade_drawn
-            .set(self.scroll_to.opacity(tilo_ui_base::motion::frame_now()));
+            .set(self.scroll_to.opacity(crate::motion::frame_now()));
         self.corners
-            .set(crate::widget::scrollbar::SurfaceCorners::seen(
-                theme, transform,
-            ));
+            .set(super::scrollbar::SurfaceCorners::seen(theme, transform));
         let clip = self.content_rect();
         let tracks: Vec<Rect> = [self.v_track(theme), self.h_track(theme)]
             .into_iter()
@@ -514,7 +512,7 @@ impl ScrollRegion {
             .collect();
         let mut overlays = Vec::new();
         if self.edge_fade {
-            let reach = tilo_ui_base::surface::CONTENT_FADE_PX;
+            let reach = crate::surface::CONTENT_FADE_PX;
             if self.has_vertical() {
                 overlays.push(Rect::new(clip.x0, clip.y0, clip.x1, clip.y0 + reach));
                 overlays.push(Rect::new(clip.x0, clip.y1 - reach, clip.x1, clip.y1));
@@ -527,7 +525,7 @@ impl ScrollRegion {
         self.shown.note(RegionShown {
             offset: self.drawn_offset(),
             clip,
-            transform: tilo_ui_base::scroll_copy::on_screen(transform),
+            transform: crate::scroll_copy::on_screen(transform),
             overlays,
             tracks,
             thumbs: Vec::new(),
@@ -553,13 +551,13 @@ impl ScrollRegion {
 
     /// From the host's `collect_damage`, when nothing it paints in the region changed since the
     /// frame on screen but the offset: offer the scroll to a host that copies what stays on
-    /// screen ([`tilo_ui_base::scroll_copy::offer`]), and add the bars' tracks, where the thumbs
+    /// screen ([`crate::scroll_copy::offer`]), and add the bars' tracks, where the thumbs
     /// moved, to `regions`.
     pub fn offer_copy<T: ?Sized>(&self, owner: &T, regions: &mut Vec<Rect>) -> bool {
         if self.fade_drawn.get() < 1.0 || self.fade_shown < 1.0 {
             return false;
         }
-        if self.shown.compare(owner, regions) != tilo_ui_base::scroll_copy::Since::Copied {
+        if self.shown.compare(owner, regions) != crate::scroll_copy::Since::Copied {
             return false;
         }
         if let Some((drawing, presented)) = self.shown.frames() {
@@ -599,14 +597,14 @@ impl ScrollRegion {
         if self.edge_fade {
             let ground = theme.tokens.colors.surfaces.content;
             for edge in self.faded_edges() {
-                tilo_ui_base::surface::content_edge_fade(scene, transform, shown, edge, ground);
+                crate::surface::content_edge_fade(scene, transform, shown, edge, ground);
             }
         }
         self.paint_bars(scene, transform, theme);
     }
 
-    fn faded_edges(&self) -> Vec<tilo_ui_base::surface::ContentEdge> {
-        use tilo_ui_base::surface::ContentEdge;
+    fn faded_edges(&self) -> Vec<crate::surface::ContentEdge> {
+        use crate::surface::ContentEdge;
         let max = self.max_offset();
         let mut edges = Vec::new();
         if self.has_vertical() {
@@ -630,12 +628,10 @@ impl ScrollRegion {
 
     pub fn paint_bars(&self, scene: &mut Scene, transform: Affine, theme: &Theme) {
         self.corners
-            .set(crate::widget::scrollbar::SurfaceCorners::seen(
-                theme, transform,
-            ));
+            .set(super::scrollbar::SurfaceCorners::seen(theme, transform));
         let opacity = self
             .fade
-            .opacity_at(tilo_ui_base::motion::frame_now(), self.held(theme));
+            .opacity_at(crate::motion::frame_now(), self.held(theme));
         if opacity <= 0.003 {
             return;
         }
@@ -668,7 +664,7 @@ impl ScrollRegion {
     /// forwards this steps the glide from its `update` ([`Self::advance`]).
     #[must_use]
     pub fn needs_animation_frame(&self, theme: &Theme) -> bool {
-        let now = tilo_ui_base::motion::frame_now();
+        let now = crate::motion::frame_now();
         self.glide.is_active()
             || self.glide.give_needs_frame(now)
             || self.scroll_to.target().is_some()
@@ -682,7 +678,7 @@ impl ScrollRegion {
     /// the offset moved, which the host treats as the scroll an event would have made (a copy,
     /// not a repaint).
     pub fn advance(&mut self) -> bool {
-        let now = tilo_ui_base::motion::frame_now();
+        let now = crate::motion::frame_now();
         let fading = self.scroll_to.opacity(now) < 1.0 || self.fade_shown < 1.0;
         if self.scroll_to.target().is_some() {
             return self.follow_scroll_to(now) | fading;
@@ -691,7 +687,7 @@ impl ScrollRegion {
         if !self.glide.is_active() {
             return fading | giving;
         }
-        let delta = self.glide.advance(tilo_ui_base::motion::frame_now());
+        let delta = self.glide.advance(crate::motion::frame_now());
         let step = if self.glides_vertically() {
             Vec2::new(0.0, delta)
         } else {
@@ -715,12 +711,9 @@ impl ScrollRegion {
 
     /// When the bar starts to fade, for the host's `next_wake_deadline`.
     #[must_use]
-    pub fn next_wake_deadline(
-        &self,
-        theme: &Theme,
-    ) -> Option<tilo_process_services::time::Instant> {
+    pub fn next_wake_deadline(&self, theme: &Theme) -> Option<crate::time::Instant> {
         self.fade
-            .fade_deadline_at(tilo_ui_base::motion::frame_now(), self.held(theme))
+            .fade_deadline_at(crate::motion::frame_now(), self.held(theme))
     }
 
     /// Follow the host's keyboard focus: a focused region scrolls with the
@@ -734,7 +727,7 @@ impl ScrollRegion {
     pub fn handle_event(
         &mut self,
         event: &WindowEvent,
-        ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
+        ctx: &mut crate::widget::EventCtx<'_>,
         theme: &Theme,
     ) -> bool {
         self.handle_window_event(
@@ -793,7 +786,7 @@ impl ScrollRegion {
                     && (self.cursor.x >= shown.x1 || self.cursor.y >= shown.y1);
                 if near != self.pointer_near {
                     self.pointer_near = near;
-                    self.fade.wake(tilo_process_services::time::now());
+                    self.fade.wake(crate::time::now());
                     changed = true;
                 }
                 changed
@@ -809,12 +802,12 @@ impl ScrollRegion {
             }
             WindowEvent::MouseWheel { delta, phase, .. }
                 if self.viewport.contains(self.cursor)
-                    && !crate::content_zoom::is_zoom_modifier(
-                        tilo_ui_base::platform::PlatformConventions::default(),
+                    && !crate::platform::is_zoom_modifier(
+                        crate::platform::PlatformConventions::default(),
                         modifiers,
                     ) =>
             {
-                self.scroll_to.take_over(tilo_ui_base::motion::frame_now());
+                self.scroll_to.take_over(crate::motion::frame_now());
                 if let Some(moved) =
                     self.wheel_glide(delta, *phase, scale_factor, modifiers, theme, handled)
                 {
@@ -866,13 +859,13 @@ impl ScrollRegion {
                         };
                         match bar.press(track, metrics, self.cursor) {
                             PressOutcome::Thumb => {
-                                self.scroll_to.take_over(tilo_ui_base::motion::frame_now());
-                                self.fade.wake(tilo_process_services::time::now());
+                                self.scroll_to.take_over(crate::motion::frame_now());
+                                self.fade.wake(crate::time::now());
                                 *handled = true;
                                 return true;
                             }
                             PressOutcome::Page(target) => {
-                                self.scroll_to.take_over(tilo_ui_base::motion::frame_now());
+                                self.scroll_to.take_over(crate::motion::frame_now());
                                 let delta = if vertical {
                                     Vec2::new(0.0, target - self.offset.y)
                                 } else {
@@ -920,7 +913,7 @@ impl ScrollRegion {
                     _ => return false,
                 };
                 self.glide.stop();
-                self.scroll_to.take_over(tilo_ui_base::motion::frame_now());
+                self.scroll_to.take_over(crate::motion::frame_now());
                 let moved = self.scroll_by(delta);
                 if moved {
                     *handled = true;
@@ -975,12 +968,12 @@ impl ScrollRegion {
         };
         self.glide.set_view(extent, spare > 0.0, theme.motion());
         let step = match self.glide.wheel(&delta, phase, theme.reduce_motion) {
-            tilo_ui_base::virtual_viewport::WheelStep::Scroll(step) => step,
-            tilo_ui_base::virtual_viewport::WheelStep::Fling => {
+            crate::virtual_viewport::WheelStep::Scroll(step) => step,
+            crate::virtual_viewport::WheelStep::Fling => {
                 *handled = true;
                 return Some(false);
             }
-            tilo_ui_base::virtual_viewport::WheelStep::Ignored => return Some(false),
+            crate::virtual_viewport::WheelStep::Ignored => return Some(false),
         };
         let step = match delta {
             MouseScrollDelta::LineDelta(_, y) => -f64::from(y) * self.line(),
@@ -1007,9 +1000,9 @@ impl ScrollRegion {
     /// The region as the host's primary vertical scroll, for assistive
     /// technology and agents: forward `Widget::primary_vertical_scroll`.
     #[must_use]
-    pub fn primary_vertical_scroll(&self) -> Option<tilo_ui_base::widget::PrimaryScrollRegion> {
+    pub fn primary_vertical_scroll(&self) -> Option<crate::widget::PrimaryScrollRegion> {
         self.has_vertical()
-            .then(|| tilo_ui_base::widget::PrimaryScrollRegion {
+            .then(|| crate::widget::PrimaryScrollRegion {
                 key: "primary",
                 owner_generation: None,
                 metrics: self.v_metrics(),
@@ -1018,8 +1011,8 @@ impl ScrollRegion {
 
     pub fn apply_primary_vertical_scroll(
         &mut self,
-        action: tilo_ui_base::widget::PrimaryScrollAction,
-    ) -> tilo_ui_base::widget::PrimaryScrollResult {
+        action: crate::widget::PrimaryScrollAction,
+    ) -> crate::widget::PrimaryScrollResult {
         action.apply_to(self, Self::primary_vertical_scroll, |region, _, next| {
             region.scroll_by(Vec2::new(0.0, next - region.offset.y));
         })
@@ -1027,34 +1020,29 @@ impl ScrollRegion {
 }
 
 #[cfg(test)]
-#[path = "scroll_region/capture_tests.rs"]
-mod capture_tests;
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn region(content_h: f64) -> ScrollRegion {
-        let mut region = ScrollRegion::vertical();
+    fn region(content_h: f64) -> ScrollViewport {
+        let mut region = ScrollViewport::vertical();
         region.set_viewport(Rect::new(0.0, 0.0, 300.0, 200.0), &Theme::dark());
         region.set_content_size(280.0, content_h);
         region
     }
 
-    fn send(region: &mut ScrollRegion, event: &WindowEvent) -> bool {
+    fn send(region: &mut ScrollViewport, event: &WindowEvent) -> bool {
         let mut tree = taffy::TaffyTree::<()>::new();
-        let node =
-            tilo_ui_base::widget::TaffyTreeExt::leaf_node(&mut tree, taffy::Style::default());
+        let node = crate::widget::TaffyTreeExt::leaf_node(&mut tree, taffy::Style::default());
         let mut handled = false;
         let mut focus_target = None;
         let mut doc = automerge::AutoCommit::new();
         let root = automerge::ROOT;
         region.handle_event(
             event,
-            &mut tilo_ui_base::widget::EventCtx {
+            &mut crate::widget::EventCtx {
                 scale_factor: 1.0,
                 modifiers: &winit::event::Modifiers::default(),
-                state: tilo_ui_base::widget::Edits::lend(&mut doc),
+                state: crate::widget::Edits::lend(&mut doc),
                 path: &root,
                 handled: &mut handled,
                 focus_target: &mut focus_target,
@@ -1085,7 +1073,7 @@ mod tests {
             let theme = Theme::dark();
             let gutter = f64::from(theme.tokens.metrics.scrollbar_gutter);
             let viewport = Rect::new(0.0, 0.0, 300.0, 200.0);
-            let mut region = ScrollRegion::vertical().with_overlaid_bars();
+            let mut region = ScrollViewport::vertical().with_overlaid_bars();
             region.set_viewport(viewport, &theme);
             region.set_content_size(300.0, 150.0);
             assert_eq!(region.content_rect(), viewport);
@@ -1109,17 +1097,17 @@ mod tests {
             let mut region = region(1000.0);
             send(
                 &mut region,
-                &tilo_ui_base::synthetic_input::cursor_moved(100.0, 100.0),
+                &crate::synthetic_input::cursor_moved(100.0, 100.0),
             );
             assert!(send(
                 &mut region,
-                &tilo_ui_base::synthetic_input::mouse_wheel(0.0, -1.0),
+                &crate::synthetic_input::mouse_wheel(0.0, -1.0),
             ));
             let line = f64::from(Theme::dark().tokens.metrics.wheel_line);
             assert!((region.offset().y - line).abs() < 1e-9);
             region.set_focused(true);
             let end =
-                tilo_ui_base::synthetic_input::key_input(&Key::Named(NamedKey::End), ElementState::Pressed);
+                crate::synthetic_input::key_input(&Key::Named(NamedKey::End), ElementState::Pressed);
             assert!(send(&mut region, &end));
             assert!(
                 (region.offset().y - 800.0).abs() < 1e-9,
@@ -1135,9 +1123,9 @@ mod tests {
 
         phase a_flick_glides_on_in_whole_steps_and_rests_at_the_end;
         {
-            use tilo_process_services::time::testing::with_monotonic_time;
+            use crate::time::testing::with_monotonic_time;
             let mut region = region(100_000.0);
-            let start = tilo_process_services::time::now();
+            let start = crate::time::now();
             let mut tick = flick(&mut region, start, 6);
             let lifted = region.offset().y;
             assert!((lifted - 120.0).abs() < 1e-9, "the fingers moved it 1:1");
@@ -1157,7 +1145,7 @@ mod tests {
             assert!(!region.is_gliding(), "it comes to rest");
 
             let mut short = self::region(400.0);
-            let start = tilo_process_services::time::now();
+            let start = crate::time::now();
             let mut tick = flick(&mut short, start, 6);
             while short.is_gliding() && tick < 2_000 {
                 tick += 1;
@@ -1172,10 +1160,10 @@ mod tests {
 
         phase a_held_key_or_the_fingers_catch_a_glide_and_reduced_motion_never_starts_one;
         {
-            use tilo_process_services::time::testing::with_monotonic_time;
+            use crate::time::testing::with_monotonic_time;
             use winit::event::TouchPhase;
             let mut region = region(100_000.0);
-            let start = tilo_process_services::time::now();
+            let start = crate::time::now();
             let tick = flick(&mut region, start, 6);
             assert!(region.is_gliding());
             with_monotonic_time(start + frame(tick + 1), || {
@@ -1189,7 +1177,7 @@ mod tests {
             with_monotonic_time(start + frame(tick + 1), || {
                 send(
                     &mut region,
-                    &tilo_ui_base::synthetic_input::key_input(
+                    &crate::synthetic_input::key_input(
                         &Key::Named(NamedKey::ArrowDown),
                         ElementState::Pressed,
                     ),
@@ -1201,7 +1189,7 @@ mod tests {
             theme.reduce_motion = true;
             let mut calm = self::region(100_000.0);
             calm.handle_window_event(
-                &tilo_ui_base::synthetic_input::cursor_moved(100.0, 100.0),
+                &crate::synthetic_input::cursor_moved(100.0, 100.0),
                 1.0,
                 winit::keyboard::ModifiersState::empty(),
                 &mut false,
@@ -1237,7 +1225,7 @@ mod tests {
         phase a_persisted_offset_is_clamped_and_written_back;
         {
             let cell = Rc::new(Cell::new((0.0_f32, 5000.0_f32)));
-            let mut region = ScrollRegion::vertical().with_persisted_offset(Rc::clone(&cell));
+            let mut region = ScrollViewport::vertical().with_persisted_offset(Rc::clone(&cell));
             region.set_viewport(Rect::new(0.0, 0.0, 300.0, 200.0), &Theme::dark());
             region.set_content_size(280.0, 1000.0);
             assert!((region.offset().y - 800.0).abs() < 1e-9);
@@ -1247,10 +1235,10 @@ mod tests {
         phase accessible_scrolling_moves_the_region;
         {
             let mut region = region(1000.0);
-            let result = region.apply_primary_vertical_scroll(tilo_ui_base::widget::PrimaryScrollAction::End);
+            let result = region.apply_primary_vertical_scroll(crate::widget::PrimaryScrollAction::End);
             assert!(matches!(
                 result,
-                tilo_ui_base::widget::PrimaryScrollResult::Changed(_)
+                crate::widget::PrimaryScrollResult::Changed(_)
             ));
             assert!((region.offset().y - 800.0).abs() < 1e-9);
         }
@@ -1265,17 +1253,10 @@ mod tests {
     }
 
     /// Swipe the fingers up `steps` times, a frame apart, and lift them.
-    fn flick(
-        region: &mut ScrollRegion,
-        start: tilo_process_services::time::Instant,
-        steps: u64,
-    ) -> u64 {
-        use tilo_process_services::time::testing::with_monotonic_time;
+    fn flick(region: &mut ScrollViewport, start: crate::time::Instant, steps: u64) -> u64 {
+        use crate::time::testing::with_monotonic_time;
         use winit::event::TouchPhase;
-        send(
-            region,
-            &tilo_ui_base::synthetic_input::cursor_moved(100.0, 100.0),
-        );
+        send(region, &crate::synthetic_input::cursor_moved(100.0, 100.0));
         for tick in 0..steps {
             with_monotonic_time(start + frame(tick), || {
                 send(region, &swipe(-20.0, TouchPhase::Moved));
@@ -1293,14 +1274,14 @@ mod tests {
 
     #[test]
     fn a_jump_asked_for_glides_or_fades_in_and_one_nobody_asked_for_lands() {
-        use tilo_process_services::time::testing::with_monotonic_time;
-        use tilo_ui_base::tokens::MotionSource;
-        let start = tilo_process_services::time::now();
+        use crate::time::testing::with_monotonic_time;
+        use crate::tokens::MotionSource;
+        let start = crate::time::now();
         let at = |ms: u64| start + std::time::Duration::from_millis(ms);
         let theme = Theme::dark();
         let mut region = region(100_000.0);
         with_monotonic_time(start, || {
-            tilo_ui_base::motion::note_source(MotionSource::Keyboard);
+            crate::motion::note_source(MotionSource::Keyboard);
             region.glide_to(Vec2::new(0.0, 300.0));
         });
         assert_eq!(region.offset().y, 0.0, "it starts where it is");
@@ -1314,7 +1295,7 @@ mod tests {
         with_monotonic_time(at(40), || {
             send(
                 &mut region,
-                &tilo_ui_base::synthetic_input::cursor_moved(100.0, 100.0),
+                &crate::synthetic_input::cursor_moved(100.0, 100.0),
             );
             send(&mut region, &swipe(0.0, winit::event::TouchPhase::Moved));
         });
@@ -1328,7 +1309,7 @@ mod tests {
         assert_eq!(region.offset().y, drawn);
 
         with_monotonic_time(at(1000), || {
-            tilo_ui_base::motion::note_source(MotionSource::Keyboard);
+            crate::motion::note_source(MotionSource::Keyboard);
             region.glide_to(Vec2::new(0.0, 500.0));
         });
         with_monotonic_time(at(1500), || {
@@ -1337,7 +1318,7 @@ mod tests {
         assert_eq!(region.offset().y, 500.0);
 
         with_monotonic_time(at(2000), || {
-            tilo_ui_base::motion::note_source(MotionSource::Keyboard);
+            crate::motion::note_source(MotionSource::Keyboard);
             region.glide_to(Vec2::new(0.0, 50_000.0));
             assert_eq!(region.offset().y, 50_000.0, "no scrolling through");
             let mut scene = Scene::new();

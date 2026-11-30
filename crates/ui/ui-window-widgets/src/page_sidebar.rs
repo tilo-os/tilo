@@ -533,12 +533,8 @@ impl PageSidebar {
         let top = f64_of_usize(i) * (self.thumb_h + self.m.gap);
         let bottom = top + self.thumb_h;
         let view_h = (self.list_vp.height() - 2.0 * self.m.pad).max(0.0);
-        self.scroll = tilo_ui_controls::widget::scroll_region::reveal_offset(
-            self.scroll,
-            view_h,
-            top..bottom,
-            self.max_scroll,
-        );
+        self.scroll =
+            tilo_ui_base::scroll::reveal_offset(self.scroll, view_h, top..bottom, self.max_scroll);
     }
 
     fn thumb_at(&self, p: Point) -> Option<usize> {
@@ -872,14 +868,14 @@ impl PageSidebar {
         scene.fill(
             Fill::NonZero,
             base,
-            tilo_ui_controls::widget::scrollbar::track_color(theme),
+            tilo_ui_base::scroll::scrollbar::track_color(theme),
             None,
             &RoundedRect::from_rect(track, radius),
         );
         scene.fill(
             Fill::NonZero,
             base,
-            tilo_ui_controls::widget::scrollbar::thumb_color(theme, false),
+            tilo_ui_base::scroll::scrollbar::thumb_color(theme, false),
             None,
             &RoundedRect::from_rect(Rect::new(track.x0, ty, track.x1, ty + thumb_h), radius),
         );

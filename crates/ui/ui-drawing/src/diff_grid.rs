@@ -13,6 +13,7 @@ use vello::peniko::{Color, Fill};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 
 use tilo_ui_base::paint::with_alpha_scaled;
+use tilo_ui_base::scroll::scrollbar::{PressOutcome, Scrollbar};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::ScrollMetrics;
@@ -21,7 +22,6 @@ use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
 use tilo_ui_controls::{
     widget::code_editor::HlState, widget::code_editor::Language, widget::code_editor::LineSpans,
 };
-use tilo_ui_controls::{widget::scrollbar::PressOutcome, widget::scrollbar::Scrollbar};
 
 #[path = "diff_grid/diff_grid_component.rs"]
 mod component;

@@ -1,19 +1,22 @@
 use super::*;
-use tilo_ui_base::{synthetic_input::key_event, synthetic_input::keyboard_input};
-use winit::keyboard::Key;
+use crate::theme::Theme;
+use crate::{synthetic_input::key_event, synthetic_input::keyboard_input};
+use vello::kurbo::{Point, Rect, Vec2};
+use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::keyboard::{Key, NamedKey};
 
-fn send(region: &mut ScrollRegion, event: &WindowEvent) -> bool {
+fn send(region: &mut ScrollViewport, event: &WindowEvent) -> bool {
     let mut tree = taffy::TaffyTree::<()>::new();
-    let node = tilo_ui_base::widget::TaffyTreeExt::leaf_node(&mut tree, taffy::Style::default());
+    let node = crate::widget::TaffyTreeExt::leaf_node(&mut tree, taffy::Style::default());
     let mut handled = false;
     let mut focus_target = None;
     let mut doc = automerge::AutoCommit::new();
     region.handle_event(
         event,
-        &mut tilo_ui_base::widget::EventCtx {
+        &mut crate::widget::EventCtx {
             scale_factor: 1.0,
             modifiers: &winit::event::Modifiers::default(),
-            state: tilo_ui_base::widget::Edits::lend(&mut doc),
+            state: crate::widget::Edits::lend(&mut doc),
             path: &automerge::ROOT,
             handled: &mut handled,
             focus_target: &mut focus_target,
@@ -26,16 +29,16 @@ fn send(region: &mut ScrollRegion, event: &WindowEvent) -> bool {
 }
 
 fn moved(point: Point) -> WindowEvent {
-    tilo_ui_base::synthetic_input::cursor_moved(point.x, point.y)
+    crate::synthetic_input::cursor_moved(point.x, point.y)
 }
 
 fn button(state: ElementState) -> WindowEvent {
-    tilo_ui_base::synthetic_input::mouse_input(state, MouseButton::Left)
+    crate::synthetic_input::mouse_input(state, MouseButton::Left)
 }
 
 fn cancellation_journey(cancel: WindowEvent) {
     let theme = Theme::dark();
-    let mut region = ScrollRegion::vertical();
+    let mut region = ScrollViewport::vertical();
     region.set_viewport(Rect::new(0.0, 0.0, 300.0, 200.0), &theme);
     region.set_content_size(280.0, 800.0);
     let track = region.v_track(&theme).expect("vertical scrollbar");

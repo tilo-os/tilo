@@ -321,11 +321,7 @@ impl ZoomGesture {
     }
 }
 
-/// Whether `modifiers` make a scroll a zoom: the platform's command modifier, without Alt.
-#[must_use]
-pub fn is_zoom_modifier(conventions: PlatformConventions, modifiers: ModifiersState) -> bool {
-    conventions.command_modifier_down(modifiers) && !modifiers.alt_key()
-}
+pub use tilo_ui_base::platform::is_zoom_modifier;
 
 /// Whether `event` is a Ctrl+scroll, which zooms rather than scrolls: a scrolling container leaves it
 /// to the window (or to a widget whose content zooms by itself).

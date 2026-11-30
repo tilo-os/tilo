@@ -125,7 +125,7 @@ impl Scrollable {
     /// `now`/`reduce_motion` injected so the fade curve is unit-testable.
     pub(super) fn bar_opacity_at(&self, now: Instant, reduce_motion: bool) -> f32 {
         let held = !self.overlay || reduce_motion || self.bar_pinned();
-        tilo_ui_controls::widget::scrollbar::BarFade::opacity(self.last_activity, now, held)
+        tilo_ui_base::scroll::scrollbar::BarFade::opacity(self.last_activity, now, held)
     }
 
     pub(super) fn bar_opacity(&self, theme: &Theme) -> f32 {
@@ -137,11 +137,7 @@ impl Scrollable {
     }
 
     pub(super) fn fade_in_progress_at(&self, now: Instant) -> bool {
-        tilo_ui_controls::widget::scrollbar::BarFade::fading(
-            self.last_activity,
-            now,
-            self.fade_held(),
-        )
+        tilo_ui_base::scroll::scrollbar::BarFade::fading(self.last_activity, now, self.fade_held())
     }
 
     pub(super) fn fade_in_progress(&self) -> bool {
@@ -149,7 +145,7 @@ impl Scrollable {
     }
 
     pub(super) fn fade_start_deadline_at(&self, now: Instant) -> Option<Instant> {
-        tilo_ui_controls::widget::scrollbar::BarFade::fade_deadline(
+        tilo_ui_base::scroll::scrollbar::BarFade::fade_deadline(
             self.last_activity,
             now,
             self.fade_held(),
@@ -163,7 +159,7 @@ impl Scrollable {
         self.terminal_fade_damage.get()
             || (self.bar_visible_last_draw.get()
                 && !self.fade_held()
-                && tilo_ui_controls::widget::scrollbar::BarFade::finished(self.last_activity, now))
+                && tilo_ui_base::scroll::scrollbar::BarFade::finished(self.last_activity, now))
     }
 
     pub(super) fn needs_terminal_fade_frame(&self) -> bool {
@@ -289,7 +285,7 @@ impl Scrollable {
         let radius = self.bar_thickness / 2.0;
         let expanded = !self.overlay || self.bar_pinned();
         let track_color =
-            tilo_ui_controls::widget::scrollbar::track_color(theme).with_alpha_factor(opacity);
+            tilo_ui_base::scroll::scrollbar::track_color(theme).with_alpha_factor(opacity);
         for (track, thumb, active) in [
             (
                 self.vertical_track(),
@@ -313,7 +309,7 @@ impl Scrollable {
             }
             if let Some(thumb) = thumb {
                 let color =
-                    tilo_ui_controls::widget::scrollbar::thumb_color(theme, active || self.focused)
+                    tilo_ui_base::scroll::scrollbar::thumb_color(theme, active || self.focused)
                         .with_alpha_factor(opacity);
                 scene.fill(
                     vello::peniko::Fill::NonZero,

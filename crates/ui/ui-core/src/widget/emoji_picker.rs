@@ -16,13 +16,14 @@ use tilo_ui_base::{num::f32_of_f64, num::f64_of_usize, num::usize_of_f64};
 
 use crate::{widget::SegmentedFace, widget::SegmentedStyle, widget::ToggleGroup};
 use tilo_process_services::time::{Duration, Instant};
+use tilo_ui_base::scroll::ScrollViewport;
 use tilo_ui_base::text_render::TextWeight;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::workspace_emoji::Adding;
 use tilo_ui_base::{widget::EventCtx, widget::ModelPath, widget::TaffyTreeExt, widget::Widget};
-use tilo_ui_controls::{widget::ControlSize, widget::ScrollRegion, widget::SearchField};
+use tilo_ui_controls::{widget::ControlSize, widget::SearchField};
 
 /// Matches listed for a query at most.
 const SEARCH_RESULTS: usize = 96;
@@ -110,7 +111,7 @@ pub struct EmojiPicker {
     tones: Option<Tones>,
     events: Vec<PickerEvent>,
     geometry: Geometry,
-    scroll: ScrollRegion,
+    scroll: ScrollViewport,
     theme: Theme,
     built_from: (u64, u64, u64),
     /// Why the last picture chosen with "Add emoji" was not added, in
@@ -153,7 +154,7 @@ impl EmojiPicker {
             tones: None,
             events: Vec::new(),
             geometry: Geometry::default(),
-            scroll: ScrollRegion::vertical().with_overlaid_bars(),
+            scroll: ScrollViewport::vertical().with_overlaid_bars(),
             theme: Theme::dark(),
             built_from: (u64::MAX, u64::MAX, u64::MAX),
             notice: None,

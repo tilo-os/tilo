@@ -5,11 +5,11 @@ use tilo_ui_base::num::f32_of_f64;
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
 
 use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
+use tilo_ui_base::scroll::scrollbar::Scrollbar;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::{widget::Element, widget::ScrollAxis, widget::Widget};
-use tilo_ui_controls::widget::scrollbar::Scrollbar;
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};
 use vello::peniko::BlendMode;
@@ -36,7 +36,7 @@ enum CursorMoveOutcome {
 /// and `(metrics.scrollbar_gutter - scroll_thumb) / 2` at 1x).
 const BAR_THICKNESS: f64 = 8.0;
 const BAR_MARGIN: f64 = 4.0;
-const MIN_THUMB_LEN: f64 = tilo_ui_controls::widget::scrollbar::MIN_THUMB_LEN;
+const MIN_THUMB_LEN: f64 = tilo_ui_base::scroll::scrollbar::MIN_THUMB_LEN;
 /// Content must exceed the viewport by more than this (logical px) before
 /// its scrollbar is shown.
 const FIT_EPS: f32 = 0.5;
@@ -217,7 +217,7 @@ pub struct Scrollable {
     bar_margin: f64,
     /// The rounded corners of the window this view sits in, learned where
     /// it last drew: its bars keep out of them.
-    corners: tilo_ui_controls::widget::scrollbar::SurfaceCorners,
+    corners: tilo_ui_base::scroll::scrollbar::SurfaceCorners,
     /// Whether the content overflowed on the layout last applied, so the
     /// bar's gutter is reserved: vertical (trailing edge) and horizontal
     /// (bottom). Content that fits keeps the full width. What a layout pass
@@ -392,7 +392,7 @@ impl Scrollable {
             content_gutter: 0.0,
             bar_thickness: BAR_THICKNESS,
             bar_margin: BAR_MARGIN,
-            corners: tilo_ui_controls::widget::scrollbar::SurfaceCorners::default(),
+            corners: tilo_ui_base::scroll::scrollbar::SurfaceCorners::default(),
             reserve_vertical: false,
             gutters_needed: Vec::new(),
             stable_vertical_gutter: false,
@@ -1981,7 +1981,7 @@ impl Widget for Scrollable {
         let (scene, transform, tr, theme, mut env) = ctx.parts();
         self.reduce_motion_active = theme.reduce_motion;
         self.motion = theme.motion();
-        let corners = tilo_ui_controls::widget::scrollbar::SurfaceCorners::seen(theme, transform);
+        let corners = tilo_ui_base::scroll::scrollbar::SurfaceCorners::seen(theme, transform);
         if corners != self.corners {
             self.corners = corners;
             self.bar_dirty = true;

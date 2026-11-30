@@ -18,13 +18,13 @@ use crate::terminal::{
     SessionHandle, Style,
 };
 use crate::widget::OverlayScrollbar;
+use tilo_ui_base::scroll::scrollbar::PressOutcome;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::ScrollMetrics;
 use tilo_ui_base::{key_input, key_input::Button, key_input::Held, key_input::Keys};
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle, text_render::TextWeight};
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
-use tilo_ui_controls::widget::scrollbar::PressOutcome;
 
 /// The height a grid takes where nothing bounds it, as on a page that scrolls: a screenful of
 /// rows at the body text's size.

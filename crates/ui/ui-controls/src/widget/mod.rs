@@ -60,11 +60,6 @@ pub mod completion;
 pub mod completion_card;
 pub mod text_completion;
 pub use {text_completion::EmojiQuery, text_completion::TextCompletion};
-pub mod scrollbar;
-pub use {scrollbar::PressOutcome, scrollbar::Scrollbar, scrollbar::TrackMark};
-pub mod scroll_region;
-pub use scroll_region::ScrollRegion;
-pub use scrollbar::BarFade;
 pub mod context_menu;
 pub mod floating_list;
 pub use {
@@ -131,9 +126,6 @@ pub use {
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod internals {
-    pub mod scroll_region {
-        pub use crate::widget::scroll_region::*;
-    }
     pub mod text_input {
         pub use crate::widget::text_input::*;
     }

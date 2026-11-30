@@ -1,5 +1,5 @@
-//! A painted host that scrolls through a [`ScrollRegion`] offers its scrolls
-//! as copies ([`ScrollRegion::offer_copy`]): presented over the last frame
+//! A painted host that scrolls through a [`ScrollViewport`] offers its scrolls
+//! as copies ([`ScrollViewport::offer_copy`]): presented over the last frame
 //! (copies, then damage) as a window that copies presents it, every frame
 //! equals a full render, in dark, light and high contrast, at 100 % and
 //! 200 %, with and without edge fades.
@@ -19,8 +19,8 @@
 /// A transcript painted line by line inside a scroll region, as a chat or
 /// a calculator's history paints its content.
 use tilo_ui_app::app::{App, AppSurface, SurfaceDamage};
-use tilo_ui_app::widget::internals::scroll_region::*;
 use tilo_ui_base::offscreen::OffscreenRenderer;
+use tilo_ui_base::scroll::*;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Widget;
 use vello::Scene;
@@ -31,7 +31,7 @@ use vello::peniko::Fill;
 use winit::event::MouseScrollDelta;
 use winit::event::WindowEvent;
 struct Transcript {
-    region: ScrollRegion,
+    region: ScrollViewport,
     rect: Rect,
     dirty: bool,
     scrolled: bool,
@@ -158,9 +158,9 @@ fn scroll(theme: &Theme, scale: f64, edge_fade: bool, runs: &[(f64, usize)]) -> 
     let window = Window { scale };
     let size = window.inner_size();
     let region = if edge_fade {
-        ScrollRegion::vertical().with_edge_fade()
+        ScrollViewport::vertical().with_edge_fade()
     } else {
-        ScrollRegion::vertical()
+        ScrollViewport::vertical()
     };
     let mut app = App::new_with_controlled_inputs(
         tilo_ui_app::state::State::new(),

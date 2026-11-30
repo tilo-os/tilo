@@ -1723,7 +1723,7 @@ impl ModalDialog<dyn Widget> {
         }
         let gutter = f64::from(theme.tokens.metrics.scrollbar_gutter);
         let track = Rect::new(card.x1 - gutter, body.y0, card.x1, body.y1);
-        tilo_ui_controls::widget::scrollbar::Scrollbar::vertical().draw(
+        tilo_ui_base::scroll::scrollbar::Scrollbar::vertical().draw(
             scene,
             transform,
             track,

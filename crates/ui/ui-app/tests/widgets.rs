@@ -34,8 +34,8 @@ mod page_slide_tests;
 mod property_list_tests;
 #[path = "widgets/refused_press.rs"]
 mod refused_press;
-#[path = "widgets/scroll_region_copy.rs"]
-mod scroll_region_copy;
+#[path = "widgets/scroll_viewport_copy.rs"]
+mod scroll_viewport_copy;
 #[path = "widgets/scrollable_gutter_tests.rs"]
 mod scrollable_gutter_tests;
 #[path = "widgets/scrollable_tests.rs"]

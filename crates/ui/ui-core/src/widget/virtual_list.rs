@@ -22,6 +22,7 @@ use tilo_ui_base::collection_transition::ListModelChange;
 
 use crate::widget::ArrivingRows;
 use crate::widget::rows::RowStep;
+use tilo_ui_base::scroll::scrollbar::{PressOutcome, Scrollbar};
 use tilo_ui_base::selection::KeySelection;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::ScrollMetrics;
@@ -35,7 +36,6 @@ use tilo_ui_base::{
     virtual_viewport::WheelStep,
 };
 use tilo_ui_base::{widget::Element, widget::TaffyTreeExt, widget::Widget};
-use tilo_ui_controls::{widget::scrollbar::PressOutcome, widget::scrollbar::Scrollbar};
 
 #[path = "virtual_list_groups.rs"]
 mod groups;
@@ -396,7 +396,7 @@ pub struct VirtualRows {
     vbar: Scrollbar,
     overlay_bar: Option<crate::widget::OverlayScrollbar>,
     gutter: f64,
-    corners: tilo_ui_controls::widget::scrollbar::SurfaceCorners,
+    corners: tilo_ui_base::scroll::scrollbar::SurfaceCorners,
     bleed: f64,
     /// The column's content gutter at a wide and at a narrow column
     /// ([`tilo_ui_base::chrome::column_gutter`]): a list takes the narrow one when it stands at
@@ -618,7 +618,7 @@ impl VirtualRows {
             vbar: Scrollbar::vertical(),
             overlay_bar: None,
             gutter: f64::from(tilo_ui_base::tokens::Metrics::BASE.scrollbar_gutter),
-            corners: tilo_ui_controls::widget::scrollbar::SurfaceCorners::default(),
+            corners: tilo_ui_base::scroll::scrollbar::SurfaceCorners::default(),
             bleed: f64::from(tilo_ui_base::tokens::Spacing::BASE.s2),
             wide_gutter: f64::from(tilo_ui_base::tokens::Spacing::BASE.rhythm.group),
             narrow_gutter: f64::from(tilo_ui_base::tokens::Spacing::BASE.rhythm.group)
@@ -1557,7 +1557,7 @@ impl VirtualRows {
             return Some(bar.track(self.rect));
         }
         let track = self.corners.clear(
-            tilo_ui_controls::widget::scrollbar::vertical_track(self.rect, self.gutter),
+            tilo_ui_base::scroll::scrollbar::vertical_track(self.rect, self.gutter),
             true,
         );
         (track.y1 > track.y0).then_some(track)
