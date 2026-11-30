@@ -31,10 +31,7 @@ pub use surfaces_component::{
 
 pub use floating_panel::{FloatingPanel, FloatingPanelFace, FloatingPanelLayout, snap_to_edges};
 pub use key_hint::{KeyHint, KeyHintProps, KeyHints, KeyHintsFace, KeyHintsProps};
-pub use surface::{
-    DensityRegion, Surface, SurfaceLevel, paint_document_sheet, paint_floating_window_card,
-    paint_see_through, paint_surface, paint_window_card,
-};
+pub use surface::{DensityRegion, Surface, SurfaceLevel, paint_surface, paint_window_card};
 pub use text_stack::{
     StackSize, TextLineAlign, TextLineFace, TextStack, TextStackFace, TextStackProps,
 };
