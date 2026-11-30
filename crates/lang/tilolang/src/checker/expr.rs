@@ -1402,3 +1402,180 @@ pub(super) fn article(word: &str) -> &'static str {
         "a"
     }
 }
+
+/// The names a record field goes by when it keeps who did something, rather than whom a change is
+/// about: `who`, `author`, `actor`, `holder`, a `_by` (`assigned_by`, `started_by`). An action
+/// writes one of these from `invoker` alone; a parameter naming a member is for the member the
+/// change is about (`assignee`, `member`, `person`).
+const NAMES_WHO_ACTED: &[&str] = &[
+    "who", "actor", "author", "by", "reader", "sender", "creator", "writer", "maker", "holder",
+];
+
+/// Whether `name` is a field's name for who did something ([`NAMES_WHO_ACTED`]).
+fn names_who_acted(name: &str) -> bool {
+    NAMES_WHO_ACTED.contains(&name) || name.ends_with("_by")
+}
+
+/// Whether `ty` is an actor, or an actor that may be nobody.
+fn is_actor(ty: &Ty) -> bool {
+    matches!(ty, Ty::Actor) || matches!(ty, Ty::Option(inner) if **inner == Ty::Actor)
+}
+
+impl Checker<'_> {
+    /// An action does not take who acted as an argument: the actor is `invoker`, read in the
+    /// body, so it is the presser for a person's press and the agent for an agent's call. A
+    /// record's field that keeps who did something, written from a parameter of `Actor` type,
+    /// would let any caller name anyone, so it is refused there: the body reads `invoker`.
+    pub(super) fn refuse_who_acted(
+        &mut self,
+        key: &crate::types::TypeKey,
+        field: &crate::resolve::FieldInfo,
+        value: &ast::Expr,
+        span: Span,
+    ) {
+        if self.st.ctx != Ctx::Action
+            || key.app != self.env.app
+            || !names_who_acted(&field.name)
+            || !is_actor(&field.ty)
+        {
+            return;
+        }
+        // This device's own records keep what its person set about someone (`how loud I play
+        // them`), not the workspace's record of who did something.
+        if !self.kept_in_the_workspace(key) {
+            return;
+        }
+        let Some(param) = self.actor_parameter_in(value) else {
+            return;
+        };
+        self.err(
+            "E154",
+            span,
+            format!(
+                "`{}.{}` keeps who did it, and `{param}` would name them: any caller can name anyone. Read `invoker` in the body instead, and take only the member the change is about as a parameter",
+                key.name, field.name
+            ),
+        );
+    }
+
+    /// The first name in `e` that is one of the action's own `Actor` parameters.
+    fn actor_parameter_in(&self, e: &ast::Expr) -> Option<String> {
+        let each = |xs: &[ast::Expr]| xs.iter().find_map(|x| self.actor_parameter_in(x));
+        match &e.kind {
+            ExprKind::Ident(name) => {
+                let (local, ty) = self.lookup(name)?;
+                (is_actor(&ty) && self.st.params.contains(&local)).then(|| name.clone())
+            }
+            ExprKind::Call { callee, args, .. } => self
+                .actor_parameter_in(callee)
+                .or_else(|| Self::in_args(self, args)),
+            ExprKind::OptChain { base, args, .. } => self
+                .actor_parameter_in(base)
+                .or_else(|| args.as_ref().and_then(|args| Self::in_args(self, args))),
+            ExprKind::Field { base, .. } => self.actor_parameter_in(base),
+            ExprKind::Unary { operand, .. }
+            | ExprKind::Try(operand)
+            | ExprKind::Suggest(operand) => self.actor_parameter_in(operand),
+            ExprKind::Binary { lhs, rhs, .. } => self
+                .actor_parameter_in(lhs)
+                .or_else(|| self.actor_parameter_in(rhs)),
+            ExprKind::Variant { args, .. } => {
+                args.as_ref().and_then(|args| Self::in_args(self, args))
+            }
+            ExprKind::If { cond, then, els } => self
+                .actor_parameter_in(cond)
+                .or_else(|| self.actor_parameter_in_block(then))
+                .or_else(|| els.as_ref().and_then(|x| self.actor_parameter_in(x))),
+            ExprKind::IfLet { binds, then, els } => binds
+                .iter()
+                .find_map(|b| self.actor_parameter_in(&b.value))
+                .or_else(|| self.actor_parameter_in_block(then))
+                .or_else(|| els.as_ref().and_then(|x| self.actor_parameter_in(x))),
+            ExprKind::Block(block) => self.actor_parameter_in_block(block),
+            ExprKind::Match { scrutinee, arms } => self
+                .actor_parameter_in(scrutinee)
+                .or_else(|| arms.iter().find_map(|a| self.actor_parameter_in(&a.body))),
+            ExprKind::Tuple(items) | ExprKind::List(items) => each(items),
+            ExprKind::Str(parts) => parts.iter().find_map(|part| match part {
+                StrPart::Interp(x) => self.actor_parameter_in(x),
+                StrPart::Lit(_) => None,
+            }),
+            ExprKind::Range { lo, hi } => [lo, hi]
+                .into_iter()
+                .flatten()
+                .find_map(|end| self.actor_parameter_in(end)),
+            ExprKind::Lambda { body, .. } => self.actor_parameter_in(body),
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Length(..)
+            | ExprKind::Duration(..)
+            | ExprKind::Calendar(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Ref(_)
+            | ExprKind::Root(_) => None,
+        }
+    }
+
+    fn in_args(&self, args: &[ast::Arg]) -> Option<String> {
+        args.iter().find_map(|a| self.actor_parameter_in(&a.value))
+    }
+
+    fn actor_parameter_in_block(&self, b: &ast::Block) -> Option<String> {
+        b.stmts.iter().find_map(|s| match &s.kind {
+            ast::StmtKind::Expr(x) | ast::StmtKind::Let { value: x, .. } => {
+                self.actor_parameter_in(x)
+            }
+            ast::StmtKind::Return(x) => x.as_ref().and_then(|x| self.actor_parameter_in(x)),
+            ast::StmtKind::Assign { value, .. } => self.actor_parameter_in(value),
+            ast::StmtKind::For { iter, body, .. } => self
+                .actor_parameter_in(iter)
+                .or_else(|| self.actor_parameter_in_block(body)),
+        })
+    }
+
+    /// Whether records of `key` are the workspace's, which every member reads, rather than only
+    /// this device's own (`device root hearing: Hearing`): who did something is the workspace's
+    /// record of it, while what a device keeps about its person is not.
+    fn kept_in_the_workspace(&self, key: &crate::types::TypeKey) -> bool {
+        let mut queue: Vec<crate::types::TypeKey> = self
+            .env
+            .roots
+            .iter()
+            .filter(|root| !self.env.device_roots.contains(root))
+            .cloned()
+            .collect();
+        let mut seen = std::collections::HashSet::new();
+        while let Some(k) = queue.pop() {
+            if !seen.insert(k.clone()) {
+                continue;
+            }
+            if &k == key {
+                return true;
+            }
+            if let Some(info) = self.env.type_info(&k) {
+                for f in &info.fields {
+                    Self::records_in(&f.ty, &mut queue);
+                }
+            }
+        }
+        false
+    }
+
+    /// The records `ty` holds or points at, for the walk over what a root reaches.
+    fn records_in(ty: &Ty, out: &mut Vec<crate::types::TypeKey>) {
+        match ty {
+            Ty::Record(k) => out.push(k.clone()),
+            Ty::Union(ks) => out.extend(ks.iter().cloned()),
+            Ty::List(inner)
+            | Ty::Set(inner)
+            | Ty::Map(inner)
+            | Ty::Collection(inner)
+            | Ty::Option(inner) => Self::records_in(inner, out),
+            Ty::Result(ok, err) => {
+                Self::records_in(ok, out);
+                Self::records_in(err, out);
+            }
+            _ => {}
+        }
+    }
+}

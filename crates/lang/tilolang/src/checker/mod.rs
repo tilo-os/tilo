@@ -2318,6 +2318,7 @@ impl Checker<'_> {
                 ),
             );
         }
+        self.refuse_who_acted(&key, &f, value, span);
         if self.st.written == Written::Program {
             self.program_edit(base, &key, &f, op, value, span);
             return;

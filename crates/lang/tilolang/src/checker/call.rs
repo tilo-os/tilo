@@ -1384,6 +1384,7 @@ impl Checker<'_> {
                     ),
                 );
             }
+            self.refuse_who_acted(key, f, &a.value, a.value.span);
             let v = self.expr_as(&a.value, &f.ty);
             let (imp, c) = store_op(&f.ty, Imp::RecSetI, Imp::RecSetF, Imp::RecSetH);
             stmts.push(Stmt::Eval(Ex::host(

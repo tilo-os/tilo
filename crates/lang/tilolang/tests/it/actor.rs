@@ -93,4 +93,54 @@ view v(m: Message) {{\n    text(m.author.name())\n    text(\"by {{m.author}}\")\
             "only an action may queue a block"
         );
     }
+
+    phase an_action_does_not_take_who_acted;
+    {
+        // A workspace record's `author` is who did it, and only `invoker` writes it.
+        const ROOM: &str = "type Message {\n    text: Text\n    author: Actor\n}\ntype Room {\n    name: Text\n    messages: Collection<Message>\n}\nroot room: Room\nview room_page(r: Room) {\n    text(r.name)\n}\ndefault view room_page for Room\n";
+        assert_eq!(
+            codes(&format!(
+                "{ROOM}action post(r: Room, who: Actor) {{\n    r.messages.insert(Message(text: \"hi\", author: who))\n}}"
+            )),
+            vec!["E154"],
+            "a record's author is `invoker`, never the member a caller names"
+        );
+        assert_eq!(
+            codes(&format!(
+                "{ROOM}action claim(m: Message, who: Actor) {{\n    m.author = who\n}}"
+            )),
+            vec!["E154"],
+            "and writing it by assignment is the same hole"
+        );
+        // The same action with `invoker` is what the language asks for.
+        assert!(
+            codes(&format!(
+                "{ROOM}action post(r: Room) {{\n    r.messages.insert(Message(text: \"hi\", author: invoker))\n}}"
+            ))
+            .is_empty(),
+            "the actor read in the body"
+        );
+    }
+
+    phase a_parameter_names_the_member_the_change_is_about;
+    {
+        // Whom a task is for: another member, not who assigned it.
+        assert_eq!(
+            codes(
+                "type Task {\n    title: Text\n    assignee: Option<Actor>\n}\nroot tasks: Task\nview tasks_page(t: Task) {\n    text(t.title)\n}\ndefault view tasks_page for Task\naction assign(t: Task, who: Option<Actor>) {\n    t.assignee = who\n}"
+            ),
+            Vec::<String>::new(),
+            "`assignee` names the member a change is about"
+        );
+        // How this device plays someone: its person's own setting, not the workspace's record of
+        // who did something.
+        assert_eq!(
+            codes(
+                "type Hearing {\n    people: Collection<Heard>\n}\ntype Heard {\n    who: Actor\n    percent: Int\n}\ndevice root hearing: Hearing\nview hearing_page(h: Hearing) {\n    text(h.people.len().to_text())\n}\ndefault view hearing_page for Hearing\naction set_hearing(h: Hearing, who: Actor, percent: Int) {\n    h.people.insert(Heard(who: who, percent: percent))\n}"
+            ),
+            Vec::<String>::new(),
+            "a device's own record of a person is not who acted"
+        );
+    }
+
 }
