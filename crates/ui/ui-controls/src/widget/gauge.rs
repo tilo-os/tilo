@@ -216,14 +216,7 @@ impl<'a> ProgressRingFace<'a> {
 
     fn fill_colour(&self, theme: &Theme) -> Color {
         match self.fill {
-            RingFill::Progress => {
-                let colors = &theme.tokens.colors;
-                tilo_ui_base::tokens::colors::value_fill_on(
-                    colors.intent.accent_ink,
-                    colors.surfaces.content,
-                    colors.intent.value_track,
-                )
-            }
+            RingFill::Progress => theme.tokens.colors.intent.value_fill,
             #[allow(
                 clippy::cast_possible_truncation,
                 reason = "a 0..=1 fraction narrows to the thresholds' f32 exactly enough"

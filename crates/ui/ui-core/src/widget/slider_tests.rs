@@ -696,31 +696,36 @@ fn keys_and_reduced_motion_land_the_thumb() {
 }
 
 /// What shows a value is its fill and, on a slider, its thumb: each stands at the non-text floor
-/// against the ground it is set on, and the fill against the track beside it, on every ground a
-/// card or a panel re-points. The unfilled track is decorative under WCAG 1.4.11, since the fill
-/// already shows the value, so it stays a faint interior and is not held to the floor.
+/// against the ground it is set on, and the fill against the empty track beside it, on every
+/// ground a card or a panel re-points, in every shipped theme.
 #[test]
 fn a_value_reads_by_its_fill_and_thumb_on_every_ground() {
     use tilo_ui_base::a11y::contrast_ratio;
+    use tilo_ui_base::theme::ALL_PRESETS_FOR_TEST;
     use tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST as FLOOR;
     let mut failures = Vec::new();
-    for theme in [Theme::dark(), Theme::light(), Theme::high_contrast()] {
+    for theme in ALL_PRESETS_FOR_TEST.iter().map(|f| f()) {
         let s = &theme.tokens.colors.surfaces;
         for ground in [s.content, s.raised, s.sidebar, s.overlay] {
             let on = theme.on_ground(ground);
             let c = &on.tokens.colors;
-            let fill = c.intent.value_fill;
-            let (thumb, ring) = thumb_colors(&on, fill, c.surfaces.raised);
+            let empty = empty_track(&on);
+            let filled = c.intent.value_fill;
+            let (thumb, ring) = thumb_colors(&on, filled, empty);
             let thumb_seen = contrast_ratio(thumb, ground).max(contrast_ratio(ring, ground));
             for (what, ratio) in [
-                ("fill on its ground", contrast_ratio(fill, ground)),
+                ("fill on its ground", contrast_ratio(filled, ground)),
                 (
-                    "fill on a progress track",
-                    contrast_ratio(fill, c.intent.value_track),
+                    "the shared value fill on a progress track",
+                    contrast_ratio(c.intent.value_fill, c.intent.value_track),
                 ),
                 (
-                    "fill on a slider track",
-                    contrast_ratio(fill, c.surfaces.raised),
+                    "the shared value fill on its ground",
+                    contrast_ratio(c.intent.value_fill, ground),
+                ),
+                (
+                    "fill on the empty slider track",
+                    contrast_ratio(filled, empty),
                 ),
                 ("thumb on its ground", thumb_seen),
             ] {
@@ -733,6 +738,103 @@ fn a_value_reads_by_its_fill_and_thumb_on_every_ground() {
     assert!(
         failures.is_empty(),
         "values that do not read:\n  {}",
+        failures.join("\n  ")
+    );
+}
+
+/// Every part of a slider a person reads clears the non-text floor against what it sits on, in
+/// every shipped theme and on every ground a host re-points: the empty track on its ground, the
+/// fill on the empty track and on the ground, and each stop on the half it falls in. The empty
+/// track is where a person presses, so its extent is the control, not decoration (WCAG 1.4.11).
+/// The ratios are measured from the painted frame, in RGB, not recomputed from the tokens.
+#[test]
+fn a_sliders_track_fill_and_stops_read_on_every_ground() {
+    use tilo_ui_base::a11y::contrast_ratio;
+    use tilo_ui_base::offscreen::OffscreenRenderer;
+    use tilo_ui_base::theme::ALL_PRESETS_FOR_TEST;
+    use tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST as FLOOR;
+    const WIDTH: u32 = 200;
+    const HEIGHT: u32 = 30;
+    // A slider held in the middle: the left half is the fill, the right the empty track, and one
+    // stop falls on each, clear of the knob's disc.
+    const STOPS: [f64; 2] = [0.25, 0.75];
+    let mut renderer = OffscreenRenderer::new(WIDTH, HEIGHT);
+    let mut failures = Vec::new();
+    for theme in ALL_PRESETS_FOR_TEST.iter().map(|f| f()) {
+        let s = &theme.tokens.colors.surfaces;
+        for (ground_name, ground) in [
+            ("content", s.content),
+            ("raised", s.raised),
+            ("sidebar", s.sidebar),
+            ("overlay", s.overlay),
+        ] {
+            let on = theme.on_ground(ground);
+            let face = SliderFace::new(
+                Rect::new(0.0, 0.0, f64::from(WIDTH), f64::from(HEIGHT)),
+                0.5,
+            );
+            let track = face.track_rect();
+            let mut scene = Scene::new();
+            Slider::paint(&mut scene, Affine::IDENTITY, &on, &face);
+            paint_stops(&mut scene, Affine::IDENTITY, &on, &face, &STOPS);
+            let seen = renderer.render(&scene, ground);
+            let at = |fraction: f64| -> u32 {
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a fraction of a positive track width, floored and inside the frame"
+                )]
+                let x = (track.x0 + fraction * track.width()).floor() as u32;
+                x
+            };
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "the track's centre row, a positive pixel inside the frame"
+            )]
+            let y = track.center().y.floor() as u32;
+            let pixel = |x: u32, y: u32| {
+                let (red, green, blue, _) = OffscreenRenderer::sample(&seen, WIDTH, x, y);
+                vello::peniko::Color::from_rgb8(red, green, blue)
+            };
+            let ground_px = pixel(1, 1);
+            let empty_px = pixel(at(0.9), y);
+            let fill_px = pixel(at(0.1), y);
+            let passed_px = pixel(at(STOPS[0]), y);
+            let ahead_px = pixel(at(STOPS[1]), y);
+            let ratios = [
+                (
+                    "empty track on its ground",
+                    contrast_ratio(empty_px, ground_px),
+                ),
+                ("fill on the empty track", contrast_ratio(fill_px, empty_px)),
+                ("fill on its ground", contrast_ratio(fill_px, ground_px)),
+                (
+                    "passed stop on the fill",
+                    contrast_ratio(passed_px, fill_px),
+                ),
+                (
+                    "ahead stop on the empty track",
+                    contrast_ratio(ahead_px, empty_px),
+                ),
+            ];
+            println!(
+                "{} {ground_name}: empty {:.2} fill/track {:.2} fill/ground {:.2} passed {:.2} ahead {:.2}",
+                theme.name, ratios[0].1, ratios[1].1, ratios[2].1, ratios[3].1, ratios[4].1
+            );
+            for (what, ratio) in ratios {
+                if ratio < FLOOR {
+                    failures.push(format!(
+                        "{} on {ground_name}: {what} only {ratio:.2}:1",
+                        theme.name
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "sliders that do not read:\n  {}",
         failures.join("\n  ")
     );
 }

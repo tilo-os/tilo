@@ -612,8 +612,11 @@ impl Theme {
         c.text_tertiary = on.ink_tertiary;
         c.intent.selection = c.selected_on(ground);
         c.intent.selection_hover = c.lift_on(ground, 0.5);
-        c.intent.value_fill =
-            crate::tokens::colors::value_fill_on(c.intent.accent_ink, ground, c.intent.selection);
+        c.intent.value_fill = crate::tokens::colors::value_fill_on(
+            c.intent.accent_ink,
+            ground,
+            c.empty_value_track_on(ground),
+        );
         c.intent.value_track = crate::tokens::colors::value_track_on(
             c.surfaces.raised,
             ground,
@@ -1414,10 +1417,10 @@ mod tests {
                             base.name
                         );
                     }
-                    let track = contrast_ratio(c.intent.value_fill, c.intent.selection);
+                    let track = contrast_ratio(c.intent.value_fill, c.empty_value_track_on(ground));
                     assert!(
                         track >= NON_TEXT_MIN_CONTRAST - 0.01,
-                        "{}: value_fill reaches only {track:.2}:1 on its track on the {ground_name} ground",
+                        "{}: value_fill reaches only {track:.2}:1 on the empty track on the {ground_name} ground",
                         base.name
                     );
                     assert!(

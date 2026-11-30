@@ -881,7 +881,10 @@ impl Slider {
         }
         let track_rect = face.track_rect();
         let track_radius = track_rect.height() / 2.0;
-        let unfilled = theme.tokens.colors.surfaces.raised;
+        // The empty track reads as a control at the non-text floor against the ground it
+        // stands on, never as a faint well: a slider's extent is where a person presses. The
+        // fill is the shared value fill, set to read against that track and the ground.
+        let unfilled = empty_track(theme);
         let filled = theme.tokens.colors.intent.value_fill;
         let track_shape = RoundedRect::from_rect(track_rect, track_radius);
         scene.fill(
@@ -982,8 +985,16 @@ pub fn paint_stops(
     fractions: &[f64],
 ) {
     let track = face.track_rect();
-    let passed = theme.tokens.colors.surfaces.raised;
-    let ahead = theme.tokens.colors.text_tertiary;
+    let colors = &theme.tokens.colors;
+    // The empty track and the fill are both held to the non-text floor against what they sit
+    // on, so a stop reads whichever side of the knob it falls: a passed one is the empty track
+    // cut out of the fill, an ahead one the tertiary ink stepped off the empty track.
+    let passed = empty_track(theme);
+    let ahead = colors.ink_on(
+        passed,
+        colors.text_tertiary,
+        tilo_ui_base::tokens::colors::NON_TEXT_MIN_CONTRAST,
+    );
     let y = track.center().y;
     let radius = track.height() / 4.0;
     // Stops closer than a dot apart read as one: a long history stays a row of dots, not a bar.
@@ -1056,6 +1067,17 @@ fn readout_bleed(theme: &Theme) -> vello::kurbo::Insets {
     let chip = Rect::new(0.0, 0.0, 1.0, 1.0);
     let painted = crate::widget::tooltip::chip_paint_bounds(chip, theme);
     painted - chip
+}
+
+/// The empty part of a slider's track: the raised tone made legible at the non-text floor against
+/// the ground the slider stands on. A host re-points the theme at that ground
+/// ([`Theme::on_ground`]), so `surfaces.content` is the page, the raised well or the overlay under
+/// the slider.
+fn empty_track(theme: &Theme) -> vello::peniko::Color {
+    theme
+        .tokens
+        .colors
+        .empty_value_track_on(theme.tokens.colors.surfaces.content)
 }
 
 /// The thumb's fill and ring over a track whose halves are `filled` and

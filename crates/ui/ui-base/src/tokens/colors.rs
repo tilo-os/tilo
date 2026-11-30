@@ -36,11 +36,11 @@ pub fn mix8(a: Color, b: Color, t: f32) -> Color {
 /// the ground: a focused slider's ring never merges with its own fill.
 const VALUE_FILL_STEP: f32 = 0.1;
 
-/// [`Intents::value_fill`] on `ground` beside `track` (the lift a bar's unfilled part
-/// is): the accent hue a step from [`Intents::accent_ink`] toward the ground, where it is
-/// the accent's own brightness, so a slider, a progress bar and a finished step read as the
-/// same blue as the primary button. Where that misses the non-text contrast floor against
-/// either, a step the other way, stepped on until it clears it.
+/// [`Intents::value_fill`] on `ground` beside `track` (the empty track a slider's fill sits in,
+/// [`Colors::empty_value_track_on`]): the accent hue a step from [`Intents::accent_ink`] toward
+/// the ground, where it is the accent's own brightness, so a slider, a progress bar and a
+/// finished step read as the same blue as the primary button. Where that misses the non-text
+/// contrast floor against either, a step the other way, stepped on until it clears it.
 pub fn value_fill_on(accent_ink: Color, ground: Color, track: Color) -> Color {
     use crate::a11y::contrast_ratio;
     let ink = Oklch::from_color(accent_ink);
@@ -308,7 +308,8 @@ pub struct Intents {
     /// A value that is neither on nor an action: a slider's filled track, a progress bar,
     /// a gauge, a spinner, a chart's default series, a finished step. The accent as a
     /// mark ([`Self::accent_ink`]), held to the non-text contrast floor on the ground it
-    /// stands on; never the text colour, so a filled bar never reads as a black slab.
+    /// stands on and on a slider's empty track ([`Colors::empty_value_track_on`]); never the
+    /// text colour, so a filled bar never reads as a black slab.
     pub value_fill: Color,
     /// The unfilled part of a progress indicator (a bar, a ring, a gauge): one light neutral
     /// lift of the ground, the same under every one of them. What reads is the fill on it.
@@ -785,6 +786,12 @@ impl Colors {
                     )
                 }
             };
+        // A value's fill reads on the ground it stands on and on the empty track of a slider,
+        // which is where a person presses; the track is the raised tier held at the non-text
+        // floor against that ground.
+        let empty_value_track =
+            Self::step_out_until_legible(n(ladder.raised), content, NON_TEXT_MIN_CONTRAST);
+        let value_fill = value_fill_on(accent_ink, content, empty_value_track);
         let on_state = on_state_tone(palette);
         let lift = |t: f32, tinted: bool| {
             let (c, h) = if tinted {
@@ -834,16 +841,11 @@ impl Colors {
                 accent_ink,
                 on_state: oklch(on_state.lightness, on_state.chroma, ON_STATE_HUE),
                 on_state_mark: Color::WHITE,
-                value_fill: value_fill_on(accent_ink, content, lift(1.0, true)),
+                value_fill,
                 value_track: value_track_on(
                     n(ladder.raised),
                     content,
-                    &[
-                        value_fill_on(accent_ink, content, lift(1.0, true)),
-                        success,
-                        warning,
-                        danger,
-                    ],
+                    &[value_fill, success, warning, danger],
                 ),
                 selection: lift(1.0, true),
                 selection_hover: lift(0.5, false),
@@ -1101,6 +1103,15 @@ impl Colors {
         };
         let raised = Oklch::from_color(self.surfaces.raised);
         oklch(l, raised.c, raised.h)
+    }
+
+    /// The empty part of a value control's track on `ground`: [`Surfaces::raised`] held to the
+    /// non-text contrast floor against that ground. A slider's empty track is where a person
+    /// presses, so its extent is the control, not a decorative well; [`Intents::value_fill`] is
+    /// set to read against it.
+    #[must_use]
+    pub fn empty_value_track_on(&self, ground: Color) -> Color {
+        self.ink_on(ground, self.raised_on(ground), NON_TEXT_MIN_CONTRAST)
     }
 
     /// Ink tiers for content on [`Surfaces::content`] — the theme's own text tiers, since

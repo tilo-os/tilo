@@ -52,9 +52,13 @@ no appearance to get wrong.
   a moment lights the window's outline along that whole edge in secondary
   ink, primary ink while dragging, with the window's size in a chip beside
   it that fades once let go. Nothing marks an edge at rest.
-- **Slider and progress:** the value is the inverted fill (`intent.inverted`)
-  on a lift of the ground, never the text colour. A filled track and an on
-  switch are one family: both say what the control holds.
+- **Slider and progress:** the value is the accent as a mark
+  (`intent.value_fill`), held to the non-text floor on the ground and, on a
+  slider, on the empty track it sits in (`Colors::empty_value_track_on`);
+  never the text colour. A slider's empty track is the raised tier held at that
+  floor against the ground, because its extent is where a person presses. A
+  filled track and an on switch are one family: both say what the control
+  holds, and a progress bar and a slider share the one fill.
 - **Buttons:** primary is `intent.inverted` with `intent.on_inverted` as its
   label, its hover and pressed steps taken toward the ground; secondary the
   raised level; quiet (`ButtonRole::Plain`) has no fill and lifts on hover;
