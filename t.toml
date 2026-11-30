@@ -8386,8 +8386,11 @@ default = false
 # a developer. Its build is exactly the one `t run -p tilolang-cli --bin tilolang` and `t cargo
 # build -p tilolang-cli` ask for, with the seeds `[cargo_builds]` gives those, so an agent's run
 # after an edit starts on the build kept here and compiles only the crates the edit reached. Built
-# of main's newest head before anyone asks (`warm`): unwarmed, every session's first run of the tool
-# after main moved compiled some 90 crates, three to five minutes.
+# on every head of main its change reaches (`main`), not only the newest one every few minutes
+# (`warm`): a third of main's commits move one of its 159 crates, so a session starting from a head
+# no build was made of compiled some 80 crates, four to five minutes, before its first lint. Built
+# there, an app lint from any head of main finds this check's output by its key, and an edit to an
+# app's .tl files compiles nothing.
 [[check]]
 name = "tilolang-cli-binary"
 egress = { to = ["code.tilo.so:443"], pinned = true }
@@ -8395,7 +8398,7 @@ run = "cargo build --locked -p tilolang-cli --bin tilolang"
 cargo = "build --locked -p tilolang-cli --bin tilolang"
 needs = ["font-seed", "test-assets"]
 env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
-on = ["warm"]
+on = ["main", "warm"]
 outputs = ["/target/debug/tilolang"]
 # A native binary its x86_64 consumers run: built on an aarch64 worker, none of them could exec it.
 requires = ["arch=x86_64"]
