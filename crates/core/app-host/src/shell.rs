@@ -321,6 +321,11 @@ const STALL_DUMP_EVERY: std::time::Duration = std::time::Duration::from_secs(30)
 
 /// Tell who watches them that the call `asking` has not been answered for long, at most once
 /// every [`STALL_DUMP_EVERY`].
+///
+/// The dump is taken on a thread of its own: it walks and names every thread's stack, which
+/// takes the longer the more the daemon runs, and the thread that noticed the stall (the
+/// broker's, answering every other call of every shell and app) goes on answering meanwhile.
+/// A slow call is never made the reason every other one waits.
 pub(crate) fn dumped_stall(asking: &str) {
     let Some(told) = STUCK_CALLS.get() else {
         return;
@@ -335,7 +340,13 @@ pub(crate) fn dumped_stall(asking: &str) {
         }
         *last = Some(now);
     }
-    told(asking);
+    let (told, asking) = (Arc::clone(told), asking.to_owned());
+    if let Err(error) = std::thread::Builder::new()
+        .name("tilo-stall-dump".to_owned())
+        .spawn(move || told(&asking))
+    {
+        tracing::warn!(%error, "a stalled call's threads cannot be dumped");
+    }
 }
 
 /// The dispatch a shell's calls reach, and the caller they are made as there.
@@ -615,26 +626,32 @@ mod tests {
     use super::*;
 
     /// A shell's call that has not been answered for long tells who watches the stalls once, not
-    /// on every wait it says it still runs through: one stall is one thread dump.
+    /// on every wait it says it still runs through: one stall is one thread dump. The dump is
+    /// taken beside the thread that noticed the stall, which answers on while it runs.
     #[test]
-    fn a_stall_is_told_once() {
-        let told = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let counted = Arc::clone(&told);
-        watch_stuck_calls(Arc::new(move |_asking: &str| {
-            counted.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    fn a_stall_is_told_once_beside_the_caller() {
+        let (told, heard) = std::sync::mpsc::channel();
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let released = std::sync::Mutex::new(released);
+        watch_stuck_calls(Arc::new(move |asking: &str| {
+            let _ = told.send(asking.to_owned());
+            // A dump that takes long: the caller is not held for it.
+            let _ = lock(&released).recv();
         }));
         dumped_stall("a read of the workspace's layout");
         assert_eq!(
-            told.load(std::sync::atomic::Ordering::Acquire),
-            1,
+            heard.recv_timeout(std::time::Duration::from_secs(10)),
+            Ok("a read of the workspace's layout".to_owned()),
             "the stall is told where the daemon waits"
         );
         dumped_stall("the same stall, still running");
-        assert_eq!(
-            told.load(std::sync::atomic::Ordering::Acquire),
-            1,
+        assert!(
+            heard
+                .recv_timeout(std::time::Duration::from_millis(200))
+                .is_err(),
             "a stall that keeps saying it still runs is one stall"
         );
+        release.send(()).expect("the dump still runs");
     }
 
     /// A seat has one shell: its link is admitted once, and a second link for the same seat is
