@@ -803,10 +803,11 @@ readers = [
 
 [[cargo]]
 package = "tilo-app-package"
-# The native apps' manifests the tree packs, and the packages the default collection ships.
+# The native manifests the tree holds, and the packages the default collection ships.
 inputs = [
-  "examples/apps/*/tilo-app.toml",
-  "examples/apps/*/surface.toml",
+  "crates/desktop/phone/tilo-app.toml",
+  "crates/lang/tilolang-tilo/tests/native-chat/",
+  "os/tests/fixtures/poker/",
   "apps/tl/*/app.tl",
   "apps/tl/*/fleet.json",
   "crates/lang/*/tilo-runtime.toml",
@@ -900,6 +901,7 @@ readers = [
   "crates/lang/tilolang-cli/src/describe.rs",
   "crates/lang/tilolang-cli/src/examples.rs",
   "crates/lang/tilolang-cli/src/action_routes.rs",
+  "crates/lang/tilolang-cli/src/package.rs",
 ]
 
 
@@ -1801,6 +1803,9 @@ inputs = [
   "os/usr/lib/systemd/system/tilo-firstboot.service",
   "os/components.toml",
   "tools/protocols/airdrop_sender.py",
+  # The native part test installs the package `tilolang new --native` writes, its app read from
+  # the template here.
+  "crates/lang/tilo-app-builder/templates/tl/native/app.tl",
   # The tilolang apps a development session seeds.
   "apps/tl/tasks/",
   "apps/tl/chat/",
@@ -1851,6 +1856,7 @@ readers = [
   "crates/desktop/session/tests/shared_checklist_between_devices.rs",
   "crates/desktop/session/tests/theme_package.rs",
   "crates/desktop/session/tests/theme_package_process.rs",
+  "crates/desktop/session/tests/native_part.rs",
 ]
 
 [[cargo]]

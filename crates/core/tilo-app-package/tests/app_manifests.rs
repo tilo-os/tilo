@@ -1,7 +1,8 @@
-//! The native apps' manifests the tree packs, checked against the production `pkg` schema, so a
-//! schema change that breaks an install breaks this suite first, and the tilolang packages the
-//! default collection ships. Every app needs a valid `tilo-app.toml` to be packable, installable,
-//! and launchable at all.
+//! The native manifests the tree holds, checked against the production `pkg` schema, so a schema
+//! change that breaks an install breaks this suite first, and the tilolang packages the default
+//! collection ships. Every app needs a valid `tilo-app.toml` to be packable, installable, and
+//! launchable at all. The phone is the native app that still ships; the native-chat and poker
+//! fixtures are the native paths the tests drive.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -19,10 +20,12 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
-/// The native apps the tree packs, each a directory under `examples/apps/` with its manifest,
-/// after checking the packages the default collection ships (`dist/apps/app-collections.toml`,
-/// which `os/scripts/pack-apps.sh`, `os/image/compile.sh` and the release read): each `tl-<name>`
-/// is the tilolang package in `apps/tl/<name>`, and one the collection names must exist.
+/// The native manifests the tree holds: the phone, the native app that still ships, and the
+/// native-chat and poker fixtures the native paths are tested with. Each is a directory with its
+/// manifest, checked after the packages the default collection ships
+/// (`dist/apps/app-collections.toml`, which `os/scripts/pack-apps.sh`, `os/image/compile.sh` and
+/// the release read): each `tl-<name>` is the tilolang package in `apps/tl/<name>`, and one the
+/// collection names must exist.
 fn app_dirs() -> Vec<PathBuf> {
     let collection = std::fs::read_to_string(repo_root().join("dist/apps/app-collections.toml"))
         .expect("the app collections read");
@@ -54,15 +57,18 @@ fn app_dirs() -> Vec<PathBuf> {
             "{entry} names no `so.tilo.` app id"
         );
     }
-    let examples = repo_root().join("examples/apps");
-    let mut native: Vec<PathBuf> = std::fs::read_dir(&examples)
-        .unwrap_or_else(|e| panic!("read {}: {e}", examples.display()))
-        .filter_map(Result::ok)
-        .map(|e| e.path())
-        .filter(|p| p.join("tilo-app.toml").is_file())
-        .collect();
-    assert!(!native.is_empty(), "the tree packs no native app");
-    native.sort();
+    let native: Vec<PathBuf> = vec![
+        repo_root().join("crates/desktop/phone"),
+        repo_root().join("crates/lang/tilolang-tilo/tests/native-chat"),
+        repo_root().join("os/tests/fixtures/poker"),
+    ];
+    for dir in &native {
+        assert!(
+            dir.join("tilo-app.toml").is_file(),
+            "{} has no native manifest",
+            dir.display()
+        );
+    }
     native
 }
 
@@ -172,12 +178,12 @@ tilo_test_env::scenario! {
     // no build knows is refused, never taken for a view. Browser is the one shipped app whose
     // window's page lives in its engine, so its device-bound windows and no other app's.
     {
-        let app = repo_root().join("examples/apps/counter");
+        let app = repo_root().join("crates/lang/tilolang-tilo/tests/native-chat");
         assert!(
             !load(&app).window_runs_on_its_device(),
-            "a counter's window is a view of a record"
+            "a chat's window is a view of a record"
         );
-        let src = std::fs::read_to_string(manifest_path(&app)).expect("the counter's manifest");
+        let src = std::fs::read_to_string(manifest_path(&app)).expect("the chat's manifest");
         let said = src.replacen("[entrypoint]", "[entrypoint]\nwindow = \"device\"", 1);
         assert_ne!(said, src, "the manifest has an entrypoint to say it in");
         let manifest = Manifest::from_toml_str(&said).expect("the manifest decodes");
@@ -224,10 +230,15 @@ tilo_test_env::scenario! {
 
             let has_net_ns = m.sandbox.namespaces.iter().any(|n| n == "net");
             match m.sandbox.net.mode {
-                NetMode::Off => assert!(
+                // Off applies no network at all, and Host shares the host's namespace: neither
+                // keeps a network namespace of its own. Every other mode isolates the app's
+                // network, so its manifest must carry one.
+                NetMode::Off | NetMode::Host => assert!(
                     !has_net_ns,
-                    "{}: net.mode=off but `net` is in namespaces — the manifest claims isolation it does not apply",
-                    dir.display()
+                    "{}: net.mode={} but `net` is in namespaces — the manifest claims a \
+                     namespace of its own it does not apply",
+                    dir.display(),
+                    m.sandbox.net.mode.as_str()
                 ),
                 _ => assert!(
                     has_net_ns,
