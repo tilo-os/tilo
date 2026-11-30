@@ -198,7 +198,7 @@ deny = [
     # constructions live in one reviewed crate, tilo-seal; every other
     # workspace crate seals through its typed API. The other wrappers are the
     # upstream libraries that own their whole construction (Noise, MLS, SSH,
-    # iroh, ...) and tilo-crypto's PBKDF2, which Apple's iCloud SRP-6a sign-in
+    # iroh, ...) and the iCloud source's PBKDF2, which Apple's SRP-6a sign-in
     # fixes. A new upstream user is added here after review.
     { crate = "aead", wrappers = ["aes-gcm", "ccm", "chacha20poly1305", "davey", "ssh-cipher"] },
     { crate = "aes", wrappers = ["aes-gcm", "davey", "librespot-audio", "librespot-core", "librespot-discovery", "pkcs5", "russh", "smb2", "ssh-cipher", "tilo-seal", "wacore", "wacore-libsignal"] },
@@ -224,7 +224,7 @@ deny = [
     { crate = "libcrux-hpke" },
     { crate = "libcrux-kem" },
     { crate = "orion" },
-    { crate = "pbkdf2", wrappers = ["bcrypt-pbkdf", "librespot-core", "pkcs5", "russh", "scrypt", "smb2", "tilo-crypto", "tilo-seal"] },
+    { crate = "pbkdf2", wrappers = ["bcrypt-pbkdf", "librespot-core", "pkcs5", "russh", "scrypt", "smb2", "tilo-cloud-source-icloud", "tilo-seal"] },
     { crate = "poly1305", wrappers = ["chacha20poly1305", "ssh-cipher"] },
     { crate = "salsa20", wrappers = ["russh", "scrypt"] },
     { crate = "scrypt", wrappers = ["davey", "pkcs5", "russh"] },
