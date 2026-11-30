@@ -60,6 +60,8 @@ mod ask;
 mod ask_banner;
 #[path = "automation.rs"]
 mod automation;
+#[path = "bar_panels.rs"]
+mod bar_panels;
 #[path = "canvas_ask.rs"]
 mod canvas_ask;
 #[path = "canvas_chrome.rs"]

@@ -35,7 +35,14 @@ view quick_settings_panel(fill_height: Bool, compact: Bool) {
     } else if let accessory = device.bluetooth.accessories.find(a -> a.address == page) {
         accessory.name
     } else { "Bluetooth accessory" }
-    ui.FloatingPanel(width: if not compact { 360.0 }, fill: compact, fill_height: fill_height) {
+    // The panel names itself as the roster's does: a screen reader announces the surface it
+    // stands in before the rows it holds.
+    ui.FloatingPanel(
+        width: if not compact { 360.0 },
+        fill: compact,
+        fill_height: fill_height,
+        label: "Quick settings",
+    ) {
         header: {
             row(gap: .related, align: .center, wrap: true) {
                 if page != "" {

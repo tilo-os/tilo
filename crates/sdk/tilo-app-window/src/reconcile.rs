@@ -652,7 +652,10 @@ fn room_giving_row(parent: &UiNode, child: &UiNode) -> bool {
 
 /// A component is its root: where the row gives its room to what stands beside it, a component
 /// whose built root lays parts out takes it as that primitive container would, at the narrowest and
-/// widest the call names. A button or a magnified dock tile keeps its own size.
+/// widest the call names. A button or a magnified dock tile keeps its own size, and so does a
+/// surface that names a width (`ui.FloatingPanel(width: 360)`, a dialog), which draws at that
+/// width and is placed by the row's own alignment: a row that hands it all its room leaves
+/// `distribute: .end` nothing to place it with, and the panel stands at the row's leading edge.
 fn fit_as_the_root(
     fit: &mut Fit,
     parent: &UiNode,
@@ -661,6 +664,7 @@ fn fit_as_the_root(
     gives_room: bool,
 ) {
     if gives_room
+        && number(child, "width").is_none()
         && crate::adapter::description_of(child).is_some()
         && room_giving_row(parent, child)
         && built.holds_parts()
@@ -3703,17 +3707,20 @@ mod tests {
         assert!(button[2] < 120.0, "{button:?}");
     }
 
-    /// A component that declares a width stands at it in a row: the room its root would take
-    /// reaches one that declares none, and never stretches the size one asked for. A face, which
-    /// lays out no parts, keeps its own size beside them.
+    /// A component that declares a width stands at it in a row, where the row's alignment puts
+    /// it: the room its root would take reaches one that declares none, and never fills the row a
+    /// declared width was to be placed in. A face, which lays out no parts, keeps its own size
+    /// beside them.
     #[test]
     fn a_component_keeps_the_width_it_declares() {
         let in_a_row = |child: UiNode, widget: &str| {
             let mut row = node("row", "row");
+            row.props
+                .insert("distribute".to_owned(), Value::text("end"));
             row.children = vec![child];
             let nodes = widgets_laid_out(&row, (1280, 400));
             let found = nodes.iter().find(|(name, _)| name == widget);
-            found.expect("the root is laid out").1[2]
+            found.expect("the root is laid out").1
         };
         let panel = |width: bool| {
             let mut panel = node("ui.FloatingPanel", "panel");
@@ -3723,16 +3730,20 @@ mod tests {
             panel
         };
         let declared = in_a_row(panel(true), "FloatingPanel");
-        assert!((declared - 480.0).abs() < 1.0, "{declared}");
+        assert!((declared[2] - 480.0).abs() < 1.0, "{declared:?}");
+        assert!(
+            (declared[0] + declared[2] - 1280.0).abs() < 1.0,
+            "the row's end places the panel that declares its width: {declared:?}"
+        );
         let free = in_a_row(panel(false), "FloatingPanel");
-        assert!(free > 1200.0, "{free}");
+        assert!(free[2] > 1200.0, "{free:?}");
         let mut magnified = node("ui.Magnify", "tile");
         magnified.props.insert("zoom".to_owned(), Value::Float(1.2));
         let mut face = node("ui.Button", "face");
         face.props.insert("label".to_owned(), Value::text("Item"));
         magnified.children = vec![face];
         let tile = in_a_row(magnified, "Magnify");
-        assert!(tile < 200.0, "a face keeps its own size: {tile}");
+        assert!(tile[2] < 200.0, "a face keeps its own size: {tile:?}");
     }
 
     /// A container that forgets to say it lays parts out would hug in a row quietly: the roots a
