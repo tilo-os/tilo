@@ -372,7 +372,10 @@ view calculator_face(
     } else { set(fresh, fresh) }
     split(side: .trailing, collapse: .stack) {
         primary(min: 18rem) {
-            stack(gap: .section) {
+            // The face reads at one width however wide the pane is: a keypad stretched across a
+            // desktop's pane is a band of wide gaps, and a calculator's keys read at a hand's
+            // width.
+            stack(gap: .section, max: 360dp) {
                 display(expr, out, typed, valid, why, commit, answer)
                 keys(expr, memory, fresh, value, valid, commit)
             }
@@ -403,25 +406,11 @@ view display(
     // of it met, as the calculator that read it does.
     ui.TextInput(text: if valid { out } else { why }, read_only: true, placeholder: "Result")
     row(gap: .tight) {
-        ui.Button(
-            "Copy expression",
-            icon: .copy,
-            icon_only: true,
-            key: "Ctrl+Shift+C",
-            role: .secondary,
-            size: .small,
-        ) {
+        ui.Button("Copy expression", icon: .copy, icon_only: true, role: .secondary, size: .small) {
             on press: copy_text(typed)
         }
         if valid {
-            ui.Button(
-                "Copy result",
-                icon: .copy,
-                icon_only: true,
-                key: "Ctrl+C",
-                role: .secondary,
-                size: .small,
-            ) {
+            ui.Button("Copy result", icon: .copy, icon_only: true, role: .secondary, size: .small) {
                 on press: copy_text(out)
             }
         }
@@ -431,7 +420,10 @@ view display(
     }
 }
 
-/// The memory keys, and the number the calculator remembers.
+/// The memory keys, the number the calculator remembers, the scientific functions and the
+/// keypad. The functions stand in cells of one size above the keys, wrapping whole at the width
+/// the pane gives them; the keypad's keys share the pane's width in four equal columns, up to the
+/// width a calculator reads at, so AC and the backspace line up with the digits.
 view keys(
     expr: State<Text>,
     memory: State<Float>,
@@ -445,6 +437,7 @@ view keys(
             "M+",
             role: .secondary,
             size: .small,
+            fill: 1.0,
             enabled: valid,
             description: "The expression is no number yet",
         ) {
@@ -454,173 +447,181 @@ view keys(
             "M−",
             role: .secondary,
             size: .small,
+            fill: 1.0,
             enabled: valid,
             description: "The expression is no number yet",
         ) {
             on press: set(memory, memory - value)
         }
-        ui.Button("MR", role: .secondary, size: .small) {
+        ui.Button("MR", role: .secondary, size: .small, fill: 1.0) {
             on press: set(expr, begun(expr, said(memory), fresh)).then(set(fresh, false))
         }
-        ui.Button("MC", role: .secondary, size: .small) {
+        ui.Button("MC", role: .secondary, size: .small, fill: 1.0) {
             on press: set(memory, 0.0)
         }
-        spacer
-        if memory != 0.0 {
-            ui.Text("M {said(memory)}", role: .caption, secondary: true, numeric: true)
+    }
+    if memory != 0.0 {
+        ui.Text("M {said(memory)}", role: .caption, secondary: true, numeric: true)
+    }
+    // A function key takes the width its label needs, and no other: a cell of one size, so the
+    // functions read as a grid, and a row that does not hold them all wraps the rest whole.
+    row(gap: .tight, wrap: true) {
+        ui.Button("(", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "(", fresh)).then(set(fresh, false))
+        }
+        ui.Button(")", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, expr + ")").then(set(fresh, false))
+        }
+        ui.Button("π", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "pi", fresh)).then(set(fresh, false))
+        }
+        ui.Button("e", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "e", fresh)).then(set(fresh, false))
+        }
+        ui.Button("sin", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "sin(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("cos", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "cos(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("tan", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "tan(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("ln", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "ln(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("log", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "log10(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("√", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "sqrt(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("asin", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "asin(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("acos", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "acos(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("atan", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "atan(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("^", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, expr + "^").then(set(fresh, false))
+        }
+        ui.Button("x²", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, squared(expr)).then(set(fresh, false))
+        }
+        ui.Button("1/x", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, reciprocal(expr)).then(set(fresh, false))
+        }
+        ui.Button("|x|", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "abs(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("ⁿ√", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "root(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("eˣ", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "exp(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("sinh", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "sinh(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("cosh", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "cosh(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("tanh", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "tanh(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("Γ", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "gamma(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("∫", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "int(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("mod", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "mod(", fresh)).then(set(fresh, false))
+        }
+        ui.Button("!", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, expr + "!").then(set(fresh, false))
+        }
+        ui.Button("±", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, negated(expr)).then(set(fresh, false))
+        }
+        ui.Button(",", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, expr + ",").then(set(fresh, false))
+        }
+        ui.Button("ans", role: .key, min: 5rem, max: 5rem) {
+            on press: set(expr, begun(expr, "ans", fresh)).then(set(fresh, false))
         }
     }
-    // The functions a scientific calculator adds stand in a strip of their own that scrolls
-    // sideways: a phone keeps four columns of finger-sized keys for the numbers, and a
-    // function is a flick away rather than a cell too narrow to press.
-    scroll(across: true) {
-        row(gap: .tight) {
-            ui.Button("(", role: .key) {
-                on press: set(expr, begun(expr, "(", fresh)).then(set(fresh, false))
-            }
-            ui.Button(")", role: .key) {
-                on press: set(expr, expr + ")").then(set(fresh, false))
-            }
-            ui.Button("π", role: .key) {
-                on press: set(expr, begun(expr, "pi", fresh)).then(set(fresh, false))
-            }
-            ui.Button("e", role: .key) {
-                on press: set(expr, begun(expr, "e", fresh)).then(set(fresh, false))
-            }
-            ui.Button("sin", role: .key) {
-                on press: set(expr, begun(expr, "sin(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("cos", role: .key) {
-                on press: set(expr, begun(expr, "cos(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("tan", role: .key) {
-                on press: set(expr, begun(expr, "tan(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("ln", role: .key) {
-                on press: set(expr, begun(expr, "ln(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("log", role: .key) {
-                on press: set(expr, begun(expr, "log10(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("√", role: .key) {
-                on press: set(expr, begun(expr, "sqrt(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("asin", role: .key) {
-                on press: set(expr, begun(expr, "asin(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("acos", role: .key) {
-                on press: set(expr, begun(expr, "acos(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("atan", role: .key) {
-                on press: set(expr, begun(expr, "atan(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("^", role: .key) {
-                on press: set(expr, expr + "^").then(set(fresh, false))
-            }
-            ui.Button("x²", role: .key) {
-                on press: set(expr, squared(expr)).then(set(fresh, false))
-            }
-            ui.Button("1/x", role: .key) {
-                on press: set(expr, reciprocal(expr)).then(set(fresh, false))
-            }
-            ui.Button("|x|", role: .key) {
-                on press: set(expr, begun(expr, "abs(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("ⁿ√", role: .key) {
-                on press: set(expr, begun(expr, "root(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("eˣ", role: .key) {
-                on press: set(expr, begun(expr, "exp(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("sinh", role: .key) {
-                on press: set(expr, begun(expr, "sinh(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("cosh", role: .key) {
-                on press: set(expr, begun(expr, "cosh(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("tanh", role: .key) {
-                on press: set(expr, begun(expr, "tanh(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("Γ", role: .key) {
-                on press: set(expr, begun(expr, "gamma(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("∫", role: .key) {
-                on press: set(expr, begun(expr, "int(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("mod", role: .key) {
-                on press: set(expr, begun(expr, "mod(", fresh)).then(set(fresh, false))
-            }
-            ui.Button("!", role: .key) {
-                on press: set(expr, expr + "!").then(set(fresh, false))
-            }
-            ui.Button("±", role: .key) {
-                on press: set(expr, negated(expr)).then(set(fresh, false))
-            }
-            ui.Button(",", role: .key) {
-                on press: set(expr, expr + ",").then(set(fresh, false))
-            }
-            ui.Button("ans", role: .key) {
-                on press: set(expr, begun(expr, "ans", fresh)).then(set(fresh, false))
-            }
-        }
-    }
-    // The numbers and the four ways to work on them: four columns, each a finger's target.
-    grid(columns: 4, gap: .tight) {
-        ui.Button("AC", key: "Escape", role: .secondary) {
+    // The numbers and the four ways to work on them, in four equal columns: AC and the
+    // backspace stand in the same columns as the digits.
+    row(gap: .tight) {
+        ui.Button("AC", key: "Escape", role: .secondary, fill: 1.0) {
             on press: set(expr, "").then(set(fresh, false))
         }
-        ui.Button("Delete", icon: .delete, icon_only: true, role: .secondary) {
-            on press: set(expr, backspace(expr)).then(set(fresh, false))
+        stack(fill: 1.0, align: .center) {
+            ui.Button("Delete", icon: .delete, icon_only: true, role: .secondary) {
+                on press: set(expr, backspace(expr)).then(set(fresh, false))
+            }
         }
-        ui.Button("%", role: .key) {
+        ui.Button("%", role: .key, fill: 1.0) {
             on press: set(expr, expr + "%").then(set(fresh, false))
         }
-        ui.Button("÷", role: .key) {
+        ui.Button("÷", role: .key, fill: 1.0) {
             on press: set(expr, expr + "/").then(set(fresh, false))
         }
-        ui.Button("7", role: .key) {
+    }
+    row(gap: .tight) {
+        ui.Button("7", role: .key, fill: 1.0) {
             on press: set(expr, begun(expr, "7", fresh)).then(set(fresh, false))
         }
-        ui.Button("8", role: .key) {
+        ui.Button("8", role: .key, fill: 1.0) {
             on press: set(expr, begun(expr, "8", fresh)).then(set(fresh, false))
         }
-        ui.Button("9", role: .key) {
+        ui.Button("9", role: .key, fill: 1.0) {
             on press: set(expr, begun(expr, "9", fresh)).then(set(fresh, false))
         }
-        ui.Button("×", role: .key) {
+        ui.Button("×", role: .key, fill: 1.0) {
             on press: set(expr, expr + "*").then(set(fresh, false))
         }
-        ui.Button("4", role: .key) {
+    }
+    row(gap: .tight) {
+        ui.Button("4", role: .key, fill: 1.0) {
             on press: set(expr, begun(expr, "4", fresh)).then(set(fresh, false))
         }
-        ui.Button("5", role: .key) {
+        ui.Button("5", role: .key, fill: 1.0) {
             on press: set(expr, begun(expr, "5", fresh)).then(set(fresh, false))
         }
-        ui.Button("6", role: .key) {
+        ui.Button("6", role: .key, fill: 1.0) {
             on press: set(expr, begun(expr, "6", fresh)).then(set(fresh, false))
         }
-        ui.Button("−", role: .key) {
+        ui.Button("−", role: .key, fill: 1.0) {
             on press: set(expr, expr + "-").then(set(fresh, false))
         }
-        ui.Button("1", role: .key) {
+    }
+    row(gap: .tight) {
+        ui.Button("1", role: .key, fill: 1.0) {
             on press: set(expr, begun(expr, "1", fresh)).then(set(fresh, false))
         }
-        ui.Button("2", role: .key) {
+        ui.Button("2", role: .key, fill: 1.0) {
             on press: set(expr, begun(expr, "2", fresh)).then(set(fresh, false))
         }
-        ui.Button("3", role: .key) {
+        ui.Button("3", role: .key, fill: 1.0) {
             on press: set(expr, begun(expr, "3", fresh)).then(set(fresh, false))
         }
-        ui.Button("+", role: .key) {
+        ui.Button("+", role: .key, fill: 1.0) {
             on press: set(expr, expr + "+").then(set(fresh, false))
         }
-        ui.Button("00", role: .key) {
+    }
+    row(gap: .tight) {
+        ui.Button("00", role: .key, fill: 1.0) {
             on press: set(expr, begun(expr, "00", fresh)).then(set(fresh, false))
         }
-        ui.Button("0", role: .key) {
+        ui.Button("0", role: .key, fill: 1.0) {
             on press: set(expr, begun(expr, "0", fresh)).then(set(fresh, false))
         }
-        ui.Button(".", role: .key) {
+        ui.Button(".", role: .key, fill: 1.0) {
             on press: set(expr, begun(expr, ".", fresh)).then(set(fresh, false))
         }
         ui.Button(
@@ -628,6 +629,7 @@ view keys(
             role: .primary,
             enabled: valid,
             description: "The expression is no number yet",
+            fill: 1.0,
         ) {
             on press: commit
         }
