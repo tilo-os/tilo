@@ -28,8 +28,8 @@ mode = "off"
 [sandbox.portals]
 
 [sandbox.services]
-collab = "optional@69"
-tilo-fs = "optional@69"
+collab = "optional@71"
+tilo-fs = "optional@71"
 
 [entrypoint]
 bin = "bin/poker"

@@ -101,12 +101,12 @@ pub const MAX_PACKET: usize = 96 * 1024;
 /// higher version, and a side of another build answers the mismatch by name instead of reading
 /// the bytes as its own message. The messages' layout is pinned under this number
 /// (`tools/policy/stored_layouts.toml`, "process link"): a change to one fails until it is raised.
-pub const VERSION: u8 = 8;
+pub const VERSION: u8 = 9;
 
 /// The link version [`SPOKEN_SINCE_RUNTIME_INTERFACE`] is for: always [`VERSION`], which this
 /// build fails to compile without, so raising the link's version names the runtime interface
 /// version its apps start at in the same change.
-pub const SPOKEN_SINCE_VERSION: u8 = 8;
+pub const SPOKEN_SINCE_VERSION: u8 = 9;
 
 /// The first runtime interface version whose apps all speak link [`VERSION`]. An app runs on the
 /// tilolang runtime it was built with, and that runtime's process is the other side of this
@@ -118,9 +118,9 @@ pub const SPOKEN_SINCE_VERSION: u8 = 8;
 /// starting and never answering.
 ///
 /// Raising the link's version raises the runtime interface's version past the one it landed at
-/// and sets this to that new version: version 8 landed while the runtime interface was at 68, so
-/// 69 is the first whose every app speaks it.
-pub const SPOKEN_SINCE_RUNTIME_INTERFACE: u32 = 69;
+/// and sets this to that new version: version 9 landed while the runtime interface was at 70, so
+/// 71 is the first whose every app speaks it.
+pub const SPOKEN_SINCE_RUNTIME_INTERFACE: u32 = 71;
 
 const _: () = assert!(
     SPOKEN_SINCE_VERSION == VERSION,

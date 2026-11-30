@@ -811,3 +811,17 @@ types = [
   "tilo-workspace-service/src/workspaces/peer_parts.rs:AppendingChange",
   "tilo-workspace-service/src/workspaces/document_format.rs:LogChange",
 ]
+
+[[layout]]
+format = "process link"
+version = 9
+digest = "ed6491bff1a57e10"
+what = """every packet on a process link: the daemon's and a session's to a tilolang process or window (ToProcess, among them an instance's request, which says whether it runs a member's page on its own memory alone, whose installed apps, workspace content and providers' packages travel sealed beside it, a workspace's content when it moves, the workspace's members when they move, and a spare window's binding), its answers (FromProcess), the device's processes link (ToDevice, FromDevice) and an origin connector's (Ready, Attach)"""
+types = [
+  "tilo-runtime-portal/src/process_link.rs:ToProcess",
+  "tilo-runtime-portal/src/process_link.rs:FromProcess",
+  "tilo-runtime-portal/src/device_processes.rs:ToDevice",
+  "tilo-runtime-portal/src/device_processes.rs:FromDevice",
+  "tilo-runtime-portal/src/origin_connector.rs:Ready",
+  "tilo-runtime-portal/src/origin_connector.rs:Attach",
+]
