@@ -1,5 +1,5 @@
 //! A governance change names the action it carries out
-//! ([`tilo_peer_state::ActionStamp`]): its verb, who decided it, and the
+//! (an action stamp): its verb, who decided it, and the
 //! time its commit carries. What a watcher of the workspace's members reads a
 //! ban, a removal and an unban apart by, and what every reader of the
 //! workspace's changes reads an action from the commit that makes it.
@@ -457,7 +457,7 @@ fn feed_after(
     workspace: &str,
     cursor: Option<&str>,
 ) -> tilo_actions::remote::ChangePage {
-    use crate::workspace_documents::DeviceDocuments as _;
+    use crate::workspace_documents::DocumentPort as _;
     let named: Vec<([u8; 32], String, i64, Vec<String>)> = documents
         .member_changes(workspace)
         .expect("the workspace's members read")

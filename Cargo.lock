@@ -23390,7 +23390,6 @@ dependencies = [
  "tilo-seal",
  "tilo-server-client",
  "tilo-server-protocol",
- "tilo-session-client",
  "tilo-settings-store",
  "tilo-socket",
  "tilo-surface-compile",

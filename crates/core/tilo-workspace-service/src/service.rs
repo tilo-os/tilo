@@ -90,15 +90,6 @@ pub struct ServiceConfig {
     /// resource types and verbs of: the process's own ([`collab_types::app_surface::Surfaces::process`]),
     /// or, for a test that runs several devices in one process, each device's own.
     pub surfaces: Arc<collab_types::app_surface::Surfaces>,
-    /// The data homes under which this device's native apps kept their records in files of
-    /// their own, which the workspaces they belong to take in once they are held here: a
-    /// person's device names them ([`crate::own_device::open`]), a server has none.
-    pub app_files: Vec<PathBuf>,
-    /// The release this device installs an app at, in a workspace that runs no version of it,
-    /// before what the app kept in its files moves in there: what the device's package store
-    /// holds ([`crate::workspaces::held_release`]), or, for a test's host, which has no signed
-    /// packages, a release of its own.
-    pub app_releases: fn(&str) -> Option<tilo_peer_state::workspace_membership::AppRelease>,
     /// The language runtime this service's program mounts, where it links one
     /// ([`crate::tl_records::Tilolang`]): what reads and changes the records of the tilolang
     /// apps built into the build, and the styles the device's installed packages declare. A
@@ -132,8 +123,6 @@ impl ServiceConfig {
             member: None,
             founding_registries: RegistriesFile::seeded(),
             surfaces: Arc::clone(collab_types::app_surface::Surfaces::process()),
-            app_files: Vec::new(),
-            app_releases: crate::workspaces::held_release,
             #[cfg(not(target_arch = "wasm32"))]
             tilolang: None,
             registers: Vec::new(),
@@ -477,11 +466,6 @@ impl ServiceSessions {
             },
             apps,
             fetch_grants: self.handler.fetch_grants.clone(),
-            #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
-            app_files: crate::workspaces::profile_import::AppFiles::below(
-                cfg.app_files.clone(),
-                cfg.app_releases,
-            ),
         })
     }
 

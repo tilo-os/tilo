@@ -31,6 +31,7 @@ pub const DONE_KEY: &str = "done_v1";
 /// The lease a message is sent under, named by the outbox entry the message
 /// is: one message, one lease, so two key holders never work on two messages
 /// through one place.
+#[cfg(test)]
 #[must_use]
 pub fn mail_send_lease(message: &str) -> String {
     format!("mail-send/{message}")

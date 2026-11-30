@@ -40,11 +40,10 @@ mod member_documents;
 use member_documents::{empty_genesis, empty_genesis_op};
 mod facades;
 mod governance;
-pub use governance::GovernanceHeads;
 mod governance_writes;
 pub use facades::{
-    PeerGovernance, PeerGovernanceMut, PeerOutbox, PeerOutboxMut, PeerPublication,
-    PeerPublicationMut, PeerWorkspace, PeerWorkspaceMut,
+    PeerGovernance, PeerGovernanceMut, PeerOutboxMut, PeerPublication, PeerPublicationMut,
+    PeerWorkspace, PeerWorkspaceMut,
 };
 pub use governance_writes::ActionStamp;
 pub(crate) use governance_writes::{commit_governance, wall_secs};
@@ -69,7 +68,7 @@ pub use leases::{CLOCK_SKEW_NS, LEASES_KEY, Lease, LeaseClaim, unranked, vm_leas
 mod schedules;
 pub use schedules::{SCHEDULES_KEY, trigger_mark};
 mod done;
-pub use done::{DONE_KEY, Done, mail_send_lease};
+pub use done::{DONE_KEY, Done};
 #[cfg(test)]
 mod schedules_tests;
 #[cfg(test)]
@@ -90,14 +89,14 @@ mod workspace_membership;
 mod workspace_refusals;
 pub use workspace_refusals::ChangeRefused;
 mod workspace_shortcuts;
+#[cfg(test)]
 pub use local_outbox::Reseal;
 mod checkpoint_coverage;
 mod held;
+pub(crate) mod imported_history;
 mod joined;
 mod publication;
 pub(crate) mod workspace_grants;
-pub use workspace_grants::workspace_grants_of;
-pub(crate) mod imported_history;
 pub use imported_history::{IMPORTED_HISTORY_PREFIX, Imported, ImportedHistory};
 mod keeping_devices;
 pub use keeping_devices::{WORKSPACE_KEEPING_DEVICES_KEY, holder_role, keeping_devices_of};
@@ -107,19 +106,25 @@ mod workspace_name;
 mod workspace_settings;
 use held::Held;
 pub use held::{MAX_HELD_BYTES, MAX_HELD_FOR_GOVERNANCE_PER_WRITER, MAX_HELD_INPUTS};
-pub use seed::{seed_workspace, seed_workspace_at, workspace_seed};
+#[cfg(test)]
+pub use seed::seed_workspace_at;
+pub use seed::{seed_workspace, workspace_seed};
 pub use workspace_settings::entry_digest;
 mod checkpoints;
+pub use checkpoints::CHECKPOINT_CHECKS_KEY;
 pub(crate) use checkpoints::kept_by as checkpoint_check_kept_by;
-pub use checkpoints::{CHECKPOINT_CHECKS_KEY, CheckpointCheck};
 mod compaction_set;
 mod quarantine;
 mod sealed_compaction;
 mod sealed_history;
 mod unsent_bases;
+#[cfg(test)]
+pub use sealed_compaction::MergedDocument;
+#[cfg(test)]
+pub use sealed_compaction::UnmergedWrite;
 pub use sealed_compaction::{
-    HeldDocument, MergedDocument, OpenSealedError, OpenedDocument, OpenedHistory, OpenedWrite,
-    SealCheckpoint, UnmergedReason, UnmergedWrite,
+    HeldDocument, OpenSealedError, OpenedDocument, OpenedHistory, OpenedWrite, SealCheckpoint,
+    UnmergedReason,
 };
 /// The peer's own subjects: how a replica is built and who joins it, the
 /// authority a device holds there, the records it keeps, what it takes in and

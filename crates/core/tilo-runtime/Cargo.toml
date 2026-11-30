@@ -88,6 +88,7 @@ anyhow.workspace = true
 automerge.workspace = true
 # Seals and opens the channel state this device keeps for its encrypted routes.
 key-group = { package = "tilo-key-group", path = "../key-group" }
+tilo-workspace-keys = { path = "../workspace-keys" }
 # The hint a joining device is handed of the server it enters its workspace through.
 tilo-delivery-protocol = { path = "../tilo-delivery-protocol" }
 # Bounds the lines a tilolang process writes to its stderr.
@@ -188,7 +189,6 @@ tilo-agent-session = { path = "../agent-session" }
 # The person's saved chords, which a shortcut's keyboard trigger may not take.
 settings-store = { package = "tilo-settings-store", path = "../../desktop/settings" }
 # The groups a device's key service settles, and what their members seal is checked against.
-tilo-workspace-keys = { path = "../workspace-keys" }
 # The relay of the workspaces this device serves, and the person's desktop session's links into
 # it or on to another device's.
 tilo-live = { path = "../tilo-live", features = ["relay", "iroh", "app_call"] }
@@ -374,7 +374,7 @@ tilo-mcp = { path = "../tilo-mcp", features = ["test-support"] }
 # The action provider the workspace tests answer with.
 tilo-actions = { path = "../actions", features = ["test-support"] }
 # The channel fixtures owner tests seal writes with.
-tilo-workspace-service = { path = "../tilo-workspace-service", features = ["agents", "apps", "device-keys", "files", "session-pages", "test-support"] }
+tilo-workspace-service = { path = "../tilo-workspace-service", features = ["agents", "apps", "device-keys", "files", "test-support"] }
 tilo-person-services = { path = "../person-services", features = ["test-support"] }
 tilo-app-host = { path = "../app-host", features = ["agents", "files", "test-support"] }
 # The join protocol a runtime joins workspaces over.
