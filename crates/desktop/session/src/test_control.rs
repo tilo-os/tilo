@@ -216,6 +216,9 @@ pub(crate) struct Session<'a> {
     pub(crate) published: &'a Surfaces,
     /// The shell's bar and the parts it shows, when its package started.
     pub(crate) shell: Option<&'a crate::shell::Shell>,
+    /// What the apps that draw their windows in processes of their own sent of those windows:
+    /// the trees a screen reader hears, the shell's own surfaces' beside them.
+    pub(crate) windows: &'a std::rc::Rc<std::cell::RefCell<crate::a11y::WindowExports>>,
     /// Whether the resources of the apps the session runs itself are kept in the workspace the
     /// person is in, rather than where the session started them.
     pub(crate) apps_kept: bool,
@@ -1180,6 +1183,31 @@ fn search_rows(session: &Session<'_>) -> Json {
     }})
 }
 
+/// Whether what a screen reader hears says `text`: the shell's own parts, the surfaces' labels,
+/// and every app window's tree. An app that draws its window in a process of its own sends its
+/// tree over its shell-ui connection ([`crate::a11y::WindowExports`]), which is the tree the
+/// session publishes to assistive technology: a typed field's value is heard there, never among
+/// the surfaces' labels, which carry what the session itself draws.
+fn says(session: &Session<'_>, text: &str) -> bool {
+    let said = |node: &ui::accesskit::Node| {
+        [node.label(), node.description(), node.value()]
+            .into_iter()
+            .flatten()
+            .any(|said| said.contains(text))
+    };
+    session.shell.is_some_and(|shell| shell.says(text))
+        || session
+            .published
+            .accessible_labels()
+            .iter()
+            .any(|said| said.contains(text))
+        || session
+            .windows
+            .borrow()
+            .iter()
+            .any(|(_, window)| window.tree.nodes.iter().any(|(_, node)| said(node)))
+}
+
 fn asked_of_shell(
     ctx: &Context,
     op: Op,
@@ -1223,15 +1251,7 @@ fn asked_of_shell(
             let Some(text) = request.get("text").and_then(Json::as_str) else {
                 return Some(refusal("parse_error", "`says` takes `text`"));
             };
-            // What a screen reader hears: the shell's own parts, and every open app's window,
-            // whose fields say what the person typed into them.
-            let says = session.shell.is_some_and(|shell| shell.says(text))
-                || session
-                    .published
-                    .accessible_labels()
-                    .iter()
-                    .any(|said| said.contains(text));
-            json!({"answer": {"says": says}})
+            json!({"answer": {"says": says(session, text)}})
         }
         Op::ListTargets => json!({"targets": listed_targets(request, session)}),
         Op::ClickNamed => return Some(clicked_named(request, session)),

@@ -307,6 +307,10 @@ pub struct State {
     /// surfaces act on, a press and the release that completes it alike
     /// ([`tilo_session_core::surface::handling_press`]). Input another seat sent there clears it.
     pub(crate) shell_press: Option<u32>,
+    /// The cell the session's shell holds for whether the desktop's focus is its own views: kept
+    /// current here as the keyboard's owner moves, so a key pressed the moment a window is pointed
+    /// into is the window's, never a surface's that was holding it for the pass before.
+    pub(crate) shell_seat: Option<std::rc::Rc<std::cell::Cell<bool>>>,
     /// The seats beside the person's: an agent's, a viewer's (§ seats).
     pub(crate) seats: crate::seats::Seats,
     /// A seat's keys are the app-facing seat's for this delivery: no surface takes them, and
@@ -531,6 +535,7 @@ impl State {
             last_input_serial: std::collections::BTreeMap::new(),
             person_presses: std::sync::Arc::default(),
             shell_press: None,
+            shell_seat: None,
             seats: crate::seats::Seats::default(),
             seat_keys_only: false,
             protocols,

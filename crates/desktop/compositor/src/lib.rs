@@ -907,6 +907,13 @@ impl Compositor {
         self.data.state.surface_holds_keys()
     }
 
+    /// Keep the shell's own cell for whether the desktop's focus is its views current here, as the
+    /// keyboard's owner moves: a key pressed the moment a window is pointed into is the window's,
+    /// never a surface's that was holding it a pass ago.
+    pub fn follow_shell_seat(&mut self, seat: std::rc::Rc<std::cell::Cell<bool>>) {
+        self.data.state.follow_shell_seat(seat);
+    }
+
     /// Whether a fullscreen window is up: it owns its display, and with it the controller in the
     /// person's hands.
     #[must_use]

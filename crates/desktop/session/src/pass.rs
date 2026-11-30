@@ -1172,6 +1172,7 @@ fn session<'a>(
     crate::test_control::Session {
         published: &shared.published,
         shell,
+        windows: &shared.windows,
         apps_kept: *shared.app_stores.borrow() == crate::app_stores::AppStores::Kept,
         apps_in_workspace: shared.app_stores.borrow().to_string(),
         handle: &shared.handle,

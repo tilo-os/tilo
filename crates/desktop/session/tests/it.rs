@@ -150,6 +150,8 @@ mod join;
 mod kept_apps;
 #[path = "launch.rs"]
 mod launch;
+#[path = "launch_question_focus.rs"]
+mod launch_question_focus;
 #[path = "launcher_launch.rs"]
 mod launcher_launch;
 #[path = "layout.rs"]

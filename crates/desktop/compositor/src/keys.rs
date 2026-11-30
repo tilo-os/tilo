@@ -157,6 +157,22 @@ impl ShortcutInhibit {
 }
 
 impl State {
+    /// Follow the session shell's own cell for whether the desktop's focus is its views: the shell
+    /// holds it to answer the person's keys, and this keeps it current as the keyboard's owner
+    /// moves, rather than on the session's next pass.
+    pub(crate) fn follow_shell_seat(&mut self, seat: std::rc::Rc<std::cell::Cell<bool>>) {
+        self.shell_seat = Some(seat);
+        self.note_shell_seat();
+    }
+
+    /// Write whether the desktop's focus is the shell's views to the cell the shell holds: with no
+    /// window holding or awaiting the keyboard, the shell's own controls answer the person's keys.
+    fn note_shell_seat(&self) {
+        if let Some(seat) = &self.shell_seat {
+            seat.set(!self.locked() && self.keyboard_focus().is_none());
+        }
+    }
+
     /// Whether a surface holds the keyboard now: one that wants it, above the lock while
     /// locked, unless a seat's keys are being delivered.
     pub(crate) fn surface_holds_keys(&self) -> bool {
@@ -191,6 +207,7 @@ impl State {
             }
             _ => {}
         }
+        self.note_shell_seat();
     }
 
     /// Give `focus` the keyboard among the clients; while a surface holds it, that is
@@ -204,6 +221,7 @@ impl State {
         } else if let Some(keyboard) = self.seat.get_keyboard() {
             keyboard.set_focus(self, focus, serial);
         }
+        self.note_shell_seat();
     }
 
     /// The client surface the keyboard belongs to: the one with keyboard focus, or the one it

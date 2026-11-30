@@ -2881,13 +2881,19 @@ class Walk:
     def op_says(self, value) -> dict:
         """What a screen reader hears: `text` held by a name, a description or a value of
         anything the shell's parts or an open app's window publishes, a field's typed words
-        included. The step fails where nothing says it."""
-        said = self.session.control({"op": "says", "text": value})
-        heard = (said.get("answer") or {}).get("says")
-        if heard is None:
-            raise Failed(f"the session does not answer what it says: {said}")
-        if not heard:
-            raise Failed(f"nothing on screen says {value!r}")
+        included. A window says what it holds on its next frame, so a word the typing just
+        reached is waited for as a person waits to hear it; the step fails where nothing ever
+        says it."""
+        def heard():
+            said = self.session.control({"op": "says", "text": value})
+            says = (said.get("answer") or {}).get("says")
+            if says is None:
+                raise Failed(f"the session does not answer what it says: {said}")
+            return says or None
+        try:
+            until_shown(f"something on screen to say {value!r}", heard)
+        except Failed:
+            raise Failed(f"nothing on screen says {value!r}") from None
         return {"says": value}
 
     def op_wait_for(self, value) -> dict:

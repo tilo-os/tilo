@@ -1122,6 +1122,10 @@ impl Session {
         // whether a sheet stands over the desktop, which keeps the shell's controls behind it.
         let shell_seat: Rc<Cell<bool>> = Rc::new(Cell::new(false));
         let sheet_up: Rc<Cell<bool>> = Rc::new(Cell::new(false));
+        // The compositor keeps it current as the keyboard's owner moves, so the pass that routes a
+        // press into a window hands that window the keys pressed with it, before the shell's next
+        // pass could still call the desktop's focus its own.
+        compositor.follow_shell_seat(Rc::clone(&shell_seat));
         let shell = crate::shell::Shell::mount(
             &mut compositor,
             &mut published,
