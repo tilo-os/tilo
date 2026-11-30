@@ -102,10 +102,21 @@ const FIRST_FRAME = `(() => {
     if (!document.getElementById('bar') && !document.getElementById('tilo-page')) { requestAnimationFrame(look); return; }
     const text = id => document.getElementById(id)?.textContent ?? null;
     const expired = document.querySelector('.fr-expired');
+    // The page's own stages, in milliseconds since it started navigating: the
+    // document answered, its markup parsed, the first screen painted, and this
+    // frame drawn. A first frame that took seconds says here which stage it
+    // waited in, instead of only that it was late.
+    const nav = performance.getEntriesByType('navigation')[0];
+    const paint = {};
+    for (const entry of performance.getEntriesByType('paint')) paint[entry.name] = Math.round(entry.startTime);
     globalThis.__firstFrame = {step: document.documentElement.dataset.firstScreen ?? null, offer: text('first-screen-offer'),
       prompt: text('first-screen-prompt'), steps: text('first-screen-steps'), heading: text('first-screen-connected'),
       net: text('first-screen-net'), expired: !!expired && getComputedStyle(expired).display !== 'none',
-      modules: !!globalThis.__tiloFirstScreenReady, held: document.documentElement.hasAttribute('data-first-screen-hold')};
+      modules: !!globalThis.__tiloFirstScreenReady, held: document.documentElement.hasAttribute('data-first-screen-hold'),
+      at: Math.round(performance.now()), ready: document.readyState,
+      nav: nav && {responseEnd: Math.round(nav.responseEnd), domInteractive: Math.round(nav.domInteractive),
+        domContentLoaded: Math.round(nav.domContentLoadedEventEnd), load: Math.round(nav.loadEventEnd)},
+      paint};
   };
   requestAnimationFrame(look);
 })();`;
@@ -162,8 +173,27 @@ const close = async tab => {
 // next document when a reload or a step back replaces this one.
 const until = async (tab, expression, timeout = stepLimit(3)) =>
   tab.waitFor(expression, {timeout}).catch(() => null);
-const firstFrame = tab => until(tab, 'globalThis.__firstFrame && JSON.stringify(globalThis.__firstFrame)', stepLimit(2))
-  .then(text => { mark(`case ${caseNo ?? 1}: a page's first frame`); return JSON.parse(text ?? '{}'); });
+const firstFrame = (tab, what = `case ${caseNo ?? 1}: a page's first frame`) =>
+  until(tab, 'globalThis.__firstFrame && JSON.stringify(globalThis.__firstFrame)', stepLimit(2))
+    .then(text => {
+      const frame = JSON.parse(text ?? '{}');
+      // The frame's own stages stay in the report as well as in the run's log:
+      // a check's log keeps only its tail, and a green run's log is not kept at
+      // all, so this is where a later look finds what the page waited for.
+      report.frames = [...(report.frames ?? []), {what, at: frame.at, ready: frame.ready,
+        modules: frame.modules, nav: frame.nav, paint: frame.paint}];
+      // And in the run's log: a run whose first frame took seconds says here
+      // which stage it waited in.
+      if (frame.at !== undefined) {
+        console.log(`FRAME ${what}: drawn ${frame.at} ms in, page ${frame.ready}, modules in: ${frame.modules}`
+          + (frame.nav ? `, document answered at ${frame.nav.responseEnd} ms, parsed at ${frame.nav.domInteractive} ms`
+            + `, DOMContentLoaded at ${frame.nav.domContentLoaded} ms, load at ${frame.nav.load} ms` : '')
+          + (frame.paint?.['first-paint'] !== undefined ? `, first paint at ${frame.paint['first-paint']} ms` : '')
+          + (frame.paint?.['first-contentful-paint'] !== undefined ? `, first contentful paint at ${frame.paint['first-contentful-paint']} ms` : ''));
+      }
+      mark(what);
+      return frame;
+    });
 const setup = tab => tab.evaluate(`localStorage.getItem('tilo-setup')`).then(text => JSON.parse(text ?? 'null')).catch(() => null);
 const pageText = tab => tab.evaluate(`(document.body.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 400)`).catch(() => '');
 // Where the tab is: the first screen's step, the workspace it is titled after,
@@ -299,8 +329,9 @@ const login = (code, machine) => {
 // ---- One person, through every step.
 const person = await browser.context();
 let tab = await tabIn(person, 'setup');
+mark('case 1: the tab opened');
 await tab.navigate(site);
-let frame = await firstFrame(tab);
+let frame = await firstFrame(tab, 'case 1: the first page, from navigation to its first frame');
 // A browser the site knows nothing of is not shown the setup ahead of its
 // entry's answer (first-screen.inline.js): the screen is held at the first frame,
 // and shown once the entry let the person in.
@@ -348,8 +379,9 @@ frame = await firstFrame(tab);
 check(frame.step === 'waiting' && frame.prompt === prompt, '2. back after leaving: waiting, same prompt', JSON.stringify(frame));
 shot(tab, 'resume-2-back');
 const second = await tabIn(person, 'second-tab');
+mark('case 2: the second tab opened');
 await second.navigate(site);
-frame = await firstFrame(second);
+frame = await firstFrame(second, 'case 2: the second tab, from navigation to its first frame');
 check(frame.step === 'waiting' && frame.prompt === prompt, '2. a second tab: the same step and prompt, no competing setup', JSON.stringify(frame));
 shot(second, 'resume-2-second-tab');
 // Back in the second tab: the first follows it back to the start. The first
@@ -369,6 +401,7 @@ check(await until(tab, `document.documentElement.dataset.firstScreen === ''`, st
 // making it.
 check(await until(tab, `document.documentElement.dataset.firstScreen === '' && document.getElementById('first-screen')?.dataset.setup === 'ready'`, stepLimit(6)),
   '2. the first tab offers the start again, which the next copy is made on', JSON.stringify(await where(tab)));
+mark('case 2: the first tab on the start again');
 await close(second);
 // What the person pastes: the clipboard, or (where this browser will not
 // read it back to the harness in a tab that was behind another) the prompt
@@ -378,18 +411,21 @@ const promptB = readB ?? await until(tab, `document.getElementById('first-screen
   && document.getElementById('first-screen-prompt').textContent`, stepLimit(1));
 report.promptBFrom = readB ? 'clipboard' : 'screen';
 check(codeOf(promptB) && promptB !== prompt, '2. a new copy after Back is a fresh code');
+mark('case 2: the next copy');
 // Nothing after this can be set up without that code, and running a login on
 // none makes the computer ask for an approval no tab is showing: stop where
 // the walk did, rather than spend its minutes on a question already answered.
 if (!codeOf(promptB)) await finish();
 await close(tab);
+mark('case 2: the first tab closed');
 
 // 3. Agent installing while the tab is closed: it waits for this browser to approve it.
 const agent = login(codeOf(promptB), computer('one'));
 await Promise.race([agent.asked, sleep(stepLimit(1))]);
 tab = await tabIn(person, 'reopened');
+mark('case 3: the tab opened');
 await tab.navigate(site);
-frame = await firstFrame(tab);
+frame = await firstFrame(tab, 'case 3: the reopened page, from navigation to its first frame');
 check(frame.step === 'waiting' && frame.prompt === promptB, '3. reopened while the agent installs: waiting, same prompt', JSON.stringify(frame));
 const loggedIn = await until(tab, `(document.getElementById('first-screen-steps')?.innerText ?? '').includes('logged in as you') || document.documentElement.dataset.firstScreen === 'connected'`, stepLimit(3));
 mark('case 3: the agent logged in');
@@ -432,6 +468,7 @@ await close(tab);
 // ---- 6. Another person: the agent finishes while the tab is closed.
 const later = await browser.context();
 tab = await tabIn(later, 'closed-mid-way');
+mark('case 6: the tab opened');
 await tab.navigate(site);
 // Another person's browser: its person is founded too, so the card comes
 // once here before the first screen offers to set up.
@@ -451,8 +488,9 @@ const ranC = await agentC;
 mark('case 6: tilo login finished');
 check(ranC.code === 0 && /Entered/.test(ranC.stdout), '6. the agent entered the workspace while the tab was closed', `${ranC.stdout}`.slice(-400));
 tab = await tabIn(later, 'reopened-after-agent');
+mark('case 6: the reopened tab opened');
 await tab.navigate(site);
-frame = await firstFrame(tab);
+frame = await firstFrame(tab, 'case 6: the reopened page, from navigation to its first frame');
 check(['waiting', 'connected'].includes(frame.step), '6. reopened: the setup it was at, at the first frame', JSON.stringify(frame));
 const said = await until(tab, `document.documentElement.dataset.firstScreen === 'connected' && document.getElementById('first-screen-connected').textContent`, stepLimit(2));
 check(said === 'Reviewer is in your workspace', '6. reopened: "Reviewer is in your workspace"', said ?? await pageText(tab));
@@ -464,6 +502,7 @@ await close(tab);
 // ---- 7 and 8. A third person: a code that ran out, then offline.
 const third = await browser.context();
 tab = await tabIn(third, 'expiry');
+mark('case 7: the tab opened');
 await tab.navigate(site);
 await keepRecoveryWords(tab, 'setup 7: founded');
 await makePrompt(tab);
@@ -501,6 +540,7 @@ await close(tab);
 // waited for.
 const quick = await browser.context();
 tab = await tabIn(quick, 'login-at-once');
+mark('case 9: the tab opened');
 await tab.navigate(site);
 await keepRecoveryWords(tab, 'setup 9: founded');
 const offerE = await makePrompt(tab);
