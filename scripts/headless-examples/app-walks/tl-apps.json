@@ -19,6 +19,7 @@
         {
           "open_every_tl_app": {
             "answers": {
+              "browser": "Allow",
               "mail": "Allow"
             }
           }

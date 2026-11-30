@@ -112,7 +112,8 @@
         {
           "open": {
             "app": "browser",
-            "deadline": 30
+            "deadline": 30,
+            "answer": "Allow"
           }
         }
       ],
