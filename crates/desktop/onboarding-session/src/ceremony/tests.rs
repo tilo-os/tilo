@@ -11,7 +11,7 @@ use std::sync::atomic::AtomicUsize;
 use tempfile::TempDir;
 use tilo_actions::remote::asked::FilesMode;
 use tilo_device_identity::fixture::{DeviceDaemon, Login};
-use tilo_identity::store::{IdentityRecord, SerializableIdentity};
+use tilo_identity::store::IdentityRecord;
 use tilo_test_env::SpawnUnderEnvLock as _;
 use zeroize::Zeroizing;
 
@@ -258,14 +258,9 @@ fn write_identity_record(directory: &std::path::Path, group_public_key: [u8; 32]
         display_name: "Test user".into(),
         avatar_color: [20, 120, 220],
         profile_photo: None,
-        threshold_identity: SerializableIdentity {
-            single_device: true,
-            group_public_key,
-            threshold: 1,
-            total_shares: 1,
-            share_index: 1,
-            secret_bytes: Zeroizing::new(vec![0x42; 32]),
-        },
+        single_device: true,
+        group_public_key,
+        secret_bytes: Zeroizing::new(vec![0x42; 32]),
         created_at: "2026-01-01T00:00:00Z".into(),
         schema_version: 1,
         secret_ref: None,

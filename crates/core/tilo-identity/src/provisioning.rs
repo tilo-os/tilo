@@ -428,7 +428,7 @@ fn import_whole_identity(
         std::time::SystemTime::now(),
     );
     let encoded = record.to_json_bytes();
-    record.threshold_identity.secret_bytes.zeroize();
+    record.secret_bytes.zeroize();
     let bytes = Zeroizing::new(encoded?);
     import_identity_record(identity_dir, id, &bytes, storage)
 }
@@ -460,7 +460,7 @@ fn ensure_primary_identity_in_context(
         std::time::SystemTime::now(),
     );
     let encoded = record.to_json_bytes();
-    record.threshold_identity.secret_bytes.zeroize();
+    record.secret_bytes.zeroize();
     let bytes = Zeroizing::new(encoded?);
 
     import_identity_record(identity_dir, PRIMARY_IDENTITY_ID, &bytes, storage)?;
@@ -1329,7 +1329,7 @@ pub fn active_identity_owns_device(identity_dir: &Path, paths: &IdentityPaths) -
     else {
         return Ok(false);
     };
-    let identity = tilo_identity_client::load_metadata_from_path(&record)
+    let identity = crate::store::load_metadata_from_path(&record)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     if identity.group_public_key != owner {
         return Ok(false);
@@ -1501,7 +1501,7 @@ pub fn verify_collaboration_identity(
     let joined = persist::joined_device_is_ready(paths, now_ns)
         .map_err(|error| joined_device_unusable(paths, error))?;
     let root = if joined {
-        let metadata = tilo_identity_client::load_metadata_from_path(&primary_path)
+        let metadata = crate::store::load_metadata_from_path(&primary_path)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
         let root_public = persist::read_public_key(&paths.user_pubkey)
             .map_err(|e| io::Error::other(e.to_string()))?;
@@ -2175,7 +2175,7 @@ mod tests {
             ));
             let path = root.path().join(PRIMARY_IDENTITY_FILE);
             let original = std::fs::read(&path).unwrap();
-            let metadata = tilo_identity_client::load_metadata_from_path(&path).unwrap();
+            let metadata = crate::store::load_metadata_from_path(&path).unwrap();
             assert_eq!(metadata.display_name, "Ada");
             assert_eq!(metadata.avatar_color, [1, 2, 3]);
             for name in ["Replacement", "", "Ada\nOther"] {
@@ -2185,7 +2185,7 @@ mod tests {
                 assert_eq!(std::fs::read(&path).unwrap(), original);
             }
             assert_eq!(
-                tilo_identity_client::load_metadata_from_path(&path)
+                crate::store::load_metadata_from_path(&path)
                     .unwrap()
                     .group_public_key,
                 metadata.group_public_key
@@ -2219,7 +2219,7 @@ mod tests {
             let held_by_account = || {
                 let record = crate::store::resolve_active_identity(&identity_dir)
                     .expect("the joined person has a record the account resolves");
-                tilo_identity_client::load_metadata_from_path(&record)
+                crate::store::load_metadata_from_path(&record)
                     .unwrap()
                     .group_public_key
             };
@@ -2816,7 +2816,7 @@ mod tests {
                 &std::fs::read(bob.join(PRIMARY_IDENTITY_FILE)).expect("bob record"),
             )
             .expect("bob identity");
-            let bob_key = bob_record.threshold_identity.group_public_key;
+            let bob_key = bob_record.group_public_key;
             assert_ne!(bob_key, owner);
             let bob_cert = persist::read_device_cert(&paths.device_cert_for_user(&bob_key))
                 .expect("bob device cert");

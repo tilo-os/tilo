@@ -1223,9 +1223,8 @@ fn inherited_identity_delegates_keys() {
                     group_public_key: [4; 32],
                     signing_public_key: [5; 32],
                     device_certificate: Some(b"fixture".to_vec()),
-                    threshold: 1,
-                    total_shares: 1,
-                    share_index: 1,
+                    single_device: true,
+                    photo: None,
                 },
             )
             .unwrap();

@@ -91,7 +91,7 @@ fn read_present() -> Present {
             photo: None,
         };
     };
-    let Ok(mut metadata) = tilo_identity_client::load_metadata_from_path(&record) else {
+    let Ok(mut metadata) = tilo_identity::store::load_metadata_from_path(&record) else {
         return Present {
             identity: None,
             photo: None,

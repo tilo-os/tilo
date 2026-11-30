@@ -880,7 +880,7 @@ mod tests {
                     .expect("store decodes");
             assert_eq!(record.public_key().as_bytes(), &minted.group_public_key());
             assert!(record.secret_ref.is_some());
-            assert!(record.threshold_identity.secret_bytes.is_empty());
+            assert!(record.secret_bytes.is_empty());
             let restored =
                 crate::store::load_from_path(profile.record_path.clone()).expect("restored");
             assert_eq!(

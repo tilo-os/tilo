@@ -210,14 +210,9 @@ fn legacy_record(name: &str, seed: u8) -> Vec<u8> {
     serde_json::to_vec(&serde_json::json!({
         "display_name": name,
         "avatar_color": [10, 20, 30],
-        "threshold_identity": {
-            "single_device": true,
-            "group_public_key": key.verifying_key().to_bytes(),
-            "threshold": 1_u16,
-            "total_shares": 1_u16,
-            "share_index": 1_u16,
-            "secret_bytes": secret,
-        },
+        "single_device": true,
+        "group_public_key": key.verifying_key().to_bytes(),
+        "secret_bytes": secret,
         "created_at": "2026-10-14T00:00:00Z",
         "schema_version": 1,
     }))
@@ -247,7 +242,7 @@ fn assert_record_names(record: &Path, backend: &str, seed: u8) {
     assert_eq!(json["schema_version"], 2, "{json}");
     assert_eq!(json["secret_ref"]["backend"], backend, "{json}");
     assert_eq!(json["secret_ref"]["locator"], locator(seed), "{json}");
-    let secret = &json["threshold_identity"]["secret_bytes"];
+    let secret = &json["secret_bytes"];
     assert!(
         secret.is_null() || secret.as_array().is_some_and(Vec::is_empty),
         "the record still carries its key: {json}"
@@ -326,7 +321,7 @@ fn identity_keys_prefer_the_secret_service_and_fall_back_truthfully_without_losi
         "a key the Secret Service holds was also written to a file"
     );
     assert_stored_key_signs(&keyring, 2);
-    let launch_metadata = tilo_identity_client::load_metadata_from_path(&keyring).unwrap();
+    let launch_metadata = tilo_identity::store::load_metadata_from_path(&keyring).unwrap();
     let vault = bus.path("data/tilo/secrets/vault.tseal");
     let sealed = std::fs::read(&vault).unwrap();
     let hex_key = hex::encode([2_u8; 32]);
@@ -355,7 +350,7 @@ fn identity_keys_prefer_the_secret_service_and_fall_back_truthfully_without_losi
     let sealed_before = std::fs::read(&vault).unwrap();
     // App launch needs only public metadata; ownership must still refuse the
     // identity host's attempt to retrieve the locked signing key.
-    let metadata = tilo_identity_client::load_metadata_from_path(&keyring)
+    let metadata = tilo_identity::store::load_metadata_from_path(&keyring)
         .expect("a locked provider must not block public launch metadata");
     assert_eq!(
         metadata.group_public_key,
@@ -367,7 +362,7 @@ fn identity_keys_prefer_the_secret_service_and_fall_back_truthfully_without_losi
     );
     // Launch validation must not read the key, even while its store is locked.
     assert_eq!(
-        tilo_identity_client::load_metadata_from_path(&keyring).unwrap(),
+        tilo_identity::store::load_metadata_from_path(&keyring).unwrap(),
         launch_metadata
     );
     assert!(
@@ -402,7 +397,7 @@ fn identity_keys_prefer_the_secret_service_and_fall_back_truthfully_without_losi
     let prefix = resource_before.get(..resource_before.len() / 2).unwrap();
     std::fs::write(&truncated, prefix).unwrap();
     std::fs::set_permissions(&truncated, std::fs::Permissions::from_mode(0o600)).unwrap();
-    let Err(error) = tilo_identity_client::load_metadata_from_path(&truncated) else {
+    let Err(error) = tilo_identity::store::load_metadata_from_path(&truncated) else {
         panic!("a truncated record launched");
     };
     assert!(

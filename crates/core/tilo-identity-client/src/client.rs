@@ -16,24 +16,12 @@ impl<T: Read + Write + Send> BrokerIo for T {}
 /// certificate, which host handoff and route admission still decide. `Debug`
 /// never prints the stream or the certificate.
 pub struct BrokerSigningIdentity {
-    metadata: BrokerMetadata,
-    stream: Mutex<Box<dyn BrokerIo>>,
-}
-
-/// Public identity metadata the host reports for a broker connection.
-/// Receiving it authenticates nothing, and the certificate stays opaque.
-/// Deliberately not `Debug`, so the certificate is never printed.
-pub struct BrokerMetadata {
-    profile_photo: Option<crate::ProfilePhoto>,
-    display_name: String,
-    avatar_color: [u8; 3],
-    group_public_key: [u8; 32],
+    metadata: crate::IdentityMetadata,
     signing_public_key: [u8; 32],
+    /// The host's certificate for this device, opaque here: receiving it
+    /// authenticates nothing.
     device_certificate: Option<Vec<u8>>,
-    threshold: u16,
-    total_shares: u16,
-    share_index: u16,
-    single_device: bool,
+    stream: Mutex<Box<dyn BrokerIo>>,
 }
 
 impl std::fmt::Debug for BrokerSigningIdentity {
@@ -53,15 +41,28 @@ impl BrokerSigningIdentity {
         S: Read + Write + Send + 'static,
     {
         write_frame(&mut stream, &wire::Request::Metadata)?;
-        let metadata = BrokerMetadata::from_reply(read_frame(&mut stream)?)?;
+        let answer = metadata_from_reply(read_frame(&mut stream)?)?;
         Ok(Self {
-            metadata,
+            metadata: answer.metadata,
+            signing_public_key: answer.signing_public_key,
+            device_certificate: answer.device_certificate,
             stream: Mutex::new(Box::new(stream)),
         })
     }
 
-    pub fn metadata(&self) -> &BrokerMetadata {
+    /// Who the person is, as the host reports them.
+    pub fn metadata(&self) -> &crate::IdentityMetadata {
         &self.metadata
+    }
+
+    /// The key the host signs with for this device.
+    pub fn signing_public_key(&self) -> [u8; 32] {
+        self.signing_public_key
+    }
+
+    /// Opaque certificate bytes; receiving them does not validate the chain.
+    pub fn device_certificate(&self) -> Option<&[u8]> {
+        self.device_certificate.as_deref()
     }
 
     pub fn sign_collaboration_join(&self, workspace_id: &str) -> Result<[u8; 64], NotAvailable> {
@@ -118,92 +119,44 @@ impl BrokerSigningIdentity {
     }
 }
 
-impl BrokerMetadata {
-    pub(super) fn from_reply(response: wire::Response) -> Result<Self, NotAvailable> {
-        match response {
-            wire::Response::Metadata {
-                display_name,
-                avatar_color,
-                group_public_key,
-                signing_public_key,
-                device_certificate,
-                threshold,
-                total_shares,
-                share_index,
-            } => Ok(Self {
-                profile_photo: None,
-                display_name,
-                avatar_color,
-                group_public_key,
-                signing_public_key,
-                device_certificate,
-                threshold,
-                total_shares,
-                share_index,
-                single_device: threshold == 1 && total_shares == 1,
-            }),
-            wire::Response::MetadataWithPresentation {
-                display_name,
-                avatar_color,
-                group_public_key,
-                signing_public_key,
-                device_certificate,
-                threshold,
-                total_shares,
-                share_index,
-                photo,
-            } => Ok(Self {
+/// The person's public metadata and the device material the host reports,
+/// from one [`wire::Response::Metadata`] answer.
+struct HostMetadata {
+    metadata: crate::IdentityMetadata,
+    signing_public_key: [u8; 32],
+    device_certificate: Option<Vec<u8>>,
+}
+
+fn metadata_from_reply(response: wire::Response) -> Result<HostMetadata, NotAvailable> {
+    match response {
+        wire::Response::Metadata {
+            display_name,
+            avatar_color,
+            group_public_key,
+            signing_public_key,
+            device_certificate,
+            single_device,
+            photo,
+        } => Ok(HostMetadata {
+            metadata: crate::IdentityMetadata {
                 profile_photo: photo,
                 display_name,
                 avatar_color,
                 group_public_key,
-                signing_public_key,
-                device_certificate,
-                threshold,
-                total_shares,
-                share_index,
-                single_device: threshold == 1 && total_shares == 1,
-            }),
-            wire::Response::Denied(reason) | wire::Response::Error(reason) => {
-                Err(permission_denied(reason))
-            }
-            wire::Response::Signature(_) | wire::Response::GroupKeys { .. } => Err(invalid_data(
-                "identity broker returned an invalid metadata response",
-            )),
+                single_device,
+                // A record read over the broker is read on this device: the
+                // host certifies the key it signs with.
+                device_public_key: device_certificate.is_some().then_some(signing_public_key),
+            },
+            signing_public_key,
+            device_certificate,
+        }),
+        wire::Response::Denied(reason) | wire::Response::Error(reason) => {
+            Err(permission_denied(reason))
         }
-    }
-
-    pub fn profile_photo(&self) -> Option<&crate::ProfilePhoto> {
-        self.profile_photo.as_ref()
-    }
-
-    pub fn display_name(&self) -> &str {
-        &self.display_name
-    }
-    pub fn avatar_color(&self) -> [u8; 3] {
-        self.avatar_color
-    }
-    pub fn group_public_key(&self) -> [u8; 32] {
-        self.group_public_key
-    }
-    pub fn signing_public_key(&self) -> [u8; 32] {
-        self.signing_public_key
-    }
-    /// Opaque certificate bytes; receiving them does not validate the chain.
-    pub fn device_certificate(&self) -> Option<&[u8]> {
-        self.device_certificate.as_deref()
-    }
-    pub fn threshold(&self) -> u16 {
-        self.threshold
-    }
-    pub fn total_shares(&self) -> u16 {
-        self.total_shares
-    }
-    pub fn share_index(&self) -> u16 {
-        self.share_index
-    }
-    pub fn is_single_device(&self) -> bool {
-        self.single_device
+        wire::Response::Signature(_) | wire::Response::GroupKeys { .. } => Err(invalid_data(
+            "identity broker returned an invalid metadata response",
+        )),
     }
 }
 
@@ -317,9 +270,8 @@ mod tests {
             group_public_key: [4; 32],
             signing_public_key: [5; 32],
             device_certificate: Some(b"opaque fixture certificate".to_vec()),
-            threshold: 1,
-            total_shares: 1,
-            share_index: 1,
+            single_device: true,
+            photo: None,
         }
     }
 
@@ -347,13 +299,12 @@ mod tests {
 
     #[test]
     fn a_refusal_reads_as_the_service_wrote_it() {
-        let (stream, _) = channel(&[wire::Response::Denied(
-            wire::NO_IDENTITY_SELECTED.to_owned(),
-        )]);
+        let refused = "no identity selected for this workspace";
+        let (stream, _) = channel(&[wire::Response::Denied(refused.to_owned())]);
         let error = BrokerSigningIdentity::from_connected_io(stream).expect_err("refused");
         assert_eq!(
             error.to_string(),
-            format!("service connection failed: {}", wire::NO_IDENTITY_SELECTED),
+            format!("service connection failed: {refused}"),
             "the message reads as it did"
         );
         assert_eq!(
@@ -448,23 +399,20 @@ mod tests {
                 wire::Response::Signature(vec![13; 64]),
             ]);
             let identity = BrokerSigningIdentity::from_connected_io(stream).expect("metadata");
-            assert_eq!(identity.metadata().display_name(), "Fixture");
-            assert_eq!(identity.metadata().avatar_color(), [1, 2, 3]);
-            assert_eq!(identity.metadata().group_public_key(), [4; 32]);
-            assert_eq!(identity.metadata().signing_public_key(), [5; 32]);
+            assert_eq!(identity.metadata().display_name, "Fixture");
+            assert_eq!(identity.metadata().avatar_color, [1, 2, 3]);
+            assert_eq!(identity.metadata().group_public_key, [4; 32]);
+            assert_eq!(identity.signing_public_key(), [5; 32]);
             assert_eq!(
-                identity.metadata().device_certificate(),
+                identity.metadata().device_public_key,
+                Some([5; 32]),
+                "a certified device key names this device"
+            );
+            assert_eq!(
+                identity.device_certificate(),
                 Some(b"opaque fixture certificate".as_slice())
             );
-            assert_eq!(
-                (
-                    identity.metadata().threshold(),
-                    identity.metadata().total_shares(),
-                    identity.metadata().share_index()
-                ),
-                (1, 1, 1)
-            );
-            assert!(identity.metadata().is_single_device());
+            assert!(identity.metadata().single_device);
             assert_eq!(
                 identity.sign_collaboration_join("workspace").expect("join"),
                 [12; 64]

@@ -35,8 +35,6 @@ pub struct IdentitySummary {
     pub display_name: String,
     #[serde(with = "public_key_hex")]
     pub public_key: [u8; 32],
-    pub threshold: u16,
-    pub total_shares: u16,
     pub active: bool,
     pub protection: KeyProtection,
 }

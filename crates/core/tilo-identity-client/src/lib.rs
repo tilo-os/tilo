@@ -19,15 +19,8 @@ mod profile;
 pub use profile::{MAX_PHOTO_BYTES, MAX_PHOTO_DIMENSION, ProfilePhoto};
 
 mod client;
-pub use client::{BrokerMetadata, BrokerSigningIdentity};
-mod async_client;
-pub use async_client::AsyncBrokerSigningIdentity;
+pub use client::BrokerSigningIdentity;
 pub use runtime_portal::NotAvailable;
-
-#[cfg(unix)]
-mod public_record;
-#[cfg(unix)]
-pub use public_record::{load_metadata_from_bytes, load_metadata_from_path};
 
 #[cfg(unix)]
 pub mod inherited;
@@ -47,11 +40,6 @@ pub fn load_metadata() -> Result<IdentityMetadata, NotAvailable> {
 #[cfg(not(unix))]
 pub use load_metadata as load_bound_metadata;
 
-#[cfg(not(unix))]
-pub fn load_metadata_from_path(_path: &std::path::Path) -> Result<IdentityMetadata, NotAvailable> {
-    Err(NotAvailable::ServiceFdMissing)
-}
-
 /// Public fields of an identity record: reading them never unlocks the account
 /// signing share, which app-facing brokers never see either.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,9 +48,6 @@ pub struct IdentityMetadata {
     pub display_name: String,
     pub avatar_color: [u8; 3],
     pub group_public_key: [u8; 32],
-    pub threshold: u16,
-    pub total_shares: u16,
-    pub share_index: u16,
     pub single_device: bool,
     /// The key of the device this record is read on, when the identity service certified it:
     /// what a list of the person's devices marks as this one.
@@ -129,8 +114,6 @@ pub mod wire {
     use serde::{Deserialize, Serialize};
     use wire_frame::Framing;
 
-    pub const NO_IDENTITY_SELECTED: &str = "no identity selected for this workspace";
-
     /// The launcher's [`Handshake`]: a little-endian `u32` length, then JSON.
     pub const HANDSHAKE_FRAMING: Framing = Framing::little_endian(1024 * 1024);
 
@@ -164,10 +147,11 @@ pub mod wire {
     }
     pub const PRESENTATION_VERSION: u16 = 1;
     /// The oldest runtime interface version whose app-side client reads the
-    /// presentation answer: it has been part of the interface since version 37,
-    /// so every version the image serves carries it. A build pinned lower never
-    /// reaches the broker, because the launcher refuses it first.
-    pub const PRESENTATION_SERVICE_VERSION: u32 = 37;
+    /// merged metadata answer (the presentation photo included): it has been
+    /// part of the interface since version 38, so every version the image
+    /// serves carries it. A build pinned lower never reaches the broker,
+    /// because the launcher refuses it first.
+    pub const PRESENTATION_SERVICE_VERSION: u32 = 38;
 
     #[derive(Debug, Serialize, Deserialize)]
     pub enum Request {
@@ -218,9 +202,8 @@ pub mod wire {
             group_public_key: [u8; 32],
             signing_public_key: [u8; 32],
             device_certificate: Option<Vec<u8>>,
-            threshold: u16,
-            total_shares: u16,
-            share_index: u16,
+            single_device: bool,
+            photo: Option<crate::ProfilePhoto>,
         },
         Signature(Vec<u8>),
         Denied(String),
@@ -233,17 +216,6 @@ pub mod wire {
             access: KeyAccess,
             generation: u64,
             keys: Vec<u8>,
-        },
-        MetadataWithPresentation {
-            display_name: String,
-            avatar_color: [u8; 3],
-            group_public_key: [u8; 32],
-            signing_public_key: [u8; 32],
-            device_certificate: Option<Vec<u8>>,
-            threshold: u16,
-            total_shares: u16,
-            share_index: u16,
-            photo: Option<crate::ProfilePhoto>,
         },
     }
 
@@ -298,7 +270,7 @@ mod presentation_wire_tests {
             );
         }
 
-        phase negotiated_response_keeps_legacy_metadata_tuple_encoding;
+        phase metadata_response_is_one_tuple_with_the_presentation;
         {
             let fields = (
                 "Ada",
@@ -306,34 +278,20 @@ mod presentation_wire_tests {
                 [4_u8; 32],
                 [5_u8; 32],
                 Some(vec![6_u8; 4]),
-                1_u16,
-                1_u16,
-                0_u16,
+                true,
+                Option::<crate::ProfilePhoto>::None,
             );
             let expected = [vec![0], postcard::to_allocvec(&fields).unwrap()].concat();
-            let legacy = Response::Metadata {
-                display_name: fields.0.into(),
-                avatar_color: fields.1,
-                group_public_key: fields.2,
-                signing_public_key: fields.3,
-                device_certificate: fields.4.clone(),
-                threshold: fields.5,
-                total_shares: fields.6,
-                share_index: fields.7,
-            };
-            assert_eq!(postcard::to_allocvec(&legacy).unwrap(), expected);
-            let extended = Response::MetadataWithPresentation {
+            let metadata = Response::Metadata {
                 display_name: fields.0.into(),
                 avatar_color: fields.1,
                 group_public_key: fields.2,
                 signing_public_key: fields.3,
                 device_certificate: fields.4,
-                threshold: fields.5,
-                total_shares: fields.6,
-                share_index: fields.7,
-                photo: None,
+                single_device: fields.5,
+                photo: fields.6,
             };
-            assert_eq!(postcard::to_allocvec(&extended).unwrap().first(), Some(&5));
+            assert_eq!(postcard::to_allocvec(&metadata).unwrap(), expected);
         }
     }
 }

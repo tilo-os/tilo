@@ -1858,8 +1858,6 @@ fn listed_identities() -> serde_json::Value {
     serde_json::json!([{
         "identity_id": "primary",
         "display_name": "Ada",
-        "threshold": 1,
-        "total_shares": 1,
         "active": false,
         "protection": "LegacyPlaintext",
     }])

@@ -32,7 +32,7 @@ pub use secure_store::{
 };
 pub use tilo_identity_client::PortableBackupInfo;
 
-pub use ondisk::{IdentityRecord, SerializableIdentity};
+pub use ondisk::IdentityRecord;
 
 use tilo_identity_client::{
     IdentityMetadata, IdentitySummary, KeyProtection, NotAvailable, collaboration_join_digest,
@@ -322,9 +322,7 @@ fn list_identities_unlocked(dir: &std::path::Path) -> io::Result<Vec<IdentitySum
         out.push(IdentitySummary {
             id: id.to_string(),
             display_name: record.display_name,
-            public_key: record.threshold_identity.group_public_key,
-            threshold: record.threshold_identity.threshold,
-            total_shares: record.threshold_identity.total_shares,
+            public_key: record.group_public_key,
             active: active.as_deref() == Some(path.as_path()),
             protection,
         });
@@ -534,14 +532,9 @@ fn secure_record_with_provider_unlocked(
             profile_photo: record.profile_photo.clone(),
             display_name: record.display_name.clone(),
             avatar_color: record.avatar_color,
-            threshold_identity: ondisk::SerializableIdentity {
-                single_device: record.threshold_identity.single_device,
-                group_public_key: record.threshold_identity.group_public_key,
-                threshold: record.threshold_identity.threshold,
-                total_shares: record.threshold_identity.total_shares,
-                share_index: record.threshold_identity.share_index,
-                secret_bytes: record.threshold_identity.secret_bytes.clone(),
-            },
+            single_device: record.single_device,
+            group_public_key: record.group_public_key,
+            secret_bytes: record.secret_bytes.clone(),
             created_at: record.created_at.clone(),
             schema_version: record.schema_version,
             secret_ref: None,
@@ -550,8 +543,8 @@ fn secure_record_with_provider_unlocked(
     )
     .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
 
-    let secret = Zeroizing::new(std::mem::take(&mut record.threshold_identity.secret_bytes));
-    let locator = hex::encode(record.threshold_identity.group_public_key);
+    let secret = Zeroizing::new(std::mem::take(&mut record.secret_bytes));
+    let locator = hex::encode(record.group_public_key);
     provider.store(&locator, secret.as_slice())?;
 
     record.schema_version = 2;
@@ -630,7 +623,7 @@ pub fn update_identity_profile(
     let path = identity_path(dir, id)?;
     secure_record_unlocked(dir, &path)?;
     let mut record = read_record(&path)?;
-    if !record.threshold_identity.secret_bytes.is_empty() {
+    if !record.secret_bytes.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "identity profile updates require secured metadata",
@@ -699,7 +692,7 @@ pub fn update_identity_photo(
     let path = identity_path(dir, id)?;
     secure_record_unlocked(dir, &path)?;
     let mut record = read_record(&path)?;
-    if !record.threshold_identity.secret_bytes.is_empty() {
+    if !record.secret_bytes.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "photo updates require secured metadata",
@@ -794,7 +787,19 @@ mod ondisk {
         pub profile_photo: Option<tilo_identity_client::ProfilePhoto>,
         pub display_name: String,
         pub avatar_color: [u8; 3],
-        pub threshold_identity: SerializableIdentity,
+        /// The fast local path: one key, held (inline or by its provider) on
+        /// this device. A joined device's public projection is not.
+        pub single_device: bool,
+        /// The person's Ed25519 public key: the actor every resource names.
+        pub group_public_key: [u8; 32],
+        /// The root's seed, written inline only on a legacy plaintext record;
+        /// a secured record keeps it with its secret provider.
+        #[serde(
+            default,
+            with = "zeroizing_bytes_codec",
+            skip_serializing_if = "zeroizing_bytes_codec::is_empty"
+        )]
+        pub secret_bytes: Zeroizing<Vec<u8>>,
         #[serde(default)]
         pub created_at: String,
         pub schema_version: u32,
@@ -823,14 +828,9 @@ mod ondisk {
                 profile_photo: None,
                 display_name: display_name.into(),
                 avatar_color,
-                threshold_identity: SerializableIdentity {
-                    single_device: true,
-                    group_public_key: root.verifying_key().to_bytes(),
-                    threshold: 1,
-                    total_shares: 1,
-                    share_index: 1,
-                    secret_bytes: Zeroizing::new(root.to_bytes().to_vec()),
-                },
+                single_device: true,
+                group_public_key: root.verifying_key().to_bytes(),
+                secret_bytes: Zeroizing::new(root.to_bytes().to_vec()),
                 created_at: format!("{ts:.0}"),
                 schema_version: 1,
                 secret_ref: None,
@@ -840,7 +840,7 @@ mod ondisk {
         /// The identity's public key, the actor every resource it owns names.
         #[must_use]
         pub fn public_key(&self) -> Ed25519PublicKey {
-            Ed25519PublicKey::from_bytes(self.threshold_identity.group_public_key)
+            Ed25519PublicKey::from_bytes(self.group_public_key)
         }
 
         /// The record as the bytes `primary.json` holds.
@@ -898,21 +898,6 @@ mod ondisk {
                 _ => KeyProtection::Unavailable,
             }
         }
-    }
-
-    #[derive(Debug, Deserialize, Serialize)]
-    pub struct SerializableIdentity {
-        pub single_device: bool,
-        pub group_public_key: [u8; 32],
-        pub threshold: u16,
-        pub total_shares: u16,
-        pub share_index: u16,
-        #[serde(
-            default,
-            with = "zeroizing_bytes_codec",
-            skip_serializing_if = "zeroizing_bytes_codec::is_empty"
-        )]
-        pub secret_bytes: Zeroizing<Vec<u8>>,
     }
 
     /// `serde_bytes` preserves the compact on-disk representation, but its
@@ -1052,9 +1037,6 @@ pub struct SigningIdentity {
     group_public_key: [u8; 32],
     signing_public_key: [u8; 32],
     device_certificate: Option<Vec<u8>>,
-    threshold: u16,
-    total_shares: u16,
-    share_index: u16,
     source: SigningSource,
     single_device: bool,
 }
@@ -1082,9 +1064,6 @@ impl std::fmt::Debug for SigningIdentity {
                 "device_certificate",
                 &self.device_certificate.as_ref().map(|_| "<present>"),
             )
-            .field("threshold", &self.threshold)
-            .field("total_shares", &self.total_shares)
-            .field("share_index", &self.share_index)
             .field("single_device", &self.single_device)
             .field("signing_source", &"<redacted capability>")
             .finish()
@@ -1150,21 +1129,7 @@ impl SigningIdentity {
         self.device_certificate.as_deref()
     }
 
-    /// `t` in t-of-n; `1` while the user is still in single-device bootstrap mode.
-    pub fn threshold(&self) -> u16 {
-        self.threshold
-    }
-
-    pub fn total_shares(&self) -> u16 {
-        self.total_shares
-    }
-
-    /// `1` for a root this device holds, `0` for a public projection.
-    pub fn share_index(&self) -> u16 {
-        self.share_index
-    }
-
-    /// True while the identity is still in 1-of-1 mode, the fast local-signing path.
+    /// True while the identity is still a single-device root, the fast local-signing path.
     pub fn is_single_device(&self) -> bool {
         self.single_device
     }
@@ -1229,9 +1194,6 @@ impl SigningIdentity {
         display_name: String,
         avatar_color: [u8; 3],
         group_public_key: [u8; 32],
-        threshold: u16,
-        total_shares: u16,
-        share_index: u16,
         signing_key: Option<SigningKey>,
     ) -> Self {
         Self {
@@ -1241,9 +1203,6 @@ impl SigningIdentity {
             group_public_key,
             signing_public_key: group_public_key,
             device_certificate: None,
-            threshold,
-            total_shares,
-            share_index,
             single_device: signing_key.is_some(),
             source: SigningSource::Local(signing_key),
         }
@@ -1337,15 +1296,11 @@ pub fn load_metadata_from_bytes(bytes: &[u8]) -> Result<IdentityMetadata, NotAva
 /// A 1-of-1 record counts as single-device when it carries a share, inline
 /// or with its provider.
 fn metadata_from_record(record: ondisk::IdentityRecord) -> IdentityMetadata {
-    let identity = &record.threshold_identity;
-    let single_device = identity.single_device
-        && (!identity.secret_bytes.is_empty() || record.secret_ref.is_some());
+    let single_device =
+        record.single_device && (!record.secret_bytes.is_empty() || record.secret_ref.is_some());
     IdentityMetadata {
         profile_photo: record.profile_photo,
-        group_public_key: identity.group_public_key,
-        threshold: identity.threshold,
-        total_shares: identity.total_shares,
-        share_index: identity.share_index,
+        group_public_key: record.group_public_key,
         single_device,
         display_name: record.display_name,
         avatar_color: record.avatar_color,
@@ -1410,14 +1365,9 @@ pub fn public_member_record_with_presentation(
         profile_photo: photo,
         display_name: display_name.trim().to_owned(),
         avatar_color,
-        threshold_identity: ondisk::SerializableIdentity {
-            single_device: false,
-            group_public_key,
-            threshold: 1,
-            total_shares: 1,
-            share_index: 0,
-            secret_bytes: Zeroizing::new(Vec::new()),
-        },
+        single_device: false,
+        group_public_key,
+        secret_bytes: Zeroizing::new(Vec::new()),
         created_at: String::new(),
         schema_version: 1,
         secret_ref: None,
@@ -1502,29 +1452,20 @@ fn identity_from_record_parts(
     record: ondisk::IdentityRecord,
     external_secret: Option<&[u8]>,
 ) -> Result<SigningIdentity, NotAvailable> {
-    let ti = record.threshold_identity;
-    let secret = external_secret.unwrap_or(&ti.secret_bytes);
+    let secret = external_secret.unwrap_or(&record.secret_bytes);
 
-    if ti.single_device && !secret.is_empty() && secret.len() != 32 {
+    if record.single_device && !secret.is_empty() && secret.len() != 32 {
         return Err(LoadFailure::SecretSizeMismatch { got: secret.len() }.into_not_available());
     }
 
-    if !ti.single_device {
+    if !record.single_device {
         // A record that is not a single-device root signs nothing here: a
-        // public projection, or one still holding a share of a key split
-        // across devices, which no signer of this store can use. Either
-        // loads as the person's public half.
-        let projection = ti.threshold == 1 && ti.total_shares == 1 && ti.share_index == 0;
-        if secret.is_empty() && !projection {
-            return Err(LoadFailure::SecuredRecordNeedsProvider.into_not_available());
-        }
+        // joined device's public projection. It loads as the person's public
+        // half.
         return Ok(SigningIdentity::from_local_parts(
             record.display_name,
             record.avatar_color,
-            ti.group_public_key,
-            ti.threshold,
-            ti.total_shares,
-            ti.share_index,
+            record.group_public_key,
             None,
         ));
     }
@@ -1546,10 +1487,10 @@ fn identity_from_record_parts(
     // `debug_assertions` ships exactly the configuration that skips it.
     if let Some(sk) = &signing_key {
         let derived = sk.verifying_key().to_bytes();
-        if derived != ti.group_public_key {
+        if derived != record.group_public_key {
             return Err(LoadFailure::PublicKeyMismatch {
                 derived: Box::new(derived),
-                recorded: Box::new(ti.group_public_key),
+                recorded: Box::new(record.group_public_key),
             }
             .into_not_available());
         }
@@ -1558,22 +1499,13 @@ fn identity_from_record_parts(
     Ok(SigningIdentity::from_local_parts(
         record.display_name,
         record.avatar_color,
-        ti.group_public_key,
-        ti.threshold,
-        ti.total_shares,
-        ti.share_index,
+        record.group_public_key,
         signing_key,
     ))
 }
 
 fn is_public_member_projection(record: &ondisk::IdentityRecord) -> bool {
-    let identity = &record.threshold_identity;
-    !identity.single_device
-        && identity.secret_bytes.is_empty()
-        && record.secret_ref.is_none()
-        && identity.threshold == 1
-        && identity.total_shares == 1
-        && identity.share_index == 0
+    !record.single_device && record.secret_bytes.is_empty() && record.secret_ref.is_none()
 }
 
 #[cfg(test)]
@@ -1626,7 +1558,6 @@ mod tests {
             let on_disk = IdentityRecord::from_json_bytes(&rec.to_json_bytes().unwrap()).unwrap();
 
             let seed: [u8; 32] = on_disk
-                .threshold_identity
                 .secret_bytes
                 .as_slice()
                 .try_into()
@@ -1635,14 +1566,14 @@ mod tests {
 
             assert_eq!(
                 sk.verifying_key().to_bytes(),
-                on_disk.threshold_identity.group_public_key,
+                on_disk.group_public_key,
                 "the recorded secret must derive the recorded public key"
             );
 
             let msg = b"an op minted by a new identity";
             let sig = sk.sign(msg);
             let vk =
-                VerifyingKey::from_bytes(&on_disk.threshold_identity.group_public_key).unwrap();
+                VerifyingKey::from_bytes(&on_disk.group_public_key).unwrap();
             vk.verify(msg, &sig)
                 .expect("a minted identity must be able to sign for itself");
         }
@@ -1652,14 +1583,9 @@ mod tests {
             let body = r#"{
             "display_name": "x",
             "avatar_color": [0, 0, 0],
-            "threshold_identity": {
-                "single_device": true,
-                "group_public_key": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-                "threshold": 1,
-                "total_shares": 1,
-                "share_index": 1,
-                "secret_bytes": []
-            },
+            "single_device": true,
+            "group_public_key": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            "secret_bytes": [],
             "created_at": "now",
             "schema_version": 99
         }"#;
@@ -1686,7 +1612,9 @@ mod tests {
             let after: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             for field in [
                 "secret_ref",
-                "threshold_identity",
+                "single_device",
+                "group_public_key",
+                "secret_bytes",
                 "created_at",
                 "schema_version",
             ] {
@@ -1727,7 +1655,9 @@ mod tests {
                 "display_name",
                 "avatar_color",
                 "secret_ref",
-                "threshold_identity",
+                "single_device",
+                "group_public_key",
+                "secret_bytes",
                 "schema_version",
             ] {
                 assert_eq!(before[field], after[field]);
@@ -1847,13 +1777,8 @@ mod tests {
                 serde_json::json!({
                     "display_name": "Ada",
                     "avatar_color": [12, 34, 56],
-                    "threshold_identity": {
-                        "single_device": true,
-                        "group_public_key": vec![7u8; 32],
-                        "threshold": 1,
-                        "total_shares": 1,
-                        "share_index": 0
-                    },
+                    "single_device": true,
+                    "group_public_key": vec![7u8; 32],
                     "created_at": "proof",
                     "schema_version": 2,
                     "secret_ref": {
@@ -1870,14 +1795,8 @@ mod tests {
             assert_eq!(metadata.display_name, "Ada");
             assert_eq!(metadata.avatar_color, [12, 34, 56]);
             assert_eq!(metadata.group_public_key, [7; 32]);
-            assert_eq!(
-                (
-                    metadata.threshold,
-                    metadata.total_shares,
-                    metadata.share_index
-                ),
-                (1, 1, 0)
-            );
+            assert!(!metadata.single_device, "a secured record names no device");
+            assert_eq!(metadata.device_public_key, None);
         }
     }
 
@@ -2060,14 +1979,9 @@ mod tests {
             let json = r#"{
             "display_name": "Alice",
             "avatar_color": [255, 0, 0],
-            "threshold_identity": {
-                "single_device": true,
-                "group_public_key": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
-                "threshold": 1,
-                "total_shares": 1,
-                "share_index": 1,
-                "secret_bytes": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]
-            },
+            "single_device": true,
+            "group_public_key": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
+            "secret_bytes": [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],
             "created_at": "1970-01-01T00:00:00Z",
             "schema_version": 42
         }"#;
@@ -2090,15 +2004,10 @@ mod tests {
             let record = serde_json::json!({
                 "display_name": "Alice",
                 "avatar_color": [0, 0, 0],
-                "threshold_identity": {
-                    "single_device": true,
-                    "group_public_key": vk.to_bytes(),
-                    "threshold": 1_u16,
-                    "total_shares": 1_u16,
-                    "share_index": 1_u16,
-                    "secret_bytes": secret.to_vec(),
-                    "some_new_field_from_the_future": "should be ignored",
-                },
+                "single_device": true,
+                "group_public_key": vk.to_bytes(),
+                "secret_bytes": secret.to_vec(),
+                "some_new_field_from_the_future": "should be ignored",
                 "created_at": "2026-07-02T00:00:00Z",
                 "schema_version": 1,
                 "some_top_level_new_field": 99,
@@ -2119,14 +2028,9 @@ mod tests {
             let record = serde_json::json!({
                 "display_name": "Bob",
                 "avatar_color": [1, 2, 3],
-                "threshold_identity": {
-                    "single_device": true,
-                    "group_public_key": vk.to_bytes(),
-                    "threshold": 1_u16,
-                    "total_shares": 1_u16,
-                    "share_index": 1_u16,
-                    "secret_bytes": secret.to_vec(),
-                },
+                "single_device": true,
+                "group_public_key": vk.to_bytes(),
+                "secret_bytes": secret.to_vec(),
                 "created_at": "2026-07-02T00:00:00Z",
                 "schema_version": 1,
             });
@@ -2154,14 +2058,9 @@ mod tests {
             let record = serde_json::json!({
                 "display_name": "Alice",
                 "avatar_color": [200, 100, 50],
-                "threshold_identity": {
-                    "single_device": true,
-                    "group_public_key": vk.to_bytes(),
-                    "threshold": 1_u16,
-                    "total_shares": 1_u16,
-                    "share_index": 1_u16,
-                    "secret_bytes": secret.to_vec(),
-                },
+                "single_device": true,
+                "group_public_key": vk.to_bytes(),
+                "secret_bytes": secret.to_vec(),
                 "created_at": "2026-07-02T00:00:00Z",
                 "schema_version": 1,
             });
@@ -2173,9 +2072,6 @@ mod tests {
             assert_eq!(ident.group_public_key(), vk.to_bytes());
             assert_eq!(ident.signing_public_key(), vk.to_bytes());
             assert!(ident.device_certificate().is_none());
-            assert_eq!(ident.threshold(), 1);
-            assert_eq!(ident.total_shares(), 1);
-            assert_eq!(ident.share_index(), 1);
             assert!(ident.is_single_device());
 
             let msg = b"the quick brown fox";
@@ -2192,14 +2088,9 @@ mod tests {
             let bytes = serde_json::to_vec(&serde_json::json!({
                 "display_name": "Alice",
                 "avatar_color": [2, 4, 6],
-                "threshold_identity": {
-                    "single_device": true,
-                    "group_public_key": vec![8_u8; 32],
-                    "threshold": 1_u16,
-                    "total_shares": 1_u16,
-                    "share_index": 1_u16,
-                    "secret_bytes": Vec::<u8>::new(),
-                },
+                "single_device": true,
+                "group_public_key": vec![8_u8; 32],
+                "secret_bytes": Vec::<u8>::new(),
                 "schema_version": 1,
             }))
             .expect("encode");
@@ -2228,14 +2119,9 @@ mod tests {
             let record = serde_json::json!({
                 "display_name": "Alice",
                 "avatar_color": [0, 0, 0],
-                "threshold_identity": {
-                    "single_device": true,
-                    "group_public_key": vk.to_bytes(),
-                    "threshold": 1_u16,
-                    "total_shares": 1_u16,
-                    "share_index": 1_u16,
-                    "secret_bytes": bogus_secret,
-                },
+                "single_device": true,
+                "group_public_key": vk.to_bytes(),
+                "secret_bytes": bogus_secret,
                 "created_at": "2026-07-30T00:00:00Z",
                 "schema_version": 1,
             });
@@ -2263,14 +2149,9 @@ mod tests {
             let record = serde_json::json!({
                 "display_name": "",
                 "avatar_color": [0, 0, 0],
-                "threshold_identity": {
-                    "single_device": true,
-                    "group_public_key": other.verifying_key().to_bytes(),
-                    "threshold": 1_u16,
-                    "total_shares": 1_u16,
-                    "share_index": 1_u16,
-                    "secret_bytes": real.to_bytes().to_vec(),
-                },
+                "single_device": true,
+                "group_public_key": other.verifying_key().to_bytes(),
+                "secret_bytes": real.to_bytes().to_vec(),
                 "created_at": "2026-07-30T00:00:00Z",
                 "schema_version": 1,
             });
@@ -2292,14 +2173,9 @@ mod tests {
             let record = serde_json::json!({
                 "display_name": "Alice",
                 "avatar_color": [0, 0, 0],
-                "threshold_identity": {
-                    "single_device": false,
-                    "group_public_key": vec![7_u8; 32],
-                    "threshold": 2_u16,
-                    "total_shares": 3_u16,
-                    "share_index": 1_u16,
-                    "secret_bytes": vec![1_u8; 64],
-                },
+                "single_device": false,
+                "group_public_key": vec![7_u8; 32],
+                "secret_bytes": vec![1_u8; 64],
                 "created_at": "2026-07-02T00:00:00Z",
                 "schema_version": 1,
             });
@@ -2322,14 +2198,9 @@ mod tests {
         serde_json::to_vec(&serde_json::json!({
             "display_name": name,
             "avatar_color": [10, 20, 30],
-            "threshold_identity": {
-                "single_device": true,
-                "group_public_key": key.verifying_key().to_bytes(),
-                "threshold": 1_u16,
-                "total_shares": 1_u16,
-                "share_index": 1_u16,
-                "secret_bytes": secret.to_vec(),
-            },
+            "single_device": true,
+            "group_public_key": key.verifying_key().to_bytes(),
+            "secret_bytes": secret.to_vec(),
             "created_at": "2026-08-30T00:00:00Z",
             "schema_version": 1,
         }))
@@ -2343,7 +2214,7 @@ mod tests {
     ) {
         let record = read_record(path).expect("published metadata must survive");
         assert_eq!(record.schema_version, 2);
-        assert!(record.threshold_identity.secret_bytes.is_empty());
+        assert!(record.secret_bytes.is_empty());
         let reference = record.secret_ref.as_ref().expect("published reference");
         assert_eq!(reference.backend, provider.backend_id());
         assert_eq!(
@@ -2718,15 +2589,13 @@ mod tests {
             let template = public_member_record("Member", [1, 2, 3], [9; 32]).unwrap();
             let mut single: ondisk::IdentityRecord = serde_json::from_slice(&template).unwrap();
             single.schema_version = 2;
-            single.threshold_identity.single_device = true;
+            single.single_device = true;
             let single_path = dir.path().join("single.json");
             replace(&single_path, &serde_json::to_vec(&single).unwrap(), Privacy::OwnerOnly).unwrap();
             assert!(load_from_path(single_path).is_err());
 
             let mut malformed: ondisk::IdentityRecord = serde_json::from_slice(&template).unwrap();
             malformed.schema_version = 2;
-            malformed.threshold_identity.threshold = 2;
-            malformed.threshold_identity.total_shares = 2;
             let malformed_path = dir.path().join("malformed.json");
             replace(&malformed_path, &serde_json::to_vec(&malformed).unwrap(), Privacy::OwnerOnly)
                 .unwrap();
@@ -2784,14 +2653,9 @@ mod private_files_tests {
         let record = serde_json::to_vec(&serde_json::json!({
             "display_name": "Ada",
             "avatar_color": [10, 20, 30],
-            "threshold_identity": {
-                "single_device": true,
-                "group_public_key": key.verifying_key().to_bytes(),
-                "threshold": 1_u16,
-                "total_shares": 1_u16,
-                "share_index": 1_u16,
-                "secret_bytes": secret.to_vec(),
-            },
+            "single_device": true,
+            "group_public_key": key.verifying_key().to_bytes(),
+            "secret_bytes": secret.to_vec(),
             "created_at": "2026-08-30T00:00:00Z",
             "schema_version": 1,
         }))

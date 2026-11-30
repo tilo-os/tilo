@@ -301,7 +301,9 @@ fn import_inner(
                 profile_photo: None,
                 display_name: display_name.to_owned(),
                 avatar_color: DEFAULT_AVATAR_COLOR,
-                threshold_identity: single_device_identity(public, Zeroizing::default()),
+                single_device: true,
+                group_public_key: public,
+                secret_bytes: Zeroizing::default(),
                 created_at: String::new(),
                 schema_version: 1,
                 secret_ref: None,
@@ -315,7 +317,7 @@ fn import_inner(
 
     let path = super::identity_path(dir, &existing.id)?;
     let current = super::read_record(&path)?;
-    if current.schema_version == 1 && !current.threshold_identity.secret_bytes.is_empty() {
+    if current.schema_version == 1 && !current.secret_bytes.is_empty() {
         // It already holds its key inline; securing it is all that is left.
         secure(dir, &path, provider)?;
         return Ok(path);
@@ -335,7 +337,9 @@ fn import_inner(
             profile_photo: current.profile_photo,
             display_name,
             avatar_color: current.avatar_color,
-            threshold_identity: single_device_identity(public, Zeroizing::default()),
+            single_device: true,
+            group_public_key: public,
+            secret_bytes: Zeroizing::default(),
             created_at: current.created_at,
             schema_version: 1,
             secret_ref: None,
@@ -384,27 +388,13 @@ fn provider_holds_secret(dir: &Path, record: &ondisk::IdentityRecord) -> bool {
         })
 }
 
-fn single_device_identity(
-    group_public_key: [u8; 32],
-    secret_bytes: Zeroizing<Vec<u8>>,
-) -> ondisk::SerializableIdentity {
-    ondisk::SerializableIdentity {
-        single_device: true,
-        group_public_key,
-        threshold: 1,
-        total_shares: 1,
-        share_index: 1,
-        secret_bytes,
-    }
-}
-
 /// `record` with `seed` inline, encoded as a schema-1 record: the form
 /// [`super::import_identity_unlocked`] validates and then secures.
 fn full_record(
     mut record: ondisk::IdentityRecord,
     seed: &Zeroizing<[u8; 32]>,
 ) -> io::Result<Zeroizing<Vec<u8>>> {
-    record.threshold_identity.secret_bytes = Zeroizing::new(seed.to_vec());
+    record.secret_bytes = Zeroizing::new(seed.to_vec());
     // Sized for the record so encoding never reallocates and leaves an
     // unwiped partial copy of the key behind; a photo is the only large part.
     let photo = record
@@ -431,11 +421,11 @@ fn single_device_seed(path: &Path) -> io::Result<Zeroizing<[u8; 32]>> {
     if super::is_public_member_projection(&record) {
         return Err(RecoveryWordsError::NoSecretOnThisDevice.into());
     }
-    if !record.threshold_identity.single_device {
+    if !record.single_device {
         return Err(RecoveryWordsError::ThresholdIdentity.into());
     }
     let secret = match record.schema_version {
-        1 => Zeroizing::new(record.threshold_identity.secret_bytes.to_vec()),
+        1 => Zeroizing::new(record.secret_bytes.to_vec()),
         2 => {
             let reference = record.secret_ref.as_ref().ok_or_else(|| {
                 io::Error::new(
@@ -513,14 +503,9 @@ mod tests {
         let bytes = serde_json::to_vec(&serde_json::json!({
             "display_name": "Ada",
             "avatar_color": [10, 20, 30],
-            "threshold_identity": {
-                "single_device": true,
-                "group_public_key": key.verifying_key().to_bytes(),
-                "threshold": 1_u16,
-                "total_shares": 1_u16,
-                "share_index": 1_u16,
-                "secret_bytes": vec![seed; 32],
-            },
+            "single_device": true,
+            "group_public_key": key.verifying_key().to_bytes(),
+            "secret_bytes": vec![seed; 32],
             "created_at": "2026-09-01T00:00:00Z",
             "schema_version": 1,
         }))
@@ -685,7 +670,7 @@ mod tests {
                 "the seed moved into the provider"
             );
             assert_eq!(record["display_name"], "Ada");
-            assert!(record["threshold_identity"].get("secret_bytes").is_none());
+            assert!(record.get("secret_bytes").is_none());
             let identity = super::super::load_from_path(restored.clone()).unwrap();
             assert_eq!(identity.group_public_key(), original.group_public_key());
             assert_eq!(identity.avatar_color(), DEFAULT_AVATAR_COLOR);

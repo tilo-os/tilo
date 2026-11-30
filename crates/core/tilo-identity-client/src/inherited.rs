@@ -19,22 +19,7 @@ pub fn load() -> Result<Arc<BrokerSigningIdentity>, NotAvailable> {
 /// identity service answers over its inherited descriptor.
 pub fn load_metadata() -> Result<IdentityMetadata, NotAvailable> {
     let identity = load()?;
-    let metadata = identity.metadata();
-    Ok(IdentityMetadata {
-        profile_photo: metadata.profile_photo().cloned(),
-        display_name: metadata.display_name().to_owned(),
-        avatar_color: metadata.avatar_color(),
-        group_public_key: metadata.group_public_key(),
-        threshold: metadata.threshold(),
-        total_shares: metadata.total_shares(),
-        share_index: metadata.share_index(),
-        single_device: metadata.is_single_device(),
-        // The service signs as this device: its signing key is this device's key.
-        device_public_key: metadata
-            .device_certificate()
-            .is_some()
-            .then(|| metadata.signing_public_key()),
-    })
+    Ok(identity.metadata().clone())
 }
 
 pub use load_metadata as load_bound_metadata;

@@ -276,10 +276,7 @@ fn serve(
     else {
         return;
     };
-    if !matches!(
-        negotiated.presentation_version,
-        0 | tilo_identity_client::wire::PRESENTATION_VERSION
-    ) {
+    if negotiated.presentation_version != tilo_identity_client::wire::PRESENTATION_VERSION {
         let _ = write_action_frame(
             &mut stream,
             &Response::Denied("unsupported identity presentation version".into()),
@@ -302,9 +299,7 @@ fn serve(
     person.connected(&handshake.app_id, &workspace, &stream);
     while let Ok(request) = read_action_frame::<Request>(&mut stream) {
         let response = match request {
-            Request::Metadata => {
-                metadata_response(tree, &workspace, negotiated.presentation_version != 0)
-            }
+            Request::Metadata => metadata_response(tree, &workspace),
             Request::CollaborationJoin { workspace_id } => {
                 let bound = Bound {
                     workspace: &workspace,
@@ -357,16 +352,12 @@ fn serve(
     }
 }
 
-fn metadata_response(
-    tree: &dyn WorkspaceMembership,
-    workspace: &WorkspaceId,
-    presentation: bool,
-) -> Response {
+fn metadata_response(tree: &dyn WorkspaceMembership, workspace: &WorkspaceId) -> Response {
     let profile = match identity_in(tree, workspace) {
         Ok(profile) => profile,
         Err(reason) => return Response::Error(reason),
     };
-    let record = match tilo_identity_client::load_metadata_from_path(&profile.record_path) {
+    let record = match crate::store::load_metadata_from_path(&profile.record_path) {
         Ok(record) => record,
         Err(error) => return Response::Error(error.to_string()),
     };
@@ -381,28 +372,14 @@ fn metadata_response(
         Ok(bytes) => bytes,
         Err(error) => return Response::Error(error.to_string()),
     };
-    if presentation {
-        return Response::MetadataWithPresentation {
-            display_name: record.display_name,
-            avatar_color: record.avatar_color,
-            group_public_key: record.group_public_key,
-            signing_public_key: device.verifying_key().to_bytes(),
-            device_certificate: Some(device_certificate),
-            threshold: record.threshold,
-            total_shares: record.total_shares,
-            share_index: record.share_index,
-            photo: record.profile_photo,
-        };
-    }
     Response::Metadata {
         display_name: record.display_name,
         avatar_color: record.avatar_color,
         group_public_key: record.group_public_key,
         signing_public_key: device.verifying_key().to_bytes(),
         device_certificate: Some(device_certificate),
-        threshold: record.threshold,
-        total_shares: record.total_shares,
-        share_index: record.share_index,
+        single_device: record.single_device,
+        photo: record.profile_photo,
     }
 }
 
@@ -1360,9 +1337,9 @@ params = []
                 tilo_identity_client::BrokerSigningIdentity::from_connected_io(client)
             };
             let client = connect(tilo_identity_client::wire::PRESENTATION_VERSION).unwrap();
-            assert_eq!(client.metadata().profile_photo(), Some(&photo));
+            assert_eq!(client.metadata().profile_photo.as_ref(), Some(&photo));
             assert_eq!(
-                client.metadata().group_public_key(),
+                client.metadata().group_public_key,
                 profile.user_public_key
             );
             // A connection the person's shell took for the broker and handed over is served as
@@ -1387,9 +1364,9 @@ params = []
                 .unwrap();
                 let handed = tilo_identity_client::BrokerSigningIdentity::from_connected_io(handed)
                     .unwrap();
-                assert_eq!(handed.metadata().profile_photo(), Some(&photo));
+                assert_eq!(handed.metadata().profile_photo.as_ref(), Some(&photo));
                 assert_eq!(
-                    handed.metadata().group_public_key(),
+                    handed.metadata().group_public_key,
                     profile.user_public_key
                 );
             }
@@ -1400,15 +1377,11 @@ params = []
                 "a photo grants no signature beyond the bound workspace"
             );
             drop(client);
-            let legacy = connect(0).unwrap();
-            assert!(legacy.metadata().profile_photo().is_none());
-            assert_eq!(
-                legacy.metadata().group_public_key(),
-                profile.user_public_key
-            );
-            drop(legacy);
+            // An interface older than the one metadata answer refuses rather
+            // than misreading the merged reply.
+            assert!(connect(0).is_err());
             let mut record: serde_json::Value = serde_json::from_slice(&original).unwrap();
-            record["threshold_identity"]["group_public_key"] = serde_json::json!(vec![7_u8; 32]);
+            record["group_public_key"] = serde_json::json!(vec![7_u8; 32]);
             tilo_files::native::atomic::write_with_mode(
                 &profile.record_path,
                 &serde_json::to_vec(&record).unwrap(),
@@ -1436,7 +1409,8 @@ params = []
                 connect(tilo_identity_client::wire::PRESENTATION_VERSION)
                     .unwrap()
                     .metadata()
-                    .profile_photo(),
+                    .profile_photo
+                    .as_ref(),
                 Some(&photo)
             );
         }
@@ -1488,15 +1462,10 @@ params = []
 
             let identity = tilo_identity_client::load().expect("broker metadata");
             assert!(
-                !identity
-                    .metadata()
-                    .group_public_key()
-                    .iter()
-                    .all(|byte| *byte == 0)
+                !identity.metadata().group_public_key.iter().all(|byte| *byte == 0)
             );
             let cert: tilo_user_identity::DeviceCert = serde_json::from_slice(
                 identity
-                    .metadata()
                     .device_certificate()
                     .expect("broker supplies identity-to-device certificate"),
             )
@@ -1504,11 +1473,11 @@ params = []
             tilo_user_identity::verify_device_cert(&cert).expect("root-signed certificate");
             assert_eq!(
                 cert.user_public_key,
-                identity.metadata().group_public_key()
+                identity.metadata().group_public_key
             );
             assert_eq!(
                 cert.device_public_key,
-                identity.metadata().signing_public_key()
+                identity.signing_public_key()
             );
             // Leave the accepted worker waiting between frames; Darwin must not treat
             // a temporarily empty nonblocking receive as the end of this session.
@@ -1530,7 +1499,7 @@ params = []
             let join_proof = identity
                 .sign_collaboration_join(&workspace_id)
                 .expect("the launcher-bound workspace may request a join proof");
-            VerifyingKey::from_bytes(&identity.metadata().signing_public_key())
+            VerifyingKey::from_bytes(&identity.signing_public_key())
                 .expect("device key")
                 .verify(
                     &tilo_identity_client::collaboration_join_digest(&workspace_id).unwrap(),
@@ -1565,7 +1534,7 @@ params = []
                     .encode()
                     .expect("typed mutation"),
                 document_artifact_id("so.tilo.notes", &workspace_id, document_id),
-                Ed25519PublicKey::from_bytes(identity.metadata().signing_public_key()),
+                Ed25519PublicKey::from_bytes(identity.signing_public_key()),
                 document_attestation_id("so.tilo.notes", &workspace_id, document_id),
                 collab_types::OpKind::Change,
                 now,
@@ -1583,11 +1552,11 @@ params = []
             collab_types::verify_op(&op).expect("identity service signature verifies");
 
             let own_workspace =
-                collab_types::person_workspace(&identity.metadata().group_public_key()).to_string();
+                collab_types::person_workspace(&identity.metadata().group_public_key).to_string();
             let own_proof = identity
                 .sign_collaboration_join(&own_workspace)
                 .expect("an app keeping a record of the person's joins their store");
-            VerifyingKey::from_bytes(&identity.metadata().signing_public_key())
+            VerifyingKey::from_bytes(&identity.signing_public_key())
                 .expect("device key")
                 .verify(
                     &tilo_identity_client::collaboration_join_digest(&own_workspace).unwrap(),
@@ -1600,7 +1569,7 @@ params = []
                         .encode()
                         .expect("typed mutation"),
                     document_artifact_id("so.tilo.notes", &own_workspace, record),
-                    Ed25519PublicKey::from_bytes(identity.metadata().signing_public_key()),
+                    Ed25519PublicKey::from_bytes(identity.signing_public_key()),
                     document_attestation_id("so.tilo.notes", &own_workspace, record),
                     collab_types::OpKind::Change,
                     now,

@@ -148,14 +148,9 @@ mod tests {
         serde_json::to_vec(&serde_json::json!({
             "display_name": name,
             "avatar_color": [10, 20, 30],
-            "threshold_identity": {
-                "single_device": true,
-                "group_public_key": key.verifying_key().to_bytes(),
-                "threshold": 1_u16,
-                "total_shares": 1_u16,
-                "share_index": 1_u16,
-                "secret_bytes": secret.to_vec(),
-            },
+            "single_device": true,
+            "group_public_key": key.verifying_key().to_bytes(),
+            "secret_bytes": secret.to_vec(),
             "created_at": "2026-08-30T00:00:00Z",
             "schema_version": 1,
         }))

@@ -16,9 +16,8 @@ fn metadata() -> wire::Response {
         group_public_key: [4; 32],
         signing_public_key: [5; 32],
         device_certificate: Some(vec![6; 64]),
-        threshold: 1,
-        total_shares: 1,
-        share_index: 1,
+        single_device: true,
+        photo: None,
     }
 }
 
@@ -87,7 +86,7 @@ tilo_test_env::scenario! {
             assert!(identity.sign_collaboration_join("workspace").is_err());
             let reacquired = inherited::connect_service(app.as_fd()).unwrap();
             assert!(Arc::ptr_eq(&identity, &reacquired));
-            assert_eq!(reacquired.metadata().signing_public_key(), [5; 32]);
+            assert_eq!(reacquired.signing_public_key(), [5; 32]);
         }
     }
 
@@ -127,8 +126,8 @@ tilo_test_env::scenario! {
         );
         let second = inherited::connect_service(app.as_fd()).unwrap();
         assert!(!Arc::ptr_eq(&first, &second));
-        assert_eq!(first.metadata().signing_public_key(), [5; 32]);
-        assert_eq!(second.metadata().signing_public_key(), [9; 32]);
+        assert_eq!(first.signing_public_key(), [5; 32]);
+        assert_eq!(second.signing_public_key(), [9; 32]);
         second_worker.join().unwrap();
     }
 }

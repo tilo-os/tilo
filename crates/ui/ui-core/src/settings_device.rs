@@ -45,7 +45,7 @@ fn launched_on() -> Option<String> {
     LAUNCHED
         .get_or_init(|| {
             let identity = tilo_identity_client::load().ok()?;
-            Some(hex::encode(identity.metadata().signing_public_key()))
+            Some(hex::encode(identity.signing_public_key()))
         })
         .clone()
 }

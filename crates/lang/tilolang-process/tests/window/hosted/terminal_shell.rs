@@ -160,7 +160,7 @@ fn signed_in_owner(dir: &Path, env: &mut tilo_test_env::ScopedEnv) {
     std::fs::create_dir_all(config.join("tilo/identity")).unwrap();
     std::fs::write(
         config.join("tilo/identity/primary.json"),
-        json!({"threshold_identity": {"group_public_key": key}}).to_string(),
+        json!({"group_public_key": key}).to_string(),
     )
     .unwrap();
     env.set("TILO_IDENTITY_ROOT", &root);

@@ -392,7 +392,7 @@ pub fn existing_identity_at(path: &Path) -> Result<MintedIdentity, String> {
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "the identity record is missing".to_string())?;
     Ok(MintedIdentity {
-        fingerprint: hex::encode(record.threshold_identity.group_public_key),
+        fingerprint: hex::encode(record.group_public_key),
         path: path.to_path_buf(),
     })
 }
@@ -430,9 +430,7 @@ pub fn holds_no_identity_secret(path: &Path) -> bool {
     tilo_identity::store::load_identity_file(path)
         .ok()
         .flatten()
-        .is_some_and(|record| {
-            record.secret_ref.is_none() && record.threshold_identity.secret_bytes.is_empty()
-        })
+        .is_some_and(|record| record.secret_ref.is_none() && record.secret_bytes.is_empty())
 }
 
 /// The signed-in person's home directory, when the session names an absolute one.

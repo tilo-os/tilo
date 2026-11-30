@@ -238,11 +238,11 @@ fn portable_record(path: &Path) -> io::Result<(Zeroizing<Vec<u8>>, [u8; 32])> {
             let bytes = super::read_record_bytes(path)?;
             let identity = super::load_from_bytes(&bytes).map_err(not_available_as_io)?;
             if !identity.is_single_device() {
-                record.threshold_identity.secret_bytes.zeroize();
+                record.secret_bytes.zeroize();
                 return Err(threshold_backup_error());
             }
             let group_public_key = identity.group_public_key();
-            record.threshold_identity.secret_bytes.zeroize();
+            record.secret_bytes.zeroize();
             return Ok((Zeroizing::new(bytes), group_public_key));
         }
         2 => {
@@ -270,13 +270,13 @@ fn portable_record(path: &Path) -> io::Result<(Zeroizing<Vec<u8>>, [u8; 32])> {
     }
     let group_public_key = identity.group_public_key();
 
-    record.threshold_identity.secret_bytes = Zeroizing::new(secret.to_vec());
+    record.secret_bytes = Zeroizing::new(secret.to_vec());
     record.schema_version = 1;
     record.secret_ref = None;
     let portable = serde_json::to_vec_pretty(&record)
         .map(Zeroizing::new)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error));
-    record.threshold_identity.secret_bytes.zeroize();
+    record.secret_bytes.zeroize();
     portable.map(|bytes| (bytes, group_public_key))
 }
 
@@ -291,14 +291,9 @@ pub(super) fn record_for_validation(
         profile_photo: record.profile_photo.clone(),
         display_name: record.display_name.clone(),
         avatar_color: record.avatar_color,
-        threshold_identity: super::ondisk::SerializableIdentity {
-            single_device: record.threshold_identity.single_device,
-            group_public_key: record.threshold_identity.group_public_key,
-            threshold: record.threshold_identity.threshold,
-            total_shares: record.threshold_identity.total_shares,
-            share_index: record.threshold_identity.share_index,
-            secret_bytes: Zeroizing::new(Vec::new()),
-        },
+        single_device: record.single_device,
+        group_public_key: record.group_public_key,
+        secret_bytes: Zeroizing::new(Vec::new()),
         created_at: record.created_at.clone(),
         schema_version: record.schema_version,
         secret_ref: record.secret_ref.clone(),
@@ -519,14 +514,9 @@ mod tests {
         serde_json::to_vec(&serde_json::json!({
             "display_name": name,
             "avatar_color": [10, 20, 30],
-            "threshold_identity": {
-                "single_device": true,
-                "group_public_key": key.verifying_key().to_bytes(),
-                "threshold": 1_u16,
-                "total_shares": 1_u16,
-                "share_index": 1_u16,
-                "secret_bytes": secret.to_vec(),
-            },
+            "single_device": true,
+            "group_public_key": key.verifying_key().to_bytes(),
+            "secret_bytes": secret.to_vec(),
             "created_at": "2026-09-01T00:00:00Z",
             "schema_version": 1,
         }))

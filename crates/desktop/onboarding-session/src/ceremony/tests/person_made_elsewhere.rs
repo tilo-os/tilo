@@ -55,7 +55,7 @@ fn a_person_made_from_the_command_line_is_the_sessions_and_restores_from_its_bac
     let kept = store::load_identity_file(&store::active_identity_path().unwrap())
         .unwrap()
         .expect("the session finds the person");
-    assert_eq!(kept.threshold_identity.group_public_key, user);
+    assert_eq!(kept.group_public_key, user);
     assert_eq!(kept.display_name, "Ada");
     verify_existing_collaboration_identity(&holder_dir, &holder_paths).unwrap();
     assert_eq!(
