@@ -111,6 +111,7 @@ async fn a_built_in_apps_root_is_made_where_the_workspace_runs_the_app() {
                     parent: None,
                     order: None,
                     fields: [("title".to_owned(), Cell::One(Value::Text("Task 0".into())))].into(),
+                    read: None,
                 },
                 stamp: Stamp {
                     verb: "$create".into(),

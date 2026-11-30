@@ -318,6 +318,7 @@ impl LocalPort {
                         parent: held.parent.clone(),
                         order: held.order.clone(),
                         fields: held.fields.clone(),
+                        read: None,
                     },
                 ));
             }

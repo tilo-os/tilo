@@ -143,6 +143,7 @@ pub fn found(
                 parent: None,
                 order: None,
                 fields: std::collections::BTreeMap::new(),
+                read: None,
             },
             stamp,
         },

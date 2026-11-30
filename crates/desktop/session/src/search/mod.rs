@@ -2157,6 +2157,7 @@ mod tests {
                         parent: None,
                         order: None,
                         fields: note.fields(),
+                        read: None,
                     },
                     stamp: crate::references::testing::stamp(reference::BRING),
                 },

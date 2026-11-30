@@ -38,6 +38,7 @@ fn titled(id: usize, title: &str) -> Command {
             parent: None,
             order: None,
             fields: BTreeMap::from([("title".to_owned(), Cell::One(title.into()))]),
+            read: None,
         },
         stamp: tilo_resource_store::Stamp {
             verb: "write".to_owned(),

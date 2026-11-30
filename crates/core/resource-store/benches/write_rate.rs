@@ -78,6 +78,7 @@ fn resource(n: usize) -> (String, Resource) {
             parent,
             order,
             fields,
+            read: None,
         },
     )
 }

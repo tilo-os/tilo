@@ -208,6 +208,7 @@ async fn keep(
                         .into_iter()
                         .map(|(name, cell)| (name.to_owned(), cell))
                         .collect(),
+                    read: None,
                 },
                 stamp: Stamp {
                     verb: "$origin".into(),
@@ -1037,6 +1038,7 @@ async fn a_mention_written_through_an_apps_route_fires_the_agents_trigger() {
                         parent: None,
                         order: None,
                         fields: std::collections::BTreeMap::new(),
+                        read: None,
                     },
                     stamp: stamp.clone(),
                 },
@@ -1174,6 +1176,7 @@ async fn a_message_that_carries_a_file_still_fires_its_mention() {
                         parent: None,
                         order: None,
                         fields: std::collections::BTreeMap::new(),
+                        read: None,
                     },
                     stamp: stamp.clone(),
                 },
@@ -1197,6 +1200,7 @@ async fn a_message_that_carries_a_file_still_fires_its_mention() {
                             "name".into(),
                             text("plan.txt"),
                         )]),
+                        read: None,
                     },
                     stamp,
                 },
@@ -1411,6 +1415,7 @@ async fn a_first_message_that_makes_the_conversation_fires_the_agents_trigger() 
             .into_iter()
             .map(|(name, cell)| (name.to_owned(), cell))
             .collect(),
+        read: None,
     };
     let wrote = workspaces
         .own_resource_command(

@@ -406,6 +406,7 @@ pub(crate) async fn write(
             parent: write.parent.map(str::to_owned),
             order: None,
             fields: held,
+            read: None,
         },
         stamp: stamp.clone(),
     }];

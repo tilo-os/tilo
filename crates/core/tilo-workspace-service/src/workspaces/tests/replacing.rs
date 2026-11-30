@@ -67,6 +67,7 @@ async fn write_misplaced_draft(workspaces: &Workspaces, workspace: &str) -> Resu
                 ),
                 ("sent".to_owned(), Cell::One(Value::Bool(false))),
             ]),
+            read: None,
         },
         stamp,
     };

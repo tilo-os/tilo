@@ -139,6 +139,7 @@ async fn installing_an_app_gives_it_its_own_records_until_it_is_uninstalled() {
             parent: None,
             order: None,
             fields: std::collections::BTreeMap::new(),
+            read: None,
         },
         stamp: tilo_resource_store::Stamp::default(),
     };
@@ -275,6 +276,7 @@ async fn a_native_apps_own_write_is_the_apps_and_stops_when_it_is_uninstalled() 
                 ),
             ]
             .into(),
+            read: None,
         },
         stamp: Stamp {
             verb: "$create".into(),
@@ -365,6 +367,7 @@ async fn an_app_process_write_is_its_persons_only_under_the_press_they_signed() 
                 ),
             ]
             .into(),
+            read: None,
         },
         stamp: Stamp {
             verb: "$create".into(),

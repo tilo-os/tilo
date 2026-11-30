@@ -1305,6 +1305,7 @@ fn book(stamp: collab_types::Stamp) -> collab_types::store::wire::Command {
             parent: None,
             order: None,
             fields: std::collections::BTreeMap::new(),
+            read: None,
         },
         stamp,
     }

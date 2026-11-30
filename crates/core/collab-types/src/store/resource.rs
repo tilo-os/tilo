@@ -20,6 +20,13 @@ pub struct Resource {
     pub parent: Option<String>,
     pub order: Option<String>,
     pub fields: BTreeMap<String, Cell>,
+    /// The indexed fields as the writer last read them, for a write of a resource it read: a
+    /// field it left as it read it keeps what the store holds by then, a text it changed is
+    /// changed by its own splice laid over what the store holds, and a field someone else gave
+    /// it meanwhile stays. A write that read nothing gives `None`, and its fields are the
+    /// resource's whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read: Option<BTreeMap<String, Cell>>,
 }
 
 /// What the index holds of one resource.

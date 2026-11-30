@@ -217,6 +217,7 @@ fn the_gallery_s_surface_admits_the_root_its_host_creates() {
                     field,
                     Cell::One(collab_types::store::Value::from("Gallery")),
                 )]),
+                read: None,
             },
             &making,
         )

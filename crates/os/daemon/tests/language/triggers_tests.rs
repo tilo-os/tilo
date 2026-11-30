@@ -62,6 +62,7 @@ async fn a_record_write_fires_the_shortcut_watching_it_once() {
                         parent: None,
                         order: None,
                         fields: [("title".to_owned(), Cell::One(Value::Text(title.into())))].into(),
+                        read: None,
                     },
                     stamp: Stamp {
                         verb: "$create".into(),
@@ -128,6 +129,7 @@ async fn a_record_written_right_after_its_shortcut_is_saved_fires_it() {
                     parent: None,
                     order: None,
                     fields: [("title".to_owned(), Cell::One(Value::Text("First".into())))].into(),
+                    read: None,
                 },
                 stamp: Stamp {
                     verb: "$create".into(),
@@ -242,6 +244,7 @@ async fn a_turn_that_cannot_read_what_triggered_it_is_refused() {
                         order: None,
                         fields: [("name".to_owned(), Cell::One(Value::Text("general".into())))]
                             .into(),
+                        read: None,
                     },
                     stamp: stamp.clone(),
                 },
@@ -253,6 +256,7 @@ async fn a_turn_that_cannot_read_what_triggered_it_is_refused() {
                         parent: Some("general".into()),
                         order: None,
                         fields: BTreeMap::new(),
+                        read: None,
                     },
                     stamp: stamp.clone(),
                 },
@@ -1250,6 +1254,7 @@ async fn a_moderation_trigger_fires_once_on_a_members_message_and_not_on_the_age
                     parent: None,
                     order: None,
                     fields: std::collections::BTreeMap::new(),
+                    read: None,
                 },
                 stamp: stamp.clone(),
             },
@@ -1504,6 +1509,7 @@ async fn a_mention_of_an_agent_with_a_persona_is_answered_under_it() {
                     parent: Some(parent.to_owned()),
                     order: None,
                     fields: std::collections::BTreeMap::new(),
+                    read: None,
                 },
                 stamp: stamp.clone(),
             },
@@ -1561,6 +1567,7 @@ async fn a_mention_of_an_agent_with_a_persona_is_answered_under_it() {
                         fields: [("name".to_owned(), Cell::One(Value::Text("general".into())))]
                             .into_iter()
                             .collect(),
+                        read: None,
                     },
                     stamp,
                 },

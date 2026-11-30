@@ -108,6 +108,7 @@ pub(super) fn repair_writes(
             parent: held.parent,
             order: held.order,
             fields: held.fields,
+            read: None,
         },
         stamp,
     };

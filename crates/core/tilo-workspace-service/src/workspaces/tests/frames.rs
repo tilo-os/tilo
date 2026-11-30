@@ -44,6 +44,7 @@ fn write_record(kind: &str, id: &str) -> Command {
                 "title".to_owned(),
                 collab_types::store::Cell::One(collab_types::store::Value::from(id)),
             )]),
+            read: None,
         },
         stamp: tilo_resource_store::Stamp {
             verb: "write".to_owned(),

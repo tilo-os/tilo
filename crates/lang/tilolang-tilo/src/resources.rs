@@ -194,6 +194,9 @@ struct Dirty {
     /// The person it is made for, when a migration made it as the person who wrote the item it
     /// carries ([`Store::made_for`]): its change names them as the one it acted for.
     made_for: Option<String>,
+    /// Its indexed fields as this store read them before the transaction wrote it, for one the
+    /// store held: what its put is made against, so the store keeps what others wrote since.
+    read: Option<BTreeMap<String, Cell>>,
 }
 
 #[derive(Clone, Default)]
@@ -1346,6 +1349,7 @@ impl ResourceStore {
                         parent: None,
                         order: None,
                         fields: BTreeMap::new(),
+                        read: None,
                     },
                     stamp,
                 },
@@ -2946,7 +2950,10 @@ impl ResourceStore {
             if !state.dirty.contains_key(id) {
                 state.order.push(id.to_owned());
             }
-            let written = state.dirty.entry(id.to_owned()).or_default();
+            let written = state.dirty.entry(id.to_owned()).or_insert_with(|| Dirty {
+                read: before_held.as_ref().map(|held| held.fields.clone()),
+                ..Dirty::default()
+            });
             dirty(written);
             written.put || written.removed || written.remove.is_some()
         })?;
@@ -5069,6 +5076,7 @@ impl ResourceStore {
                         parent: held.parent.clone(),
                         order: held.order.clone(),
                         fields: held.fields.clone(),
+                        read: dirty.read.clone(),
                     },
                     stamp: naming(stamp, &held.kind, id),
                 });

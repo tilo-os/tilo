@@ -116,6 +116,7 @@ pub(super) async fn chat_writes(
                 .into_iter()
                 .map(|(name, value)| (name.to_owned(), Cell::One(Value::Text(value))))
                 .collect(),
+            read: None,
         },
         stamp: stamp.clone(),
     }];

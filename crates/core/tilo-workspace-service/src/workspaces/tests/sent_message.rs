@@ -101,6 +101,7 @@ fn put_stamped(
                 .iter()
                 .map(|(name, value)| ((*name).to_owned(), Cell::One(Value::from(*value))))
                 .collect::<BTreeMap<_, _>>(),
+            read: None,
         },
         stamp,
     }

@@ -818,6 +818,7 @@ fn apps_command(
                         parent: None,
                         order: None,
                         fields: fields_of(installed),
+                        read: None,
                     },
                     stamp: stamp(apps::INSTALL),
                 }),

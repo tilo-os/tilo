@@ -31,6 +31,7 @@ fn put(id: &str, title: &str) -> Command {
             parent: None,
             order: None,
             fields: BTreeMap::from([("title".to_owned(), Cell::One(Value::Text(title.into())))]),
+            read: None,
         },
         stamp: Stamp {
             verb: "$create".to_owned(),

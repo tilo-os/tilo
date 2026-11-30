@@ -122,6 +122,7 @@ async fn write_root(
                     parent: None,
                     order: None,
                     fields: [("title".to_owned(), Cell::One(Value::Text("root".into())))].into(),
+                    read: None,
                 },
                 stamp: Stamp {
                     verb: verb.to_owned(),

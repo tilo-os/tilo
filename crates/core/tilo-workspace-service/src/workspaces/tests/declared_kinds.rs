@@ -225,6 +225,7 @@ async fn an_apps_command_under_the_platforms_verb_is_refused() {
             parent: None,
             order: None,
             fields: BTreeMap::from([("title".to_owned(), Cell::One(Value::Text("t".into())))]),
+            read: None,
         },
         stamp: Stamp {
             verb: verb.to_owned(),
@@ -334,6 +335,7 @@ async fn each_workspace_judges_an_apps_writes_by_the_version_it_runs() {
                 .into_iter()
                 .map(|(field, value)| (field.to_owned(), Cell::One(Value::Text(value.into()))))
                 .collect(),
+            read: None,
         },
         stamp: Stamp {
             verb: "send".to_owned(),
@@ -437,6 +439,7 @@ fn platform_writes_land(store: &mut Store, surfaces: &Surfaces) {
                         field.to_owned(),
                         Cell::One(Value::Text("walk".into())),
                     )]),
+                    read: None,
                 },
                 stamp: Stamp {
                     verb: verb.to_owned(),

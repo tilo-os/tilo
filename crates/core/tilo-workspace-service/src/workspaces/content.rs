@@ -562,6 +562,7 @@ impl Workspaces {
                 parent: indexed.parent,
                 order: indexed.order,
                 fields: indexed.fields,
+                read: None,
             };
             rows.push(((app, id), kind, resource, heads));
         }

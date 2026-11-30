@@ -267,6 +267,7 @@ impl Writer {
             parent: None,
             order: None,
             fields,
+            read: None,
         };
         let mut stamp = create();
         if let Some(person) = &self.of {
@@ -558,6 +559,7 @@ async fn a_device_writes_its_resources_through_the_service_and_reads_them_back()
         parent: None,
         order: None,
         fields: BTreeMap::from([("title".to_owned(), Cell::One(Value::Text(title.into())))]),
+        read: None,
     };
     assert_delegated_write_refused(&workspaces, &context, &cert, issue("Denied"), stamp.clone())
         .await;
@@ -668,6 +670,7 @@ fn viewed_put(
             parent: None,
             order: None,
             fields: BTreeMap::from([("title".to_owned(), Cell::One(Value::Text(title.into())))]),
+            read: None,
         },
         stamp: Stamp {
             verb: verb.to_owned(),
@@ -978,6 +981,7 @@ async fn an_open_query_is_sent_each_page_a_write_makes_different() {
             parent: None,
             order: None,
             fields: BTreeMap::from([("title".to_owned(), Cell::One(Value::Text(title.into())))]),
+            read: None,
         },
         stamp: Stamp {
             verb: "$create".to_owned(),
@@ -1165,6 +1169,7 @@ fn signed_issue(title: &str) -> Resource {
         parent: None,
         order: None,
         fields: BTreeMap::from([("title".into(), Cell::One(Value::Text(title.into())))]),
+        read: None,
     }
 }
 
@@ -1797,6 +1802,7 @@ async fn a_write_this_device_cannot_send_is_not_read_back() {
             parent: None,
             order: None,
             fields: BTreeMap::from([("title".to_owned(), Cell::One(Value::Text(title.into())))]),
+            read: None,
         },
         stamp: Stamp {
             verb: "$create".to_owned(),

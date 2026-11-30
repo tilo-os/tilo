@@ -772,6 +772,7 @@ pub fn names_content(
             parent: None,
             order: None,
             fields,
+            read: None,
         },
         stamp: tilo_resource_store::Stamp {
             verb: "keep".to_owned(),

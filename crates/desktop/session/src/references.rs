@@ -157,6 +157,7 @@ pub(crate) mod testing {
                         Cell::One(Value::Text("Groceries".to_owned())),
                     )]
                     .into(),
+                    read: None,
                 },
                 stamp: stamp("add"),
             },
@@ -241,6 +242,7 @@ mod tests {
                     parent: None,
                     order: None,
                     fields: elsewhere.fields(),
+                    read: None,
                 },
                 stamp: stamp("add"),
             },

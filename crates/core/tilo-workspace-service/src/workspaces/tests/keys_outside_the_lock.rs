@@ -74,6 +74,7 @@ async fn a_write_waiting_for_its_keys_leaves_the_workspace_to_others() {
                         "title".to_owned(),
                         collab_types::store::Cell::One("Kept".into()),
                     )]),
+                    read: None,
                 },
                 stamp: tilo_resource_store::Stamp {
                     verb: "write".to_owned(),
@@ -209,6 +210,7 @@ fn titled((kind, id): (&str, &str), title: &str) -> Command {
                 "title".to_owned(),
                 collab_types::store::Cell::One(title.into()),
             )]),
+            read: None,
         },
         stamp: tilo_resource_store::Stamp {
             verb: "write".to_owned(),

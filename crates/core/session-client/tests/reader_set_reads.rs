@@ -107,6 +107,7 @@ async fn a_members_device_reads_a_record_sealed_to_a_reader_set_that_names_them(
                         "title".to_owned(),
                         Cell::One(collab_types::store::Value::Text(WRITTEN.to_owned())),
                     )]),
+                    read: None,
                 },
                 stamp: Stamp {
                     verb: "type".to_owned(),

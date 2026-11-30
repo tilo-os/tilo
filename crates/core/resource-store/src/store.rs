@@ -1370,9 +1370,18 @@ impl Store {
         resource: Resource,
         stamp: &Stamp,
     ) -> Result<Vec<Written>, StoreError> {
+        let mut resource = resource;
         let mut written = Vec::with_capacity(1);
         let under = self.drafting.clone();
         let held = self.index.get(kind, id).map(|held| held.doc.clone());
+        // What its writer read of it is of the document it stays in: one it is new to or moves
+        // into takes it whole.
+        if !held
+            .as_ref()
+            .is_some_and(|doc| self.index.readers(doc) == Some(resource.readers.as_str()))
+        {
+            resource.read = None;
+        }
         let doc_id = match held {
             Some(doc) if self.index.readers(&doc) == Some(resource.readers.as_str()) => doc,
             Some(doc) => {
@@ -1385,7 +1394,17 @@ impl Store {
         };
         let called = self.stamp_for(&doc_id, stamp, &held_by_put(kind, id, &resource));
         let merging = self.merging(kind, None);
+        // What the index lists of it now: what a write of what its writer read keeps of it.
+        let listed = match &resource.read {
+            Some(_) => self
+                .index
+                .get(kind, id)
+                .map(|held| held.fields.clone())
+                .unwrap_or_default(),
+            None => BTreeMap::new(),
+        };
         let doc = self.doc(&doc_id)?;
+        let mut settled = BTreeMap::new();
         // A put of what the document holds already changes nothing, and writes nothing.
         let change = put_fields(
             doc,
@@ -1394,8 +1413,10 @@ impl Store {
             &merging,
             &called,
             under.as_ref(),
+            &mut settled,
         )?;
         let heads = doc.get_heads();
+        let fields = listed_after(resource.fields, resource.read.as_ref(), listed, settled);
         self.commit(&Commit {
             doc: &doc_id,
             readers: &resource.readers,
@@ -1405,7 +1426,7 @@ impl Store {
                 id: id.to_owned(),
                 parent: resource.parent,
                 order: resource.order,
-                fields: resource.fields,
+                fields,
             }],
         });
         let Some(change) = change else {
@@ -1458,7 +1479,15 @@ impl Store {
         draft.set_actor(automerge::ActorId::from(author.as_slice()));
         let stamp = stamp.for_change(&held_by_put(kind, id, resource));
         let merging = self.merging(kind, schema);
-        let Some(change) = put_fields(&mut draft, (kind, id), resource, &merging, &stamp, None)?
+        let Some(change) = put_fields(
+            &mut draft,
+            (kind, id),
+            resource,
+            &merging,
+            &stamp,
+            None,
+            &mut BTreeMap::new(),
+        )?
         else {
             return Ok(None);
         };
@@ -1699,6 +1728,7 @@ impl Store {
                 parent: indexed.parent,
                 order: indexed.order,
                 fields,
+                read: None,
             };
             writes.extend(
                 self.put(kind, id, resource, stamp)
@@ -4476,6 +4506,7 @@ fn hydrated_resource(value: &automerge::hydrate::Value) -> Option<(String, Resou
             parent: text(PARENT),
             order: text(ORDER),
             fields,
+            read: None,
         },
     ))
 }
@@ -4566,6 +4597,7 @@ fn read_held(look: &crate::wire::AsOf<'_>, map: &ObjId) -> Option<(String, Resou
             parent: text(PARENT),
             order: text(ORDER),
             fields,
+            read: None,
         },
     ))
 }
@@ -4622,6 +4654,7 @@ fn put_fields(
     merging: &BTreeSet<String>,
     stamp: &Stamp,
     under: Option<&(automerge::ActorId, i64)>,
+    settled: &mut BTreeMap<String, Cell>,
 ) -> Result<Option<AmChange>, StoreError> {
     if let Some((actor, _)) = under {
         doc.set_actor(actor.clone());
@@ -4646,23 +4679,42 @@ fn put_fields(
         }
     }
     let fields = map_in(&mut tx, &map, FIELDS)?;
+    // A writer that read the resource drops only the fields it read and no longer gives: one
+    // another writer gave it meanwhile is not the writer's to drop.
+    let read = resource.read.as_ref();
     let dropped: Vec<String> = tx
         .keys(&fields)
-        .filter(|name| !resource.fields.contains_key(name))
+        .filter(|name| {
+            !resource.fields.contains_key(name) && read.is_none_or(|read| read.contains_key(name))
+        })
         .collect();
     for name in dropped {
         tx.delete(&fields, name.as_str())?;
     }
     for (name, cell) in &resource.fields {
+        let was = read.map(|read| read.get(name));
+        // A field given back as the writer read it is no change of theirs: it keeps what the
+        // store holds now, whoever wrote that since.
+        if was.is_some_and(|was| was == Some(cell)) {
+            continue;
+        }
         match cell {
             Cell::One(value) => {
                 let held = tx.get(&fields, name.as_str())?;
                 match (held, value) {
-                    // A text held as text stays text: what is written is the splice from what it
-                    // holds, so a concurrent splice of the same text keeps both.
+                    // A text held as text stays text: what is written is the writer's splice from
+                    // what they read, laid over what it holds now, so a concurrent splice of the
+                    // same text keeps both, whether or not the writer had read it.
                     (Some((AmValue::Object(ObjType::Text), text)), Value::Text(new)) => {
-                        let was = tx.text(&text)?;
-                        splice_to(&mut tx, &text, &was, new)?;
+                        let now = tx.text(&text)?;
+                        let was = match was {
+                            Some(Some(Cell::One(Value::Text(was)))) => was.as_str(),
+                            _ => now.as_str(),
+                        };
+                        splice_over(&mut tx, &text, (was, &now), new)?;
+                        if was != now {
+                            settled.insert(name.clone(), Cell::One(Value::Text(tx.text(&text)?)));
+                        }
                     }
                     // A text that merges, written for the first time or over a value it held
                     // whole, becomes text.
@@ -4699,6 +4751,106 @@ fn put_fields(
     }
     let (hash, _) = tx.commit_with(commit_options(under, stamp));
     Ok(hash.and_then(|_| doc.get_last_local_change()))
+}
+
+/// What the index lists of a resource after a put of `given`, made against `read` when its
+/// writer read it: what was given, except a field given back as read, which lists what `listed`
+/// (the index before) holds of it, and a text laid over what others wrote, which lists what the
+/// document made of it (`settled`). A field neither given nor read stays as listed.
+fn listed_after(
+    given: BTreeMap<String, Cell>,
+    read: Option<&BTreeMap<String, Cell>>,
+    listed: BTreeMap<String, Cell>,
+    mut settled: BTreeMap<String, Cell>,
+) -> BTreeMap<String, Cell> {
+    let Some(read) = read else {
+        return given;
+    };
+    let mut fields = given;
+    for (name, cell) in &mut fields {
+        if let Some(made) = settled.remove(name) {
+            *cell = made;
+        } else if read.get(name) == Some(&*cell)
+            && let Some(now) = listed.get(name)
+        {
+            cell.clone_from(now);
+        }
+    }
+    for (name, cell) in listed {
+        if !read.contains_key(&name) {
+            fields.entry(name).or_insert(cell);
+        }
+    }
+    fields
+}
+
+/// Splices into `text`, which holds `now`, what turns `was` into `new`: the writer's change from
+/// the text they read. Where `now` is `was`, it comes to hold `new`; where another writer changed
+/// it since, their change stays and the writer's is placed where it was made, relative to the
+/// characters both hold.
+fn splice_over(
+    tx: &mut automerge::transaction::Transaction<'_>,
+    text: &ObjId,
+    (was, now): (&str, &str),
+    new: &str,
+) -> Result<(), automerge::AutomergeError> {
+    let Some(ours) = tilo_actions::splice_between(was, new) else {
+        return Ok(());
+    };
+    let splices = match tilo_actions::splice_between(was, now) {
+        Some(theirs) => rebased(&ours, &theirs),
+        None => vec![ours],
+    };
+    // Last first, so the places of those before stay.
+    for splice in splices.iter().rev() {
+        let delete = isize::try_from(splice.delete).map_err(|_| automerge::AutomergeError::Fail)?;
+        tx.splice_text(text, splice.at, delete, &splice.insert)?;
+    }
+    Ok(())
+}
+
+/// `ours`, a splice of a text as it was, placed in that text after `theirs`, another splice of
+/// the same text, changed it: a place before what they changed stays, one after it moves by
+/// what they changed, and one inside it goes after what they wrote there. What they wrote is
+/// never deleted, as the writer of `ours` never saw it: a run deleted around it goes on either
+/// side of it. Ascending and disjoint.
+fn rebased(
+    ours: &tilo_actions::Splice,
+    theirs: &tilo_actions::Splice,
+) -> Vec<tilo_actions::Splice> {
+    let wrote = theirs.insert.chars().count();
+    let changed = theirs.at.saturating_add(theirs.delete);
+    let written = theirs.at.saturating_add(wrote);
+    let place = |at: usize| {
+        if at < theirs.at {
+            at
+        } else if at >= changed {
+            at.saturating_sub(theirs.delete).saturating_add(wrote)
+        } else {
+            written
+        }
+    };
+    let from = place(ours.at);
+    let to = place(ours.at.saturating_add(ours.delete)).max(from);
+    if wrote > 0 && from < theirs.at && to >= written {
+        return vec![
+            tilo_actions::Splice {
+                at: from,
+                delete: theirs.at.saturating_sub(from),
+                insert: ours.insert.clone(),
+            },
+            tilo_actions::Splice {
+                at: written,
+                delete: to.saturating_sub(written),
+                insert: String::new(),
+            },
+        ];
+    }
+    vec![tilo_actions::Splice {
+        at: from,
+        delete: to.saturating_sub(from),
+        insert: ours.insert.clone(),
+    }]
 }
 
 /// Splices `text`, which holds `was`, until it holds `new`: only the characters between what the

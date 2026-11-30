@@ -143,6 +143,37 @@ fn concurrent_typing_in_one_title_merges() {
     assert_eq!(titles(&grace, &at), ["Buy oat milk today"]);
 }
 
+/// Two members typing at once in one title, each at their own end: the other's words reach a
+/// device's store while its window still shows the title without them, as they do while a
+/// person is mid-word, and the next letter typed there is made against what the window showed.
+/// Both runs of letters stay, on both devices, and so does a check made meanwhile.
+#[test]
+fn typing_at_both_ends_keeps_both_while_the_others_words_arrive() {
+    let (ada, at) = checklist();
+    let item = add(&ada, &at, "Buy milk and bread");
+    let grace = fork(&ada, "grace");
+    let ada_view = ada.view(APP);
+    let grace_view = grace.view(APP);
+    type_into(&ada, &ada_view, "Item", "title", "Buy milk and bread t");
+    type_into(&grace, &grace_view, "Item", "title", "OBuy milk and bread");
+    let outcome = invoke(
+        &ada,
+        "check",
+        vec![Value::resource(&item), Value::Bool(true)],
+    );
+    assert!(matches!(outcome, Ok(InvokeOutcome::Done(_))), "{outcome:?}");
+    // Each one's last letter goes out; the other's store takes it in before its host hears.
+    assert!(grace.doc.take_in(&ada.doc));
+    assert!(ada.doc.take_in(&grace.doc));
+    type_into(&ada, &ada_view, "Item", "title", "Buy milk and bread to");
+    type_into(&grace, &grace_view, "Item", "title", "OaBuy milk and bread");
+    ada.sync_with(&grace);
+    assert_eq!(title(&ada, &item), "OaBuy milk and bread to");
+    assert_eq!(title(&grace, &item), "OaBuy milk and bread to");
+    assert!(done(&grace, &item), "ada's check stays");
+    assert_eq!(state(&ada, &at), state(&grace, &at));
+}
+
 /// Different fields of one item never conflict, and a register written on both sides settles on
 /// the same value everywhere.
 #[test]

@@ -670,6 +670,7 @@ fn write_record(
             ENTRIES_FIELD.to_owned(),
             collab_types::store::Cell::One(collab_types::store::Value::Text(json)),
         )]),
+        read: None,
     };
     let stamp = tilo_resource_store::Stamp {
         verb: "schedule".to_owned(),

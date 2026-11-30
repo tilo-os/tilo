@@ -217,6 +217,7 @@ mod tests {
                             ),
                             ("sent".to_owned(), Cell::One(Value::Bool(sent))),
                         ]),
+                        read: None,
                     },
                     stamp: stamp.clone(),
                 },

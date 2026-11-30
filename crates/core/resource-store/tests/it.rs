@@ -1370,6 +1370,7 @@ mod store {
             parent: Some(parent.to_owned()),
             order: Some(order.to_owned()),
             fields: fields(title, state),
+            read: None,
         }
     }
 
@@ -1716,6 +1717,7 @@ mod store {
             parent: None,
             order: None,
             fields: fields(title, "open"),
+            read: None,
         };
         let ends_agree = |store: &Store, step: &str| {
             for id in ["board", "board/a", "board/b"] {
@@ -3759,6 +3761,7 @@ mod store {
                 ("done".to_owned(), Cell::One(true.into())),
                 ("$in".to_owned(), Cell::One("items".into())),
             ]),
+            read: None,
         };
         let made = issues()
             .put("tl.so.tilo.todo.Todo", "t1", item("a"), &stamp("add", "i1"))
@@ -3779,6 +3782,7 @@ mod store {
             parent: Some("t1".to_owned()),
             order: Some("a".to_owned()),
             fields: BTreeMap::from([("text".to_owned(), Cell::One("soon".into()))]),
+            read: None,
         };
         let noted = issues()
             .put(
@@ -3818,6 +3822,7 @@ mod store {
             parent: None,
             order: None,
             fields: BTreeMap::from([(field.to_owned(), Cell::One("Errands".into()))]),
+            read: None,
         };
         let list = issues()
             .put(
@@ -3865,6 +3870,7 @@ mod store {
                 ("$in".to_owned(), Cell::One("backlog_items".into())),
                 ("title".to_owned(), Cell::One("Dawn".into())),
             ]),
+            read: None,
         };
         let made = issues()
             .put(
@@ -3896,6 +3902,7 @@ mod store {
                 parent: None,
                 order: None,
                 fields: fields("platform", "open"),
+                read: None,
             };
             issues()
                 .put(kind, "p", resource, &stamp(verb, "i1"))
@@ -4057,6 +4064,7 @@ mod store {
             parent: None,
             order: None,
             fields: BTreeMap::from([("title".to_owned(), Cell::One("undo".into()))]),
+            read: None,
         };
         let inside = issues()
             .put(ISSUE, "i", only_title(), &stamp("undo", "i1"))
@@ -4075,6 +4083,7 @@ mod store {
                     parent: None,
                     order: None,
                     fields: BTreeMap::from([("state".to_owned(), Cell::One("open".into()))]),
+                    read: None,
                 },
                 &stamp("undo", "i1"),
             )
@@ -4144,6 +4153,7 @@ mod store {
             parent: None,
             order: None,
             fields,
+            read: None,
         };
         let made = issues()
             .put(
@@ -4177,6 +4187,7 @@ mod store {
                     parent: None,
                     order: None,
                     fields: BTreeMap::from([("name".to_owned(), Cell::One("Gallery".into()))]),
+                    read: None,
                 },
                 &stamp("$create", "i1"),
             )
@@ -4222,6 +4233,7 @@ mod store {
             parent: parent.map(str::to_owned),
             order: None,
             fields: BTreeMap::from([(field.to_owned(), Cell::One(text.into()))]),
+            read: None,
         };
         let mut made = issues();
         let mut changes = made
@@ -4265,6 +4277,7 @@ mod store {
                 parent: None,
                 order: None,
                 fields,
+                read: None,
             };
             // Each from a device of its own, so none is built on another's refusal.
             issues().put("Comment", id, resource, &stamp).unwrap()
@@ -4312,6 +4325,7 @@ mod store {
                 parent: None,
                 order: None,
                 fields,
+                read: None,
             };
             // Each from a device of its own, so none is built on another's refusal.
             issues().put("Comment", id, resource, &stamp).unwrap()
@@ -4364,6 +4378,7 @@ mod store {
             parent: None,
             order: None,
             fields: BTreeMap::new(),
+            read: None,
         };
         // The record it carried across is founded in the branch's store.
         let founding = issues().put("Comment", "c1", empty(), &entered).unwrap();
@@ -4393,6 +4408,7 @@ mod store {
                     parent: None,
                     order: None,
                     fields: BTreeMap::from([("text".to_owned(), Cell::One("Smuggled".into()))]),
+                    read: None,
                 },
                 &entered,
             )
@@ -4553,6 +4569,7 @@ mod store {
             parent: None,
             order: None,
             fields: BTreeMap::new(),
+            read: None,
         };
         let placed = issues()
             .put("Comment", "c1", empty, &stamp(MOVE_VERB, "i1"))
@@ -4605,6 +4622,7 @@ mod store {
             parent: None,
             order: None,
             fields: BTreeMap::new(),
+            read: None,
         };
         let placed = issues()
             .put("Comment", "c1", empty, &stamp(MOVE_VERB, "i1"))
@@ -4762,6 +4780,7 @@ mod store {
             parent: Some("board".to_owned()),
             order: Some("a0".to_owned()),
             fields: BTreeMap::from([("due".to_owned(), Cell::One("2026-12-01".into()))]),
+            read: None,
         };
         let from_newer = put(&mut newer, "a", with_due);
         send(&from_older, &mut newer);
@@ -4810,6 +4829,7 @@ mod store {
             parent: None,
             order: None,
             fields,
+            read: None,
         };
         let made = here
             .put("Comment", "c1", comment.clone(), &stamp("comment", "c1"))
@@ -5381,6 +5401,7 @@ mod store {
                 parent: None,
                 order: None,
                 fields: fields("design", "open"),
+                read: None,
             },
         )
         .unwrap();
@@ -5395,6 +5416,7 @@ mod store {
                 parent: Some("c1".to_owned()),
                 order: Some("a".to_owned()),
                 fields: fields("spam", "open"),
+                read: None,
             },
         )
         .unwrap();
@@ -5413,6 +5435,7 @@ mod store {
                 parent: Some("r1".to_owned()),
                 order: Some("a".to_owned()),
                 fields: fields("seen it", "open"),
+                read: None,
             },
         )
         .unwrap();
@@ -5431,6 +5454,7 @@ mod store {
                 parent: Some("c1".to_owned()),
                 order: Some("b".to_owned()),
                 fields: fields("named", "open"),
+                read: None,
             },
         );
         assert!(
@@ -5506,6 +5530,7 @@ mod store {
                 ("subject".to_owned(), Cell::One(subject.into())),
                 ("sent".to_owned(), Cell::One(Value::Bool(sent))),
             ]),
+            read: None,
         }
     }
 
@@ -5633,6 +5658,7 @@ mod store {
                     parent: None,
                     order: None,
                     fields: BTreeMap::new(),
+                    read: None,
                 },
                 stamp: as_("ada"),
             },
@@ -5723,6 +5749,7 @@ mod store {
                     parent: None,
                     order: None,
                     fields: BTreeMap::new(),
+                    read: None,
                 },
             ),
             (DRAFT, "d1", draft("Quarterly plan", false)),
@@ -6205,6 +6232,7 @@ mod port {
                     parent: Some("board".to_owned()),
                     order: Some("a1".to_owned()),
                     fields,
+                    read: None,
                 },
                 stamp: Stamp::default(),
             })
@@ -6359,6 +6387,7 @@ mod outside_effects {
                     parent: None,
                     order: None,
                     fields: BTreeMap::from([("title".to_owned(), Cell::One("Hi".into()))]),
+                    read: None,
                 },
                 &stamp("send", "i1"),
             )
@@ -6383,6 +6412,7 @@ mod outside_effects {
                         ("owner".to_owned(), Cell::One("dev".into())),
                         ("settled".to_owned(), Cell::One(false.into())),
                     ]),
+                    read: None,
                 },
                 &stamp("send", "i2"),
             )
@@ -6566,6 +6596,7 @@ mod outside_effects {
                             Cell::One("Taken back before it went".into()),
                         ),
                     ]),
+                    read: None,
                 },
                 &stamp("send", "i3"),
             )
@@ -6784,6 +6815,7 @@ fn a_change_of_one_apps_kind_stamped_by_another_app_is_refused() {
         parent: None,
         order: None,
         fields: BTreeMap::new(),
+        read: None,
     };
     let written = writer
         .put("test.a.record", "r1", resource, &stamp)
@@ -6869,6 +6901,7 @@ fn an_app_stamped_change_for_a_kind_with_no_declared_owner_is_refused() {
                 parent: None,
                 order: None,
                 fields: BTreeMap::new(),
+                read: None,
             },
             &stamp,
         )
@@ -6928,6 +6961,7 @@ fn a_change_writing_a_persons_own_record_is_refused() {
                 parent: None,
                 order: None,
                 fields: BTreeMap::new(),
+                read: None,
             },
             &stamp,
         )
@@ -6991,6 +7025,7 @@ fn a_time_the_index_reflects_is_not_reflected_again() {
                     parent: None,
                     order: None,
                     fields,
+                    read: None,
                 },
                 &stamp(at),
             )
@@ -7045,6 +7080,7 @@ fn the_apps_read_after_each_install_are_what_one_read_at_the_end_finds() {
             parent: None,
             order: None,
             fields,
+            read: None,
         };
         let stamp = tilo_resource_store::Stamp {
             verb: apps::INSTALL.to_owned(),

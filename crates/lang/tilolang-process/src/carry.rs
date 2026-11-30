@@ -215,6 +215,7 @@ fn carry_app(
                 parent,
                 order: resource.order.clone(),
                 fields: resource.fields.clone(),
+                read: None,
             },
             stamp,
         };
@@ -668,6 +669,7 @@ mod tests {
             parent: parent.map(str::to_owned),
             order: None,
             fields: BTreeMap::new(),
+            read: None,
         };
         let listed = vec![
             (

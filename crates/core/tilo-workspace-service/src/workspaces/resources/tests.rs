@@ -39,6 +39,7 @@ fn hard_stopped(dir: &std::path::Path) -> (std::path::PathBuf, tilo_server_proto
                         "title".to_owned(),
                         Cell::One(Value::Text(format!("Issue {part}-{index}"))),
                     )]),
+                    read: None,
                 };
                 store
                     .put(&kind, &format!("i{part}-{index}"), resource, &stamp)
@@ -131,6 +132,7 @@ fn a_batch_keeps_each_write_and_the_snapshot_once() {
                     "title".to_owned(),
                     Cell::One(Value::Text(format!("Task {index}"))),
                 )]),
+                read: None,
             };
             resources
                 .store()
@@ -194,6 +196,7 @@ fn a_write_in_the_change_log_is_there_after_a_start() {
                 "title".to_owned(),
                 Cell::One(Value::Text(format!("Task {index}"))),
             )]),
+            read: None,
         };
         resources
             .store()
@@ -242,6 +245,7 @@ fn a_stop_at_any_step_keeps_every_answered_write() {
             "title".to_owned(),
             Cell::One(Value::Text(format!("Task {index}"))),
         )]),
+        read: None,
     };
     // One write of `ids`, answered once its record is flushed.
     let put = |resources: &mut super::Resources, ids: &[usize]| -> bool {
@@ -351,6 +355,7 @@ fn a_write_after_a_failed_flush_is_there_after_a_start() {
                 "title".to_owned(),
                 Cell::One(Value::Text(format!("Task {index}"))),
             )]),
+            read: None,
         };
         resources
             .store()
@@ -407,6 +412,7 @@ fn a_start_removes_what_a_stopped_compaction_left_beside_its_files() {
         parent: None,
         order: None,
         fields: BTreeMap::from([("title".to_owned(), Cell::One(Value::Text("Task".into())))]),
+        read: None,
     };
     resources
         .store()
@@ -482,6 +488,7 @@ fn a_document_with_a_long_id_is_kept_across_a_start() {
                 "title".to_owned(),
                 Cell::One(Value::Text("Long named".into())),
             )]),
+            read: None,
         };
         store.put(&kind, "p1", resource, &Stamp::default()).unwrap();
         store.index().get(&kind, "p1").unwrap().doc.clone()
