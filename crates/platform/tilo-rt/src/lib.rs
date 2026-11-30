@@ -47,6 +47,7 @@ pub use daemon::{Daemon, daemon};
 pub use part::{Part, PartLocal, last_part_tasks, part, part_ended, try_part, until_part_ends};
 #[cfg(target_family = "wasm")]
 pub use part_web::{part, part_ended, try_part};
+pub use pool::JobPool;
 pub use timer::sleep;
 #[cfg(not(target_family = "wasm"))]
 pub use timer::timer_now;

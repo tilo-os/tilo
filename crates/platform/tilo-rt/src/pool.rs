@@ -16,14 +16,19 @@ pub(crate) const BLOCK_ON_BLOCKING_THREADS: usize = 4;
 
 type Job = Box<dyn FnOnce() + Send + 'static>;
 
-pub(crate) struct JobPool {
+/// A fixed set of threads that run the jobs handed to them in turn: work that
+/// blocks for long, kept to a bound however much of it is asked at once.
+pub struct JobPool {
     queue: Mutex<Sender<Job>>,
 }
 
 impl JobPool {
-    /// Start `threads` threads named `{name}-N`. Fails only when not even
-    /// one thread could be started.
-    pub(crate) fn start(name: &str, threads: usize) -> std::io::Result<Self> {
+    /// Start `threads` threads named `{name}-N`.
+    ///
+    /// # Errors
+    ///
+    /// Not even one thread could be started.
+    pub fn start(name: &str, threads: usize) -> std::io::Result<Self> {
         let (queue, jobs) = std::sync::mpsc::channel::<Job>();
         let jobs = Arc::new(Mutex::new(jobs));
         let mut started = 0_usize;
@@ -43,7 +48,8 @@ impl JobPool {
         }
     }
 
-    pub(crate) fn submit(&self, job: impl FnOnce() + Send + 'static) -> bool {
+    /// Queue `job` for the next free thread. False when no thread runs to take it.
+    pub fn submit(&self, job: impl FnOnce() + Send + 'static) -> bool {
         self.queue.lock_recover().send(Box::new(job)).is_ok()
     }
 }

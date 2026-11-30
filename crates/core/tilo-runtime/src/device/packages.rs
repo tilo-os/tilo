@@ -1066,16 +1066,26 @@ pub(crate) mod watched {
     }
 }
 
-/// Run `install` on a thread of its own, below the threads a person waits on: fetching a version
-/// a workspace runs and installing it takes minutes, and the app runtime's blocking pool is where
-/// this daemon's answers to its person are opened ([`super::unclaimed`]): an install there would
-/// queue every answer behind it.
+/// Threads the installs run on, at most: each is a fetch or an install that may take minutes, and
+/// a host keeping many workspaces names the same apps many times over on every change.
+const INSTALL_THREADS: usize = 4;
+
+/// Run `install` on the installs' own threads, below the threads a person waits on: fetching a
+/// version a workspace runs and installing it takes minutes, and the app runtime's blocking pool
+/// is where this daemon's answers to its person are opened ([`super::unclaimed`]): an install
+/// there would queue every answer behind it. They are a fixed few, never one per install: a
+/// thread each, for every app every workspace a host keeps names, ran the process out of threads,
+/// and the step that could not start one ended it.
 fn installing_aside(name: &str, install: impl FnOnce() + Send + 'static) {
-    let started = std::thread::Builder::new()
-        .name(name.to_owned())
-        .spawn(install);
-    if let Err(error) = started {
-        tracing::warn!(%error, name, "an app install did not start a thread");
+    static INSTALLS: std::sync::OnceLock<Result<tilo_rt::JobPool, String>> =
+        std::sync::OnceLock::new();
+    let pool = INSTALLS.get_or_init(|| {
+        tilo_rt::JobPool::start("app-install", INSTALL_THREADS).map_err(|error| error.to_string())
+    });
+    match pool {
+        Ok(pool) if pool.submit(install) => {}
+        Ok(_) => tracing::warn!(name, "an app install was not queued: its threads ended"),
+        Err(error) => tracing::warn!(%error, name, "an app install did not start a thread"),
     }
 }
 
@@ -1885,6 +1895,33 @@ mod follower_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// However many installs are asked at once, they run on the installs' few threads: a host
+    /// that names hundreds of apps across its workspaces keeps threads for its answers.
+    #[test]
+    fn many_installs_run_on_a_few_threads() {
+        let (ran, runs) = std::sync::mpsc::channel();
+        for _ in 0..200 {
+            let ran = ran.clone();
+            installing_aside("app-fetch", move || {
+                let thread = std::thread::current().name().map(str::to_owned);
+                ran.send(thread).ok();
+            });
+        }
+        drop(ran);
+        let threads: std::collections::BTreeSet<_> = runs.iter().collect();
+        assert!(
+            threads.len() <= INSTALL_THREADS,
+            "the installs ran on {} threads: {threads:?}",
+            threads.len()
+        );
+        assert!(
+            threads.iter().all(|name| name
+                .as_deref()
+                .is_some_and(|name| name.starts_with("app-install"))),
+            "{threads:?}"
+        );
+    }
 
     /// A cache whose store has the one package `installed`, named by its root.
     fn cache_with_installed(installed: [u8; 32], root: &Path) -> PackageCache {
