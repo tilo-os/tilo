@@ -3904,6 +3904,19 @@ fn the_readout_is_drawn_on_its_way_in_and_at_rest_in_both_themes_at_320_px_and_i
         .unwrap_or_else(|why| panic!("the dock moves to the leading edge: {why}"));
     press_volume(&mut side);
     settled(&mut side, "osd-resting-side-dock");
+    // A key pressed at the lock answers over it: the session draws the same view above the lock
+    // screen, so the pill a person sees there is this one.
+    let mut locked = shot_session(1440, 900, false);
+    locked.compositor().lock_now().expect("the screen locks");
+    until(&mut locked, |session| session.compositor().locked());
+    press_volume(&mut locked);
+    until(&mut locked, |session| {
+        session
+            .read("session:osd")
+            .is_some_and(|osd| osd["visible"] == serde_json::json!(true))
+    });
+    settled(&mut locked, "osd-lock");
+    drop(locked);
     // Leave the person's language as the device found it: the store outlives this test.
     set_language(None);
     // Mid-entrance: the pill is drawn, and is not yet where it rests.
