@@ -1612,3 +1612,39 @@ impl Registry {
 }
 
 pub mod gallery;
+
+#[cfg(test)]
+mod builders_tests {
+    use super::{Builders, Component};
+
+    #[derive(Component, Default, Builders)]
+    #[component(name = "Counted", role = "Generic")]
+    #[builders(widget = Counted, touch = "self.touched = true")]
+    /// Something counted, for a test of the derive.
+    struct CountedProps {
+        /// What is counted.
+        #[component(positional)]
+        label: String,
+        /// The instance's key: the host reads it, and no builder sets it.
+        #[component(key)]
+        key: String,
+    }
+
+    #[derive(Default)]
+    struct Counted {
+        props: CountedProps,
+        touched: bool,
+    }
+
+    #[test]
+    fn a_prop_generates_its_documented_builder_and_setter() {
+        let counted = Counted::default().label("sheep".to_owned());
+        assert_eq!(counted.props.label, "sheep");
+        assert!(counted.touched, "a builder runs the props' touch");
+
+        let mut counted = Counted::default();
+        counted.set_label("goats".to_owned());
+        assert_eq!(counted.props.label, "goats");
+        assert!(counted.touched, "a setter runs the props' touch");
+    }
+}

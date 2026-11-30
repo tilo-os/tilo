@@ -3,7 +3,7 @@
 use crate::widget::IconSize;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::widget::Tone;
-use tilo_ui_base::{component::Component, component::Described};
+use tilo_ui_base::{component::Builders, component::Component, component::Described};
 
 use super::IconWidget;
 
@@ -14,21 +14,28 @@ tilo_ui_base::choice!(IconSize, "IconSize", {
 });
 
 /// One glyph from the icon set, in the theme's ink.
-#[derive(Component)]
+#[derive(Component, Builders)]
 #[component(name = "Icon", role = "Image")]
+#[builders(widget = IconWidget, touch = "self.dirty = true; self.layout_dirty = true")]
 pub struct IconProps {
     /// The glyph.
     #[component(required, positional)]
+    #[builders(no_builder)]
     pub icon: Icon,
     /// How large it is: `regular` unless said, `small` beside a caption, `large` beside a title.
+    #[builders(setter = "sized", into, clear)]
     pub size: Option<IconSize>,
     /// Recede beside its label, in secondary ink.
+    #[builders(no_builder, no_set)]
     pub secondary: bool,
     /// Take the accent's ink, for the one glyph that marks what is chosen.
+    #[builders(no_builder, no_set)]
     pub accent: bool,
     /// A status the glyph means, in that status's colour: a passed check, a warning sign.
+    #[builders(no_builder, no_set)]
     pub tone: Option<Tone>,
     /// What the glyph means, where it stands without words beside it.
+    #[builders(keep)]
     pub description: Option<String>,
 }
 

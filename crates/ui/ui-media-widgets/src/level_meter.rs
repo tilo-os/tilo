@@ -187,11 +187,7 @@ impl LevelMeterFace {
 }
 
 pub struct LevelMeter {
-    source: String,
-    running: bool,
-    /// Whether the source is a sink to meter, rather than a microphone to read.
-    output: bool,
-    label: Option<String>,
+    props: LevelMeterProps,
     state: MeterState,
     /// Why there is no level to show, in words a person reads: a device with no microphone, or
     /// an audio service that did not answer.
@@ -215,10 +211,10 @@ impl LevelMeter {
     #[must_use]
     pub fn new(source: impl Into<String>, running: bool) -> Self {
         let mut meter = Self {
-            source: source.into(),
-            running: false,
-            output: false,
-            label: None,
+            props: LevelMeterProps {
+                source: source.into(),
+                ..LevelMeterProps::default()
+            },
             state: MeterState::default(),
             problem: None,
             session: None,
@@ -249,28 +245,28 @@ impl LevelMeter {
 
     #[must_use]
     pub fn source(&self) -> &str {
-        &self.source
+        &self.props.source
     }
 
     #[must_use]
     pub fn is_running(&self) -> bool {
-        self.running
+        self.props.running
     }
 
     pub fn set_label(&mut self, label: Option<String>) {
-        if self.label != label {
-            self.label = label;
+        if self.props.label != label {
+            self.props.label = label;
             self.dirty = true;
         }
     }
 
     /// Meter the source as a sink's output rather than as a microphone.
     pub fn set_output(&mut self, output: bool) {
-        if self.output == output {
+        if self.props.output == output {
             return;
         }
-        self.output = output;
-        if self.running {
+        self.props.output = output;
+        if self.props.running {
             self.close();
             self.open();
         }
@@ -280,11 +276,11 @@ impl LevelMeter {
     /// Read `source`; a new device restarts the meter where it was reading one.
     pub fn set_source(&mut self, source: impl Into<String>) {
         let source = source.into();
-        if self.source == source {
+        if self.props.source == source {
             return;
         }
-        self.source = source;
-        if self.running {
+        self.props.source = source;
+        if self.props.running {
             self.close();
             self.open();
         }
@@ -294,10 +290,10 @@ impl LevelMeter {
     /// Open the meter only while this is true: the person's test starts it, and letting go
     /// closes it.
     pub fn set_running(&mut self, running: bool) {
-        if self.running == running {
+        if self.props.running == running {
             return;
         }
-        self.running = running;
+        self.props.running = running;
         if running {
             self.open();
         } else {
@@ -315,11 +311,11 @@ impl LevelMeter {
         if self.session.is_some() {
             return;
         }
-        if self.source.trim().is_empty() {
+        if self.props.source.trim().is_empty() {
             self.problem = Some(widget_text("level-meter-no-microphone"));
             return;
         }
-        if self.output {
+        if self.props.output {
             let level = Arc::clone(&self.level);
             let pending = Arc::clone(&self.pending);
             let wake = WakeHandle::new();
@@ -329,13 +325,13 @@ impl LevelMeter {
                 pending.store(true, Ordering::Relaxed);
                 wake.wake();
             };
-            match RealAudioRuntime.start_output_meter(&self.source, Box::new(publish)) {
+            match RealAudioRuntime.start_output_meter(&self.props.source, Box::new(publish)) {
                 Ok(session) => self.session = Some(Session::Output(session)),
                 Err(_) => self.problem = Some(widget_text("level-meter-no-output")),
             }
         } else {
             match RealAudioRuntime
-                .start_microphone_meter(&self.source, Duration::from_secs(60 * 60))
+                .start_microphone_meter(&self.props.source, Duration::from_secs(60 * 60))
             {
                 Ok(session) => self.session = Some(Session::Input(session)),
                 Err(_) => self.problem = Some(widget_text("level-meter-no-microphone")),
@@ -356,7 +352,7 @@ impl LevelMeter {
 
     /// The reading this frame: a microphone's level, or what a sink's monitor last published.
     fn reading(&mut self) -> f32 {
-        if self.output {
+        if self.props.output {
             self.pending.store(false, Ordering::Relaxed);
             f32::from_bits(self.level.load(Ordering::Relaxed))
         } else {
@@ -369,7 +365,7 @@ impl LevelMeter {
 
     /// Read the level since the last frame and move the bar towards it.
     fn advance(&mut self) {
-        if !self.running {
+        if !self.props.running {
             return;
         }
         let at = now();
@@ -383,7 +379,8 @@ impl LevelMeter {
     }
 
     fn name_text(&self) -> String {
-        self.label
+        self.props
+            .label
             .clone()
             .unwrap_or_else(|| widget_text("level-meter-name"))
     }
@@ -392,7 +389,7 @@ impl LevelMeter {
         if let Some(problem) = &self.problem {
             return problem.clone();
         }
-        if !self.running {
+        if !self.props.running {
             // A meter that is not reading has no level: saying "0%" would
             // claim it measured silence.
             return widget_text("level-meter-idle");
@@ -435,7 +432,7 @@ impl Widget for LevelMeter {
         // A named meter says its name and its reading above the bar; a bare
         // one is the bar alone, as it always was. The caption's line is the
         // role's own line box, so the height is settled without shaping words.
-        let height = if self.label.is_some() {
+        let height = if self.props.label.is_some() {
             let line = self
                 .caption_style
                 .as_ref()
@@ -471,7 +468,7 @@ impl Widget for LevelMeter {
         let track = self.track_rect();
         LevelMeterFace::new(self.state, self.problem.is_some())
             .paint(scene, transform, theme, track);
-        if self.label.is_none() {
+        if self.props.label.is_none() {
             return;
         }
         // What it measures at the leading edge, what it reads at the trailing
@@ -528,10 +525,10 @@ impl Widget for LevelMeter {
     fn needs_animation_frame(&self) -> bool {
         // A meter that could not open its device shows why and rests: a
         // service that never answers must not paint the window every frame.
-        if !self.running || self.problem.is_some() {
+        if !self.props.running || self.problem.is_some() {
             return false;
         }
-        if self.output {
+        if self.props.output {
             self.pending.load(Ordering::Relaxed)
         } else {
             true
@@ -632,7 +629,7 @@ mod tests {
     fn the_meter_is_named_and_valued_for_a_reader() {
         let mut meter = LevelMeter::new("alsa_input.mic", false);
         meter.set_label(Some("Built-in microphone".to_owned()));
-        meter.running = true;
+        meter.props.running = true;
         let node = meter.accessibility().expect("the meter is announced");
         assert_eq!(node.name.as_deref(), Some("Built-in microphone"));
         assert_eq!(node.value.as_deref(), Some("0%"));
@@ -650,7 +647,7 @@ mod tests {
             peak: 0.5,
             since_peak: 0.0,
         };
-        meter.running = true;
+        meter.props.running = true;
         meter.rect = Rect::new(0.0, 0.0, 200.0, 32.0);
         meter.track_h = 8.0;
         meter.caption_gap = 4.0;

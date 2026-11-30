@@ -42,36 +42,36 @@ impl Geometry {
 }
 
 pub struct PagePreview {
-    label: String,
-    page: u32,
-    page_count: u32,
+    props: PagePreviewProps,
     rect: Rect,
 }
 
 impl PagePreview {
     pub fn new(label: impl Into<String>, page: u32, page_count: u32) -> Self {
-        let page_count = page_count.max(1);
+        let page_count = i64::from(page_count.max(1));
         Self {
-            label: label.into(),
-            page: page.clamp(1, page_count),
-            page_count,
+            props: PagePreviewProps {
+                label: label.into(),
+                page: i64::from(page).clamp(1, page_count),
+                page_count,
+            },
             rect: Rect::ZERO,
         }
     }
 
     pub fn page(&self) -> u32 {
-        self.page
+        u32::try_from(self.props.page).unwrap_or(1)
     }
     pub fn page_count(&self) -> u32 {
-        self.page_count
+        u32::try_from(self.props.page_count).unwrap_or(1)
     }
 
     fn position(&self) -> String {
         tilo_ui_base::i18n::widget_format(
             "widget-page-of",
             &[
-                ("page", self.page.into()),
-                ("total", self.page_count.into()),
+                ("page", self.page().into()),
+                ("total", self.page_count().into()),
             ],
         )
     }
@@ -179,7 +179,7 @@ impl Widget for PagePreview {
             tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Image)
                 .with_name(tilo_ui_base::i18n::widget_format(
                     "widget-preview-named",
-                    &[("label", self.label.clone().into())],
+                    &[("label", self.props.label.clone().into())],
                 ))
                 .with_description(self.position()),
         )

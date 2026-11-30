@@ -49,11 +49,10 @@ impl IconSize {
 
 /// Themed glyph widget — see module docs.
 pub struct IconWidget {
-    icon: Icon,
-    size: IconSize,
+    props: IconProps,
+    /// The ink its props resolve to; a cache of them, set where the glyph or tint changes.
     tint: Tint,
     stroke_px: f64,
-    description: Option<String>,
     rect: Rect,
     dirty: bool,
     layout_dirty: bool,
@@ -64,11 +63,12 @@ impl IconWidget {
     #[must_use]
     pub fn new(icon: Icon) -> Self {
         Self {
-            icon,
-            size: IconSize::Regular,
+            props: IconProps {
+                icon,
+                ..IconProps::default()
+            },
             tint: Tint::Primary,
             stroke_px: LUCIDE_DEFAULT_STROKE_PX,
-            description: None,
             rect: Rect::ZERO,
             dirty: true,
             layout_dirty: true,
@@ -79,33 +79,29 @@ impl IconWidget {
     /// not be reached"): read on hover, as a control's tooltip is.
     #[must_use]
     pub fn describing(mut self, description: impl Into<String>) -> Self {
-        self.description = Some(description.into());
+        self.props.description = Some(description.into());
         self
     }
 
     fn set_description(&mut self, description: Option<String>) {
-        if self.description != description {
-            self.description = description;
+        if self.props.description != description {
+            self.props.description = description;
             self.dirty = true;
         }
     }
 
     fn set_glyph(&mut self, icon: Icon, size: IconSize, tint: Tint) {
-        if self.icon == icon && self.size == size && self.tint == tint {
+        if self.props.icon == icon
+            && self.props.size.unwrap_or_default() == size
+            && self.tint == tint
+        {
             return;
         }
-        self.icon = icon;
-        self.size = size;
+        self.props.icon = icon;
+        self.props.size = Some(size);
         self.tint = tint;
         self.dirty = true;
         self.layout_dirty = true;
-    }
-
-    /// Take one of the theme's icon sizes.
-    #[must_use]
-    pub fn sized(mut self, size: IconSize) -> Self {
-        self.size = size;
-        self
     }
 
     #[must_use]
@@ -143,7 +139,7 @@ impl IconWidget {
     }
 
     pub fn icon(&self) -> Icon {
-        self.icon
+        self.props.icon
     }
 
     fn resolve_color(&self, theme: &Theme) -> Color {
@@ -166,7 +162,7 @@ impl Widget for IconWidget {
         theme: &Theme,
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
-        let edge = self.size.px(theme);
+        let edge = self.props.size.unwrap_or_default().px(theme);
         let style = Style {
             size: Size::from_lengths(edge, edge),
             flex_shrink: 0.0,
@@ -188,8 +184,10 @@ impl Widget for IconWidget {
             return;
         }
         let color = self.resolve_color(theme);
-        if self.icon.is_brand() {
-            self.icon.draw_filled(scene, transform, self.rect, color);
+        if self.props.icon.is_brand() {
+            self.props
+                .icon
+                .draw_filled(scene, transform, self.rect, color);
         } else {
             let stroke = if (self.stroke_px - LUCIDE_DEFAULT_STROKE_PX).abs() < f64::EPSILON {
                 // The theme's stroke at the glyph's optical size: the same weight whether it
@@ -200,7 +198,8 @@ impl Widget for IconWidget {
             } else {
                 self.stroke_px
             };
-            self.icon
+            self.props
+                .icon
                 .draw_with_stroke(scene, transform, self.rect, color, stroke);
         }
     }
@@ -210,7 +209,8 @@ impl Widget for IconWidget {
     }
 
     fn tooltip(&self) -> Option<std::borrow::Cow<'_, str>> {
-        self.description
+        self.props
+            .description
             .as_deref()
             .filter(|it| !it.is_empty())
             .map(std::borrow::Cow::Borrowed)
@@ -233,7 +233,7 @@ mod tests {
         let mut tr = TextRenderer::new();
         let presence = PresenceCtx::default();
         let mut scene = Scene::new();
-        let edge = f64::from(w.size.px(&theme));
+        let edge = f64::from(w.props.size.unwrap_or_default().px(&theme));
         w.rect = Rect::new(0.0, 0.0, edge, edge);
         w.draw(&mut tilo_ui_base::draw::DrawCtx::new(
             &mut scene,
@@ -292,7 +292,10 @@ mod tests {
                 assert_eq!(IconSize::Small.px(&theme), metrics.icon_sm);
                 assert_eq!(IconSize::Regular.px(&theme), metrics.icon_md);
                 assert_eq!(IconSize::Large.px(&theme), metrics.icon_lg);
-                assert_eq!(IconWidget::new(Icon::Star).size, IconSize::Regular);
+                assert_eq!(
+                    IconWidget::new(Icon::Star).props.size.unwrap_or_default(),
+                    IconSize::Regular
+                );
             }
 
             icon_widget_paints_glyph();

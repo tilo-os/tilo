@@ -177,7 +177,7 @@ impl Silhouette for SkeletonFace {
 }
 
 pub struct Skeleton {
-    shape: SkeletonShape,
+    props: SkeletonProps,
     rect: Rect,
     theme: Option<Theme>,
     dirty: bool,
@@ -188,7 +188,10 @@ impl Skeleton {
     #[must_use]
     pub fn new(shape: SkeletonShape) -> Self {
         Self {
-            shape,
+            props: SkeletonProps {
+                resolved: shape,
+                ..SkeletonProps::default()
+            },
             rect: Rect::ZERO,
             theme: None,
             dirty: true,
@@ -199,10 +202,10 @@ impl Skeleton {
     /// Stand in for `shape` from now on: a skeleton that says what waits changed, and the
     /// space it keeps with it.
     pub fn set_shape(&mut self, shape: SkeletonShape) {
-        if self.shape == shape {
+        if self.props.resolved == shape {
             return;
         }
-        self.shape = shape;
+        self.props.resolved = shape;
         self.dirty = true;
         self.layout_dirty = true;
     }
@@ -256,7 +259,8 @@ impl Widget for Skeleton {
             taffy::AvailableSpace::Definite(w) => w,
             _ => 0.0,
         });
-        let height = SkeletonFace::new(self.shape).height(text_renderer, theme, f64::from(width));
+        let height =
+            SkeletonFace::new(self.props.resolved).height(text_renderer, theme, f64::from(width));
         taffy::Size {
             width,
             height: tilo_ui_base::num::f32_of_f64(height),
@@ -275,7 +279,7 @@ impl Widget for Skeleton {
         if env.should_cull(self.rect) {
             return;
         }
-        let face = SkeletonFace::new(self.shape);
+        let face = SkeletonFace::new(self.props.resolved);
         face.paint(
             &mut PaintCtx::new(scene, transform, text_renderer, theme),
             face.painted_rect(self.rect, theme),

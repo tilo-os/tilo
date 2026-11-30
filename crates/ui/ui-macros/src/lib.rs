@@ -691,13 +691,19 @@ fn option_tokens(value: Option<&str>) -> Tokens {
 /// Field attributes:
 ///
 /// - `#[builders(setter = "title")]`: the builder's name (default the field's);
+/// - `#[builders(set = "set_title")]`: its `set_` name (default `set_<field>`);
 /// - `#[builders(into)]`: take `impl Into<T>` (and `Some` it for an `Option<T>`);
 /// - `#[builders(flag)]`: a `bool` set by a builder with no argument (`quiet()`);
 /// - `#[builders(clear)]`: also generate `clear_<name>` and `set_clear_<name>` for an `Option`;
 /// - `#[builders(skip)]`: no setter (a value the host supplies another way);
 /// - `#[builders(keep)]`: a setter is written by hand;
-/// - `#[builders(no_set)]`: generate the consuming builder only, not `set_<name>`;
+/// - `#[builders(no_builder)]`: generate only the `set_` method, for a field whose builder name
+///   belongs to a constructor (`new`, `with_size`) or a getter;
+/// - `#[builders(no_set)]`: generate the consuming builder only;
 /// - `#[builders(touch = "...")]`: this field's own statement, instead of the struct's.
+///
+/// A field the description marks `#[component(key)]` generates nothing: the instance's key names
+/// it among its siblings, and a host adapter fills it.
 #[proc_macro_derive(Builders, attributes(builders))]
 pub fn derive_builders(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -796,6 +802,17 @@ fn builder_field(attrs: &[Attribute]) -> syn::Result<BuilderField> {
     Ok(field)
 }
 
+/// Whether a field is the component's key: `#[component(key)]`.
+fn component_key(attrs: &[Attribute]) -> bool {
+    attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("component"))
+        .any(|attr| match &attr.meta {
+            Meta::List(list) => list.tokens.to_string().trim() == "key",
+            _ => false,
+        })
+}
+
 /// The type inside an `Option<T>`, when the field is one.
 fn option_inner(ty: &syn::Type) -> Option<&syn::Type> {
     let syn::Type::Path(path) = ty else {
@@ -858,6 +875,11 @@ fn field_setters(
     let Some(member) = &field.ident else {
         return Ok(Tokens::new());
     };
+    // The instance's key names it among its siblings, and is not something a host sets from
+    // beside the widget: the host adapter fills it.
+    if component_key(&field.attrs) {
+        return Ok(Tokens::new());
+    }
     let spec = builder_field(&field.attrs)?;
     if spec.skip || spec.keep {
         return Ok(Tokens::new());

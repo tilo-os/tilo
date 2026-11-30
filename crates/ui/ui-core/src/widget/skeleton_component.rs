@@ -1,6 +1,6 @@
 //! [`Skeleton`] as a described component.
 
-use tilo_ui_base::{component::Component, component::Described};
+use tilo_ui_base::{component::Builders, component::Component, component::Described};
 use tilo_ui_base::{widget::MediaAspect, widget::RowLeadingShape, widget::RowShape};
 
 use super::{Skeleton, SkeletonShape};
@@ -33,20 +33,43 @@ tilo_ui_base::choice!(SkeletonForm, "SkeletonForm", {
 
 /// The shape of content still on its way, drawn where it will be and at its size so nothing
 /// moves when it arrives; it never shimmers and says "Loading" to assistive technology.
-#[derive(Component, Default)]
+#[derive(Component, Builders)]
 #[component(name = "Skeleton", role = "Generic")]
+#[builders(widget = Skeleton, touch = "self.dirty = true; self.layout_dirty = true")]
 pub struct SkeletonProps {
     /// What it previews: `text` unless said.
     #[component(positional)]
+    #[builders(keep)]
     pub shape: Option<SkeletonForm>,
     /// How many lines: of text (3 unless said), or under a row's title (none unless said).
+    #[builders(keep)]
     pub lines: Option<i64>,
     /// What leads a row: a mark, an avatar or a tile.
+    #[builders(keep)]
     pub leading: Option<RowLeadingShape>,
     /// The shape of a media card's art: `square` unless said.
+    #[builders(keep)]
     pub aspect: Option<MediaAspect>,
     /// A block's height in logical pixels.
+    #[builders(keep)]
     pub height: Option<f64>,
+    /// The shape its form resolves to, which its draw measures and paints.
+    #[component(skip)]
+    #[builders(keep)]
+    pub resolved: SkeletonShape,
+}
+
+impl Default for SkeletonProps {
+    fn default() -> Self {
+        Self {
+            shape: None,
+            lines: None,
+            leading: None,
+            aspect: None,
+            height: None,
+            resolved: SkeletonShape::Text { lines: 3 },
+        }
+    }
 }
 
 impl SkeletonProps {
@@ -78,11 +101,17 @@ impl Described for Skeleton {
     type Props = SkeletonProps;
 
     fn from_props(_key: &str, props: SkeletonProps) -> Self {
-        Self::new(props.shape())
+        let resolved = props.shape();
+        Self {
+            props: SkeletonProps { resolved, ..props },
+            ..Self::new(resolved)
+        }
     }
 
     fn set_props(&mut self, props: SkeletonProps) -> bool {
-        self.set_shape(props.shape());
+        let resolved = props.shape();
+        self.set_shape(resolved);
+        self.props = SkeletonProps { resolved, ..props };
         true
     }
 }

@@ -1,22 +1,25 @@
 //! [`PagePreview`] as a described component.
 
-use tilo_ui_base::{component::Component, component::Described};
+use tilo_ui_base::{component::Builders, component::Component, component::Described};
 
 use super::PagePreview;
 
 /// A page's shape in a print queue, a scan or a picker: a sheet with the lines a page has and
 /// "Page n of m" under it, showing the shape and never the content.
-#[derive(Component, Default)]
+#[derive(Component, Default, Builders)]
 #[component(name = "PagePreview", role = "Image", label = "label")]
+#[builders(widget = PagePreview, touch = "self.rect = ::vello::kurbo::Rect::ZERO")]
 pub struct PagePreviewProps {
     /// What the page is: its file's name, for assistive technology.
     #[component(required, positional)]
     pub label: String,
     /// Which page this is, counted from 1 (clamped into the count).
     #[component(required)]
+    #[builders(no_builder)]
     pub page: i64,
     /// How many pages the document has.
     #[component(required)]
+    #[builders(no_builder)]
     pub page_count: i64,
 }
 

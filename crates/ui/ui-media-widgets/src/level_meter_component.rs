@@ -1,23 +1,28 @@
 //! [`LevelMeter`] as a described component.
 
-use tilo_ui_base::{component::Component, component::Described};
+use tilo_ui_base::{component::Builders, component::Component, component::Described};
 
 use super::LevelMeter;
 
 /// How loud an audio input is right now, as a bar that follows the sound and keeps a falling peak:
 /// the component opens the device's meter itself while it runs.
-#[derive(Component, Default)]
+#[derive(Component, Default, Builders)]
 #[component(name = "LevelMeter", role = "ProgressBar", label = "label")]
+#[builders(widget = LevelMeter)]
 pub struct LevelMeterProps {
     /// The audio device's name, as the sound resource publishes it (the node name).
     #[component(required, data)]
+    #[builders(keep)]
     pub source: String,
     /// Whether the source is a sink to meter (the volume a speaker plays) rather than a
     /// microphone to read.
+    #[builders(keep)]
     pub output: bool,
     /// Whether the meter is being read now: it opens only while this is true.
+    #[builders(keep)]
     pub running: bool,
     /// Its spoken name.
+    #[builders(keep)]
     pub label: Option<String>,
 }
 
