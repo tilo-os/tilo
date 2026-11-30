@@ -3259,11 +3259,13 @@ impl ResourceStore {
     }
 
     /// What the content of a new resource of the type `ty` starts with, written with its
-    /// making: an empty map for each map it keeps. Two people putting the first entry of one
-    /// at once then put it in the same map, and both entries stay; a map each made of their own
-    /// would keep only one of them.
+    /// making: an empty map for each map it keeps, and each counter at zero. Two people putting
+    /// the first entry of one map at once then put it in the same map, and both entries stay; a
+    /// map each made of their own would keep only one of them. So with a counter: two people
+    /// counting at once both add to the one made here, where each making their own would keep
+    /// only one count.
     fn initial_edits(&self, ty: &TypeId, held: &mut Held) -> Vec<Edit> {
-        let maps: Vec<String> = {
+        let made: Vec<(String, FieldKind)> = {
             let kinds = self.inner.kinds.borrow();
             let Some(entry) = kinds.get(ty) else {
                 return Vec::new();
@@ -3271,15 +3273,22 @@ impl ResourceStore {
             entry
                 .fields
                 .values()
-                .filter(|field| field.kind == FieldKind::Map && !field.indexed(&kinds))
-                .map(|field| field.name.clone())
+                .filter(|field| {
+                    matches!(field.kind, FieldKind::Map | FieldKind::Counter)
+                        && !field.indexed(&kinds)
+                })
+                .map(|field| (field.name.clone(), field.kind))
                 .collect()
         };
-        let mut edits = Vec::with_capacity(maps.len());
-        for name in maps {
-            let edit = Edit::Set {
-                field: name,
-                value: Json::Object(serde_json::Map::new()),
+        let mut edits = Vec::with_capacity(made.len());
+        for (name, kind) in made {
+            let edit = if kind == FieldKind::Counter {
+                Edit::Add { field: name, by: 0 }
+            } else {
+                Edit::Set {
+                    field: name,
+                    value: Json::Object(serde_json::Map::new()),
+                }
             };
             if let Some(content) = held.content.as_mut() {
                 apply_edit(content, &edit);
@@ -4088,13 +4097,17 @@ impl ResourceStore {
                 field: name.clone(),
                 value: field_json(&FieldValue::Scalar(value.clone())),
             }),
-            Mutation::SetText { text, .. } => edits.push(Edit::Set {
+            Mutation::SetText { text, .. } => edits.push(Edit::Merge {
                 field: name.clone(),
                 value: Json::String(text.clone()),
+                texts: vec![name.clone()],
             }),
-            Mutation::SetRich { value, .. } => edits.push(Edit::Set {
+            // A rich text changes where it was edited, each paragraph's words spliced: two people
+            // typing in one note at once both keep what they wrote.
+            Mutation::SetRich { value, .. } => edits.push(Edit::Merge {
                 field: name.clone(),
                 value: serde_json::to_value(value).map_err(backend)?,
+                texts: vec![PARAGRAPH_WORDS.to_owned()],
             }),
             Mutation::SetBytes { data, .. } => edits.push(Edit::Set {
                 field: name.clone(),
@@ -5539,10 +5552,14 @@ fn settle_fields(fields: &mut BTreeMap<String, Cell>, outcome: &Settled) {
     );
 }
 
+/// The key a rich text's paragraph keeps its words under, in the JSON the store holds it as:
+/// the one place in it whose concurrent edits merge character by character.
+const PARAGRAPH_WORDS: &str = "text";
+
 /// Makes `edit` in a resource's `content` as read here.
 fn apply_edit(content: &mut serde_json::Map<String, Json>, edit: &Edit) {
     match edit {
-        Edit::Set { field, value } => {
+        Edit::Set { field, value } | Edit::Merge { field, value, .. } => {
             content.insert(field.clone(), value.clone());
         }
         Edit::Splice {

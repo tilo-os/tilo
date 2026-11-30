@@ -537,6 +537,153 @@ fn apply(
             }
             Ok(())
         }
+        Edit::Merge {
+            field,
+            value,
+            texts,
+        } => Merge { texts }.at(tx, root, field.as_str(), value, texts.contains(field)),
+    }
+}
+
+/// An [`Edit::Merge`]: what it holds as text.
+struct Merge<'a> {
+    texts: &'a [String],
+}
+
+impl Merge<'_> {
+    /// Bring what `prop` of `obj` holds to read as `value`, writing only what differs: a map, a
+    /// list or a text kept and changed in place, so a concurrent change to another part of it
+    /// stays. `text` when a string there is held as text.
+    fn at(
+        &self,
+        tx: &mut Transaction<'_>,
+        obj: &ObjId,
+        prop: impl Into<automerge::Prop>,
+        value: &Json,
+        text: bool,
+    ) -> Result<(), automerge::AutomergeError> {
+        let prop = prop.into();
+        let held = tx.get(obj, prop.clone())?;
+        let held_object = |kind: ObjType| match &held {
+            Some((automerge::Value::Object(held), id)) if *held == kind => Some(id.clone()),
+            _ => None,
+        };
+        match value {
+            Json::Object(fields) => {
+                let map = match held_object(ObjType::Map) {
+                    Some(map) => map,
+                    None => tx.put_object(obj, prop, ObjType::Map)?,
+                };
+                let gone: Vec<String> = tx
+                    .keys(&map)
+                    .filter(|key| !fields.contains_key(key))
+                    .collect();
+                for key in gone {
+                    tx.delete(&map, key.as_str())?;
+                }
+                for (key, value) in fields {
+                    self.at(tx, &map, key.as_str(), value, self.texts.contains(key))?;
+                }
+                Ok(())
+            }
+            Json::Array(items) => {
+                let list = match held_object(ObjType::List) {
+                    Some(list) => list,
+                    None => tx.put_object(obj, prop, ObjType::List)?,
+                };
+                self.list(tx, &list, items, text)
+            }
+            Json::String(wanted) if text => {
+                let object = match held_object(ObjType::Text) {
+                    Some(object) => object,
+                    None => tx.put_object(obj, prop, ObjType::Text)?,
+                };
+                let before = tx.text(&object)?;
+                match tilo_actions::splice_between(&before, wanted) {
+                    Some(splice) => {
+                        let delete = isize::try_from(splice.delete)
+                            .map_err(|_| automerge::AutomergeError::Fail)?;
+                        tx.splice_text(&object, splice.at, delete, &splice.insert)
+                    }
+                    None => Ok(()),
+                }
+            }
+            scalar => {
+                let wanted = scalar_of(scalar);
+                match &held {
+                    Some((automerge::Value::Scalar(held), _)) if held.as_ref() == &wanted => Ok(()),
+                    _ => tx.put(obj, prop, wanted),
+                }
+            }
+        }
+    }
+
+    /// Bring the list `list` to hold `items`: the items at either end that read alike stay as
+    /// they are, those between are changed in place one for one, and what is left over on
+    /// either side is removed or inserted. A paragraph edited is that paragraph changed, never
+    /// one removed and another inserted.
+    fn list(
+        &self,
+        tx: &mut Transaction<'_>,
+        list: &ObjId,
+        items: &[Json],
+        text: bool,
+    ) -> Result<(), automerge::AutomergeError> {
+        let live: Vec<Json> = {
+            let look = Look {
+                doc: &*tx,
+                heads: None,
+            };
+            match look.json(list) {
+                Json::Array(live) => live,
+                _ => Vec::new(),
+            }
+        };
+        let start = live
+            .iter()
+            .zip(items)
+            .take_while(|(live, wanted)| live == wanted)
+            .count();
+        let (live_rest, wanted_rest) = (
+            live.get(start..).unwrap_or_default(),
+            items.get(start..).unwrap_or_default(),
+        );
+        let end = live_rest
+            .iter()
+            .rev()
+            .zip(wanted_rest.iter().rev())
+            .take_while(|(live, wanted)| live == wanted)
+            .count();
+        let live_gap = live_rest.len().saturating_sub(end);
+        let wanted_gap = wanted_rest.get(..wanted_rest.len().saturating_sub(end));
+        let wanted_gap = wanted_gap.unwrap_or_default();
+        let paired = live_gap.min(wanted_gap.len());
+        for (at, wanted) in (start..).zip(wanted_gap.iter().take(paired)) {
+            self.at(tx, list, at, wanted, text)?;
+        }
+        let after = start.saturating_add(paired);
+        for _ in paired..live_gap {
+            tx.delete(list, after)?;
+        }
+        for (at, wanted) in (after..).zip(wanted_gap.iter().skip(paired)) {
+            match wanted {
+                Json::Object(_) => {
+                    tx.insert_object(list, at, ObjType::Map)?;
+                }
+                Json::Array(_) => {
+                    tx.insert_object(list, at, ObjType::List)?;
+                }
+                Json::String(_) if text => {
+                    tx.insert_object(list, at, ObjType::Text)?;
+                }
+                scalar => {
+                    tx.insert(list, at, scalar_of(scalar))?;
+                    continue;
+                }
+            }
+            self.at(tx, list, at, wanted, text)?;
+        }
+        Ok(())
     }
 }
 
@@ -610,12 +757,16 @@ pub(crate) fn json_of(doc: &automerge::Automerge, obj: &ObjId) -> Json {
 }
 
 /// A document read as it stood at `heads`, or as it stands with none.
-pub(crate) struct AsOf<'a> {
-    pub doc: &'a automerge::Automerge,
+pub(crate) type AsOf<'a> = Look<'a, automerge::Automerge>;
+
+/// A document, or a transaction writing one, read as it stood at `heads`, or as it stands with
+/// none.
+pub(crate) struct Look<'a, D: automerge::ReadDoc> {
+    pub doc: &'a D,
     pub heads: Option<&'a [automerge::ChangeHash]>,
 }
 
-impl AsOf<'_> {
+impl<D: automerge::ReadDoc> Look<'_, D> {
     pub(crate) fn get(
         &self,
         obj: &ObjId,

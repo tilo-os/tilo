@@ -266,6 +266,17 @@ pub enum Edit {
     MapDelete { field: String, key: String },
     /// `field` holds nothing.
     Remove { field: String },
+    /// `field` comes to read as `value`, written as the changes that turn what it holds into
+    /// it: a map key by key, a list item by item (the items at its ends that read alike kept,
+    /// those between edited in their places), and each string under a key `texts` names held as
+    /// text and spliced. Two people changing different parts of it at once, or typing in one
+    /// such text, both keep their change, where [`Self::Set`] keeps one of the two. Every other
+    /// string is a value a write replaces.
+    Merge {
+        field: String,
+        value: Json,
+        texts: Vec<String>,
+    },
 }
 
 /// What the store answered.

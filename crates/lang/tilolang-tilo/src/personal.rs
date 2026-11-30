@@ -460,7 +460,11 @@ fn apply(content: &mut Map<String, Json>, edit: &Edit) {
                 map.remove(key);
             }
         }
-        Edit::Set { .. } | Edit::Splice { .. } | Edit::Add { .. } | Edit::Remove { .. } => {}
+        Edit::Set { .. }
+        | Edit::Splice { .. }
+        | Edit::Add { .. }
+        | Edit::Remove { .. }
+        | Edit::Merge { .. } => {}
     }
 }
 

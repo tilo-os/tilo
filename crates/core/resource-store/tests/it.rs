@@ -2791,6 +2791,78 @@ mod store {
         }
     }
 
+    /// Two copies of a note made with a counter at zero and a rich body, each counting once and
+    /// typing in the body's one paragraph before either hears of the other: once they sync, both
+    /// read both counts and both people's words.
+    #[test]
+    fn concurrent_counts_and_body_edits_on_two_copies_converge() {
+        use collab_types::store::wire::{Command, Edit};
+        use serde_json::json;
+        use tilo_resource_store::wire::write;
+
+        // A rich body as the store is handed it: its paragraphs, each with its words.
+        let body = |words: &str| json!({"blocks": [{"id": "", "kind": "paragraph", "text": words, "marks": []}]});
+        let edits = |count: i64, words: &str| {
+            vec![
+                Edit::Add {
+                    field: "votes".to_owned(),
+                    by: count,
+                },
+                Edit::Merge {
+                    field: "body".to_owned(),
+                    value: body(words),
+                    texts: vec!["text".to_owned()],
+                },
+            ]
+        };
+        let edit = |store: &mut Store, edits: Vec<Edit>, invocation: &str| {
+            write(
+                store,
+                Command::Edit {
+                    kind: ISSUE.to_owned(),
+                    id: "a".to_owned(),
+                    edits,
+                    stamp: stamp("edit", invocation),
+                },
+            )
+            .unwrap()
+        };
+        let mut here = issues();
+        let mut there = issues();
+        let made = write(
+            &mut here,
+            Command::Put {
+                kind: ISSUE.to_owned(),
+                id: "a".to_owned(),
+                resource: resource("board", "a0", "Draft", "open"),
+                stamp: stamp("make", "i1"),
+            },
+        )
+        .unwrap();
+        send(&made, &mut there);
+        let started = edit(&mut here, edits(0, "Hello"), "i2");
+        send(&started, &mut there);
+        assert_eq!(
+            content_of(&there),
+            Some(json!({"votes": 0, "body": body("Hello")}))
+        );
+
+        let mine = edit(&mut here, edits(1, "Hello world"), "i3");
+        let theirs = edit(&mut there, edits(1, "Big Hello"), "i4");
+        send(&theirs, &mut here);
+        send(&mine, &mut there);
+        assert_eq!(
+            content_of(&here),
+            Some(json!({"votes": 2, "body": body("Big Hello world")})),
+            "both counts and both people's words stay"
+        );
+        assert_eq!(
+            content_of(&here),
+            content_of(&there),
+            "both copies read alike"
+        );
+    }
+
     #[test]
     fn the_contents_of_several_resources_read_as_one_are_each_as_read_alone() {
         use collab_types::store::wire::{Command, Reply};

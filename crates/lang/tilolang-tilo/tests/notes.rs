@@ -2360,9 +2360,6 @@ mod ported {
 
     tilo_test_env::scenario! {
         fn e2e_notes_2;
-        // Two replicas typing in one note before either hears of the other, and the note keeping
-        // both their words once they sync, is the store's to keep: the device's store loses one of
-        // the two, so the phase that asserts both is not here yet.
 
         phase a_pinned_note_says_so_in_its_row;
         // The pinned notes stand in a shelf over the tree, and the shelf is there only while one
@@ -2648,6 +2645,61 @@ mod ported {
             );
         }
 
+        phase concurrent_body_edits_on_two_replicas_converge;
+        {
+            let discussion = App::compile(DISCUSSION, &[]);
+            let app = App::compile(SOURCE, &[discussion.meta().clone()]);
+            let (store_a, store_b) = (Peer::new(), Peer::new());
+            let rt_a = Runtime::new(store_a.store.clone(), TestAuthority::new()).unwrap();
+            let rt_b = Runtime::new(store_b.store.clone(), TestAuthority::new()).unwrap();
+            discussion.load(&rt_a);
+            discussion.load(&rt_b);
+            app.load(&rt_a);
+            app.load(&rt_b);
+            let nb = rt_a.create("Notebook").unwrap();
+            let note = returned_ref(
+                rt_a.invoke_action(
+                    &me(),
+                    (app.action("new_note").as_str(), vec![Value::resource(&nb)]),
+                )
+                .unwrap(),
+            );
+            sync(&store_a, &store_b).unwrap();
+
+            let editor = |rt: &Runtime| {
+                rt.open_view(
+                    &me(),
+                    &app.view("note_editor"),
+                    vec![Value::resource(&note)],
+                )
+                .unwrap()
+            };
+            let (view_a, view_b) = (editor(&rt_a), editor(&rt_b));
+            // The body is the editor's document; it hands over the whole text it holds.
+            let body = |v: &tilolang_runtime::ViewInstance| {
+                let inputs = of_kind(v.tree(), "ui.BlockEditor");
+                let [input] = inputs.as_slice() else {
+                    panic!("the editor draws one document, the body: {inputs:#?}");
+                };
+                input.key.clone()
+            };
+            let rich = |text: &str| Value::Rich(RichValue::from_text(text));
+            view_a.edit(&body(&view_a), &rich("Hello")).unwrap();
+            sync(&store_a, &store_b).unwrap();
+
+            view_a.edit(&body(&view_a), &rich("Hello world")).unwrap();
+            view_b.edit(&body(&view_b), &rich("Big Hello")).unwrap();
+            sync(&store_a, &store_b).unwrap();
+
+            let written = |rt: &Runtime| match rt.read(&note, "body").unwrap() {
+                Value::Rich(body) => body.written_text(),
+                other => panic!("the body is rich text, not {other:?}"),
+            };
+            let (a, b) = (written(&rt_a), written(&rt_b));
+            assert_eq!(a, b, "both replicas hold the same body");
+            assert_eq!(a, "Big Hello world", "and it keeps both people's words");
+        }
+
         phase markdown_added_to_a_note_named_by_its_title;
         // An agent that knows a note by its name writes into it by that name, whatever case it
         // types it in, and one naming no note is refused with why, the notebook unchanged.
@@ -2815,7 +2867,6 @@ mod ported {
                 files.iter().map(|(name, _)| name).collect::<Vec<_>>()
             );
         }
-
     }
 
     /// Ctrl+/ opens the system's keyboard reference: the command runs the session's `shortcut`

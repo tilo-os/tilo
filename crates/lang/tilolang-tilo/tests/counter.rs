@@ -9,9 +9,31 @@ mod cases {
 
     tilo_test_env::scenario! {
         fn the_counter_app_counts_on_replicas_in_views_and_by_requirement;
-        // Two replicas incrementing at once, and both counting it once they sync, is the store's
-        // to keep: the device's store loses one of the two, so the phase that asserts both is not
-        // here yet.
+
+        phase two_replicas_increment_concurrently_then_both_read_two;
+        {
+            let app = App::compile(SOURCE, &[]);
+            let (store_a, store_b) = (Peer::new(), Peer::new());
+            let rt_a = Runtime::new(store_a.store.clone(), TestAuthority::new()).unwrap();
+            let rt_b = Runtime::new(store_b.store.clone(), TestAuthority::new()).unwrap();
+            app.load(&rt_a);
+            app.load(&rt_b);
+            let me = me();
+            let inc = app.action("increment");
+
+            let c = rt_a.create("Counter").unwrap();
+            sync(&store_a, &store_b).unwrap();
+            for rt in [&rt_a, &rt_b] {
+                let out = rt
+                    .invoke_action(&me, (inc.as_str(), vec![Value::resource(&c)]))
+                    .unwrap();
+                assert_eq!(out, InvokeOutcome::Done(Value::Unit));
+                assert_eq!(rt.read(&c, "value").unwrap(), Value::Int(1));
+            }
+            sync(&store_a, &store_b).unwrap();
+            assert_eq!(rt_a.read(&c, "value").unwrap(), Value::Int(2));
+            assert_eq!(rt_b.read(&c, "value").unwrap(), Value::Int(2));
+        }
 
         phase the_view_shows_the_count_and_the_plus_button_bumps_it;
         {
@@ -219,6 +241,5 @@ mod cases {
                 .unwrap();
             assert_eq!(out, InvokeOutcome::Done(Value::Unit));
         }
-
     }
 }
