@@ -763,14 +763,7 @@ impl Decorator for Identified {
         self.content.take_structure_change()
     }
 
-    fn build_layout(
-        &mut self,
-        taffy: &mut taffy::TaffyTree<()>,
-        theme: &::tilo_ui_base::theme::Theme,
-        node_map: &mut std::collections::HashMap<taffy::NodeId, *mut dyn Widget>,
-    ) -> taffy::NodeId {
-        let node = self.content.build_layout(taffy, theme, node_map);
-        register_node(node_map, node, self);
-        node
-    }
+    // Layout is every decorator's: the identity stands in at the node its content registers as
+    // its own, and nowhere else. A content that lays out as a child's node (a drag run is its row)
+    // leaves that node to the child, so focus and hit testing there ask the widget that is there.
 }

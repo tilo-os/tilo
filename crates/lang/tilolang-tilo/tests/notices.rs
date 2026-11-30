@@ -226,3 +226,25 @@ fn the_centre_lists_many_notices_and_a_rows_dismiss_names_the_notice() {
         "the dismiss names the notice it puts away: {args:?}"
     );
 }
+
+/// The centre holds the keyboard while it is open, and Tab walks its controls one after another
+/// rather than standing on the first.
+#[test]
+fn tab_walks_the_controls_of_the_open_centre() {
+    let mut shell = staged("the notification centre", Theme::dark(), (1280, 800));
+    let mut held = vec![shell.holds_keyboard()];
+    for _ in 0..4 {
+        press_key(&mut shell, tilo_ui_base::winit::keyboard::NamedKey::Tab);
+        held.push(shell.holds_keyboard());
+    }
+    assert!(
+        held.iter().all(Option::is_some),
+        "the open centre holds the keyboard: {held:?}"
+    );
+    let distinct: std::collections::BTreeSet<_> = held.iter().collect();
+    assert_eq!(
+        distinct.len(),
+        held.len(),
+        "each Tab moves to the next control: {held:?}"
+    );
+}
