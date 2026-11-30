@@ -223,6 +223,21 @@ impl TestDaemon {
         )
     }
 
+    /// [`Self::deciding`], whose test orders launches of the shell itself and reads what the
+    /// shell asked it to decide.
+    #[must_use]
+    pub fn ordering() -> (Self, TestOrders) {
+        let launcher = Arc::new(TestLauncher::default());
+        let daemon = Self::start_as(
+            hosting_device(),
+            None,
+            None,
+            Some(Arc::clone(&launcher) as Arc<dyn tilo_app_host::shell::ShellLauncher>),
+            None,
+        );
+        (daemon, TestOrders(launcher))
+    }
+
     /// The person's two devices, each with its daemon: the first founds `workspace` as `name`
     /// and holds it, and the second, a further device of the same person, joined it from the
     /// first, so the two daemons carry each other's writes to it. Both hold the workspace's keys.
@@ -1111,12 +1126,67 @@ fn link(
 /// What a test's daemon decides of its shell's launches ([`TestDaemon::deciding`]): a package the
 /// shell asks for runs in the device's tilolang host, which the test is for the apps it plays, and
 /// a surface the session starts is adopted as the process it is — the test's own program, where a
-/// device's daemon decides a surface by the package its image installed.
+/// device's daemon decides a surface by the package its image installed. It orders of the shell
+/// what a test orders through [`TestOrders`], as a device's daemon orders the launches it decides
+/// for a caller of its own.
 #[derive(Default)]
 struct TestLauncher {
     next: std::sync::atomic::AtomicU64,
     admitted:
         std::sync::Mutex<std::collections::HashMap<u64, tilo_app_host::shell::AdmittedLaunch>>,
+    /// The orders the shell has not taken yet, and what wakes it to take them.
+    waiting: Arc<std::sync::Mutex<Vec<runtime_collab::wire::shell::LaunchOrder>>>,
+    ordered: Arc<tokio::sync::Notify>,
+    /// Every launch the shell asked to have decided, as it asked.
+    asked: std::sync::Mutex<Vec<runtime_collab::wire::shell::LaunchAsk>>,
+}
+
+/// The launches a test has its daemon order of the session's shell, and what the shell asked the
+/// daemon to decide: a test's view of [`TestDaemon::ordering`]'s daemon.
+#[derive(Clone)]
+pub struct TestOrders(Arc<TestLauncher>);
+
+impl TestOrders {
+    /// Order the launch of `app` in `workspace` by `command` of the shell, as a device's daemon
+    /// orders a launch it decided for another caller: its ticket.
+    pub fn order(
+        &self,
+        app: &str,
+        workspace: &str,
+        command: runtime_collab::wire::shell::OrderCommand,
+    ) -> u64 {
+        let ticket = self
+            .0
+            .record(app.to_owned(), workspace.to_owned(), None, false, None);
+        self.0
+            .waiting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(runtime_collab::wire::shell::LaunchOrder {
+                ticket,
+                app: app.to_owned(),
+                title: app.to_owned(),
+                workspace: workspace.to_owned(),
+                window: None,
+                windowless: false,
+                command,
+            });
+        self.0.ordered.notify_one();
+        ticket
+    }
+
+    /// The launches of `app` the shell asked the daemon to decide, in order.
+    #[must_use]
+    pub fn asked_for(&self, app: &str) -> Vec<runtime_collab::wire::shell::LaunchAsk> {
+        self.0
+            .asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|ask| ask.app == app)
+            .cloned()
+            .collect()
+    }
 }
 
 impl TestLauncher {
@@ -1155,6 +1225,10 @@ impl tilo_app_host::shell::ShellLauncher for TestLauncher {
         &self,
         ask: runtime_collab::wire::shell::LaunchAsk,
     ) -> Result<runtime_collab::wire::shell::LaunchOrder, String> {
+        self.asked
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(ask.clone());
         if !matches!(
             ask.kind,
             runtime_collab::wire::shell::LaunchKind::Package
@@ -1199,7 +1273,21 @@ impl tilo_app_host::shell::ShellLauncher for TestLauncher {
     ) -> std::pin::Pin<
         Box<dyn std::future::Future<Output = Vec<runtime_collab::wire::shell::LaunchOrder>> + Send>,
     > {
-        Box::pin(std::future::pending())
+        let (waiting, ordered) = (Arc::clone(&self.waiting), Arc::clone(&self.ordered));
+        Box::pin(async move {
+            loop {
+                let woken = ordered.notified();
+                let taken = std::mem::take(
+                    &mut *waiting
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                );
+                if !taken.is_empty() {
+                    return taken;
+                }
+                woken.await;
+            }
+        })
     }
 
     fn started(
