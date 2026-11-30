@@ -138,3 +138,97 @@ fn a_process_outside_sets_its_own_preference_through_the_control_socket() {
         &serde_json::json!("large"),
     );
 }
+
+/// The mean luminance of a frame's pixels, 0 to 255.
+fn luminance(frame: &tilo_compositor::Screenshot) -> f64 {
+    let (sum, count) = frame
+        .rgba
+        .chunks_exact(4)
+        .fold((0.0, 0.0_f64), |(sum, count), pixel| {
+            let lit = 0.2126 * f64::from(pixel[0])
+                + 0.7152 * f64::from(pixel[1])
+                + 0.0722 * f64::from(pixel[2]);
+            (sum + lit, count + 1.0)
+        });
+    sum / count.max(1.0)
+}
+
+/// The person's appearance is changed by its own action wherever it is called from, and by
+/// whoever the workspace's grants let: a program of the person's sets the mode through Tilo's API
+/// as `tilo do settings/appearance#set-mode` does, the section reads it and the shell that reads
+/// the section is drawn in it; an agent they let in at their login's agent socket, as `tilo mcp`
+/// connects, finds the same action but is refused it until they let it change Settings, and the
+/// mode stays as it was.
+#[test]
+fn the_appearance_is_set_by_its_action_and_an_agent_without_the_grant_is_refused() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = crate::common::private_home();
+    let mut session = crate::common::api_session(root.path(), |device| {
+        let mut services = crate::common::seeded_apps_of(device);
+        services.push(Box::new(settings_sections::service::SettingsService::new()));
+        services
+    });
+    crate::common::kept_in_workspace(&mut session);
+    let api = crate::common::Api::open(&mut session, root.path());
+    let set = |session: &mut tilo_session::Session, mode: &str| {
+        let answer = api
+            .send(
+                &format!("resources/{APPEARANCE}/actions/set-mode"),
+                Some(serde_json::json!({"value": mode})),
+            )
+            .answer(session);
+        assert!(
+            answer.is_ok(),
+            "the person's program sets {mode}: {answer:?}"
+        );
+        reads(session, APPEARANCE, "mode", &serde_json::json!(mode));
+        for _ in 0..120 {
+            session.step(Duration::from_millis(16)).expect("a pass");
+        }
+        session
+            .compositor()
+            .screenshot("HEADLESS-1")
+            .expect("the session draws its display")
+    };
+    let dark = set(&mut session, "dark");
+
+    // This test's own program, which the person says yes to, as `tilo mcp` is.
+    let mut agent = crate::common::Agent::admitted(&mut session, &root.path().join("agent.sock"));
+    let (said, failed) = {
+        let reply = agent.ask(
+            &mut session,
+            "tools/call",
+            &serde_json::json!({"name": "tilo_do", "arguments": {
+                "path": format!("{APPEARANCE}#set-mode"), "args": {"value": "light"}}}),
+        );
+        let text: String = reply["result"]["content"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|part| part["text"].as_str())
+            .collect();
+        (text, reply["result"]["isError"] == true)
+    };
+    assert!(
+        failed && said.contains("not_permitted"),
+        "an agent the person has not let change Settings is refused: {said}"
+    );
+    for _ in 0..60 {
+        session.step(Duration::from_millis(16)).expect("a pass");
+    }
+    session.settle_services();
+    assert_eq!(
+        session
+            .read(APPEARANCE)
+            .and_then(|read| read.get("mode").cloned()),
+        Some(serde_json::json!("dark")),
+        "the refused call changed nothing"
+    );
+
+    let light = set(&mut session, "light");
+    let (dark, light) = (luminance(&dark), luminance(&light));
+    assert!(
+        light > dark + 40.0,
+        "the shell is drawn light once the mode is: dark {dark:.0}, light {light:.0}"
+    );
+}

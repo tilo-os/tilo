@@ -8216,19 +8216,23 @@ fn certified_provider(provider: &str) -> bool {
         || provider.starts_with("launch:")
 }
 
-/// Whether `provider` is one of the person's seat: their settings and model keys, the account this
-/// computer is signed in to, and the rest their desktop serves under an app's window
-/// ([`runtime_collab::wire::shell::SEAT_PROVIDERS`]).
+/// Whether `provider` is one the person's seat keeps for their desktop alone: their model keys,
+/// the account this computer is signed in to, and the rest their desktop serves under an app's
+/// window ([`runtime_collab::wire::shell::SEAT_PROVIDERS`]). Their settings are not among them:
+/// a section holds no secret (a model provider's key is kept in the device's vault, never in the
+/// settings), and its actions are the ones Settings' window calls, which the person's programs
+/// and agents call too, admitted by the workspace's grants as any call is; a change that weakens
+/// the device asks the person whoever makes it.
 fn is_seat_provider(provider: &str) -> bool {
-    runtime_collab::wire::shell::seat_app(provider).is_some()
+    provider != tilo_actions::remote::settings_resources::PROVIDER
+        && runtime_collab::wire::shell::seat_app(provider).is_some()
 }
 
 /// The refusal of a seat provider's call to a connection that is not the person's shell.
 fn seat_refused() -> ActionCallError {
     ActionCallError::Refused {
-        reason: "what your desktop keeps for you (your settings, model keys and the account this \
-                 computer is signed in to) is reached through your desktop, not from another \
-                 program"
+        reason: "what your desktop keeps for you (your model keys and the account this computer \
+                 is signed in to) is reached through your desktop, not from another program"
             .into(),
     }
 }
@@ -8236,8 +8240,8 @@ fn seat_refused() -> ActionCallError {
 impl RuntimeActionProvider {
     /// Whether `caller` is a connection of the person's own account that is not their shell: a
     /// command or any program they run, which an app may have started. It reaches what their
-    /// desktop serves on this device, but never the seat's providers, which hold their secrets,
-    /// model keys and server account.
+    /// desktop serves on this device, their settings among it, but never the seat's providers,
+    /// which hold their model keys and server account.
     fn seat_kept_from(&self, caller: &Caller) -> bool {
         caller.is_own_connection()
             && !self
@@ -8322,8 +8326,8 @@ impl RuntimeActionProvider {
             // An agent this device runs for its person, under a key it made, is listed what its
             // calls reach: its run, which keeps the person's admission it was delegated, lists as
             // it dispatches, so what the person's desktop serves on this device (its board, its
-            // layout) is the agent's to find. What the seat keeps for the person is not listed:
-            // their desktop alone reaches it.
+            // layout, their settings) is the agent's to find. What the seat keeps for the person
+            // is not listed: their desktop alone reaches it.
             if session.agent.is_some() && !session.is_key_run() && !session.own_shell {
                 let answer = session
                     .provider

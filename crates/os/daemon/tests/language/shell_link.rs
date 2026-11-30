@@ -16,7 +16,12 @@ use tilo_actions::remote::{
 };
 use tilo_actions::{ActionAddress, ActionOutput, InvocationId, InvocationUpdate};
 
+use crate::language::agent_fixture::mcp_agent;
 use crate::language::host;
+use tilo_action_policy::agent_answers::{self, AnswerScope};
+use tilo_action_policy::{Answer, Change, Grantee};
+use tilo_action_types::ActionKind;
+use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
 use tilo_test_env::SpawnUnderEnvLock as _;
 
 const PROBE: &str = "so.tilo.probe";
@@ -26,6 +31,9 @@ const BOARD: &str = "session.board";
 const SESSION: &str = tilo_actions::remote::session_actions::PROVIDER;
 const MODELS: &str = tilo_actions::remote::MODELS_PROVIDER;
 const SERVER_ACCOUNT: &str = tilo_actions::remote::SERVER_ACCOUNT_PROVIDER;
+const SETTINGS: &str = tilo_actions::remote::settings_resources::PROVIDER;
+/// The person's appearance, as their seat publishes it.
+const APPEARANCE: &str = "settings/appearance";
 
 /// What `provider` offers: `resource#action`, taking an `echo`.
 fn offered(provider: &str, app: &str, resource: &str, action: &str) -> CataloguePage {
@@ -334,6 +342,83 @@ fn the_seats_model_providers_answer_the_persons_shell() {
             models.asked().len(),
             1,
             "the call reached the seat's provider"
+        );
+    });
+}
+
+/// The person's settings, which their seat serves, are changed by the same action wherever it is
+/// called from: an agent of theirs finds the appearance's `set-mode` and runs it as Settings'
+/// window runs it, and once the person refuses the agent Settings, its call is refused and the
+/// seat's provider is never asked.
+#[test]
+fn an_agent_sets_the_persons_appearance_until_they_refuse_it_settings() {
+    host::run(|host| async move {
+        let shell = shell_of(&host);
+        let page = offered(SETTINGS, ui::apps::SETTINGS, APPEARANCE, "set-mode");
+        let settings = echoing(page.clone());
+        let _served = shell
+            .provide(
+                SETTINGS,
+                &page,
+                Arc::clone(&settings) as _,
+                tilo_action_calls::serve,
+            )
+            .await
+            .unwrap();
+        let agent = host.agent();
+        let (listed, failed) =
+            host::said(&agent.tool("tilo_ls", &json!({"path": APPEARANCE})).await);
+        assert!(
+            !failed && listed.contains("set-mode"),
+            "the agent is listed the appearance's setter: {listed}"
+        );
+        let set = |echo: &'static str| {
+            let agent = &agent;
+            async move {
+                host::said(
+                    &agent
+                        .tool(
+                            "tilo_do",
+                            &json!({"path": format!("{APPEARANCE}#set-mode"),
+                                    "args": {"echo": echo}}),
+                        )
+                        .await,
+                )
+            }
+        };
+        let (done, failed) = set("light").await;
+        assert!(
+            !failed && done.contains("light"),
+            "the agent's call reaches the seat's settings: {done}"
+        );
+        assert_eq!(settings.asked().len(), 1, "the seat's provider was asked");
+
+        for kind in [ActionKind::Read, ActionKind::Undoable, ActionKind::Outside] {
+            let grant = agent_answers::grant(
+                host.workspace(),
+                (&mcp_agent(host.person()), host.person()),
+                (&AnswerScope::app(ui::apps::SETTINGS), kind),
+                Answer::Deny,
+                Grantee::person(host.person().to_owned()),
+            );
+            host.daemon()
+                .workspaces()
+                .commit_own_change(
+                    host.workspace(),
+                    WorkspaceMembershipCommand::Member {
+                        change: Change::Grant(grant),
+                    },
+                    None,
+                )
+                .await
+                .expect("the workspace takes the person's answer for their agent");
+        }
+        let (refused, failed) = set("dark").await;
+        assert!(failed, "the refused agent's call is refused: {refused}");
+        assert_eq!(
+            settings.asked().len(),
+            1,
+            "the seat's provider was not asked for the refused call"
         );
     });
 }
@@ -657,9 +742,9 @@ fn connect_in_a_tilo_login_reaches_the_computers_daemon() {
 
 /// What the person's session serves on the device's dispatch, `tilo do` and an agent's MCP
 /// client reach at the daemon's one socket: the session opens no socket of its own for them.
-/// What the person's seat keeps for them (the account this computer is signed in to, their model
-/// keys) is their desktop's alone: a program of theirs at the same socket neither lists nor
-/// calls it.
+/// Their settings are among it. What the person's seat keeps for them (the account this computer
+/// is signed in to, their model keys) is their desktop's alone: a program of theirs at the same
+/// socket neither lists nor calls it.
 #[cfg(target_os = "linux")]
 #[test]
 fn tilo_do_and_an_agent_reach_what_the_session_serves_at_the_daemons_socket() {
@@ -720,6 +805,18 @@ fn tilo_do_and_an_agent_reach_what_the_session_serves_at_the_daemons_socket() {
             ))
             .unwrap();
 
+        // The person's settings, as their desktop's seat serves them.
+        let page = offered(SETTINGS, ui::apps::SETTINGS, APPEARANCE, "set-mode");
+        let settings = echoing(page.clone());
+        let _settings = runtime
+            .block_on(shell.provide(
+                SETTINGS,
+                &page,
+                Arc::clone(&settings) as _,
+                tilo_action_calls::serve,
+            ))
+            .unwrap();
+
         // `tilo do`, as the person types it, with no desktop's socket anywhere: a call of the
         // agent surface's walk over the daemon's socket.
         let (done, listed) = runtime.block_on(async {
@@ -737,8 +834,18 @@ fn tilo_do_and_an_agent_reach_what_the_session_serves_at_the_daemons_socket() {
                 )
                 .await
                 .map_err(|error| format!("{error:#}"));
-            let mut listed = Vec::new();
-            for path in [None, Some("shell/board/notes")] {
+            let set = calls
+                .start_waiting(
+                    workspace.as_deref(),
+                    &format!("{APPEARANCE}#set-mode"),
+                    &json!({"echo": "light"}),
+                    "Set the mode",
+                    30_000,
+                )
+                .await
+                .map_err(|error| format!("{error:#}"));
+            let mut listed = vec![format!("{set:?}")];
+            for path in [None, Some("shell/board/notes"), Some(APPEARANCE)] {
                 listed.push(format!(
                     "{:?}",
                     calls.list(workspace.as_deref(), path, None).await
@@ -793,6 +900,20 @@ fn tilo_do_and_an_agent_reach_what_the_session_serves_at_the_daemons_socket() {
             board.asked().len(),
             2,
             "both calls reached the session's provider"
+        );
+
+        // The person's settings are theirs to change from a program of theirs, by the same
+        // action Settings' window calls.
+        assert!(
+            listed.contains("set-mode"),
+            "the appearance's setter is listed: {listed}"
+        );
+        assert!(
+            settings.asked().iter().any(|asked| matches!(
+                &asked.argument,
+                InvokeArgument::Json(arguments) if arguments.get("echo") == Some(&json!("light"))
+            )),
+            "tilo do reaches the settings the seat serves: {listed}"
         );
 
         // The seat's: not listed to the command, and refused when called by name.

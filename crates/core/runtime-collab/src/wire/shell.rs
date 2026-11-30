@@ -741,7 +741,9 @@ pub const SESSION_SERVICES: &str = "session.services";
 /// settings and model keys on this computer, the account this computer is signed in to, the
 /// machines it plans, and the workspace's events, which read the shortcuts this session saves.
 /// They answer the person's shell alone: what they hold is their secrets, which no other program
-/// of the person's reaches ([`PERSON_PROVIDERS`] is the contrary).
+/// of the person's reaches ([`PERSON_PROVIDERS`] is the contrary). The settings are the one
+/// exception: a section holds no secret, and the person's programs and agents call its actions
+/// as Settings' window does, by the workspace's grants.
 pub const SEAT_PROVIDERS: &[(&str, &str)] = {
     use tilo_actions::remote::{
         MACHINES_PROVIDER, MODELS_PROVIDER, SERVER_ACCOUNT_PROVIDER, WORKSPACE_EVENTS_PROVIDER,
