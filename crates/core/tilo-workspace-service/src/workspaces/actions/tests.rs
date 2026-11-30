@@ -1640,3 +1640,33 @@ async fn only_the_workspaces_owners_change_what_members_may_post() {
     );
     server.shutdown().await;
 }
+
+/// A call whose start has not answered yet (a server taking in the whole workspace runs as it
+/// starts) is under way to whoever asked it, and followed until it ends; nobody else sees it.
+#[tokio::test]
+async fn a_call_still_starting_is_followed_as_under_way() {
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let server = test_host(dir.path(), &key, &owner).await;
+    let workspaces = server.workspaces();
+    let (workspace, workspace_id, host) = hosted(workspaces).await;
+    let ada = admit(workspaces, &workspace, &owner, 1).await;
+    let asked = request(&workspace, governance::RENAME, json!({ "name": "Moved" }));
+    let invocation = asked.invocation;
+    // Its start is reserved and has not answered.
+    host.log().reserve(&caller(&owner), &asked).unwrap();
+
+    let provider = host.in_workspace(workspace_id);
+    let state = provider
+        .observe(&caller(&owner), &invocation)
+        .expect("the call its caller asked is followed while it starts");
+    assert_eq!(
+        state.update,
+        tilo_actions::InvocationUpdate::Accepted { invocation },
+    );
+    assert!(
+        provider.observe(&caller(&ada), &invocation).is_none(),
+        "another caller does not see it"
+    );
+    server.shutdown().await;
+}

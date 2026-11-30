@@ -4159,8 +4159,17 @@ impl ActionProvider for InWorkspace {
             self.server.mcp_moved(&workspaces, caller, id);
         }
         // A follow of the workspace's accounts is read again as they change
-        // ([`Self::next_change`]): reading the record waits on it.
-        self.server.log().get(caller, id).cloned()
+        // ([`Self::next_change`]): reading the record waits on it. A call whose start has not
+        // answered yet (a server taking in the whole workspace runs as it starts) is under way,
+        // not unknown: whoever asked it follows it until it ends.
+        match self.server.log().admitted(caller, id) {
+            Some(Some(state)) => Some(state.clone()),
+            Some(None) => Some(InvocationState::new(
+                *id,
+                InvocationUpdate::Accepted { invocation: *id },
+            )),
+            None => None,
+        }
     }
 
     fn next_change(&self, caller: &Caller, id: &InvocationId) -> Option<Pending<()>> {
