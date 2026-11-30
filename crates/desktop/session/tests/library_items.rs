@@ -52,12 +52,27 @@ fn step(device: &Device, action: &RemoteActionTarget, args: &Value) -> Value {
     }
 }
 
+/// What is waited for on `device`, said with what the device logged when the wait gives up.
+struct Explained<'a>(&'a Device, String);
+
+impl std::fmt::Display for Explained<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}; its windows: {:?}\n{}",
+            self.1,
+            windows(self.0),
+            self.0.diagnostic()
+        )
+    }
+}
+
 /// The published resource of the document named `name` in PDF Viewer's library, as `device`
 /// lists it once one of the app's windows publishes it.
 fn document(device: &Device, name: &str) -> String {
     let mut found = None;
     tilo_test_env::wait_until(
-        format!("{} lists the document {name}", device.label),
+        Explained(device, format!("{} lists the document {name}", device.label)),
         || {
             found = device
                 .actions()
