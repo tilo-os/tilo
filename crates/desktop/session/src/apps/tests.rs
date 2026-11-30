@@ -928,3 +928,62 @@ fn a_hosted_launch_hands_a_file_of_the_persons_as_content() {
         Launch::Package { .. }
     ));
 }
+
+/// A launch the daemon decides before the person asks for it is kept without waking a pass of
+/// the loop: the answer asks for the next app on the runtime that carries the link, and the open
+/// that takes a decision made asks the daemon for none. A pass drawn for a decision is a frame an
+/// open waits behind, on the pass that takes its press and on the one that shows its window.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_decision_made_ahead_wakes_no_pass_and_the_open_takes_it() {
+    let daemon = crate::daemon_fixture::TestDaemon::deciding();
+    let launches = std::sync::Arc::new(crate::Launches::default());
+    let launchable = |app: &str| tilo_broker_core::services::LaunchableApplication {
+        package_id: app.to_owned(),
+        display_name: app.to_owned(),
+        unconfined: false,
+        offers: Vec::new(),
+        capabilities: Vec::new(),
+        surface: None,
+    };
+    launches.watching(crate::lists::Lists::fixed(crate::lists::AppLists {
+        launchable: vec![launchable("so.tilo.chat"), launchable("so.tilo.notes")],
+        ..crate::lists::AppLists::default()
+    }));
+    launches.link(daemon.shell_client());
+    let wakes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counting = std::sync::Arc::clone(&wakes);
+    launches.waking(std::sync::Arc::new(move || {
+        counting.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }));
+
+    launches.decide_ahead(WORKSPACE);
+    tilo_test_env::wait_for("both of the workspace's apps decided ahead", || {
+        (launches.decided_ahead() == 2).then_some(())
+    });
+    assert_eq!(
+        wakes.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "the daemon's answers ask for the next app on the runtime, never for a pass"
+    );
+
+    // The open takes the decision made: the daemon is asked nothing for it.
+    let ask = runtime_collab::wire::shell::LaunchAsk {
+        window: Some(11),
+        ..runtime_collab::wire::shell::LaunchAsk::package("so.tilo.chat", WORKSPACE)
+    };
+    match launches
+        .order(ask)
+        .expect("the session has the daemon's link")
+    {
+        crate::launches::Decision::Ordered(order) => assert_eq!(order.app, "so.tilo.chat"),
+        crate::launches::Decision::Deciding(_) => {
+            panic!("the open waited on a decision already made")
+        }
+    }
+    assert_eq!(
+        wakes.load(std::sync::atomic::Ordering::Relaxed),
+        0,
+        "the open took the decision without a pass either"
+    );
+}

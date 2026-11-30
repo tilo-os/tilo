@@ -142,6 +142,8 @@ pub struct Launches {
     ordered: Mutex<Vec<runtime_collab::wire::shell::LaunchOrder>>,
     /// The launches the device's daemon decided ahead of the person's opens ([`Ahead`]).
     ahead: Mutex<Ahead>,
+    /// The workspace in front, as the last pass saw it: the one whose apps are decided ahead.
+    front: Mutex<String>,
     /// The id of the last decision this session asked the daemon for.
     deciding: std::sync::atomic::AtomicU64,
     /// The daemon's answers to the decisions it was asked for, by id, for the loop to take.
@@ -336,8 +338,17 @@ impl Launches {
 
     /// Have the device's daemon decide ahead, one at a time, a launch of each app the person can
     /// open in `workspace`, the one in front: an open there takes it and waits for no decision.
-    /// Called every pass; each answer wakes the loop for the next.
+    /// Called every pass; each answer asks for the next on the runtime the link is carried on.
     pub(crate) fn decide_ahead(self: &std::sync::Arc<Self>, workspace: &str) {
+        workspace.clone_into(&mut self.front.lock_recover());
+        self.decide_next_ahead();
+    }
+
+    /// Ask for the decision of the next app [`Self::decide_ahead`] has none of, here, on the
+    /// runtime the link is carried on: an open must never wait for a decision that is only for
+    /// a later one, and a pass of the loop drawn for it would hold an open's ask behind its
+    /// frame. The answer asks for the one after, so the chain needs no pass of its own.
+    fn decide_next_ahead(self: &std::sync::Arc<Self>) {
         let Some(shell) = self.shell.get().cloned() else {
             return;
         };
@@ -349,9 +360,15 @@ impl Launches {
         else {
             return;
         };
+        let workspace = self.front.lock_recover().clone();
+        // A package opens in a workspace: with none in front there is neither an open to decide
+        // ahead of nor a launch into nothing that would run.
+        if workspace.is_empty() {
+            return;
+        }
         let (stale, next) = self.ahead.lock_recover().next(
             grants,
-            workspace,
+            &workspace,
             lists
                 .launchable
                 .iter()
@@ -368,9 +385,9 @@ impl Launches {
         let runtime = shell.runtime();
         let (launches, key) = (
             std::sync::Arc::downgrade(self),
-            (app.clone(), workspace.to_owned()),
+            (app.clone(), workspace.clone()),
         );
-        let ask = runtime_collab::wire::shell::LaunchAsk::package(app, workspace.to_owned());
+        let ask = runtime_collab::wire::shell::LaunchAsk::package(app, workspace);
         runtime.spawn(async move {
             let answer = shell.launch(ask).await;
             let Some(launches) = launches.upgrade() else {
@@ -391,7 +408,7 @@ impl Launches {
             if let Some(order) = stale {
                 launches.never_started(order.ticket, String::new());
             }
-            launches.wake_loop();
+            launches.decide_next_ahead();
         });
     }
 
@@ -727,6 +744,13 @@ impl Launches {
     /// thread that starts a process.
     pub fn waking(&self, wake: tilo_service::Wake) {
         *self.wake.lock_recover() = Some(wake);
+    }
+
+    /// The launches a decision was kept for, ahead of the opens that take them: what a test
+    /// counts to see the daemon's decisions land without a pass of the loop.
+    #[cfg(test)]
+    pub(crate) fn decided_ahead(&self) -> usize {
+        self.ahead.lock_recover().decided.values().flatten().count()
     }
 
     /// Ask the session's loop to make `launch` in `workspace` at `place`,
