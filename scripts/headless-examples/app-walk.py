@@ -2181,16 +2181,20 @@ class Walk:
             found.append({"open": "cold", "never_shown": True, "unlogged": True})
         return found
 
-    def hold_open(self, record: dict, budget: int) -> None:
-        """Hold the step's open to `budget`: how long a person waited, from the press the step
-        begins with to the frame that first showed the app's window, read from the session's
-        own launch timings on the same clock as the walk (`record["open_ms"]`, and where the
-        time went in `record["open_where"]`). A step whose open the timings record not at all,
-        or one slower than its budget, did not walk."""
+    def hold_open(self, record: dict, budget: int | None) -> None:
+        """Record the step's open: how long a person waited, from the press the step begins
+        with to the frame that first showed the app's window, read from the session's own
+        launch timings on the same clock as the walk (`record["open_ms"]`, and where the time
+        went in `record["open_where"]`). That is what a person feels, without the walk's reads
+        and shots, so it is the number the step is held to. A step that gave `budget` did not
+        walk when its open is slower; one whose open the timings record not at all records
+        none, and a step that gave no budget is not failed for it."""
         pressed = next((op["epoch"] for op in record["ops"] if "epoch" in op), None)
         ident = next((op["window_of"] for op in record["ops"] if "window_of" in op), None)
         if pressed is None or ident is None:
-            raise Failed("a step with a budget opens no app this walk presses for")
+            if budget is not None:
+                raise Failed("a step with a budget opens no app this walk presses for")
+            return
         app = ident if "." in ident else real_apps.app_id(ident)
         # The window maps before the frame that shows it is presented: what a person waits for
         # is that frame, so the open is read once it is there.
@@ -2198,7 +2202,7 @@ class Walk:
                              lambda: self.opened_since(app, pressed), 15)
         record["open_ms"] = opened["ms"]
         record["open_where"] = opened["where"]
-        if opened["ms"] > budget:
+        if budget is not None and opened["ms"] > budget:
             raise Failed(
                 f"the open took {opened['ms']} ms from the press to the frame that showed its "
                 f"window, over its budget of {budget} ms ({opened['where']})")
@@ -2587,7 +2591,8 @@ class Walk:
         waited = None
         if wait:
             waited = round((time.monotonic() - began) * 1000)
-        return {"opened": self.v["id"], "waited_ms": waited, **took}
+        return {"opened": self.v["id"], "window_of": self.v["id"], "waited_ms": waited,
+                **took}
 
     def op_press(self, value) -> dict:
         selector = pick(value, self.variant)
@@ -4523,9 +4528,11 @@ class Walk:
             # frame that first showed its window, on the session's own clock: what a person
             # feels, without the walk's reads and shots. A step that opens an app says how long
             # that may take.
-            budget = step.get("open_budget_ms")
-            if budget is not None:
-                self.hold_open(record, budget)
+            # A step that opened an app says how long a person waited for it, from their press
+            # to the first frame that showed its window, on the session's own clock: the walk's
+            # own reads and shots are not part of it.
+            if any("window_of" in op for op in record["ops"]):
+                self.hold_open(record, step.get("open_budget_ms"))
             # Whatever this step waited for, the window it leaves open says the app: a window
             # that drew nothing of the app is a blank window, and no wait on a word catches one
             # whose words the shell draws itself. The step looks at the surface once: the blank
@@ -4597,7 +4604,11 @@ class Walk:
             record["shots_spent"] = shots_spent
             record["theme_wait_ms"] = self.theme_waited_ms - theme_waited_before
             budget = step.get("budget_ms")
-            took = round((time.monotonic() - began) * 1000)
+            # An open step is held to what a person felt — the press to the first frame that
+            # showed the app — and not to the walk's own shots and theme switches, which come
+            # after it and are reported beside it.
+            took = record.get("open_ms") or round((time.monotonic() - began) * 1000)
+            record["measured_ms"] = took
             if budget is not None and took > budget:
                 # Speed is something a person notices: a step slower than its
                 # budget is not walked, whatever it ended up showing.
@@ -4654,8 +4665,12 @@ class Walk:
             except Failed as error:
                 record["failed"] += f"; the windows it opened did not close: {error}"
         self.steps.append(record)
+        # An open step says the open a person felt, then what the whole step took: the walk's
+        # own shots and theme switches are the difference, and are never the app's.
+        said = (f"{record['open_ms']} ms open, {record['took_ms']} ms walked"
+                if "open_ms" in record else f"{record['took_ms']} ms")
         print(f"  {record['id']}: {'failed — ' + record['failed'] if 'failed' in record else 'walked'}"
-              f" ({record['took_ms']} ms)", file=sys.stderr)
+              f" ({said})", file=sys.stderr)
         return record
 
     def walk(self, only: list[str] | None = None) -> dict:
@@ -5256,7 +5271,11 @@ def compare(now: dict, before: dict) -> dict:
             if not step.get("walked"):
                 regressions.append({**where, "why": f"walked before, now: {step.get('failed')}"})
                 continue
-            took, took_before = step.get("took_ms") or 0, was.get("took_ms") or 0
+            # What a person felt: an open step's press-to-first-frame as the session timed it
+            # (`measured_ms`), and every other step's own time. The walk's shots and theme
+            # switches are not part of either.
+            took = step.get("measured_ms") or step.get("took_ms") or 0
+            took_before = was.get("measured_ms") or was.get("took_ms") or 0
             slower = max(took_before * SLOWER_FACTOR, took_before + SLOWER_MARGIN_MS)
             # A baseline from before the walk waited for the shell to draw each theme it
             # switched to holds no such wait: that part of the step is a redraw it never
