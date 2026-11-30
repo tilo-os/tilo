@@ -22,6 +22,15 @@ MAX_MANIFEST_BYTES = 1024 * 1024
 
 
 def manifest_of(tapp: str) -> dict:
+    """`tapp`'s manifest, or none for a file that is no readable package: it keeps its place in
+    name order, and the installer's verification refuses it there with its own message."""
+    try:
+        return read_manifest(tapp)
+    except (OSError, tarfile.TarError, KeyError, ValueError, UnicodeDecodeError):
+        return {}
+
+
+def read_manifest(tapp: str) -> dict:
     with tarfile.open(tapp, mode="r:") as archive:
         member = archive.getmember(MANIFEST)
         if not member.isfile() or member.size > MAX_MANIFEST_BYTES:
@@ -32,7 +41,11 @@ def manifest_of(tapp: str) -> dict:
 
 
 def install_order(tapps: list[str], manifests: dict[str, dict]) -> list[str]:
-    by_id = {manifests[tapp]["package"]["id"]: tapp for tapp in tapps}
+    by_id = {
+        manifests[tapp]["package"]["id"]: tapp
+        for tapp in tapps
+        if "id" in manifests[tapp].get("package", {})
+    }
     placed: list[str] = []
 
     def place(tapp: str, visiting: tuple[str, ...]) -> None:
