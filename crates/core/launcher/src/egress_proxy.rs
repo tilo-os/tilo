@@ -272,10 +272,10 @@ pub struct LivePolicy {
     policy: std::sync::RwLock<EgressPolicy>,
     cut: tokio::sync::broadcast::Sender<()>,
     destinations: Destinations,
-    /// Each host the proxy last refused by what it resolved to, and why: what the program it
-    /// carries for is told, in place of an unreachable host. A host it connected since is gone
-    /// from it.
-    refused: std::sync::Mutex<std::collections::HashMap<String, Refusal>>,
+    /// Each host the proxy last refused because it resolved off the public internet
+    /// ([`Refusal::OffPublicInternet`]): what the program it carries for is told, in place of an
+    /// unreachable host. A host it connected since is gone from it.
+    refused: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 
 /// Why a proxy refused a host whose name its policy permits, for its caller to say so.
@@ -333,8 +333,8 @@ impl LivePolicy {
         self.refused
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(host)
-            .copied()
+            .contains(host)
+            .then_some(Refusal::OffPublicInternet)
     }
 
     /// Keep how a connection to `host` went: a typed refusal is kept, anything else clears it.
@@ -350,8 +350,8 @@ impl LivePolicy {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         match refusal {
-            Some(refusal) => {
-                refused.insert(host.to_owned(), refusal);
+            Some(Refusal::OffPublicInternet) => {
+                refused.insert(host.to_owned());
             }
             None => {
                 refused.remove(host);
@@ -979,6 +979,10 @@ fn udp_reply(from: SocketAddr, data: &[u8]) -> Vec<u8> {
 /// reaches ([`Destinations::PublicOnly`]). `test_loopback` is a test's own server.
 #[must_use]
 pub fn is_public(ip: IpAddr, test_loopback: bool) -> bool {
+    // Before folding: `Ipv6Addr::to_ipv4` maps `::1` to `0.0.0.1`, which would read as public.
+    if ip.is_loopback() {
+        return test_loopback;
+    }
     let ip = canonical_ip(ip);
     if ip.is_loopback() {
         return test_loopback;
@@ -994,7 +998,7 @@ pub fn is_public(ip: IpAddr, test_loopback: bool) -> bool {
                 || v4.is_broadcast()
                 || v4.is_multicast()
                 || v4.is_documentation()
-                || matches!(v4.octets(), [100, 64..128, ..]))
+                || matches!(v4.octets(), [100, 64..128, ..] | [0, ..]))
         }
         IpAddr::V6(v6) => {
             !(v6.is_unspecified()
@@ -1990,6 +1994,34 @@ fn serve_relay_limited(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a public internet address is public: never this device by either loopback, the
+    /// v6 loopback folded to `0.0.0.1`, a LAN, link-local or unique-local address.
+    #[test]
+    fn only_a_public_internet_address_is_public() {
+        for local in [
+            "127.0.0.1",
+            "::1",
+            "::ffff:127.0.0.1",
+            "0.0.0.1",
+            "0.0.0.0",
+            "192.168.1.10",
+            "10.0.0.1",
+            "169.254.1.1",
+            "100.64.0.1",
+            "fd00::1",
+            "fe80::1",
+        ] {
+            assert!(!is_public(local.parse().unwrap(), false), "{local} is not public");
+        }
+        for public in ["93.184.216.34", "2606:2800:220:1::1"] {
+            assert!(is_public(public.parse().unwrap(), false), "{public} is public");
+        }
+        assert!(
+            is_public("::1".parse().unwrap(), true),
+            "a test's own server on loopback counts when the test says so"
+        );
+    }
     use std::net::TcpStream;
 
     fn v(hosts: &[&str]) -> Vec<String> {
