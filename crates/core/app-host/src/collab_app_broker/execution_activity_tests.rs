@@ -1933,3 +1933,53 @@ tilo_test_env::scenario! {
         assert!(app.try_recv().is_ok(), "the app runs it");
     }
 }
+
+/// An app that cannot run an invocation reports it, and its caller hears the failure. An
+/// at-most-once action never invites a repeat — the first call may have completed — but the
+/// failure it reports is still delivered, carrying its reason, never dropped for the retryable
+/// bit beside it: the invocation ends rather than waiting at `Accepted` for an answer that came.
+#[tokio::test]
+async fn an_at_most_once_actions_failure_reaches_its_caller_as_a_failure() {
+    let (state, caller, mut app) = fixture();
+    let request = request();
+    assert!(matches!(
+        state
+            .action_invoke(&caller, None, None, &request)
+            .poll_ready(),
+        PendingPoll::Ready(Ok(_))
+    ));
+    let delivered = app.try_recv().unwrap();
+    let reason =
+        "the app did not take this action, so nothing ran: the action's document cannot be read";
+    state
+        .apply_invocation_update(
+            7,
+            delivered.id,
+            tilo_actions::InvocationUpdate::Failed {
+                invocation: delivered.invocation,
+                error: tilo_actions::ActionFailure {
+                    code: "action_not_delivered".into(),
+                    message: reason.into(),
+                    details: None,
+                    retryable: true,
+                },
+            },
+            None,
+        )
+        .await
+        .expect("the failure is delivered, not refused");
+    match state
+        .action_observe(&caller, &request.invocation)
+        .unwrap()
+        .update
+    {
+        tilo_actions::InvocationUpdate::Failed { error, .. } => {
+            assert!(
+                !error.retryable,
+                "an at-most-once action never invites a retry"
+            );
+            assert_eq!(error.message, reason, "the failure carries its reason");
+        }
+        other => panic!("the caller is left at {other:?}"),
+    }
+}

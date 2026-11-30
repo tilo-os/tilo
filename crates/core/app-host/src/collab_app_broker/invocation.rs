@@ -512,7 +512,7 @@ impl AppBrokerState {
         if requires_owner && let Some((route, identity)) = &identity {
             state.revalidate_admission(route, identity)?;
         }
-        let (staged, next_sequence) = {
+        let (staged, update, next_sequence) = {
             let registry = state
                 .pending_invocations
                 .lock()
@@ -521,8 +521,9 @@ impl AppBrokerState {
                 .get(&id)
                 .filter(|pending| pending.peer_id == peer_id)
                 .ok_or_else(|| BrokerError::failed("unknown invocation id".into()))?;
+            let update = invocation_update::conform_to_contract(pending, update);
             let next_sequence = invocation_update::validate_invocation_update(pending, &update)?;
-            (pending.clone(), next_sequence)
+            (pending.clone(), update, next_sequence)
         };
         state
             .commit_effect_before_terminal(&staged, &update)

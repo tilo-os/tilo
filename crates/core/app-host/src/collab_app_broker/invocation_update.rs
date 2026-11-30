@@ -3,6 +3,27 @@
 //! published under.
 
 use crate::BrokerError;
+
+/// `update`, as the contract the invocation was published under lets the app report it: a
+/// failure an at-most-once action offers as retryable is reported as one that may not be
+/// repeated. It says the first call may have completed, so no caller may run it again; the app's
+/// reason for the failure is still the caller's, never dropped for the bit beside it.
+pub(super) fn conform_to_contract(
+    pending: &super::PendingInvocation,
+    update: tilo_actions::InvocationUpdate,
+) -> tilo_actions::InvocationUpdate {
+    match update {
+        tilo_actions::InvocationUpdate::Failed {
+            invocation,
+            mut error,
+        } if error.retryable && !pending.retryable_on_disconnect => {
+            error.retryable = false;
+            tilo_actions::InvocationUpdate::Failed { invocation, error }
+        }
+        update => update,
+    }
+}
+
 /// Checks one application-reported update against its pending invocation's
 /// published contract, returning the sequence it advances to.
 pub(super) fn validate_invocation_update(
@@ -84,17 +105,12 @@ pub(super) fn validate_invocation_update(
             ))
         })?;
     }
-    if let tilo_actions::InvocationUpdate::Failed { error, .. } = update {
-        if error.code.trim().is_empty() || error.message.trim().is_empty() {
-            return Err(BrokerError::failed(
-                "invocation failure requires a code and message".into(),
-            ));
-        }
-        if error.retryable && !pending.retryable_on_disconnect {
-            return Err(BrokerError::failed(
-                "at-most-once action cannot advertise a retryable failure".into(),
-            ));
-        }
+    if let tilo_actions::InvocationUpdate::Failed { error, .. } = update
+        && (error.code.trim().is_empty() || error.message.trim().is_empty())
+    {
+        return Err(BrokerError::failed(
+            "invocation failure requires a code and message".into(),
+        ));
     }
     if matches!(update, tilo_actions::InvocationUpdate::Cancelled { .. }) && !pending.cancellable {
         return Err(BrokerError::failed(

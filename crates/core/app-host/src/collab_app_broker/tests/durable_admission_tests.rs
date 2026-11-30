@@ -265,7 +265,6 @@ async fn invocation_journal_invalid_updates_never_persist() {
             tilo_actions::InvocationUpdate::Progress { invocation: invocation(), sequence: 1, phase: String::new(), completed: None, total: None, message: None },
             tilo_actions::InvocationUpdate::Progress { invocation: invocation(), sequence: 1, phase: "working".into(), completed: Some(2), total: Some(1), message: None },
             tilo_actions::InvocationUpdate::Item { invocation: invocation(), sequence: 1, value: serde_json::json!({"private":"value"}) },
-            tilo_actions::InvocationUpdate::Failed { invocation: invocation(), error: tilo_actions::ActionFailure { code: "bad".into(), message: "failed".into(), details: None, retryable: true } },
             tilo_actions::InvocationUpdate::Succeeded { invocation: invocation(), output: tilo_actions::ActionOutput { value: Some(serde_json::json!("undeclared")), resources: vec![] } },
         ];
         for update in invalid {
