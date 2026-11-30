@@ -18,7 +18,7 @@ use std::sync::Arc;
 use tilo_desktop_model::{
     Layout, Strip, StripId, Tab, TileContent, WindowGroup, Workspace, WorkspaceId,
 };
-use tilo_session_core::desktop::notifications::NotificationIconKind;
+use tilo_notifications_service::centre::NotificationIconKind;
 
 use crate::engine_write::Polled;
 use crate::platform::notice::Notice;

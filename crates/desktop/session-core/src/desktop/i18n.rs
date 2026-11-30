@@ -421,19 +421,15 @@ mod copy_lint_tests {
     /// Literals that look like prose but are not copy.
     const ALLOWED: &[(&str, &str)] = &[];
 
-    /// The history pane and the notification views build every string from
-    /// the catalogue; the surface's navigation contract is a wire format.
+    /// The history pane builds every string from the catalogue; the surface's navigation
+    /// contract is a wire format.
     #[test]
     fn copy_builders_take_catalogue_strings_not_english_literals() {
-        for dir in ["desktop/activity", "desktop/notifications"] {
-            tilo_copy_lint::CopyLint::new(
-                concat!(env!("CARGO_MANIFEST_DIR"), "/src/").to_owned() + dir,
-            )
+        tilo_copy_lint::CopyLint::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src/desktop/activity"))
             .allow(ALLOWED)
             // The activity pane's test fixture, compiled only under test.
             .skip_files(&["testing.rs"])
             .min_files(4)
             .check();
-        }
     }
 }

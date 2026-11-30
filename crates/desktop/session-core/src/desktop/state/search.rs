@@ -710,7 +710,7 @@ pub fn host_action_key(id: &str) -> String {
     format!("{HOST_PREFIX}{id}")
 }
 
-pub fn is_host_offer(notification: &crate::desktop::notifications::Notification) -> bool {
+pub fn is_host_offer(notification: &tilo_notifications_service::centre::Notification) -> bool {
     notification
         .actions
         .iter()
@@ -718,7 +718,7 @@ pub fn is_host_offer(notification: &crate::desktop::notifications::Notification)
 }
 
 /// Whether `notification` offers host action `id` .
-pub fn offers(notification: &crate::desktop::notifications::Notification, id: &str) -> bool {
+pub fn offers(notification: &tilo_notifications_service::centre::Notification, id: &str) -> bool {
     notification
         .actions
         .iter()

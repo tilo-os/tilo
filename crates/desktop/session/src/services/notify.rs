@@ -20,12 +20,12 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use tilo_lock::MutexRecover as _;
+use tilo_notifications_service::centre::open_action_label;
 use tilo_notifications_service::{
     Caller, ContactProjection, Notification, Notifications, Owner, ScheduleRequest,
 };
 use tilo_notify::service::{AlarmRequest, Channel, NotifySide, Refusal};
 use tilo_notify::{CalendarAlarm, PriorityContact};
-use tilo_session_core::desktop::notifications::open_action_label;
 
 /// The daemon's key for a notification's default action, as the notifications service names it.
 const DEFAULT_ACTION: &str = "default";

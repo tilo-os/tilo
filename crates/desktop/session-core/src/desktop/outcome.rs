@@ -184,8 +184,8 @@ impl Outcome {
     /// the shell to be drawn on: it says what did not happen and why in the notification centre,
     /// where it waits to be read.
     #[must_use]
-    pub fn notice(&self) -> crate::desktop::notifications::Notification {
-        crate::desktop::notifications::Notification::new(self.what.clone(), self.why.clone())
+    pub fn notice(&self) -> tilo_notifications_service::centre::Notification {
+        tilo_notifications_service::centre::Notification::new(self.what.clone(), self.why.clone())
     }
 }
 

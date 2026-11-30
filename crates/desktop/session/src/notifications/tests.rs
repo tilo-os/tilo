@@ -3,11 +3,11 @@ use tilo_session_core::desktop::state::banners::Banners as _;
 
 use settings_store::notification_policy::AppNotificationRule;
 use settings_store::system_sounds::{SystemSoundEvent, SystemSoundPrefs, should_play};
-use tilo_notifications_service::{Caller, ImageData, Occurrence, Taken};
-use tilo_power_mgmt::inhibit::INHIBIT_IDLE;
-use tilo_session_core::desktop::notifications::{
+use tilo_notifications_service::centre::{
     DEFAULT_DISMISS_AFTER, NotificationSeverity, PERSISTENT_DISMISS,
 };
+use tilo_notifications_service::{Caller, ImageData, Occurrence, Taken};
+use tilo_power_mgmt::inhibit::INHIBIT_IDLE;
 use tilo_session_power::PowerLink;
 
 use super::*;
@@ -222,7 +222,7 @@ tilo_test_env::scenario! {
         );
         assert_eq!(
             shown(sent(9), 0, None).app_name,
-            notifications::sender_claim("Mail"),
+            tilo_notifications_service::centre::sender_claim("Mail"),
             "a program nobody attributed still says what it claims"
         );
     }
@@ -322,7 +322,7 @@ tilo_test_env::scenario! {
             ("archive".into(), "Archive".into()),
         ];
         let plain = shown(alarm.clone(), 0, None);
-        assert_eq!(plain.actions[0].1, notifications::open_action_label());
+        assert_eq!(plain.actions[0].1, tilo_notifications_service::centre::open_action_label());
         assert_eq!(plain.actions[1].1, "zzz", "only an alarm's are relabelled");
         alarm.scheduled = Some(Occurrence {
             workspace: "local".into(),
@@ -332,7 +332,7 @@ tilo_test_env::scenario! {
             uri: "tilo://clock".into(),
         });
         let ringing = shown(alarm, 0, None);
-        let snooze = notifications::alarm_action_labels()
+        let snooze = tilo_notifications_service::centre::alarm_action_labels()
             .into_iter()
             .find(|(key, _)| key == "snooze")
             .unwrap()
@@ -919,7 +919,7 @@ tilo_test_env::scenario! {
         assert!(served.poll(), "the switch changed the centre's reading");
         assert_eq!(
             rig.bridge.borrow().quiet_status().as_deref(),
-            Some(notifications::quiet_label(&QuietReason::DoNotDisturb).as_str()),
+            Some(tilo_notifications_service::centre::quiet_label(&QuietReason::DoNotDisturb).as_str()),
             "the centre's header says why banners are held"
         );
 
@@ -957,7 +957,7 @@ tilo_test_env::scenario! {
             !rig.policy.lock().unwrap().do_not_disturb,
             "presenting never rewrites the person's switch"
         );
-        let label = notifications::quiet_label(&QuietReason::Presenting);
+        let label = tilo_notifications_service::centre::quiet_label(&QuietReason::Presenting);
         assert_eq!(
             rig.bridge.borrow().quiet_status().as_deref(),
             Some(label.as_str()),
@@ -1547,10 +1547,7 @@ fn a_banner_dismisses_and_opens_through_its_published_actions() {
 fn a_banner_chooses_by_label_and_replies() {
     let (rig, mut served, id) = banner_rig(&[
         ("snooze", "Snooze"),
-        (
-            tilo_session_core::desktop::notifications::INLINE_REPLY,
-            "Reply",
-        ),
+        (tilo_notifications_service::INLINE_REPLY, "Reply"),
     ]);
     invoke_banner(
         &mut served,
@@ -1564,10 +1561,7 @@ fn a_banner_chooses_by_label_and_replies() {
         "the label chose the key it names: {taken:?}"
     );
 
-    let (rig, mut served, id) = banner_rig(&[(
-        tilo_session_core::desktop::notifications::INLINE_REPLY,
-        "Reply",
-    )]);
+    let (rig, mut served, id) = banner_rig(&[(tilo_notifications_service::INLINE_REPLY, "Reply")]);
     invoke_banner(
         &mut served,
         "reply",
@@ -1930,7 +1924,7 @@ tilo_test_env::scenario! {
         let number = rig.bridge.borrow().centre().notices[0].number;
         assert_eq!(
             rig.bridge.borrow().open(number),
-            tilo_session_core::desktop::notifications::HistoryActivation::Invoked,
+            tilo_notifications_service::centre::HistoryActivation::Invoked,
             "a thing of the log opens where it says, not as a page"
         );
         let asks = rig.bridge.borrow().take_told_asks();

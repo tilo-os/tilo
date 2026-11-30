@@ -13,10 +13,10 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use tilo_resource::Invoke;
-use tilo_session_core::desktop::notifications::{
+use tilo_notifications_service::centre::{
     ContinuityNotificationId, Notification, NotificationSeverity, RemoteNotificationRoute,
 };
+use tilo_resource::Invoke;
 use tilo_workspace_service::workspaces::person_workspace::devices::{
     Devices, MAX_NOTICE_SHOWN_MS, NoticeAction, SharedNotice,
 };

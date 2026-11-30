@@ -47,6 +47,9 @@ tracing.workspace = true
 # lists, the locks and the clock its records read, the media locator a now-playing card continues,
 # the workspace history's causal documents and file versions, and the grants an app holds.
 tilo-service = { version = "0.1.0", path = "../service" }
+# The notifications the shell shows: their model, the live banners and the retained history are the
+# notification service's.
+tilo-notifications-service = { path = "../notifications-service" }
 tilo-sort = { version = "0.1.0", path = "../../platform/tilo-sort" }
 tilo-lock = { version = "0.1.0", path = "../../platform/tilo-lock" }
 tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }

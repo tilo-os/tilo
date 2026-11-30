@@ -34,6 +34,7 @@ use tilo_lock::MutexRecover as _;
 use tokio::sync::mpsc;
 
 pub mod artwork;
+pub mod centre;
 mod dbus;
 mod flatpak;
 mod hints;

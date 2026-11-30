@@ -335,10 +335,6 @@ notification-center-cleared = Notifications cleared
 notification-center-clear-all = Clear all
 notification-center-close = Close notifications
 notification-center-back-to-list = Back to notifications
-history-severity-info = Information
-history-severity-warning = Warning
-history-severity-error = Error
-history-notification-description-sourced = { $severity }. From { $source }. { $time }
 host-action-source-identity = Identity
 host-action-source-devices = Devices
 host-action-source-workspace = Workspace
@@ -351,14 +347,9 @@ notification-center-group-description = { $count } notifications. Press Enter to
 notification-center-dismiss-all = Dismiss all from { $app }
 notification-reply = Reply
 notification-center-dismiss = Dismiss
-notification-lock-count = { $count ->
-    [one] 1 notification
-   *[other] { $count } notifications
-}
 notification-more = { $count } more
 notification-more-from = +{ $count } more from { $app }
 notification-stack-a11y = Notifications
-notification-group-system = System
 notification-center-undo = Undo
 notification-not-now = Not now
 
@@ -853,14 +844,6 @@ tilo-about-link-source = Source code
 tilo-about-link-community = Community
 
 notification-preview-hidden = Notification preview hidden
-notification-alarm-dismiss = Dismiss
-notification-alarm-snooze = Snooze for 5 minutes
-notification-sender-claims = App says: { $name }
-notification-open = Open
-notification-quiet-do-not-disturb = Do Not Disturb
-notification-quiet-presenting = Do Not Disturb while presenting
-notification-quiet-sharing = Do Not Disturb while sharing
-notification-quiet-focus-until = Focus until { $time }
 
 activity-morning-choose = Choose for morning
 activity-morning-remove = Remove morning source

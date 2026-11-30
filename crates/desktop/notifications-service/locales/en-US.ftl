@@ -12,3 +12,24 @@ so-tilo-session-priority-contacts-mark = Mark as priority contact
 session-notifications = Notifications
 session-notification-schedules = Scheduled notifications
 session-priority-contacts = Priority contacts
+
+## The notification centre's words: who a notification is from, how it reads aloud, why
+## banners are held, and what an alarm offers.
+
+history-severity-info = Information
+history-severity-warning = Warning
+history-severity-error = Error
+history-notification-description-sourced = { $severity }. From { $source }. { $time }
+notification-lock-count = { $count ->
+    [one] 1 notification
+   *[other] { $count } notifications
+}
+notification-group-system = System
+notification-alarm-dismiss = Dismiss
+notification-alarm-snooze = Snooze for 5 minutes
+notification-sender-claims = App says: { $name }
+notification-open = Open
+notification-quiet-do-not-disturb = Do Not Disturb
+notification-quiet-presenting = Do Not Disturb while presenting
+notification-quiet-sharing = Do Not Disturb while sharing
+notification-quiet-focus-until = Focus until { $time }

@@ -14,7 +14,6 @@ pub mod i18n;
 pub mod launchpad;
 pub mod names;
 pub mod navigation;
-pub mod notifications;
 pub mod now_playing;
 pub mod osd;
 pub mod outcome;

@@ -433,7 +433,7 @@ tilo_test_env::scenario! {
         let before = keep(&mut session, "shell-bar-bell");
         session
             .notices()
-            .post_quiet(tilo_session_core::desktop::notifications::Notification::new(
+            .post_quiet(tilo_notifications_service::centre::Notification::new(
                 "New mail", "From Ada",
             ));
         until(&mut session, |session| {
@@ -1201,11 +1201,8 @@ fn the_notification_centre_lists_a_notice_and_it_dismisses() {
     until(&mut session, |session| says(session, &time(session).clock));
     // The session posts a notice of its own, as an app's would arrive.
     session.notices().post(
-        tilo_session_core::desktop::notifications::Notification::new(
-            "Backup finished",
-            "12 GB safe",
-        )
-        .with_app_name("Settings"),
+        tilo_notifications_service::centre::Notification::new("Backup finished", "12 GB safe")
+            .with_app_name("Settings"),
     );
     until(&mut session, |session| !centre(session).notices.is_empty());
     assert_eq!(centre(&session).notices[0].title, "Backup finished");
@@ -1243,11 +1240,8 @@ fn a_press_on_the_centres_dismiss_takes_the_notice_away() {
     let mut session = session();
     until(&mut session, |session| says(session, &time(session).clock));
     session.notices().post(
-        tilo_session_core::desktop::notifications::Notification::new(
-            "Backup finished",
-            "12 GB safe",
-        )
-        .with_app_name("Settings"),
+        tilo_notifications_service::centre::Notification::new("Backup finished", "12 GB safe")
+            .with_app_name("Settings"),
     );
     until(&mut session, |session| !centre(session).notices.is_empty());
     // A notice that arrives is unseen: the shell counts what the person has not seen, and its
@@ -2585,7 +2579,9 @@ struct Told(DesktopNotifications);
 impl tilo_session::platform::notice::Notices for Told {
     fn show(&self, notice: &tilo_session::platform::notice::Notice) {
         self.0
-            .post(tilo_session_core::desktop::notifications::Notification::of_notice(notice));
+            .post(tilo_notifications_service::centre::Notification::of_notice(
+                notice,
+            ));
     }
 
     fn withdraw(&self, _tag: &str) {}
@@ -3336,7 +3332,7 @@ fn a_press_on_the_centres_clear_all_empties_it() {
         ("Update ready", "Restart"),
     ] {
         session.notices().post(
-            tilo_session_core::desktop::notifications::Notification::new(title, body)
+            tilo_notifications_service::centre::Notification::new(title, body)
                 .with_app_name("Settings"),
         );
     }
@@ -3366,7 +3362,7 @@ fn a_press_on_the_centres_undo_brings_the_cleared_notices_back() {
         ("Update ready", "Restart"),
     ] {
         session.notices().post(
-            tilo_session_core::desktop::notifications::Notification::new(title, body)
+            tilo_notifications_service::centre::Notification::new(title, body)
                 .with_app_name("Settings"),
         );
     }
@@ -3399,7 +3395,7 @@ fn the_banners_stack_and_say_how_many_wait() {
     until(&mut session, |session| says(session, &time(session).clock));
     for index in 0..4 {
         session.notices().post(
-            tilo_session_core::desktop::notifications::Notification::new(
+            tilo_notifications_service::centre::Notification::new(
                 format!("Notice {index}"),
                 "Something happened",
             )
@@ -3503,11 +3499,9 @@ fn a_banners_action_runs_and_the_banner_goes() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session();
     until(&mut session, |session| says(session, &time(session).clock));
-    let mut notice = tilo_session_core::desktop::notifications::Notification::new(
-        "Download finished",
-        "report.pdf",
-    )
-    .with_app_name("Files");
+    let mut notice =
+        tilo_notifications_service::centre::Notification::new("Download finished", "report.pdf")
+            .with_app_name("Files");
     notice.actions = vec![("open".to_owned(), "Show the file".to_owned())];
     session.notices().post(notice);
     until(&mut session, |session| {

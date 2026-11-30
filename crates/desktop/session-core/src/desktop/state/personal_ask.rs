@@ -47,7 +47,7 @@ impl HostAction {
             .choosing(vec![
                 (self.key(), self.title.clone()),
                 (
-                    crate::desktop::notifications::NOT_NOW_ACTION.to_owned(),
+                    tilo_notifications_service::centre::NOT_NOW_ACTION.to_owned(),
                     crate::desktop::i18n::t("notification-not-now"),
                 ),
             ])

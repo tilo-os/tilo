@@ -7,7 +7,7 @@ use tilo_ui_base::theme::Theme;
 use ui::time::{Duration, Instant};
 use ui::widget::toast::Dwell;
 
-use crate::desktop::i18n::t_args;
+use super::words::t_args;
 
 /// Severity tier for a notification, controlling the leading-dot colour.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -61,7 +61,6 @@ pub struct RemoteNotificationRoute {
 /// A durable target issued by the host scheduler, not by a notification sender. The workspace and
 /// occurrence remain meaningful after the sender or host restarts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 pub struct ScheduledNotificationTarget {
     pub workspace: String,
     pub token: String,
@@ -74,7 +73,6 @@ pub struct ScheduledNotificationTarget {
     pub uri: String,
 }
 
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 impl ScheduledNotificationTarget {
     pub fn valid(&self) -> bool {
         !self.workspace.is_empty()
@@ -119,11 +117,6 @@ fn next_id() -> u64 {
 
 /// A person a notification is from: the name their initials come from and the stable identity (a
 /// peer id, a contact handle) that picks their presence colour, the same one they wear everywhere
-/// else. The freedesktop action key a sender offers to take an inline reply.
-pub const INLINE_REPLY: &str = "inline-reply";
-
-/// A person a notification is from: the name their initials come from and the stable identity (a
-/// peer id, a contact handle) that picks their presence colour, the same one they wear everywhere
 /// else.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NotificationPerson {
@@ -159,7 +152,6 @@ pub struct Notification {
     /// Present only for one mirrored from another certified device.
     pub remote_route: Option<RemoteNotificationRoute>,
     /// Only the host's durable scheduler can attach this route.
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     pub scheduled_target: Option<ScheduledNotificationTarget>,
     /// The person it is from (a message, a mention): the banner leads with their avatar.
     pub from: Option<NotificationPerson>,
@@ -215,7 +207,6 @@ impl Notification {
             dwell: Dwell::new(),
             sender_id: None,
             remote_route: None,
-            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             scheduled_target: None,
             from: None,
             app_name: None,
@@ -355,7 +346,7 @@ impl Notification {
             .clone()
             .or_else(|| self.app_id.clone())
             .or_else(|| self.from.as_ref().map(|from| from.name.clone()))
-            .unwrap_or_else(|| crate::desktop::i18n::t("notification-group-system"))
+            .unwrap_or_else(|| super::words::t("notification-group-system"))
     }
 }
 

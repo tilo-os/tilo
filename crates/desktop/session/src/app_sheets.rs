@@ -23,7 +23,7 @@ use tilo_service::{Answer, AskSender, Asked, Question, Services};
 use crate::Shared;
 use crate::i18n::{t, t_args};
 use crate::platform::notice::{Notice, Notices};
-use tilo_session_core::desktop::notifications::NotificationIconKind;
+use tilo_notifications_service::centre::NotificationIconKind;
 use tilo_ui_base::i18n::ArgValue;
 
 /// The kind of the question that adds a downloaded program to the person's apps.

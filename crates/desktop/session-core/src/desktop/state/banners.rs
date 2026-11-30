@@ -5,8 +5,9 @@
 use ui::time::Instant;
 use ui::widget::toast::Dwell;
 
-use crate::desktop::notifications::{Notification, NotificationHost, present_banners};
 use crate::desktop::state::notices::DesktopNotifications;
+use crate::desktop::state::notices::NotificationHost;
+use tilo_notifications_service::centre::{Notification, present_banners};
 
 /// The margin a panel pinned to a display's top-right corner keeps from its edge: one number for
 /// the banner stack, the notification centre and quick settings, so the corner reads as one place
@@ -63,7 +64,7 @@ impl BannerFeed {
     /// Age the banners as the host does for the same report ([`NotificationLog::present`]).
     /// Whether that changed them.
     ///
-    /// [`NotificationLog::present`]: crate::desktop::notifications::NotificationLog::present
+    /// [`NotificationLog::present`]: tilo_notifications_service::centre::NotificationLog::present
     pub fn present(&mut self, now: Instant, on_screen: &[u64], held: bool) -> bool {
         let before: Vec<Dwell> = self.dwells().collect();
         let was_held = self.held;
@@ -87,7 +88,7 @@ impl BannerFeed {
 pub enum BannerAsk {
     /// The surface laid out `on_screen` (newest first) at `now` , and the person `held` it (the
     /// pointer on the stack, keyboard focus in a banner): forward to
-    /// [`NotificationLog::present`](crate::desktop::notifications::NotificationLog::present).
+    /// [`NotificationLog::present`](tilo_notifications_service::centre::NotificationLog::present).
     Present {
         now: Instant,
         on_screen: Vec<u64>,

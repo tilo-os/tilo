@@ -246,7 +246,7 @@ tilo_test_env::scenario! {
     // A banner and an activity card stand where the sheets do: on the display the person is working
     // on, and on the other display once they work there.
     {
-        use tilo_session_core::desktop::notifications::Notification;
+        use tilo_notifications_service::centre::Notification;
         use ui::live_activity::{Kind, Published, Summary};
 
         let _settled = tilo_ui_base::motion::testing::settled();

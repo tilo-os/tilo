@@ -4,7 +4,7 @@
 use super::*;
 
 use super::shell::held_clock;
-use tilo_session_core::desktop::notifications::Notification;
+use tilo_notifications_service::centre::Notification;
 use tilo_session_core::desktop::overlays::TOPBAR_HEIGHT_PX;
 use tilo_session_core::desktop::state::banners::CORNER_INSET;
 

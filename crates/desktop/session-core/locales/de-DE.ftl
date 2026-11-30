@@ -373,10 +373,6 @@ notification-center-cleared = Benachrichtigungen gelöscht
 notification-center-clear-all = Alle löschen
 notification-center-close = Benachrichtigungen schließen
 notification-center-back-to-list = Zurück zu den Benachrichtigungen
-history-severity-info = Information
-history-severity-warning = Warnung
-history-severity-error = Fehler
-history-notification-description-sourced = { $severity }. Von { $source }. { $time }
 host-action-source-identity = Identität
 host-action-source-devices = Geräte
 host-action-source-workspace = Arbeitsbereich
@@ -389,14 +385,9 @@ notification-center-group-description = { $count } Benachrichtigungen. Eingabe z
 notification-center-dismiss-all = Alle von { $app } verwerfen
 notification-reply = Antworten
 notification-center-dismiss = Verwerfen
-notification-lock-count = { $count ->
-    [one] 1 Benachrichtigung
-   *[other] { $count } Benachrichtigungen
-}
 notification-more = { $count } weitere
 notification-more-from = +{ $count } weitere von { $app }
 notification-stack-a11y = Benachrichtigungen
-notification-group-system = System
 notification-center-undo = Rückgängig
 notification-not-now = Später
 
@@ -887,14 +878,6 @@ tilo-about-link-community = Community
 
 notification-preview-hidden = Benachrichtigungsvorschau verborgen
 
-notification-alarm-dismiss = Verwerfen
-notification-alarm-snooze = In 5 Minuten erneut erinnern
-notification-sender-claims = App sagt: { $name }
-notification-open = Öffnen
-notification-quiet-do-not-disturb = Nicht stören
-notification-quiet-presenting = Nicht stören beim Präsentieren
-notification-quiet-sharing = Nicht stören beim Teilen
-notification-quiet-focus-until = Fokus bis { $time }
 
 activity-morning-choose = Für den Morgen auswählen
 activity-morning-remove = Morgenquelle entfernen

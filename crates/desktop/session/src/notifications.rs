@@ -19,17 +19,17 @@ use settings_store::notification_policy::{EffectiveNotificationPolicy, Notificat
 use settings_store::system_sounds::{QuietState, SystemSoundEvent};
 use tilo_actions::{ActionAddress, ActionOutput, ApiError, ResourceSpec};
 use tilo_lock::MutexRecover as _;
+use tilo_notifications_service::centre;
+use tilo_notifications_service::centre::{
+    Notification, NotificationIconKind, NotificationPerson, QuietReason, RemoteNotificationRoute,
+    ScheduledNotificationTarget,
+};
 use tilo_notifications_service::{
     Arrival, Caller, Callers, CloseReason, ContactProjection, Notifications, Sender,
 };
 use tilo_resource::Effect as _;
 use tilo_service::{Service, Started, decode, offer, reading};
 use tilo_session_client::device_records::{Arrived, DeviceRecord};
-use tilo_session_core::desktop::notifications;
-use tilo_session_core::desktop::notifications::{
-    Notification, NotificationIconKind, NotificationPerson, QuietReason, RemoteNotificationRoute,
-    ScheduledNotificationTarget,
-};
 use tilo_session_core::desktop::state::banners::BannerAsk;
 use tilo_session_core::desktop::state::{DesktopNotifications, NotificationOutcome};
 use tilo_session_power::PowerLink;
@@ -41,11 +41,11 @@ use crate::platform::notice::{Closed, Notice, Notices, Place};
 use crate::portal_link::PortalSide;
 use crate::system_sounds::SystemSounds;
 
-pub(crate) const fn severity_name(severity: notifications::NotificationSeverity) -> &'static str {
+pub(crate) const fn severity_name(severity: centre::NotificationSeverity) -> &'static str {
     match severity {
-        notifications::NotificationSeverity::Info => "info",
-        notifications::NotificationSeverity::Warning => "warning",
-        notifications::NotificationSeverity::Error => "error",
+        centre::NotificationSeverity::Info => "info",
+        centre::NotificationSeverity::Warning => "warning",
+        centre::NotificationSeverity::Error => "error",
     }
 }
 
@@ -222,7 +222,7 @@ pub(crate) fn shown(
                 sent.desktop_entry.as_deref(),
             )),
             Some(id) => Some(crate::app_names::app_name(id)),
-            None => notifications::sender_claim(&sent.app_name),
+            None => centre::sender_claim(&sent.app_name),
         };
     }
     // Artwork from what proves the app first, then lower-trust hints that can only supply pixels,
@@ -257,7 +257,7 @@ pub(crate) fn shown(
         .as_ref()
         .is_some_and(|occurrence| occurrence.calendar_alarm);
     let alarm_labels = if alarm {
-        notifications::alarm_action_labels()
+        centre::alarm_action_labels()
     } else {
         Vec::new()
     };
@@ -266,7 +266,7 @@ pub(crate) fn shown(
         .into_iter()
         .map(|(key, label)| {
             let label = if key == "default" {
-                notifications::open_action_label()
+                centre::open_action_label()
             } else {
                 alarm_labels
                     .iter()
@@ -596,15 +596,15 @@ impl SessionNotifications {
         let (_, minute, weekday) = local_now();
         let policy = self.policy.lock_recover();
         if policy.do_not_disturb {
-            return Some(notifications::quiet_label(&QuietReason::DoNotDisturb));
+            return Some(centre::quiet_label(&QuietReason::DoNotDisturb));
         }
         let focus = policy.focus.active_until(minute, weekday);
         drop(policy);
         if self.presenting() {
-            return Some(notifications::quiet_label(&QuietReason::Presenting));
+            return Some(centre::quiet_label(&QuietReason::Presenting));
         }
         focus.map(|end| {
-            notifications::quiet_label(&QuietReason::FocusUntil(tilo_ui_base::clock::hour_minute(
+            centre::quiet_label(&QuietReason::FocusUntil(tilo_ui_base::clock::hour_minute(
                 (end / 60).into(),
                 (end % 60).into(),
             )))
@@ -825,7 +825,7 @@ impl SessionNotifications {
     /// Tell the person something, as an app's `notify` does: `kind` is the centre's severity
     /// (`info` unless `warning` or `error`), and `from` who it is from when it is named.
     pub(crate) fn post(&self, title: &str, body: &str, from: &str, kind: &str) {
-        use notifications::{Notification, NotificationSeverity};
+        use centre::{Notification, NotificationSeverity};
         let severity = match kind {
             "warning" => NotificationSeverity::Warning,
             "error" => NotificationSeverity::Error,
@@ -842,15 +842,15 @@ impl SessionNotifications {
 
     /// Choose a retained notification in the centre, as the panel asks: one that names nowhere to
     /// lead is read whole there instead, where it stays until the way back.
-    pub(crate) fn open(&self, id: u64) -> notifications::HistoryActivation {
+    pub(crate) fn open(&self, id: u64) -> centre::HistoryActivation {
         // A notice of what the person's assistant told them opens where the thing says, and the
         // thing hears it was seen.
         if self.telling.of(id).is_some() {
             self.telling.opened(id, &self.device.borrow());
-            return notifications::HistoryActivation::Invoked;
+            return centre::HistoryActivation::Invoked;
         }
         let activation = self.desktop.activate_history(id);
-        if activation == notifications::HistoryActivation::Unavailable {
+        if activation == centre::HistoryActivation::Unavailable {
             self.read_in_centre(id);
         }
         activation
@@ -907,7 +907,7 @@ impl SessionNotifications {
     }
 
     /// The notification `id`, still up as a banner or kept in the centre.
-    pub(crate) fn notice_of(&self, id: u64) -> Option<notifications::Notification> {
+    pub(crate) fn notice_of(&self, id: u64) -> Option<centre::Notification> {
         let log = self.desktop.log();
         log.active()
             .iter()
@@ -981,7 +981,7 @@ impl SessionNotifications {
                     .history()
                     .iter()
                     .filter(|notification| {
-                        notifications::group_key(notification).as_deref() == Some(group)
+                        centre::group_key(notification).as_deref() == Some(group)
                     })
                     .map(|notification| notification.id)
                     .collect();
@@ -1012,7 +1012,7 @@ impl SessionNotifications {
         let takes_reply = banner
             .actions
             .iter()
-            .any(|(key, _)| key == tilo_session_core::desktop::notifications::INLINE_REPLY);
+            .any(|(key, _)| key == tilo_notifications_service::INLINE_REPLY);
         if let (Some(sender), true) = (banner.sender_id, takes_reply) {
             self.daemon.replied(sender, text);
             self.desktop
@@ -1286,7 +1286,7 @@ impl SessionNotifications {
                 let takes_reply = banner
                     .actions
                     .iter()
-                    .any(|(key, _)| key == tilo_session_core::desktop::notifications::INLINE_REPLY);
+                    .any(|(key, _)| key == tilo_notifications_service::INLINE_REPLY);
                 if let (Some(sender), true) = (banner.sender_id, takes_reply) {
                     self.daemon.replied(sender, &text);
                     self.desktop.answer(BannerAsk::Dismiss(id));
@@ -1541,7 +1541,7 @@ impl Served {
                 if !live
                     .actions
                     .iter()
-                    .any(|(key, _)| key == tilo_session_core::desktop::notifications::INLINE_REPLY)
+                    .any(|(key, _)| key == tilo_notifications_service::INLINE_REPLY)
                 {
                     return Err(refused("this notification takes no reply".to_owned()));
                 }
@@ -1963,7 +1963,7 @@ impl crate::Shared {
             let workspace = self.active_workspace_id();
             let activation = self.notifications.borrow().open(id);
             match activation {
-                notifications::HistoryActivation::OpenApp { app_id, .. } => {
+                centre::HistoryActivation::OpenApp { app_id, .. } => {
                     let opened = self.search.perform(
                         &workspace,
                         tilo_desktop_search::Target::Launch {

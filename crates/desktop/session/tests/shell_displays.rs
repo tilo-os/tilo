@@ -1059,11 +1059,8 @@ fn a_view_marks_the_unread_count_as_a_polite_live_region() {
         session.shell_control("Notifications").is_some()
     });
     session.notices().post(
-        tilo_session_core::desktop::notifications::Notification::new(
-            "Backup finished",
-            "12 GB safe",
-        )
-        .with_app_name("Settings"),
+        tilo_notifications_service::centre::Notification::new("Backup finished", "12 GB safe")
+            .with_app_name("Settings"),
     );
     // The bell says what is waiting, and the centre is opened as a person presses it.
     until(&mut session, |session| {

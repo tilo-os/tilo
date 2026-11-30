@@ -21,10 +21,10 @@ use std::rc::Rc;
 
 use tilo_app_launch::SessionEnvironment;
 use tilo_desktop_policy::Window;
+use tilo_notifications_service::centre::Notification;
 use tilo_session::Session;
 use tilo_session::apps::Apps;
 use tilo_session::{AppActions, Options};
-use tilo_session_core::desktop::notifications::Notification;
 use tilo_session_core::desktop::state::banners::BannerAsk;
 use tilo_session_core::desktop::state::banners::Banners as _;
 

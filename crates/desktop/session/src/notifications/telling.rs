@@ -25,13 +25,12 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use serde_json::{Map, Value};
+use tilo_notifications_service::INLINE_REPLY;
+use tilo_notifications_service::centre::{Notification, NotificationSeverity, PERSISTENT_DISMISS};
 use tilo_person_services::person_telling::reading::Reader;
 use tilo_person_services::person_telling::{self, Kind, Offered, Told, ToldAction, ToldList};
 use tilo_resource::Effect as _;
 use tilo_service::notice::Place;
-use tilo_session_core::desktop::notifications::{
-    INLINE_REPLY, Notification, NotificationSeverity, PERSISTENT_DISMISS,
-};
 
 /// What tells the centre a notice is one of the person's log, and which thing it is.
 const TAG: &str = "tilo.telling\u{1f}";

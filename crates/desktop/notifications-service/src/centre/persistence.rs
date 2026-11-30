@@ -56,7 +56,6 @@ struct PersistedNotification {
     #[serde(default)]
     unread: bool,
     #[serde(default)]
-    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     scheduled_target: Option<super::ScheduledNotificationTarget>,
 }
 
@@ -109,7 +108,6 @@ pub fn encode_history(
                     source_workspace: notification.source_workspace,
                     show_preview: notification.show_preview,
                     unread: unread(notification.id),
-                    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                     scheduled_target: notification
                         .scheduled_target
                         .clone()
@@ -145,7 +143,6 @@ pub fn decode_history(
             notification.app_name = entry.app_name.as_deref().map(bounded);
             notification.app_id = entry.app_id.as_deref().map(bounded);
             notification.source_workspace = entry.source_workspace;
-            #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
             {
                 notification.scheduled_target = entry
                     .scheduled_target
