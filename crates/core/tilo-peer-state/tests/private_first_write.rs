@@ -100,6 +100,12 @@ async fn a_members_first_private_write_finds_their_group_founded_and_writes_no_k
     let workspaces = service.workspaces();
     workspaces.declare_package_surface(APP, &surface());
 
+    // A device founds its person's own workspace first: that is the one whose governance names
+    // the device that founds the rest of theirs.
+    tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(workspaces)
+        .await
+        .expect("the desktop founds its person's own workspace");
+
     // The person makes the workspace on this device, as a desktop makes every one.
     let invitation = service
         .place_own_workspace(WORKSPACE, "Own", &cert)

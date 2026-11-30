@@ -130,8 +130,16 @@ impl Desktop {
 
     /// Make the workspace on this desktop: its own service places it and
     /// invites this device, which redeems the invitation in process, as a
-    /// desktop founds every workspace it makes.
+    /// desktop founds every workspace it makes. A desktop founds its person's
+    /// own workspace first: that is the one whose governance names the device
+    /// that founds the rest of theirs, and without it a make waits for a
+    /// founder it never hears of.
     async fn founds(&self) {
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+            self.service.workspaces(),
+        )
+        .await
+        .expect("this desktop founds its person's own workspace");
         let invitation = self
             .service
             .place_own_workspace(WORKSPACE, "Shared", &self.cert)
