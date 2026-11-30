@@ -1755,7 +1755,12 @@ view home(t: Tasks) {
 
 /// The task a window shows beside its list: the open one while the chosen place still holds it.
 fn shown_task(opened: Option<Task>, listed: List<Task>) -> Option<Task> {
-    if let x = opened { if listed.contains(x) { .some(x) } } else { .none }
+    if let x = opened {
+        // A task the person checked off leaves the place while its row stands where it was:
+        // its page stays beside the list, showing it checked, until they leave the place or
+        // the list says the row is gone.
+        if listed.contains(x) or closed(x.status) { .some(x) } else { .none }
+    } else { .none }
 }
 
 /// The column a place's new tasks start in.
