@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 use collab_types::store::wire::{Command, Reply};
 use serde_json::{Map, Value};
 use settings_sections::workspace::{Stores, WorkspaceSettings};
+use settings_store::SettingsSource as _;
 use settings_store::placement::Holder;
 use tilo_session_client::daemon_documents::DaemonShell;
 
@@ -48,6 +49,11 @@ pub struct SessionSettings {
     /// Why the settings were last not left where the processes outside the session read them,
     /// until the loop tells the person: a change they made would not reach their other devices.
     failed: Arc<std::sync::Mutex<Option<String>>>,
+    /// What wakes the session's loop when the settings document changed, kept for as long as
+    /// the session reads them: a setting written off the loop — a section's action on the thread
+    /// that invoked it, an agent's write — takes a pass to be drawn, and what the shell and the
+    /// windows wear is one of those settings.
+    listener: std::cell::RefCell<Option<Arc<settings_store::Listener>>>,
 }
 
 /// What the session leaves for the processes outside it, as the worker writes it.
@@ -86,7 +92,16 @@ impl SessionSettings {
             published: std::cell::RefCell::new(None),
             publisher: publisher.ok(),
             failed,
+            listener: std::cell::RefCell::default(),
         }
+    }
+
+    /// Wake `wake` when the settings document changed, from now on: a change made where the
+    /// loop is not running still takes a pass, so what changed is drawn on it.
+    pub(crate) fn wake_loop_with(&self, wake: impl Fn() + Send + Sync + 'static) {
+        let listener: Arc<settings_store::Listener> = Arc::new(wake);
+        self.settings.changes().listen(&listener);
+        *self.listener.borrow_mut() = Some(listener);
     }
 
     /// Keep the settings in `person`'s workspace once the device's daemon holds it and this
@@ -360,6 +375,36 @@ mod tests {
         assert!(
             failed.lock().expect("the failure").is_none(),
             "told once, and taken by the telling"
+        );
+    }
+
+    /// A setting written where the loop is not running — a settings section's action on the
+    /// thread that invoked it, an agent's write — wakes the loop: the pass it wakes draws what
+    /// the write changed, and a desktop that draws only what changed has nothing else to wake it.
+    #[test]
+    fn a_setting_written_off_the_loop_wakes_it() {
+        tilo_test_env::in_own_process(
+            module_path!(),
+            "a_setting_written_off_the_loop_wakes_it",
+            || {
+                let _home = tilo_test_env::TestHome::new().expect("a home");
+                let settings = super::SessionSettings::install();
+                let (woke, woken) = std::sync::mpsc::channel();
+                settings.wake_loop_with(move || {
+                    let _ = woke.send(());
+                });
+                settings_store::update_section(
+                    tilo_ui_base::theme::APPEARANCE_SECTION,
+                    serde_json::Map::from_iter([("mode".to_owned(), serde_json::json!("dark"))]),
+                )
+                .expect("the appearance is written");
+                assert!(
+                    woken
+                        .recv_timeout(std::time::Duration::from_secs(2))
+                        .is_ok(),
+                    "a setting written off the loop wakes it"
+                );
+            },
         );
     }
 }

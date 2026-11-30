@@ -105,6 +105,14 @@ impl Session {
             .settings
             .take()
             .unwrap_or_else(crate::session_settings::SessionSettings::install);
+        // A setting written where this loop is not running — a settings section's action on the
+        // thread that invoked it, an agent's write — wakes the loop, so the pass that follows
+        // draws what the write changed: the appearance the shell and the windows wear is one of
+        // those settings, and a shell that draws only what changed has nothing else to wake it.
+        settings.wake_loop_with({
+            let wake = options.wake.handle();
+            move || wake()
+        });
         // The words a notice or a query resolves later, in the person's
         // language, are read now: the loop that shows them reads no file.
         crate::i18n::ensure();
