@@ -26,7 +26,7 @@ pub fn registered_versions(registry: &package_store::Registry) -> BTreeSet<Strin
         .entries()
         .iter()
         .filter_map(|entry| entry.runtime.strip_prefix(RUNTIME_REFERENCE_PREFIX))
-        .filter(|version| crate::run::valid_runtime_version(version))
+        .filter(|version| crate::runtime::valid_version(version))
         .map(str::to_owned)
         .collect()
 }
@@ -81,10 +81,7 @@ pub fn user_registry() -> Option<PathBuf> {
 /// Where the device's own runtime bundles are installed: the root the launcher looks in first
 /// ([`runtime_bundle::default_bundle_path_from`]).
 pub fn user_runtime_root() -> Option<PathBuf> {
-    runtime_bundle::bundle_root_from(package_store::dev_env::dev_override(
-        runtime_bundle::RUNTIME_DIR_ENV,
-    ))
-    .ok()
+    crate::runtime::user_root()
 }
 
 /// The runtime versions of `registered` a person's session keeps itself: all but the ABI-bound versions

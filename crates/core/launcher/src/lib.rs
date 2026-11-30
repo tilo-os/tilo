@@ -72,6 +72,7 @@ pub mod priority;
 pub mod profile;
 #[cfg(target_os = "linux")]
 pub mod provider_sandbox;
+pub mod runtime;
 // Where it lives: hosts that start no launcher hold the apps they start themselves
 // (`runtime_portal::launch_hold`).
 #[cfg(unix)]

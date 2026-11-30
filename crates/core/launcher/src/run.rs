@@ -780,34 +780,21 @@ fn find_runtime_bundle(
 
 /// The version `raw` (`<name>/<version>`) names and where a launch looks for its bundle, in order.
 fn runtime_lookup(raw: &str) -> Result<(&str, Vec<PathBuf>), LaunchError> {
-    let (_, version) = raw
-        .split_once('/')
-        .filter(|(name, version)| !name.is_empty() && valid_runtime_version(version))
-        .ok_or_else(|| LaunchError::RuntimeReferenceMalformed(raw.to_string()))?;
-    let per_user = runtime_bundle::default_bundle_path_from(
-        package_store::dev_env::dev_override(runtime_bundle::RUNTIME_DIR_ENV),
-        version,
-    )
-    .ok();
-    let system = runtime_bundle::system_bundle_path(version);
-    Ok((version, runtime_candidates(version, per_user, system)))
+    crate::runtime::candidates(raw)
+        .ok_or_else(|| LaunchError::RuntimeReferenceMalformed(raw.to_string()))
 }
 
 /// Whether the runtime `raw` names is installed where a launch looks for it.
 #[must_use]
 pub fn runtime_installed(raw: &str) -> bool {
-    runtime_bundle_dir(raw).is_some()
+    crate::runtime::installed(raw)
 }
 
 /// The bundle of the runtime `raw` names that a launch runs: the first place it looks that holds
 /// one. `None` when it is installed nowhere a launch looks, or `raw` is malformed.
 #[must_use]
 pub fn runtime_bundle_dir(raw: &str) -> Option<PathBuf> {
-    runtime_lookup(raw)
-        .ok()?
-        .1
-        .into_iter()
-        .find(|cand| cand.join(runtime_bundle::BUNDLE_MANIFEST_FILENAME).exists())
+    crate::runtime::bundle_dir(raw)
 }
 
 /// The standard library the tilolang runtime `raw` (`tilolang/<version>`) carries
@@ -826,7 +813,9 @@ pub fn runtime_std(raw: &str) -> Result<Option<Vec<u8>>, LaunchError> {
     else {
         return Ok(None);
     };
-    let manifest = verified_bundle(&dir, &LaunchOptions::default(), dir == system)?;
+    let manifest =
+        crate::runtime::verified_bundle(&dir, &crate::runtime::Policy::default(), dir == system)
+            .map_err(|error| launch_trust_error(error, &dir))?;
     let file = runtime_portal::process_link::STD_FILE;
     let missing = || LaunchError::RuntimeStdMissing {
         runtime: raw.to_owned(),
@@ -849,25 +838,6 @@ pub fn runtime_std(raw: &str) -> Result<Option<Vec<u8>>, LaunchError> {
 }
 
 /// Where to look for runtime `version`, in order.
-fn runtime_candidates(version: &str, per_user: Option<PathBuf>, system: PathBuf) -> Vec<PathBuf> {
-    if runtime_bundle::split_abi_version(version).is_some() {
-        [system].into_iter().chain(per_user).collect()
-    } else {
-        per_user.into_iter().chain([system]).collect()
-    }
-}
-
-/// A version is one plain path component under the runtime roots and `/run/tilo-runtime`.
-pub(crate) fn valid_runtime_version(version: &str) -> bool {
-    !version.is_empty()
-        && version.len() <= 64
-        && version != "."
-        && version != ".."
-        && version
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'+' | b'_'))
-}
-
 /// The minimal-libs stopgap and the manifest's required runtimes, spliced before the entrypoint.
 fn splice_runtime_mounts(
     argv: &mut Vec<String>,
@@ -1014,13 +984,33 @@ fn enforce_bundle_policy(
     opts: &LaunchOptions,
     system_bundle: bool,
 ) -> Result<(), LaunchError> {
-    verified_bundle(path, opts, system_bundle).map(drop)
+    let policy = crate::runtime::Policy {
+        require_publisher: opts.require_runtime_publisher.clone(),
+        allow_unsigned: opts.allow_unsigned_runtime,
+    };
+    crate::runtime::verified_bundle(path, &policy, system_bundle)
+        .map(drop)
+        .map_err(|error| launch_trust_error(error, path))
+}
+
+/// A launch's refusal of a bundle that is not one it may run a program under.
+fn launch_trust_error(error: crate::runtime::TrustError, path: &Path) -> LaunchError {
+    match error {
+        crate::runtime::TrustError::Unsigned => LaunchError::RuntimeBundleUnsigned {
+            path: path.to_path_buf(),
+        },
+        crate::runtime::TrustError::Refused(reason) => LaunchError::RuntimeBundleSignature {
+            path: path.to_path_buf(),
+            reason,
+        },
+    }
 }
 
 /// A bundle a person installed into their own store: every payload byte proven and signed by a trusted
 /// publisher.
 pub fn verified_user_bundle(path: &Path) -> Result<runtime_bundle::BundleManifest, LaunchError> {
-    verified_bundle(path, &LaunchOptions::default(), false)
+    crate::runtime::verified_bundle(path, &crate::runtime::Policy::default(), false)
+        .map_err(|error| launch_trust_error(error, path))
 }
 
 /// The runtime bundle at `path` as one a program this device attests may run under: proven whole
@@ -1031,147 +1021,7 @@ pub fn verified_user_bundle(path: &Path) -> Result<runtime_bundle::BundleManifes
 /// # Errors
 /// The bundle does not verify, or no runtime publisher the system lists signed it.
 pub fn listed_runtime_bundle(path: &Path) -> Result<runtime_bundle::BundleManifest, LaunchError> {
-    let system = path.starts_with(runtime_bundle::system_bundle_path(""));
-    let manifest = verified_bundle(path, &LaunchOptions::default(), system)?;
-    let refused = |reason: String| LaunchError::RuntimeBundleSignature {
-        path: path.to_path_buf(),
-        reason,
-    };
-    let trusted =
-        load_trusted_publishers_for_bundle(path).map_err(|error| refused(error.to_string()))?;
-    if manifest
-        .publisher_hex
-        .as_deref()
-        .is_some_and(|publisher| trusted.lists(publisher))
-    {
-        Ok(manifest)
-    } else {
-        Err(refused(
-            "it is signed by no runtime publisher this system lists".to_owned(),
-        ))
-    }
-}
-
-/// [`enforce_bundle_policy`], returning the verified manifest.
-fn verified_bundle(
-    path: &Path,
-    opts: &LaunchOptions,
-    system_bundle: bool,
-) -> Result<runtime_bundle::BundleManifest, LaunchError> {
-    let trusted = load_trusted_publishers_for_bundle(path).map_err(|error| {
-        LaunchError::RuntimeBundleSignature {
-            path: path.to_path_buf(),
-            reason: error.to_string(),
-        }
-    })?;
-    let require_publisher = opts.require_runtime_publisher.clone();
-    let verify_opts = runtime_bundle::VerifyOptions {
-        require_publisher,
-        require_signature: !opts.allow_unsigned_runtime,
-        require_arch: None,
-    };
-    let verified = if system_bundle {
-        runtime_bundle::verify_bundle_metadata_with(path, &verify_opts).and_then(|manifest| {
-            if system_bundle_tree_is_root_owned(path, &manifest) {
-                Ok(manifest)
-            } else {
-                Err(runtime_bundle::BundleError::Io(std::io::Error::new(
-                    std::io::ErrorKind::PermissionDenied,
-                    "system runtime is not an immutable root-owned tree",
-                )))
-            }
-        })
-    } else {
-        // A per-user bundle is writable by unconfined processes, so every byte is proven before it is
-        // used.
-        let records = runtime_bundle::record::directory();
-        runtime_bundle::verify_bundle_recorded_with(path, &verify_opts, records.as_deref()).map(
-            |(manifest, check)| {
-                tracing::debug!(
-                    bundle = %path.display(),
-                    by_verity = check.by_verity,
-                    by_record = check.by_record,
-                    hashed = check.hashed,
-                    hashed_bytes = check.hashed_bytes,
-                    "per-user runtime verified"
-                );
-                manifest
-            },
-        )
-    };
-    match verified {
-        Ok(manifest) => {
-            trusted
-                .check(&manifest)
-                .map_err(|error| LaunchError::RuntimeBundleSignature {
-                    path: path.to_path_buf(),
-                    reason: error.to_string(),
-                })?;
-            Ok(manifest)
-        }
-        Err(runtime_bundle::BundleError::NotSigned) => Err(LaunchError::RuntimeBundleUnsigned {
-            path: path.to_path_buf(),
-        }),
-        Err(e) => Err(LaunchError::RuntimeBundleSignature {
-            path: path.to_path_buf(),
-            reason: e.to_string(),
-        }),
-    }
-}
-
-#[cfg(unix)]
-fn system_bundle_tree_is_root_owned(
-    root: &Path,
-    manifest: &runtime_bundle::BundleManifest,
-) -> bool {
-    fn secure(path: &Path) -> bool {
-        use std::os::unix::fs::MetadataExt;
-        let Ok(metadata) = std::fs::symlink_metadata(path) else {
-            return false;
-        };
-        !metadata.file_type().is_symlink() && metadata.uid() == 0 && metadata.mode() & 0o022 == 0
-    }
-
-    let Ok(root) = root.canonicalize() else {
-        return false;
-    };
-
-    // A writable ancestor could replace the version directory, so every signed file and its parents
-    // are checked.
-    let mut ancestor = Some(root.as_path());
-    while let Some(path) = ancestor {
-        if !secure(path) {
-            return false;
-        }
-        ancestor = path.parent();
-    }
-    if !secure(&root.join(runtime_bundle::BUNDLE_MANIFEST_FILENAME)) {
-        return false;
-    }
-    for file in &manifest.files {
-        let path = root.join(&file.path);
-        if !secure(&path) {
-            return false;
-        }
-        let mut parent = path.parent();
-        while let Some(dir) =
-            parent.filter(|dir| dir.starts_with(root.as_path()) && *dir != root.as_path())
-        {
-            if !secure(dir) {
-                return false;
-            }
-            parent = dir.parent();
-        }
-    }
-    true
-}
-
-#[cfg(not(unix))]
-fn system_bundle_tree_is_root_owned(
-    _root: &Path,
-    _manifest: &runtime_bundle::BundleManifest,
-) -> bool {
-    false
+    crate::runtime::listed_bundle(path).map_err(|error| launch_trust_error(error, path))
 }
 
 #[cfg(test)]
@@ -1240,7 +1090,7 @@ mod system_bundle_tree_policy_tests {
             .expect("atomic-style usr link");
 
         let root = temp.path().join("usr/lib/tilo-runtime/test");
-        assert!(system_bundle_tree_is_root_owned(
+        assert!(crate::runtime::system_bundle_tree_is_root_owned(
             &root,
             &manifest_for("payload")
         ));
@@ -1373,96 +1223,6 @@ mod per_user_runtime_verification_tests {
             enforce_bundle_policy(&bundle, &opts, false),
             Err(LaunchError::RuntimeBundleSignature { .. })
         ));
-    }
-}
-
-/// A single-entry trust list is the pin handed to `verify_bundle_with`; longer lists are checked after
-/// it returns.
-pub(crate) fn load_trusted_publishers_for_bundle(
-    bundle: &Path,
-) -> std::io::Result<runtime_bundle::component_pins::BundleTrust> {
-    let path = trusted_publishers_path_from(package_store::dev_env::dev_override(
-        crate::dev_env::TRUSTED_PUBLISHERS_FILE_ENV,
-    ));
-    runtime_bundle::component_pins::load_for_bundle(&path, bundle)
-}
-
-/// Where the trusted-publisher list is read from, given the override the build's check let through.
-fn trusted_publishers_path_from(allowed_override: Option<std::ffi::OsString>) -> PathBuf {
-    allowed_override.map_or_else(tilo_paths::runtime_publishers, PathBuf::from)
-}
-
-#[cfg(test)]
-mod runtime_candidate_tests {
-    use super::*;
-
-    #[test]
-    fn an_abi_bound_runtime_runs_on_the_system_copy_of_its_identity() {
-        let user = PathBuf::from("/home/ana/.local/share/tilo-runtime");
-        let system = PathBuf::from("/usr/lib/tilo-runtime");
-        let bound = "2026.07+native.0123456789abcdef0123456789abcdef";
-        assert_eq!(
-            runtime_candidates(bound, Some(user.join(bound)), system.join(bound)),
-            [system.join(bound), user.join(bound)],
-            "the version names its payload, so the system's bundle is the same bytes"
-        );
-        // A release-only version names no payload: the person's own install stands in for the
-        // system's.
-        assert_eq!(
-            runtime_candidates("1", Some(user.join("1")), system.join("1")),
-            [user.join("1"), system.join("1")]
-        );
-        assert_eq!(
-            runtime_candidates(bound, None, system.join(bound)),
-            [system.join(bound)]
-        );
-    }
-}
-
-#[cfg(test)]
-mod dev_override_tests {
-    use super::*;
-    use crate::dev_env::TRUSTED_PUBLISHERS_FILE_ENV;
-    use package_store::dev_env::dev_override_from;
-
-    #[test]
-    fn trust_roots_follow_the_build_profile() {
-        {
-            let path = trusted_publishers_path_from(dev_override_from(
-                false,
-                TRUSTED_PUBLISHERS_FILE_ENV,
-                Some("/tmp/attacker-publishers.txt".into()),
-            ));
-            assert_eq!(path, tilo_paths::runtime_publishers());
-        }
-        {
-            let path = trusted_publishers_path_from(dev_override_from(
-                true,
-                TRUSTED_PUBLISHERS_FILE_ENV,
-                Some("/dev/runtime/trusted-publishers.txt".into()),
-            ));
-            assert_eq!(path, Path::new("/dev/runtime/trusted-publishers.txt"));
-        }
-        {
-            let guarded = dev_override_from(
-                false,
-                runtime_bundle::RUNTIME_DIR_ENV,
-                Some("/tmp/attacker-runtime".into()),
-            );
-            // Resolution may fail with no data dir; it must never land under the override.
-            if let Ok(path) = runtime_bundle::default_bundle_path_from(guarded, "1") {
-                assert!(!path.starts_with("/tmp/attacker-runtime"), "{path:?}");
-            }
-            let honoured = dev_override_from(
-                true,
-                runtime_bundle::RUNTIME_DIR_ENV,
-                Some("/dev/runtime".into()),
-            );
-            assert_eq!(
-                runtime_bundle::default_bundle_path_from(honoured, "1").ok(),
-                Some(PathBuf::from("/dev/runtime/1"))
-            );
-        }
     }
 }
 

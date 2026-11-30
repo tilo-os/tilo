@@ -163,14 +163,14 @@ fn runtime_versions(manifest: &ManifestView, opts: &LaunchOptions, root: &Path) 
     let version_of = |raw: &str| {
         raw.split_once('/')
             .map(|(_, version)| version.to_string())
-            .filter(|version| crate::run::valid_runtime_version(version))
+            .filter(|version| crate::runtime::valid_version(version))
     };
     let mut versions: Vec<String> = match &opts.runtime_root {
         Some(explicit) => explicit
             .parent()
             .filter(|parent| *parent == root)
             .and_then(|_| explicit.file_name()?.to_str().map(str::to_owned))
-            .filter(|version| crate::run::valid_runtime_version(version))
+            .filter(|version| crate::runtime::valid_version(version))
             .into_iter()
             .collect(),
         None => manifest

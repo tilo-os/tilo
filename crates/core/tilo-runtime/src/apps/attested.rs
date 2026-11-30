@@ -60,7 +60,7 @@ impl Apps {
         let runtime = match &entrypoint.runtime {
             None => None,
             Some(raw) => {
-                let dir = launcher::run::runtime_bundle_dir(raw)
+                let dir = launcher::runtime::bundle_dir(raw)
                     .ok_or_else(|| refuse(format!("its interpreter {raw} is not installed")))?;
                 let accepted = accepted_runtime(&dir).ok_or_else(|| {
                     refuse(format!(
@@ -192,7 +192,7 @@ fn entry_inside(payload_root: &Path, entry: &Path) -> Option<String> {
 fn runtime_roots() -> Vec<std::path::PathBuf> {
     [
         Some(runtime_bundle::system_bundle_path("")),
-        launcher::runtime_resident::user_runtime_root(),
+        launcher::runtime::user_root(),
     ]
     .into_iter()
     .flatten()
@@ -200,10 +200,10 @@ fn runtime_roots() -> Vec<std::path::PathBuf> {
 }
 
 /// The interpreter bundle at `dir`, where a runtime publisher the system lists signed it and every
-/// byte of it is the one signed ([`launcher::run::listed_runtime_bundle`]): never one any key
+/// byte of it is the one signed ([`launcher::runtime::listed_bundle`]): never one any key
 /// signed, an app's own publisher's, or one found on a search path.
 pub(crate) fn accepted_runtime(dir: &Path) -> Option<ShippedRuntime> {
-    match launcher::run::listed_runtime_bundle(dir) {
+    match launcher::runtime::listed_bundle(dir) {
         Ok(_) => shipped_runtime(dir),
         Err(why) => {
             tracing::warn!(bundle = %dir.display(), %why, "an interpreter is not one a connection program may run under");
