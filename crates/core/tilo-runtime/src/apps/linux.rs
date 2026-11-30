@@ -440,19 +440,16 @@ impl Handing {
     /// would connect there, as the manifest declares it, its collaboration service only where
     /// `collab` (a connector keeps none of the app's records).
     fn for_launch(app: &InstalledApp, workspace: &str, sockets: &Sockets, collab: bool) -> Self {
-        use launcher::services::{COLLAB_SERVICE, IDENTITY_SERVICE, NATIVE_SERVICE};
+        use launcher::services::{COLLAB_SERVICE, NATIVE_SERVICE};
         let services = &app.manifest.sandbox.services;
         let app_id = app.app_id.as_str();
         // Where a service does not answer, the launch goes without it, as a launcher that
         // connects the service itself does.
-        let identity = launcher::services::connect_identity(
-            &sockets.identity,
-            app_id,
-            workspace,
-            services.get(IDENTITY_SERVICE),
-        )
-        .inspect_err(|error| tracing::warn!(app_id, %error, "the identity service is unavailable"))
-        .ok();
+        let identity = launcher::services::connect_identity(&sockets.identity, app_id, workspace)
+            .inspect_err(
+                |error| tracing::warn!(app_id, %error, "the identity service is unavailable"),
+            )
+            .ok();
         let blobs = launcher::services::connect_blobs(&sockets.content(), app_id, workspace)
             .inspect_err(|error| tracing::warn!(app_id, %error, "document media is unavailable"))
             .ok()

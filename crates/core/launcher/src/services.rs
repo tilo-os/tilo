@@ -265,16 +265,15 @@ impl Handed {
     }
 }
 
-/// [`resolve_identity_bind_for_contract`], or the identity connection the daemon handed.
+/// [`resolve_identity_bind`], or the identity connection the daemon handed.
 ///
 /// # Errors
-/// As [`resolve_identity_bind_for_contract`].
+/// As [`resolve_identity_bind`].
 pub fn resolve_identity_for_launch(
     handed: &Handed,
     app_id: &str,
     workspace_id: Option<&str>,
     no_services: bool,
-    requirement: Option<&ServiceReq>,
 ) -> Result<Option<ResolvedService>, ServiceError> {
     if let Some(host) = handed.service(IDENTITY_SERVICE) {
         return Ok(Some(ResolvedService {
@@ -286,7 +285,7 @@ pub fn resolve_identity_for_launch(
     if handed.by_the_daemon {
         return Ok(None);
     }
-    resolve_identity_bind_for_contract(app_id, workspace_id, no_services, requirement)
+    resolve_identity_bind(app_id, workspace_id, no_services)
 }
 
 /// [`resolve_blob_bind`], or the document-media connection the daemon handed.
@@ -314,7 +313,7 @@ pub fn resolve_blobs_for_launch(
 
 /// The identity connection a launch of `app_id` in `workspace_id` makes, made at `path` by
 /// whoever makes it for the launch: the launcher, or the device's daemon for a launch it hands
-/// its connections. `requirement` is what the app's manifest asks of the service.
+/// its connections.
 ///
 /// # Errors
 /// The service does not answer at `path`, or the handshake could not be written.
@@ -322,13 +321,9 @@ pub fn connect_identity(
     path: &Path,
     app_id: &str,
     workspace_id: &str,
-    requirement: Option<&ServiceReq>,
 ) -> std::io::Result<Descriptor> {
-    let presentation = requirement.is_some_and(|requirement| {
-        requirement.version >= tilo_identity_client::wire::PRESENTATION_SERVICE_VERSION
-    });
     let mut stream = tilo_files::native::socket::connect(path)?;
-    write_identity_handshake_negotiated(&mut stream, app_id, workspace_id, presentation)?;
+    write_identity_handshake(&mut stream, app_id, workspace_id)?;
     Ok(descriptor_of(stream))
 }
 
@@ -420,19 +415,6 @@ pub fn resolve_identity_bind(
     workspace_id: Option<&str>,
     no_services: bool,
 ) -> Result<Option<ResolvedService>, ServiceError> {
-    resolve_identity_bind_for_contract(app_id, workspace_id, no_services, None)
-}
-
-/// Validate a signed service requirement and use the canonical identity handshake.
-pub fn resolve_identity_bind_for_contract(
-    app_id: &str,
-    workspace_id: Option<&str>,
-    no_services: bool,
-    requirement: Option<&ServiceReq>,
-) -> Result<Option<ResolvedService>, ServiceError> {
-    let presentation = requirement.is_some_and(|requirement| {
-        requirement.version >= tilo_identity_client::wire::PRESENTATION_SERVICE_VERSION
-    });
     let Some(workspace_id) = workspace_id else {
         return Ok(None);
     };
@@ -451,7 +433,7 @@ pub fn resolve_identity_bind_for_contract(
             return Ok(None);
         }
     };
-    write_identity_handshake_negotiated(&mut stream, app_id, workspace_id, presentation)
+    write_identity_handshake(&mut stream, app_id, workspace_id)
         .map_err(|source| ServiceError::OpenFailed { path, source })?;
     Ok(Some(ResolvedService {
         name: IDENTITY_SERVICE.to_string(),
@@ -461,20 +443,15 @@ pub fn resolve_identity_bind_for_contract(
     }))
 }
 
-/// Name the app and workspace an identity connection signs for, as the first thing on it.
+/// Name the app and workspace an identity connection signs for, as the first thing on it, with
+/// the presentation version the service requires: it answers every connection with its one
+/// metadata reply, which every client this build launches reads, and refuses a handshake that
+/// names no version. A handshake without one left each app it was written for with no identity,
+/// and each tilolang instance the daemon starts unable to join its workspace.
 pub fn write_identity_handshake(
     stream: &mut Stream,
     app_id: &str,
     workspace_id: &str,
-) -> std::io::Result<()> {
-    write_identity_handshake_negotiated(stream, app_id, workspace_id, false)
-}
-
-fn write_identity_handshake_negotiated(
-    stream: &mut Stream,
-    app_id: &str,
-    workspace_id: &str,
-    presentation: bool,
 ) -> std::io::Result<()> {
     let handshake = tilo_identity_client::wire::PresentationHandshake {
         handshake: tilo_identity_client::wire::Handshake {
@@ -482,11 +459,7 @@ fn write_identity_handshake_negotiated(
             app_id: app_id.to_owned(),
             surface: None,
         },
-        presentation_version: if presentation {
-            tilo_identity_client::wire::PRESENTATION_VERSION
-        } else {
-            0
-        },
+        presentation_version: tilo_identity_client::wire::PRESENTATION_VERSION,
     };
     let bytes = serde_json::to_vec(&handshake)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
@@ -1227,45 +1200,14 @@ mod tests {
             assert_eq!(
                 value,
                 serde_json::json!({
-                    "workspace_id": "workspace-7", "app_id": "so.tilo.notes"
+                    "workspace_id": "workspace-7",
+                    "app_id": "so.tilo.notes",
+                    "presentation_version": tilo_identity_client::wire::PRESENTATION_VERSION,
                 })
             );
             let actual: tilo_identity_client::wire::Handshake = serde_json::from_slice(&bytes).unwrap();
             assert_eq!(actual.workspace_id, "workspace-7");
             assert_eq!(actual.app_id, "so.tilo.notes");
-        }
-
-        phase identity_presentation_negotiation_preserves_legacy_default_bytes;
-        {
-            for enabled in [false, true] {
-                let (mut writer, mut reader) = Stream::pair().unwrap();
-                write_identity_handshake_negotiated(&mut writer, "so.tilo.notes", "workspace-7", enabled)
-                    .unwrap();
-                drop(writer);
-                let bytes = tilo_identity_client::wire::HANDSHAKE_FRAMING
-                    .read(&mut reader)
-                    .unwrap()
-                    .unwrap();
-                let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-                if enabled {
-                    assert_eq!(
-                        value["presentation_version"],
-                        tilo_identity_client::wire::PRESENTATION_VERSION
-                    );
-                    assert_eq!(value.as_object().unwrap().len(), 3);
-                } else {
-                    assert_eq!(
-                        bytes,
-                        serde_json::to_vec(&tilo_identity_client::wire::Handshake {
-                            workspace_id: "workspace-7".into(),
-                            app_id: "so.tilo.notes".into(),
-                            surface: None,
-                        })
-                        .unwrap()
-                    );
-                    assert_eq!(value.as_object().unwrap().len(), 2);
-                }
-            }
         }
 
         phase malformed_identity_contract_is_rejected_before_service_resolution;

@@ -2998,10 +2998,6 @@ pub(crate) fn launch_with_context(
             package_id,
             opts.workspace_id.as_deref(),
             opts.no_services,
-            manifest
-                .sandbox
-                .services
-                .get(crate::services::IDENTITY_SERVICE),
         )? {
             resolved.push(identity);
         }
@@ -3754,10 +3750,6 @@ fn launch_with_capture_spawn<T>(
         package_id,
         opts.workspace_id.as_deref(),
         opts.no_services,
-        manifest
-            .sandbox
-            .services
-            .get(crate::services::IDENTITY_SERVICE),
     )? {
         resolved.push(identity);
     }
