@@ -13,6 +13,10 @@ pub const BIN_DIR: &str = "bin";
 pub const TMP_DIR: &str = "tmp";
 pub const LOCK_FILE: &str = ".lock";
 pub const LEASES_DIR: &str = "leases";
+/// The compiled modules packages pin as the apps they use, one file per module hash
+/// (`modules/<blake3 hex>`), which every package that uses that build links its
+/// `imports/<app>.wasm` to.
+pub const MODULES_DIR: &str = "modules";
 
 pub const SIGNED_ROOT_FILE: &str = "signed-root";
 pub const MANIFEST_FILE: &str = "manifest.toml";
@@ -67,6 +71,15 @@ impl Layout {
 
     pub fn content(&self) -> PathBuf {
         self.root.join(CONTENT_DIR)
+    }
+
+    pub fn modules(&self) -> PathBuf {
+        self.root.join(MODULES_DIR)
+    }
+
+    /// The one file of the pinned module `hash` that every package using it links to.
+    pub fn module(&self, hash: &tilo_app_package::BlobHash) -> PathBuf {
+        self.modules().join(hash.to_hex())
     }
 
     pub fn bin(&self) -> PathBuf {

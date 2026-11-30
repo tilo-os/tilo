@@ -33,6 +33,7 @@ pub(super) fn install_carried_in(
         .list()
         .map(|packages| packages.into_iter().map(|p| p.package_id_hex).collect())
         .unwrap_or_default();
+    let mut pending: Vec<std::path::PathBuf> = Vec::new();
     for path in entries.flatten().map(|entry| entry.path()) {
         let Some(root) = root_of(&path) else {
             // A package carried under another name is a packaging mistake, said by its file name:
@@ -54,31 +55,59 @@ pub(super) fn install_carried_in(
             }
             continue;
         };
-        if installed.iter().any(|id| id.eq_ignore_ascii_case(root)) {
-            continue;
+        if !installed.iter().any(|id| id.eq_ignore_ascii_case(root)) {
+            pending.push(path);
         }
-        let request = installer::Request {
-            trust: installer::Trust {
-                require_package_root: Some(root.to_owned()),
-                // No attestor vouches for the app's own publisher: the package root, sealed in
-                // the app's signature, is what this trusts. Bytes that hash to another package,
-                // or a name that is no root, are refused.
-                allow_self_signed: true,
-                ..installer::Trust::default()
-            },
-            ignore_missing_runtime,
-            ..installer::Request::default()
-        };
-        match installer::install(
-            store,
-            catalog,
-            &installer::Candidate::staged(&path, from),
-            &request,
-            None,
-        ) {
-            Ok(_) | Err(installer::Error::AlreadyInstalled(_)) => {}
-            Err(error) => refused(root, error.to_string()),
+    }
+    // A package that uses another app pins that app's module and leaves it out, and nothing here
+    // fetches it: it installs once the package of that app has. Each pass installs what it can,
+    // until one installs nothing more.
+    pending.sort();
+    loop {
+        let attempted = pending.len();
+        let mut waiting = Vec::new();
+        let mut last = Vec::new();
+        for path in std::mem::take(&mut pending) {
+            let Some(root) = root_of(&path) else {
+                continue;
+            };
+            let request = installer::Request {
+                trust: installer::Trust {
+                    require_package_root: Some(root.to_owned()),
+                    // No attestor vouches for the app's own publisher: the package root, sealed
+                    // in the app's signature, is what this trusts. Bytes that hash to another
+                    // package, or a name that is no root, are refused.
+                    allow_self_signed: true,
+                    ..installer::Trust::default()
+                },
+                ignore_missing_runtime,
+                ..installer::Request::default()
+            };
+            match installer::install(
+                store,
+                catalog,
+                &installer::Candidate::staged(&path, from),
+                &request,
+                None,
+            ) {
+                Ok(_) | Err(installer::Error::AlreadyInstalled(_)) => {}
+                Err(installer::Error::MissingImport(why)) => {
+                    last.push((root.to_owned(), why));
+                    waiting.push(path);
+                }
+                Err(error) => refused(root, error.to_string()),
+            }
         }
+        if waiting.is_empty() {
+            return;
+        }
+        if waiting.len() == attempted {
+            for (root, why) in last {
+                refused(&root, why);
+            }
+            return;
+        }
+        pending = waiting;
     }
 }
 

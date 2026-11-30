@@ -647,9 +647,70 @@ impl PackageStore {
         if !missing.is_empty() {
             return Err(StoreError::MissingBlobs(missing));
         }
+        let delivered = delivered.saturating_add(Self::fill_imports(
+            content,
+            &tapp.meta,
+            &mut already,
+            &sink.ingested,
+            fetcher,
+        )?);
         Self::check_budget(content, &tapp.meta)?;
         self.materialise(content, &tapp.meta)?;
         Ok((tapp.meta, admission, already.len(), delivered))
+    }
+
+    /// Fetch the modules of the apps `meta` pins that the store does not hold, as thin blobs are
+    /// fetched: each is checked against its pinned hash. An import neither held nor fetched stops
+    /// the install, naming the package, the app and the build it needs.
+    fn fill_imports(
+        content: &Content<'_>,
+        meta: &PackageMeta,
+        already: &mut BTreeSet<BlobHash>,
+        ingested: &BTreeSet<BlobHash>,
+        fetcher: Option<&dyn BlobFetcher>,
+    ) -> Result<usize, StoreError> {
+        let left_out = meta.left_out_blobs();
+        let mut wanted = BTreeSet::new();
+        for import in meta.pinned_imports() {
+            if !left_out.contains(&import.module) {
+                continue;
+            }
+            if content.len(&import.module)?.is_none() {
+                wanted.insert(import.module);
+            } else if !ingested.contains(&import.module) {
+                already.insert(import.module);
+            }
+        }
+        if wanted.is_empty() {
+            return Ok(0);
+        }
+        let mut sink = FetchSink {
+            content,
+            wanted: wanted.clone(),
+            received: BTreeSet::new(),
+        };
+        let failed = match fetcher {
+            None => Some(
+                ": no registry was named to fetch it from, so install that build of it first"
+                    .to_owned(),
+            ),
+            Some(fetcher) => fetcher
+                .fetch(&wanted.iter().copied().collect::<Vec<_>>(), &mut sink)
+                .err()
+                .map(|error| format!(" and fetching it failed: {error}")),
+        };
+        let missing = meta.pinned_imports().into_iter().find(|import| {
+            wanted.contains(&import.module) && !sink.received.contains(&import.module)
+        });
+        if let Some(import) = missing {
+            return Err(StoreError::MissingImport {
+                package: meta.manifest.package.id.clone(),
+                used: import.app,
+                module: import.module,
+                why: failed.unwrap_or_else(|| " and the registry does not offer it".to_owned()),
+            });
+        }
+        Ok(sink.received.len())
     }
 
     fn fill_missing(
@@ -659,8 +720,12 @@ impl PackageStore {
         ingested: &BTreeSet<BlobHash>,
         fetcher: Option<&dyn BlobFetcher>,
     ) -> Result<(usize, Vec<BlobHash>), StoreError> {
+        let left_out = meta.left_out_blobs();
         let mut wanted = BTreeSet::new();
         for hash in meta.payload_hashes() {
+            if left_out.contains(&hash) {
+                continue;
+            }
             if content.len(&hash)?.is_none() {
                 wanted.insert(hash);
             } else if !ingested.contains(&hash) {
@@ -719,12 +784,19 @@ impl PackageStore {
             create_shared_dir(&tree).map_err(crate::io_at("create", &tree))?;
             let executable = meta.executable_paths();
             let image = Self::image_tree(content, meta, &tree)?;
+            let imports: BTreeSet<String> = meta
+                .pinned_imports()
+                .iter()
+                .map(|import| tilo_app_package::import_path(&import.app))
+                .collect();
             for (rel, hash) in &meta.collection.entries {
                 let target = tree.join(rel);
                 if let Some(parent) = target.parent() {
                     create_shared_dir(parent).map_err(crate::io_at("create", parent))?;
                 }
-                if !(image.is_some() && rel == tilo_app_package::TREE_FILE) {
+                if imports.contains(rel) {
+                    self.link_module(content, hash, &target)?;
+                } else if !(image.is_some() && rel == tilo_app_package::TREE_FILE) {
                     content.export(hash, &target)?;
                 }
                 // Read-only: a materialised file is a view of stored
@@ -770,6 +842,57 @@ impl PackageStore {
             let _ = remove_tree(&record);
         }
         result
+    }
+
+    /// Make `target` the module `hash` that every package using that build shares: a link to its
+    /// one file under [`Layout::modules`], written there the first time a package pins it. A
+    /// filesystem without links gets a copy.
+    fn link_module(
+        &self,
+        content: &Content<'_>,
+        hash: &BlobHash,
+        target: &Path,
+    ) -> Result<(), StoreError> {
+        let shared = self.layout.module(hash);
+        if std::fs::symlink_metadata(&shared).is_err() {
+            let modules = self.layout.modules();
+            create_shared_dir(&modules).map_err(crate::io_at("create", &modules))?;
+            let staged = self.layout.tmp().join(format!(
+                "module.{}.{}.{}",
+                hash.to_hex(),
+                std::process::id(),
+                tilo_clock::unix_now_ns() % 1_000_000_000
+            ));
+            content.export(hash, &staged)?;
+            set_mode(&staged, 0o444).map_err(crate::io_at("set mode of", &staged))?;
+            std::fs::rename(&staged, &shared).map_err(crate::io_at("move into place", &shared))?;
+        }
+        if std::fs::hard_link(&shared, target).is_err() {
+            content.export(hash, target)?;
+        }
+        Ok(())
+    }
+
+    /// Remove every shared module no installed package pins any more.
+    fn collect_modules(&self, live: &BTreeSet<BlobHash>) -> Result<(), StoreError> {
+        let modules = self.layout.modules();
+        let entries = match std::fs::read_dir(&modules) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(crate::io_at("list", &modules)(error)),
+        };
+        for entry in entries {
+            let path = entry.map_err(crate::io_at("list", &modules))?.path();
+            let pinned = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .and_then(BlobHash::from_hex)
+                .is_some_and(|hash| live.contains(&hash));
+            if !pinned {
+                remove_entry(&path).map_err(crate::io_at("remove", &path))?;
+            }
+        }
+        Ok(())
     }
 
     fn image_tree(
@@ -1253,6 +1376,7 @@ impl PackageStore {
 
     pub(crate) fn collect_garbage_locked(&self) -> Result<usize, StoreError> {
         let live = self.referenced_blobs()?;
+        self.collect_modules(&live)?;
         if !self.layout.content().exists() {
             return Ok(0);
         }
@@ -1263,6 +1387,7 @@ impl PackageStore {
 
     fn collect_garbage_with_content(&self, content: &Content<'_>) -> Result<usize, StoreError> {
         let live = self.referenced_blobs()?;
+        self.collect_modules(&live)?;
         Self::collect_garbage_content(content, &live)
     }
 

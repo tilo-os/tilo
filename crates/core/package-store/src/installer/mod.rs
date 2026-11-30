@@ -167,6 +167,10 @@ impl Report {
 pub enum Error {
     #[error("data-dir resolution failed (XDG_DATA_HOME / HOME unset?)")]
     NoDataDir,
+    /// The package runs another app's module as it was built with it, and that build is neither
+    /// in the store nor fetched ([`StoreError::MissingImport`]).
+    #[error("{0}")]
+    MissingImport(String),
     #[error("config-dir resolution failed (XDG_CONFIG_HOME / HOME unset?)")]
     NoConfigDir,
     #[error("tapp verification failed: {0}")]
@@ -287,6 +291,7 @@ pub enum Error {
 pub fn store_error(error: StoreError) -> Error {
     match error {
         StoreError::NotInstalled(id) => Error::NotInstalled(id),
+        missing @ StoreError::MissingImport { .. } => Error::MissingImport(missing.to_string()),
         other => Error::Store(other.to_string()),
     }
 }
@@ -617,6 +622,7 @@ pub fn install_dev(
         tilo_app_package::tapp::WriteOptions {
             existing: tilo_app_package::tapp::ExistingOutput::Replace,
             size_limit: tilo_app_package::tapp::SizeLimit::LocalBuild,
+            carry: tilo_app_package::tapp::Carry::Everything,
         },
     )
     .map_err(|error| refuse(error.to_string()))?;

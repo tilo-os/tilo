@@ -73,6 +73,18 @@ pub enum StoreError {
     Tapp(String),
     #[error("{} payload blob(s) are neither in the archive, in the store, nor fetchable", .0.len())]
     MissingBlobs(Vec<tilo_app_package::BlobHash>),
+    /// A package runs the code of another app as it was built with it, and that build is not
+    /// here: the install stops before anything is selected.
+    #[error(
+        "{package} is built with {used} at module {module} and runs that build of it, which this \
+         device does not have{why}; {package} is not installed"
+    )]
+    MissingImport {
+        package: String,
+        used: String,
+        module: tilo_app_package::BlobHash,
+        why: String,
+    },
     #[error("payload: {0}")]
     Payload(String),
     #[error("content store: {0}")]
