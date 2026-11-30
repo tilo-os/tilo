@@ -36,17 +36,26 @@ pub struct Policy {
 /// order it looks. `None` when `raw` is malformed or names a version that is not one path
 /// component.
 #[must_use]
-pub fn candidates(raw: &str) -> Option<(&str, Vec<PathBuf>)> {
-    let (_, version) = raw
+pub fn candidates(raw: &str) -> Option<(String, Vec<PathBuf>)> {
+    let (_, named) = raw
         .split_once('/')
         .filter(|(name, version)| !name.is_empty() && valid_version(version))?;
+    // A package built against no exact build names a release: it runs on this device's build
+    // of it ([`runtime_bundle::installed_build`]).
+    let roots: Vec<PathBuf> = user_root()
+        .into_iter()
+        .chain([runtime_bundle::system_bundle_path("")])
+        .collect();
+    let version =
+        runtime_bundle::installed_build(named, &roots).unwrap_or_else(|| named.to_owned());
     let per_user = runtime_bundle::default_bundle_path_from(
         package_store::dev_env::dev_override(runtime_bundle::RUNTIME_DIR_ENV),
-        version,
+        &version,
     )
     .ok();
-    let system = runtime_bundle::system_bundle_path(version);
-    Some((version, ranked(version, per_user, system)))
+    let system = runtime_bundle::system_bundle_path(&version);
+    let ranked = ranked(&version, per_user, system);
+    Some((version, ranked))
 }
 
 /// Where a launch looks for `version`, in the order it looks: an ABI-bound version names its

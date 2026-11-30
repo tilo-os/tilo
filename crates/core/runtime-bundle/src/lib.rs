@@ -459,9 +459,96 @@ pub fn system_bundle_path(version: &str) -> PathBuf {
     PathBuf::from("/usr/lib/tilo-runtime").join(version)
 }
 
+/// The installed build a launch runs for `version`, the version a package names, looking in
+/// `roots` (the directories holding `<version>/bundle.toml`): `version` itself when it is
+/// installed. A package built against no exact build names a release instead, the Tilo runtime
+/// `2026.07` and the tilolang runtime `0.1.0+tilolang.<key>` it brings: each is this device's
+/// build of it, the Tilo runtime a build of that release and the language runtime that release
+/// as linked against an installed Tilo runtime build ([`linked_for`]). Of several, the pair
+/// installed together is taken, and of those the last by version, so every lookup of a package's
+/// runtimes takes the same pair. `None` when no build of `version` is installed.
+#[must_use]
+pub fn installed_build(version: &str, roots: &[PathBuf]) -> Option<String> {
+    let installed: Vec<String> = {
+        let mut installed: Vec<String> = roots
+            .iter()
+            .filter_map(|root| fs::read_dir(root).ok())
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.path().join(BUNDLE_MANIFEST_FILENAME).exists())
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .collect();
+        installed.sort();
+        installed.dedup();
+        installed
+    };
+    if installed.iter().any(|build| build == version) {
+        return Some(version.to_owned());
+    }
+    let is_hex = |text: &str| {
+        text.len() == LINKED_BUILD_HEX_LEN
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    };
+    // The linked Tilo runtime build each installed language runtime names.
+    let linked: Vec<&str> = installed
+        .iter()
+        .filter_map(|build| build.rsplit_once('.').map(|(_, linked)| linked))
+        .filter(|linked| is_hex(linked))
+        .collect();
+    let digests: Vec<&str> = installed
+        .iter()
+        .filter_map(|build| split_abi_version(build).map(|(_, digest)| digest))
+        .collect();
+    let (paired, alone): (Vec<&String>, Vec<&String>) = if version.contains('+') {
+        // A language runtime's release: its builds name the Tilo runtime build they link.
+        installed
+            .iter()
+            .filter(|build| {
+                build
+                    .strip_prefix(version)
+                    .and_then(|rest| rest.strip_prefix('.'))
+                    .is_some_and(is_hex)
+            })
+            .partition(|build| {
+                build.rsplit_once('.').is_some_and(|(_, linked)| {
+                    digests.iter().any(|digest| digest.starts_with(linked))
+                })
+            })
+    } else {
+        installed
+            .iter()
+            .filter(|build| split_abi_version(build).is_some_and(|(release, _)| release == version))
+            .partition(|build| {
+                split_abi_version(build).is_some_and(|(_, digest)| {
+                    linked.iter().any(|linked| digest.starts_with(linked))
+                })
+            })
+    };
+    paired
+        .last()
+        .or_else(|| alone.last())
+        .map(|build| (*build).clone())
+}
+
+/// The directories a device keeps its runtime bundles in, in the order a launch reads them: its
+/// store's ([`bundle_root`]) when it names one, then the image's.
+#[must_use]
+pub fn bundle_roots() -> Vec<PathBuf> {
+    bundle_root()
+        .ok()
+        .into_iter()
+        .chain([system_bundle_path("")])
+        .collect()
+}
+
 /// Walk the search path and return the first existing bundle dir with a `bundle.toml` (the
 /// device's store, then the image's).
 pub fn resolve_bundle_path(version: &str) -> Option<PathBuf> {
+    // A release a package names is the device's build of it.
+    let built = installed_build(version, &bundle_roots());
+    let version = built.as_deref().unwrap_or(version);
     if let Ok(p) = default_bundle_path(version)
         && p.join(BUNDLE_MANIFEST_FILENAME).exists()
     {

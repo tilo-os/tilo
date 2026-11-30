@@ -297,7 +297,14 @@ impl BundleRoot {
             }
             Err(TryLockError::Error(error)) => return Err(error),
         };
-        let named = references()?;
+        let mut named = references()?;
+        // A package built against no exact build names a release: the build of it a launch
+        // runs here is the one it references.
+        let resolved: Vec<String> = named
+            .iter()
+            .filter_map(|version| crate::installed_build(version, std::slice::from_ref(&self.root)))
+            .collect();
+        named.extend(resolved);
         let holds = in_use();
         out.swept_bytes = self.sweep_leftovers(&holds, options.dry_run)?;
         let bundles = self.bundles()?;
@@ -631,7 +638,7 @@ mod tests {
         // An app installed now names a runtime this device does not have: nothing names the
         // build the pinned language runtime runs on.
         let collected = root
-            .collect(&refs(&["2026.07"]), &nothing_held, options())
+            .collect(&refs(&["2027.01"]), &nothing_held, options())
             .unwrap();
         assert!(selectable(&root, language) && selectable(&root, linked));
         assert!(
@@ -645,6 +652,32 @@ mod tests {
         root.unpin(language).unwrap();
         let collected = root.collect(&refs(&[]), &nothing_held, options()).unwrap();
         assert!(!selectable(&root, linked), "{collected:?}");
+    }
+
+    /// A package built against no exact build names the releases it runs on: the builds of them
+    /// a launch runs here are what it references, and stay.
+    #[test]
+    fn the_builds_a_package_naming_releases_runs_on_stay() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = BundleRoot::new(dir.path());
+        let linked = "2026.07+native.a9045ecdac74b49ecb601680ba2382ea";
+        let other = "2026.07+native.ffff0000ffff0000cb601680ba2382ea";
+        let language = "0.1.0+tilolang.5f2b0b20e6f7171e.a9045ecdac74b49e";
+        for version in [linked, other, language] {
+            bundle(&root, version, 10);
+        }
+        let collected = root
+            .collect(
+                &refs(&["2026.07", "0.1.0+tilolang.5f2b0b20e6f7171e"]),
+                &nothing_held,
+                options(),
+            )
+            .unwrap();
+        assert!(
+            selectable(&root, language) && selectable(&root, linked),
+            "{collected:?}"
+        );
+        assert_eq!(collected.removed, vec![(other.to_owned(), 24)]);
     }
 
     #[cfg(unix)]

@@ -742,7 +742,7 @@ fn find_linked_runtimes(
     app_runtime: &str,
     opts: &LaunchOptions,
 ) -> Result<((PathBuf, String), (PathBuf, String)), LaunchError> {
-    linked_pair(what, runtime, app_runtime)?;
+    linked_pair(what, &exact(runtime)?, &exact(app_runtime)?)?;
     let (found, searched) = find_runtime_bundle(runtime, opts)?;
     let Some(tilolang) = found else {
         return Err(LaunchError::RuntimeBundleMissing {
@@ -776,18 +776,27 @@ fn find_runtime_bundle(
     opts: &LaunchOptions,
 ) -> Result<(Option<(PathBuf, String)>, Vec<PathBuf>), LaunchError> {
     let (version, candidates) = runtime_lookup(raw)?;
-    let system = runtime_bundle::system_bundle_path(version);
+    let system = runtime_bundle::system_bundle_path(&version);
     for cand in &candidates {
         if cand.join(runtime_bundle::BUNDLE_MANIFEST_FILENAME).exists() {
             enforce_bundle_policy(cand, opts, cand == &system)?;
-            return Ok((Some((cand.clone(), version.to_string())), candidates));
+            return Ok((Some((cand.clone(), version)), candidates));
         }
     }
     Ok((None, candidates))
 }
 
+/// The build `raw` (`<name>/<version>`) runs on here: the build it names, or this device's build of
+/// the release it names ([`runtime_bundle::installed_build`]).
+fn exact(raw: &str) -> Result<String, LaunchError> {
+    let (name, _) = raw
+        .split_once('/')
+        .ok_or_else(|| LaunchError::RuntimeReferenceMalformed(raw.to_owned()))?;
+    Ok(format!("{name}/{}", runtime_lookup(raw)?.0))
+}
+
 /// The version `raw` (`<name>/<version>`) names and where a launch looks for its bundle, in order.
-fn runtime_lookup(raw: &str) -> Result<(&str, Vec<PathBuf>), LaunchError> {
+fn runtime_lookup(raw: &str) -> Result<(String, Vec<PathBuf>), LaunchError> {
     crate::runtime::candidates(raw)
         .ok_or_else(|| LaunchError::RuntimeReferenceMalformed(raw.to_string()))
 }
@@ -814,7 +823,7 @@ pub fn runtime_bundle_dir(raw: &str) -> Option<PathBuf> {
 /// A malformed reference, a bundle that does not verify, or one that carries no library.
 pub fn runtime_std(raw: &str) -> Result<Option<Vec<u8>>, LaunchError> {
     let (version, candidates) = runtime_lookup(raw)?;
-    let system = runtime_bundle::system_bundle_path(version);
+    let system = runtime_bundle::system_bundle_path(&version);
     let Some(dir) = candidates
         .into_iter()
         .find(|cand| cand.join(runtime_bundle::BUNDLE_MANIFEST_FILENAME).exists())
@@ -884,7 +893,7 @@ fn resolve_required_runtimes(
             .iter()
             .filter(|raw| crate::manifest::is_tilolang(raw))
         {
-            linked_pair(&manifest.package_id, language, tilo)?;
+            linked_pair(&manifest.package_id, &exact(language)?, &exact(tilo)?)?;
         }
     }
     manifest
@@ -5064,6 +5073,93 @@ mod linked_runtime_tests {
         assert!(
             matches!(matched, LaunchError::RuntimeBundleMissing { .. }),
             "the pair it was built as is looked up: {matched}"
+        );
+    }
+
+    /// A bundle signed by `identity` under `root`, whose payload is `byte` repeated: of the
+    /// language runtime `version` when one is named, else the Tilo runtime build of `2026.07`
+    /// that payload is. Its version.
+    fn bundle(
+        work: &Path,
+        root: &Path,
+        version: Option<&str>,
+        byte: u8,
+        identity: &runtime_bundle::Identity,
+    ) -> String {
+        let identity_path = work.join("identity.json");
+        std::fs::write(&identity_path, identity.to_json_bytes()).unwrap();
+        let host = work.join(format!("host-{byte}"));
+        let loader = runtime_bundle::host_minimal_paths_for(std::env::consts::ARCH).unwrap()[0]
+            .trim_start_matches('/');
+        std::fs::create_dir_all(host.join(loader).parent().unwrap()).unwrap();
+        std::fs::write(host.join(loader), [byte; 64]).unwrap();
+        let options = runtime_bundle::BuildOptions {
+            from: Some(&host),
+            arch: Some(std::env::consts::ARCH),
+            identity: Some(&identity_path),
+            extra_libs: &[],
+            extra_bins: &[],
+        };
+        let version = version.map_or_else(
+            || {
+                let staged = work.join(format!("staged-{byte}"));
+                let built =
+                    runtime_bundle::build_bundle_with(&staged, "2026.07", &options).unwrap();
+                runtime_bundle::abi_version("2026.07", &built.root_hash)
+            },
+            str::to_owned,
+        );
+        runtime_bundle::build_bundle_with(&root.join(&version), &version, &options).unwrap();
+        version
+    }
+
+    /// A package `tilolang build` made against no exact build names the releases it runs on,
+    /// the Tilo runtime `2026.07` and the tilolang runtime it brings: it starts on the pair this
+    /// device installed together, never on another build of the release beside them.
+    #[test]
+    fn a_package_naming_releases_starts_on_the_pair_installed_here() {
+        let dir = tempfile::tempdir().unwrap();
+        let work = dir.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let root = dir.path().join("runtimes");
+        let publisher = runtime_bundle::Identity::generate();
+        let tilo = bundle(&work, &root, None, 1, &publisher);
+        // Another build of the release, which no language runtime here links.
+        let unpaired = bundle(&work, &root, None, 2, &publisher);
+        assert_ne!(tilo, unpaired);
+        let language = "0.1.0+tilolang.71e1bfd177f20945";
+        let linked = runtime_bundle::linked_for(
+            &format!("tilolang/{language}"),
+            &format!("tilo-runtime/{tilo}"),
+        );
+        let linked = linked.trim_start_matches("tilolang/").to_owned();
+        bundle(&work, &root, Some(&linked), 3, &publisher);
+        let listed = dir.path().join("publishers");
+        std::fs::write(&listed, format!("{}\n", publisher.public_key_hex())).unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set(runtime_bundle::RUNTIME_DIR_ENV, &root)
+            .set(crate::dev_env::TRUSTED_PUBLISHERS_FILE_ENV, &listed);
+        let opts = LaunchOptions::default();
+        let ((_, found_language), (_, found_tilo)) = find_linked_runtimes(
+            "tilolang-window",
+            &format!("tilolang/{language}"),
+            "tilo-runtime/2026.07",
+            &opts,
+        )
+        .expect("the releases it names are installed here");
+        assert_eq!(
+            (found_language.as_str(), found_tilo.as_str()),
+            (linked.as_str(), tilo.as_str()),
+            "it starts on the pair installed together"
+        );
+        assert!(
+            crate::runtime::installed("tilo-runtime/2026.07")
+                && crate::runtime::installed(&format!("tilolang/{language}")),
+            "a release this device holds a build of is installed"
+        );
+        assert!(
+            !crate::runtime::installed("tilo-runtime/2027.01"),
+            "a release it holds no build of is not"
         );
     }
 }
