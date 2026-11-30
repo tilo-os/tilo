@@ -175,7 +175,7 @@ if [[ ${1:-} == --apps ]]; then
   # (`crates/lang/tilolang-process/tilo-runtime.toml`) and standard library
   # (`crates/lang/tilolang/std`) name its version.
   for f in "${files[@]}" runtime-bundle-publisher.hex thin-apps prebuilt-apps prebuilt-runtime fonts app-plan.json \
-      tilolang tilolang-std crates sdk; do
+      tilolang tilolang-std crates; do
     [[ -e $from/$f ]] || continue
     cp -a "$from/$f" "$out/"
   done
@@ -609,17 +609,6 @@ python3 -I tools/apps/language_packs.py build . "$out/language-packs"
 if [[ $TILO_PREBUILT_APPS != 1 ]]; then
   python3 -I tools/font-catalog.py prepare crates/ui/ui-core/assets/fonts "$out/fonts" --scope product
 fi
-
-# The TypeScript SDK a bun program imports (`import { Tilo } from "tilo-sdk"`): the bun
-# runtime package bundles its client (tools/apps/runtime_packages.sh), so the package's
-# sources and the API this build's `tilo sdk gen` writes travel with the compiled tree, and
-# the image's packing needs no source tree of its own. Nothing compiles it here; the
-# runtime's own bun bundles it when the package is built.
-build_phase sdk-typescript
-rm -rf "$out/sdk/typescript"
-mkdir -p "$out/sdk/typescript"
-tar -C sdk/typescript --exclude=node_modules -cf - . | tar -C "$out/sdk/typescript" -xf -
-$target/release/tilo sdk gen --lang ts --out "$out/sdk/typescript/src/types" >/dev/null
 
 build_phase elf-hardening
 os/scripts/verify-elf-hardening.sh "$out" \

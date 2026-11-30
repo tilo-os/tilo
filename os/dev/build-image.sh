@@ -11,7 +11,8 @@
 #      kept under os/output between builds. TILO_COMPILED=<dir> names a tree
 #      compiled already (t's os-compile-<arch>) and skips it; TILO_CHROMIUM_ENGINE=<dir>
 #      the browser's engine built apart (os-chromium-<arch>'s chromium-engine/), for a
-#      tree compiled without it.
+#      tree compiled without it; TILO_LANGUAGE_RUNTIMES=<dir> the language runtimes the
+#      app set names, staged apart (t's runtime-package-<name>-<arch>), one directory each.
 #   2. rootless `podman build` of the bootc container image from os/Containerfile
 #      (os/image/'s pieces in one file), given the compiled tree as the `compiled`
 #      build context: no image build compiles. The build context holds only what
@@ -685,8 +686,13 @@ if [ "$TILO_SKIP_BUILD" != 1 ] && grep -q -- '--from=compiled' "${TILO_CONTAINER
   [ -d "$TILO_COMPILED" ] || die "TILO_COMPILED=$TILO_COMPILED is not a directory"
   # The browser's engine: TILO_CHROMIUM_ENGINE's chromium-engine/ where the compiled tree
   # leaves it out (os/image/build-layer.sh gives os-chromium-<arch>'s), else the tree's own.
+  # The language runtimes the app set names, staged apart (TILO_LANGUAGE_RUNTIMES: t's
+  # runtime-package-<name>-<arch>, one directory each); the payload seals them.
+  # Without one, an image whose apps name none builds, and one that names one fails.
+  [ -n "${TILO_LANGUAGE_RUNTIMES:-}" ] || TILO_LANGUAGE_RUNTIMES=$(mktemp -d)
   _tilo_compiled_args=(--build-context "compiled=$(realpath "$TILO_COMPILED")"
-    --build-context "chromium-engine=$(realpath "${TILO_CHROMIUM_ENGINE:-$TILO_COMPILED}")")
+    --build-context "chromium-engine=$(realpath "${TILO_CHROMIUM_ENGINE:-$TILO_COMPILED}")"
+    --build-context "language-runtimes=$(realpath "$TILO_LANGUAGE_RUNTIMES")")
 fi
 
 # One layer action (os/image/build-layer.sh): this stage of this piece, over the

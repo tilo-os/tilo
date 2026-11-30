@@ -10,10 +10,11 @@ FROM builder-base AS apps-payload
 COPY --from=compiled / /out/
 COPY os/scripts/pack-apps.sh os/scripts/stamp-runtime.sh os/scripts/check-shipped-runtimes.sh \
      os/scripts/install-env-runtime.sh /build/os/scripts/
-COPY tools/apps/stage_sdk_services.py /build/tools/apps/
-# The tilolang packages' packing steps and the language runtimes' bundle
-# builder, which the release's packing shares.
-COPY tools/apps/tilolang_packages.sh tools/apps/runtime_packages.sh /build/tools/apps/
+COPY tools/apps/stage_sdk_services.py tools/apps/tapp_install_order.py /build/tools/apps/
+# The tilolang packages' packing steps and the language runtimes' sealing, which
+# the release's packing shares.
+COPY tools/apps/tilolang_packages.sh tools/apps/runtime_packages.sh \
+     tools/apps/pack-runtime-package.sh /build/tools/apps/
 COPY os/usr/share/tilo/system-interfaces.toml /build/os/usr/share/tilo/system-interfaces.toml
 COPY crates/core/tilo-app-package/max-app-bytes /build/crates/core/tilo-app-package/max-app-bytes
 ARG TILO_PREBUILT_APPS=0
@@ -72,6 +73,12 @@ ENV RUNTIME_RELEASE=${RUNTIME_RELEASE}
 # binary links that build's libraries, so its version names the build
 # (/out/runtime-version, baked just above) — the same id pack-apps.sh stamps into
 # every package: baked for any other build, `app` refuses each package.
+#
+# A language runtime the app set names (bun, for a package whose entrypoint runs
+# on it) is built apart, by t's runtime-package-<name>-<arch>, and given as the
+# `language-runtimes` build context (os/dev/build-image.sh's TILO_LANGUAGE_RUNTIMES):
+# nothing here fetches or compiles it. It is sealed here, with the same runtime
+# publisher, into the full package os/scripts/pack-apps.sh installs.
 ARG SOURCE_DATE_EPOCH=0
 ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}
 # libstd is not on the system loader path, so it is included by name. The
@@ -86,6 +93,7 @@ RUN --mount=type=secret,id=publisher_identity \
     --mount=type=bind,source=tools/font-catalog.py,target=/usr/local/libexec/tilo-font-catalog.py,ro \
     --mount=type=bind,source=os/scripts/collect-runtime-dependencies.py,target=/usr/local/libexec/tilo-collect-runtime-dependencies.py,ro \
     --mount=type=bind,source=os/registry-runtime-publisher.hex,target=/usr/local/share/tilo-registry-runtime-publisher.hex,ro \
+    --mount=type=bind,from=language-runtimes,source=/,target=/run/tilo-language-runtimes,ro \
     grep -Eqx '[0-9a-f]{64}' /usr/local/share/tilo-registry-runtime-publisher.hex \
     && cp /usr/local/share/tilo-registry-runtime-publisher.hex /out/registry-runtime-publisher.hex \
     && if [ "${TILO_PREBUILT_APPS}" = 1 ]; then \
@@ -144,15 +152,11 @@ RUN --mount=type=secret,id=publisher_identity \
       && language_runtimes="$(python3 -I -c 'import json,sys; plan=json.load(open(sys.argv[1])); print(" ".join(sorted({r.split("/", 1)[0] for r in plan.get("runtimes", [])} - {"tilo-runtime", "tilolang"})))' /out/app-plan.json 2>/dev/null || true)" \
       && for runtime in $language_runtimes; do \
            . /build/tools/apps/runtime_packages.sh \
-           && PACK_RUNTIME_KEEP_FULL=1 TILO_SDK_TYPESCRIPT=/out/sdk/typescript \
-                runtime_package_build "$runtime" \
+           && runtime_package_seal "$runtime" "/run/tilo-language-runtimes/$runtime" \
                 /out/tilo-runtime-bundle /out /out/runtime-bundle-identity.json \
-                /out/language-runtimes 0.1.0 >/dev/null \
-           && mkdir -p "/out/language-runtime-packages/$runtime" \
-           && cp "/out/language-runtimes/runtime-package/language/$runtime"/full-*.tapp \
-                 "/out/language-runtime-packages/$runtime/$runtime.tapp"; \
+                "/out/language-runtime-packages/$runtime" 0.1.0 \
+           || exit 1; \
          done \
-      && rm -rf /out/language-runtimes \
       && rm -f /out/runtime-bundle-identity.json; \
     fi
 

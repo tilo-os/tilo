@@ -1514,8 +1514,8 @@ requires = ["arch=x86_64"]
 name = "discord-bridge"
 on = ["idle", "stable"]
 run = "set -eu\nfind apps/tl/discord -type f -exec cat {} + >/dev/null\ncd apps/tl/discord && bun test\n"
-needs = ["runtime-package-bun"]
-env = { TILO_SDK = "/target/runtime-packages/bun/node_modules/tilo-sdk/dist/index.js" }
+needs = ["runtime-package-bun-x86_64"]
+env = { TILO_SDK = "/target/os/x86_64/runtime-packages/bun/node_modules/tilo-sdk/dist/index.js" }
 image = { check = "image-ci-sdk", path = "/target/publish/ci-sdk/image.oci.tar" }
 requires = ["arch=x86_64"]
 
@@ -7498,30 +7498,6 @@ outputs = ["os/external-assets/cache/umu-proton-10.0-4.tar.gz", "os/external-ass
 default = false
 
 [[check]]
-name = "os-assets-runtimes-x86_64"
-egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
-# The language runtimes an image bakes when its apps name one (tools/apps/runtime_packages.sh's
-# runtime_package_asset): the payload's build reads them offline.
-run = "bash os/dev/cache-github-assets.sh bun-1.4.5-linux-x64.zip cpython-3.13.18-20261123-x86_64_v3-unknown-linux-gnu-install_only.tar.gz uv-x86_64-unknown-linux-gnu.tar.gz"
-# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
-# node's architecture.
-requires = ["arch=any"]
-outputs = ["os/external-assets/cache/bun-1.4.5-linux-x64.zip", "os/external-assets/cache/cpython-3.13.18-20261123-x86_64_v3-unknown-linux-gnu-install_only.tar.gz", "os/external-assets/cache/uv-x86_64-unknown-linux-gnu.tar.gz"]
-default = false
-
-[[check]]
-name = "os-assets-runtimes-aarch64"
-egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
-# The language runtimes an image bakes when its apps name one (tools/apps/runtime_packages.sh's
-# runtime_package_asset): the payload's build reads them offline.
-run = "bash os/dev/cache-github-assets.sh bun-1.4.5-linux-aarch64.zip cpython-3.13.18-20261123-aarch64-unknown-linux-gnu-install_only.tar.gz uv-aarch64-unknown-linux-gnu.tar.gz"
-# The assets are fetched and checked against the hashes its sources pin: the same bytes by either
-# node's architecture.
-requires = ["arch=any"]
-outputs = ["os/external-assets/cache/bun-1.4.5-linux-aarch64.zip", "os/external-assets/cache/cpython-3.13.18-20261123-aarch64-unknown-linux-gnu-install_only.tar.gz", "os/external-assets/cache/uv-aarch64-unknown-linux-gnu.tar.gz"]
-default = false
-
-[[check]]
 name = "os-assets-image-x86_64"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
 run = "bash os/dev/cache-github-assets.sh cosign-v2.5.2-linux-amd64"
@@ -7857,7 +7833,7 @@ on = ["schedule:15 */6 * * *", "idle", "stable"]
 # keeps an image break on main's board on a busy day, when t never has room for idle work.
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh image payload {arch} /target/os/{arch}/payload"
-needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-{arch}", "os-chromium-{arch}", "os-assets-runtimes-{arch}"]
+needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 requires = ["arch={arch}", "disk-100g"]
 isolation = "vm"
@@ -7870,7 +7846,7 @@ arch = ["x86_64", "aarch64"]
 name = "os-payload-release-{arch}"
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/build-layer.sh image payload {arch} /target/os/{arch}/release-payload"
-needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}", "os-assets-runtimes-{arch}"]
+needs = ["os-base-{arch}", "signing-tools", "image-rpms-{arch}", "rpm-snapshot-{arch}", "os-builder-{arch}", "os-compiled-apps-release-{arch}", "os-chromium-{arch}", "runtime-package-bun-{arch}"]
 image = { check = "os-assembler-{arch}", path = "/target/os/{arch}/assembler/oci" }
 env = { TILO_OS_FLAVOUR = "release" }
 requires = ["arch={arch}", "disk-100g"]
@@ -8530,46 +8506,62 @@ on = ["dispatch", "idle", "stable"]
 [check.matrix]
 proof = ["tilolang", "two-people", "mail-two-members", "agent-sessions", "session-lock"]
 
-# The interpreter tree an app walk's session bakes its runtime package from: bun, unpacked from
-# its pinned release (tools/apps/runtime_packages.sh) with the SDK's native part and its client
-# staged beside it. The walk seals that tree into `so.tilo.runtime.bun` with its own session's
-# runtime publisher (`scripts/headless-examples/app-walk.py`), the one a device trusts; a package
-# sealed here with a throwaway key would be refused. Only a walk whose app runs on bun (the
-# Discord bridge) uses it.
+# bun's pinned release (os/external-assets/github-assets.tsv) and @noble/hashes, the one
+# dependency the TypeScript SDK the bun runtime carries bundles in: the inputs of
+# runtime-package-bun-ARCH, fetched and checked against their pins once, so the package's build
+# reaches no network and is keyed by their bytes.
 [[check]]
-name = "runtime-package-bun"
-# Fetches bun's release asset, which GitHub sends on to CDN hosts no fixed list names. Pinned:
-# the asset's SHA-256 is in os/external-assets/github-assets.tsv.
+name = "os-assets-runtime-bun-x86_64"
 egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
-needs = ["sdk-gen"]
+run = "bash os/dev/cache-github-assets.sh bun-1.4.5-linux-x64.zip noble-hashes-2.0.1.tar.gz"
+# The same bytes by either node's architecture.
+requires = ["arch=any"]
+outputs = ["os/external-assets/cache/bun-1.4.5-linux-x64.zip", "os/external-assets/cache/noble-hashes-2.0.1.tar.gz"]
+default = false
+
+[[check]]
+name = "os-assets-runtime-bun-aarch64"
+egress = { to = ["0.0.0.0/0", "::/0"], pinned = true }
+run = "bash os/dev/cache-github-assets.sh bun-1.4.5-linux-aarch64.zip noble-hashes-2.0.1.tar.gz"
+# The same bytes by either node's architecture.
+requires = ["arch=any"]
+outputs = ["os/external-assets/cache/bun-1.4.5-linux-aarch64.zip", "os/external-assets/cache/noble-hashes-2.0.1.tar.gz"]
+default = false
+
+# The bun runtime, staged and unsealed (tools/apps/runtime_packages.sh runtime_package_stage):
+# the interpreter from its pinned release, with the SDK's native part and its client beside it.
+# Whoever ships it seals it with the runtime publisher its devices trust, never a key of this
+# check's: the image's payload (os/Containerfile, given it as `language-runtimes`) and an app
+# walk's session (`scripts/headless-examples/app-walk.py`). Built in the OS builder, so the
+# SDK's native part links the libraries the image ships.
+[[check]]
+name = "runtime-package-bun-{arch}"
+# Pinned: the build image is given, the crates come by Cargo.lock, the release assets from their
+# own check.
+egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
+needs = ["sdk-gen", "os-assets-runtime-bun-{arch}"]
+image = { check = "os-builder-{arch}", path = "/target/os/{arch}/builder/builder-base/oci" }
+env = { TILO_ASSET_OFFLINE = "1" }
 run = """set -euo pipefail
-work=$TMPDIR/runtime-package-bun
-bin=$CARGO_TARGET_DIR/debug
-out=/target/runtime-packages/bun
-cargo build --locked -p tilo-sdk-node-native -p tilo-automerge-isolate
+work=$(mktemp -d "${TMPDIR:-/tmp}/runtime-package-bun.XXXXXX")
+cargo build --locked --release -p tilo-sdk-node-native -p tilo-automerge-isolate
 # The SDK's client the runtime bundles is written against the API `tilo sdk gen` writes: a
 # copy of the tree's TypeScript SDK takes the types sdk-gen wrote.
-sdk=$work/sdk
-mkdir -p "$sdk/typescript"
-tar -C sdk/typescript --exclude=node_modules -cf - . | tar -C "$sdk/typescript" -xf -
-bash tools/ci/sdk-gen.sh place "$sdk"
-export TILO_SDK_TYPESCRIPT=$sdk/typescript
+mkdir -p "$work/sdk/typescript"
+tar -C sdk/typescript --exclude=node_modules -cf - . | tar -C "$work/sdk/typescript" -xf -
+bash tools/ci/sdk-gen.sh place "$work/sdk"
+export TILO_SDK_TYPESCRIPT=$work/sdk/typescript
 # shellcheck source=/dev/null
 . tools/apps/runtime_packages.sh
-repo=$(runtime_package_repo)
-archive=$(runtime_package_fetch "$repo" "$(runtime_package_asset bun "$(uname -m)")")
-runtime_package_extract "$archive" "$work/extract"
-runtime_package_interpreter bun "$(uname -m)" "$work/extract" "$work/root"
-include=$(runtime_package_sdk bun "$repo" "$bin" "$work/extract" "$work") || exit 1
-rm -rf "$out"
-mkdir -p "$out"
-cp -a "$work/root/bin" "$out/bin"
-cp -a "$include" "$out/node_modules"
-runtime_package_provides bun > "$out/provides"
+runtime_package_stage bun "${CARGO_TARGET_DIR:-$PWD/target}/release" /target/os/{arch}/runtime-packages/bun
+rm -rf "$work"
 """
-requires = ["arch=x86_64"]
-outputs = ["/target/runtime-packages/bun/**"]
-timeout_secs = 1800
+requires = ["arch={arch}"]
+outputs = ["/target/os/{arch}/runtime-packages/bun/**"]
+timeout_secs = 3600
+default = false
+[check.matrix]
+arch = ["x86_64", "aarch64"]
 
 # A person's first hour, one walk per thing they meet — the shell's launcher, switcher, search,
 # quick settings and the rest, and each app they open — walked in every version its step file names
@@ -8596,8 +8588,8 @@ name = "app-walk/{app}"
 run = "bash tools/test-env.sh bash tools/ci/app-walk.sh /target/app-walk/{app} {app} ${T_INPUT_WALK:+--only-walk \"$T_INPUT_WALK\"}"
 # The apps it walks are built from the tree with the session build's own `tilolang`, the one that
 # build's runtime runs, and the runtime packages they start (Bun) are built for it.
-needs = ["font-seed", "nested-session", "runtime-package-bun"]
-env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_NESTED_SESSION_ON_T = "1", TILO_WALK_RUNTIME_PACKAGES = "/target/runtime-packages" }
+needs = ["font-seed", "nested-session", "runtime-package-bun-x86_64"]
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_NESTED_SESSION_ON_T = "1", TILO_WALK_RUNTIME_PACKAGES = "/target/os/x86_64/runtime-packages" }
 requires = ["arch=x86_64"]
 isolation = "vm"
 outputs = ["/target/app-walk/{app}/**"]
@@ -8617,8 +8609,8 @@ name = "app-walk/apps/{walk}"
 run = "bash tools/test-env.sh bash tools/ci/app-walk.sh /target/app-walk/apps/{walk} apps --only-walk {walk} ${T_INPUT_WALK:+--only-walk \"$T_INPUT_WALK\"}"
 # The walk's apps are built with the session build's own `tilolang`, and the runtime packages they
 # start (Bun) for its session, as the family's above.
-needs = ["font-seed", "nested-session", "runtime-package-bun"]
-env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_NESTED_SESSION_ON_T = "1", TILO_WALK_RUNTIME_PACKAGES = "/target/runtime-packages" }
+needs = ["font-seed", "nested-session", "runtime-package-bun-x86_64"]
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_NESTED_SESSION_BUILD = "/target/nested-session", TILO_NESTED_SESSION_ON_T = "1", TILO_WALK_RUNTIME_PACKAGES = "/target/os/x86_64/runtime-packages" }
 requires = ["arch=x86_64"]
 isolation = "vm"
 outputs = ["/target/app-walk/apps/{walk}/**"]

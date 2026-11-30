@@ -381,6 +381,11 @@ load_given() {
         if [[ ! -d $TILO_COMPILED/chromium-engine && -d $os/chromium/chromium-engine ]]; then
           export TILO_CHROMIUM_ENGINE=$os/chromium
         fi
+        # The language runtimes the app set names, each staged by its own check
+        # (runtime-package-<name>-ARCH), which this action needs then.
+        if [[ -d $os/runtime-packages ]]; then
+          export TILO_LANGUAGE_RUNTIMES=$os/runtime-packages
+        fi
         continue ;;
       component-files)
         [[ -n ${TILO_COMPILED:-} ]] || die "component-files is installed from the compiled tree: give compiled before it"

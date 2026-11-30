@@ -43,6 +43,17 @@
 #       provides. BIN_DIR also holds the SDK's native part, built beside the
 #       packing tools (`cargo build -p tilo-sdk-node-native
 #       -p tilo-sdk-python-native -p tilo-automerge-isolate`).
+#
+#   runtime_package_stage NAME BIN_DIR OUT
+#       What runtime_package_build bundles, unsealed: OUT/bin/ (the
+#       interpreter), the SDK's include beside it, and OUT/provides. A build
+#       that seals elsewhere, with a publisher this one never holds, takes it
+#       from here: the image, sealing with its runtime publisher, and a walk's
+#       session, sealing with its own.
+#
+#   runtime_package_seal NAME TREE BUNDLE_BIN BIN_DIR IDENTITY OUT [VERSION]
+#       Seal TREE, as runtime_package_stage left it, as the signed runtime
+#       bundle and the full registry package OUT/NAME.tapp.
 # ---------------------------------------------------------------------------
 runtime_package_die() {
     printf 'runtime packages: %s\n' "$*" >&2
@@ -361,4 +372,51 @@ runtime_package_build() {
         "$out/runtime-package/language/$name" >/dev/null \
         || runtime_package_die "could not seal the $name runtime package"
     runtime_package_provides "$name"
+}
+
+runtime_package_stage() {
+    local name=$1 bin_dir=$2 out=$3 repo archive work arch include
+    repo=$(runtime_package_repo)
+    arch=$(uname -m)
+    archive=$(runtime_package_fetch "$repo" "$(runtime_package_asset "$name" "$arch")") || return 1
+    work=$(mktemp -d "${TMPDIR:-/tmp}/tilo-runtime-stage-$name.XXXXXX")
+    runtime_package_extract "$archive" "$work/extract" \
+        && runtime_package_interpreter "$name" "$arch" "$work/extract" "$work/root" \
+        && include=$(runtime_package_sdk "$name" "$repo" "$bin_dir" "$work/extract" "$work") \
+        || { rm -rf -- "$work"; runtime_package_die "could not stage the $name runtime"; }
+    rm -rf -- "$out"
+    mkdir -p "$out"
+    cp -a "$work/root/bin" "$out/bin"
+    cp -a "$include" "$out/${include##*/}"
+    rm -rf -- "$work"
+    runtime_package_provides "$name" >"$out/provides"
+}
+
+runtime_package_seal() {
+    local name=$1 tree=$2 bundle_bin=$3 bin_dir=$4 identity=$5 out=$6 version=${7:-}
+    local repo provides work dir includes=()
+    repo=$(runtime_package_repo)
+    [[ -f $tree/provides ]] \
+        || runtime_package_die "no staged $name runtime at $tree: stage it with runtime_package_stage (t: runtime-package-$name-<arch>)"
+    provides=$(<"$tree/provides")
+    [[ $provides == "$(runtime_package_provides "$name")" ]] \
+        || runtime_package_die "the staged $name runtime is $provides, this tree packs $(runtime_package_provides "$name")"
+    [ -n "$version" ] || version=$(runtime_package_release "$name")
+    for dir in "$tree"/*/; do
+        dir=${dir%/}
+        [[ ${dir##*/} == bin ]] || includes+=(--include "$dir")
+    done
+    work=$(mktemp -d "${TMPDIR:-/tmp}/tilo-runtime-seal-$name.XXXXXX")
+    "$bundle_bin" build --binaries-only --version "${provides#*/}" --out "$work/bundle" \
+        --include-bin "$tree/bin"/* --identity "$identity" "${includes[@]}" >/dev/null \
+        && PACK_RUNTIME_KEEP_FULL=1 "$repo/tools/apps/pack-runtime-package.sh" "$work/bundle" \
+            "$(runtime_package_id "$name")" "$(runtime_package_title "$name")" "$version" \
+            "$identity" "$bin_dir" "$work/package" >/dev/null \
+        || { rm -rf -- "$work"; runtime_package_die "could not seal the $name runtime package"; }
+    set -- "$work/package"/full-*.tapp
+    [[ $# == 1 && -f $1 ]] \
+        || { rm -rf -- "$work"; runtime_package_die "sealing the $name runtime made no full package"; }
+    mkdir -p "$out"
+    cp "$1" "$out/$name.tapp"
+    rm -rf -- "$work"
 }
