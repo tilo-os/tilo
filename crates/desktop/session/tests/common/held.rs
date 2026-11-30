@@ -215,6 +215,13 @@ pub fn workspace_founded_on_this_device_then(
         )
         .await
         .expect("this device's own workspace service opens");
+        // The person's own workspace first: its governance names this device as the one that
+        // founds theirs, which every make here is decided against.
+        tilo_workspace_service::workspaces::person_workspace::found_named_by_the_fixture(
+            service.workspaces(),
+        )
+        .await
+        .expect("this device founds the person's own workspace");
         let invitation = service
             .place_own_workspace(workspace, name, cert)
             .await
