@@ -361,12 +361,15 @@ check(await click(second, 'first-screen-back') && await until(second, `document.
   '2. back in the second tab: it is back at the start', await pageText(second));
 check(await until(tab, `document.documentElement.dataset.firstScreen === ''`, stepLimit(3)), '2. back in the second tab: the first tab is back at the start too',
   JSON.stringify({first: await tab.evaluate(`({screen: document.documentElement.dataset.firstScreen ?? null, kept: localStorage.getItem('tilo-setup')})`).catch(() => null)}));
-await close(second);
 // Copy again in the first tab (a fresh code), then close it and reopen. It
 // offers the prompt again at the start, which is the state the copy is made
-// on: a tab still on the step it was at copies that step's code.
-check(await until(tab, `document.documentElement.dataset.firstScreen === '' && document.getElementById('first-screen')?.dataset.setup === 'ready'`, stepLimit(3)),
+// on: a tab still on the step it was at copies that step's code. The prompt is
+// the one the second tab makes, so that tab stays open until it is on the
+// first: a machine slow enough for the make outlasts the close of the tab
+// making it.
+check(await until(tab, `document.documentElement.dataset.firstScreen === '' && document.getElementById('first-screen')?.dataset.setup === 'ready'`, stepLimit(6)),
   '2. the first tab offers the start again, which the next copy is made on', JSON.stringify(await where(tab)));
+await close(second);
 // What the person pastes: the clipboard, or (where this browser will not
 // read it back to the harness in a tab that was behind another) the prompt
 // the page shows once it says it copied it; case 2 proved those are one.
@@ -375,6 +378,10 @@ const promptB = readB ?? await until(tab, `document.getElementById('first-screen
   && document.getElementById('first-screen-prompt').textContent`, stepLimit(1));
 report.promptBFrom = readB ? 'clipboard' : 'screen';
 check(codeOf(promptB) && promptB !== prompt, '2. a new copy after Back is a fresh code');
+// Nothing after this can be set up without that code, and running a login on
+// none makes the computer ask for an approval no tab is showing: stop where
+// the walk did, rather than spend its minutes on a question already answered.
+if (!codeOf(promptB)) await finish();
 await close(tab);
 
 // 3. Agent installing while the tab is closed: it waits for this browser to approve it.
