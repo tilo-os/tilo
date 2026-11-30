@@ -590,3 +590,35 @@ fn the_home_folder_is_asked_with_the_callers_grant_and_a_caller_without_one_find
         );
     });
 }
+
+/// A window on the person's layout is found by what the shell calls it: the agent opens Sheets,
+/// its window reaches the person's layout, and the person's palette finds that window through the
+/// daemon, and activates it when chosen.
+#[test]
+fn a_window_on_the_persons_layout_is_found_by_its_name() {
+    use tilo_workspace_records::search::FOUND_WINDOW;
+    host::run_with(&["sheets"], |host| async move {
+        let agent = host.agent();
+        let (opened, failed) =
+            crate::language::agent_fixture::act(&agent, "sheets#open", json!({})).await;
+        assert!(!failed, "the agent opens Sheets: {opened}");
+        let (palette, caller) = (palette(&host), host.caller());
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        let window = loop {
+            let found = looked(&palette, &caller, "sheets").await;
+            if let Some(window) = found.into_iter().find(|found| found.kind == FOUND_WINDOW) {
+                break window;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the Sheets window is never found by its name"
+            );
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        assert_eq!(window.open.as_deref(), Some("activate"), "{window:?}");
+        assert!(
+            window.arguments.contains_key("window"),
+            "it names the window it activates: {window:?}"
+        );
+    });
+}
