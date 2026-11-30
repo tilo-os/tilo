@@ -388,8 +388,57 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
             }
         }
     }
-    ui.Section("Add an account") {
-        if form {
+    ui.Section("Connect an account") {
+        if cloud_kind == "icloud-account" {
+            ui.Text(
+                "iCloud Mail and Calendar take an app-specific password. Make one on Apple's account page under Sign-In and Security, then paste it here.",
+                role: .caption,
+                secondary: true,
+            )
+            row(gap: .related, align: .center, wrap: true) {
+                ui.TextInput(
+                    bind: address,
+                    placeholder: "Apple ID email address",
+                    fill,
+                )
+                ui.TextInput(
+                    bind: password,
+                    placeholder: "App-specific password",
+                    secret: true,
+                    fill,
+                )
+            }
+            row(gap: .related, align: .center, wrap: true) {
+                ui.Button("Cancel") {
+                    on press: set(cloud_kind, "")
+                        .then(set(address, ""))
+                        .then(set(password, ""))
+                }
+                ui.Button("Add account", role: .primary) {
+                    on press: accounts
+                        .add_mail(
+                            address: address,
+                            displayName: address,
+                            username: address,
+                            incomingHost: "imap.mail.me.com",
+                            incomingPort: 993,
+                            outgoingHost: "smtp.mail.me.com",
+                            outgoingPort: 587,
+                            password: password,
+                            services: .some(
+                                accounts.AccountServices(
+                                    mail: true,
+                                    calendar: true,
+                                    files: false,
+                                ),
+                            ),
+                        )
+                        .then(set(cloud_kind, ""))
+                        .then(set(address, ""))
+                        .then(set(password, ""))
+                }
+            }
+        } else if form {
             ui.Text(
                 if editing == "" {
                     "An account's password is sealed in this workspace's vault. Every member reads the account, and nobody reads its password back."
@@ -606,6 +655,29 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
                 role: .caption,
                 secondary: true,
             )
+            row(gap: .related, align: .center, wrap: true) {
+                if kind == .none {
+                    // iCloud brings the account's mail and calendars from one Apple ID and its
+                    // app-specific password, the one provider with a sign-in of its own.
+                    ui.Button("iCloud", icon: .cloud) {
+                        on press: set(editing, "")
+                            .then(set(cloud_kind, "icloud-account"))
+                            .then(set(address, ""))
+                            .then(set(password, ""))
+                    }
+                }
+                ui.Button("Connect", icon: .plus) {
+                    on press: set(editing, "")
+                        .then(set(name, ""))
+                        .then(set(address, ""))
+                        .then(set(username, ""))
+                        .then(set(incoming, ""))
+                        .then(set(outgoing, ""))
+                        .then(set(password, ""))
+                        .then(set(identities, ""))
+                        .then(set(form, true))
+                }
+            }
             ui.MenuButton(
                 if kind == .calendar { "Add a calendar account" } else { "Add an account" },
                 icon: .plus,
@@ -688,7 +760,8 @@ template view accounts_pane(kind: Option<accounts.AccountKind> = .none) {
             }
         }
     }
-    if cloud_kind != "" {
+    // An iCloud account's own form stands above; every other cloud kind has this one.
+    if cloud_kind != "" and cloud_kind != "icloud-account" {
         ui.Section(
             if cloud_kind == "nextcloud" {
                 "Connect a Nextcloud server"

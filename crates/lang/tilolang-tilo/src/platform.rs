@@ -745,6 +745,26 @@ fn settings_types() -> Result<Vec<(String, String)>, String> {
         .collect()
 }
 
+/// The settings section a read names by `field`: where the section is published on this device
+/// (with [`DEVICE_KEY`] where the device's key goes, as the sections' surface names it) and the
+/// type its kind reads as. A section is named as its kind names it (`settings.power`) or as the
+/// sections' surface names it (`power`). `None` when `field` names no section of the document.
+#[must_use]
+pub fn section_root(field: &str) -> Option<(String, String)> {
+    let bare = field.strip_prefix("settings.").unwrap_or(field);
+    let published = settings_roots()
+        .ok()?
+        .into_iter()
+        .find(|(name, kind, _)| name == bare || kind == field || kind == bare)?
+        .2;
+    let ty = settings_types()
+        .ok()?
+        .into_iter()
+        .find(|(at, _)| at == &published)?
+        .1;
+    Some((published, ty))
+}
+
 /// The types whose records a view lists with a query (`query(invocations.Invocation)`), each as
 /// the view's type names it (`tilo.invocations#Invocation`), with the app and the record its
 /// listing is read from: what the host follows for a view that lists them

@@ -317,6 +317,142 @@ fn a_tall_pane_scrolls_in_a_short_window() {
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
+/// The settings list down the side scrolls by the wheel: its rows run past the window, and a wheel
+/// over a row brings the places above the one it opened on into view.
+#[test]
+fn the_settings_sidebar_scrolls_by_wheel() {
+    const WINDOW: (u32, u32) = (1280, 800);
+    let mut window = open(WINDOW, tilo_ui_base::Theme::light());
+    settle(&mut window);
+
+    // Where a place's row stands now, when it is drawn inside the window.
+    let place = |window: &Window, name: &str| {
+        accessible(window)
+            .into_iter()
+            .find(|node| {
+                node.role == tilo_ui_base::a11y::Role::TreeItem
+                    && node.name.as_deref() == Some(name)
+            })
+            .and_then(|node| node.bounds)
+    };
+    let front = |window: &Window, name: &str| {
+        place(window, name)
+            .is_some_and(|b| b.y0 >= -0.5 && b.y1 <= f64::from(WINDOW.1) + 0.5 && b.x0 >= -0.5)
+    };
+    assert!(
+        front(&window, "Appearance"),
+        "the window opens on Appearance, drawn in the sidebar: {:?}",
+        said(&window)
+    );
+    // Connectivity stands above the place the list opened on: a wheel up at the sidebar brings it.
+    assert!(
+        !front(&window, "Network"),
+        "Network starts past the sidebar's head: {:?}",
+        place(&window, "Network")
+    );
+    let at = place(&window, "Appearance").expect("Appearance's row");
+    let (x, y) = (f64::midpoint(at.x0, at.x1), f64::midpoint(at.y0, at.y1));
+    window.harness.dispatch_to_root_with(
+        &tilo_ui_base::synthetic_input::cursor_moved(x, y),
+        &ui::winit::event::Modifiers::default(),
+    );
+    window.harness.relayout();
+    for _ in 0..6 {
+        window.harness.dispatch_to_root_with(
+            &tilo_ui_base::synthetic_input::mouse_wheel(0.0, 4.0),
+            &ui::winit::event::Modifiers::default(),
+        );
+        window.harness.relayout();
+    }
+    settle(&mut window);
+    assert!(
+        front(&window, "Network"),
+        "the wheel brings Network into the sidebar: {:?}",
+        place(&window, "Network")
+    );
+}
+
+/// Settings' own `read` answers a section by the name a read gives it, as the API reads the
+/// document the panes set: the values its actions keep, whole and section by section.
+#[test]
+fn a_settings_section_reads_by_its_name() {
+    use tilolang_tilo::runtime::Actor;
+    use tilolang_tilo::runtime::ids::MemberId;
+
+    let window = open((1280, 800), tilo_ui_base::Theme::light());
+    let (published, ty) =
+        tilolang_tilo::platform::section_root("power").expect("the power section");
+    set_reading(
+        &window,
+        &published,
+        &ty,
+        r#"{"suspend_minutes":30,"battery_suspend_minutes":45}"#,
+    );
+    let host = window.instance.host().expect("the window runs an instance");
+    let root_ty = host
+        .package("so.tilo.settings")
+        .expect("the app is loaded")
+        .meta
+        .types
+        .iter()
+        .find(|declared| declared.name == "Settings")
+        .expect("the window's root")
+        .id
+        .clone();
+    let root = host
+        .root_resource("so.tilo.settings", &root_ty)
+        .expect("the window's root resource");
+    let reader = Actor::from(MemberId::person(support::PERSON));
+    let reads = host.reads_for(&reader);
+    let published_root = tilolang_tilo::naming::resource_id("so.tilo.settings", &root.id_string());
+    for field in ["settings.power", "power"] {
+        let ask = tilolang_tilo::ReadAsk {
+            item: Some(published_root.clone()),
+            field: Some(field.to_owned()),
+            ..tilolang_tilo::ReadAsk::default()
+        };
+        let read = host
+            .read_resource(&ask, &reads)
+            .unwrap_or_else(|why| panic!("the read by {field:?}: {why}"));
+        assert_eq!(read["suspend_minutes"], 30, "read by {field:?}: {read}");
+        assert_eq!(
+            read["battery_suspend_minutes"], 45,
+            "read by {field:?}: {read}"
+        );
+    }
+}
+
+/// This device's display pane offers its display's scale, drawn from the snapshot the compositor
+/// publishes: a machine with a screen says how large it draws, and does not show an empty page.
+#[test]
+fn the_displays_pane_offers_the_screens_scale() {
+    let mut window = open((1280, 800), tilo_ui_base::Theme::light());
+    set_reading(
+        &window,
+        "session:displays",
+        "so.tilo.device#Displays",
+        r#"{"displays":[{"connector":"eDP-1","name":"Built-in screen","brightness":null,
+             "backlight":false,
+             "colour":{"max_luminance_nits":100.0,"supports_pq_output":false,
+                       "supports_hlg_output":false,"bt2020_gamut":false},
+             "x":0,"y":0,"width":1280,"height":800,"scale":1.0,"transform":"normal",
+             "primary":true,"bar_reached":false,"bar_covered":false,"dock_reached":false,
+             "dock_covered":false,"mode":null,"modes":[],"hdr":false,"hdr_on":false,
+             "sink_hdr":false,"hdr_unavailable":null,"sdr_brightness_nits":100,
+             "vrr":false,"vrr_on":false,"sink_vrr":false,"vrr_unavailable":null,
+             "colour_profile":null,"colour_profiles":[]}],
+            "mode":"extend","pending":0,"pending_until_unix_ms":null,"focused":"eDP-1",
+            "level":null,"ambient_sensor":false,"bar_reached":false,"bar_covered":false,
+            "dock_reached":false,"dock_covered":false,"trusted_tools":[]}"#,
+    );
+    open_pane(&mut window, "displays");
+    assert!(
+        shows(&window, "Scale"),
+        "the display's scale is offered: {:?}",
+        said(&window)
+    );
+}
+
 /// The content pane's scroll: how far it stands scrolled, how tall its viewport is, and how tall
 /// what it holds is.
 fn content_scroll(window: &Window) -> (f64, f64, f64) {

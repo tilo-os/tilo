@@ -567,15 +567,27 @@ impl Host {
             .filter_map(|spec| declared.fields.iter().find(|field| field.id == spec.id))
             .map(|field| field.name.as_str())
             .collect();
+        let options = tilolang_runtime::project::ProjectOptions {
+            max_items: READ_ITEMS,
+            max_text_chars: READ_TEXT_CHARS,
+            depth: 1,
+        };
         let paged = match ask.field.as_deref() {
-            Some(field) => Some(*collections.iter().find(|name| **name == field).ok_or_else(
-                || {
-                    format!(
+            Some(field) => {
+                if let Some(collection) = collections.iter().find(|name| **name == field) {
+                    Some(*collection)
+                } else if let Some(section) = self.section_reading(app, field, reads, options) {
+                    // Settings' root keeps no fields of its own: the document is the sections,
+                    // each published as its own resource, so a `field` naming one
+                    // (`settings.power`, `power`) reads that section.
+                    return Ok(section);
+                } else {
+                    return Err(format!(
                         "`{field}` is no collection of `{item}`; its collections are: {}",
                         collections.join(", ")
-                    )
-                },
-            )?),
+                    ));
+                }
+            }
             None if ask.pages() => match collections.as_slice() {
                 [only] => Some(*only),
                 _ => {
@@ -588,11 +600,6 @@ impl Host {
             None => None,
         };
         let runtime = self.runtime();
-        let options = tilolang_runtime::project::ProjectOptions {
-            max_items: READ_ITEMS,
-            max_text_chars: READ_TEXT_CHARS,
-            depth: 1,
-        };
         let mut fields = serde_json::Map::new();
         for field in &declared.fields {
             let shown = if collections.contains(&field.name.as_str()) {
@@ -627,6 +634,52 @@ impl Host {
             out.insert("created".into(), self.created_json(&at, reads));
         }
         Ok(read)
+    }
+
+    /// What a section of Settings' document holds, when a read of the app's root names one by
+    /// `field` (`settings.power`, or `power` as the sections' surface names it): the section's
+    /// resource on this device, its fields as the document keeps them. `None` for an app that is
+    /// not Settings, and for a `field` that names no section.
+    fn section_reading(
+        &self,
+        app: &str,
+        field: &str,
+        reads: &dyn Fn(&ResourceRef) -> bool,
+        options: tilolang_runtime::project::ProjectOptions,
+    ) -> Option<Json> {
+        if app != tilo_actions::remote::settings_resources::APP {
+            return None;
+        }
+        let (published, ty) = crate::platform::section_root(field)?;
+        let at = ResourceRef::parse_id(&published, ty)?;
+        if !reads(&at) {
+            return None;
+        }
+        // The sections' surface types each section, whether or not its package is one this host
+        // runs: a window reads the person's and the device's settings without running Settings.
+        let sections = crate::platform::platform_package(crate::platform::SECTIONS_APP).ok()?;
+        let name = at.ty.rsplit('#').next()?;
+        let declared = sections
+            .types
+            .iter()
+            .find(|declared| declared.name == name)?;
+        let specs = self.runtime().field_specs(&at.ty)?;
+        let runtime = self.runtime();
+        let mut fields = serde_json::Map::new();
+        for field in &declared.fields {
+            if specs.iter().any(|spec| {
+                spec.id == field.id && spec.kind == tilolang_runtime::meta::FieldKind::Collection
+            }) {
+                continue;
+            }
+            let Ok(value) = runtime.read(&at, &field.id) else {
+                continue;
+            };
+            let mut shown = runtime.project_with(&value, options);
+            withheld(&mut shown, self, reads);
+            fields.insert(field.name.clone(), shown);
+        }
+        Some(Json::Object(fields))
     }
 
     /// `at` whole, as the system's Export saves a resource no app says how to export: what a
