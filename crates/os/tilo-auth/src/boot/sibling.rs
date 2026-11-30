@@ -264,7 +264,7 @@ pub async fn unlock(runner: &Real, device: &Path) -> Result<()> {
         &token.material,
     )?)?;
     let boot_id = boot_id(Path::new("/proc/sys/kernel/random/boot_id"))?;
-    let _network = match network::Network::up(runner, &material.networks) {
+    let brought_up = match network::Network::up(runner, &material.networks) {
         Ok(network) => Some(network),
         Err(error) => {
             say(&format!("could not bring up the network: {error:#}"));
@@ -273,7 +273,7 @@ pub async fn unlock(runner: &Real, device: &Path) -> Result<()> {
     };
     // The peer-network endpoint takes the machine's routes and name servers as it opens, so it
     // waits for the network it just started; with none, it still asks over what there is.
-    if _network.is_some() {
+    if brought_up.is_some() {
         let reach = network::settle(Duration::from_secs(60)).await;
         say(&format!("the network gave this machine {}", reach.describe()));
     }

@@ -20,8 +20,6 @@ struct Word {
     /// The box the words themselves are drawn in: a text laid out wider than its words keeps
     /// empty room at its end, which nothing it says covers.
     ink: Rect,
-    /// The inspection path of the node that drew it, to find that ink.
-    path: String,
     keys: Vec<String>,
     widget: String,
     id: Option<String>,
@@ -64,7 +62,6 @@ pub fn text_on_text(
             text: words(&label.text),
             at: rect(label.rect),
             ink: rect(label.rect),
-            path: String::new(),
             keys: Vec::new(),
             widget: label.widget.to_owned(),
             id: None,
@@ -221,61 +218,13 @@ impl Collecting<'_> {
         }
         let pushed = node.test_id.clone().map(|id| self.keys.push(id)).is_some();
         if is_text(node) {
-            let shown = Rect::new(
-                inside.x0,
-                inside.y0 + self.top,
-                inside.x1,
-                inside.y1 + self.top,
-            );
-            if has_area(shown) {
-                let grounds = self
-                    .grounds
-                    .iter()
-                    .filter(|(_, ground)| covers(*ground, shown))
-                    .copied()
-                    .collect();
-                self.out.push(Word {
-                    text: words_of(node),
-                    at: shown,
-                    ink: ink_of(&node.path, shown, self.ink),
-                    path: node.path.clone(),
-                    keys: self.keys.iter().rev().cloned().collect(),
-                    widget: node.widget.clone(),
-                    id: node.test_id.clone(),
-                    grounds,
-                    order: 0,
-                    glyph: false,
-                });
-            }
+            let measured = self.ink;
+            let ink = |shown| ink_of(&node.path, shown, measured);
+            self.word(node, inside, words_of(node), ink, false);
         } else if node.widget == GLYPH {
             // A glyph is drawn like a word and read against words: a label that paints over one
             // covers what a person is reading, as a label over another word does.
-            let shown = Rect::new(
-                inside.x0,
-                inside.y0 + self.top,
-                inside.x1,
-                inside.y1 + self.top,
-            );
-            if has_area(shown) {
-                let grounds = self
-                    .grounds
-                    .iter()
-                    .filter(|(_, ground)| covers(*ground, shown))
-                    .copied()
-                    .collect();
-                self.out.push(Word {
-                    text: String::new(),
-                    at: shown,
-                    ink: shown,
-                    path: node.path.clone(),
-                    keys: self.keys.iter().rev().cloned().collect(),
-                    widget: node.widget.clone(),
-                    id: node.test_id.clone(),
-                    grounds,
-                    order: 0,
-                    glyph: true,
-                });
-            }
+            self.word(node, inside, String::new(), |shown| shown, true);
         } else {
             let mut inner = clip;
             if let Some(child_clip) = node.child_clip {
@@ -322,5 +271,45 @@ fn said(word: &Word) -> String {
         (true, _) => word.widget.clone(),
         (false, false) => format!("{} \"{kept}\"", word.widget),
         (false, true) => format!("{} \"{kept}…\"", word.widget),
+    }
+}
+
+impl Collecting<'_> {
+    /// Keep the word or glyph `node` draws in `inside`, where the window shows it, read against
+    /// the grounds that cover it there.
+    fn word(
+        &mut self,
+        node: &InspectionNode,
+        inside: Rect,
+        text: String,
+        ink: impl Fn(Rect) -> Rect,
+        glyph: bool,
+    ) {
+        let shown = Rect::new(
+            inside.x0,
+            inside.y0 + self.top,
+            inside.x1,
+            inside.y1 + self.top,
+        );
+        if !has_area(shown) {
+            return;
+        }
+        let grounds = self
+            .grounds
+            .iter()
+            .filter(|(_, ground)| covers(*ground, shown))
+            .copied()
+            .collect();
+        self.out.push(Word {
+            text,
+            at: shown,
+            ink: ink(shown),
+            keys: self.keys.iter().rev().cloned().collect(),
+            widget: node.widget.clone(),
+            id: node.test_id.clone(),
+            grounds,
+            order: 0,
+            glyph,
+        });
     }
 }

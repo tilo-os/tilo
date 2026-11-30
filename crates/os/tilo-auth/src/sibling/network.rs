@@ -57,14 +57,19 @@ impl Reach {
 /// Waits up to `within` for the network the unlock started to give the machine a way out, and
 /// says what it has when it stops waiting.
 pub async fn settle(within: std::time::Duration) -> Reach {
-    let deadline = tokio::time::Instant::now() + within;
-    loop {
-        let reach = Reach::read(Path::new("/proc/net"), Path::new("/etc/resolv.conf"));
-        if reach.ready() || tokio::time::Instant::now() >= deadline {
-            return reach;
+    let read = || Reach::read(Path::new("/proc/net"), Path::new("/etc/resolv.conf"));
+    let ready = async {
+        loop {
+            let reach = read();
+            if reach.ready() {
+                return reach;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    }
+    };
+    tokio::time::timeout(within, ready)
+        .await
+        .unwrap_or_else(|_| read())
 }
 
 pub struct Network<'a> {
