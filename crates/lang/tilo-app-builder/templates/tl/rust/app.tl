@@ -25,7 +25,7 @@ default view tally for Tally
 op "spell"
 
 /// Add one to the count.
-primary action increment(t: Tally) (icon: .plus, did: "added one") {
+action increment(t: Tally) (icon: .plus, did: "added one") {
     t.count += 1
 }
 
