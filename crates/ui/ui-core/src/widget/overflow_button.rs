@@ -158,6 +158,12 @@ impl OverflowButton {
         self.requested.replace(false)
     }
 
+    /// Ask the API to open, as a press on it does: what an assistive technology's or an agent's
+    /// activation runs.
+    pub fn request_open(&self) {
+        self.requested.set(true);
+    }
+
     /// Open the menu with `items` — one per control that did not fit, in the
     /// row's order — anchored at the button, inside `viewport`.
     pub fn open(&mut self, items: Vec<MenuItem>, viewport: Rect) {

@@ -756,6 +756,11 @@ const MORE_TARGET: &str = "nav-more:";
 /// number says the segment after the base, and the row's pick never names an action.
 const VIEW_PICK_BASE: usize = 1 << 20;
 
+/// The action target of a column's "…" itself: a press opens the menu, as a click on the button
+/// does. The button's node stands in the window's tree under this stable target, so a reader, a
+/// walk and an agent press it by name wherever its composition draws it.
+const MORE_OPEN_TARGET: &str = "nav-more-open:";
+
 impl Widget for InertPart {
     fn build_layout(
         &mut self,
@@ -3657,6 +3662,7 @@ impl Widget for NavShell {
                     resize
                         .into_iter()
                         .chain(self.sheet_accessibility())
+                        .chain(self.more_buttons())
                         .chain(self.more_accessibility())
                         .collect(),
                 ),
@@ -3672,6 +3678,26 @@ impl Widget for NavShell {
     ) -> bool {
         if target == self.sheet_target() {
             return self.perform_sheet_action(action);
+        }
+        // The column's "…" itself: a press on it opens its menu, as a click on the button does.
+        if let Some(column) = target
+            .strip_prefix(MORE_OPEN_TARGET)
+            .and_then(|key| Column::ALL.into_iter().find(|column| column.key() == key))
+        {
+            if !matches!(action, tilo_ui_base::a11y::Action::Activate) {
+                return false;
+            }
+            let Some(header) = self.headers.get_mut(column.index()) else {
+                return false;
+            };
+            if header.more.is_open() {
+                header.more.close();
+            } else {
+                header.more.request_open();
+                self.open_more_menus();
+            }
+            self.paint_dirty = true;
+            return true;
         }
         if let Some(ran) = self.more_action(target, action, state, path) {
             return ran;
@@ -4260,6 +4286,40 @@ mod component;
 pub use component::NavShellProps;
 
 impl NavShell {
+    /// Each column's "…" that stands in its row, as the node a reader, a walk and an agent press
+    /// to open it: named for the page whose actions it opens, carrying the stable target
+    /// [`MORE_OPEN_TARGET`] names, and, while the menu is up, the commands behind it. The button
+    /// paints outside the widget tree the other controls stand in, so it is named here.
+    ///
+    /// The page's name is part of its name because that "…" is not the only one on screen: a row
+    /// or a card drawn inside the page has a "…" of its own, and pressing "More actions" alone
+    /// would find the first either way — as a reader, a walk and an agent all do.
+    fn more_buttons(&self) -> Vec<tilo_ui_base::a11y::AccessNode> {
+        let mut nodes = Vec::new();
+        for column in Column::ALL {
+            let header = at(&self.headers, column);
+            if !header.more.is_shown() || !self.laid_out_parts.contains(&Part::More(column)) {
+                continue;
+            }
+            if let Some(mut node) = header.more.accessibility() {
+                if let Some(title) = header
+                    .title
+                    .title
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|title| !title.is_empty())
+                {
+                    node = node.with_name(format!(
+                        "{} {title}",
+                        tilo_ui_base::i18n::widget_text("window-toolbar-more")
+                    ));
+                }
+                nodes.push(node.with_action_target(format!("{MORE_OPEN_TARGET}{}", column.key())));
+            }
+        }
+        nodes
+    }
+
     /// The commands behind each column's "…" while its menu is shut: what a row did not give
     /// room is named there for a screen reader, an agent and a tool that presses it by name,
     /// exactly as it is once the menu opens. They stand nowhere until it opens.

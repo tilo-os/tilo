@@ -101,6 +101,17 @@ tilo_test_env::scenario! {
                 && names.iter().any(|name| name == "Five" || name == "Six"),
             "the closed menu's actions are named behind the bar's More: {names:?}"
         );
+        // The "…" itself is one of the window's controls: a reader, a walk and an agent press it
+        // by name to open the menu, wherever its composition draws the button. It says the page
+        // whose actions it opens, since a page may draw a "…" of its own inside.
+        let more = format!(
+            "{} Inbox",
+            tilo_ui_base::i18n::widget_text("window-toolbar-more")
+        );
+        assert!(
+            names.iter().any(|name| name == &more),
+            "the bar's More names the page it opens: {names:?}"
+        );
     }
 
     phase every_column_title_changes_in_place_and_a_bound_title_follows_its_state;
