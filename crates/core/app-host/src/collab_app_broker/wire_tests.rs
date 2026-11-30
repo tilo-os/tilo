@@ -779,7 +779,7 @@ async fn an_app_reads_through_its_certified_route_and_its_writes_are_decided_by_
                 .call(ask(handle.clone(), &write, Vec::new()))
                 .await
                 .unwrap_err();
-            assert!(denied.contains("may not change the record"), "{denied}");
+            assert!(denied.contains("may not change this record"), "{denied}");
             assert!(denied.contains(workspace.route.app_id.as_str()), "{denied}");
             assert_eq!(
                 *store.0.lock().unwrap(),

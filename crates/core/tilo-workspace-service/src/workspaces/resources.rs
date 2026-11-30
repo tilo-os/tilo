@@ -3273,49 +3273,6 @@ impl tilo_broker_core::services::ResourceServices for Workspaces {
     }
 }
 
-/// Refuse a change [`Workspaces::resource_command`] is given where the device's one reader does
-/// not let the app's caller make it: the record cannot be changed from here now, or the grants
-/// there do not allow this app what it asks.
-#[cfg(feature = "apps")]
-async fn decide_change(
-    reads: &dyn tilo_actions::remote::ResourceReads,
-    caller: &tilo_actions::remote::Caller,
-    address: &tilo_actions::remote::ResourceAddress,
-) -> Result<(), String> {
-    use tilo_actions::remote::ActionCallError;
-    match reads.may_write(caller, address).await {
-        Ok(()) => Ok(()),
-        // No reader answered the write decision: none serves at this device yet, or it cannot
-        // decide a change. The record cannot be changed from here now.
-        Err(ActionCallError::Unavailable { .. }) => {
-            Err("this record can't be changed right now".to_owned())
-        }
-        Err(refusal) => Err(format!(
-            "{} may not change this record: {refusal}",
-            address.app
-        )),
-    }
-}
-
-/// Refuse a read of a record [`Workspaces::resource_command`] is given where the device's one
-/// reader does not let the app's caller make it. One it would ask the person about reads, as
-/// opening the app asked them already.
-#[cfg(feature = "apps")]
-async fn decide_read(
-    reads: &dyn tilo_actions::remote::ResourceReads,
-    caller: &tilo_actions::remote::Caller,
-    address: &tilo_actions::remote::ResourceAddress,
-) -> Result<(), String> {
-    use tilo_actions::remote::ActionCallError;
-    match reads.may_read(caller, address).await {
-        Ok(()) | Err(ActionCallError::ConfirmationRequired(_)) => Ok(()),
-        Err(refusal) => Err(format!(
-            "{} may not read its record `{}`: {refusal}",
-            address.app, address.record
-        )),
-    }
-}
-
 /// The one place a person holds in the workspace, an owner over an administrator and a role it
 /// gives beneath them.
 pub(super) fn place(owner: bool, administrator: bool, role: Option<&str>) -> Option<&str> {
@@ -3583,26 +3540,6 @@ impl Workspaces {
         context: &tilo_broker_core::services::ResourceRequestContext,
         command: collab_types::store::wire::Command,
     ) -> Result<collab_types::store::wire::Reply, String> {
-        // Who may read or change the record is decided here, in the one store, whichever
-        // transport the command came over: a route an app's process opened and one a channel
-        // opened are refused alike, and in the same words.
-        if let Some((reads, caller)) = context.deciding() {
-            let address = context.decision_address().cloned().unwrap_or_else(|| {
-                tilo_actions::remote::ResourceAddress {
-                    workspace: context.workspace_id().to_owned(),
-                    app: context.app_id().to_owned(),
-                    record: context.record().unwrap_or_default().to_owned(),
-                }
-            });
-            if command.writes() {
-                decide_change(reads, caller, &address).await?;
-            } else if matches!(
-                command,
-                collab_types::store::wire::Command::RecordChanges { .. }
-            ) {
-                decide_read(reads, caller, &address).await?;
-            }
-        }
         // Any other read of what the store's index holds is answered from the copy its last write
         // published, at once and without the store's lock, whichever transport asked.
         if !command.writes()

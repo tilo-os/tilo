@@ -3,7 +3,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use tilo_actions::remote::{Caller, ResourceReads};
+use tilo_actions::remote::{ActionCallError, Caller, ResourceAddress, ResourceReads};
 
 /// The store's answer to one resource command, once it has it.
 pub type ResourceAnswer = std::pin::Pin<
@@ -195,6 +195,67 @@ impl ResourceRequestContext {
         self.deciding
             .as_ref()
             .map(|deciding| (deciding.reads.as_ref(), &deciding.caller))
+    }
+
+    /// Refuse `command` where the device's one reader does not let this route's caller make it:
+    /// a change of the record, or a read of its changes. Every transport an app's command comes
+    /// over decides it here before any store is asked, so whether it is allowed never depends on
+    /// the transport or on which store answers it. A route no reader decides
+    /// ([`Self::deciding_with`] never set) is refused both: nobody said this app may.
+    ///
+    /// # Errors
+    ///
+    /// [`ActionCallError::Unavailable`] for a change no reader can decide now, and
+    /// [`ActionCallError::Refused`] for one it refuses, saying why in the reader's words.
+    pub async fn decide(
+        &self,
+        command: &collab_types::store::wire::Command,
+    ) -> Result<(), ActionCallError> {
+        let reads_changes = matches!(
+            command,
+            collab_types::store::wire::Command::RecordChanges { .. }
+        );
+        if !command.writes() && !reads_changes {
+            return Ok(());
+        }
+        let address = self.decided_at.clone().unwrap_or_else(|| ResourceAddress {
+            workspace: self.workspace_id.clone(),
+            app: self.app_id.clone(),
+            record: self.record.clone().unwrap_or_default(),
+        });
+        let deciding = self.deciding.as_ref();
+        if command.writes() {
+            let decided = match deciding {
+                Some(deciding) => Some(deciding.reads.may_write(&deciding.caller, &address).await),
+                None => None,
+            };
+            return match decided {
+                Some(Ok(())) => Ok(()),
+                // No reader answered the write decision: none serves at this device yet, or it
+                // cannot decide a change. The record cannot be changed from here now.
+                None | Some(Err(ActionCallError::Unavailable { .. })) => {
+                    Err(ActionCallError::Unavailable {
+                        reason: "this record can't be changed right now".into(),
+                    })
+                }
+                Some(Err(refusal)) => Err(ActionCallError::refused(format!(
+                    "{} may not change this record: {refusal}",
+                    address.app
+                ))),
+            };
+        }
+        // A read the reader would ask the person about reads, as opening the app asked already.
+        let why = match deciding {
+            Some(deciding) => match deciding.reads.may_read(&deciding.caller, &address).await {
+                Ok(()) | Err(ActionCallError::ConfirmationRequired(_)) => return Ok(()),
+                Err(refusal) => refusal.to_string(),
+            },
+            None => "this device serves no reader of records".to_owned(),
+        };
+        Err(ActionCallError::refused(format!(
+            "{} may not read its record `{}`: {why}",
+            address.app, address.record
+        )))
     }
 
     #[must_use]

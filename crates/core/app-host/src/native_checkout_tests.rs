@@ -299,8 +299,7 @@ async fn a_channel_held_to_read_another_apps_record_refuses_every_change() {
                 .await
                 .expect_err("a write is refused");
             assert!(
-                refused.to_string().contains("may not change the record")
-                    && refused.to_string().contains("changes nothing"),
+                refused.to_string().contains("may not change this record"),
                 "{refused}"
             );
             let refused = channel

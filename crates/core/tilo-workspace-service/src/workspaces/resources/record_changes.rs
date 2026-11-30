@@ -4585,8 +4585,9 @@ mod tests {
     }
 
     /// An app the workspace gave no grant is refused the same way, in the same words, whether its
-    /// own process asks over its connection or its channel asks over the broker: the store decides
-    /// both, never the transport.
+    /// own process asks over its connection or its channel asks over the broker: both are decided
+    /// by their request, before any store is asked, never by the transport. A request no reader
+    /// decides is refused both too.
     #[tokio::test(flavor = "current_thread")]
     async fn an_app_without_the_grant_is_refused_whichever_way_it_calls() {
         let dir = tempfile::tempdir().unwrap();
@@ -4615,7 +4616,11 @@ mod tests {
             if as_process {
                 context = context.of_app_process();
             }
-            let Err(changed) = workspaces.resource_command(&context, change("note")).await else {
+            let Err(changed) = context
+                .decide(&change("note"))
+                .await
+                .map_err(|e| e.to_string())
+            else {
                 panic!("an app without the grant changed a record");
             };
             assert!(
@@ -4623,7 +4628,11 @@ mod tests {
                     && changed.contains("holds no grant"),
                 "the refusal says what the grant does not allow: {changed}"
             );
-            let Err(read_back) = workspaces.resource_command(&context, read("note")).await else {
+            let Err(read_back) = context
+                .decide(&read("note"))
+                .await
+                .map_err(|e| e.to_string())
+            else {
                 panic!("an app without the grant read a record");
             };
             assert!(
@@ -4637,6 +4646,20 @@ mod tests {
             refused_by.first(),
             refused_by.last(),
             "both ways of calling are refused in the same words"
+        );
+        let undecided = ResourceRequestContext::authenticated(NOTES, &workspace, caller.clone())
+            .of_app_process()
+            .on_record("note");
+        assert!(
+            matches!(
+                undecided.decide(&change("note")).await,
+                Err(tilo_actions::remote::ActionCallError::Unavailable { .. })
+            ),
+            "a change nobody decided is not made"
+        );
+        assert!(
+            undecided.decide(&read("note")).await.is_err(),
+            "nor a read nobody decided"
         );
     }
 }

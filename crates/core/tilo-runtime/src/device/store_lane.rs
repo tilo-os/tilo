@@ -182,22 +182,8 @@ async fn answered_by_store(
     let reads = broker
         .as_ref()
         .and_then(tilo_app_host::collab_broker::AppActionBroker::record_reads);
-    // A device that serves no reader cannot say whether this app may read or change the record:
-    // the store is never asked to allow what nobody decided.
-    if reads.is_none() {
-        if command.writes() {
-            return Err(ActionCallError::Unavailable {
-                reason: "this record can't be changed right now".into(),
-            });
-        }
-        if matches!(command, Command::RecordChanges { .. }) {
-            return Err(ActionCallError::refused(
-                "this device serves no reader of records",
-            ));
-        }
-    }
-    // The person this device is, through the app: the caller the store decides its reads and
-    // changes as.
+    // The person this device is, through the app: the caller its reads and changes are decided
+    // as.
     let deciding_as = person.clone().through_app(app);
     let mut context =
         ResourceRequestContext::authenticated(app, workspace, person).of_app_process();
@@ -216,6 +202,7 @@ async fn answered_by_store(
                 .and_then(|broker| broker.founding_refusal(app, kind)),
         );
     }
+    context.decide(&command).await?;
     let changes = command.writes() && record.is_some();
     let reply = workspaces
         .resource_command(&context, command)

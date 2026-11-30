@@ -319,8 +319,7 @@ impl JoinedChannel {
     + use<> {
         let record = super::record_changes::record_of(&command, &route);
         // Who decides this route's reads and changes: the device's one reader, for the caller as
-        // it acts through the app. The store decides the command with it, as it decides every
-        // transport's.
+        // it acts through the app, as every transport's command is decided.
         let deciding = self
             .state
             .records()
@@ -345,16 +344,6 @@ impl JoinedChannel {
         let peer_id = self.peer_id;
         let writer = self.connection_id;
         async move {
-            let Some(service) = service else {
-                // A host that keeps no store keeps no record either; every record a workspace
-                // keeps is sealed, and nothing here can read one.
-                if matches!(command, collab_types::store::wire::Command::RecordSealed) {
-                    return Ok(collab_types::store::wire::Reply::Sealed { sealed: true });
-                }
-                return Err(BrokerError::failed(
-                    "this device keeps no store for apps' resources".into(),
-                ));
-            };
             let caller = current.certified_caller(&route.cluster_id, false);
             let mut context = crate::services::ResourceRequestContext::authenticated(
                 route.app_id.clone(),
@@ -373,6 +362,25 @@ impl JoinedChannel {
             if let Some(record) = record {
                 context = context.on_record(record).of_kind(resource_type);
             }
+            // A change or a read the caller may not make is refused for that, whether or not a
+            // store is here.
+            context.decide(&command).await.map_err(|refusal| {
+                BrokerError::failed(match refusal {
+                    tilo_actions::remote::ActionCallError::Refused { reason }
+                    | tilo_actions::remote::ActionCallError::Unavailable { reason } => reason,
+                    other => other.to_string(),
+                })
+            })?;
+            let Some(service) = service else {
+                // A host that keeps no store keeps no record either; every record a workspace
+                // keeps is sealed, and nothing here can read one.
+                if matches!(command, collab_types::store::wire::Command::RecordSealed) {
+                    return Ok(collab_types::store::wire::Reply::Sealed { sealed: true });
+                }
+                return Err(BrokerError::failed(
+                    "this device keeps no store for apps' resources".into(),
+                ));
+            };
             if founding {
                 context = context.refusing_founding(founding_refusal);
             }
