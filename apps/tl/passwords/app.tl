@@ -1218,7 +1218,7 @@ view vault_window(v: Vault) {
                 ui.Docked(fill: 1.0) {
                     foot: {
                         stack {
-                            std.add_entry("New item", new_item(v))
+                            std.add_entry("Add an item…", new_item(v))
                         }
                     }
                     if place == "review" or place == "transfer" {
@@ -1349,12 +1349,19 @@ view item_page(
             ui.EnumField(bind: item.kind, label: "Kind")
         }
         std.body() {
+            // Who it signs in as leads a login's fields: it is no secret, and the field writes it
+            // where it stands, as every other field of the page is written.
+            if item.kind != .note {
+                field(identity_label(item.kind)) {
+                    ui.TextInput(bind: draft_username, placeholder: "Who it signs in as", fill) {
+                        on submit(t: Text): set_username(item, t)
+                    }
+                }
+            }
             ui.PropertyList {
                 // The window hid a secret when it lost the focus: the reveal it showed goes, so
                 // the item reads "Hidden" and its control reads "Reveal" again.
                 on hidden: set(showing, .none).then(set(shown, .none))
-                // Who it signs in as is no secret and is written in its own field below, so it
-                // is not said here as well.
                 ui.Property(
                     secret_label(item.kind),
                     if let s = said { s.secret } else { "••••••••••••" },
@@ -1433,19 +1440,6 @@ view item_page(
                     if item.kind == .login {
                         ui.Button("Generate strong password", icon: .refresh) {
                             on press: generate_password(item)
-                        }
-                    }
-                }
-            }
-            if item.kind != .note {
-                section(identity_label(item.kind)) {
-                    row(gap: .related, align: .center) {
-                        ui.TextInput(
-                            bind: draft_username,
-                            placeholder: "Who it signs in as",
-                            fill,
-                        ) {
-                            on submit(t: Text): set_username(item, t)
                         }
                     }
                 }

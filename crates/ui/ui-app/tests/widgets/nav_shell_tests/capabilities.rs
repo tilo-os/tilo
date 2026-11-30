@@ -1228,3 +1228,43 @@ fn the_rows_menu_never_stands_over_its_primary() {
         }
     }
 }
+
+// A wider row never shows less than a narrower one: where the primary action and the column's
+// whole title do not fit beside each other, the primary takes the line under the row and the
+// title keeps the row. The title goes only where the row cannot hold it whole even alone.
+#[test]
+fn a_wider_row_never_loses_its_title_before_its_primary_gives_way() {
+    let theme = Theme::dark();
+    let title = "All items in the vault";
+    let needs = test_measure_title(&mut TextRenderer::new(), &theme, title, None).0;
+    let actions = || {
+        vec![
+            Box::new(
+                Button::new("new", "New item")
+                    .with_icon(Icon::Plus)
+                    .role(tilo_ui_app::widget::ButtonRole::Primary)
+                    .shortcut_hint(tilo_ui_base::platform::Shortcut::from("Ctrl+N"))
+                    .on_open(|| {}),
+            ) as Element,
+            Box::new(Button::new("more", "More").in_menu().on_open(|| {})) as Element,
+        ]
+    };
+    for width in [320, 390] {
+        let mut h = harness(
+            NavShell::new()
+                .content(TestLeaf::fill("content").boxed().0)
+                .content_header(title, actions()),
+            width,
+            700,
+            theme.clone(),
+        );
+        settle(&mut h, width, 700);
+        let shown = part_rect(&h, Part::Title(Column::Content));
+        assert!(
+            shown.width() + 1.0 >= needs,
+            "at {width} the title is gone or cut: {shown:?}"
+        );
+        let primary = part_rect(&h, Part::Action(Column::Content, 0));
+        assert!(primary.width() > 0.0, "the primary stands at {width}");
+    }
+}

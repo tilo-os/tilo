@@ -296,9 +296,18 @@ fn place_header(
     } else {
         gap + more_w
     };
+    // What gives way, first to last: the primary action takes the line under the row before the
+    // column loses its title. A title stands whole beside the primary while the two fit; where
+    // they do not, the primary moves down, and only a title the row cannot hold whole even alone
+    // goes away.
+    let title_whole = match index_of(Part::Title(column)) {
+        Some(index) => measure(ctx, index, None)?.0,
+        None => 0.0,
+    };
     let primary_line = !inputs.actions_listed
         && main_action.is_some_and(|main| {
-            full.get(main).copied().unwrap_or(0.0) + controls_width + menu_beside > avail + 0.5
+            let beside = full.get(main).copied().unwrap_or(0.0) + controls_width + menu_beside;
+            beside > avail + 0.5 || (title_whole > 0.0 && beside + gap + title_whole > avail + 0.5)
         });
     fit.primary_line = primary_line;
     // The row's menu stands beside the primary where the two fit the row together; else it
