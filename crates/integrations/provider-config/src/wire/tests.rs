@@ -596,6 +596,112 @@ fn chunk(delta: &Value, finish: &Value) -> Value {
 }
 
 #[test]
+fn a_chat_call_that_carries_no_arguments_is_a_call_with_none() {
+    for frag in [
+        json!({"index":0,"id":"call_1","function":{"name":"lookup"}}),
+        json!({"index":0,"id":"call_1","function":{"name":"lookup","arguments":""}}),
+    ] {
+        let events = [
+            chunk(&json!({"tool_calls":[frag]}), &Value::Null),
+            chunk(&json!({}), &json!("tool_calls")),
+        ];
+        let ans = read(Api::Chat, &sse(&events, false), 7, &turns()).0.unwrap();
+        let calls = ans.tool_calls().unwrap();
+        assert_eq!(
+            (calls[0].name.as_str(), &calls[0].input),
+            ("lookup", &json!({}))
+        );
+    }
+    let whole = |args: &str| {
+        json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"lookup","arguments":args}}]}}]})
+    };
+    assert_eq!(
+        chat::response(&whole(""), false)
+            .unwrap()
+            .tool_calls()
+            .unwrap()[0]
+            .input,
+        json!({})
+    );
+    assert!(chat::response(&whole("{\"count\""), false).is_err());
+}
+
+#[test]
+fn chat_calls_that_share_one_number_are_told_apart_by_their_ids() {
+    let numbered = |index: Option<u64>| {
+        let call = |id: &str, count: u64| {
+            let mut c = json!({"id":id,"type":"function","function":{"name":"lookup","arguments":format!("{{\"count\":{count}}}")}});
+            if let Some(i) = index {
+                c["index"] = json!(i);
+            }
+            c
+        };
+        [
+            chunk(
+                &json!({"role":"assistant","tool_calls":[call("call_a", 1)]}),
+                &Value::Null,
+            ),
+            chunk(
+                &json!({"role":"assistant","tool_calls":[call("call_b", 2)]}),
+                &Value::Null,
+            ),
+            chunk(&json!({}), &json!("tool_calls")),
+        ]
+    };
+    for index in [Some(0), None] {
+        let (ans, deltas) = read(Api::Chat, &sse(&numbered(index), false), 9, &turns());
+        let ans = ans.unwrap();
+        let calls = ans.tool_calls().unwrap();
+        assert_eq!(
+            (
+                calls.len(),
+                calls[0].id.as_str(),
+                &calls[0].input,
+                calls[1].id.as_str(),
+                &calls[1].input
+            ),
+            (
+                2,
+                "call_a",
+                &json!({"count": 1}),
+                "call_b",
+                &json!({"count": 2})
+            ),
+            "{index:?}"
+        );
+        assert!(deltas.contains(&Delta::CallClosed {
+            index: 1,
+            id: "call_b".into(),
+            name: "lookup".into()
+        }));
+    }
+    let split = [
+        chunk(
+            &json!({"tool_calls":[{"index":0,"id":"call_a","function":{"name":"lookup","arguments":"{}"}}]}),
+            &Value::Null,
+        ),
+        chunk(
+            &json!({"tool_calls":[{"index":0,"id":"call_b","function":{"name":"lookup","arguments":"{\"count\""}}]}),
+            &Value::Null,
+        ),
+        chunk(
+            &json!({"tool_calls":[{"index":0,"function":{"arguments":":3}"}}]}),
+            &Value::Null,
+        ),
+        chunk(&json!({}), &json!("tool_calls")),
+    ];
+    let ans = read(Api::Chat, &sse(&split, false), 11, &turns()).0.unwrap();
+    let calls = ans.tool_calls().unwrap();
+    assert_eq!((calls.len(), &calls[1].input), (2, &json!({"count": 3})));
+    let folded = json!({"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"tool_calls":[{"id":"c","type":"function","function":{"name":"lookup","arguments":"{\"count\":1}{\"count\":2}"}}]}}]});
+    let said = chat::response(&folded, false).unwrap_err().to_string();
+    assert!(
+        said.contains("call \"lookup\", 22 bytes, 2 JSON values") && !said.contains("count"),
+        "{said}"
+    );
+}
+
+#[test]
 fn a_chat_stream_assembles_split_names_and_arguments_only_at_its_finish() {
     // Some providers split a name; others restate it whole in every chunk.
     for pieces in [&["look", "up"][..], &["lookup", "lookup", ""][..]] {

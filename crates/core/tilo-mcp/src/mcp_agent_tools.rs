@@ -56,21 +56,21 @@ fn tools() -> Vec<Value> {
     [
         (
             "tilo_ls",
-            "List what is in the workspace. No path: the apps. `notes`: an app's resources, records and actions; `notes/Todo`: a note's children and actions; `notes/Todo#rename`: an action's parameters. A path is app[@window]/resource names (title, kind or key), stable across restarts; or `#12` kind: resources or actions; limit and cursor page.",
-            json!({"path":string,"kind":{"enum":["resources","actions"]},"limit":integer,"cursor":string}),
+            "List what is in the workspace (`path` or `paths: [...]` up to 8). No path: the apps. `notes`: an app's resources, records and actions; `notes/Todo`: a note's children and actions; `notes/Todo#rename`: an action's parameters. A path is app[@window]/resource names (title, kind or key), stable across restarts; or `#12` kind: resources or actions; limit and cursor page.",
+            json!({"path":string,"paths":{"type":"array","minItems":1,"maxItems":8,"items":string},"kind":{"enum":["resources","actions"]},"limit":integer,"cursor":string}),
             json!([]),
             read.clone(),
         ),
         (
             "tilo_read",
-            "Read a resource as compact text. `notes/Todo`: markdown, each block ending in the id (`^c01e`) block actions take; a long read ends with a cursor to pass back. `notes`: what the app publishes. The workspace's own records read the same way, by their app and path (`tilo.invocations/workspace`, `so.tilo.devices/devices`)",
-            json!({"path":string,"cursor":string,"max_chars":integer}),
-            json!(["path"]),
+            "Read resource(s) as compact text (`path` or `paths: [...]` up to 8). `notes/Todo`: markdown, each block ending in the id (`^c01e`) block actions take; a long read ends with a cursor to pass back. `notes`: what the app publishes. The workspace's own records read the same way, by their app and path (`tilo.invocations/workspace`, `so.tilo.devices/devices`)",
+            json!({"path":string,"paths":{"type":"array","minItems":1,"maxItems":8,"items":string},"cursor":string,"max_chars":integer}),
+            json!([]),
             read.clone(),
         ),
         (
             "tilo_do",
-            "Run an action: `{path: \"notes/Todo#append-paragraph\", args: {text: \"Buy milk\"}}`; several in order, stopping at a failure: `calls: [{path, args}, …]`. `notes#open` starts an app; `terminal#run` runs a shell `command`. Answers `ok` with the result or `failed: why`; past wait_ms (default 5000), `pending <id>` for tilo_status. An invocation_id never runs twice.",
+            "Run an action: `{path: \"notes/Todo#append-paragraph\", args: {text: \"Buy milk\"}}`; several in order, stopping at a failure: `calls: [{path, args}, …]` (chain earlier step outputs via `$1.<field>`, `$prev.<field>`, `$1.path`). `notes#open` starts an app; `terminal#run` runs a shell `command`. Answers `ok` with the result or `failed: why`; past wait_ms (default 5000), `pending <id>` for tilo_status. An invocation_id never runs twice.",
             json!({"path":string,"args":{"type":"object"},"calls":{"type":"array","minItems":1,"maxItems":MAX_CALLS,"items":call},"wait_ms":integer,"invocation_id":string}),
             json!([]),
             // Every hint is MCP's default: it may change anything, anywhere, and not idempotently.
@@ -92,8 +92,8 @@ fn tools() -> Vec<Value> {
         ),
         (
             "tilo_find",
-            "Search what you may read here, best first: `{query: \"jam\"}`, app: \"notes\". In query: in:here (this conversation), after:2026-11-10, before:…; no words needed then. Not the web or mail servers. Per hit: path, `path#action`, when said.",
-            json!({"query":string,"app":string,"limit":integer}),
+            "Search what you may read here, best first: `{query: \"jam\"}`, app: \"notes\", read: 1..5 to read top hits inline. In query: in:here (this conversation), after:2026-11-10, before:…; no words needed then. Not the web or mail servers. Per hit: path, `path#action`, when said.",
+            json!({"query":string,"app":string,"limit":integer,"read":integer}),
             json!(["query"]),
             read,
         ),

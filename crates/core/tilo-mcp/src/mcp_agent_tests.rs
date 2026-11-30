@@ -2112,3 +2112,6 @@ fn an_agents_view_of_an_app_its_workspace_serves_starts_it_and_reads_its_view() 
         );
     });
 }
+
+#[path = "mcp_turn_efficiency_tests.rs"]
+mod turn_efficiency;

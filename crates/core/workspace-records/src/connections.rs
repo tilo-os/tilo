@@ -161,6 +161,11 @@ ids! {
     LIST, LOOK, ADD, REMOVE, REFRESH, CALL, USES, BEGIN_SIGN_IN, FINISH_SIGN_IN, PROPOSE
 }
 
+/// Set a static bearer token / API key for a connection ([`SetToken`]),
+/// sealing it in the person's vault and refreshing the service's commands.
+/// The person's alone.
+pub const SET_TOKEN: &str = "set-token";
+
 /// The target of action `action` of [`RESOURCE`].
 #[must_use]
 pub fn target(action: &str) -> RemoteActionTarget {
@@ -411,6 +416,24 @@ impl std::fmt::Debug for FinishSignIn {
         // never printed.
         formatter
             .debug_struct("FinishSignIn")
+            .field("connection", &self.connection)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A static bearer token / API key to seal for a connection.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetToken {
+    pub connection: String,
+    /// The bearer token or API key sent in `Authorization: Bearer <token>`.
+    pub token: String,
+}
+
+impl std::fmt::Debug for SetToken {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("SetToken")
             .field("connection", &self.connection)
             .finish_non_exhaustive()
     }

@@ -6,6 +6,7 @@ use super::*;
 #[serde(deny_unknown_fields)]
 pub(super) struct LsArgs {
     pub(super) path: Option<String>,
+    pub(super) paths: Option<Vec<String>>,
     pub(super) kind: Option<String>,
     pub(super) limit: Option<usize>,
     pub(super) cursor: Option<String>,
@@ -14,7 +15,8 @@ pub(super) struct LsArgs {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ReadArgs {
-    pub(super) path: String,
+    pub(super) path: Option<String>,
+    pub(super) paths: Option<Vec<String>>,
     pub(super) cursor: Option<String>,
     pub(super) max_chars: Option<usize>,
 }
@@ -44,4 +46,5 @@ pub(super) struct FindArgs {
     pub(super) query: String,
     pub(super) app: Option<String>,
     pub(super) limit: Option<usize>,
+    pub(super) read: Option<usize>,
 }

@@ -601,6 +601,20 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Walk<P> {
             }
         }
         let unread = read.as_ref().is_some_and(|(level, _)| level.unread());
+        let single_leaf = want_actions
+            && resolved.node.is_none()
+            && resolved.actions.is_empty()
+            && children.len() == 1
+            && !children[0].container;
+        if single_leaf
+            && children[0].actions.is_empty()
+            && let Ok(Some(child_level)) = self
+                .read_level(&resolved.provider, &children[0].id, None, usize::MAX)
+                .await
+            && !child_level.own.is_empty()
+        {
+            children[0].actions = child_level.own;
+        }
         let page_end = page_start.saturating_add(limit);
         // Each row is a resource's, in the order it lists them; the resource's own actions
         // follow them. A page is a window of the two; what is off it is only counted.

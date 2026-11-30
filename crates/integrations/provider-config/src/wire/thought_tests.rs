@@ -244,3 +244,112 @@ fn googles_endpoint_is_asked_for_its_thought_where_the_answer_streams() {
     quiet.omit_params = vec!["extra_body".into()];
     assert!(asked(&quiet, true, None).get("extra_body").is_none());
 }
+
+#[test]
+fn closing_tag_sanitization_lookalikes_and_replay_safety() {
+    let chunk = |delta: &Value, finish: &Value| {
+        json!({"id": "reply", "object": "chat.completion.chunk", "model": "gemini-2.5-flash",
+               "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]})
+    };
+    let signed_call = || {
+        chunk(
+            &json!({"tool_calls": [{"index": 0, "id": "call_1", "type": "function",
+                "function": {"name": "lookup", "arguments": "{}"},
+                "extra_content": {"google": {"thought_signature": "signed-thought"}}}]}),
+            &Value::Null,
+        )
+    };
+    let marked = |c: &str| {
+        chunk(
+            &json!({"role": "assistant", "content": c, "extra_content": {"google": {"thought": true}}}),
+            &Value::Null,
+        )
+    };
+    let spammed = format!("</thought>\n</thought></thought>{ANSWER}");
+    for text in [format!("</thought>{ANSWER}"), spammed.clone()] {
+        let s = events(&[
+            marked(THOUGHT),
+            chunk(&json!({"content": text}), &Value::Null),
+            signed_call(),
+            chunk(&json!({}), &json!("tool_calls")),
+        ]);
+        for cut in [1, 5, 17, usize::MAX] {
+            let (turn, deltas) = read(&googles(), &s, cut);
+            assert_eq!(
+                (shown(&deltas), kept(&turn)),
+                (
+                    (THOUGHT.to_owned(), ANSWER.to_owned()),
+                    vec![(true, THOUGHT), (false, ANSWER)]
+                )
+            );
+            let back = sent_back(&turn);
+            assert_eq!(back["content"], ANSWER);
+            assert!(!back.to_string().contains("</thought>"));
+        }
+    }
+
+    let split = events(&[
+        marked(THOUGHT),
+        chunk(&json!({"content": "</tho"}), &Value::Null),
+        chunk(&json!({"content": "ught>"}), &Value::Null),
+        chunk(&json!({"content": ANSWER}), &Value::Null),
+        chunk(&json!({}), &json!("stop")),
+    ]);
+    let twice = events(&[
+        marked("T1"),
+        chunk(&json!({"content": "</thought>A1"}), &Value::Null),
+        marked("T2"),
+        chunk(&json!({"content": "</thought>A2"}), &Value::Null),
+        chunk(&json!({}), &json!("stop")),
+    ]);
+    for p in [googles(), another()] {
+        assert_eq!(
+            kept(&read(&p, &split, usize::MAX).0),
+            [(true, THOUGHT), (false, ANSWER)]
+        );
+        assert_eq!(kept(&read(&p, &twice, 7).0), [(true, "T1T2"), (false, "A1A2")]);
+    }
+
+    let stray = events(&[
+        marked(THOUGHT),
+        chunk(&json!({"content": "</thought>\n</thought>  "}), &Value::Null),
+        signed_call(),
+        chunk(&json!({}), &json!("tool_calls")),
+    ]);
+    let (turn, _) = read(&googles(), &stray, 5);
+    assert_eq!(
+        (kept(&turn), sent_back(&turn)["content"].is_null()),
+        (vec![(true, THOUGHT)], true)
+    );
+
+    let literal = format!("</thought>{ANSWER}");
+    for (p, sample) in [
+        (googles(), "<thoughtful> is a word."),
+        (another(), literal.as_str()),
+        (googles(), "   indented"),
+        (googles(), "</tho"),
+    ] {
+        let s = events(&[
+            chunk(&json!({"role": "assistant", "content": sample}), &Value::Null),
+            chunk(&json!({}), &json!("stop")),
+        ]);
+        let (turn, deltas) = read(&p, &s, 2);
+        assert_eq!(
+            (shown(&deltas), kept(&turn)),
+            ((String::new(), sample.to_owned()), vec![(false, sample)])
+        );
+    }
+
+    let mut req = request();
+    req.messages.push(Message::text(Role::Assistant, spammed));
+    req.messages
+        .push(Message::text(Role::User, "</thought> what?"));
+    let msgs = body(&googles(), "gemini-2.5-flash", &req, Ask::default()).unwrap()["messages"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        (msgs[1]["content"].as_str(), msgs[2]["content"].as_str()),
+        (Some(ANSWER), Some("</thought> what?"))
+    );
+}

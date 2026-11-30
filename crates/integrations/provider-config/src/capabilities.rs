@@ -225,6 +225,7 @@ const FAMILIES: &[Family] = &[
     family_row("^o3", true, true),
     family_row("^o4", true, true),
     // Google.
+    family_row("gemini-decision", true, false),
     family_row("gemma-3", true, false),
     family_row("gemma", false, false),
     family_row("gemini", true, true),
@@ -457,5 +458,15 @@ mod tests {
         let model = listed("models/text-embedding-004", &entry);
         assert!(!model.tool_calling);
         assert_eq!(model.context_window, Some(2048));
+    }
+
+    #[test]
+    fn gemini_decision_is_not_a_tool_calling_chat_model() {
+        let decision = family("models/gemini-decision-1").expect("decision family");
+        assert_eq!(decision.vision, Some(true));
+        assert_eq!(decision.tool_calling, Some(false));
+        let neon = family("models/gemini-4-neon").expect("gemini family");
+        assert_eq!(neon.vision, Some(true));
+        assert_eq!(neon.tool_calling, Some(true));
     }
 }

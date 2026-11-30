@@ -71,6 +71,8 @@ pub mod email;
 pub mod thunderbird;
 pub mod vault;
 pub use vault::{Saved, Secret, SecretVault, VaultBackend};
+#[cfg(not(target_arch = "wasm32"))]
+pub mod sealed_blob;
 pub mod secrets;
 pub mod typed_for;
 pub use secrets::{

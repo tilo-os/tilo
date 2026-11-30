@@ -1,0 +1,405 @@
+//! Per-person device context contract (`so.tilo.assistant` / `assistant.context`).
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+remote_target!(tilo_app_id::apps::ASSISTANT, "assistant.context");
+
+pub const STATUS: &str = "status";
+pub const READ: &str = "read";
+pub const SEARCH: &str = "search";
+pub const SYNC: &str = "sync";
+pub const CLEAR: &str = "clear";
+pub const DISTILL: &str = "distill";
+pub const OPEN_LOOPS: &str = "open-loops";
+pub const RESOLVE_LOOP: &str = "resolve-loop";
+
+pub const MAX_OPEN_LOOPS: usize = 48;
+pub const MAX_RESOLVED_LOOPS: usize = 120;
+pub const MAX_DEVICES: usize = 8;
+pub const MAX_DEVICE_ID_BYTES: usize = 80;
+pub const MAX_DEVICE_NAME_BYTES: usize = 120;
+pub const MAX_PLATFORM_BYTES: usize = 40;
+pub const MAX_OS_VERSION_BYTES: usize = 80;
+pub const MAX_HASH_BYTES: usize = 128;
+pub const MAX_SUMMARY_BYTES: usize = 15 * 1024;
+pub const MAX_SECTION_JSON_BYTES: usize = 512 * 1024;
+pub const MAX_SECTION_ITEMS: usize = 1_000;
+pub const MAX_SEARCH_HITS: usize = 60;
+pub const MAX_QUERY_BYTES: usize = 200;
+pub const PARTIAL_UPLOAD_HASH: &str = "uploading";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ContextSource { #[default] Profile, Contacts, Calendar, Reminders, Messages, Notes, Mail, Browsing, Apps, Files }
+
+impl ContextSource {
+    pub const ALL: [Self; 10] = [
+        Self::Profile, Self::Contacts, Self::Calendar, Self::Reminders, Self::Messages,
+        Self::Notes, Self::Mail, Self::Browsing, Self::Apps, Self::Files,
+    ];
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Profile => "profile", Self::Contacts => "contacts", Self::Calendar => "calendar",
+            Self::Reminders => "reminders", Self::Messages => "messages", Self::Notes => "notes",
+            Self::Mail => "mail", Self::Browsing => "browsing", Self::Apps => "apps", Self::Files => "files",
+        }
+    }
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        let t = raw.trim();
+        Self::ALL.into_iter().find(|s| t.eq_ignore_ascii_case(s.as_str()))
+    }
+}
+impl fmt::Display for ContextSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result { f.write_str(self.as_str()) }
+}
+
+#[must_use]
+pub fn is_valid_device_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_DEVICE_ID_BYTES && id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+#[must_use]
+pub fn truncate_utf8(text: &str, max_bytes: usize) -> String { crate::text::clip_bytes(text, max_bytes).to_owned() }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum OpenLoopState { #[default] Open, WaitingOnOther, NeedsVerification, Resolved, Dismissed, Snoozed }
+
+impl OpenLoopState {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open", Self::WaitingOnOther => "waiting-on-other", Self::NeedsVerification => "needs-verification",
+            Self::Resolved => "resolved", Self::Dismissed => "dismissed", Self::Snoozed => "snoozed",
+        }
+    }
+    #[must_use]
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "open" => Some(Self::Open),
+            "waiting-on-other" | "waiting_on_other" | "waiting" => Some(Self::WaitingOnOther),
+            "needs-verification" | "needs_verification" | "verify" => Some(Self::NeedsVerification),
+            "resolved" | "done" | "completed" | "paid" => Some(Self::Resolved),
+            "dismissed" | "dismiss" | "ignored" | "cancelled" | "canceled" => Some(Self::Dismissed),
+            "snoozed" | "snooze" | "deferred" => Some(Self::Snoozed),
+            _ => None,
+        }
+    }
+    #[must_use]
+    pub const fn is_active(self) -> bool { matches!(self, Self::Open | Self::WaitingOnOther | Self::NeedsVerification) }
+    #[must_use]
+    pub const fn is_closed(self) -> bool { matches!(self, Self::Resolved | Self::Dismissed) }
+}
+
+wire_structs! {
+    camel_def DevAuthBinding { kind: String, label: String, @vec places: Vec<String>, @str vault_ref: String }
+    camel_def ProfileData {
+        full_name: String, nickname: String, organization: String, job_title: String, emails: Vec<String>,
+        birthday: String, locale: String, languages: Vec<String>, timezone: String, appearance: String,
+        computer_name: String, os_version: String, git_name: String, git_email: String,
+        @vec dev_auth: Vec<DevAuthBinding>, @vec wallet_signals: Vec<String>,
+    }
+    camel_def ContactItem {
+        name: String, nickname: String, organization: String, job_title: String, emails: Vec<String>,
+        phones: Vec<String>, relationships: Vec<String>, groups: Vec<String>, birthday: String, is_me: bool,
+    }
+    camel_def CalendarEventItem {
+        title: String, calendar: String, start_iso: String, end_iso: String, all_day: bool,
+        recurring: bool, location: String, attendees: Vec<String>, notes_excerpt: String,
+    }
+    camel_def CalendarData {
+        calendars: Vec<String>, inferred_workdays: Option<u8>, inferred_start_minute: Option<u16>,
+        inferred_end_minute: Option<u16>, recurring_routines: Vec<String>,
+        frequent_collaborators: Vec<String>, events: Vec<CalendarEventItem>,
+    }
+    camel_def ReminderItem { title: String, list: String, due_iso: String, priority: u8, completed: bool, notes_excerpt: String }
+    camel_def MessageThreadItem { contact_name: String, handle: String, service: String, is_group: bool, message_count_30d: u32, last_message_iso: String, recent_snippets: Vec<String> }
+    camel_def NoteItem { title: String, folder: String, modified_iso: String, excerpt: String }
+    camel_def MailThreadItem { sender: String, sender_address: String, subject: String, mailbox: String, date_iso: String, count_30d: u32, @str snippet: String }
+    camel_def DomainVisitItem { domain: String, visit_count: u32, browser: String }
+    camel_def WebPageItem { title: String, domain: String, path: String, visited_iso: String, browser: String }
+    camel_def BookmarkItem { title: String, domain: String, folder: String, browser: String }
+    camel_def BrowsingData { top_domains: Vec<DomainVisitItem>, recent_pages: Vec<WebPageItem>, bookmarks: Vec<BookmarkItem> }
+    camel_def AppUsageItem { name: String, bundle_id: String, category: String, minutes_30d: u32, installed: bool }
+    camel_def AppsData { apps: Vec<AppUsageItem>, active_hours_histogram: Vec<u32>, categories: Vec<String> }
+    camel_def FileProjectItem {
+        name: String, kind: String, folder: String, modified_iso: String, detail: String,
+        @str branch: String, @str remote_url: String, @vec stack: Vec<String>,
+        @nz32 dirty_files: u32, @nz32 unpushed_commits: u32, @nz32 clean_file_count: u32,
+        @nz64 clean_bytes: u64, @str readme_excerpt: String, @vec recent_commits: Vec<String>, @str local_path: String,
+    }
+    camel_def DeviceContextSections {
+        profile: Option<ProfileData>, contacts: Option<Vec<ContactItem>>, calendar: Option<CalendarData>,
+        reminders: Option<Vec<ReminderItem>>, messages: Option<Vec<MessageThreadItem>>, notes: Option<Vec<NoteItem>>,
+        mail: Option<Vec<MailThreadItem>>, browsing: Option<BrowsingData>, apps: Option<AppsData>, files: Option<Vec<FileProjectItem>>,
+    }
+    camel SyncDeviceContext {
+        device_id: String, device_name: String, @def platform: String, @def os_version: String,
+        @def content_hash: String, @def enabled_sources: Vec<ContextSource>, @def clear_disabled: bool, @def sections: DeviceContextSections,
+    }
+    camel_def ClearDeviceContext { device_id: Option<String>, source: Option<ContextSource> }
+    camel_def ReadDeviceContext { device_id: Option<String>, section: Option<String> }
+    camel SearchDeviceContext { query: String, @def source: Option<ContextSource>, @def limit: Option<u32> }
+    camel_def DistillDeviceContext { hold_intro: Option<bool> }
+    camel DeviceSummary {
+        device_id: String, device_name: String, platform: String, os_version: String, updated_at_ms: i64,
+        content_hash: String, distilled_hash: String, distilled_at_ms: i64, distilled_facts_count: u32,
+        distillation_pending: bool, enabled_sources: Vec<ContextSource>, present_sources: Vec<ContextSource>,
+        item_counts: BTreeMap<String, u32>, life_summary: String,
+    }
+    camel DeviceContextStatus {
+        devices: Vec<DeviceSummary>, has_context: bool, life_summary: String, distillation_pending: bool,
+        @opt distillation_stage: Option<String>, @opt distillation_detail: Option<String>, @def briefing_ready: bool, @def intro_held: bool,
+    }
+    camel DeviceContextView { summary: DeviceSummary, sections: DeviceContextSections }
+    camel DeviceContextRead { devices: Vec<DeviceContextView> }
+    camel SearchHit { device_name: String, source: ContextSource, title: String, detail: String, date_iso: String }
+    camel DeviceContextSearchResult { query: String, hits: Vec<SearchHit>, total_matches: u32 }
+    camel_def OpenLoopItem {
+        id: String, fingerprint: String, area: String, @str sub_area: String, title: String, state: OpenLoopState,
+        @str source: String, @str opened_evidence: String, @str watch_for: String, @str suggested_action: String,
+        @str evidence_date_iso: String, opened_at_ms: i64, updated_at_ms: i64, last_verified_at_ms: i64,
+        @opt resolved_at_ms: Option<i64>, @str resolved_evidence: String, @str resolved_by: String,
+        @opt snoozed_until_ms: Option<i64>, @opt linked_proposal_id: Option<String>,
+    }
+    camel_def StrategicPlanItem {
+        id: String, fingerprint: String, scope: String, @str entity: String, horizon: String,
+        title: String, status: String, @str target_date_iso: String, @str evidence: String,
+        @str reality_check: String, first_seen_at_ms: i64, updated_at_ms: i64,
+    }
+    camel_def OperationalBlockerItem {
+        id: String, fingerprint: String, kind: String, scope: String, @str area: String,
+        title: String, @str impact: String, @str owner_or_dependency: String,
+        @str time_horizon: String, @str confidence: String, @str evidence: String,
+        @str blind_spots: String, @str preventive_action: String,
+        first_seen_at_ms: i64, updated_at_ms: i64,
+    }
+    camel_def OpenLoopsQuery { include_closed: bool }
+    camel OpenLoopsResult {
+        active: Vec<OpenLoopItem>, @vec closed: Vec<OpenLoopItem>,
+        @vec plans: Vec<StrategicPlanItem>, @vec blockers: Vec<OperationalBlockerItem>,
+    }
+    camel ResolveLoopRequest {
+        #[serde(alias = "id", alias = "title")] loop_ref: String,
+        @def status: Option<String>, @def evidence: Option<String>, @def snooze_hours: Option<u32>,
+    }
+    camel ResolveLoopResult { item: OpenLoopItem, @opt linked_proposal_id: Option<String> }
+}
+
+fn push_line(lines: &mut Vec<String>, label: &str, sep: &str, items: impl IntoIterator<Item = String>) {
+    let vals: Vec<String> = items.into_iter().filter(|s| !s.is_empty()).collect();
+    if !vals.is_empty() { lines.push(format!("{label}: {}.", vals.join(sep))); }
+}
+fn first_non_empty<'a>(a: &'a str, b: &'a str) -> &'a str { let a = a.trim(); if a.is_empty() { b.trim() } else { a } }
+
+struct SearchSink<'a> { device: &'a str, terms: Vec<String>, filter: Option<ContextSource>, cap: usize, hits: Vec<SearchHit>, total: u32 }
+impl SearchSink<'_> {
+    fn allows(&self, src: ContextSource) -> bool { self.filter.is_none_or(|w| w == src) }
+    fn check(&mut self, source: ContextSource, haystack: &str, title: &str, detail: String, date_iso: &str) {
+        let lower = haystack.to_ascii_lowercase();
+        if !self.terms.iter().all(|term| lower.contains(term)) { return; }
+        self.total = self.total.saturating_add(1);
+        if self.hits.len() < self.cap {
+            self.hits.push(SearchHit {
+                device_name: self.device.to_owned(), source,
+                title: truncate_utf8(title, 180), detail: truncate_utf8(&detail, 360), date_iso: date_iso.to_owned(),
+            });
+        }
+    }
+}
+
+impl DeviceContextSections {
+    #[must_use]
+    pub fn present_sources(&self) -> Vec<ContextSource> {
+        [
+            (ContextSource::Profile, self.profile.is_some()),
+            (ContextSource::Contacts, self.contacts.as_ref().is_some_and(|v| !v.is_empty())),
+            (ContextSource::Calendar, self.calendar.as_ref().is_some_and(|c| !c.calendars.is_empty() || !c.events.is_empty() || !c.recurring_routines.is_empty() || c.inferred_workdays.is_some())),
+            (ContextSource::Reminders, self.reminders.as_ref().is_some_and(|v| !v.is_empty())),
+            (ContextSource::Messages, self.messages.as_ref().is_some_and(|v| !v.is_empty())),
+            (ContextSource::Notes, self.notes.as_ref().is_some_and(|v| !v.is_empty())),
+            (ContextSource::Mail, self.mail.as_ref().is_some_and(|v| !v.is_empty())),
+            (ContextSource::Browsing, self.browsing.as_ref().is_some_and(|b| !b.top_domains.is_empty() || !b.recent_pages.is_empty() || !b.bookmarks.is_empty())),
+            (ContextSource::Apps, self.apps.as_ref().is_some_and(|a| !a.apps.is_empty())),
+            (ContextSource::Files, self.files.as_ref().is_some_and(|v| !v.is_empty())),
+        ].into_iter().filter_map(|(src, ok)| ok.then_some(src)).collect()
+    }
+
+    #[must_use]
+    pub fn item_counts(&self) -> BTreeMap<String, u32> {
+        [
+            (ContextSource::Profile, usize::from(self.profile.is_some())),
+            (ContextSource::Contacts, self.contacts.as_ref().map_or(0, Vec::len)),
+            (ContextSource::Calendar, self.calendar.as_ref().map_or(0, |c| c.events.len().max(c.calendars.len()))),
+            (ContextSource::Reminders, self.reminders.as_ref().map_or(0, Vec::len)),
+            (ContextSource::Messages, self.messages.as_ref().map_or(0, Vec::len)),
+            (ContextSource::Notes, self.notes.as_ref().map_or(0, Vec::len)),
+            (ContextSource::Mail, self.mail.as_ref().map_or(0, Vec::len)),
+            (ContextSource::Browsing, self.browsing.as_ref().map_or(0, |b| b.top_domains.len().saturating_add(b.bookmarks.len()))),
+            (ContextSource::Apps, self.apps.as_ref().map_or(0, |a| a.apps.len())),
+            (ContextSource::Files, self.files.as_ref().map_or(0, Vec::len)),
+        ].into_iter().filter(|(_, n)| *n > 0)
+            .map(|(src, n)| (src.as_str().to_owned(), u32::try_from(n).unwrap_or(u32::MAX))).collect()
+    }
+
+    #[must_use]
+    pub fn filtered(&self, source: Option<ContextSource>) -> Self {
+        match source {
+            None => self.clone(),
+            Some(ContextSource::Profile) => Self { profile: self.profile.clone(), ..Self::default() },
+            Some(ContextSource::Contacts) => Self { contacts: self.contacts.clone(), ..Self::default() },
+            Some(ContextSource::Calendar) => Self { calendar: self.calendar.clone(), ..Self::default() },
+            Some(ContextSource::Reminders) => Self { reminders: self.reminders.clone(), ..Self::default() },
+            Some(ContextSource::Messages) => Self { messages: self.messages.clone(), ..Self::default() },
+            Some(ContextSource::Notes) => Self { notes: self.notes.clone(), ..Self::default() },
+            Some(ContextSource::Mail) => Self { mail: self.mail.clone(), ..Self::default() },
+            Some(ContextSource::Browsing) => Self { browsing: self.browsing.clone(), ..Self::default() },
+            Some(ContextSource::Apps) => Self { apps: self.apps.clone(), ..Self::default() },
+            Some(ContextSource::Files) => Self { files: self.files.clone(), ..Self::default() },
+        }
+    }
+
+    #[must_use]
+    pub fn fallback_summary(&self) -> String {
+        let mut lines = Vec::new();
+        if let Some(p) = &self.profile {
+            let mut id = Vec::new();
+            let name = first_non_empty(&p.full_name, &p.git_name);
+            if !name.is_empty() { id.push(name.to_owned()); }
+            match (p.job_title.trim(), p.organization.trim()) {
+                (j, o) if !j.is_empty() && !o.is_empty() => id.push(format!("{j} at {o}")),
+                ("", o) if !o.is_empty() => id.push(o.to_owned()),
+                (j, "") if !j.is_empty() => id.push(j.to_owned()),
+                _ => {}
+            }
+            if !p.timezone.trim().is_empty() { id.push(format!("timezone {}", p.timezone.trim())); }
+            if !p.languages.is_empty() { id.push(format!("languages: {}", p.languages.iter().take(3).map(String::as_str).collect::<Vec<_>>().join(", "))); }
+            push_line(&mut lines, "Identity & locale", "; ", id);
+        }
+        if let Some(a) = &self.apps { push_line(&mut lines, "Primary Mac apps & tools", ", ", a.apps.iter().take(10).map(|x| x.name.clone())); }
+        if let Some(f) = &self.files { push_line(&mut lines, "Active local projects & folders", ", ", f.iter().filter(|x| x.kind == "git-repo" || x.kind == "folder").take(8).map(|x| x.name.clone())); }
+        if let Some(c) = &self.calendar {
+            let parts = [("calendars", &c.calendars), ("recurring", &c.recurring_routines), ("frequent meeting collaborators", &c.frequent_collaborators)]
+                .into_iter().filter(|(_, xs)| !xs.is_empty())
+                .map(|(lbl, xs)| format!("{lbl}: {}", xs.iter().take(6).map(String::as_str).collect::<Vec<_>>().join(", ")));
+            push_line(&mut lines, "Calendar signals", "; ", parts);
+        }
+        if let Some(r) = &self.reminders { push_line(&mut lines, "Open reminders", "; ", r.iter().filter(|x| !x.completed).map(|x| x.title.trim().to_owned()).filter(|s| !s.is_empty()).take(6)); }
+        if let Some(m) = &self.messages { push_line(&mut lines, "Frequent recent Messages contacts", ", ", m.iter().take(8).map(|x| first_non_empty(&x.contact_name, &x.handle).to_owned())); }
+        if let Some(c) = &self.contacts {
+            push_line(&mut lines, "Key contacts", ", ", c.iter().filter(|x| !x.is_me && !x.name.trim().is_empty() && (!x.relationships.is_empty() || !x.organization.is_empty())).take(8).map(|x| {
+                let tag = if x.relationships.is_empty() { x.organization.trim().to_owned() } else { x.relationships.join("/") };
+                format!("{} ({tag})", x.name.trim())
+            }));
+        }
+        if let Some(n) = &self.notes { push_line(&mut lines, "Recent Apple Notes", "; ", n.iter().take(8).map(|x| x.title.trim().to_owned())); }
+        if let Some(m) = &self.mail { push_line(&mut lines, "Recent Apple Mail correspondents", ", ", m.iter().take(6).map(|x| first_non_empty(&x.sender, &x.sender_address).to_owned())); }
+        if let Some(b) = &self.browsing { push_line(&mut lines, "Frequent web domains", ", ", b.top_domains.iter().take(10).map(|x| x.domain.clone())); }
+        truncate_utf8(&lines.join("\n"), MAX_SUMMARY_BYTES)
+    }
+
+    #[must_use]
+    pub fn search(&self, device_name: &str, query: &str, source_filter: Option<ContextSource>, limit: usize) -> (Vec<SearchHit>, u32) {
+        let terms: Vec<String> = query.split_whitespace().map(str::to_ascii_lowercase).filter(|t| !t.is_empty()).collect();
+        if terms.is_empty() { return (Vec::new(), 0); }
+        let mut sink = SearchSink { device: device_name, terms, filter: source_filter, cap: limit.clamp(1, MAX_SEARCH_HITS), hits: Vec::new(), total: 0 };
+        self.search_personal(&mut sink);
+        self.search_activity(&mut sink);
+        (sink.hits, sink.total)
+    }
+
+    fn search_personal(&self, sink: &mut SearchSink<'_>) {
+        if sink.allows(ContextSource::Profile) && let Some(p) = &self.profile {
+            let hay = format!("{} {} {} {} {} {} {} {}", p.full_name, p.nickname, p.organization, p.job_title, p.emails.join(" "), p.timezone, p.computer_name, p.wallet_signals.join(" "));
+            sink.check(ContextSource::Profile, &hay, if p.full_name.is_empty() { &p.computer_name } else { &p.full_name }, format!("{} · {} · {}", p.job_title, p.organization, p.timezone), "");
+            for sig in &p.wallet_signals { sink.check(ContextSource::Profile, sig, "Apple Pay & Wallet", sig.clone(), ""); }
+        }
+        if sink.allows(ContextSource::Contacts) && let Some(xs) = &self.contacts {
+            for x in xs {
+                let hay = format!("{} {} {} {} {} {} {} {}", x.name, x.nickname, x.organization, x.job_title, x.emails.join(" "), x.phones.join(" "), x.relationships.join(" "), x.groups.join(" "));
+                let detail = [x.job_title.as_str(), x.organization.as_str(), &x.relationships.join(", "), &x.emails.join(", ")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+                sink.check(ContextSource::Contacts, &hay, &x.name, detail, &x.birthday);
+            }
+        }
+        if sink.allows(ContextSource::Calendar) && let Some(cal) = &self.calendar {
+            for ev in &cal.events {
+                let hay = format!("{} {} {} {} {}", ev.title, ev.calendar, ev.location, ev.attendees.join(" "), ev.notes_excerpt);
+                let with = if ev.attendees.is_empty() { String::new() } else { format!(" · with {}", ev.attendees.join(", ")) };
+                let notes = if ev.notes_excerpt.is_empty() { String::new() } else { format!(" · {}", ev.notes_excerpt) };
+                sink.check(ContextSource::Calendar, &hay, &ev.title, format!("{}{with}{notes}", ev.calendar), &ev.start_iso);
+            }
+        }
+        if sink.allows(ContextSource::Reminders) && let Some(xs) = &self.reminders {
+            for x in xs {
+                let done = if x.completed { " (completed)" } else { "" };
+                let notes = if x.notes_excerpt.is_empty() { String::new() } else { format!(" · {}", x.notes_excerpt) };
+                sink.check(ContextSource::Reminders, &format!("{} {} {}", x.title, x.list, x.notes_excerpt), &x.title, format!("{}{done}{notes}", x.list), &x.due_iso);
+            }
+        }
+        if sink.allows(ContextSource::Messages) && let Some(xs) = &self.messages {
+            for x in xs {
+                sink.check(ContextSource::Messages, &format!("{} {} {}", x.contact_name, x.handle, x.recent_snippets.join(" ")), if x.contact_name.is_empty() { &x.handle } else { &x.contact_name }, x.recent_snippets.join(" | "), &x.last_message_iso);
+            }
+        }
+    }
+
+    fn search_activity(&self, sink: &mut SearchSink<'_>) {
+        if sink.allows(ContextSource::Notes) && let Some(xs) = &self.notes {
+            for x in xs {
+                let detail = if x.folder.is_empty() { x.excerpt.clone() } else { format!("{} · {}", x.folder, x.excerpt) };
+                sink.check(ContextSource::Notes, &format!("{} {} {}", x.title, x.folder, x.excerpt), &x.title, detail, &x.modified_iso);
+            }
+        }
+        if sink.allows(ContextSource::Mail) && let Some(xs) = &self.mail {
+            for x in xs {
+                let tail = if x.snippet.is_empty() { String::new() } else { format!(" · {}", x.snippet) };
+                sink.check(ContextSource::Mail, &format!("{} {} {} {} {}", x.sender, x.sender_address, x.subject, x.mailbox, x.snippet), &x.subject, format!("From {} ({}) in {}{tail}", x.sender, x.sender_address, x.mailbox), &x.date_iso);
+            }
+        }
+        if sink.allows(ContextSource::Browsing) && let Some(b) = &self.browsing {
+            for p in &b.recent_pages { sink.check(ContextSource::Browsing, &format!("{} {} {}", p.title, p.domain, p.path), &p.title, format!("{}{}", p.domain, p.path), &p.visited_iso); }
+            for bm in &b.bookmarks { sink.check(ContextSource::Browsing, &format!("{} {} {}", bm.title, bm.domain, bm.folder), &bm.title, format!("Bookmark ({}) · {}", bm.folder, bm.domain), ""); }
+            for d in &b.top_domains { sink.check(ContextSource::Browsing, &d.domain, &d.domain, format!("{} visits ({})", d.visit_count, d.browser), ""); }
+        }
+        if sink.allows(ContextSource::Apps) && let Some(a) = &self.apps {
+            for x in &a.apps {
+                let detail = if x.minutes_30d > 0 { format!("{} · {} min in last 30d", x.category, x.minutes_30d) } else { x.category.clone() };
+                sink.check(ContextSource::Apps, &format!("{} {} {}", x.name, x.bundle_id, x.category), &x.name, detail, "");
+            }
+        }
+        if sink.allows(ContextSource::Files) && let Some(xs) = &self.files {
+            for x in xs {
+                let detail = if x.readme_excerpt.is_empty() { format!("{} in {} {}", x.kind, x.folder, x.detail).trim().to_owned() } else { format!("{} in {} · {}", x.kind, x.folder, x.readme_excerpt) };
+                sink.check(ContextSource::Files, &format!("{} {} {} {} {} {} {}", x.name, x.kind, x.folder, x.detail, x.branch, x.remote_url, x.readme_excerpt), &x.name, detail, &x.modified_iso);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sources_summary_and_search_cover_sections() {
+        for s in ContextSource::ALL {
+            assert_eq!((ContextSource::parse(s.as_str()), serde_json::from_str::<ContextSource>(&serde_json::to_string(&s).unwrap()).unwrap()), (Some(s), s));
+        }
+        assert_eq!(ContextSource::parse("unknown"), None);
+        let sections = DeviceContextSections {
+            profile: Some(ProfileData { full_name: "Ada Lovelace".into(), job_title: "Principal Engineer".into(), organization: "Analytical Engine Lab".into(), timezone: "Europe/London".into(), languages: vec!["en-GB".into()], ..ProfileData::default() }),
+            notes: Some(vec![NoteItem { title: "Q4 Architecture Roadmap".into(), folder: "Work".into(), modified_iso: "2026-11-20T10:00:00Z".into(), excerpt: "Focus on CRDT sync performance and macOS onboarding.".into() }]),
+            apps: Some(AppsData { apps: vec![AppUsageItem { name: "Xcode".into(), bundle_id: "com.apple.dt.Xcode".into(), category: "Engineering".into(), minutes_30d: 420, installed: true }], ..AppsData::default() }),
+            ..DeviceContextSections::default()
+        };
+        let summary = sections.fallback_summary();
+        assert!(summary.contains("Ada Lovelace") && summary.contains("Principal Engineer at Analytical Engine Lab") && summary.contains("Xcode") && summary.contains("Q4 Architecture Roadmap"));
+        let (hits, total) = sections.search("Ada's MacBook", "CRDT onboarding", None, 10);
+        assert_eq!((total, hits[0].source, hits[0].title.as_str()), (1, ContextSource::Notes, "Q4 Architecture Roadmap"));
+    }
+}

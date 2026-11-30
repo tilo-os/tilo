@@ -135,6 +135,9 @@ pub struct ActionContext {
     /// the workspace's identities hold for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executing_device: Option<String>,
+    /// Pinned agent turn from admission; never persisted in change messages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub turn: Option<tilo_action_policy::turn::Turn>,
 }
 
 read_through_json_value!(ActionContext);
@@ -197,6 +200,7 @@ impl Clone for ActionContext {
             approval: self.approval.clone(),
             pressed: self.pressed,
             executing_device: self.executing_device.clone(),
+            turn: self.turn.clone(),
         }
     }
 }
@@ -281,6 +285,9 @@ impl ActionContext {
         }
         if self.caused_by.is_none() {
             self.caused_by.clone_from(&ambient.caused_by);
+        }
+        if self.turn.is_none() {
+            self.turn.clone_from(&ambient.turn);
         }
         // The caller's undo step: what an API joins its calls under (one
         // task step), so they are taken back as one. Rebound under the
@@ -505,11 +512,33 @@ impl ActionContext {
         self.holding(doc).message()
     }
 
+    fn is_persisted_empty(&self) -> bool {
+        self.app.is_none()
+            && self.resource.is_none()
+            && self.item.is_none()
+            && self.what.is_none()
+            && self.kind.is_none()
+            && self.purpose.is_none()
+            && self.group.is_none()
+            && self.facets.is_empty()
+            && self.invoker.is_none()
+            && self.source_invocation.is_none()
+            && self.signed.is_none()
+            && self.parts.is_none()
+            && self.caused_by.is_none()
+            && self.action.is_none()
+            && self.compensation.is_none()
+            && self.gesture.is_none()
+            && self.change == ChangeKind::default()
+            && self.shows.is_empty()
+            && self.executing_device.is_none()
+    }
+
     /// This context encoded as a change message, as it is: what [`Self::entry_in`] writes once
     /// the context is as its document keeps it. Returning `None` keeps an empty/default context
     /// from displacing an app's ordinary history path.
     pub(crate) fn message(&self) -> Option<String> {
-        if self == &Self::default() {
+        if self.is_persisted_empty() {
             return None;
         }
         serde_json::to_value(wire::Entry::of(self))
@@ -575,6 +604,7 @@ impl ActionContext {
         let bare = |entry: &Self| Self {
             action: None,
             gesture: None,
+            turn: None,
             ..entry.clone()
         };
         if self.compensation.is_some()
@@ -842,7 +872,7 @@ pub(crate) fn entry_of_message(message: &str) -> Option<ActionContext> {
     let entry: serde_json::Value = serde_json::from_slice(&entry).ok()?;
     serde_json::from_value::<wire::Entry>(entry)
         .ok()
-        .map(wire::Entry::into_context)
+        .and_then(wire::Entry::into_context)
 }
 
 /// What an entry a change message carries whole says of who made it and in which step
@@ -1093,6 +1123,9 @@ mod wire {
         Ok(serde_json::from_value(value).ok())
     }
 
+    const MAX_FILL_NODES: usize = 16_384;
+    const MAX_SHARED_PATH_BYTES: usize = 8 * 1024 * 1024;
+
     /// What a reader derives again, left out: a field edit's path that is
     /// just its field, and a group's distinct actions when the group kept
     /// every member (they are its members without their values).
@@ -1120,24 +1153,31 @@ mod wire {
         }
     }
 
-    fn filled(mut what: Did) -> Did {
-        fill(&mut what);
-        what
+    fn filled(mut what: Did) -> Option<Did> {
+        let mut budget = MAX_FILL_NODES;
+        fill(&mut what, &mut budget)?;
+        Some(what)
     }
 
-    fn fill(what: &mut Did) {
+    fn fill(what: &mut Did, budget: &mut usize) -> Option<()> {
+        *budget = budget.checked_sub(1)?;
         match what {
             Did::Edit(edit) if edit.path.is_empty() => {
                 edit.path.push(PathStep::Field(edit.field.clone()));
             }
             Did::Group(group) => {
-                group.members.iter_mut().for_each(fill);
+                for member in &mut group.members {
+                    fill(member, budget)?;
+                }
                 if group.distinct.is_empty() && group.count as usize == group.members.len() {
-                    group.distinct = distinct_of(&group.members);
+                    let distinct = distinct_of(&group.members);
+                    *budget = budget.checked_sub(distinct.len())?;
+                    group.distinct = distinct;
                 }
             }
             _ => {}
         }
+        Some(())
     }
 
     /// Where each field edit of `what` sits as the action the entry carries
@@ -1211,6 +1251,19 @@ mod wire {
         what
     }
 
+    fn shared_path_within_budget(edit_count: usize, path: &[PathStep]) -> bool {
+        let bytes = path.iter().fold(0_usize, |acc, step| {
+            let len = match step {
+                PathStep::Field(s) | PathStep::Item(s) | PathStep::Key(s) => s.len(),
+                PathStep::Cell(r, c) => r.len().saturating_add(c.len()),
+            };
+            acc.saturating_add(len).saturating_add(8)
+        });
+        edit_count
+            .checked_mul(bytes)
+            .is_some_and(|n| n <= MAX_SHARED_PATH_BYTES)
+    }
+
     /// The path every field edit member of a group shares, when there are
     /// at least two and the path is more than the field itself.
     fn shared_path(what: &Did) -> Option<Vec<PathStep>> {
@@ -1222,16 +1275,20 @@ mod wire {
             _ => None,
         });
         let first = edits.next()?;
-        let mut more = false;
+        let mut count = 1_usize;
         for edit in edits {
             if edit.path != first.path {
                 return None;
             }
-            more = true;
+            count = count.saturating_add(1);
         }
         let trivial =
             matches!(first.path.as_slice(), [PathStep::Field(field)] if *field == first.field);
-        (more && !first.path.is_empty() && !trivial).then(|| first.path.clone())
+        (count >= 2
+            && !first.path.is_empty()
+            && !trivial
+            && shared_path_within_budget(count, &first.path))
+        .then(|| first.path.clone())
     }
 
     /// `what` with its edit members' shared path left to [`shared_path`].
@@ -1249,15 +1306,23 @@ mod wire {
     }
 
     /// `what` with the shared path given back to its edit members.
-    fn with_shared_path(mut what: Did, shared: Option<&[PathStep]>) -> Did {
+    fn with_shared_path(mut what: Did, shared: Option<&[PathStep]>) -> Option<Did> {
         if let (Some(shared), Did::Group(group)) = (shared, &mut what) {
+            let edits = group
+                .members
+                .iter()
+                .filter(|m| matches!(m, Did::Edit(_)))
+                .count();
+            if !shared_path_within_budget(edits, shared) {
+                return None;
+            }
             for member in &mut group.members {
                 if let Did::Edit(edit) = member {
                     edit.path = shared.to_vec();
                 }
             }
         }
-        what
+        Some(what)
     }
 
     /// A group's distinct actions, as [`Did::group`] keeps them.
@@ -1314,25 +1379,29 @@ mod wire {
             }
         }
 
-        pub(super) fn into_context(self) -> ActionContext {
+        pub(super) fn into_context(self) -> Option<ActionContext> {
             let action = self.action.and_then(Action::into_encoded);
             let resource = self.resource.map(Resource::into_resource);
-            ActionContext {
-                app: self.app,
-                resource: resource.clone(),
-                item: self.item.map(|item| item.into_item(resource.as_ref())),
-                what: self.what.map(|what| {
+            let what = match self.what {
+                Some(what) => {
                     // A shared path is written only when the action does not say it.
                     let paths = self
                         .shared_path
                         .is_none()
                         .then(|| action_paths(action.as_ref(), &what))
                         .flatten();
-                    match paths {
-                        Some(paths) => filled(paths_given_back(what, &paths)),
-                        None => filled(with_shared_path(what, self.shared_path.as_deref())),
-                    }
-                }),
+                    Some(match paths {
+                        Some(paths) => filled(paths_given_back(what, &paths))?,
+                        None => filled(with_shared_path(what, self.shared_path.as_deref())?)?,
+                    })
+                }
+                None => None,
+            };
+            Some(ActionContext {
+                app: self.app,
+                resource: resource.clone(),
+                item: self.item.map(|item| item.into_item(resource.as_ref())),
+                what,
                 kind: self
                     .kind
                     .or_else(|| action.as_ref().map(|_| ActionKind::Undoable)),
@@ -1355,7 +1424,8 @@ mod wire {
                 approval: None,
                 pressed: false,
                 executing_device: self.executing_device,
-            }
+                turn: None,
+            })
         }
     }
 }

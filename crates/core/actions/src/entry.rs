@@ -8,7 +8,8 @@
 //! restore, checkpoint). No sentence is stored. Readers render one in their
 //! own language (`tilo-history`), and agents, scripts and logs read the data.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
+use std::hash::{Hash, Hasher};
 
 use serde::{Deserialize, Serialize};
 
@@ -22,7 +23,7 @@ pub const MAX_VERB_ARGS: usize = 8;
 pub const MAX_GROUP_MEMBERS: usize = 8;
 
 /// What an action did.
-#[derive(Debug, PartialEq, Eq, Serialize)]
+#[derive(Debug, PartialEq, Eq, Hash, Serialize)]
 #[serde(remote = "Self", tag = "did", rename_all = "kebab-case")]
 pub enum Did {
     Edit(FieldEdit),
@@ -117,15 +118,19 @@ impl Did {
         let mut count = 0u32;
         let mut kept = Vec::new();
         let mut distinct: Vec<Did> = Vec::new();
+        let mut seen: HashSet<Did> = HashSet::new();
         for member in members {
             count = count.saturating_add(1);
-            let mut action = member.clone();
+            let mut action = if kept.len() < MAX_GROUP_MEMBERS {
+                kept.push(member.clone());
+                member
+            } else {
+                member
+            };
             action.forget_values();
-            if !distinct.contains(&action) {
+            if !seen.contains(&action) {
+                seen.insert(action.clone());
                 distinct.push(action);
-            }
-            if kept.len() < MAX_GROUP_MEMBERS {
-                kept.push(member);
             }
         }
         Self::Group(GroupOf {
@@ -177,7 +182,7 @@ impl Did {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct FieldEdit {
     /// The model type that owns the field, kebab-case (`snippet`).
     pub ty: String,
@@ -263,7 +268,7 @@ impl EditOp {
 }
 
 /// A verb and its plain arguments by parameter name.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct VerbCall {
     pub action: ActionKey,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -281,7 +286,7 @@ impl VerbCall {
 }
 
 /// Several actions committed as one change.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct GroupOf {
     /// The first [`MAX_GROUP_MEMBERS`] members.
     pub members: Vec<Did>,
@@ -302,7 +307,7 @@ impl GroupOf {
 }
 
 /// A step through history itself.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct HistoryStep {
     pub op: HistoryOp,
     /// How many steps it took back or brought back.
@@ -320,7 +325,7 @@ pub struct HistoryStep {
     pub verb: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HistoryOp {
     Undo,
@@ -341,7 +346,7 @@ pub enum HistoryOp {
 
 /// The item an action addressed, with its label at the time: one line that
 /// names it ([`Described::on`]), never its text.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ActionItem {
     pub id: String,
     pub label: String,
@@ -349,7 +354,7 @@ pub struct ActionItem {
 
 /// What an action says about itself before it applies: what it does and to
 /// which item ([`crate::Action::describe`]).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Described {
     pub what: Did,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -581,6 +586,12 @@ pub fn kebab(name: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Scalar(serde_json::Value);
+
+impl Hash for Scalar {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.0.hash(state);
+    }
+}
 
 impl Scalar {
     /// A plain JSON value, text cut to [`MAX_SCALAR_CHARS`]. `None` for

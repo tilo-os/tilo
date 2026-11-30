@@ -17,7 +17,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         arguments: serde_json::Map<String, Value>,
         invocation: Option<String>,
         wait_ms: Option<u64>,
-    ) -> Result<(Value, Reply), String> {
+    ) -> Result<(Value, Reply, Option<String>), String> {
         if !below_app(parsed).is_empty() || !tilo_actions::tree::starts_app(action) {
             return Err(tilo_actions::tree::Unresolved::NotRunning {
                 name: app_of(parsed),
@@ -30,10 +30,10 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             .await?;
         if outcome(&value).failed {
             let reply = outcome(&value);
-            return Ok((value, reply));
+            return Ok((value, reply, None));
         }
-        let reply = self.opened_reply(app_id, &value).await;
-        Ok((value, reply))
+        let (reply, opened_path) = self.opened_reply(app_id, &value).await;
+        Ok((value, reply, opened_path))
     }
 
     /// [`Self::launch`] as a call's answer: `pdf-viewer#open content=…` opens a file, running or not.
@@ -44,7 +44,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         invocation: Option<String>,
         wait_ms: Option<u64>,
     ) -> Result<Done, super::Failure> {
-        let (value, reply) =
+        let (value, reply, opened_path) =
             Box::pin(self.launch(parsed, app_id, action, arguments, invocation, wait_ms)).await?;
         // `open` puts the app's window in front of the person, on the document it opened; `start`
         // starts it without one. Starting the app is the workspace's open; the window is the
@@ -65,6 +65,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             value,
             reply,
             not_shown,
+            opened_path,
         })
     }
 
@@ -101,6 +102,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 value,
                 reply,
                 not_shown: None,
+                opened_path: None,
             });
         }
         // Only a path that begins with Files' name is read here before it is read where it acts.
@@ -137,6 +139,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 value,
                 reply,
                 not_shown: None,
+                opened_path: None,
             });
         }
         Box::pin(self.do_in_app(path, arguments, invocation, wait_ms)).await
@@ -203,11 +206,12 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             }}),
             None => json!({"update": {"state": "succeeded", "output": {}}}),
         };
-        let reply = self.opened_reply(app_id, &value).await;
+        let (reply, opened_path) = self.opened_reply(app_id, &value).await;
         Ok(Done::Launched {
             value,
             reply,
             not_shown,
+            opened_path,
         })
     }
 
@@ -226,25 +230,31 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             .map(str::to_owned)
     }
 
-    /// What starting `app_id` answers once it runs: that it does, and what
-    /// is in it.
-    pub(super) async fn opened_reply(&self, app_id: &str, value: &Value) -> Reply {
+    /// What starting `app_id` answers once it runs: that it does, what is in it, and the
+    /// opened path for step chaining.
+    pub(super) async fn opened_reply(&self, app_id: &str, value: &Value) -> (Reply, Option<String>) {
         let mut reply = outcome(value);
         let name = app_names(&[app_id.to_owned()]).join("");
         reply.text = format!("ok: {name} is running");
         // A file opened in it: the record it is in, as a path addresses it.
         let opened =
             (value.pointer("/update/output/value")).filter(|it| it.get("action").is_some());
-        if let Some(provider) = opened.and_then(|opened| opened["provider"].as_str()) {
-            reply.text = format!("ok: opened in {name}@{provider}");
+        let pinned = opened
+            .and_then(|opened| opened["provider"].as_str())
+            .filter(|provider| !provider.is_empty())
+            .map(|provider| format!("{name}@{provider}"));
+        if let Some(ref target) = pinned {
+            reply.text = format!("ok: opened in {target}");
         }
         if let Some(error) = value.pointer("/opened/error").and_then(Value::as_str) {
             let _ = write!(reply.text, "\nnot opened: {error}");
         }
+        let ls_path = pinned.unwrap_or_else(|| name.clone());
+        let opened_path = Some(ls_path.clone());
         if let Ok(listing) = self
             .agent_ls(
                 LsArgs {
-                    path: Some(name.clone()),
+                    path: Some(ls_path),
                     ..LsArgs::default()
                 },
                 false,
@@ -265,12 +275,12 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                         "ok: {name} opened on the person's shell; it lists nothing to agents"
                     );
                 }
-                return reply;
+                return (reply, opened_path);
             }
             reply.text.push('\n');
             reply.text.push_str(&listing.text);
         }
-        reply
+        (reply, opened_path)
     }
 
     /// The workspace's `action` (its `open` or its `start`) of the app `app_id`, with

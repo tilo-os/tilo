@@ -640,6 +640,76 @@ pub enum RetryPolicy {
     AtMostOnce,
 }
 
+/// How a caller must handle a lost completion receipt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReceiptLossDisposition {
+    AutoRetry,
+    RetrySameInvocation,
+    ReconcileNeverAutoRetry,
+}
+
+impl ReceiptLossDisposition {
+    #[must_use]
+    pub const fn may_auto_retry(self) -> bool {
+        matches!(self, Self::AutoRetry)
+    }
+
+    #[must_use]
+    pub const fn may_retry_with_same_invocation_id(self) -> bool {
+        matches!(self, Self::AutoRetry | Self::RetrySameInvocation)
+    }
+
+    #[must_use]
+    pub const fn requires_reconciliation(self) -> bool {
+        matches!(self, Self::ReconcileNeverAutoRetry)
+    }
+}
+
+/// Combined receipt-loss and reversibility classification for an action contract.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct UncertaintyClassification {
+    pub disposition: ReceiptLossDisposition,
+    pub external: bool,
+    pub reversible: bool,
+    pub auto_retryable: bool,
+    pub requires_reconciliation: bool,
+}
+
+impl UncertaintyClassification {
+    #[must_use]
+    pub const fn is_uncertain_one_time_external(self) -> bool {
+        self.external && self.requires_reconciliation && !self.auto_retryable
+    }
+}
+
+impl RetryPolicy {
+    #[must_use]
+    pub const fn receipt_loss_disposition(self) -> ReceiptLossDisposition {
+        match self {
+            Self::Idempotent => ReceiptLossDisposition::AutoRetry,
+            Self::RetryWithInvocationId => ReceiptLossDisposition::RetrySameInvocation,
+            Self::AtMostOnce => ReceiptLossDisposition::ReconcileNeverAutoRetry,
+        }
+    }
+
+    #[must_use]
+    pub const fn may_auto_retry(self) -> bool {
+        self.receipt_loss_disposition().may_auto_retry()
+    }
+
+    #[must_use]
+    pub const fn may_retry_with_same_invocation_id(self) -> bool {
+        self.receipt_loss_disposition()
+            .may_retry_with_same_invocation_id()
+    }
+
+    #[must_use]
+    pub const fn requires_reconciliation_on_receipt_loss(self) -> bool {
+        self.receipt_loss_disposition().requires_reconciliation()
+    }
+}
+
 /// Completion behavior advertised before invocation.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(remote = "Self", tag = "mode", rename_all = "snake_case")]
@@ -1293,6 +1363,40 @@ impl ActionContract {
             && !self.tags.iter().any(|tag| tag == IRREVERSIBLE_TAG)
     }
 
+    #[must_use]
+    pub fn receipt_loss_disposition(&self) -> ReceiptLossDisposition {
+        self.retry.receipt_loss_disposition()
+    }
+
+    #[must_use]
+    pub fn uncertainty_classification(&self) -> UncertaintyClassification {
+        let disposition = self.receipt_loss_disposition();
+        UncertaintyClassification {
+            disposition,
+            external: self.kind == ActionKind::Outside
+                || self.settled_kind() == ActionKind::Outside,
+            reversible: self.can_be_undone(),
+            auto_retryable: disposition.may_auto_retry(),
+            requires_reconciliation: disposition.requires_reconciliation(),
+        }
+    }
+
+    #[must_use]
+    pub fn is_uncertain_one_time_external(&self) -> bool {
+        self.uncertainty_classification()
+            .is_uncertain_one_time_external()
+    }
+
+    #[must_use]
+    pub fn may_auto_retry_on_receipt_loss(&self) -> bool {
+        self.receipt_loss_disposition().may_auto_retry()
+    }
+
+    #[must_use]
+    pub fn requires_reconciliation_on_receipt_loss(&self) -> bool {
+        self.receipt_loss_disposition().requires_reconciliation()
+    }
+
     /// What a person's own press of the action waits for: one that leaves
     /// the system ([`LEAVES_TAG`]) always confirms, a destructive one confirms
     /// unless Shift is held where Undo takes it back and always where it
@@ -1862,6 +1966,67 @@ mod tests {
             assert_eq!(
                 writes.validate_declaration(),
                 vec!["an offloadable action must be a read".to_string()]
+            );
+        }
+
+        phase uncertain_one_time_external_actions_never_auto_retry_and_require_reconciliation;
+        {
+            assert_eq!(
+                postcard::to_allocvec(&RetryPolicy::Idempotent).unwrap(),
+                vec![0]
+            );
+            assert_eq!(
+                postcard::to_allocvec(&RetryPolicy::RetryWithInvocationId).unwrap(),
+                vec![1]
+            );
+            assert_eq!(
+                postcard::to_allocvec(&RetryPolicy::AtMostOnce).unwrap(),
+                vec![2]
+            );
+
+            let external_send = ActionContract::for_operation(OperationKind::Effect);
+            let cls = external_send.uncertainty_classification();
+            assert_eq!(
+                cls.disposition,
+                ReceiptLossDisposition::ReconcileNeverAutoRetry
+            );
+            assert!(
+                cls.is_uncertain_one_time_external()
+                    && external_send.is_uncertain_one_time_external()
+                    && !external_send.may_auto_retry_on_receipt_loss()
+                    && external_send.requires_reconciliation_on_receipt_loss()
+            );
+            assert!(
+                ActionContract {
+                    tags: vec![IRREVERSIBLE_TAG.to_owned()],
+                    ..ActionContract::default()
+                }
+                .is_uncertain_one_time_external()
+            );
+            assert!(!ActionContract::default().is_uncertain_one_time_external());
+            let read = ActionContract::view();
+            assert!(
+                read.may_auto_retry_on_receipt_loss()
+                    && !read.requires_reconciliation_on_receipt_loss()
+            );
+            let deduped = ActionContract {
+                retry: RetryPolicy::RetryWithInvocationId,
+                ..ActionContract::for_operation(OperationKind::Effect)
+            };
+            assert_eq!(
+                deduped.receipt_loss_disposition(),
+                ReceiptLossDisposition::RetrySameInvocation
+            );
+            assert!(
+                !deduped.may_auto_retry_on_receipt_loss()
+                    && deduped.retry.may_retry_with_same_invocation_id()
+            );
+            assert_eq!(
+                serde_json::from_value::<UncertaintyClassification>(
+                    serde_json::to_value(cls).unwrap()
+                )
+                .unwrap(),
+                cls
             );
         }
     }

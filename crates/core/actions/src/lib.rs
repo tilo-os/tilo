@@ -363,7 +363,7 @@ pub mod step;
 pub mod surface;
 pub mod task_step;
 pub mod terminal_text;
-mod text;
+pub mod text;
 pub mod tree;
 pub mod verdicts;
 
@@ -396,9 +396,10 @@ pub use contract::{
     OPENS_PATH_EXTENSION_PREFIX, OPENS_PATH_TAG, ORIGIN_FACET, OUTSIDE_CAPABILITY_PREFIX,
     OWN_DEVICE_SCOPE, Offload, PEOPLE_AUDIENCE_TAG, PERSON_ANSWERS_TAG, READERS_FACET,
     REQUIRES_HOST_PREFIX, REQUIRES_NATIVE_PATHS_TAG, RESOURCE_READ_TAG, ROOT_ONLY_TAG,
-    ROUTED_CHANGE_TAG, ResultSpec, RetryPolicy, RiskLevel, SCREEN_PLACE_TAG, SCREEN_TAG,
-    SEARCH_KIND_PREFIX, SEARCH_TAG, SECRET_ANSWER_TAG, UNTRUSTED_CONTENT_TAG, action_node,
-    phrase_is_meaningful, resource_node,
+    ROUTED_CHANGE_TAG, ReceiptLossDisposition, ResultSpec, RetryPolicy, RiskLevel,
+    SCREEN_PLACE_TAG, SCREEN_TAG, SEARCH_KIND_PREFIX, SEARCH_TAG, SECRET_ANSWER_TAG,
+    UNTRUSTED_CONTENT_TAG, UncertaintyClassification, action_node, phrase_is_meaningful,
+    resource_node,
 };
 pub use draft::{Draft, DraftEdit, DraftField, DraftLayout, DraftValue, MessageRole};
 pub use emoji::{MAX_CUSTOM_NAME, custom_emoji_name, valid_custom_emoji_name};
@@ -472,6 +473,7 @@ pub use tilo_action_policy as policy;
 /// is placed below it ([`ActionContract::field`]), where someone who may only
 /// comment is granted changes.
 pub use tilo_action_policy::roles::{COMMENTS_FIELD, MODERATION_FIELD};
+pub use tilo_action_policy::turn::Turn;
 pub use tilo_member_types::{Acting, Actor, MemberId, PersonId};
 
 /// The stable address (`kind:id`) of the item an item resource id names: `<kind>.<field>:<item>`

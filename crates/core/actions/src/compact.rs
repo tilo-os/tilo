@@ -26,6 +26,9 @@
 //!
 //! `WORDS` only grows: a word's index is part of every stored entry.
 
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
 use serde_json::Value;
 
 /// Strings entries use so often that each is written as two bytes. Append
@@ -112,6 +115,20 @@ const WORDS: &[&str] = &[
     "account",
 ];
 
+fn word_index(text: &str) -> Option<u64> {
+    static INDEX: OnceLock<HashMap<&'static str, u64>> = OnceLock::new();
+    INDEX
+        .get_or_init(|| {
+            WORDS
+                .iter()
+                .enumerate()
+                .map(|(i, &w)| (w, i as u64))
+                .collect()
+        })
+        .get(text)
+        .copied()
+}
+
 /// The message form of `value`.
 #[must_use]
 pub fn encode(value: &Value) -> String {
@@ -135,19 +152,23 @@ pub(crate) fn json_of(text: &str) -> Option<Vec<u8>> {
         bytes: text.as_bytes(),
         at: 0,
         strings: Vec::new(),
-        out: Vec::with_capacity(text.len().saturating_mul(2)),
+        out: Vec::with_capacity(text.len().saturating_mul(2).min(64 * 1024)),
+        max_out: text
+            .len()
+            .saturating_mul(16)
+            .clamp(64 * 1024, 8 * 1024 * 1024),
     };
     reader.value(0)?;
     (reader.at == reader.bytes.len()).then_some(reader.out)
 }
 
 #[derive(Default)]
-struct Writer {
+struct Writer<'a> {
     out: Vec<u8>,
-    strings: Vec<String>,
+    strings: HashMap<&'a str, u64>,
 }
 
-impl Writer {
+impl<'a> Writer<'a> {
     fn number(&mut self, mut n: u64) {
         while n >= 0x40 {
             self.out.push(0x40 | low_bits(n));
@@ -156,7 +177,7 @@ impl Writer {
         self.out.push(low_bits(n));
     }
 
-    fn value(&mut self, value: &Value) {
+    fn value(&mut self, value: &'a Value) {
         match value {
             Value::Null => self.out.push(b'n'),
             Value::Bool(false) => self.out.push(b'f'),
@@ -194,15 +215,15 @@ impl Writer {
         }
     }
 
-    fn string(&mut self, text: &str) {
-        if let Some(word) = WORDS.iter().position(|word| *word == text) {
+    fn string(&mut self, text: &'a str) {
+        if let Some(word) = word_index(text) {
             self.out.push(b'k');
-            self.number(word as u64);
+            self.number(word);
             return;
         }
-        if let Some(earlier) = self.strings.iter().position(|earlier| earlier == text) {
+        if let Some(&earlier) = self.strings.get(text) {
             self.out.push(b'r');
-            self.number(earlier as u64);
+            self.number(earlier);
             return;
         }
         if let Some(bits) = uuid_bits(text) {
@@ -216,7 +237,8 @@ impl Writer {
             self.number(text.len() as u64);
             self.out.extend_from_slice(text.as_bytes());
         }
-        self.strings.push(text.to_owned());
+        let id = self.strings.len() as u64;
+        self.strings.insert(text, id);
     }
 
     fn digits(&mut self, mut bits: u128) {
@@ -256,9 +278,26 @@ struct Reader<'a> {
     /// Where each string written with `s`, `U` or `H` sits in `out`, quoted.
     strings: Vec<(usize, usize)>,
     out: Vec<u8>,
+    max_out: usize,
 }
 
 impl Reader<'_> {
+    fn check_out(&self, add: usize) -> Option<()> {
+        (self.out.len().checked_add(add)? <= self.max_out).then_some(())
+    }
+
+    fn push_byte(&mut self, byte: u8) -> Option<()> {
+        self.check_out(1)?;
+        self.out.push(byte);
+        Some(())
+    }
+
+    fn push_bytes(&mut self, bytes: &[u8]) -> Option<()> {
+        self.check_out(bytes.len())?;
+        self.out.extend_from_slice(bytes);
+        Some(())
+    }
+
     fn byte(&mut self) -> Option<u8> {
         let byte = *self.bytes.get(self.at)?;
         self.at = self.at.checked_add(1)?;
@@ -270,7 +309,7 @@ impl Reader<'_> {
         let mut shift = 0u32;
         loop {
             let byte = self.byte()?;
-            if byte >= 0x80 || shift >= 64 {
+            if byte >= 0x80 || shift >= 64 || (shift == 60 && byte > 0x0f) {
                 return None;
             }
             n |= u64::from(byte & 0x3f).checked_shl(shift)?;
@@ -296,19 +335,21 @@ impl Reader<'_> {
 
     fn digits(&mut self) -> Option<u128> {
         let mut bits = 0u128;
-        for at in (0..DIGITS).map(|at| at.checked_mul(6)) {
-            let digit = self
-                .byte()?
-                .checked_sub(b'0')
-                .filter(|digit| *digit < 0x40)?;
-            bits |= u128::from(digit).checked_shl(u32::try_from(at?).ok()?)?;
+        for step in 0..DIGITS {
+            let digit = self.byte()?.checked_sub(b'0').filter(|d| *d < 0x40)?;
+            let shift = u32::try_from(step.checked_mul(6)?).ok()?;
+            if shift == 126 && digit > 0x03 {
+                return None;
+            }
+            bits |= u128::from(digit).checked_shl(shift)?;
         }
         Some(bits)
     }
 
-    fn decimal(&mut self, n: impl std::fmt::Display) {
+    fn decimal(&mut self, n: impl std::fmt::Display) -> Option<()> {
         use std::io::Write as _;
         let _ = write!(self.out, "{n}");
+        (self.out.len() <= self.max_out).then_some(())
     }
 
     /// Write the string tagged `tag` as a JSON string.
@@ -317,6 +358,7 @@ impl Reader<'_> {
         match tag {
             b'k' => {
                 let word = WORDS.get(usize::try_from(self.number()?).ok()?)?;
+                self.check_out(word.len().checked_add(2)?)?;
                 self.out.push(b'"');
                 self.out.extend_from_slice(word.as_bytes());
                 self.out.push(b'"');
@@ -325,6 +367,7 @@ impl Reader<'_> {
             b'r' => {
                 let earlier = usize::try_from(self.number()?).ok()?;
                 let (from, to) = *self.strings.get(earlier)?;
+                self.check_out(to.checked_sub(from)?)?;
                 self.out.extend_from_within(from..to);
                 return Some(());
             }
@@ -332,6 +375,7 @@ impl Reader<'_> {
                 let mut buffer = uuid::Uuid::encode_buffer();
                 let uuid = uuid::Uuid::from_u128(self.digits()?);
                 let text = uuid.hyphenated().encode_lower(&mut buffer);
+                self.check_out(text.len().checked_add(2)?)?;
                 self.out.push(b'"');
                 self.out.extend_from_slice(text.as_bytes());
                 self.out.push(b'"');
@@ -340,6 +384,7 @@ impl Reader<'_> {
                 let mut buffer = uuid::Uuid::encode_buffer();
                 let uuid = uuid::Uuid::from_u128(self.digits()?);
                 let text = uuid.simple().encode_lower(&mut buffer);
+                self.check_out(text.len().checked_add(2)?)?;
                 self.out.push(b'"');
                 self.out.extend_from_slice(text.as_bytes());
                 self.out.push(b'"');
@@ -349,7 +394,7 @@ impl Reader<'_> {
                 let end = self.at.checked_add(len)?;
                 let text = std::str::from_utf8(self.bytes.get(self.at..end)?).ok()?;
                 self.at = end;
-                quote(&mut self.out, text);
+                quote(&mut self.out, text, self.max_out)?;
             }
             _ => return None,
         }
@@ -362,47 +407,50 @@ impl Reader<'_> {
             return None;
         }
         match self.byte()? {
-            b'n' => self.out.extend_from_slice(b"null"),
-            b'f' => self.out.extend_from_slice(b"false"),
-            b't' => self.out.extend_from_slice(b"true"),
+            b'n' => self.push_bytes(b"null")?,
+            b'f' => self.push_bytes(b"false")?,
+            b't' => self.push_bytes(b"true")?,
             b'u' => {
                 let n = self.number()?;
-                self.decimal(n);
+                self.decimal(n)?;
             }
             b'i' => {
                 let n = (!self.number()?).cast_signed();
-                self.decimal(n);
+                self.decimal(n)?;
             }
             b'd' => {
                 let text = self.text()?;
+                if text.len() > 128 {
+                    return None;
+                }
                 // Only a JSON number, so the text stays one value.
                 let number: serde_json::Number = text.parse().ok()?;
-                self.decimal(number);
+                self.decimal(number)?;
             }
             b'[' => {
                 let count = self.length()?;
-                self.out.push(b'[');
+                self.push_byte(b'[')?;
                 for index in 0..count {
                     if index > 0 {
-                        self.out.push(b',');
+                        self.push_byte(b',')?;
                     }
                     self.value(depth.checked_add(1)?)?;
                 }
-                self.out.push(b']');
+                self.push_byte(b']')?;
             }
             b'{' => {
                 let count = self.length()?;
-                self.out.push(b'{');
+                self.push_byte(b'{')?;
                 for index in 0..count {
                     if index > 0 {
-                        self.out.push(b',');
+                        self.push_byte(b',')?;
                     }
                     let tag = self.byte()?;
                     self.string(tag)?;
-                    self.out.push(b':');
+                    self.push_byte(b':')?;
                     self.value(depth.checked_add(1)?)?;
                 }
-                self.out.push(b'}');
+                self.push_byte(b'}')?;
             }
             tag => self.string(tag)?,
         }
@@ -411,10 +459,21 @@ impl Reader<'_> {
 }
 
 /// Append `text` as a JSON string.
-fn quote(out: &mut Vec<u8>, text: &str) {
+fn quote(out: &mut Vec<u8>, text: &str, max_out: usize) -> Option<()> {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let hex = |nibble: u8| HEX.get(usize::from(nibble)).copied().unwrap_or(b'0');
     let bytes = text.as_bytes();
+    let mut needed = 2_usize;
+    for &b in bytes {
+        needed = needed.checked_add(match b {
+            b'"' | b'\\' | b'\n' | b'\r' | b'\t' => 2,
+            0..0x20 => 6,
+            _ => 1,
+        })?;
+    }
+    if out.len().checked_add(needed)? > max_out {
+        return None;
+    }
     out.push(b'"');
     let mut plain = 0;
     for (at, &byte) in bytes.iter().enumerate() {
@@ -439,6 +498,7 @@ fn quote(out: &mut Vec<u8>, text: &str) {
     }
     out.extend_from_slice(bytes.get(plain..).unwrap_or_default());
     out.push(b'"');
+    Some(())
 }
 
 #[cfg(test)]

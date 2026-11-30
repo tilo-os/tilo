@@ -143,6 +143,143 @@ pub fn merged(was: &str, now: &str, new: &str) -> String {
     chars.into_iter().collect()
 }
 
+/// Return a UTF-8 prefix of `s` of at most `max_bytes` bytes.
+#[must_use]
+pub fn clip_bytes(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        s
+    } else {
+        s.get(..s.floor_char_boundary(max_bytes))
+            .unwrap_or_default()
+    }
+}
+
+/// Return a UTF-8 prefix of `s` of at most `max_bytes` bytes, appending `…` when truncated.
+#[must_use]
+pub fn clip_bytes_ellipsis(s: &str, max_bytes: usize) -> (String, bool) {
+    if s.len() <= max_bytes {
+        return (s.to_owned(), false);
+    }
+    let ellipsis_len = '…'.len_utf8();
+    if max_bytes < ellipsis_len {
+        return (clip_bytes(s, max_bytes).to_owned(), true);
+    }
+    (
+        format!(
+            "{}…",
+            clip_bytes(s, max_bytes.saturating_sub(ellipsis_len)).trim_end()
+        ),
+        true,
+    )
+}
+
+/// Return at most `max_chars` Unicode scalar values from `s`, replacing the last with `…` when
+/// truncated.
+#[must_use]
+pub fn clip_chars_ellipsis(s: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return String::new();
+    }
+    let mut indices = s.char_indices();
+    let Some((cut_at, _)) = indices.nth(max_chars.saturating_sub(1)) else {
+        return s.to_owned();
+    };
+    if indices.next().is_none() {
+        return s.to_owned();
+    }
+    format!("{}…", s.get(..cut_at).unwrap_or_default())
+}
+
+/// Retain only the trailing UTF-8 bytes of `s` within `max_bytes`.
+pub fn clip_tail_bytes(s: &mut String, max_bytes: usize) {
+    if s.len() > max_bytes {
+        s.drain(..s.ceil_char_boundary(s.len().saturating_sub(max_bytes)));
+    }
+}
+
+/// Minimal XML/HTML text and attribute escaping shared across crates.
+pub mod xml_escape {
+    fn push_text_char(out: &mut String, c: char) {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            _ => out.push(c),
+        }
+    }
+
+    fn escape(s: &str, quot: Option<&str>, apos: Option<&str>) -> String {
+        let mut out = String::with_capacity(s.len());
+        for c in s.chars() {
+            match (c, quot, apos) {
+                ('"', Some(e), _) | ('\'', _, Some(e)) => out.push_str(e),
+                _ => push_text_char(&mut out, c),
+            }
+        }
+        out
+    }
+
+    #[must_use]
+    pub fn escape_text(s: &str) -> String {
+        escape(s, None, None)
+    }
+
+    #[must_use]
+    pub fn escape_attr(s: &str) -> String {
+        escape(s, Some("&quot;"), None)
+    }
+
+    #[must_use]
+    pub fn escape_attr_quotes(s: &str) -> String {
+        escape(s, Some("&quot;"), Some("&apos;"))
+    }
+
+    #[must_use]
+    pub fn escape_html_attr(s: &str) -> String {
+        escape(s, Some("&quot;"), Some("&#39;"))
+    }
+
+    pub fn push_text(out: &mut String, s: &str) {
+        for c in s.chars() {
+            push_text_char(out, c);
+        }
+    }
+}
+
+/// Standard or URL-safe base64 encoding with optional `=` padding.
+#[must_use]
+pub fn base64_encode(bytes: &[u8], url_safe: bool, pad: bool) -> String {
+    const STANDARD: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const URL_SAFE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let alphabet = if url_safe { URL_SAFE } else { STANDARD };
+    let mut out = String::with_capacity(bytes.len().div_ceil(3).saturating_mul(4));
+    for chunk in bytes.chunks(3) {
+        let b = |at: usize| u32::from(chunk.get(at).copied().unwrap_or(0));
+        let g = b(0).wrapping_shl(16) | b(1).wrapping_shl(8) | b(2);
+        let d = |shift: u32| {
+            usize::try_from(g.wrapping_shr(shift) & 63)
+                .ok()
+                .and_then(|i| alphabet.get(i).copied())
+                .map_or('=', char::from)
+        };
+        out.push(d(18));
+        out.push(d(12));
+        if chunk.len() > 1 {
+            out.push(d(6));
+        } else if pad {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(d(0));
+        } else if pad {
+            out.push('=');
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod merged_tests {
     use super::merged;
@@ -172,5 +309,57 @@ mod merged_tests {
     #[test]
     fn an_unchanged_base_is_the_change_itself() {
         assert_eq!(merged("abc", "abc", "abXc"), "abXc");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_and_xml_escape_preserve_utf8_and_entities() {
+        assert_eq!(
+            (
+                clip_bytes("éé", 3),
+                clip_bytes("a😀b", 4),
+                clip_bytes("a😀b", 5)
+            ),
+            ("é", "a", "a😀")
+        );
+        assert_eq!(
+            (
+                clip_bytes_ellipsis("hello   world", 10),
+                clip_bytes_ellipsis("hello", 2)
+            ),
+            (("hello…".into(), true), ("he".into(), true))
+        );
+        assert_eq!(
+            (
+                clip_chars_ellipsis("hello", 4),
+                clip_chars_ellipsis("😀😁😂😃", 3)
+            ),
+            ("hel…".into(), "😀😁…".into())
+        );
+        let mut s = "aéé".to_owned();
+        clip_tail_bytes(&mut s, 3);
+        const ALL: &str = r#"a&b<c>d"e'f"#;
+        assert_eq!(
+            (
+                s.as_str(),
+                xml_escape::escape_text(ALL).as_str(),
+                xml_escape::escape_attr(ALL).as_str(),
+                xml_escape::escape_attr_quotes(ALL).as_str(),
+                xml_escape::escape_html_attr(ALL).as_str()
+            ),
+            (
+                "é",
+                r#"a&amp;b&lt;c&gt;d"e'f"#,
+                r"a&amp;b&lt;c&gt;d&quot;e'f",
+                "a&amp;b&lt;c&gt;d&quot;e&apos;f",
+                "a&amp;b&lt;c&gt;d&quot;e&#39;f"
+            )
+        );
+        assert_eq!(base64_encode(b"hi", false, true), "aGk=");
+        assert_eq!(base64_encode(b"hi", true, false), "aGk");
     }
 }

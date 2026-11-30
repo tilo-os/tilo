@@ -44,10 +44,25 @@ pub const MOST_RESULT_BYTES: usize = 48 * 1024;
 const MOST_PICTURES: usize = 4;
 /// How many answers in a row that could not be used are asked again before the turn ends.
 const MOST_UNUSABLE: usize = 2;
+/// Minimum bumped output token cap when retrying after an empty output-limit response.
+const MIN_RETRY_OUTPUT_TOKENS: u32 = 2_048;
+/// Maximum bumped output token cap when retrying after an empty output-limit response.
+const MAX_RETRY_OUTPUT_TOKENS: u32 = 16_384;
 
 /// What an agent that answered without words is asked, once.
 const SAY_WHAT_YOU_DID: &str =
     "Answer the person now in a few plain sentences: what you did, and what you could not do.";
+/// What an agent that hit its output token limit with no visible words is asked, once.
+const OUTPUT_LIMIT_RETRY: &str = "Your previous reply hit the output token limit before producing \
+     any visible text. Keep your internal reasoning very brief and write your reply to the person \
+     directly.";
+/// What its person is told when an agent hits the output token limit without visible words even
+/// after retrying.
+const OUTPUT_LIMIT_EMPTY: &str = "My model reached its output limit before writing a visible \
+     reply. Try again, or pick a lower reasoning effort or different model.";
+/// What its person is told when the turn's spending budget is reached.
+const SPENDING_LIMIT_REACHED: &str = "I stopped: today's spending limit for me is reached. \
+     Raise it in the workspace's settings to let me go on.";
 /// What an agent out of rounds is asked, with no tools, so its person hears where it got to.
 const OUT_OF_STEPS: &str = "You have no steps left in this turn. Answer the person now in a few \
      plain sentences: what you did, what is still open, and how they can let you go on.";
@@ -210,6 +225,17 @@ pub trait Doing<T>: Send + Sync {
     fn waiting(&self) -> bool {
         false
     }
+    /// Called once at the beginning of a round's tool calls batch.
+    fn on_round_calls_start(&self) {}
+    /// Whether `call` is safe to execute concurrently with adjacent parallelizable calls.
+    fn can_run_in_parallel(&self, _call: &ToolCall) -> bool {
+        false
+    }
+    /// If the round's tool calls already produced the turn's final answer, return it to end the
+    /// turn without another model round.
+    fn finished_by_tools(&self) -> Option<String> {
+        None
+    }
 }
 
 /// What its person wrote while a turn worked, as the turn takes it in.
@@ -268,6 +294,10 @@ pub struct Asked {
     pub output_tokens: u32,
     /// The most characters the conversation keeps before old answers give way.
     pub context_chars: usize,
+    /// Optional lower character target for hysteresis compaction; defaults to 60% of `context_chars`.
+    pub compact_low_chars: Option<usize>,
+    /// Whether an empty response ends cleanly without re-prompting for words.
+    pub allow_silent: bool,
     /// How long one round of the model may take.
     pub round_time: Duration,
     /// What names this turn's rounds to the model's meter.
@@ -289,16 +319,24 @@ impl Asked {
             result_bytes: MOST_RESULT_BYTES,
             output_tokens: 8_192,
             context_chars: 400_000,
+            compact_low_chars: None,
+            allow_silent: false,
             round_time: Duration::from_secs(90),
             key: String::new(),
         }
+    }
+
+    /// Lower mark compaction targets once `context_chars` is exceeded.
+    fn compact_low_mark(&self) -> usize {
+        self.compact_low_chars
+            .unwrap_or_else(|| compact::default_low_mark(self.context_chars))
     }
 }
 
 /// How a turn ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
-    /// The model answered the person in these words.
+    /// The model answered the person in these words (empty when a silent turn finished quietly).
     Answered(String),
     /// A bound stopped it; the words say which and what to do.
     Stopped(String),
@@ -308,14 +346,19 @@ pub enum Outcome {
     Cancelled,
 }
 
+impl Outcome {
+    /// Whether the turn ended cleanly with no words to show its person.
+    #[must_use]
+    pub fn is_silent(&self) -> bool {
+        matches!(self, Self::Answered(words) if words.is_empty())
+    }
+}
+
 /// `text`, at most `most` bytes of it.
 #[must_use]
 pub fn cut(mut text: String, most: usize) -> String {
     if text.len() > most {
-        let mut end = most;
-        while !text.is_char_boundary(end) {
-            end = end.saturating_sub(1);
-        }
+        let end = tilo_actions::text::clip_bytes(&text, most).len();
         text.truncate(end);
         text.push_str("\n…(cut: ask for less)");
     }
@@ -337,6 +380,86 @@ pub fn words_of(response: &ModelResponse) -> String {
         .join("\n")
         .trim()
         .to_owned()
+}
+
+struct OutputLimitBudget {
+    baseline: u32,
+    tokens: u32,
+    empty_retries: usize,
+}
+
+impl OutputLimitBudget {
+    const fn new(baseline: u32) -> Self {
+        Self {
+            baseline,
+            tokens: baseline,
+            empty_retries: 0,
+        }
+    }
+
+    fn retry_after_empty(&mut self) -> bool {
+        if self.empty_retries > 0 {
+            return false;
+        }
+        self.empty_retries = self.empty_retries.saturating_add(1);
+        self.tokens = self
+            .tokens
+            .saturating_mul(2)
+            .clamp(MIN_RETRY_OUTPUT_TOKENS, MAX_RETRY_OUTPUT_TOKENS)
+            .max(self.tokens)
+            .max(self.baseline);
+        true
+    }
+
+    fn rounds_exhausted(&self, most_rounds: Option<usize>, round: usize) -> bool {
+        most_rounds.is_some_and(|most| round >= most.saturating_add(self.empty_retries))
+    }
+
+    fn request(&self, messages: &[Message], tools: &[ToolDefinition]) -> ModelRequest {
+        ModelRequest {
+            messages: messages.to_vec(),
+            tools: tools.to_vec(),
+            tool_choice: ToolChoice::Auto,
+            max_output_tokens: self.tokens,
+        }
+    }
+}
+
+async fn take_went_on<T: Tools>(
+    doing: &impl Doing<T>,
+    messages: &mut Vec<Message>,
+    moved: &mut Option<T>,
+) -> Result<(), String> {
+    if let Some(came) = doing.went_on().await? {
+        told_since(messages, &came.told);
+        if let Some(tools) = came.tools {
+            *moved = Some(tools);
+        }
+    }
+    Ok(())
+}
+
+fn on_no_calls<T>(
+    doing: &impl Doing<T>,
+    asked: &Asked,
+    response: &ModelResponse,
+    asked_for_words: &mut bool,
+    messages: &mut Vec<Message>,
+) -> Option<Outcome> {
+    if doing.stopped() {
+        return Some(Outcome::Cancelled);
+    }
+    if doing.waiting() {
+        // Its person wrote while it answered: it goes on with that, not past it.
+        return None;
+    }
+    let words = words_of(response);
+    if words.is_empty() && !asked.allow_silent && !*asked_for_words {
+        *asked_for_words = true;
+        messages.push(Message::text(Role::User, SAY_WHAT_YOU_DID.to_owned()));
+        return None;
+    }
+    Some(Outcome::Answered(words))
 }
 
 /// Work on `asked` with `model` through `answering`'s tools until the model answers, a bound
@@ -362,55 +485,44 @@ where
     let mut cost = 0u64;
     let mut asked_for_words = false;
     let mut unusable = 0usize;
+    let mut output_limit = OutputLimitBudget::new(asked.output_tokens);
     // Where the turn's tools are answered once what its person wrote since moved it.
     let mut moved: Option<T> = None;
     for round in 0.. {
-        if asked.most_rounds.is_some_and(|most| round >= most) {
+        if output_limit.rounds_exhausted(asked.most_rounds, round) {
             break;
         }
         if doing.stopped() {
             return (Outcome::Cancelled, cost);
         }
-        match doing.went_on().await {
-            Ok(Some(came)) => {
-                told_since(&mut messages, &came.told);
-                if let Some(tools) = came.tools {
-                    moved = Some(tools);
-                }
-            }
-            Ok(None) => {}
-            Err(why) => return (Outcome::Failed(why), cost),
+        if let Err(why) = take_went_on(doing, &mut messages, &mut moved).await {
+            return (Outcome::Failed(why), cost);
         }
         if asked.budget.is_some_and(|budget| cost >= budget) {
-            return (
-                Outcome::Stopped(
-                    "I stopped: today's spending limit for me is reached. Raise it in the \
-                     workspace's settings to let me go on."
-                        .to_owned(),
-                ),
-                cost,
-            );
+            return (Outcome::Stopped(SPENDING_LIMIT_REACHED.to_owned()), cost);
         }
-        compact::compact(&mut messages, asked.context_chars);
-        let request = ModelRequest {
-            messages: messages.clone(),
-            tools: tools.clone(),
-            tool_choice: ToolChoice::Auto,
-            max_output_tokens: asked.output_tokens,
-        };
+        compact::compact_to(&mut messages, asked.context_chars, asked.compact_low_mark());
+        let request = output_limit.request(&messages, &tools);
         let key = format!("{}:{round}", asked.key);
-        let deadline = later(asked.round_time);
-        let response = match hearing::ask(&model, request, key, deadline, doing).await {
-            Ok(response) => response,
-            Err(_) if doing.stopped() => return (Outcome::Cancelled, cost),
-            Err(why) => return (Outcome::Failed(doing.left_off(why, &messages)), cost),
-        };
+        let response =
+            match hearing::ask(&model, request, key, later(asked.round_time), doing).await {
+                Ok(response) => response,
+                Err(_) if doing.stopped() => return (Outcome::Cancelled, cost),
+                Err(why) => return (Outcome::Failed(doing.left_off(why, &messages)), cost),
+            };
         if response.cost_micros > 0 {
             cost = cost.saturating_add(response.cost_micros);
             doing.spent(cost);
         }
         let calls = match read(&response, unusable) {
             Read::Calls(calls) => calls,
+            Read::OutputLimitEmpty if output_limit.retry_after_empty() => {
+                messages.push(Message::text(Role::User, OUTPUT_LIMIT_RETRY));
+                continue;
+            }
+            Read::OutputLimitEmpty => {
+                return (Outcome::Stopped(OUTPUT_LIMIT_EMPTY.to_owned()), cost);
+            }
             Read::Again(why) => {
                 unusable = unusable.saturating_add(1);
                 messages.push(Message::text(Role::User, why));
@@ -421,20 +533,12 @@ where
         unusable = 0;
         messages.push(response.message.clone());
         if calls.is_empty() {
-            if doing.stopped() {
-                return (Outcome::Cancelled, cost);
+            if let Some(outcome) =
+                on_no_calls(doing, asked, &response, &mut asked_for_words, &mut messages)
+            {
+                return (outcome, cost);
             }
-            if doing.waiting() {
-                // Its person wrote while it answered: it goes on with that, not past it.
-                continue;
-            }
-            let words = words_of(&response);
-            if words.is_empty() && !asked_for_words {
-                asked_for_words = true;
-                messages.push(Message::text(Role::User, SAY_WHAT_YOU_DID.to_owned()));
-                continue;
-            }
-            return (Outcome::Answered(words), cost);
+            continue;
         }
         let answering = moved.as_ref().unwrap_or(answering);
         let Some((results, pictures)) = call_each(answering, calls, asked, doing).await else {
@@ -443,9 +547,23 @@ where
         messages.push(results);
         if !pictures.is_empty() {
             messages.push(shown(pictures));
+        } else if !doing.stopped()
+            && !doing.waiting()
+            && let Some(words) = doing.finished_by_tools()
+        {
+            return (Outcome::Answered(words), cost);
         }
     }
-    said_where_it_got(&model, asked, doing, messages, tools, cost).await
+    said_where_it_got(
+        &model,
+        asked,
+        doing,
+        messages,
+        tools,
+        cost,
+        output_limit.tokens,
+    )
+    .await
 }
 
 /// The tools the model is offered: `answering`'s and the caller's own, or why there are none.
@@ -467,30 +585,40 @@ async fn said_where_it_got<T, M: Model + 'static>(
     mut messages: Vec<Message>,
     tools: Vec<ToolDefinition>,
     mut cost: u64,
+    max_output_tokens: u32,
 ) -> (Outcome, u64) {
     if doing.stopped() {
         return (Outcome::Cancelled, cost);
     }
     messages.push(Message::text(Role::User, OUT_OF_STEPS.to_owned()));
-    compact::compact(&mut messages, asked.context_chars);
+    compact::compact_to(&mut messages, asked.context_chars, asked.compact_low_mark());
     let request = ModelRequest {
         messages,
         tools,
         tool_choice: ToolChoice::None,
-        max_output_tokens: asked.output_tokens,
+        max_output_tokens,
     };
     let key = format!("{}:last", asked.key);
-    let said = match hearing::ask(model, request, key, later(asked.round_time), doing).await {
-        Ok(response) => {
-            cost = cost.saturating_add(response.cost_micros);
-            doing.spent(cost);
-            words_of(&response)
-        }
-        Err(_) if doing.stopped() => return (Outcome::Cancelled, cost),
-        Err(_) => String::new(),
-    };
+    let (said, hit_output_limit) =
+        match hearing::ask(model, request, key, later(asked.round_time), doing).await {
+            Ok(response) => {
+                cost = cost.saturating_add(response.cost_micros);
+                doing.spent(cost);
+                (
+                    words_of(&response),
+                    response.stop_reason == StopReason::OutputLimit,
+                )
+            }
+            Err(_) if doing.stopped() => return (Outcome::Cancelled, cost),
+            Err(_) => (String::new(), false),
+        };
     let said = if said.is_empty() {
-        STOPPED_UNFINISHED.to_owned()
+        let fallback = if hit_output_limit {
+            OUTPUT_LIMIT_EMPTY
+        } else {
+            STOPPED_UNFINISHED
+        };
+        fallback.to_owned()
     } else {
         said
     };
@@ -513,6 +641,8 @@ fn told_since(messages: &mut Vec<Message>, came: &str) {
 enum Read {
     /// The calls it makes, none when it answered in words.
     Calls(Vec<ToolCall>),
+    /// The answer hit `StopReason::OutputLimit` with no tool calls and no visible words.
+    OutputLimitEmpty,
     /// It could not be used: the model is told this and asked again.
     Again(String),
     /// The turn ends with it.
@@ -521,17 +651,16 @@ enum Read {
 
 /// Read `response`, the `unusable`th answer in a row that could not be used before it.
 fn read(response: &ModelResponse, unusable: usize) -> Read {
+    if response.stop_reason == StopReason::OutputLimit && !has_calls(response) {
+        let words = words_of(response);
+        return if words.is_empty() {
+            Read::OutputLimitEmpty
+        } else {
+            Read::Ended(Outcome::Answered(words))
+        };
+    }
     match response.tool_calls() {
         Ok(calls) => Read::Calls(calls.into_iter().cloned().collect()),
-        // An answer cut off at the output limit that says something is the answer; one that
-        // only called tools, or was unreadable, is asked again a few times.
-        Err(_)
-            if response.stop_reason == StopReason::OutputLimit
-                && !words_of(response).is_empty()
-                && !has_calls(response) =>
-        {
-            Read::Ended(Outcome::Answered(words_of(response)))
-        }
         Err(why) if unusable < MOST_UNUSABLE => Read::Again(format!(
             "{UNUSABLE}: {}. Answer again, shorter: call the tools you need, or say your answer.",
             why.message
@@ -568,54 +697,119 @@ fn has_calls(response: &ModelResponse) -> bool {
         .any(|content| matches!(content, Content::ToolCall(_)))
 }
 
-/// Run the calls one round made, in order: the message answering them, and the pictures they
-/// showed a model that sees. `None` when the person stopped the turn.
+async fn join_all<F: Future>(futures: Vec<F>) -> Vec<F::Output> {
+    let mut states: Vec<Result<std::pin::Pin<Box<F>>, Option<F::Output>>> =
+        futures.into_iter().map(|f| Ok(Box::pin(f))).collect();
+    std::future::poll_fn(|cx| {
+        let mut done = true;
+        for state in &mut states {
+            if let Ok(fut) = state {
+                match fut.as_mut().poll(cx) {
+                    std::task::Poll::Ready(out) => *state = Err(Some(out)),
+                    std::task::Poll::Pending => done = false,
+                }
+            }
+        }
+        if done {
+            std::task::Poll::Ready(
+                states
+                    .iter_mut()
+                    .filter_map(|state| match state {
+                        Err(out) => out.take(),
+                        Ok(_) => None,
+                    })
+                    .collect(),
+            )
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await
+}
+
+async fn run_one_call<T: Tools>(
+    answering: &T,
+    call: &ToolCall,
+    step: Step,
+    asked: &Asked,
+    doing: &impl Doing<T>,
+) -> Answer {
+    let work = async {
+        let mut answer = match doing.own(call).await {
+            Some(answer) => answer,
+            None => tokio::time::timeout(
+                TOOL_TIME,
+                Box::pin(answering.call(&call.name, call.input.clone())),
+            )
+            .await
+            .unwrap_or_else(|_| Answer::failed(format!("{} did not answer in time", call.name))),
+        };
+        answer.text = cut(std::mem::take(&mut answer.text), asked.result_bytes);
+        answer
+    };
+    doing.carry_out(call, step, work).await
+}
+
+/// Run the calls one round made, batching adjacent parallelizable calls while preserving order:
+/// the message answering them, and the pictures they showed a model that sees. `None` when the
+/// person stopped the turn.
 async fn call_each<T: Tools>(
     answering: &T,
     calls: Vec<ToolCall>,
     asked: &Asked,
     doing: &impl Doing<T>,
 ) -> Option<(Message, Vec<(String, String)>)> {
-    let mut results = Vec::new();
+    let mut results = Vec::with_capacity(calls.len());
     let mut shown = Vec::new();
     let of = calls.len();
-    for (nth, call) in calls.into_iter().enumerate() {
+    let mut idx = 0usize;
+    doing.on_round_calls_start();
+    while idx < of {
         if doing.stopped() {
             return None;
         }
-        let step = Step { nth, of };
-        doing.calling(&call, step).await;
-        let work = async {
-            let mut answer = match doing.own(&call).await {
-                Some(answer) => answer,
-                None => tokio::time::timeout(
-                    TOOL_TIME,
-                    Box::pin(answering.call(&call.name, call.input.clone())),
-                )
-                .await
-                .unwrap_or_else(|_| {
-                    Answer::failed(format!("{} did not answer in time", call.name))
-                }),
-            };
-            answer.text = cut(std::mem::take(&mut answer.text), asked.result_bytes);
-            answer
+        let mut end = idx.saturating_add(1);
+        if calls
+            .get(idx)
+            .is_some_and(|call| doing.can_run_in_parallel(call))
+        {
+            while calls
+                .get(end)
+                .is_some_and(|call| doing.can_run_in_parallel(call))
+            {
+                end = end.saturating_add(1);
+            }
+        }
+        for nth in idx..end {
+            if let Some(call) = calls.get(nth) {
+                doing.calling(call, Step { nth, of }).await;
+            }
+        }
+        let answers = if end.saturating_sub(idx) >= 2 {
+            join_all(
+                (idx..end)
+                    .filter_map(|nth| {
+                        calls
+                            .get(nth)
+                            .map(|call| run_one_call(answering, call, Step { nth, of }, asked, doing))
+                    })
+                    .collect(),
+            )
+            .await
+        } else if let Some(call) = calls.get(idx) {
+            vec![run_one_call(answering, call, Step { nth: idx, of }, asked, doing).await]
+        } else {
+            Vec::new()
         };
-        let answer = doing.carry_out(&call, step, work).await;
-        doing.called(&call, step, &answer);
-        logged(&call, &answer);
-        if asked.sees {
-            let headroom = MOST_PICTURES.saturating_sub(shown.len());
-            shown.extend(answer.pictures.iter().take(headroom).cloned());
+        for (offset, answer) in answers.into_iter().enumerate() {
+            let nth = idx.saturating_add(offset);
+            if let Some(call) = calls.get(nth) {
+                doing.called(call, Step { nth, of }, &answer);
+                logged(call, &answer);
+                record_tool_result(call, &answer, asked.sees, &mut shown, &mut results);
+            }
         }
-        let mut content = answer.text.clone();
-        if !answer.pictures.is_empty() && !asked.sees {
-            content.push_str("\n(a picture this model cannot see)");
-        }
-        results.push(Content::ToolResult(ToolResult {
-            call_id: call.id.clone(),
-            content,
-            is_error: answer.is_error,
-        }));
+        idx = end;
     }
     Some((
         Message {
@@ -624,6 +818,28 @@ async fn call_each<T: Tools>(
         },
         shown,
     ))
+}
+
+fn record_tool_result(
+    call: &ToolCall,
+    answer: &Answer,
+    sees: bool,
+    shown: &mut Vec<(String, String)>,
+    results: &mut Vec<Content>,
+) {
+    if sees {
+        let headroom = MOST_PICTURES.saturating_sub(shown.len());
+        shown.extend(answer.pictures.iter().take(headroom).cloned());
+    }
+    let mut content = answer.text.clone();
+    if !answer.pictures.is_empty() && !sees {
+        content.push_str("\n(a picture this model cannot see)");
+    }
+    results.push(Content::ToolResult(ToolResult {
+        call_id: call.id.clone(),
+        content,
+        is_error: answer.is_error,
+    }));
 }
 
 /// Say in the log what `call` came to: its tool and each argument by its name and the bytes of
@@ -649,3 +865,428 @@ fn later(wait: Duration) -> Instant {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod silent_and_output_limit_tests {
+    use std::collections::VecDeque;
+    use std::sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    use std::time::{Duration, Instant};
+
+    use agent_provider_config::protocol::{
+        Content, Message, ModelRequest, ModelResponse, Role, StopReason, ToolCall, ToolChoice,
+        ToolDefinition, Usage,
+    };
+    use serde_json::{Value, json};
+    use tilo_lock::MutexRecover as _;
+
+    use super::{
+        Answer, Asked, Doing, MIN_RETRY_OUTPUT_TOKENS, Model, OUTPUT_LIMIT_EMPTY,
+        OUTPUT_LIMIT_RETRY, Outcome, STOPPED_UNFINISHED, Tools, compact, work,
+    };
+
+    struct StubTools(String);
+    impl Tools for StubTools {
+        async fn list(&self) -> Result<Vec<ToolDefinition>, String> {
+            Ok(vec![ToolDefinition {
+                name: "tilo_ls".into(),
+                description: "List".into(),
+                input_schema: json!({"type": "object"}),
+            }])
+        }
+        async fn call(&self, _: &str, _: Value) -> Answer {
+            Answer {
+                text: self.0.clone(),
+                pictures: Vec::new(),
+                is_error: false,
+            }
+        }
+    }
+
+    struct StubDoing;
+    impl Doing<StubTools> for StubDoing {
+        fn stopped(&self) -> bool {
+            false
+        }
+    }
+
+    struct ScriptedModel {
+        responses: VecDeque<ModelResponse>,
+        asked: Arc<Mutex<Vec<ModelRequest>>>,
+    }
+    impl Model for ScriptedModel {
+        fn turn(&mut self, req: &ModelRequest, _: &str, _: Instant) -> Result<ModelResponse, String> {
+            self.asked.lock_recover().push(req.clone());
+            self.responses
+                .pop_front()
+                .ok_or_else(|| "script exhausted".to_owned())
+        }
+    }
+
+    fn resp(content: Vec<Content>, stop_reason: StopReason) -> ModelResponse {
+        ModelResponse {
+            message: Message {
+                role: Role::Assistant,
+                content,
+            },
+            stop_reason,
+            usage: Usage::default(),
+            cost_micros: 10,
+        }
+    }
+    fn text_resp(text: &str) -> ModelResponse {
+        resp(vec![Content::Text { text: text.into() }], StopReason::EndTurn)
+    }
+    fn call_resp(id: &str) -> ModelResponse {
+        resp(
+            vec![Content::ToolCall(ToolCall {
+                id: id.into(),
+                name: "tilo_ls".into(),
+                input: json!({}),
+                extra_content: None,
+            })],
+            StopReason::ToolCalls,
+        )
+    }
+    fn reasoning_limit() -> ModelResponse {
+        resp(
+            vec![Content::Reasoning {
+                text: "thinking".into(),
+                extra_content: None,
+            }],
+            StopReason::OutputLimit,
+        )
+    }
+
+    async fn run_turn(
+        reply: impl Into<String>,
+        responses: impl Into<VecDeque<ModelResponse>>,
+        turn: &Asked,
+    ) -> (Outcome, u64, Vec<ModelRequest>) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let (out, cost) = work(
+            &StubTools(reply.into()),
+            Arc::new(Mutex::new(ScriptedModel {
+                responses: responses.into(),
+                asked: Arc::clone(&asked),
+            })),
+            turn,
+            &StubDoing,
+        )
+        .await;
+        (out, cost, asked.lock_recover().clone())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn silent_compaction_output_limit_and_wrap_up_rules() {
+        let def = Asked::new("s", "r");
+        assert!(
+            !def.allow_silent
+                && def.compact_low_chars.is_none()
+                && def.compact_low_mark() == 240_000
+        );
+        let silent = Asked {
+            allow_silent: true,
+            ..Asked::new("s", "wake")
+        };
+        for (script, want, want_silent, want_cost, want_reqs) in [
+            (
+                vec![resp(Vec::new(), StopReason::EndTurn), text_resp("unused")],
+                "",
+                true,
+                10,
+                1,
+            ),
+            (vec![text_resp(" \n\t ")], "", true, 10, 1),
+            (
+                vec![call_resp("1"), resp(Vec::new(), StopReason::EndTurn)],
+                "",
+                true,
+                20,
+                2,
+            ),
+            (vec![text_resp("Sent.")], "Sent.", false, 10, 1),
+        ] {
+            let (out, cost, reqs) = run_turn("ok", script, &silent).await;
+            assert_eq!(
+                (out.clone(), out.is_silent(), cost, reqs.len()),
+                (Outcome::Answered(want.into()), want_silent, want_cost, want_reqs)
+            );
+        }
+        let compact_turn = Asked {
+            context_chars: 7_000,
+            compact_low_chars: Some(4_500),
+            ..Asked::new("s", "r")
+        };
+        let (out, _, reqs) = run_turn(
+            "a".repeat(2_000),
+            [
+                call_resp("1"),
+                call_resp("2"),
+                call_resp("3"),
+                call_resp("4"),
+                text_resp("done"),
+            ],
+            &compact_turn,
+        )
+        .await;
+        let contents: Vec<&str> = reqs
+            .last()
+            .unwrap()
+            .messages
+            .iter()
+            .filter(|m| matches!(m.role, Role::Tool))
+            .filter_map(|m| match m.content.first() {
+                Some(Content::ToolResult(r)) => Some(r.content.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            (
+                out,
+                contents[0],
+                contents[1],
+                contents[2].len(),
+                contents[3].len()
+            ),
+            (
+                Outcome::Answered("done".into()),
+                compact::LEFT_OUT,
+                compact::LEFT_OUT,
+                2_000,
+                2_000
+            )
+        );
+        let asked = |rounds, output_tokens| Asked {
+            most_rounds: Some(rounds),
+            output_tokens,
+            ..Asked::new("s", "hi")
+        };
+        let (out, cost, reqs) =
+            run_turn("ok", [reasoning_limit(), text_resp("Reply.")], &asked(1, 4_096)).await;
+        assert_eq!(
+            (
+                out,
+                cost,
+                reqs[0].max_output_tokens,
+                reqs[1].max_output_tokens,
+                reqs[1].messages.last()
+            ),
+            (
+                Outcome::Answered("Reply.".into()),
+                20,
+                4_096,
+                8_192,
+                Some(&Message::text(Role::User, OUTPUT_LIMIT_RETRY))
+            )
+        );
+        for (cap, second, want_bumped) in [
+            (
+                512,
+                resp(
+                    vec![Content::Text {
+                        text: " \n ".into(),
+                    }],
+                    StopReason::OutputLimit,
+                ),
+                MIN_RETRY_OUTPUT_TOKENS,
+            ),
+            (24_576, reasoning_limit(), 24_576),
+        ] {
+            let (out, _, reqs) =
+                run_turn("ok", [reasoning_limit(), second], &asked(2, cap)).await;
+            assert_eq!(
+                (out, reqs[1].max_output_tokens),
+                (Outcome::Stopped(OUTPUT_LIMIT_EMPTY.to_owned()), want_bumped)
+            );
+        }
+        for (script, want_stop, want_tokens) in [
+            (
+                vec![call_resp("1"), resp(Vec::new(), StopReason::EndTurn)],
+                STOPPED_UNFINISHED,
+                4_096,
+            ),
+            (
+                vec![reasoning_limit(), call_resp("1"), reasoning_limit()],
+                OUTPUT_LIMIT_EMPTY,
+                8_192,
+            ),
+        ] {
+            let (out, _, reqs) = run_turn("ok", script, &asked(1, 4_096)).await;
+            let last = reqs.last().unwrap();
+            assert_eq!(
+                (out, last.tool_choice, last.max_output_tokens),
+                (
+                    Outcome::Stopped(want_stop.to_owned()),
+                    ToolChoice::None,
+                    want_tokens
+                )
+            );
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn finished_by_tools_and_parallel_read_ordering() {
+        struct FlexDoing {
+            reply: Option<String>,
+            set_wait: bool,
+            set_stop: bool,
+            waiting: AtomicBool,
+            stopped: AtomicBool,
+        }
+        impl Doing<StubTools> for FlexDoing {
+            fn stopped(&self) -> bool {
+                self.stopped.load(Ordering::SeqCst)
+            }
+            fn waiting(&self) -> bool {
+                self.waiting.load(Ordering::SeqCst)
+            }
+            fn called(&self, _: &ToolCall, _: super::Step, _: &Answer) {
+                if self.set_wait {
+                    self.waiting.store(true, Ordering::SeqCst);
+                }
+                if self.set_stop {
+                    self.stopped.store(true, Ordering::SeqCst);
+                }
+            }
+            fn finished_by_tools(&self) -> Option<String> {
+                self.reply.clone()
+            }
+            async fn went_on(&self) -> Result<Option<super::WentOn<StubTools>>, String> {
+                Ok(self
+                    .waiting
+                    .swap(false, Ordering::SeqCst)
+                    .then(|| super::WentOn {
+                        told: "also X".into(),
+                        tools: None,
+                    }))
+            }
+        }
+        for (set_wait, set_stop, want_out, want_reqs) in [
+            (false, false, Outcome::Answered("Done.".into()), 1),
+            (true, false, Outcome::Answered("R2.".into()), 2),
+            (false, true, Outcome::Cancelled, 1),
+        ] {
+            let asked = Arc::new(Mutex::new(Vec::new()));
+            let doing = FlexDoing {
+                reply: Some("Done.".into()),
+                set_wait,
+                set_stop,
+                waiting: AtomicBool::new(false),
+                stopped: AtomicBool::new(false),
+            };
+            let (out, _) = work(
+                &StubTools("ok".into()),
+                Arc::new(Mutex::new(ScriptedModel {
+                    responses: VecDeque::from([call_resp("1"), text_resp("R2.")]),
+                    asked: Arc::clone(&asked),
+                })),
+                &Asked::new("s", "r"),
+                &doing,
+            )
+            .await;
+            assert_eq!((out, asked.lock_recover().len()), (want_out, want_reqs));
+        }
+        struct TimedTools {
+            in_flight: AtomicUsize,
+            max_par: AtomicUsize,
+            events: Mutex<Vec<String>>,
+        }
+        impl Tools for TimedTools {
+            async fn list(&self) -> Result<Vec<ToolDefinition>, String> {
+                Ok(Vec::new())
+            }
+            async fn call(&self, name: &str, args: Value) -> Answer {
+                let id = args["id"].as_str().unwrap_or(name).to_owned();
+                let n = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                self.max_par.fetch_max(n, Ordering::SeqCst);
+                self.events.lock_recover().push(format!("start:{id}"));
+                tokio::time::sleep(Duration::from_millis(if name == "read" { 60 } else { 15 }))
+                    .await;
+                self.events.lock_recover().push(format!("end:{id}"));
+                self.in_flight.fetch_sub(1, Ordering::SeqCst);
+                Answer {
+                    text: format!("res:{id}"),
+                    pictures: Vec::new(),
+                    is_error: false,
+                }
+            }
+        }
+        struct ParDoing(AtomicUsize);
+        impl Doing<TimedTools> for ParDoing {
+            fn stopped(&self) -> bool {
+                false
+            }
+            fn on_round_calls_start(&self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+            fn can_run_in_parallel(&self, call: &ToolCall) -> bool {
+                call.name == "read"
+            }
+        }
+        let tools = TimedTools {
+            in_flight: AtomicUsize::new(0),
+            max_par: AtomicUsize::new(0),
+            events: Mutex::new(Vec::new()),
+        };
+        let doing = ParDoing(AtomicUsize::new(0));
+        let mk = |id: &str, name: &str, tag: &str| ToolCall {
+            id: id.into(),
+            name: name.into(),
+            input: json!({"id": tag}),
+            extra_content: None,
+        };
+        let (msg, _) = super::call_each(
+            &tools,
+            vec![
+                mk("c1", "read", "r1"),
+                mk("c2", "read", "r2"),
+                mk("c3", "write", "w1"),
+                mk("c4", "read", "r3"),
+                mk("c5", "read", "r4"),
+            ],
+            &Asked::new("s", "r"),
+            &doing,
+        )
+        .await
+        .unwrap();
+        let ordered: Vec<(String, String)> = msg
+            .content
+            .into_iter()
+            .filter_map(|c| match c {
+                Content::ToolResult(r) => Some((r.call_id, r.content)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            (
+                doing.0.load(Ordering::SeqCst),
+                tools.max_par.load(Ordering::SeqCst) >= 2,
+                ordered
+            ),
+            (
+                1,
+                true,
+                [
+                    ("c1", "res:r1"),
+                    ("c2", "res:r2"),
+                    ("c3", "res:w1"),
+                    ("c4", "res:r3"),
+                    ("c5", "res:r4")
+                ]
+                .map(|(a, b)| (a.into(), b.into()))
+                .to_vec()
+            )
+        );
+        let ev = tools.events.lock_recover().clone();
+        let pos = |label: &str| ev.iter().position(|e| e == label).unwrap();
+        assert!(
+            pos("end:r1") < pos("start:w1")
+                && pos("end:r2") < pos("start:w1")
+                && pos("end:w1") < pos("start:r3")
+                && pos("end:w1") < pos("start:r4")
+        );
+    }
+}

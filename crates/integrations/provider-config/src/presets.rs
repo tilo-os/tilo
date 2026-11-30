@@ -34,6 +34,7 @@ pub struct Preset {
     key_header: KeyHeader,
     models_path: Option<&'static str>,
     docs: &'static str,
+    key_url: Option<&'static str>,
     authentication: Authentication,
     location: EndpointLocation,
     token_limit_param: Option<TokenLimitParam>,
@@ -83,6 +84,7 @@ const fn hosted(
         key_header: KeyHeader::Bearer,
         models_path: Some("models"),
         docs,
+        key_url: None,
         authentication: Authentication::ApiKey,
         location: EndpointLocation::Hosted,
         token_limit_param: None,
@@ -102,6 +104,11 @@ impl Preset {
     /// Takes its key in `header`.
     const fn key_in(mut self, header: KeyHeader) -> Self {
         self.key_header = header;
+        self
+    }
+
+    const fn key_at(mut self, url: &'static str) -> Self {
+        self.key_url = Some(url);
         self
     }
 
@@ -163,6 +170,7 @@ impl Preset {
         "https://api.openai.com/v1",
         "https://developers.openai.com/api/reference",
     )
+    .key_at("https://platform.openai.com/api-keys")
     .token_limit(TokenLimitParam::MaxCompletionTokens)
     .api(OpenAiApi::Responses);
     pub const ANTHROPIC: Self = hosted(
@@ -172,6 +180,7 @@ impl Preset {
         "https://api.anthropic.com",
         "https://platform.claude.com/docs/en/api/overview",
     )
+    .key_at("https://console.anthropic.com/settings/keys")
     .anthropic();
     /// Google's Gemini API (AI Studio), through its OpenAI-compatible
     /// surface; signs in with an API key or with Google.
@@ -181,42 +190,48 @@ impl Preset {
         "Gemini models from Google AI Studio.",
         GEMINI_ENDPOINT,
         "https://ai.google.dev/gemini-api/docs/openai",
-    );
+    )
+    .key_at("https://aistudio.google.com/apikey");
     pub const MISTRAL: Self = hosted(
         "mistral",
         "Mistral",
         "Mistral's models, from Mistral AI's platform.",
         "https://api.mistral.ai/v1",
         "https://docs.mistral.ai/api/",
-    );
+    )
+    .key_at("https://console.mistral.ai/api-keys/");
     pub const OPENROUTER: Self = hosted(
         "openrouter",
         "OpenRouter",
         "One key for hundreds of models from many providers.",
         OPENROUTER_ENDPOINT,
         "https://openrouter.ai/docs/quickstart",
-    );
+    )
+    .key_at("https://openrouter.ai/keys");
     pub const GROQ: Self = hosted(
         "groq",
         "Groq",
         "Open models at very high speed on Groq's LPUs.",
         "https://api.groq.com/openai/v1",
         "https://console.groq.com/docs/openai",
-    );
+    )
+    .key_at("https://console.groq.com/keys");
     pub const XAI: Self = hosted(
         "xai",
         "xAI",
         "Grok models from xAI.",
         "https://api.x.ai/v1",
         "https://docs.x.ai/docs/overview",
-    );
+    )
+    .key_at("https://console.x.ai/");
     pub const DEEPSEEK: Self = hosted(
         "deepseek",
         "DeepSeek",
         "DeepSeek's chat and reasoning models.",
         "https://api.deepseek.com",
         "https://api-docs.deepseek.com/",
-    );
+    )
+    .key_at("https://platform.deepseek.com/api_keys");
     pub const DEEPSEEK_ANTHROPIC: Self = hosted(
         "deepseek-anthropic",
         "DeepSeek, Anthropic API",
@@ -224,6 +239,7 @@ impl Preset {
         "https://api.deepseek.com/anthropic",
         "https://api-docs.deepseek.com/guides/anthropic_api",
     )
+    .key_at("https://platform.deepseek.com/api_keys")
     .anthropic()
     .key_in(KeyHeader::Bearer)
     .models_at(Some("/models"));
@@ -233,7 +249,8 @@ impl Preset {
         "Open models served by Together AI.",
         "https://api.together.ai/v1",
         "https://docs.together.ai/docs/inference/openai-compatibility",
-    );
+    )
+    .key_at("https://api.together.xyz/settings/api-keys");
     pub const FIREWORKS: Self = hosted(
         "fireworks",
         "Fireworks AI",
@@ -241,6 +258,7 @@ impl Preset {
         "https://api.fireworks.ai/inference/v1",
         "https://docs.fireworks.ai/tools-sdks/openai-compatibility",
     )
+    .key_at("https://fireworks.ai/account/api-keys")
     .models_at(None);
     pub const HUGGING_FACE: Self = hosted(
         "huggingface",
@@ -248,7 +266,8 @@ impl Preset {
         "Open models through Hugging Face's inference providers.",
         "https://router.huggingface.co/v1",
         "https://huggingface.co/docs/inference-providers",
-    );
+    )
+    .key_at("https://huggingface.co/settings/tokens");
     pub const AZURE_OPENAI: Self = hosted(
         "azure-openai",
         "Azure OpenAI",
@@ -591,6 +610,32 @@ impl Preset {
         self.docs
     }
 
+    pub const fn key_url(&self) -> Option<&'static str> {
+        self.key_url
+    }
+
+    pub fn for_endpoint(endpoint: &str) -> Option<&'static Self> {
+        let trimmed = endpoint.trim().trim_end_matches('/');
+        if trimmed.is_empty() {
+            return None;
+        }
+        if let Some(exact) = Self::ALL
+            .iter()
+            .find(|p| p.endpoint.trim_end_matches('/').eq_ignore_ascii_case(trimmed))
+        {
+            return Some(exact);
+        }
+        let parsed = url::Url::parse(trimmed).ok()?;
+        let (scheme, domain) = (parsed.scheme(), parsed.domain()?);
+        Self::ALL.iter().find(|p| {
+            !p.endpoint_editable
+                && url::Url::parse(p.endpoint).ok().is_some_and(|k| {
+                    k.scheme().eq_ignore_ascii_case(scheme)
+                        && k.domain().is_some_and(|d| d.eq_ignore_ascii_case(domain))
+                })
+        })
+    }
+
     pub const fn protocol(self) -> ProviderProtocol {
         self.protocol
     }
@@ -704,10 +749,248 @@ pub const CHATGPT_ENDPOINT: &str = "https://chatgpt.com/backend-api/codex";
 /// GitHub Copilot's chat endpoint.
 pub const COPILOT_ENDPOINT: &str = "https://api.githubcopilot.com";
 
+const MAX_RECOMMENDED: usize = 3;
+type Tier = &'static [(&'static str, &'static [&'static str])];
+
+#[must_use]
+pub fn recommended_model_ids(provider_hint: &str, models: &[(String, String)]) -> Vec<String> {
+    let candidates: Vec<(&str, String, String, usize)> = models
+        .iter()
+        .enumerate()
+        .filter(|(_, (id, label))| !id.trim().is_empty() && !is_non_chat(id, label))
+        .map(|(i, (id, _))| {
+            let lower = id.trim().to_ascii_lowercase();
+            let norm = lower.strip_prefix("models/").unwrap_or(&lower).to_owned();
+            let short = norm.rsplit('/').next().unwrap_or(&norm).to_owned();
+            (id.as_str(), norm, short, i)
+        })
+        .collect();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let (mut chosen, mut seen) = (
+        Vec::with_capacity(MAX_RECOMMENDED),
+        std::collections::BTreeSet::new(),
+    );
+    for tier in preset_tiers(resolve_provider_slug(provider_hint)) {
+        if chosen.len() >= MAX_RECOMMENDED {
+            break;
+        }
+        let picked = tier.iter().find_map(|&(needle, exclude)| {
+            candidates
+                .iter()
+                .filter(|(id, norm, _, _)| {
+                    !seen.contains(*id)
+                        && norm.contains(needle)
+                        && !exclude.iter().any(|&b| norm.contains(b))
+                })
+                .max_by_key(|(_, _, short, i)| rank_key(short, *i))
+                .map(|(id, _, _, _)| *id)
+        });
+        if let Some(id) = picked
+            && seen.insert(id)
+        {
+            chosen.push(id);
+        }
+    }
+    while chosen.len() < MAX_RECOMMENDED {
+        let Some(id) = candidates
+            .iter()
+            .filter(|(id, _, _, _)| !seen.contains(*id))
+            .max_by_key(|(id, _, short, i)| {
+                (
+                    u8::from(
+                        crate::capabilities::family(*id).and_then(|c| c.tool_calling) == Some(true),
+                    ),
+                    rank_key(short, *i),
+                )
+            })
+            .map(|(id, _, _, _)| *id)
+        else {
+            break;
+        };
+        if seen.insert(id) {
+            chosen.push(id);
+        }
+    }
+    chosen.into_iter().map(str::to_owned).collect()
+}
+
+fn resolve_provider_slug(hint: &str) -> Option<&'static str> {
+    let t = hint.trim();
+    if t.is_empty() {
+        return None;
+    }
+    Preset::from_slug(&t.to_ascii_lowercase())
+        .or_else(|| Preset::for_endpoint(t).copied())
+        .or_else(|| {
+            Preset::ALL
+                .iter()
+                .copied()
+                .find(|p| p.label().eq_ignore_ascii_case(t))
+        })
+        .map(Preset::slug)
+}
+
+fn is_non_chat(id: &str, label: &str) -> bool {
+    const ID_BAD: &[&str] = &[
+        "realtime",
+        "audio",
+        "video",
+        "image",
+        "speech",
+        "diarize",
+        "guard",
+        "decision",
+        "babbage",
+        "davinci",
+        "curie",
+        "openrouter/auto",
+        "openrouter/free",
+    ];
+    const TOK_BAD: &[&str] = &["ocr", "veo", "sora", "aqa", "tts", "stt", "asr"];
+    const LABEL_BAD: &[&str] = &["embedding", "whisper", "moderation", "rerank", "speech"];
+    if crate::capabilities::family(id).and_then(|c| c.tool_calling) == Some(false) {
+        return true;
+    }
+    let li = id.to_ascii_lowercase();
+    ID_BAD.iter().any(|&n| li.contains(n))
+        || li
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|t| TOK_BAD.contains(&t))
+        || {
+            let ll = label.to_ascii_lowercase();
+            LABEL_BAD.iter().any(|&n| ll.contains(n))
+        }
+}
+
+fn rank_key(short: &str, index: usize) -> (u8, u8, (u16, u16), u8, usize) {
+    let base = short.split(':').next().unwrap_or(short);
+    let stable = !base
+        .split('-')
+        .any(|t| matches!(t, "exp" | "experimental" | "preview" | "alpha" | "beta"));
+    (
+        u8::from(!short.contains(':')),
+        u8::from(stable),
+        version_of(base),
+        u8::from(!is_dated(base)),
+        usize::MAX.saturating_sub(index),
+    )
+}
+
+fn is_dated(base: &str) -> bool {
+    let digits = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit());
+    let mut rev = base.rsplit('-');
+    let Some(last) = rev.next() else {
+        return false;
+    };
+    digits(last, 8)
+        || digits(last, 4)
+        || (digits(last, 3) && last.starts_with('0'))
+        || matches!(
+            (rev.next(), rev.next()),
+            (Some(m), Some(y)) if digits(last, 2) && digits(m, 2) && digits(y, 4)
+        )
+}
+
+fn version_of(base: &str) -> (u16, u16) {
+    let mut parts = base.split('-').peekable();
+    while let Some(tok) = parts.next() {
+        let s = tok
+            .trim_start_matches(|c: char| c.is_ascii_alphabetic())
+            .trim_end_matches('o');
+        if let Some((a, b)) = s.split_once('.')
+            && let (Ok(maj), Ok(min)) = (a.parse::<u16>(), b.parse::<u16>())
+            && (1..100).contains(&maj)
+        {
+            return (maj, min);
+        }
+        if let Ok(maj) = s.parse::<u16>()
+            && (1..100).contains(&maj)
+        {
+            return (
+                maj,
+                parts
+                    .peek()
+                    .and_then(|n| n.parse::<u16>().ok())
+                    .filter(|v| *v < 100)
+                    .unwrap_or(0),
+            );
+        }
+    }
+    (0, 0)
+}
+
+fn preset_tiers(slug: Option<&str>) -> &'static [Tier] {
+    match slug {
+        Some("openai") => &[
+            &[
+                ("gpt-5", &["mini", "nano", "codex", "pro"]),
+                ("gpt-4.1", &["mini", "nano"]),
+                ("gpt-4o", &["mini"]),
+            ],
+            &[
+                ("gpt-5-mini", &[]),
+                ("gpt-4.1-mini", &[]),
+                ("gpt-4o-mini", &[]),
+            ],
+            &[
+                ("o4", &["pro"]),
+                ("o3", &["mini", "pro"]),
+                ("o3", &["pro"]),
+                ("o1", &["mini", "pro", "preview"]),
+            ],
+        ],
+        Some("anthropic") => &[&[("sonnet", &[])], &[("opus", &[])], &[("haiku", &[])]],
+        Some("gemini") => &[
+            &[
+                ("gemini-4-neon", &[]),
+                ("gemini-4-pro", &[]),
+                ("gemini-", &["flash", "lite", "hydrogen", "decision"]),
+            ],
+            &[
+                ("gemini-4-hydrogen", &[]),
+                ("gemini-4-flash", &[]),
+                ("flash", &["lite", "8b"]),
+            ],
+            &[("flash-lite", &[]), ("gemini-", &["decision"])],
+        ],
+        Some("openrouter") => &[
+            &[("anthropic/claude-sonnet", &[]), ("anthropic/claude", &[])],
+            &[("openai/gpt-5", &["mini", "nano"]), ("openai/gpt-4", &["mini"])],
+            &[("google/gemini", &["lite"])],
+        ],
+        Some("mistral") => &[
+            &[("mistral-large", &[])],
+            &[("mistral-medium", &[])],
+            &[("mistral-small", &[]), ("codestral", &[])],
+        ],
+        Some("xai") => &[
+            &[("grok-", &["mini", "fast", "vision", "code"])],
+            &[("fast", &["code"]), ("code", &[])],
+            &[("mini", &[])],
+        ],
+        Some("deepseek" | "deepseek-anthropic") => &[
+            &[("deepseek-chat", &[]), ("deepseek-v3", &[])],
+            &[("deepseek-reasoner", &[]), ("deepseek-r1", &[])],
+        ],
+        Some("groq") => &[
+            &[("llama-3.3-70b", &[]), ("llama-4", &[])],
+            &[("qwen", &[])],
+            &[("llama-3.1-8b", &[])],
+        ],
+        _ => &[],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ProviderConfig;
+
+    fn pair(id: &str) -> (String, String) {
+        (id.to_owned(), id.to_owned())
+    }
 
     #[test]
     fn every_preset_makes_a_valid_profile() {
@@ -741,6 +1024,9 @@ mod tests {
             assert!(!preset.label().is_empty() && !preset.description().is_empty());
             assert!(preset.description().ends_with('.'), "{preset:?}");
             assert!(preset.docs().starts_with("https://"), "{preset:?}");
+            if let Some(key_url) = preset.key_url() {
+                assert!(key_url.starts_with("https://"), "{preset:?}");
+            }
             // A hosted provider is reached over TLS.
             if preset.location() == EndpointLocation::Hosted && !preset.endpoint_editable() {
                 assert!(preset.endpoint().starts_with("https://"), "{preset:?}");
@@ -760,6 +1046,97 @@ mod tests {
                 "zai-anthropic",
                 "minimax-anthropic",
                 "anthropic-compatible"
+            ]
+        );
+    }
+
+    #[test]
+    fn endpoint_lookup_and_recommended_models() {
+        assert_eq!(
+            (
+                Preset::OPENAI.key_url(),
+                Preset::OLLAMA.key_url(),
+                Preset::CHATGPT.key_url()
+            ),
+            (Some("https://platform.openai.com/api-keys"), None, None)
+        );
+        for (ep, want) in [
+            ("https://API.OPENAI.COM/v1/", Some("openai")),
+            ("https://api.anthropic.com/v1", Some("anthropic")),
+            (
+                "https://generativelanguage.googleapis.com/v1beta",
+                Some("gemini"),
+            ),
+            ("https://models.example.com/v1", None),
+            ("", None),
+        ] {
+            assert_eq!(
+                Preset::for_endpoint(ep).copied().map(Preset::slug),
+                want,
+                "{ep}"
+            );
+        }
+        let openai = [
+            "text-embedding-3-large",
+            "whisper-1",
+            "tts-1",
+            "dall-e-3",
+            "gpt-4o-audio-preview",
+            "gpt-5-2025-08-07",
+            "gpt-5",
+            "gpt-5-mini",
+            "o3",
+        ]
+        .map(pair);
+        assert_eq!(
+            recommended_model_ids("https://API.OPENAI.COM/v1/", &openai),
+            ["gpt-5", "gpt-5-mini", "o3"]
+        );
+        let openrouter = [
+            "openrouter/auto",
+            "anthropic/claude-sonnet-4.5:beta",
+            "anthropic/claude-sonnet-4.5",
+            "openai/gpt-5",
+            "google/gemini-2.5-pro",
+        ]
+        .map(pair);
+        assert_eq!(
+            recommended_model_ids("openrouter", &openrouter),
+            [
+                "anthropic/claude-sonnet-4.5",
+                "openai/gpt-5",
+                "google/gemini-2.5-pro"
+            ]
+        );
+        assert!(
+            recommended_model_ids(
+                "openai",
+                &[
+                    pair("text-embedding-3-large"),
+                    pair("whisper-1"),
+                    ("x".into(), "Custom Embedding".into())
+                ]
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            recommended_model_ids("custom", &[pair(" "), pair("a"), pair("a"), pair("b")]),
+            ["a", "b"]
+        );
+        let gemini = [
+            "models/gemini-decision-1",
+            "models/text-embedding-004",
+            "models/gemini-4-neon",
+            "models/gemini-4-hydrogen",
+            "models/gemini-2.5-pro",
+        ]
+        .map(pair);
+        assert_eq!(
+            recommended_model_ids("gemini", &gemini),
+            [
+                "models/gemini-4-neon",
+                "models/gemini-4-hydrogen",
+                "models/gemini-2.5-pro"
             ]
         );
     }

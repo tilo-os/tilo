@@ -339,38 +339,37 @@ impl WorkspaceAgents {
     /// ones every sub-agent under it works within.
     #[must_use]
     pub fn root_of<'a>(&'a self, agent: &'a Agent) -> &'a Agent {
-        let mut at = agent;
-        for _ in 0..=MAX_DEPTH {
-            let Some(above) = at
-                .sub
-                .as_ref()
-                .and_then(|sub| self.agents.find(&Id::from_raw(sub.started_by.clone())))
-            else {
-                break;
-            };
-            at = above;
-        }
-        at
+        self.ancestors_of(agent).last().copied().unwrap_or(agent)
     }
 
     /// Whether the agent `above` is in `agent`'s line of starters: it started it, or started
     /// the one that did.
     #[must_use]
     pub fn started_under(&self, agent: &Agent, above: &str) -> bool {
-        let mut at = agent;
+        self.ancestors_of(agent).iter().any(|a| a.id.0 == above)
+    }
+
+    /// Every agent in `agent`'s line of starters, closest parent first, bounded by [`MAX_DEPTH`]
+    /// and guarded against cycles.
+    #[must_use]
+    pub fn ancestors_of<'a>(&'a self, agent: &'a Agent) -> Vec<&'a Agent> {
+        let mut chain: Vec<&'a Agent> = Vec::new();
+        let mut current = agent;
         for _ in 0..=MAX_DEPTH {
-            let Some(sub) = &at.sub else {
-                return false;
+            let Some(parent) = current
+                .sub
+                .as_ref()
+                .and_then(|sub| self.agents.find(&Id::from_raw(sub.started_by.clone())))
+            else {
+                break;
             };
-            if sub.started_by == above {
-                return true;
+            if parent.id == agent.id || chain.iter().any(|seen| seen.id == parent.id) {
+                break;
             }
-            let Some(next) = self.agents.find(&Id::from_raw(sub.started_by.clone())) else {
-                return false;
-            };
-            at = next;
+            chain.push(parent);
+            current = parent;
         }
-        false
+        chain
     }
 
     /// The team under `above`: the sub-agents it started and theirs that work here, oldest

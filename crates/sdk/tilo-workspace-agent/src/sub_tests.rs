@@ -876,3 +876,34 @@ fn a_sub_agent_is_kept_as_the_fields_a_client_reads() {
     );
     assert!(read.valid().is_ok());
 }
+
+#[test]
+fn ancestors_of_walks_starter_chain_and_stops_on_cycles() {
+    let list = team();
+    let state = list.state().unwrap();
+    let worker = state.get(&id("worker")).unwrap();
+    let chain: Vec<&str> = state
+        .ancestors_of(worker)
+        .into_iter()
+        .map(|agent| agent.id.0.as_str())
+        .collect();
+    assert_eq!(chain, ["lead", MAIN]);
+
+    // A malformed cycle in `started_by` terminates without looping.
+    let mut cyclic = state.clone();
+    cyclic
+        .agents
+        .find_mut(&id("lead"))
+        .unwrap()
+        .sub
+        .as_mut()
+        .unwrap()
+        .started_by = "worker".to_owned();
+    let worker = cyclic.get(&id("worker")).unwrap();
+    let chain: Vec<&str> = cyclic
+        .ancestors_of(worker)
+        .into_iter()
+        .map(|agent| agent.id.0.as_str())
+        .collect();
+    assert_eq!(chain, ["lead"]);
+}

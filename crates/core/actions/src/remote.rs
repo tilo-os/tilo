@@ -30,6 +30,9 @@ use serde::{Deserialize, Serialize};
 
 pub use window_actions::{activation_requested, link_scheme, render_anchor};
 
+#[macro_use]
+pub(crate) mod wire;
+
 pub mod admitted;
 /// Tilo's HTTP API, asked on a connection to the device's daemon.
 pub mod api;
@@ -40,7 +43,9 @@ pub mod asked;
 pub mod audio_output;
 /// An outside service's call carried into a workspace's call, on an app's connection.
 pub mod call;
+pub mod calendar;
 mod caller;
+pub mod mail;
 /// An app's own place in a workspace's call, on the connection its launcher handed it.
 pub mod native_media;
 /// A shell the device's shell runtime runs, carried on an app's connection.
@@ -58,6 +63,14 @@ mod content_link;
 mod content_put;
 mod handed_on;
 mod pending;
+pub mod asking;
+pub mod person_day;
+pub mod person_device_context;
+pub mod person_events;
+pub mod person_imessage;
+pub mod person_initiative;
+pub mod person_profiles;
+pub mod person_telling;
 pub mod press_arguments;
 pub mod press_points;
 mod vault;
@@ -76,6 +89,7 @@ pub use session_state::{SessionState, SyncState, WorkspaceState};
 mod wait;
 mod watch;
 pub use watch::{CHANGED_UNAVAILABLE, Here, HereWindow, KEY_GRANTS, PRESENCE, WatchScope};
+pub mod web;
 mod window_actions;
 mod within;
 
@@ -667,6 +681,58 @@ impl InvokeArgument {
                 None => Self::Text(text.to_owned()),
             },
         }
+    }
+
+    /// Borrows the JSON argument object when this argument is [`Self::Json`].
+    #[must_use]
+    pub fn as_object(&self) -> Option<&serde_json::Map<String, serde_json::Value>> {
+        match self {
+            Self::Json(map) => Some(map),
+            Self::None | Self::Text(_) => None,
+        }
+    }
+
+    /// Borrows the JSON argument object, or a shared empty map for [`Self::None`] and [`Self::Text`].
+    #[must_use]
+    pub fn object_or_empty(&self) -> &serde_json::Map<String, serde_json::Value> {
+        static EMPTY: std::sync::LazyLock<serde_json::Map<String, serde_json::Value>> =
+            std::sync::LazyLock::new(serde_json::Map::new);
+        match self {
+            Self::Json(map) => map,
+            Self::None | Self::Text(_) => &EMPTY,
+        }
+    }
+
+    /// Deserializes a typed JSON object argument (`Self::None` decodes `{}`).
+    pub fn decode<T: serde::de::DeserializeOwned>(&self) -> Result<T, serde_json::Error> {
+        match self {
+            Self::None => serde_json::from_value(serde_json::Value::Object(serde_json::Map::new())),
+            Self::Json(map) => serde_json::from_value(serde_json::Value::Object(map.clone())),
+            Self::Text(_) => Err(serde::de::Error::custom("expected JSON object argument")),
+        }
+    }
+
+    /// Converts a [`serde_json::Value`] into an [`InvokeArgument`]: objects become
+    /// [`Self::Json`], `null` becomes [`Self::None`], and other JSON values become [`Self::Text`].
+    #[must_use]
+    pub fn json(value: serde_json::Value) -> Self {
+        match value {
+            serde_json::Value::Object(map) => Self::Json(map),
+            serde_json::Value::Null => Self::None,
+            other => Self::Text(other.to_string()),
+        }
+    }
+}
+
+impl From<serde_json::Map<String, serde_json::Value>> for InvokeArgument {
+    fn from(map: serde_json::Map<String, serde_json::Value>) -> Self {
+        Self::Json(map)
+    }
+}
+
+impl From<serde_json::Value> for InvokeArgument {
+    fn from(value: serde_json::Value) -> Self {
+        Self::json(value)
     }
 }
 
@@ -2759,6 +2825,40 @@ mod tests {
         assert_eq!(
             request.target.address,
             ActionAddress::new("so.tilo.notes/notes/n1", "find")
+        );
+    }
+
+    #[test]
+    fn invoke_argument_helpers_inspect_decode_and_convert() {
+        #[derive(Debug, PartialEq, Eq, serde::Deserialize)]
+        struct Args {
+            #[serde(default)]
+            n: u32,
+        }
+        let mut object = serde_json::Map::new();
+        object.insert("n".into(), serde_json::json!(2));
+        let json_arg = InvokeArgument::from(object.clone());
+        assert_eq!(json_arg.as_object(), Some(&object));
+        assert_eq!(json_arg.object_or_empty(), &object);
+        assert_eq!(json_arg.decode::<Args>().unwrap(), Args { n: 2 });
+        assert_eq!(InvokeArgument::None.as_object(), None);
+        assert!(InvokeArgument::None.object_or_empty().is_empty());
+        assert_eq!(
+            InvokeArgument::None.decode::<Args>().unwrap(),
+            Args { n: 0 }
+        );
+        assert!(InvokeArgument::Text("hi".into()).decode::<Args>().is_err());
+        assert_eq!(
+            InvokeArgument::from(serde_json::json!({"n": 2})),
+            InvokeArgument::Json(object)
+        );
+        assert_eq!(
+            InvokeArgument::json(serde_json::Value::Null),
+            InvokeArgument::None
+        );
+        assert_eq!(
+            InvokeArgument::json(serde_json::json!(42)),
+            InvokeArgument::Text("42".into())
         );
     }
 }

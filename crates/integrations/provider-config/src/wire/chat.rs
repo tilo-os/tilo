@@ -115,6 +115,11 @@ fn messages_of(message: &Message, out: &mut Vec<Value>) -> Result<(), ModelError
             }
         }
     }
+    let text = if message.role == Role::Assistant {
+        thought::strip_closing(&text).to_owned()
+    } else {
+        text
+    };
     let content = if images {
         Value::Array(parts)
     } else if text.is_empty() {
@@ -204,11 +209,31 @@ pub(super) fn response(value: &Value, google: bool) -> Result<ModelResponse, Mod
             }
         }
         Some(Value::Array(parts)) => {
+            let mut saw_thought = all_thought;
             for part in parts {
                 match part.get("type").and_then(Value::as_str) {
                     Some("text") => {
                         if let Some(text) = part.get("text").and_then(Value::as_str) {
-                            content.push(said(text, all_thought || thought::part(part)));
+                            if all_thought || thought::part(part) {
+                                saw_thought = true;
+                                if !text.is_empty() {
+                                    content.push(said(text, true));
+                                }
+                            } else {
+                                let (thinking, answer) = if google && !saw_thought {
+                                    thought::split(text)
+                                } else if google || saw_thought {
+                                    (None, thought::strip_closing(text))
+                                } else {
+                                    (None, text)
+                                };
+                                if let Some(t) = thinking.filter(|t| !t.is_empty()) {
+                                    content.push(said(t, true));
+                                }
+                                if !answer.is_empty() {
+                                    content.push(said(answer, false));
+                                }
+                            }
                         }
                     }
                     Some("refusal") => refused = true,
@@ -232,8 +257,20 @@ pub(super) fn response(value: &Value, google: bool) -> Result<ModelResponse, Mod
         ) else {
             return Err(invalid("had a tool call without its id, name or arguments"));
         };
-        let input: Value = serde_json::from_str(arguments)
-            .map_err(|_| invalid("had tool arguments that are not JSON"))?;
+        let input: Value = if arguments.trim().is_empty() {
+            json!({})
+        } else {
+            serde_json::from_str(arguments).map_err(|_| {
+                let values = serde_json::Deserializer::from_str(arguments)
+                    .into_iter::<Value>()
+                    .take_while(Result::is_ok)
+                    .count();
+                invalid(&format!(
+                    "had tool arguments that are not JSON (call {name:?}, {} bytes, {values} JSON values at their head)",
+                    arguments.len()
+                ))
+            })?
+        };
         let call = ToolCall {
             id: id.into(),
             name: name.into(),
@@ -299,6 +336,9 @@ pub(super) struct Fold {
     refusal: String,
     reasoning: Vec<(&'static str, String)>,
     calls: Vec<Call>,
+    /// Where the call a provider numbers `index` stands in `calls`, once it is not at that
+    /// very place: a provider that gives every call of one answer the same number.
+    moved: Vec<(usize, usize)>,
     finish: Option<String>,
     usage: Option<Value>,
 }
@@ -317,6 +357,7 @@ impl Fold {
     pub(super) fn new(google: bool) -> Self {
         Self {
             google,
+            thoughts: thought::Thoughts::new(google),
             ..Self::default()
         }
     }
@@ -337,6 +378,21 @@ impl Fold {
         } else {
             self.content.push_str(text);
             out.push(Delta::Text(text.into()));
+        }
+    }
+
+    fn content(&mut self, text: &str, marked: bool, out: &mut Vec<Delta>) {
+        if marked {
+            if let Some(held) = self.thoughts.marked() {
+                self.said(&held, false, out);
+            }
+            self.said(text, true, out);
+        } else if self.thoughts.active() {
+            for (thinking, piece) in self.thoughts.take(text) {
+                self.said(&piece, thinking, out);
+            }
+        } else {
+            self.said(text, false, out);
         }
     }
 
@@ -380,18 +436,17 @@ impl Fold {
         }
         let all_thought = thought::marked(delta);
         match delta.get("content") {
-            Some(Value::String(text)) if all_thought => self.said(text, true, out),
-            Some(Value::String(text)) if self.google => {
-                for (thinking, piece) in self.thoughts.take(text) {
-                    self.said(&piece, thinking, out);
-                }
-            }
-            Some(Value::String(text)) => self.said(text, false, out),
+            Some(Value::String(text)) => self.content(text, all_thought, out),
             Some(Value::Array(parts)) => {
                 for part in parts {
                     if let Some(text) = part.get("text").and_then(Value::as_str) {
-                        self.said(text, all_thought || thought::part(part), out);
+                        self.content(text, all_thought || thought::part(part), out);
                     }
+                }
+            }
+            _ if all_thought => {
+                if let Some(held) = self.thoughts.marked() {
+                    self.said(&held, false, out);
                 }
             }
             _ => {}
@@ -416,10 +471,32 @@ impl Fold {
     /// nothing, and any other piece is appended. The name is final only
     /// when the turn finishes.
     fn call(&mut self, fragment: &Value, out: &mut Vec<Delta>) -> Result<(), String> {
-        let index = fragment.get("index").and_then(Value::as_u64).map_or_else(
+        let said = fragment
+            .get("index")
+            .and_then(Value::as_u64)
+            .map(|i| usize::try_from(i).unwrap_or(usize::MAX));
+        let mut index = said.map_or_else(
             || self.calls.len().saturating_sub(1),
-            |index| usize::try_from(index).unwrap_or(usize::MAX),
+            |s| {
+                self.moved
+                    .iter()
+                    .rev()
+                    .find(|(from, _)| *from == s)
+                    .map_or(s, |(_, to)| *to)
+            },
         );
+        let another = fragment
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty())
+            .zip(self.calls.get(index))
+            .is_some_and(|(id, c)| !c.id.is_empty() && c.id != id);
+        if another {
+            index = self.calls.len();
+            if let Some(s) = said {
+                self.moved.push((s, index));
+            }
+        }
         if index > self.calls.len() || index >= super::sse::MOST_CALLS {
             return Err("a tool call out of order".into());
         }

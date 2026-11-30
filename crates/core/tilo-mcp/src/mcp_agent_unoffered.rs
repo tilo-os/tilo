@@ -121,6 +121,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                     value,
                     reply,
                     not_shown: None,
+                    opened_path: None,
                 })))
             }
             Err(why) if not_permitted(&why) => Err(format!("not_permitted: {why}").into()),

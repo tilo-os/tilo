@@ -1067,33 +1067,32 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             Err(error) if error.contains("names several") => return Err(error.into()),
             Err(_) => {}
         }
-        // The host's own services (the desktop's layout, the workspace's
-        // activity) answer for app ids no app installs: the app itself,
-        // when it is installed, is what its name opens.
         let installed = self.installed().await;
         // The name the listing shows an app by (`Files`) is that app.
+        // Prefer a live window/record provider, then a non-record host service
+        // answering for the same app id (e.g. mail, calendar, assistant).
         if let Some(app) = installed
             .as_ref()
             .ok()
             .and_then(|apps| listed_as(apps, name))
         {
-            return Ok(app.named(newest(&app.app_id, true)));
+            return Ok(app.named(
+                newest(&app.app_id, true).or_else(|| newest(&app.app_id, false)),
+            ));
         }
         let services = ids_where(false);
-        let service = app_named(name, &services).ok().filter(|app_id| {
-            installed
-                .as_ref()
-                .is_ok_and(|installed| !installed.iter().any(|app| app.app_id == *app_id))
-                || installed.is_err()
-        });
-        if let Some(app_id) = service
-            && let Some(provider) = newest(&app_id, false)
-        {
-            return Ok(AppRef::Running {
-                app_id,
-                provider,
-                pinned: false,
-            });
+        match app_named(name, &services) {
+            Ok(app_id) => {
+                if let Some(provider) = newest(&app_id, false) {
+                    return Ok(AppRef::Running {
+                        app_id,
+                        provider,
+                        pinned: false,
+                    });
+                }
+            }
+            Err(error) if error.contains("names several") => return Err(error.into()),
+            Err(_) => {}
         }
         // An installed list that could not be read is said, never taken for
         // an empty one: the agent would conclude the app does not exist.
@@ -2086,7 +2085,7 @@ fn freely_named(
             .map(|(provider, _)| provider.clone())
     };
     if let Some(app) = installed.iter().find(|app| app.app_id == app_id) {
-        return Ok(app.named(newest(true)));
+        return Ok(app.named(newest(true).or_else(|| newest(false))));
     }
     let provider = newest(true).or_else(|| newest(false));
     match provider {

@@ -19,6 +19,10 @@
 //! What Ada taught her agent is not there for Bo's turn of the same agent, and what Bo teaches
 //! it is his.
 
+pub mod dates;
+
+pub use dates::{DateWindow, IsoDate};
+
 use tilo_resource::items::item_resource_id;
 use tilo_resource::{ActionCx, Collection, Id, Model, NonBlank, Refusal, SearchEntry, resource};
 
@@ -33,6 +37,12 @@ pub const MAX_FACT: usize = 400;
 
 /// The most a fact's source says, in bytes.
 pub const MAX_SOURCE: usize = 200;
+
+pub const ISO_DATE_LEN: usize = 10;
+pub const MAX_AUTHORITY: usize = 64;
+pub const AUTHORITY_DECISION_MODEL: &str = "decision_model";
+pub const AUTHORITY_LARGE_MODEL: &str = "large_model";
+pub const AUTHORITY_PERSON: &str = "person";
 
 /// One thing learned about the person.
 #[derive(Model, Default, Clone, Debug, PartialEq, Eq)]
@@ -51,6 +61,12 @@ pub struct Fact {
     /// agent that did acted for. `None` where the writer named no person: an agent writing in
     /// the person's own record on their device, which is about them and nobody else.
     pub about: Option<String>,
+    /// Inclusive ISO start date (`YYYY-MM-DD`) for time-bounded facts.
+    pub starts_on: Option<String>,
+    /// Inclusive ISO end date (`YYYY-MM-DD`) for time-bounded facts.
+    pub ends_on: Option<String>,
+    /// Authority label of whoever wrote or confirmed the fact (`person`, `large_model`, `decision_model`).
+    pub authority: Option<String>,
 }
 
 impl Fact {
@@ -59,6 +75,20 @@ impl Fact {
     #[must_use]
     pub fn is_about(&self, person: &str) -> bool {
         self.about.as_deref() == Some(person)
+    }
+
+    #[must_use]
+    pub fn authority(&self) -> Option<&str> {
+        self.authority.as_deref()
+    }
+
+    #[must_use]
+    pub fn is_confirmed(&self) -> bool {
+        match self.authority.as_deref() {
+            Some(AUTHORITY_PERSON) => true,
+            Some(_) => false,
+            None => self.by.is_none(),
+        }
     }
 }
 
@@ -87,6 +117,99 @@ impl Learned {
             .collect()
     }
 
+    fn upsert(&mut self, cx: &mut ActionCx, text: &str, source: &str) -> Result<Id, Refusal> {
+        let text = clean_text(text)?;
+        let source = clean_source(source)?;
+        let about = about(cx);
+        let known = self
+            .facts
+            .iter()
+            .find(|(_, fact)| fact.about == about && fact.text.eq_ignore_ascii_case(&text))
+            .map(|(id, _)| id.clone());
+        let id = if let Some(id) = known {
+            id
+        } else {
+            if self.facts.len() >= MAX_FACTS {
+                return Err(too_many());
+            }
+            let id = cx.id();
+            self.facts.push(id.clone(), Fact::default());
+            id
+        };
+        let fact = self.facts.get_mut(&id).ok_or_else(|| no_such(&id))?;
+        fact.text = text;
+        fact.source = source;
+        fact.at = cx.now_ms();
+        fact.by = writer(cx);
+        fact.about = about;
+        Ok(id)
+    }
+
+    pub fn learn_dated(
+        &mut self,
+        cx: &mut ActionCx,
+        text: &str,
+        source: &str,
+        starts_on: Option<&str>,
+        ends_on: Option<&str>,
+        authority: Option<&str>,
+    ) -> Result<Id, Refusal> {
+        let starts_on = clean_optional_date(starts_on, "starts_on")?;
+        let ends_on = clean_optional_date(ends_on, "ends_on")?;
+        check_date_window(starts_on.as_deref(), ends_on.as_deref())?;
+        let authority = clean_optional_authority(authority)?;
+        let id = self.upsert(cx, text, source)?;
+        let fact = self.facts.get_mut(&id).ok_or_else(|| no_such(&id))?;
+        fact.starts_on = starts_on;
+        fact.ends_on = ends_on;
+        fact.authority = authority;
+        Ok(id)
+    }
+
+    pub fn confirm(
+        &mut self,
+        cx: &mut ActionCx,
+        fact: &Id,
+        starts_on: Option<&str>,
+        ends_on: Option<&str>,
+    ) -> Result<(), Refusal> {
+        let starts_on = clean_optional_date(starts_on, "starts_on")?;
+        let ends_on = clean_optional_date(ends_on, "ends_on")?;
+        let about = about(cx);
+        let found = self
+            .facts
+            .get_mut(fact)
+            .filter(|found| found.about == about)
+            .ok_or_else(|| no_such(fact))?;
+        let next_start = starts_on.or_else(|| found.starts_on.clone());
+        let next_end = ends_on.or_else(|| found.ends_on.clone());
+        check_date_window(next_start.as_deref(), next_end.as_deref())?;
+        found.starts_on = next_start;
+        found.ends_on = next_end;
+        found.authority = Some(AUTHORITY_PERSON.to_owned());
+        found.at = cx.now_ms();
+        found.by = None;
+        Ok(())
+    }
+
+    pub fn set_authority(
+        &mut self,
+        cx: &mut ActionCx,
+        fact: &Id,
+        authority: Option<&str>,
+    ) -> Result<(), Refusal> {
+        let authority = clean_optional_authority(authority)?;
+        let about = about(cx);
+        let found = self
+            .facts
+            .get_mut(fact)
+            .filter(|found| found.about == about)
+            .ok_or_else(|| no_such(fact))?;
+        found.authority = authority;
+        found.at = cx.now_ms();
+        Ok(())
+    }
+
     fn valid(&self) -> Result<(), Refusal> {
         if self.facts.len() > MAX_FACTS {
             return Err(too_many());
@@ -107,6 +230,16 @@ impl Learned {
                 return Err(Refusal::new(
                     "a fact names the person it is about by their person id",
                 ));
+            }
+            if let Some(d) = fact.starts_on.as_deref() {
+                check_iso_date(d, "starts_on")?;
+            }
+            if let Some(d) = fact.ends_on.as_deref() {
+                check_iso_date(d, "ends_on")?;
+            }
+            check_date_window(fact.starts_on.as_deref(), fact.ends_on.as_deref())?;
+            if let Some(a) = fact.authority.as_deref() {
+                check_authority(a)?;
             }
         }
         Ok(())
@@ -134,31 +267,7 @@ impl Learned {
         )]
         source: NonBlank,
     ) -> Result<(), Refusal> {
-        let text = clean_text(text.as_str())?;
-        let source = clean_source(source.as_str())?;
-        let about = about(cx);
-        let known = self
-            .facts
-            .iter()
-            .find(|(_, fact)| fact.about == about && fact.text.eq_ignore_ascii_case(&text))
-            .map(|(id, _)| id.clone());
-        let id = if let Some(id) = known {
-            id
-        } else {
-            if self.facts.len() >= MAX_FACTS {
-                return Err(too_many());
-            }
-            let id = cx.id();
-            self.facts.push(id.clone(), Fact::default());
-            id
-        };
-        let fact = self.facts.get_mut(&id).ok_or_else(|| no_such(&id))?;
-        fact.text = text;
-        fact.source = source;
-        fact.at = cx.now_ms();
-        fact.by = writer(cx);
-        fact.about = about;
-        Ok(())
+        self.upsert(cx, text.as_str(), source.as_str()).map(drop)
     }
 
     /// Correct a fact.
@@ -282,6 +391,50 @@ fn check_source(source: &str) -> Result<(), Refusal> {
     Ok(())
 }
 
+fn clean_optional_date(date: Option<&str>, field: &str) -> Result<Option<String>, Refusal> {
+    match date.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(v) => {
+            check_iso_date(v, field)?;
+            Ok(Some(v.to_owned()))
+        }
+    }
+}
+
+fn check_iso_date(date: &str, field: &str) -> Result<(), Refusal> {
+    IsoDate::parse(date)
+        .map(drop)
+        .map_err(|e| Refusal::new(format!("a fact's {field} is invalid: {e}")))
+}
+
+fn check_date_window(starts_on: Option<&str>, ends_on: Option<&str>) -> Result<(), Refusal> {
+    DateWindow::parse(starts_on, ends_on)
+        .map(drop)
+        .map_err(Refusal::new)
+}
+
+fn clean_optional_authority(authority: Option<&str>) -> Result<Option<String>, Refusal> {
+    match authority.map(str::trim) {
+        None | Some("") => Ok(None),
+        Some(v) => {
+            check_authority(v)?;
+            Ok(Some(v.to_owned()))
+        }
+    }
+}
+
+fn check_authority(authority: &str) -> Result<(), Refusal> {
+    if authority.is_empty()
+        || authority.len() > MAX_AUTHORITY
+        || authority.chars().any(char::is_control)
+    {
+        return Err(Refusal::new(format!(
+            "a fact's authority is a non-empty label of at most {MAX_AUTHORITY} bytes"
+        )));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use tilo_resource::AppNamed;
@@ -349,6 +502,9 @@ mod tests {
                 at: 1_000,
                 by: Some(ASSISTANT.into()),
                 about: Some(ADA.into()),
+                starts_on: None,
+                ends_on: None,
+                authority: None,
             }
         );
         // Said again, it is the fact it was, with its newer source and time.
@@ -490,5 +646,71 @@ mod tests {
             "{content}"
         );
         assert_eq!(state.search().len(), 1);
+    }
+
+    #[test]
+    fn dated_fact_metadata_and_confirmation_round_trip() {
+        let mut state = Learned::default();
+        let doc = tilo_resource::Doc::new();
+        let mut cx = ActionCx::for_apply(&doc, b"learned-test", 5_000);
+        let id = state
+            .learn_dated(
+                &mut cx,
+                "In Vienna for the week.",
+                "Said in chat",
+                Some("2026-05-01"),
+                Some("2026-05-07"),
+                Some(AUTHORITY_LARGE_MODEL),
+            )
+            .unwrap();
+        let kept = state.facts.get(&id).unwrap();
+        assert_eq!(
+            (
+                kept.starts_on.as_deref(),
+                kept.ends_on.as_deref(),
+                kept.authority(),
+                kept.is_confirmed()
+            ),
+            (
+                Some("2026-05-01"),
+                Some("2026-05-07"),
+                Some(AUTHORITY_LARGE_MODEL),
+                false
+            )
+        );
+
+        state
+            .confirm(&mut cx, &id, None, Some("2026-05-08"))
+            .unwrap();
+        let c = state.facts.get(&id).unwrap();
+        assert_eq!(
+            (
+                c.starts_on.as_deref(),
+                c.ends_on.as_deref(),
+                c.authority(),
+                c.is_confirmed()
+            ),
+            (
+                Some("2026-05-01"),
+                Some("2026-05-08"),
+                Some(AUTHORITY_PERSON),
+                true
+            )
+        );
+
+        state
+            .set_authority(&mut cx, &id, Some(AUTHORITY_DECISION_MODEL))
+            .unwrap();
+        assert!(!state.facts.get(&id).unwrap().is_confirmed());
+
+        for (s, e) in [
+            (Some("2026-05-10"), Some("2026-05-01")),
+            (Some("not-a-date"), None),
+            (Some("2027-02-29"), None),
+            (None, Some("2027-04-31")),
+        ] {
+            assert!(state.learn_dated(&mut cx, "Bad.", "s", s, e, None).is_err());
+        }
+        assert_eq!(Learned::from_json(&state.to_json()).unwrap(), state);
     }
 }

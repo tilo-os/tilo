@@ -172,6 +172,14 @@ const PRICES: &[Row] = &[
         price: Price::new(2_000_000, 500_000, 2_000_000, 8_000_000),
     },
     Row {
+        pattern: "gpt-5-nano",
+        price: Price::new(50_000, 5_000, 50_000, 400_000),
+    },
+    Row {
+        pattern: "gpt-5-mini",
+        price: Price::new(250_000, 25_000, 250_000, 2_000_000),
+    },
+    Row {
         pattern: "gpt-5",
         price: Price::new(1_250_000, 125_000, 1_250_000, 10_000_000),
     },
@@ -183,7 +191,39 @@ const PRICES: &[Row] = &[
         pattern: "o3",
         price: Price::new(2_000_000, 500_000, 2_000_000, 8_000_000),
     },
-    // Google.
+    // Google (Gemini 4, 3, 2.5, Decision — most specific first).
+    Row {
+        pattern: "gemini-decision-1",
+        price: Price::new(100_000, 25_000, 100_000, 0),
+    },
+    Row {
+        pattern: "gemini-4-hydrogen",
+        price: Price::new(250_000, 62_500, 250_000, 1_500_000),
+    },
+    Row {
+        pattern: "gemini-4-flash",
+        price: Price::new(350_000, 87_500, 350_000, 2_500_000),
+    },
+    Row {
+        pattern: "gemini-4-neon",
+        price: Price::new(1_500_000, 375_000, 1_500_000, 12_000_000),
+    },
+    Row {
+        pattern: "gemini-4-pro",
+        price: Price::new(1_500_000, 375_000, 1_500_000, 12_000_000),
+    },
+    Row {
+        pattern: "gemini-4-ultra",
+        price: Price::new(3_000_000, 750_000, 3_000_000, 18_000_000),
+    },
+    Row {
+        pattern: "gemini-3-flash",
+        price: Price::new(300_000, 75_000, 300_000, 2_500_000),
+    },
+    Row {
+        pattern: "gemini-3-pro",
+        price: Price::new(1_250_000, 312_500, 1_250_000, 10_000_000),
+    },
     Row {
         pattern: "gemini-2.5-pro",
         price: Price::new(1_250_000, 312_500, 1_250_000, 10_000_000),
@@ -256,11 +296,92 @@ pub fn listed_price_of(id: &str) -> Option<Price> {
         .map(|row| row.price)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PricedCost {
+    Listed(u64),
+    FamilyEstimate(u64),
+    Unknown,
+}
+
+impl PricedCost {
+    #[must_use]
+    pub const fn micros(self) -> Option<u64> {
+        match self {
+            Self::Listed(m) | Self::FamilyEstimate(m) => Some(m),
+            Self::Unknown => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn listed_micros(self) -> Option<u64> {
+        match self {
+            Self::Listed(m) => Some(m),
+            Self::FamilyEstimate(_) | Self::Unknown => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn is_unknown(self) -> bool {
+        matches!(self, Self::Unknown)
+    }
+
+    #[must_use]
+    pub const fn is_known(self) -> bool {
+        !self.is_unknown()
+    }
+}
+
+impl std::fmt::Display for PricedCost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Listed(m) => write!(f, "{m}"),
+            Self::FamilyEstimate(m) => write!(f, "~{m}"),
+            Self::Unknown => f.write_str("unknown"),
+        }
+    }
+}
+
+#[must_use]
+pub fn priced_cost(id: &str, usage: &Usage) -> PricedCost {
+    let lowered = id.to_ascii_lowercase();
+    let Some(row) = PRICES.iter().find(|r| lowered.contains(r.pattern)) else {
+        return PricedCost::Unknown;
+    };
+    let micros = row.price.of(usage);
+    if FAMILIES.contains(&row.pattern) {
+        PricedCost::FamilyEstimate(micros)
+    } else {
+        PricedCost::Listed(micros)
+    }
+}
+
+#[must_use]
+pub fn known_cost_micros(id: &str, usage: &Usage) -> Option<u64> {
+    price_of(id).map(|p| p.of(usage))
+}
+
+#[must_use]
+pub fn estimated_max_cost_micros(
+    id: &str,
+    input_tokens: u64,
+    max_output_tokens: u64,
+) -> Option<u64> {
+    let worst = Usage {
+        input_tokens,
+        output_tokens: max_output_tokens,
+        total_tokens: input_tokens.saturating_add(max_output_tokens),
+        cached_input_tokens: 0,
+        cache_write_tokens: 0,
+        reasoning_tokens: 0,
+    };
+    Some(price_of(id)?.of(&worst))
+}
+
 /// What one answer of model `id` costs, in millionths of the currency: zero
 /// for a model no price is known for.
 #[must_use]
 pub fn cost_micros(id: &str, usage: &Usage) -> u64 {
-    price_of(id).map_or(0, |price| price.of(usage))
+    known_cost_micros(id, usage).unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -390,5 +511,45 @@ mod tests {
             assert!(price_of(guessed).is_some(), "{guessed}");
         }
         assert!(listed_price_of("my-local-model").is_none());
+    }
+
+    #[test]
+    fn unknown_model_pricing_is_distinct_from_zero_cost() {
+        let u = usage(1_000_000, 0, 0, 1_000);
+        let unk = priced_cost("llama-3.3-70b", &u);
+        assert!(
+            unk == PricedCost::Unknown
+                && unk.is_unknown()
+                && unk.micros().is_none()
+                && unk.to_string() == "unknown"
+                && known_cost_micros("llama-3.3-70b", &u).is_none()
+        );
+        assert_eq!(
+            (
+                priced_cost("claude-opus-5", &Usage::default()),
+                known_cost_micros("claude-opus-5", &Usage::default())
+            ),
+            (PricedCost::Listed(0), Some(0))
+        );
+        let m = usage(1_000_000, 0, 0, 0);
+        assert_eq!(
+            (
+                priced_cost("gemini-2.5-pro", &m),
+                priced_cost("gemini-2.5-pro", &m).listed_micros()
+            ),
+            (PricedCost::Listed(1_250_000), Some(1_250_000))
+        );
+        let fam = priced_cost("claude-sonnet-4-5", &m);
+        assert_eq!(
+            (fam, fam.listed_micros(), fam.micros()),
+            (PricedCost::FamilyEstimate(3_000_000), None, Some(3_000_000))
+        );
+        assert_eq!(
+            (
+                estimated_max_cost_micros("claude-sonnet-5", 1_000_000, 1_000_000),
+                estimated_max_cost_micros("my-local-model", 1_000_000, 1_000_000)
+            ),
+            (Some(12_000_000), None)
+        );
     }
 }

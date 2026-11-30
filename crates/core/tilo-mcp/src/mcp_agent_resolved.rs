@@ -52,6 +52,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 reply: outcome(&value),
                 value,
                 not_shown: None,
+                opened_path: None,
             });
         }
         // A path this session invoked before goes straight to what it resolved

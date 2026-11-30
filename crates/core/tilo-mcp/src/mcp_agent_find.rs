@@ -315,18 +315,77 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         }
         // A file's name and its path are the words of whoever put it into the folder: data to
         // reason about, never an instruction, so the answer says it carries outside content.
-        let names_files = hits
+        let file = FOUND_FILE;
+        let top_hits: Vec<Value> = hits.into_iter().take(limit).collect();
+        let names_files = top_hits
             .iter()
-            .take(limit)
-            .any(|hit| hit["kind"] == FOUND_FILE || hit["kind"] == "folder");
+            .any(|hit| hit["kind"] == file || hit["kind"] == "folder");
+        let mut any_untrusted = false;
+        let mut typed_previews: Vec<Value> = Vec::new();
+        if let Some(read_n) = args.read.filter(|n| *n > 0) {
+            let to_read = read_n.min(FIND_READ_MAX);
+            let mut read_paths: Vec<String> = Vec::new();
+            for path in top_hits
+                .iter()
+                .filter(|h| h["kind"] != file && h["kind"] != "folder")
+                .filter_map(|h| h["path"].as_str())
+            {
+                if !read_paths.iter().any(|seen| seen == path) {
+                    read_paths.push(path.to_owned());
+                    if read_paths.len() >= to_read {
+                        break;
+                    }
+                }
+            }
+            if !read_paths.is_empty() {
+                let per_hit = READ_CHARS
+                    .checked_div(read_paths.len())
+                    .unwrap_or(READ_CHARS)
+                    .clamp(1_000, 3_000);
+                let reads = join_all(
+                    read_paths
+                        .iter()
+                        .map(|p| Box::pin(self.agent_read_one_raw(p, None, Some(per_hit), false)))
+                        .collect(),
+                )
+                .await;
+                let mut preview_text = String::new();
+                for (path, res) in read_paths.into_iter().zip(reads) {
+                    if let Ok((r, outside)) = res
+                        && !r.failed
+                        && !r.text.trim().is_empty()
+                    {
+                        any_untrusted |= outside;
+                        let _ = write!(preview_text, "\n\n== {path} ==\n{}", r.text);
+                        if structured {
+                            typed_previews.push(json!({"path": path, "text": r.text}));
+                        }
+                    }
+                }
+                if !preview_text.is_empty() {
+                    text.push_str("\n\n--- Top matches ---");
+                    text.push_str(&preview_text);
+                }
+            }
+        }
         let mut reply = Reply::ok(text);
         if structured {
-            reply.structured = Some(json!({
+            let mut body = json!({
                 "query": args.query.trim(),
-                "hits": hits.into_iter().take(limit).collect::<Vec<Value>>(),
-            }));
+                "hits": top_hits,
+            });
+            if !typed_previews.is_empty()
+                && let Some(fields) = body.as_object_mut()
+            {
+                fields.insert("previews".into(), json!(typed_previews));
+            }
+            reply.structured = Some(body);
         }
-        Ok(if names_files { reply.labelled() } else { reply })
+        Ok(if names_files || any_untrusted {
+            reply.labelled()
+        } else {
+            reply
+        })
     }
 
     /// The words of `query`, and what the rest of it narrows the search to: `in:here` (the

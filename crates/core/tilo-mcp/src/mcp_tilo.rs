@@ -382,13 +382,16 @@ fn action_app(action: &ActionDescriptor, listed: &str) -> String {
         .and_then(|rest| rest.rsplit_once('.'))
         .map_or_else(|| listed.to_owned(), |(app, _)| app.to_owned())
 }
-/// The actions a row offers, as its line names them: how many, and how a program calls the
-/// first three, from their declarations.
+/// The actions a row offers, as its line names them: how many, and how a program or
+/// `tilo_do` calls the first of them. When no tilolang program name exists (server services and
+/// non-tilolang resources), show `#action(params)` signatures directly so callers can invoke
+/// them without extra `tilo_ls` rounds.
 pub(super) fn actions_note(
     row: &tilo_actions::tree::answers::Row,
     declared: &[tilo_actions::tree::Declared],
 ) -> Option<String> {
-    const NAMED: usize = 3;
+    const NAMED: usize = 6;
+    const FALLBACK_NAMED: usize = 8;
     if row.actions.is_empty() {
         return None;
     }
@@ -410,7 +413,32 @@ pub(super) fn actions_note(
         format!("{} actions", row.actions.len())
     };
     if names.is_empty() {
-        return Some(format!("[{count}]"));
+        let shown: Vec<String> = row
+            .actions
+            .iter()
+            .take(FALLBACK_NAMED)
+            .map(|id| {
+                declared
+                    .iter()
+                    .find(|declared| declared.action.address.action == *id)
+                    .map_or_else(
+                        || format!("#{id}"),
+                        |declared| {
+                            format!(
+                                "#{}{}",
+                                declared.action.address.action,
+                                super::render::params_line(&declared.action.params)
+                            )
+                        },
+                    )
+            })
+            .collect();
+        let more = if row.actions.len() > FALLBACK_NAMED {
+            ", …"
+        } else {
+            ""
+        };
+        return Some(format!("[{count}: {}{more}]", shown.join(", ")));
     }
     let more = if row.actions.len() > NAMED {
         ", …"

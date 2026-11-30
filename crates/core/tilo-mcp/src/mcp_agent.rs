@@ -31,6 +31,11 @@ use tilo_lock::MutexRecover as _;
 mod answer;
 #[path = "mcp_ask.rs"]
 mod ask;
+#[path = "mcp_agent_batch.rs"]
+mod batch;
+use batch::join_all;
+#[path = "mcp_agent_chain.rs"]
+mod chain;
 #[path = "mcp_agent_find.rs"]
 mod find;
 #[path = "mcp_agent_launch.rs"]
@@ -64,6 +69,8 @@ pub use tilo::{Go, TaskProgram};
 use super::CatalogueRow;
 /// Hits `tilo_find` answers.
 const FIND_HITS: usize = 15;
+/// Most matching resources `tilo_find` reads inline when `read` is set.
+const FIND_READ_MAX: usize = 5;
 /// Characters of a read answered before the rest is cut.
 const READ_CHARS: usize = 12_000;
 /// What a cursor `tilo_read` issued for the rest of a cut read starts with:
@@ -95,12 +102,13 @@ use arguments::{DoArgs, FindArgs, LsArgs, ReadArgs};
 /// How running one action by its path went.
 enum Done {
     /// The app was started, or opened (its window put in front of the person): what is in it
-    /// now, the workspace's answer, and why its window is not in front of the person when it
-    /// could not be put there.
+    /// now, the workspace's answer, why its window is not in front of the person when it
+    /// could not be put there, and the pinned/opened path for step-output chaining.
     Launched {
         value: Value,
         reply: Reply,
         not_shown: Option<Failure>,
+        opened_path: Option<String>,
     },
     /// The action ran: the host's answer and the action at its resolved path.
     Invoked {
@@ -289,16 +297,29 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         let program = name == "tilo";
         if name == "tilo_ls" {
             let args: LsArgs = parse(args).map_err(|why| typed_refusal(&why.into()))?;
-            let listing = self
-                .ls_typed(LsAsk {
-                    path: args.path.as_deref(),
-                    cursor: args.cursor.as_deref(),
-                    limit: args.limit,
-                    kind: args.kind.as_deref(),
-                })
-                .await?;
-            return serde_json::to_value(listing)
-                .map_err(|why| super::Refused::new("failed", why.to_string()));
+            if args.paths.is_none() {
+                let listing = self
+                    .ls_typed(LsAsk {
+                        path: args.path.as_deref(),
+                        cursor: args.cursor.as_deref(),
+                        limit: args.limit,
+                        kind: args.kind.as_deref(),
+                    })
+                    .await?;
+                return serde_json::to_value(listing)
+                    .map_err(|why| super::Refused::new("failed", why.to_string()));
+            }
+            return match self.agent_ls(args, true).await {
+                Ok(Reply {
+                    structured: Some(typed),
+                    ..
+                }) => Ok(typed),
+                Ok(reply) => Err(super::Refused::new(
+                    if reply.failed { "failed" } else { "not_found" },
+                    reply.text,
+                )),
+                Err(failure) => Err(typed_refusal(&failure)),
+            };
         }
         match self.agent_reply(name, args, true).await {
             Ok(Reply {
@@ -426,15 +447,27 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
 
     /// What `args` lists: its words, written over the walk's typed listing, and that listing
     /// when `structured`.
-    async fn agent_ls(&self, args: LsArgs, structured: bool) -> Result<Reply, Failure> {
+    async fn agent_ls(&self, mut args: LsArgs, structured: bool) -> Result<Reply, Failure> {
+        if let Some(paths) = args.paths.take() {
+            return self.agent_ls_batch(paths, args, structured).await;
+        }
+        self.agent_ls_one(args, structured).await
+    }
+
+    async fn agent_ls_one(
+        &self,
+        args: LsArgs,
+        structured: bool,
+    ) -> Result<Reply, Failure> {
         let ask = LsAsk {
             path: args.path.as_deref(),
             cursor: args.cursor.as_deref(),
             limit: args.limit,
             kind: args.kind.as_deref(),
         };
+        let want_actions = args.kind.as_deref() != Some("resources");
         let walked = self.listed(ask).await?;
-        let mut reply = Reply::ok(self.text(&walked));
+        let mut reply = Reply::ok(self.text(&walked, want_actions));
         if structured {
             reply.structured = walked
                 .listing
@@ -472,7 +505,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     /// What a listing says to whoever reads words: a line a row, and what follows the page. The
     /// words come from the listing's own fields and the declarations it named its actions by, so
     /// no line is written twice for the same fact.
-    fn text(&self, walked: &Walked) -> String {
+    fn text(&self, walked: &Walked, want_actions: bool) -> String {
         let Ok(listing) = &walked.listing else {
             return walked.listing.as_ref().err().cloned().unwrap_or_default();
         };
@@ -489,6 +522,13 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 .join("\n");
         }
         let apps = listing.kind.as_deref() == Some("apps");
+        let inline_single_child_actions = want_actions
+            && !apps
+            && !listing.path.contains('/')
+            && listing.actions.is_empty()
+            && listing.rows.len() == 1
+            && !listing.rows[0].has_children
+            && !listing.rows[0].actions.is_empty();
         let mut text = if apps {
             String::from("apps")
         } else {
@@ -504,7 +544,27 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 let state = row.state.as_deref().unwrap_or_default();
                 let _ = write!(text, "{}  {}  {state}", row.name, row.label);
             } else {
-                self.row_line(&mut text, row, &walked.declared);
+                self.row_line(
+                    &mut text,
+                    row,
+                    &walked.declared,
+                    want_actions && !inline_single_child_actions,
+                );
+            }
+        }
+        if inline_single_child_actions {
+            for action_id in &listing.rows[0].actions {
+                if let Some(declared) = walked
+                    .declared
+                    .iter()
+                    .find(|declared| declared.action.address.action == *action_id)
+                {
+                    text.push('\n');
+                    text.push_str(&render::action_line(
+                        &declared.action,
+                        declared.call.as_deref(),
+                    ));
+                }
             }
         }
         for action in &listing.actions {
@@ -558,6 +618,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         text: &mut String,
         row: &tilo_actions::tree::answers::Row,
         declared: &[tilo_actions::tree::Declared],
+        show_actions: bool,
     ) {
         // Another document of the app is named by the path that reads it.
         if row.path.contains('@') {
@@ -580,7 +641,9 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         {
             let _ = write!(text, "  {id}");
         }
-        if let Some(note) = actions_note(row, declared) {
+        if show_actions
+            && let Some(note) = actions_note(row, declared)
+        {
             let _ = write!(text, "  {note}");
         }
     }
@@ -637,11 +700,35 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         reply
     }
 
-    async fn agent_read(&self, args: ReadArgs, structured: bool) -> Result<Reply, Failure> {
+    async fn agent_read(&self, mut args: ReadArgs, structured: bool) -> Result<Reply, Failure> {
+        match (args.path.take(), args.paths.take()) {
+            (Some(path), None) => {
+                let (reply, outside) = Box::pin(self.agent_read_one_raw(
+                    &path,
+                    args.cursor,
+                    args.max_chars,
+                    structured,
+                ))
+                .await?;
+                Ok(if outside { reply.labelled() } else { reply })
+            }
+            (None, Some(paths)) => Box::pin(self.agent_read_batch(paths, args, structured)).await,
+            (Some(_), Some(_)) => Err("pass `path` or `paths`, not both".into()),
+            (None, None) => Err("name a `path` or `paths` to read".into()),
+        }
+    }
+
+    async fn agent_read_one_raw(
+        &self,
+        path: &str,
+        cursor: Option<String>,
+        max_chars: Option<usize>,
+        structured: bool,
+    ) -> Result<(Reply, bool), Failure> {
         // A cursor this tool issued for the rest of a cut answer reads the
         // same page again and answers from where the cut was; any other is
         // the app's own.
-        let (already, app_cursor) = match args.cursor.filter(|cursor| !cursor.is_empty()) {
+        let (already, app_cursor) = match cursor.filter(|cursor| !cursor.is_empty()) {
             None => (0, None),
             Some(cursor) => parse_read_cursor(&cursor).unwrap_or((0, Some(cursor))),
         };
@@ -663,7 +750,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             .tree
             .read(
                 tilo_actions::tree::ReadAsk {
-                    path: &args.path,
+                    path,
                     app_cursor: app_cursor.as_deref(),
                     surface: structured,
                 },
@@ -678,27 +765,27 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             })?;
         let (resource, outside) = match reading {
             tilo_actions::tree::Reading::Surface { path, app, surface } => {
-                return Ok(Self::app_surface(&path, &app, &surface));
+                return Ok((Self::app_surface(&path, &app, &surface), false));
             }
             tilo_actions::tree::Reading::NamesAction => {
                 return Err("tilo_read reads a resource; run an action with tilo_do".into());
             }
-            tilo_actions::tree::Reading::Said(said) => return Ok(Reply::ok(said)),
-            tilo_actions::tree::Reading::Failed(value) => return Ok(outcome(&value)),
+            tilo_actions::tree::Reading::Said(said) => return Ok((Reply::ok(said), false)),
+            tilo_actions::tree::Reading::Failed(value) => return Ok((outcome(&value), false)),
             tilo_actions::tree::Reading::NoReader(resolved) => {
                 // A read its caller's rules keep off their directory is theirs to be refused:
                 // the app still publishes one, and the host answers whether this turn may read
                 // it.
                 if let Some(refused) = self.refused_read_answer(&resolved).await? {
-                    return Ok(refused);
+                    return Ok((refused, false));
                 }
                 // A resource a service publishes itself (a section of the settings) reads as
                 // what it publishes, read where every record is.
                 let Some(node) = resolved.node.as_ref() else {
-                    return Ok(no_read_action(&resolved));
+                    return Ok((no_read_action(&resolved), false));
                 };
                 let Ok(Some(reading)) = self.reading(&resolved.app_id, &node.id).await else {
-                    return Ok(no_read_action(&resolved));
+                    return Ok((no_read_action(&resolved), false));
                 };
                 let mut resource = tilo_actions::tree::answers::Resource::of(
                     &reading,
@@ -720,15 +807,15 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             let mut reply = Reply::ok(String::new());
             reply.structured =
                 Some(serde_json::to_value(&resource).map_err(|error| error.to_string())?);
-            return Ok(if outside { reply.labelled() } else { reply });
+            return Ok((reply, outside));
         }
         let reply = Reply::ok(read_answer(
             &resource,
             already,
             app_cursor.as_deref(),
-            args.max_chars,
+            max_chars,
         ));
-        Ok(if outside { reply.labelled() } else { reply })
+        Ok((reply, outside))
     }
 
     /// Run the action a read names: the host's answer, or why it refused.
@@ -775,21 +862,44 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 let total = calls.len();
                 let mut text = String::new();
                 let mut steps: Vec<Value> = Vec::new();
+                let mut outputs: Vec<chain::StepOutput> = Vec::new();
                 for (index, step) in calls.into_iter().enumerate() {
                     let invocation = batch_invocation(invocation_id.as_deref(), index)?;
                     let step_id = invocation.clone();
                     // A step that did not run says why in its typed answer as well as in words.
-                    let (reply, refusal) = match Box::pin(
-                        self.do_one(&step.path, step.args, invocation, wait_ms, structured),
-                    )
-                    .await
-                    {
-                        Ok(reply) => (reply, None),
-                        Err(error) => {
-                            let refusal = answer::refused(&error, false);
-                            (Reply::failed(format!("failed: {error}")), Some(refusal))
-                        }
-                    };
+                    let (step_path, reply, refusal, step_output) =
+                        match chain::expand_step(index, &step.path, step.args, &outputs) {
+                            Ok((step_path, step_args)) => match Box::pin(self.do_one_tracked(
+                                &step_path,
+                                step_args,
+                                invocation,
+                                wait_ms,
+                                structured,
+                            ))
+                            .await
+                            {
+                                Ok((reply, output)) => (step_path, reply, None, output),
+                                Err(error) => {
+                                    let refusal = answer::refused(&error, false);
+                                    (
+                                        step_path,
+                                        Reply::failed(format!("failed: {error}")),
+                                        Some(refusal),
+                                        chain::StepOutput::default(),
+                                    )
+                                }
+                            },
+                            Err(why) => {
+                                let error = Failure::from(why);
+                                let refusal = answer::refused(&error, false);
+                                (
+                                    step.path,
+                                    Reply::failed(format!("failed: {error}")),
+                                    Some(refusal),
+                                    chain::StepOutput::default(),
+                                )
+                            }
+                        };
                     let mut typed = reply.structured.clone().or(refusal).unwrap_or_else(|| {
                         if reply.failed {
                             json!({"status": "failed", "error": {
@@ -806,15 +916,16 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                             .or_insert_with(|| json!(id.as_str()));
                     }
                     if let Some(fields) = typed.as_object_mut() {
-                        fields.insert("path".into(), json!(step.path));
+                        fields.insert("path".into(), json!(step_path));
                     }
                     steps.push(typed);
+                    outputs.push(step_output);
                     let _ = write!(
                         text,
                         "{}[{}] {}: {}",
                         if text.is_empty() { "" } else { "\n" },
                         index.saturating_add(1),
-                        step.path,
+                        step_path,
                         reply.text
                     );
                     if reply.failed {
@@ -896,6 +1007,19 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         wait_ms: Option<u64>,
         structured: bool,
     ) -> Result<Reply, Failure> {
+        Box::pin(self.do_one_tracked(path, arguments, invocation, wait_ms, structured))
+            .await
+            .map(|(reply, _)| reply)
+    }
+
+    async fn do_one_tracked(
+        &self,
+        path: &str,
+        arguments: serde_json::Map<String, Value>,
+        invocation: Option<String>,
+        wait_ms: Option<u64>,
+        structured: bool,
+    ) -> Result<(Reply, chain::StepOutput), Failure> {
         // Every call is an invocation of the session's own, named here when
         // the caller named none, so `tilo_status` and a watch know it too.
         let invocation =
@@ -904,7 +1028,11 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         self.invocations_moved();
         let answer = Box::pin(self.do_one_value(path, arguments, invocation, wait_ms)).await;
         let answer = match answer {
-            Err(failure) => return self.not_done(failure, path, asked.as_deref(), structured),
+            Err(failure) => {
+                return self
+                    .not_done(failure, path, asked.as_deref(), structured)
+                    .map(|reply| (reply, chain::StepOutput::default()));
+            }
             Ok(answer) => answer,
         };
         match answer {
@@ -912,13 +1040,20 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 value,
                 mut reply,
                 not_shown,
+                opened_path,
             } => {
                 self.invocations_moved();
                 let mut shown = self.opened_link(&value).await;
                 shown.not_shown = not_shown;
                 let typed = structured.then(|| answer_of(&value));
                 reply.structured = link::linked(&mut reply, typed, shown);
-                Ok(reply)
+                let output = chain::StepOutput {
+                    path: opened_path,
+                    created: None,
+                    resource: None,
+                    value: value.pointer("/update/output/value").cloned(),
+                };
+                Ok((reply, output))
             }
             Done::Invoked {
                 value,
@@ -940,7 +1075,8 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 let mut reads = serde_json::Map::new();
                 for read_path in answer::answered_resources(&value) {
                     let args = ReadArgs {
-                        path: read_path.clone(),
+                        path: Some(read_path.clone()),
+                        paths: None,
                         cursor: None,
                         max_chars: None,
                     };
@@ -991,7 +1127,36 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                     }
                     reply.structured = Some(typed);
                 }
-                Ok(reply)
+                let created_resource = (!reply.failed
+                    && descriptor.contract.kind != tilo_actions::ActionKind::Read)
+                    .then(|| {
+                        value
+                            .pointer("/update/output/resources")
+                            .and_then(Value::as_array)?
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .find(|r| {
+                                !r.is_empty()
+                                    && *r != descriptor.address.resource
+                                    && tilo_actions::content_hash(r).is_none()
+                            })
+                            .map(str::to_owned)
+                    })
+                    .flatten();
+                let created = created_resource.as_ref().map(|r| {
+                    format!(
+                        "{}/{}",
+                        path.split('/').next().unwrap_or(path.as_str()),
+                        path_name(r)
+                    )
+                });
+                let output = chain::StepOutput {
+                    path: Some(path),
+                    created,
+                    resource: created_resource,
+                    value: value.pointer("/update/output/value").cloned(),
+                };
+                Ok((reply, output))
             }
         }
     }
