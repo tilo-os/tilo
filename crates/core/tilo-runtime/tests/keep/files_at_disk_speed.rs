@@ -3,9 +3,11 @@
 //!
 //! The device is a laptop's own workspace service holding the workspace as a member copy, with
 //! its Files tree synced by the same tree sync and its content answered from the same content
-//! store a mounted folder uses. Each version the tree names is pushed to the server as a folder
-//! written into pushes it, and the server keeps what it is pushed, as it does for any member.
-//! Both run in this process and talk over loopback.
+//! store a mounted folder uses. The files are copied into that folder one after another, through
+//! the filesystem the mount serves, as `cp` into a mounted folder copies them: each version is
+//! pushed to the server the moment it is the file's, while the tree sync takes the names out in
+//! batches as they land, and the server keeps what it is pushed, as it does for any member. Both
+//! run in this process and talk over loopback.
 //!
 //! What the move takes is measured against a copy of the same files, read from one directory,
 //! streamed over a loopback socket and written into another, timed in the same run on the same
@@ -20,6 +22,7 @@
 use std::io::{Read as _, Write as _};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use tilo_server_protocol::WorkspaceId;
@@ -216,7 +219,11 @@ struct Figures {
     total: u64,
     copy_took: Duration,
     copy_slowest: Duration,
-    naming_took: Duration,
+    /// How many files were copied into the folder, when the copy ended, and when the tree had
+    /// taken their names out.
+    copied: usize,
+    copied_in: Duration,
+    naming_took: Option<Duration>,
     cpu: Duration,
     arrived: usize,
     took: Duration,
@@ -231,6 +238,8 @@ fn move_report(figures: &Figures) -> String {
         total,
         copy_took,
         copy_slowest,
+        copied,
+        copied_in,
         naming_took,
         cpu,
         arrived,
@@ -256,8 +265,9 @@ fn move_report(figures: &Figures) -> String {
     };
     format!(
         "{} files, {pieces} pieces, {} MB: the plain copy took {copy_took:.2?} at its fastest \
-         ({} copies, the slowest {copy_slowest:.2?}); the move named them in {naming_took:.2?} \
-         and the server {move_took}, using {cpu:.2?} of CPU; a record written meanwhile took \
+         ({} copies, the slowest {copy_slowest:.2?}); the move copied {copied} into the folder in \
+         {copied_in:.2?}, its tree named them all at the server after {naming_took:.2?}, and the \
+         server {move_took}, using {cpu:.2?} of CPU; a record written meanwhile took \
          {live:.2?}",
         files,
         total / 1_000_000,
@@ -302,35 +312,23 @@ impl Plain {
     }
 }
 
-/// Write this run's files twice — into a directory for the plain copy and into the laptop's
-/// content store — time the plain copy, and name every file in the laptop's tree, telling
-/// `written` each version as a folder written into does. Answers what the store names, their
-/// bytes, the plain copy, when the tree was named and how long that took, and the CPU time the
-/// process had used when the move started.
-async fn prepare_files(
-    store: &tilo_fs::ContentStore,
-    size: &Size,
-    tree: &tilo_fs::tree_sync::TreeSync,
-    written: &tilo_workspace_service::files::WrittenPushes,
-) -> (Vec<String>, u64, Plain, Instant, Duration, Duration) {
+/// Write this run's files into a directory, for the plain copy and as what the move copies into
+/// the laptop's folder, and time the plain copy. Answers each file's path in the folder, the
+/// pieces the content store makes of them, their bytes, and the plain copy.
+fn prepare_files(size: &Size) -> (Vec<String>, Vec<String>, u64, Plain) {
     let plain = tempfile::tempdir().unwrap();
     let from = plain.path().join("from");
     std::fs::create_dir_all(&from).unwrap();
     let mut names = Vec::with_capacity(size.files);
-    let mut files = Vec::with_capacity(size.files);
     let mut blobs: Vec<String> = Vec::new();
     let mut total = 0_u64;
     for index in 0..size.files {
         let bytes = bytes_of(index, size.len_of(index));
         let name = format!("file-{index:06}.bin");
         std::fs::write(from.join(&name), &bytes).unwrap();
-        let hash = store
-            .write_content(&bytes)
-            .await
-            .expect("the laptop keeps the file")
-            .expect("a file with bytes has content");
-        let manifest = store.manifest(hash).await.expect("its manifest is kept");
-        blobs.push(hash.to_hex().clone());
+        // What the store makes of a new file's bytes: its manifest and the chunks it lists.
+        let (manifest, _) = tilo_fs::content::build(&bytes, None);
+        blobs.push(hex::encode(manifest.id()));
         blobs.extend(
             manifest
                 .chunks()
@@ -338,56 +336,66 @@ async fn prepare_files(
                 .map(|chunk| hex::encode(chunk.hash)),
         );
         total = total.saturating_add(bytes.len() as u64);
-        files.push((name.clone(), hash, bytes.len() as u64));
         names.push(name);
     }
     blobs.sort_unstable();
     blobs.dedup();
 
     let (fastest, slowest) = plain_copies(plain.path(), &names);
+    let in_folder = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| format!("folder-{}/{name}", index / 1_000))
+        .collect();
     let plain = Plain {
         dir: plain,
         names,
         fastest,
         slowest,
     };
-
-    // The move: the tree names the files, each version goes to the server as the folder that
-    // wrote it pushes it, and the server takes in all they are made of.
-    let cpu_at_start = cpu_used();
-    let started = Instant::now();
-    let named = tree
-        .change(None, |namespace| {
-            let mut folder = tilo_fs::namespace::ROOT_INO;
-            let mut named = Vec::with_capacity(files.len());
-            for (index, (name, hash, len)) in files.iter().enumerate() {
-                if index % 1_000 == 0 {
-                    folder = namespace
-                        .create_dir(
-                            tilo_fs::namespace::ROOT_INO,
-                            format!("folder-{}", index / 1_000),
-                            1,
-                        )
-                        .ok_or("a folder could not be made")?;
-                }
-                let file = namespace
-                    .create_file(folder, name, Some(hash), *len, 1)
-                    .ok_or("a file could not be made")?;
-                named.push((file, *hash));
-            }
-            Ok(named)
-        })
-        .await
-        .expect("the workspace takes the laptop's tree");
-    for (file, version) in named {
-        written.wrote(file, version);
-    }
-    let naming_took = started.elapsed();
-    (blobs, total, plain, started, naming_took, cpu_at_start)
+    (in_folder, blobs, total, plain)
 }
 
-/// Wait until the laptop's pushes of the files' pieces are answered kept, writing a record once
-/// a quarter of them are: answers how long that write took.
+/// How far the copy into the laptop's folder got.
+#[derive(Default)]
+struct Copying {
+    /// How many files it wrote.
+    files: AtomicUsize,
+    /// Whether every file is written.
+    finished: AtomicBool,
+    /// Told when it finished, and when the tree named every file.
+    moved: tokio::sync::Notify,
+    /// Whether the tree's names of every file went out.
+    named: AtomicBool,
+}
+
+/// Copy the plain copy's files into the laptop's folder one after another, as `cp` into a
+/// mounted folder does: each file is created, written and closed through the filesystem the
+/// mount serves ([`tilo_fs::QuickFS::apply_local_file`] makes the namespace changes a FUSE
+/// `create`, `write` and `release` make), which keeps its bytes in the content store, names it in
+/// the tree and tells the pushes its version the moment it is the file's. A copy still going at
+/// `until` stops there: the move has had what it was given.
+fn copy_into_folder(
+    fs: &tilo_fs::QuickFS,
+    (from, names): (&Path, &[String]),
+    in_folder: &[String],
+    copying: &Copying,
+    until: Instant,
+) {
+    for (name, path) in names.iter().zip(in_folder) {
+        if Instant::now() >= until {
+            return;
+        }
+        let bytes = std::fs::read(from.join(name)).unwrap();
+        fs.apply_local_file(Path::new(path), &bytes, tilo_fs::QuickFS::record_clock_ms())
+            .unwrap_or_else(|errno| panic!("the folder takes {path}: errno {errno}"));
+        copying.files.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+/// Wait until the files are copied into the folder and the laptop's pushes of their pieces are
+/// answered kept, writing a record once the tree named every file and a quarter of the pieces
+/// are kept: answers how long that write took.
 ///
 /// A push is answered by the server when it keeps the content, so the pushes still going are the
 /// pieces still lacking, counted without asking the server's store: a store looked at while it is
@@ -399,24 +407,28 @@ async fn wait_for_move(
         tilo_workspace_service::workspaces::ResourceWrite,
     >,
     workspace: &str,
-    started: Instant,
-    waited: Duration,
+    copying: &Copying,
+    (started, waited): (Instant, Duration),
     pieces: usize,
 ) -> Option<Duration> {
     let mut told = Instant::now();
     let mut live = None;
-    // Whether the pushes were seen going at all: before the task that reads the versions puts
-    // the first of them in, none is going and the move is not over, only not begun.
-    let mut began = false;
     loop {
+        let moved = copying.moved.notified();
         let going = copies.content_going(workspace);
-        began |= going > 0;
-        if (began && going == 0) || started.elapsed() >= waited {
+        // While files are still copied in, every push can be answered and the move not over:
+        // more versions come.
+        if (copying.finished.load(Ordering::Acquire) && going == 0) || started.elapsed() >= waited {
             break;
         }
-        // Once a quarter of the pieces are kept, with the rest on their way, the laptop writes a
-        // record, and the server takes it in as fast as when nothing else moves.
-        if live.is_none() && going.saturating_mul(4) <= pieces.saturating_mul(3) {
+        // Once the tree named every file and a quarter of the pieces are kept, with the rest on
+        // their way, the laptop writes a record, and the server takes it in as fast as when
+        // nothing else moves. Written while names still go out, any of their writes would read
+        // as its arrival.
+        if live.is_none()
+            && copying.named.load(Ordering::Acquire)
+            && going.saturating_mul(4) <= pieces.saturating_mul(3)
+        {
             while writes.try_recv().is_ok() {}
             let edited = Instant::now();
             tree.change(None, |namespace| {
@@ -444,18 +456,59 @@ async fn wait_for_move(
         if told.elapsed() >= Duration::from_secs(1) {
             told = Instant::now();
             eprintln!(
-                "{:>6.1?}: {} of {pieces} pieces kept",
+                "{:>6.1?}: {} files copied in, {going} of {pieces} pieces going",
                 started.elapsed(),
-                pieces.saturating_sub(going)
+                copying.files.load(Ordering::Relaxed),
             );
         }
-        // The push moved when an answer came: looked at again then, and at the end of what the
-        // move is given in case one answer never comes.
+        // The push moved when an answer came, or the copy or the naming ended: looked at again
+        // then, and at the end of what the move is given in case one answer never comes.
         let left = waited.saturating_sub(started.elapsed());
-        let _ = tokio::time::timeout(left.max(Duration::from_millis(250)), copies.content_moved())
-            .await;
+        let _ = tokio::time::timeout(left.max(Duration::from_millis(250)), async {
+            tokio::select! {
+                () = copies.content_moved() => {}
+                () = moved => {}
+            }
+        })
+        .await;
     }
     live
+}
+
+/// Copy the files into the laptop's folder through `fs`, and once all are, wait for the tree to
+/// take their names out: answers how long after `started` the copy and the naming ended, if it
+/// did. Neither is waited for past what the move is given; the move's report then says how far
+/// it got.
+async fn copy_and_name(
+    fs: Arc<tilo_fs::QuickFS>,
+    tree: &tilo_fs::tree_sync::TreeSync,
+    plain: &Plain,
+    in_folder: Vec<String>,
+    copying: &Arc<Copying>,
+    (started, waited): (Instant, Duration),
+) -> (Duration, Option<Duration>) {
+    let (from, names, told) = (
+        plain.dir.path().join("from"),
+        plain.names.clone(),
+        Arc::clone(copying),
+    );
+    let until = started.checked_add(waited).unwrap_or(started);
+    tokio::task::spawn_blocking(move || {
+        copy_into_folder(&fs, (&from, &names), &in_folder, &told, until);
+    })
+    .await
+    .expect("the copy into the folder ends");
+    let copied = started.elapsed();
+    copying.finished.store(true, Ordering::Release);
+    copying.moved.notify_waiters();
+    if copying.files.load(Ordering::Relaxed) == plain.names.len()
+        && tree.wait_sent(waited.saturating_sub(copied)).await.is_ok()
+    {
+        copying.named.store(true, Ordering::Release);
+        copying.moved.notify_waiters();
+        return (copied, Some(started.elapsed()));
+    }
+    (copied, None)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
@@ -523,15 +576,26 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     .await
     .expect("the laptop's tree opens");
 
-    // The same files twice: in a directory, for the plain copy, and in the laptop's store.
-    // Subscribed before the move, since moving content writes no record.
-    let mut writes = hosted.document_writes();
+    // The laptop's folder as its mount serves it: over the tree's namespace, keeping what is
+    // written in the store and the tree's journal, and pushing each version written to the host.
     let written = tilo_workspace_service::files::WrittenPushes::start(copies.clone(), WORKSPACE, {
         let store = Arc::clone(&store);
         Arc::new(move |version| store.local_now(version).map(|bytes| bytes.to_vec()))
     });
-    let (blobs, total, mut plain, started, naming_took, cpu_before) =
-        prepare_files(&store, &size, &tree, &written).await;
+    let fs = Arc::new(
+        tilo_fs::QuickFS::over(
+            Arc::clone(&tree.namespace),
+            Arc::new(tilo_fs::hydration::Hydrator::new(Arc::clone(&store))),
+        )
+        .with_change_journal(tree.journal())
+        .with_written_content(Arc::new(move |file, version| written.wrote(file, version))),
+    );
+    fs.sync_on_window(Arc::clone(&store), Some(tree.sync_journal()));
+
+    // The files in a directory, for the plain copy and to copy into the folder. Subscribed
+    // before the move, since moving content writes no record.
+    let mut writes = hosted.document_writes();
+    let (in_folder, blobs, total, mut plain) = prepare_files(&size);
     let pieces = blobs.len();
 
     let kept = server
@@ -540,16 +604,30 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         .get(&workspace)
         .expect("the server keeps the workspace's content");
     let waited = waited_for(plain.fastest.saturating_mul(WITHIN_COPY).max(AT_LEAST));
-    let live = wait_for_move(
-        &copies,
-        &tree,
-        &mut writes,
-        &workspace,
-        started,
-        waited,
-        pieces,
-    )
-    .await;
+    // The move: the files are copied into the folder, each version goes to the server as it is
+    // written, the tree's names go out as they land, and the server takes in all of it.
+    let copying = Arc::new(Copying::default());
+    let cpu_before = cpu_used();
+    let started = Instant::now();
+    let ((copied_in, naming_took), live) = tokio::join!(
+        copy_and_name(
+            Arc::clone(&fs),
+            &tree,
+            &plain,
+            in_folder,
+            &copying,
+            (started, waited)
+        ),
+        wait_for_move(
+            &copies,
+            &tree,
+            &mut writes,
+            &workspace,
+            &copying,
+            (started, waited),
+            pieces,
+        ),
+    );
     // Each piece is asked of the server's store once, after the pushes were answered: whether it
     // is there, not only that the laptop heard it was.
     let lacking: Vec<String> = blobs.into_iter().filter(|blob| !kept.has(blob)).collect();
@@ -566,6 +644,8 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         total,
         copy_took,
         copy_slowest: plain.slowest,
+        copied: copying.files.load(Ordering::Relaxed),
+        copied_in,
         naming_took,
         cpu,
         arrived,
@@ -576,7 +656,7 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
     eprintln!("{report}");
     assert_move(&lacking, took, allowed, live, &report);
 
-    drop(written);
+    drop(fs);
     drop(tree);
     drop(routed);
     drop(copies);
