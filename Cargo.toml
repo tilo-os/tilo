@@ -154,8 +154,6 @@ members = [
     "crates/engines/tilo-recurrence",
     "crates/engines/tilo-git",
     "crates/ui/ui-macros",
-    "crates/engines/discord-wire",
-    "crates/engines/discord-worker",
     "crates/engines/tilo-tiles",
     "crates/engines/maps-engine",
     "crates/ui/ui-paint",

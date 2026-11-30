@@ -265,7 +265,7 @@ unify = "workspace-unify"
 needs = ["font-seed"]
 packages = [
     "tilo-accounts", "app-cli", "tilo-key-group",
-    "discord-worker", "imager", "launcher", "local-model-service",
+    "imager", "launcher", "local-model-service",
     "tilo-runtime-bundle", "tilo-runtime-portal",
     "tilo-agent-session", "tilo-app", "tilo-bluez",
     "tilo-session-client", "tilo-clipboard", "tilo-cpu-raster", "tilo-dialogs", "tilo-doc-codecs",
@@ -8859,7 +8859,7 @@ on = ["tag:v[0-9]*.[0-9]*.[0-9]*"]
 [[check]]
 name = "lounge-check-binaries"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-cargo = "build --locked --profile lounge-check -p tilo-daemon -p discord-worker -p tilo-cli --features tilo-daemon/agents --bin tilo-runtime --bin discord-worker --bin tilo"
+cargo = "build --locked --profile lounge-check -p tilo-daemon -p tilo-cli --features tilo-daemon/agents --bin tilo-runtime --bin tilo"
 run = "bash tools/ci/publish/lounge-binaries.sh /target/publish/lounge-check/binaries lounge-check"
 env = { CARGO_BUILD_JOBS = "8" }
 requires = ["arch=x86_64"]

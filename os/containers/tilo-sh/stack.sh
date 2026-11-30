@@ -1761,7 +1761,7 @@ build_programs() {
     # whose source is read-only, where a lock cargo wanted to rewrite failed the whole build
     # writing Cargo.lock; a lock that is out of date is a failure to name, not to write.
     (cd "$repo" && TILO_SH_CARGO=$cargo "$here/cargo.sh" build --locked --profile "$profile" --features tilo-daemon/agents \
-      -p tilo-daemon -p discord-worker --bin tilo-runtime --bin discord-worker >&2 \
+      -p tilo-daemon --bin tilo-runtime >&2 \
       && TILO_SH_CARGO=$cargo "$here/cargo.sh" build --locked --profile "$profile" \
         -p tilo-api -p fake-discord -p fake-model-providers -p tilo-cli -p tilolang-process -p launcher \
         --bin tilo-api --bin fake-discord --bin fake-model-providers --bin tilo --bin tilolang-process \
@@ -1819,7 +1819,7 @@ builder_build() {
 copy_programs() {
   local from=$1 file stand_in=$1/examples/mail_stand_in
   mkdir -p "$programs"
-  for file in tilo-runtime discord-worker tilo-api fake-discord fake-model-providers tilo tilolang-process tilo-launcher; do
+  for file in tilo-runtime tilo-api fake-discord fake-model-providers tilo tilolang-process tilo-launcher; do
     [[ -x $from/$file ]] || die "the build left no $from/$file; TILO_SH_CARGO names another cargo drop-in to build with"
     cmp -s "$from/$file" "$programs/$file" && continue
     cp --reflink=auto "$from/$file" "$programs/.$file.next" || die "could not copy $file"
@@ -1872,7 +1872,7 @@ lay_out_lounge() {
     # commit, whose history the app surfaces come from.
     local stamp container=$repo/os/containers/tilo-lounge
     local apps=${TILO_SH_APPS:-}
-    stamp=$(made_from "$programs/tilo-runtime" "$programs/discord-worker" "$fonts/manifest.toml" \
+    stamp=$(made_from "$programs/tilo-runtime" "$fonts/manifest.toml" \
       "$repo/tools/ci/publish/lounge-context.sh" "$container/Containerfile" "$container/Containerfile.dockerignore" \
       "$container/entrypoint.sh" "$container/install-apps.sh")
     if [[ $(cat "$native/lounge.made-from" 2>/dev/null) != "$stamp" || ! -x $native/lounge/bin/tilo-runtime ]]; then

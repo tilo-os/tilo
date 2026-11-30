@@ -23,7 +23,6 @@ gateway as `dave_mls_announce_commit_transition`, with
 commit. openmls 0.9 instead returns `ProcessedMessageContent::OwnPendingCommit`
 when the commit matches the pending one (and `OwnCommitMismatch` when it does
 not), so `process_commit` merges the pending commit on that variant and
-treats a mismatch like any other invalid commit. The worker's voice tests,
-which run the whole DAVE handshake against davey sessions in the fake Discord,
-cover it (`crates/engines/discord-worker/tests/voice.rs`), as does the tilolang Discord bridge's
-own DAVE test (`apps/tl/discord/test/dave.test.js`).
+treats a mismatch like any other invalid commit. The fake Discord's voice
+server runs the DAVE handshake against davey sessions, and the tilolang Discord
+bridge's DAVE test (`apps/tl/discord/test/dave.test.js`) covers it.

@@ -17,13 +17,13 @@ set -euo pipefail
 out=${1:?usage: tilo-sh-programs.sh OUT}
 cd "$repo_root"
 target=${CARGO_TARGET_DIR:-$repo_root/target}
-bins=(tilo-runtime discord-worker tilo-api fake-discord fake-model-providers tilo tilolang-process
+bins=(tilo-runtime tilo-api fake-discord fake-model-providers tilo tilolang-process
   tilo-launcher)
 rm -rf "$out"
 mkdir -p "$out"
-server_bins=(tilo-runtime discord-worker)
+server_bins=(tilo-runtime)
 cargo build --locked --profile lounge-check --features tilo-daemon/agents \
-  -p tilo-daemon -p discord-worker "${server_bins[@]/#/--bin=}"
+  -p tilo-daemon "${server_bins[@]/#/--bin=}"
 other_bins=(tilo-api fake-discord fake-model-providers tilo tilolang-process tilo-launcher)
 cargo build --locked --profile lounge-check \
   -p tilo-api -p fake-discord -p fake-model-providers -p tilo-cli -p tilolang-process \

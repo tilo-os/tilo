@@ -3243,49 +3243,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "discord-wire"
-version = "0.1.0"
-dependencies = [
- "hex",
- "serde",
- "serde_json",
- "sha2 0.11.0",
- "tilo-resource",
- "workspace-hack",
-]
-
-[[package]]
-name = "discord-worker"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "blake3",
- "davey",
- "discord-wire",
- "fake-discord",
- "futures-util",
- "getrandom 0.4.3",
- "percent-encoding",
- "serde",
- "serde_json",
- "tempfile",
- "tilo-clock",
- "tilo-connector",
- "tilo-live",
- "tilo-net",
- "tilo-seal",
- "tilo-secrets",
- "tilo-test-env",
- "tokio",
- "tokio-rustls",
- "tokio-websockets",
- "twilight-http-ratelimiting",
- "url",
- "workspace-hack",
- "zeroize",
-]
-
-[[package]]
 name = "dispatch"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -28173,8 +28130,6 @@ dependencies = [
  "digest 0.11.3",
  "dirs",
  "dirs-sys",
- "discord-wire",
- "discord-worker",
  "displaydoc",
  "dlib",
  "document-features",

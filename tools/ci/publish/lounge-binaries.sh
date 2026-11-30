@@ -26,7 +26,7 @@ case $profile in
   lounge-check) ;;
   *) die "unknown profile $profile: release or lounge-check" ;;
 esac
-bins=(tilo-runtime discord-worker tilo)
-cargo build --locked --profile "$profile" -p tilo-daemon -p discord-worker -p tilo-cli \
+bins=(tilo-runtime tilo)
+cargo build --locked --profile "$profile" -p tilo-daemon -p tilo-cli \
   --features tilo-daemon/agents "${bins[@]/#/--bin=}"
 for bin in "${bins[@]}"; do cp "$target/$profile/$bin" "$out/"; done

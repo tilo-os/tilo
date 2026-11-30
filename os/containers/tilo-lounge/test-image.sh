@@ -57,10 +57,6 @@ trap cleanup EXIT
 tools=$(b run "$container" -- /usr/local/bin/tilo-runtime --tools-json) \
   || fail "tilo-runtime does not start in the image"
 grep -q '"name"' <<<"$tools" || fail "tilo-runtime --tools-json answered: $tools"
-worker=0
-b run "$container" -- bash -c 'DISCORD_GUILD_ID=not-a-discord-id exec /usr/local/bin/discord-worker' \
-  >/dev/null || worker=$?
-[[ $worker == 1 ]] || fail "discord-worker does not start in the image (status $worker)"
 
 # And the image's entrypoint runs as the deployment does: as uid 10001, on a
 # volume it may write. A volume that holds no identity says how a machine joins
@@ -76,10 +72,10 @@ grep -Fq 'tilo device add' "$scratch/lounge.log" \
   || fail "the refusal does not say how a machine joins: $(tail -5 "$scratch/lounge.log")"
 
 root=$(b mount "$container")
-for program in tilo-runtime discord-worker tilo-lounge; do
+for program in tilo-runtime tilo-lounge; do
   [[ -x $root/usr/local/bin/$program ]] || fail "/usr/local/bin/$program is missing or not executable"
 done
-for program in tilo-runtime discord-worker; do
+for program in tilo-runtime; do
   # The programs are the builder's binaries, not scripts a missing copy left behind.
   [[ $(head -c 4 "$root/usr/local/bin/$program" | od -An -c | tr -d ' ') == '177ELF' ]] \
     || fail "/usr/local/bin/$program is not a program"

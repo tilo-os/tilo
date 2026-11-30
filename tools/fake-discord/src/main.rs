@@ -1,9 +1,9 @@
 //! Run a fake Discord on loopback until interrupted, for poking the
-//! connector's worker by hand or from an end-to-end journey.
+//! Discord bridge by hand or from an end-to-end journey.
 //!
 //! `fake-discord [--rest 127.0.0.1:PORT] [--gateway 127.0.0.1:PORT]
-//! [--control 127.0.0.1:PORT]` prints the environment a `discord-worker`
-//! needs to use it.
+//! [--control 127.0.0.1:PORT]` prints the addresses a bridge points at to
+//! use it.
 //!
 //! With `--control`, a script acts as Discord's people over plain HTTP, the
 //! way the crate's tests do through [`fake_discord::FakeDiscord`]:
