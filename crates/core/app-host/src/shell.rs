@@ -592,14 +592,16 @@ pub type JoinAnswer = Pin<Box<dyn Future<Output = Result<Option<(String, u64)>, 
 
 /// Tilo's API as the device serves it to the programs of the shell's person, over HTTP or, for
 /// an agent program, over MCP, as the connection was handed to: it serves the connection of a
-/// program the shell of the seat named handed over, or refuses it, saying why, for a shell whose
-/// person it does not act for.
+/// program the shell of the seat named handed over, the process it vouched for pinned by the
+/// pidfd it handed with it, or refuses it, saying why, for a shell whose person it does not act
+/// for or a process that is not the one at the connection's other end.
 pub type ShellApi = Arc<
     dyn Fn(
             &ShellCaller,
             u64,
             runtime_collab::wire::shell::HandedTo,
             &runtime_collab::wire::shell::VouchedProgram,
+            tilo_socket::peer::Pinned,
             tilo_socket::Stream,
         ) -> Result<(), String>
         + Send

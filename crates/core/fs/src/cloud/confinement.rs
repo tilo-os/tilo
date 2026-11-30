@@ -18,14 +18,20 @@
 //! The folder is checked without following a link, and the confinement lets the service make
 //! only folders under the mounts root, never a link nor anything moved in from elsewhere: the
 //! path `fusermount3` resolves after the check still names a folder under that root.
+//!
+//! The FUSE control entries (`/sys/fs/fuse/connections`) are not the service's to write: one
+//! ends any connection of the person's. A busy mount's connection is ended by the mounter too
+//! ([`relay_abort`]), and only one it mounted for the service, while that is mounted under the
+//! mounts root.
 
+use std::collections::HashSet;
 use std::ffi::{OsStr, OsString};
 use std::io;
 use std::os::fd::{AsFd as _, AsRawFd as _, FromRawFd as _, OwnedFd, RawFd};
 use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use sandbox_core::shim_args::{SANDBOX_EXEC_SUBCOMMAND, ShimArgs};
 
@@ -43,9 +49,13 @@ const MESSAGE_MOST: usize = 64 * 1024;
 const SYSTEM: &[&str] = &[
     "/usr", "/etc", "/bin", "/sbin", "/lib", "/lib64", "/proc", "/sys", "/run", "/dev",
 ];
-/// What it writes beyond its own folders: the FUSE device its mounts serve on, the control
-/// entries a busy mount's connection is ended at, and the null device.
-const DEVICES: &[&str] = &["/dev/fuse", "/sys/fs/fuse/connections", "/dev/null"];
+/// What it writes beyond its own folders: the FUSE device its mounts serve on, and the null
+/// device.
+const DEVICES: &[&str] = &["/dev/fuse", "/dev/null"];
+/// Where each FUSE connection is ended, by its number: the mounter's alone to write.
+const CONNECTIONS: &str = "/sys/fs/fuse/connections";
+/// The request that ends a connection, named by its number.
+const ABORT: &str = "--abort";
 
 /// What the service is allowed, and the programs that confine and serve it.
 #[derive(Clone, Debug)]
@@ -314,10 +324,12 @@ pub struct Mounter {
     root: Arc<Root>,
 }
 
-/// The mounts root, by its resolved path and by a descriptor every check starts from.
+/// The mounts root, by its resolved path and by a descriptor every check starts from, and the
+/// connections of the mounts made there for the service.
 struct Root {
     path: PathBuf,
     fd: OwnedFd,
+    made: Mutex<HashSet<u32>>,
 }
 
 impl Mounter {
@@ -332,7 +344,11 @@ impl Mounter {
         )?;
         Ok(Self {
             socket,
-            root: Arc::new(Root { path, fd }),
+            root: Arc::new(Root {
+                path,
+                fd,
+                made: Mutex::default(),
+            }),
         })
     }
 
@@ -444,8 +460,28 @@ impl Root {
 
     fn run(&self, args: &[OsString], comm: Option<OwnedFd>) -> Result<(i32, String), String> {
         use std::os::unix::process::CommandExt as _;
+        if let [abort, connection] = args
+            && abort == ABORT
+        {
+            let connection = connection
+                .to_str()
+                .and_then(|number| number.parse().ok())
+                .ok_or_else(|| "a connection is named by its number".to_owned())?;
+            return self
+                .abort(connection, &mountinfo()?)
+                .map(|()| (0, String::new()));
+        }
         let asked = asked(args)?;
         self.beneath(&asked.point)?;
+        // The connection of a folder about to be unmounted, read while it is mounted.
+        let unmounting = asked
+            .unmount
+            .then(|| mountinfo().ok())
+            .flatten()
+            .and_then(|listed| crate::fuse_session::fuse_connection_at(&listed, &asked.point))
+            .map(|(_, connection)| connection)
+            .filter(|connection| self.made().contains(connection))
+            .map(|connection| (connection, crate::fuse_session::held_abort(connection)));
         let mut command = Command::new(crate::fuse_session::FUSERMOUNT);
         command.stdin(Stdio::null());
         if asked.unmount {
@@ -471,10 +507,65 @@ impl Root {
         let output = command
             .output()
             .map_err(|error| format!("{} did not run: {error}", crate::fuse_session::FUSERMOUNT))?;
-        Ok((
-            output.status.code().unwrap_or(1),
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        ))
+        let code = output.status.code().unwrap_or(1);
+        if code == 0 {
+            if asked.unmount {
+                if let Some((connection, held)) = unmounting {
+                    self.unmounted(connection, held);
+                }
+            } else if let Some((_, connection)) = mountinfo()
+                .ok()
+                .and_then(|listed| crate::fuse_session::fuse_connection_at(&listed, &asked.point))
+            {
+                self.made().insert(connection);
+            }
+        }
+        Ok((code, String::from_utf8_lossy(&output.stderr).into_owned()))
+    }
+
+    /// The connections of the mounts made for the service.
+    fn made(&self) -> std::sync::MutexGuard<'_, HashSet<u32>> {
+        self.made.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The service's mount at `connection` was unmounted: a connection it leaves behind (the
+    /// folder still in use, or mounted on elsewhere the mount reached) is ended through `held`,
+    /// its abort entry opened while the mount pinned it, since the number may already name the
+    /// next mount's. The number is no longer the service's.
+    fn unmounted(&self, connection: u32, held: Option<std::fs::File>) {
+        let listed = mountinfo().unwrap_or_default();
+        let still = crate::fuse_session::fuse_mounts(&listed).any(|(_, at)| at == connection);
+        if let Some(held) = held.filter(|_| !still) {
+            let _ = crate::fuse_session::end_held(held);
+        }
+        self.made().remove(&connection);
+    }
+
+    /// End `connection`, which must be one this mounter made for the service and which
+    /// `mountinfo` lists mounted under the root alone. One already gone is ended.
+    fn abort(&self, connection: u32, mountinfo: &str) -> Result<(), String> {
+        let refused = || format!("connection {connection} is no mount of the files service's");
+        if !self.made().contains(&connection) {
+            return Err(refused());
+        }
+        let points: Vec<PathBuf> = crate::fuse_session::fuse_mounts(mountinfo)
+            .filter(|(_, at)| *at == connection)
+            .map(|(point, _)| point)
+            .collect();
+        let control = Path::new(CONNECTIONS).join(connection.to_string());
+        if points.is_empty() {
+            // Its number is still the service's while its entry is gone with it; an entry with no
+            // mount here is no longer known to be.
+            return if control.exists() {
+                Err(refused())
+            } else {
+                Ok(())
+            };
+        }
+        if !points.iter().all(|point| self.beneath(point).is_ok()) {
+            return Err(refused());
+        }
+        write_abort(&control).map_err(|error| format!("connection {connection}: {error}"))
     }
 
     /// Whether `point` is a folder under this root, reached without a link.
@@ -507,6 +598,41 @@ impl Root {
     }
 }
 
+/// The session's own mounts, as the kernel lists them now.
+fn mountinfo() -> Result<String, String> {
+    std::fs::read_to_string("/proc/self/mountinfo")
+        .map_err(|error| format!("the mounts are not listed: {error}"))
+}
+
+/// End the connection whose control entry is `control`. One already gone is ended.
+fn write_abort(control: &Path) -> io::Result<()> {
+    match std::fs::write(control.join("abort"), b"1") {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+/// End the FUSE connection whose control entry is `control` through the session's mounter, when
+/// this is a confined files service or a mount of one: `None` otherwise, where the caller writes
+/// the entry itself.
+#[must_use]
+pub fn relay_abort(control: &Path) -> Option<io::Result<()>> {
+    let relay: RawFd = std::env::var(RELAY_FD_ENV).ok()?.parse().ok()?;
+    let connection = control.file_name()?.to_owned();
+    Some(
+        relay_request(relay, &[ABORT.into(), connection], None).and_then(|(code, said)| {
+            if code == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    said.trim_end().to_owned(),
+                ))
+            }
+        }),
+    )
+}
+
 /// Serve as `fusermount3` when this program was started as the mount helper of a confined
 /// service: hand the request to the session's mounter and answer as it does. `None` when this is
 /// no such start, and the program goes on as itself.
@@ -521,7 +647,10 @@ pub fn dispatch_early() -> Option<i32> {
     ) {
         return None;
     }
-    Some(match relay_request(relay, &args) {
+    let comm: Option<RawFd> = std::env::var(COMM_FD_ENV)
+        .ok()
+        .and_then(|fd| fd.parse().ok());
+    Some(match relay_request(relay, &args, comm) {
         Ok((code, said)) => {
             eprint!("{said}");
             code
@@ -533,8 +662,13 @@ pub fn dispatch_early() -> Option<i32> {
     })
 }
 
-/// Hand `args` and this helper's device socket to the mounter on `relay`, and wait for its answer.
-fn relay_request(relay: RawFd, args: &[OsString]) -> io::Result<(i32, String)> {
+/// Hand `args` and a mount's device socket `comm` to the mounter on `relay`, and wait for its
+/// answer.
+fn relay_request(
+    relay: RawFd,
+    args: &[OsString],
+    comm: Option<RawFd>,
+) -> io::Result<(i32, String)> {
     let (ours, theirs) = seqpacket_pair()?;
     let mut bytes = Vec::new();
     for (index, arg) in args.iter().enumerate() {
@@ -543,9 +677,6 @@ fn relay_request(relay: RawFd, args: &[OsString]) -> io::Result<(i32, String)> {
         }
         bytes.extend_from_slice(arg.as_bytes());
     }
-    let comm: Option<RawFd> = std::env::var(COMM_FD_ENV)
-        .ok()
-        .and_then(|fd| fd.parse().ok());
     let mut fds = vec![theirs.as_raw_fd()];
     fds.extend(comm);
     send(relay, &bytes, &fds)?;
@@ -621,6 +752,54 @@ mod tests {
                 refused.display()
             );
         }
+    }
+
+    /// The mounter ends a connection it mounted for the service while that is mounted under the
+    /// root alone: one it did not mount, or one also mounted elsewhere, is refused, and so is one
+    /// no longer mounted whose entry is still there.
+    #[test]
+    fn only_a_connection_of_the_services_own_mount_under_the_root_is_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let root_path = dir.path().join("Remote");
+        std::fs::create_dir_all(root_path.join("Cloud")).unwrap();
+        let (_, end) = seqpacket_pair().unwrap();
+        let mounter = Mounter::new(end, &root_path).unwrap();
+        let root = &mounter.root;
+        let line = |id: u32, point: &Path| {
+            format!(
+                "60 25 0:{id} / {} rw,nosuid,nodev - fuse.tilo-cloud tilo-cloud rw\n",
+                point.display()
+            )
+        };
+        let cloud = root.path.join("Cloud");
+        let elsewhere = dir.path().join("elsewhere");
+        // A connection the mounter never made, though it is mounted under the root.
+        let not_made = 4_000_001;
+        assert!(root.abort(not_made, &line(not_made, &cloud)).is_err());
+        // One it made, also mounted outside the root.
+        let made = 4_000_002;
+        root.made().insert(made);
+        let both = format!("{}{}", line(made, &cloud), line(made, &elsewhere));
+        assert!(root.abort(made, &both).is_err());
+        // One it made, mounted under the root alone: its entry is gone here, so it is ended.
+        assert_eq!(root.abort(made, &line(made, &cloud)), Ok(()));
+        // An existing connection's number it never made, asked over the relay as the service
+        // asks it, is refused there too.
+        let existing = std::fs::read_dir(CONNECTIONS)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .find_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok());
+        let asked = existing.unwrap_or(not_made).to_string();
+        let (service, mounter_end) = seqpacket_pair().unwrap();
+        let serving = Mounter::new(mounter_end, &root_path).unwrap();
+        let served = std::thread::spawn(move || serving.serve());
+        let (code, said) =
+            relay_request(service.as_raw_fd(), &args(&[ABORT, asked.as_str()]), None).unwrap();
+        assert_eq!(code, 1, "{said}");
+        assert!(said.contains("no mount of the files service"), "{said}");
+        drop(service);
+        served.join().unwrap();
     }
 
     /// A request travels with its descriptors, and every sender gone ends the mounter's reads.

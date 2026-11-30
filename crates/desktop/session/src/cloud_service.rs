@@ -382,6 +382,8 @@ mod tests {
     }
 
     /// A login ending stops the service it started, and does not wait for it to end by itself.
+    /// While it runs, it runs as the batch work it is: at the lowest CPU priority and at the
+    /// back of the disk's queue, so it yields to everything the person does.
     #[test]
     fn ending_the_session_stops_the_service() {
         let dir = tempfile::tempdir().unwrap();
@@ -405,6 +407,19 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(20));
         }
+        let service = pid.load(Ordering::SeqCst);
+        let stat = std::fs::read_to_string(format!("/proc/{service}/stat")).unwrap();
+        // The fields after the program's name, from its state on: the nice value is the 19th.
+        let after_name = stat.rsplit_once(") ").unwrap().1;
+        let nice: i32 = after_name.split(' ').nth(16).unwrap().parse().unwrap();
+        assert_eq!(nice, 19, "the service runs at the lowest CPU priority");
+        // SAFETY: plain integer arguments; the kernel reads a process's I/O priority.
+        let io = unsafe { libc::syscall(libc::SYS_ioprio_get, 1, service) };
+        assert_eq!(
+            io,
+            (2 << 13) | 7,
+            "the service is last among best-effort disk work"
+        );
         let running = Running {
             stop,
             pid,

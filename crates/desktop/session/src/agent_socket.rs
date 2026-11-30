@@ -506,6 +506,22 @@ fn hand(
 }
 
 impl Handing {
+    /// Hand `stream` to the daemon as `program`'s, with a pidfd of the process at its other end:
+    /// the run the person said yes to, which the daemon serves while it runs and never a later
+    /// process at its pid.
+    async fn hand(
+        &self,
+        stream: UnixStream,
+        program: runtime_collab::wire::shell::VouchedProgram,
+    ) -> Result<(), String> {
+        let process = peer_facts::peer_pidfd(&stream)
+            .map_err(|error| format!("the kernel pins no process for the connection: {error}"))?;
+        self.shell
+            .hand_agent(std::os::fd::OwnedFd::from(stream), process, program)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     /// Decide where `entering` works, ask the person about its program, and hand a connection
     /// they said yes to to the daemon over the shell link, as an agent session the shell keeps
     /// for as long as the connection lasts.
@@ -591,11 +607,7 @@ impl Handing {
             label,
             session.as_str().to_owned(),
         );
-        if let Err(error) = self
-            .shell
-            .hand_agent(std::os::fd::OwnedFd::from(stream), vouched)
-            .await
-        {
+        if let Err(error) = self.hand(stream, vouched).await {
             tracing::error!(%error, "the device's daemon did not take an agent program's connection");
             self.sessions.left(&session);
             (self.wake)();

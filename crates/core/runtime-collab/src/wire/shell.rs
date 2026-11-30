@@ -88,8 +88,14 @@ pub struct Vouch {
 }
 
 /// The program at the other end of a connection the shell hands over: its executable, as the
-/// kernel named it for the process pinned by the connection's pidfd. The person said yes to this
-/// program before the shell handed its connection over; where the connection came from never did.
+/// kernel named it for the process pinned by the connection's pidfd, and that pidfd itself. The
+/// person said yes to this program before the shell handed its connection over; where the
+/// connection came from never did.
+///
+/// The shell vouches for its own person's processes alone: the daemon serves the connection only
+/// when the process the pidfd names is the one at its other end, still running, under the account
+/// of the seat whose shell handed it over. What the shell says of it never widens what the
+/// person's session may do: its image only bounds the program by the grants the person gave it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VouchedProgram {
     pub exe: std::path::PathBuf,
@@ -107,21 +113,35 @@ pub struct VouchedProgram {
     /// steps the person allowed it for are kept under.
     #[serde(default)]
     pub session: Option<String>,
-    /// When the process started, in the kernel's clock ticks since boot, as the shell read it
-    /// while the connection's pidfd pinned it. The daemon runs as an account of its own, and an
-    /// OS hides the person's processes from it: it keys the run by this, and by the pidfd that
-    /// says the run goes on.
-    #[serde(default)]
-    pub started: Option<u64>,
+    /// The number, on the shell link, of the descriptor of a pidfd of the process: the run the
+    /// daemon serves, and keeps serving while that pidfd says it runs. The daemon runs as an
+    /// account of its own, and an OS hides the person's processes from it: the pidfd is what it
+    /// tells this run from a later process at the same pid by.
+    pub process: u32,
     /// The image the process runs, as the shell read it from the process's own entry: its path
-    /// and the SHA-256 of its bytes, which a grant naming the program decides its calls by.
+    /// and the SHA-256 of its bytes, which the person's grants to the program bound its calls by,
+    /// where the daemon cannot read it itself.
     #[serde(default)]
     pub image: Option<(String, [u8; 32])>,
 }
 
 impl VouchedProgram {
-    /// An agent's program at `exe`, working in `workspace` as `label` under the agent `session`:
-    /// its run is pinned by the agent's connection, which says nothing more of it.
+    /// A program of the person's at `exe`, running `image`, that reached Tilo's API: it acts as
+    /// the person wherever they call. Its process is numbered as the shell hands it over.
+    #[must_use]
+    pub const fn api(exe: std::path::PathBuf, image: Option<(String, [u8; 32])>) -> Self {
+        Self {
+            exe,
+            workspace: None,
+            label: None,
+            session: None,
+            process: 0,
+            image,
+        }
+    }
+
+    /// An agent's program at `exe`, working in `workspace` as `label` under the agent `session`.
+    /// Its process is numbered as the shell hands it over.
     #[must_use]
     pub fn agent(
         exe: std::path::PathBuf,
@@ -134,7 +154,7 @@ impl VouchedProgram {
             workspace: Some(workspace),
             label: Some(label),
             session: Some(session),
-            started: None,
+            process: 0,
             image: None,
         }
     }

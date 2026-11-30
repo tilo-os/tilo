@@ -392,6 +392,16 @@ async fn hand_api(
                 refuse(stream, &why).await;
                 return;
             }
+            // The run the person said yes to, pinned: the daemon serves it while this says it runs,
+            // and never a later process at its pid.
+            let process = match peer_facts::peer_pidfd(&stream) {
+                Ok(process) => process,
+                Err(error) => {
+                    tracing::warn!(%error, "API: a program the kernel does not pin is refused");
+                    refuse(stream, &crate::i18n::t("api-program-unidentified")).await;
+                    return;
+                }
+            };
             let connection = match stream.into_std() {
                 Ok(connection) => std::os::fd::OwnedFd::from(connection),
                 Err(error) => {
@@ -399,35 +409,52 @@ async fn hand_api(
                     return;
                 }
             };
-            let program = vouched(program).await;
-            if let Err(error) = shell.hand_api(connection, program).await {
+            let program = vouched(program, &process).await;
+            if let Err(error) = shell.hand_api(connection, process, program).await {
                 tracing::error!(%error, "the device's daemon did not take a program's API connection");
             }
         });
     }
 }
 
-/// What the shell tells the daemon of `program`, a run of this login's: its executable, when it
-/// started and the image it runs. The daemon cannot read the last two itself where it runs as an
-/// account of its own that the person's processes are hidden from; this login's account sees
-/// them. The image is read off the API thread: a first read hashes the whole program.
-async fn vouched(program: peer_facts::Process) -> runtime_collab::wire::shell::VouchedProgram {
-    let pid = program.pid;
-    let image = tokio::task::spawn_blocking(move || peer_facts::image_of(pid))
+/// What the shell tells the daemon of `program`, a run of this login's: its executable and the
+/// image it runs. The daemon cannot read the image itself where it runs as an account of its own
+/// that the person's processes are hidden from; this login's account sees them. The image is
+/// read off the API thread: a first read hashes the whole program.
+async fn vouched(
+    program: peer_facts::Process,
+    process: &std::os::fd::OwnedFd,
+) -> runtime_collab::wire::shell::VouchedProgram {
+    let run = process
+        .try_clone()
+        .and_then(tilo_socket::peer::Pinned::from_pidfd);
+    let exe = program.exe.clone();
+    let image = match run {
+        Ok(run) => tokio::task::spawn_blocking(move || {
+            image_while_running(&exe, &run, peer_facts::image_of)
+        })
         .await
         .ok()
-        .flatten();
-    // Read after the image: a run that ended or ran another program meanwhile is vouched for
-    // with no image, never with another's.
-    let image = image.filter(|_| program.runs());
-    runtime_collab::wire::shell::VouchedProgram {
-        exe: program.exe,
-        workspace: None,
-        label: None,
-        session: None,
-        started: Some(program.started),
-        image,
-    }
+        .flatten(),
+        Err(error) => {
+            tracing::warn!(%error, "API: a program's run could not be pinned; vouched with no image");
+            None
+        }
+    };
+    runtime_collab::wire::shell::VouchedProgram::api(program.exe, image)
+}
+
+/// The image `read` finds at `run`'s pid, kept only when it is `run`'s own running `exe`. The
+/// pidfd keeps the pid from being reused while its process runs, so a run still alive after the
+/// read proves the image was read from it; one that ended meanwhile, its pid perhaps another's,
+/// is vouched for with no image, never with another's.
+fn image_while_running(
+    exe: &std::path::Path,
+    run: &tilo_socket::peer::Pinned,
+    read: impl FnOnce(u32) -> Option<(String, [u8; 32])>,
+) -> Option<(String, [u8; 32])> {
+    let image = read(run.pid())?;
+    (run.alive() && std::path::Path::new(&image.0) == exe).then_some(image)
 }
 
 /// Tell a program at the API socket why it is not served, as the API answers a refusal, then let
@@ -621,6 +648,51 @@ mod tests {
         assert!(
             other.is_err(),
             "a program this session did not start is not: {other:?}"
+        );
+    }
+
+    /// A run that ends while its image is read, its pid then another process's, is vouched for
+    /// with no image: never with the image of whatever runs at that pid now.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_run_that_ends_during_its_image_read_is_vouched_with_no_image() {
+        let pin = |child: &std::process::Child| {
+            let pid = rustix::process::Pid::from_raw(child.id().cast_signed()).unwrap();
+            let pidfd =
+                rustix::process::pidfd_open(pid, rustix::process::PidfdFlags::empty()).unwrap();
+            tilo_socket::peer::Pinned::from_pidfd(pidfd).unwrap()
+        };
+        let exe = std::fs::read_link("/proc/self/exe").unwrap();
+        let read = |pid: u32| {
+            let path = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+            Some((path.display().to_string(), [7_u8; 32]))
+        };
+        let mut sleeper = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let sleep = std::fs::read_link(format!("/proc/{}/exe", sleeper.id())).unwrap();
+        let run = pin(&sleeper);
+        assert_eq!(
+            image_while_running(&sleep, &run, read).map(|image| image.0),
+            Some(sleep.display().to_string()),
+            "a run still going after the read is vouched with its image"
+        );
+        assert_eq!(
+            image_while_running(&exe, &run, read),
+            None,
+            "an image of another program than the one admitted is not vouched for"
+        );
+        let ended = image_while_running(&sleep, &run, |_| {
+            // The run ends and is reaped mid-read, and a new process, even one of the same
+            // program, takes its pid: the read finds that process's image.
+            sleeper.kill().unwrap();
+            sleeper.wait().unwrap();
+            Some((sleep.display().to_string(), [9_u8; 32]))
+        });
+        assert_eq!(
+            ended, None,
+            "a run that ended during the read is vouched with no image"
         );
     }
 }

@@ -214,7 +214,7 @@ pub fn has_session(users: &Path, uid: u32) -> bool {
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn facts(stream: &impl std::os::fd::AsRawFd) -> std::io::Result<PeerFacts> {
     use std::io;
-    use std::os::fd::{AsRawFd as _, FromRawFd, OwnedFd};
+    use std::os::fd::AsRawFd as _;
 
     let fd = stream.as_raw_fd();
     // Raw libc rather than rustix: rustix's credentials carry a non-zero pid,
@@ -234,21 +234,7 @@ pub fn facts(stream: &impl std::os::fd::AsRawFd) -> std::io::Result<PeerFacts> {
     {
         return Err(io::Error::last_os_error());
     }
-    let mut pidfd: libc::c_int = -1;
-    let mut size = libc::socklen_t::try_from(size_of::<libc::c_int>()).map_err(io::Error::other)?;
-    // SAFETY: `pidfd` is a properly sized, writable int.
-    let pinned = unsafe {
-        libc::getsockopt(
-            fd,
-            libc::SOL_SOCKET,
-            SO_PEERPIDFD,
-            (&raw mut pidfd).cast(),
-            &raw mut size,
-        )
-    } == 0
-        && pidfd >= 0;
-    // SAFETY: the kernel just handed us this descriptor.
-    let pidfd = pinned.then(|| unsafe { OwnedFd::from_raw_fd(pidfd) });
+    let pidfd = peer_pidfd(stream).ok();
     let pid = u32::try_from(cred.pid).ok().filter(|pid| *pid > 0);
     let proc_dir = pid.map(|pid| PathBuf::from(format!("/proc/{pid}")));
     let exe = proc_dir
@@ -285,6 +271,39 @@ pub fn facts(stream: &impl std::os::fd::AsRawFd) -> std::io::Result<PeerFacts> {
             Namespaces::NotShown
         },
     })
+}
+
+/// The pidfd of the process at the other end of `stream`: the one that connected, whatever its
+/// pid names later. Handed to another process, it lets that one tell this run from any later
+/// process at the same pid, without reading `/proc` (which the other may not see).
+///
+/// # Errors
+/// The kernel hands over no pidfd for the peer (one older than the option, or a peer in another
+/// pid namespace).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn peer_pidfd(stream: &impl std::os::fd::AsRawFd) -> std::io::Result<std::os::fd::OwnedFd> {
+    use std::io;
+    use std::os::fd::FromRawFd as _;
+    let mut pidfd: libc::c_int = -1;
+    let mut size = libc::socklen_t::try_from(size_of::<libc::c_int>()).map_err(io::Error::other)?;
+    // SAFETY: `pidfd` is a properly sized, writable int.
+    let got = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            SO_PEERPIDFD,
+            (&raw mut pidfd).cast(),
+            &raw mut size,
+        )
+    };
+    if got != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if pidfd < 0 {
+        return Err(io::Error::other("the kernel named no process for the peer"));
+    }
+    // SAFETY: the kernel just handed us this descriptor, owned here alone.
+    Ok(unsafe { std::os::fd::OwnedFd::from_raw_fd(pidfd) })
 }
 
 /// The socket option that hands over the peer's pidfd. Android's libc bindings do not name it;

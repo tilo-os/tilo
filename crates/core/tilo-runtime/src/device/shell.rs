@@ -188,11 +188,12 @@ pub(crate) fn services(
                   seat,
                   to: runtime_collab::wire::shell::HandedTo,
                   program: &runtime_collab::wire::shell::VouchedProgram,
+                  run,
                   stream| {
                 if to == runtime_collab::wire::shell::HandedTo::Agent {
-                    api.agent(shell, seat, program, stream)
+                    api.agent(shell, seat, program, &run, stream)
                 } else {
-                    api.api(shell, seat, program, stream)
+                    api.api(shell, seat, program, run, stream)
                 }
             },
         )),
@@ -214,10 +215,13 @@ pub(crate) struct Dispatching {
     agents: OnceLock<AgentPrograms>,
     /// The API each run of a program a seat handed over is served: one for all the connections
     /// of that run, so what a program session keeps (a REPL's `let`s) lasts from one call to the
-    /// next, and never for another run, which the person's yes did not cover. Gone once the run
-    /// ends.
-    programs: Arc<Mutex<HashMap<ProgramRun, Arc<tilo_api::direct::Direct>>>>,
+    /// next, and never for another run, which the person's yes did not cover. Kept with the
+    /// pidfd of the run it is for, and gone once the run ends.
+    programs: Arc<Mutex<ProgramRuns>>,
 }
+
+/// The API served to each run of a program a seat handed over, with the run it is for.
+type ProgramRuns = HashMap<ProgramRun, (tilo_socket::peer::Pinned, Arc<tilo_api::direct::Direct>)>;
 
 impl Default for Dispatching {
     fn default() -> Self {
@@ -231,10 +235,10 @@ impl Default for Dispatching {
     }
 }
 
-/// One run of a program a seat handed over: the seat, the process as the kernel names the peer of
-/// its connection (its pid and when it started, since a pid is reused), and what it runs, since a
-/// process that runs another executable in its place is another program.
-type ProgramRun = (u64, u32, u64, String);
+/// One run of a program a seat handed over: the seat, the process's pid, and what it runs, since a
+/// process that runs another executable in its place is another program. A pid is reused: what
+/// is kept for it ([`ProgramRuns`]) is that run's only while the pidfd kept with it says it runs.
+type ProgramRun = (u64, u32, String);
 
 /// What serves `stream`, an MCP connection of the agent program `program` names that the shell
 /// of a seat handed over, as the person's agent for it.
@@ -313,6 +317,7 @@ impl Dispatching {
         shell: &ShellCaller,
         seat: u64,
         program: &runtime_collab::wire::shell::VouchedProgram,
+        run: &tilo_socket::peer::Pinned,
         stream: tilo_socket::Stream,
     ) -> Result<(), String> {
         let (person, _) = self
@@ -322,6 +327,7 @@ impl Dispatching {
         if shell.person != *person {
             return Err("this device serves its own person's agents only".to_owned());
         }
+        vouched_run(seat, &stream, run)?;
         let agents = self
             .agents
             .get()
@@ -337,6 +343,7 @@ impl Dispatching {
         shell: &ShellCaller,
         seat: u64,
         program: &runtime_collab::wire::shell::VouchedProgram,
+        run: tilo_socket::peer::Pinned,
         stream: tilo_socket::Stream,
     ) -> Result<(), String> {
         let (person, daemon) = self
@@ -349,25 +356,23 @@ impl Dispatching {
         let daemon = daemon
             .upgrade()
             .ok_or("this computer's daemon is stopping")?;
-        // The run is the process at the other end of the connection itself, which the session
-        // handed over as it took it: the kernel pins it, and names it by its pid and start.
-        let run = tilo_socket::peer::Pinned::of(&stream)
-            .map_err(|error| format!("the program behind an API connection is unknown: {error}"))?;
+        // The run is the process the shell vouched for by the pidfd it handed over, which is the
+        // one at the other end of the connection, and the seat's person's.
+        vouched_run(seat, &stream, &run)?;
         let pid = run.pid();
-        let started = run_started(&run, crate::apps::process_start_time(pid), program.started)
-            .ok_or("the program behind an API connection has ended")?;
-        let key = (seat, pid, started, program.exe.display().to_string());
+        let key = (seat, pid, program.exe.display().to_string());
         let runtime = tilo_rt::part().handle();
         let mut programs = self.programs.lock().unwrap_or_else(PoisonError::into_inner);
-        let api = if let Some(api) = programs.get(&key) {
-            Arc::clone(api)
+        let api = if let Some(api) = kept(&mut programs, &key) {
+            api
         } else {
-            // The program's identity, as the kernel names the process behind this connection:
-            // the path it runs and the SHA-256 of the bytes there, which a grant naming that
-            // program decides its calls by.
+            // The program's identity: the path it runs and the SHA-256 of the bytes there, as
+            // the kernel names them to this daemon, or as the shell read them where the person's
+            // processes are hidden from it. The image only bounds the program by the grants its
+            // person gave it, never past what their session may do itself.
             let image = super::local::image_of(pid).or_else(|| program.image.clone());
-            let api = super::api_lane::handed_program(&daemon, seat, &key.3, image)?;
-            programs.insert(key.clone(), Arc::clone(&api));
+            let api = super::api_lane::handed_program(&daemon, seat, &key.2, image)?;
+            programs.insert(key.clone(), (run.clone(), Arc::clone(&api)));
             forget_when_ended(Arc::downgrade(&self.programs), key, run);
             api
         };
@@ -383,20 +388,62 @@ impl Dispatching {
     }
 }
 
-/// When `run`, the process a handed-over connection pins, started: `seen` as this daemon read it,
-/// else `vouched` as the shell read it, while the pidfd says it still runs. `None` once it ended.
-///
-/// The person's processes are hidden from the daemon on an OS that runs it as an account of its
-/// own (`ProtectProc=invisible`), so it reads no start of theirs: the shell, which runs as the
-/// person and sees them, read it while the connection's pidfd pinned the same process.
-fn run_started(
+/// Whether `run`, the process the shell of `seat` vouched for by the pidfd it handed over, is
+/// the program at the other end of `stream`, still running, and the seat's own person's: the
+/// account the kernel named for the connection is the seat's. A shell vouches for its own
+/// person's processes alone, and a pidfd tells the run from any later process at its pid, which
+/// the daemon need not see to tell: a pidfd whose process ended is a run that has ended.
+#[cfg(unix)]
+fn vouched_run(
+    seat: u64,
+    stream: &tilo_socket::Stream,
     run: &tilo_socket::peer::Pinned,
-    seen: Option<u64>,
-    vouched: Option<u64>,
-) -> Option<u64> {
-    match seen {
-        Some(started) => Some(started).filter(|&started| run.is(run.pid(), started)),
-        None => vouched.filter(|_| run.alive()),
+) -> Result<(), String> {
+    const ENDED: &str = "the program behind an API connection has ended";
+    if !run.alive() {
+        return Err(ENDED.to_owned());
+    }
+    let peer = peer_facts::facts(stream)
+        .map_err(|error| format!("the program behind an API connection is unknown: {error}"))?;
+    if peer.uid != crate::seats::seat_uid(seat) {
+        return Err("a shell vouches for its own person's programs only".to_owned());
+    }
+    let connected = tilo_socket::peer::Pinned::of(stream)
+        .map_err(|error| format!("the program behind an API connection is unknown: {error}"))?;
+    if connected.pid() != run.pid() {
+        return Err("the connection is not the program the shell vouched for".to_owned());
+    }
+    // Both still running, the one pid is one process: a pid is reused only once its process is
+    // gone.
+    if !run.alive() || !connected.alive() {
+        return Err(ENDED.to_owned());
+    }
+    Ok(())
+}
+
+/// Only a Unix shell hands over a program's process.
+#[cfg(not(unix))]
+fn vouched_run(
+    _: u64,
+    _: &tilo_socket::Stream,
+    _: &tilo_socket::peer::Pinned,
+) -> Result<(), String> {
+    Err("a program's process is handed over on Linux alone".to_owned())
+}
+
+/// What `programs` keeps for the run `key` names, while the run it was kept for goes on: a
+/// later process at the same pid is another run, and what was kept for the ended one is let go.
+fn kept<T: Clone>(
+    programs: &mut HashMap<ProgramRun, (tilo_socket::peer::Pinned, T)>,
+    key: &ProgramRun,
+) -> Option<T> {
+    match programs.get(key) {
+        Some((run, kept)) if run.alive() => Some(kept.clone()),
+        Some(_) => {
+            programs.remove(key);
+            None
+        }
+        None => None,
     }
 }
 
@@ -404,7 +451,7 @@ fn run_started(
 /// of its own, blocked on the process's pidfd, so the daemon stops whether or not it has ended.
 #[cfg(target_os = "linux")]
 fn forget_when_ended(
-    programs: std::sync::Weak<Mutex<HashMap<ProgramRun, Arc<tilo_api::direct::Direct>>>>,
+    programs: std::sync::Weak<Mutex<ProgramRuns>>,
     key: ProgramRun,
     run: tilo_socket::peer::Pinned,
 ) {
@@ -418,11 +465,12 @@ fn forget_when_ended(
             )];
             // A pidfd reads once its process ended; an interrupted wait looks again.
             while !matches!(rustix::event::poll(&mut ended, None), Ok(1..)) {}
+            // A later run at the same key is not this one, and is kept on.
             if let Some(programs) = programs.upgrade() {
-                programs
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(&key);
+                kept(
+                    &mut programs.lock().unwrap_or_else(PoisonError::into_inner),
+                    &key,
+                );
             }
         });
     if let Err(error) = watched {
@@ -430,11 +478,10 @@ fn forget_when_ended(
     }
 }
 
-/// Elsewhere a run's API is kept while the daemon runs: a later process is another key, by its
-/// start, so it never reaches it.
+/// Elsewhere a run's API is let go when a later run at its key asks ([`kept`]).
 #[cfg(not(target_os = "linux"))]
 fn forget_when_ended(
-    _: std::sync::Weak<Mutex<HashMap<ProgramRun, Arc<tilo_api::direct::Direct>>>>,
+    _: std::sync::Weak<Mutex<ProgramRuns>>,
     _: ProgramRun,
     _: tilo_socket::peer::Pinned,
 ) {

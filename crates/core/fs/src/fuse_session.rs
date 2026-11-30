@@ -60,6 +60,7 @@ fn end_connection(mount_point: &Path) -> io::Result<bool> {
         return Ok(false);
     };
     let control = Path::new("/sys/fs/fuse/connections").join(connection.to_string());
+    let held = held_abort(connection);
     match unmount(mount_point, UnmountFlags::empty()) {
         Ok(()) => {}
         Err(Errno::PERM) => {
@@ -91,20 +92,67 @@ fn end_connection(mount_point: &Path) -> io::Result<bool> {
     }
     // Unmounted here, the filesystem stays mounted wherever its mount reached besides (another
     // mount namespace it propagated to), and its connection serves on there: the session's
-    // thread would wait for it. A connection the unmount ended has no control entry any more.
-    if control.exists() {
+    // thread would wait for it. Its number may already name the next mount's connection, so it
+    // is ended through the entry opened while this mount held it. A confined service opens none:
+    // the mounter that unmounted the folder for it ends what lingers.
+    if let Some(held) = held {
         trace(&format!(
-            "unmounted; connection {connection} lingers, aborting it"
+            "unmounted; ending connection {connection} if it lingers"
         ));
-        abort(&control, &listed)?;
+        end_held(held).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "the FUSE connection of the folder at {} could not be ended: {error}",
+                    listed.display()
+                ),
+            )
+        })?;
     }
     Ok(true)
 }
 
+/// The abort entry of `connection`, opened while a mount still pins the connection: `None` where
+/// this process may not end it. A connection's number is its device's, which the kernel hands to
+/// the next mount once this one is gone; the opened entry stays this connection's, and writing it
+/// once the connection has ended ends nothing.
+#[cfg(target_os = "linux")]
+pub(crate) fn held_abort(connection: u32) -> Option<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(
+            Path::new("/sys/fs/fuse/connections")
+                .join(connection.to_string())
+                .join("abort"),
+        )
+        .ok()
+}
+
+/// End the connection whose abort entry `held_abort` opened, if it still serves.
+#[cfg(target_os = "linux")]
+pub(crate) fn end_held(mut held: std::fs::File) -> io::Result<()> {
+    use std::io::Write as _;
+    held.write_all(b"1")
+}
+
 /// Abort the FUSE connection whose control entry is `control`, the one of the folder at `listed`:
 /// its requests fail with `ENOTCONN` and its session's thread returns. One already gone is ended.
+///
+/// A confined files service cannot write the control entries: it asks the session that mounted
+/// the folder for it, which ends only the connections of the mounts it made for the service.
 #[cfg(target_os = "linux")]
 fn abort(control: &Path, listed: &Path) -> io::Result<()> {
+    if let Some(asked) = crate::cloud::confinement::relay_abort(control) {
+        return asked.map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "the FUSE connection of the folder at {} could not be ended: {error}",
+                    listed.display()
+                ),
+            )
+        });
+    }
     let abort = control.join("abort");
     match std::fs::write(&abort, b"1") {
         Ok(()) => Ok(()),
@@ -235,21 +283,25 @@ pub(crate) fn fuse_mount_at(mounts: &str, at: &Path) -> Option<PathBuf> {
 /// connection: the number its entry in the FUSE control filesystem is named by, the mount's
 /// device (`major << 20 | minor`).
 #[cfg(any(target_os = "linux", test))]
-fn fuse_connection_at(mountinfo: &str, at: &Path) -> Option<(PathBuf, u32)> {
+pub(crate) fn fuse_connection_at(mountinfo: &str, at: &Path) -> Option<(PathBuf, u32)> {
     let real = at
         .parent()
         .and_then(|parent| parent.canonicalize().ok())
         .zip(at.file_name())
         .map(|(parent, name)| parent.join(name));
-    mountinfo.lines().find_map(|line| {
+    fuse_mounts(mountinfo).find(|(point, _)| point == at || real.as_ref() == Some(point))
+}
+
+/// The FUSE mounts `mountinfo` lists: each one's folder and its connection.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn fuse_mounts(mountinfo: &str) -> impl Iterator<Item = (PathBuf, u32)> + '_ {
+    mountinfo.lines().filter_map(|line| {
         let (mount, filesystem) = line.split_once(" - ")?;
         let mut fields = mount.split(' ');
         let device = fields.nth(2)?;
         let point = PathBuf::from(unescape(fields.nth(1)?));
         let kind = filesystem.split(' ').next()?;
-        if !(kind == "fuse" || kind.starts_with("fuse."))
-            || !(point == at || real.as_ref() == Some(&point))
-        {
+        if !(kind == "fuse" || kind.starts_with("fuse.")) {
             return None;
         }
         let (major, minor) = device.split_once(':')?;

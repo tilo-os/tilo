@@ -1738,11 +1738,25 @@ fn a_confined_mount_serves_its_account_through_the_sessions_mounter() {
 
     let (mut child, stdin) = start(&confinement.state_root.join("cloud-1"));
     let stdout = child.stdout.take().unwrap();
-    let ready = std::io::BufReader::new(stdout)
+    // Mounted, the folder answers from the tree its first listing fills: its files are there once
+    // it says it is healthy, which it may say before or after it is ready.
+    let healthy = format!(
+        "{}{}",
+        tilo_fs::cloud::credential::HEALTH_PREFIX,
+        MountHealth::Healthy.as_str()
+    );
+    let (mut ready, mut listed) = (false, false);
+    for said in std::io::BufReader::new(stdout)
         .lines()
         .map_while(Result::ok)
-        .any(|said| said == tilo_fs::cloud::credential::READY_LINE);
-    assert!(ready, "the confined mount is ready");
+    {
+        ready |= said == tilo_fs::cloud::credential::READY_LINE;
+        listed |= said == healthy;
+        if ready && listed {
+            break;
+        }
+    }
+    assert!(ready && listed, "the confined mount is ready and listed");
     assert_eq!(
         std::fs::read_to_string(mount.join("Docs/hello.txt")).unwrap(),
         "hello from the cloud"

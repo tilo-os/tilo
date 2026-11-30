@@ -261,6 +261,9 @@ tilo-migrate = { path = "../../import/migrate" }
 tilo-mcp = { path = "../../core/tilo-mcp" }
 # Who is on the other end of a connection: the kernel's account of the caller.
 tilo-peer-facts = { path = "../../core/peer-facts" }
+# The run an app's API connection came from, pinned by its pidfd: the image the session vouches
+# for is read while that run still holds its pid. Tests connect the notification service with it.
+tilo-socket = { version = "0.1.0", path = "../../platform/tilo-socket" }
 # Which app opens a file or a link: the workspace's and the person's default apps, and this
 # machine's own `mimeapps.list`, resolved in that order.
 desktop-policy = { package = "tilo-default-apps", path = "../default-apps" }
@@ -537,8 +540,6 @@ tilo-ui-window-widgets = { version = "0.1.0", path = "../../ui/ui-window-widgets
 iai-callgrind = "=0.16.1"
 # The daemon's apply of a layout action, which the shell's must match.
 tilo-layout = { path = "../layout" }
-# The notification service's socket, as an app connects it in tests.
-tilo-socket = { version = "0.1.0", path = "../../platform/tilo-socket" }
 # The canonical compiled form of the surface this crate publishes.
 tilo-surface-compile = { version = "0.1.0", path = "../../core/tilo-surface-compile" }
 # This package's own integration tests run a session in their process as the shell of a device

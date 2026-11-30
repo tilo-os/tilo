@@ -247,53 +247,75 @@ fn a_waiter_on_the_dispatch_hears_it_move_and_never_waits_on_a_clock() {
         .expect("the runtime runs");
 }
 
-/// A program the session started and handed over is served while it runs, though this daemon
-/// sees nothing of the person's processes, as on an OS where it runs as an account of its own:
-/// the start the shell vouched for keys the run while the pidfd says it goes on, and the run is
-/// refused once it ended. Where the daemon reads the start itself, it decides by that.
+/// A program a shell hands over is served as the run the shell vouched for by the pidfd it handed
+/// with it: the process at the other end of the connection, under the seat's own account. The
+/// daemon need not see the person's processes to tell (an OS hides them from it): another
+/// process's pidfd, another person's seat, and a pidfd whose process ended, its pid free for
+/// another, are refused, and what was kept for an ended run is let go.
 #[cfg(target_os = "linux")]
 #[test]
-fn a_handed_over_run_is_known_by_the_start_its_shell_saw_while_it_runs() {
+fn a_handed_over_program_is_the_run_its_shell_vouched_for_by_pidfd() {
     let dir = tempfile::tempdir().expect("a directory");
     let path = dir.path().join("api.sock");
     let listener = std::os::unix::net::UnixListener::bind(&path).expect("the API socket");
-    // A real started child that connects as a program at the API socket does.
-    let mut child = std::process::Command::new("python3")
-        .args([
-            "-c",
-            "import socket, sys, time\n\
-             s = socket.socket(socket.AF_UNIX)\n\
-             s.connect(sys.argv[1])\n\
-             time.sleep(60)\n",
-        ])
-        .arg(&path)
-        .spawn_locked()
-        .expect("the program starts");
-    let (stream, _) = listener.accept().expect("the program connects");
-    let run = tilo_socket::peer::Pinned::of(&stream).expect("the connection pins its process");
+    // Real started children that connect as programs at the API socket do.
+    let start = || {
+        let child = std::process::Command::new("python3")
+            .args([
+                "-c",
+                "import socket, sys, time\n\
+                 s = socket.socket(socket.AF_UNIX)\n\
+                 s.connect(sys.argv[1])\n\
+                 time.sleep(60)\n",
+            ])
+            .arg(&path)
+            .spawn_locked()
+            .expect("the program starts");
+        let (stream, _) = listener.accept().expect("the program connects");
+        // What the shell hands over: the pidfd of the connection's peer.
+        let process = peer_facts::peer_pidfd(&stream).expect("the connection pins its process");
+        let run = tilo_socket::peer::Pinned::from_pidfd(process).expect("it runs");
+        (child, stream, run)
+    };
+    let (mut child, stream, run) = start();
+    let (mut other, other_stream, other_run) = start();
     assert_eq!(
         run.pid(),
         child.id(),
         "the run is the child, not who started it"
     );
-    let started = crate::apps::process_start_time(child.id()).expect("this test sees its child");
+    // This account, as the socket it made is owned.
+    let uid = std::os::unix::fs::MetadataExt::uid(&std::fs::metadata(&path).expect("the socket"));
+    let seat = crate::seats::seat_id(uid, std::process::id());
 
-    // Hidden from the daemon, the shell's word keys it while it runs.
-    assert_eq!(run_started(&run, None, Some(started)), Some(started));
-    // Nothing vouched and nothing seen is no run this daemon can name.
-    assert_eq!(run_started(&run, None, None), None);
-    // Seen, the daemon's own reading decides: a start of another process is not this run.
-    assert_eq!(run_started(&run, Some(started), None), Some(started));
-    assert_eq!(
-        run_started(&run, Some(started.wrapping_add(1)), Some(started)),
-        None
+    assert_eq!(vouched_run(seat, &stream, &run), Ok(()));
+    let refused = vouched_run(seat, &stream, &other_run).unwrap_err();
+    assert!(
+        refused.contains("not the program the shell vouched for"),
+        "{refused}"
     );
+    let another_persons = crate::seats::seat_id(uid.wrapping_add(1), std::process::id());
+    let refused = vouched_run(another_persons, &stream, &run).unwrap_err();
+    assert!(refused.contains("own person's programs only"), "{refused}");
+
+    // Kept for the run, while it runs.
+    let key = (seat, run.pid(), "/usr/bin/python3".to_owned());
+    let mut programs = HashMap::from([(key.clone(), (run.clone(), 7_u8))]);
+    assert_eq!(kept(&mut programs, &key), Some(7));
 
     child.kill().expect("the program is ended");
     child.wait().expect("the program ends");
+    // Its pid may be another process's from now on: its pidfd says it ended.
+    let refused = vouched_run(seat, &stream, &run).unwrap_err();
+    assert!(refused.contains("has ended"), "{refused}");
     assert_eq!(
-        run_started(&run, None, Some(started)),
+        kept(&mut programs, &key),
         None,
-        "an ended run is refused whatever the shell said"
+        "an ended run's API is let go"
     );
+    assert!(programs.is_empty());
+
+    assert_eq!(vouched_run(seat, &other_stream, &other_run), Ok(()));
+    other.kill().expect("the other program is ended");
+    other.wait().expect("the other program ends");
 }

@@ -250,3 +250,48 @@ impl Workspaces {
             .map_err(|error| error.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tilo_action_policy::Role;
+
+    /// A program a shell vouched for, with the image the shell read for it, is decided as its
+    /// person at most: grants to that image (the person's own, or another member's) never give it
+    /// what its person may not do.
+    #[test]
+    fn a_vouched_image_gains_no_grant_its_person_lacks() {
+        const WORKSPACE: &str = "workspace";
+        let (path, sha256) = ("/usr/bin/fs", [7; 32]);
+        let app = TreePath::workspace(WORKSPACE).app("so.tilo.notes");
+        let to_image = |id: &str, by: &str| {
+            Grant::new(
+                id,
+                Grantee::Program {
+                    path: path.to_owned(),
+                    sha256,
+                },
+                app.clone(),
+                KindSet::READ_UNDOABLE,
+                Answer::Allow,
+                Grantee::person(by),
+            )
+        };
+        let mut policy = WorkspacePolicy::new(WORKSPACE, "owner");
+        policy.members.insert("viewer".into(), Role::Viewer.into());
+        policy.grants.push(to_image("by-the-viewer", "viewer"));
+        policy.grants.push(to_image("by-the-owner", "owner"));
+        let session = Caller::local_person("viewer");
+        let vouched = Caller::local_person("viewer")
+            .handed_by_seat(1, path)
+            .with_program_image(path, sha256);
+        assert!(
+            !caller_may(&policy, &session, &app, ActionKind::Undoable),
+            "the viewer's own session may not change the app"
+        );
+        assert!(
+            !caller_may(&policy, &vouched, &app, ActionKind::Undoable),
+            "nor may a program of theirs, whatever grants name its image"
+        );
+    }
+}

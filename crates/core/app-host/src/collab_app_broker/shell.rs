@@ -284,14 +284,38 @@ fn serve_api(
     let seat = shell
         .seat
         .ok_or("a shell made for no seat hands over no program's API connection")?;
+    let process = shell.received.take(program.process).ok_or_else(|| {
+        format!(
+            "the shell handed no process as descriptor {}",
+            program.process
+        )
+    })?;
+    let run = pinned_program(process)?;
     api(
         &shell.caller,
         seat,
         to,
         &program,
+        run,
         handed_stream(connection)?,
     )?;
     Ok(ShellReply::Vouched)
+}
+
+/// The process a shell vouched for by the pidfd `process`: one that has already ended is no
+/// program to serve.
+#[cfg(target_os = "linux")]
+fn pinned_program(process: std::os::fd::OwnedFd) -> Result<tilo_socket::peer::Pinned, String> {
+    tilo_socket::peer::Pinned::from_pidfd(process)
+        .map_err(|_| "the program the shell vouched for has ended".to_owned())
+}
+
+/// Only Linux's shells hand the daemon a program's pinned process.
+#[cfg(not(target_os = "linux"))]
+fn pinned_program(
+    _: runtime_portal::descriptors::Owned,
+) -> Result<tilo_socket::peer::Pinned, String> {
+    Err("a program's process is handed over on Linux alone".to_owned())
 }
 
 /// Serve the connection `vouch` hands over as the app it names, on `shell`'s broker: the

@@ -1571,40 +1571,43 @@ impl ShellClient {
 
     /// Hand the daemon `connection`, which `program`, one of the person's own programs the person
     /// said yes to, made at this login's API socket, to serve as Tilo's API for them
-    /// ([`crate::wire::shell::HandedTo::Api`]).
+    /// ([`crate::wire::shell::HandedTo::Api`]), with `process`, a pidfd of the program's process.
     ///
     /// # Errors
     /// The link carries no descriptors, or the daemon refused the connection.
     pub async fn hand_api(
         &self,
         connection: std::os::fd::OwnedFd,
+        process: std::os::fd::OwnedFd,
         program: crate::wire::shell::VouchedProgram,
     ) -> Result<(), NotAvailable> {
         self.hand_from(
             crate::wire::shell::HandedTo::Api,
             connection,
             None,
-            Some(program),
+            Some((program, process)),
         )
         .await
     }
 
     /// Hand the daemon `connection`, which `program`, an agent program of the person's they said
     /// yes to, made at this login's agent socket, to serve over MCP as the person's agent for that
-    /// program ([`crate::wire::shell::HandedTo::Agent`]).
+    /// program ([`crate::wire::shell::HandedTo::Agent`]), with `process`, a pidfd of the program's
+    /// process.
     ///
     /// # Errors
     /// The link carries no descriptors, or the daemon refused the connection.
     pub async fn hand_agent(
         &self,
         connection: std::os::fd::OwnedFd,
+        process: std::os::fd::OwnedFd,
         program: crate::wire::shell::VouchedProgram,
     ) -> Result<(), NotAvailable> {
         self.hand_from(
             crate::wire::shell::HandedTo::Agent,
             connection,
             None,
-            Some(program),
+            Some((program, process)),
         )
         .await
     }
@@ -1670,13 +1673,14 @@ impl ShellClient {
         self.hand_from(to, connection, app, None).await
     }
 
-    /// [`Self::hand`], naming the program that made `connection` where the shell knows it.
+    /// [`Self::hand`], naming the program that made `connection`, and handing a pidfd of its
+    /// process, where the shell knows it.
     async fn hand_from(
         &self,
         to: crate::wire::shell::HandedTo,
         connection: std::os::fd::OwnedFd,
         app: Option<(crate::wire::shell::VouchedApp, std::os::fd::OwnedFd)>,
-        program: Option<crate::wire::shell::VouchedProgram>,
+        program: Option<(crate::wire::shell::VouchedProgram, std::os::fd::OwnedFd)>,
     ) -> Result<(), NotAvailable> {
         let connection_client = self.current();
         let sender = connection_client.descriptors.as_ref().ok_or_else(|| {
@@ -1687,6 +1691,13 @@ impl ShellClient {
             Some((mut app, process)) => {
                 app.process = sender.send(process)?;
                 Some(app)
+            }
+            None => None,
+        };
+        let program = match program {
+            Some((mut program, process)) => {
+                program.process = sender.send(process)?;
+                Some(program)
             }
             None => None,
         };

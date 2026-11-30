@@ -1626,6 +1626,11 @@ pub(crate) fn seat_id(uid: u32, pid: u32) -> u64 {
     (u64::from(uid) << 32) | u64::from(pid)
 }
 
+/// The account of `seat`, as [`seat_id`] numbers it.
+pub(crate) fn seat_uid(seat: u64) -> u32 {
+    u32::try_from(seat >> 32).unwrap_or(u32::MAX)
+}
+
 /// The account a seats request names.
 fn uid_in(request: &Value) -> Result<u32, String> {
     request
