@@ -1459,6 +1459,13 @@ fn step_index(step: Text) -> Int {
 scenario "nothing set up yet" {
 }
 
+/// The setup sheet, on what is backed up.
+scenario "choosing what to back up" {
+    let b = root Backups
+    b.setting_up = true
+    b.step = "what"
+}
+
 /// The setup sheet, on where the backup is kept.
 scenario "setting up a backup" {
     let b = root Backups

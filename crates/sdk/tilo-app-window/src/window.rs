@@ -351,6 +351,10 @@ pub struct AppWindow {
     /// Whether the pane holds its shell with what the app drew beside it: a redraw reconciles the
     /// shell alone, so such a window composes whole.
     wrapped: bool,
+    /// What the app drew beside [`Self::built`] when the pane took it: the pane holds the two
+    /// together, so the next reconcile starts from both, and a sheet the app stops drawing
+    /// leaves the pane.
+    built_beside: Vec<UiNode>,
     /// Where the root's view changed since [`Self::built`] was drawn of it, by path (keys from its
     /// root's children down): only its patches changed it. `None` when anything else did, and the
     /// next composition draws the whole tree anew.
@@ -673,6 +677,7 @@ impl AppWindow {
             pan_asks: Vec::new(),
             offered_presses: HashMap::new(),
             built: None,
+            built_beside: Vec::new(),
             wrapped: false,
             patched: None,
             rows,
@@ -2062,7 +2067,8 @@ impl AppWindow {
     fn reconcile_into_pane(&mut self, composed: &UiNode) {
         // What the app drew beside its shell is the window's top layer, never dropped with the
         // fragments around the shell.
-        let root = crate::shell::with_surfaces(composed.clone(), self.beside());
+        let beside = self.beside();
+        let root = crate::shell::with_surfaces(composed.clone(), beside.clone());
         self.wrapped = root.kind != composed.kind;
         let composed = &root;
         // A shell built anew in place of this one keeps the notice it had up: an action that
@@ -2073,7 +2079,14 @@ impl AppWindow {
             .moved
             .relabels(&self.app_id, |action| self.declared_keys(action));
         let drawn = std::mem::replace(&mut self.drawn, relabels.clone());
-        let old = self.built.take();
+        // The pane holds the shell built last with what stood beside it then: the reconcile
+        // starts from the two together, so a sheet the app no longer draws is taken away even
+        // where the shell itself stays.
+        let was_beside = std::mem::replace(&mut self.built_beside, beside);
+        let old = self
+            .built
+            .take()
+            .map(|old| crate::shell::with_surfaces(old, was_beside));
         let old = old.as_ref().map(|old| moved::relabeled(old, &drawn));
         let composed = &*moved::relabeled(composed, &relabels);
         let reconciler = Rc::clone(&self.reconciler);

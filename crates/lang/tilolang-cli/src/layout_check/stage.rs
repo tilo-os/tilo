@@ -2640,6 +2640,71 @@ mod tests {
             );
         }
     }
+
+    /// The node of the empty state that says `said`: its action is a semantic child the widget
+    /// paints itself, pressed as assistive technology activates it.
+    fn empty_state_saying(node: &ui::headless::InspectionNode, said: &str) -> Option<String> {
+        if node.widget == "EmptyState"
+            && node
+                .semantics
+                .as_ref()
+                .is_some_and(|access| access.name.as_deref() == Some(said))
+        {
+            return node.test_id.clone();
+        }
+        node.children
+            .iter()
+            .find_map(|child| empty_state_saying(child, said))
+    }
+
+    /// Cancel leaves a sheet on whichever of its steps the person stands: Backups' setup sheet
+    /// closes at Cancel's press on its first step, and as well once Next has taken it on to where
+    /// the backup is kept and beyond, where the sheet was redrawn in place first. Set up again
+    /// after it closed, it opens, and closes again.
+    #[test]
+    fn cancel_closes_a_sheet_on_any_of_its_steps() {
+        /// Opens the sheet again from the window's empty state.
+        const AGAIN: &str = "again";
+        for (scenario, presses) in [
+            ("choosing what to back up", &["Cancel"][..]),
+            ("setting up a backup", &["Cancel"][..]),
+            ("choosing what to back up", &["Next", "Cancel"][..]),
+            ("choosing what to back up", &["Next", "Next", "Cancel"][..]),
+            (
+                "choosing what to back up",
+                &["Cancel", AGAIN, "Next", "Cancel"][..],
+            ),
+            (
+                "choosing what to back up",
+                &["Next", "Cancel", AGAIN, "Cancel"][..],
+            ),
+        ] {
+            let (_, mut staged) = staged_over("backups", scenario, (1280, 800));
+            staged.freshen().expect("the window comes to rest");
+            for press in presses {
+                let root = &staged.harness().inspection().root;
+                if *press == AGAIN {
+                    let id = empty_state_saying(root, "No backups yet")
+                        .expect("the window with no backup says so");
+                    staged.press_action(&id).expect("its action presses");
+                    staged.freshen().expect("the window comes to rest");
+                    assert!(
+                        shows_dialog(&staged.harness().inspection().root, "Set up a backup"),
+                        "{presses:?} from {scenario:?} opens the sheet again"
+                    );
+                    continue;
+                }
+                let id = crate::layout_check::button_named(root, press)
+                    .unwrap_or_else(|| panic!("the sheet offers {press}"));
+                staged.press(&id, true).expect("the button presses");
+                staged.freshen().expect("the window comes to rest");
+            }
+            assert!(
+                !shows_dialog(&staged.harness().inspection().root, "Set up a backup"),
+                "{presses:?} from {scenario:?} closes the sheet"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
