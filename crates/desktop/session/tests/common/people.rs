@@ -841,9 +841,16 @@ pub fn two_devices_of_one_person() -> (Site, Person, Device, Device) {
 /// [`two_devices_of_one_person`] for two devices that carry the development session's tilolang
 /// apps, as `tilolang run` leaves them; [`seed_the_apps`] runs them.
 pub fn two_devices_of_one_person_with_apps() -> (Site, Person, Device, Device) {
+    two_devices_of_one_person_running(&crate::common::dev_apps::APPS)
+}
+
+/// [`two_devices_of_one_person_with_apps`] carrying the apps `apps` names alone, by package id: a
+/// test that runs some of them has its workspace carry those apps' records, surfaces and channels,
+/// not every app the development session serves.
+pub fn two_devices_of_one_person_running(apps: &[&str]) -> (Site, Person, Device, Device) {
     hold_packages(&[]);
     let (site, ada, laptop, phone) = two_devices_of_one_person_carrying(|device| {
-        crate::common::dev_apps::install(&device.store(), &device.store().join("scratch"));
+        crate::common::dev_apps::install_named(&device.store(), apps);
     });
     // Seeded apps start in each session's own store and move into the workspace once the device
     // holds its keys: what a step does to them before then stays behind.
@@ -2707,6 +2714,15 @@ impl Device {
     /// so an app's window starts as it does on a person's computer.
     pub fn install_dev_apps(&self) {
         super::dev_apps::install(&self.store(), &self.home.path().join("state/tilolang"));
+        super::dev_apps::install_runtimes(&self.home.path().join("data/tilo-apps/runtimes"));
+        self.seed_apps();
+    }
+
+    /// [`Self::install_dev_apps`] for the apps `apps` names alone, by package id: a test that
+    /// runs one app installs that one, not every app the development session serves, so its
+    /// workspace carries no other app's records, surfaces or channels.
+    pub fn install_named_apps(&self, apps: &[&str]) {
+        super::dev_apps::install_named(&self.store(), apps);
         super::dev_apps::install_runtimes(&self.home.path().join("data/tilo-apps/runtimes"));
         self.seed_apps();
     }

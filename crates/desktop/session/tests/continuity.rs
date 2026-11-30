@@ -24,7 +24,7 @@ use serde_json::json;
 use tilo_actions::remote::CatalogueRow;
 
 use crate::common::people::{
-    Device, Person, Site, join_together, seed_the_apps, two_devices_of_one_person_with_apps, waited,
+    Device, Person, Site, join_together, seed_the_apps, two_devices_of_one_person_running, waited,
 };
 use tilo_server_protocol::workspaces::Role;
 
@@ -130,7 +130,7 @@ fn the_apps_a_session_runs_are_installed_where_their_records_go() {
         "a site holding no packages runs no Notes"
     );
     let mut laptop = ada.device("Ada's laptop");
-    crate::common::dev_apps::install(&laptop.store(), &laptop.store().join("scratch"));
+    crate::common::dev_apps::install_named(&laptop.store(), &[NOTES]);
     let hers = site.invite(ada.public, Role::Owner);
     join_together(&mut [&mut laptop], &[hers.as_str()]);
     laptop.wait_holding(&site.workspace);
@@ -148,7 +148,7 @@ fn the_apps_a_session_runs_are_installed_where_their_records_go() {
 #[test]
 fn a_window_moves_onto_a_screen_of_another_device() {
     seed_the_apps();
-    let (site, _ada, laptop, mut phone) = two_devices_of_one_person_with_apps();
+    let (site, _ada, laptop, mut phone) = two_devices_of_one_person_running(&[NOTES, TASKS]);
 
     let notebook = root_of(&laptop, NOTES);
     open_here(&laptop, &notebook);
@@ -236,7 +236,7 @@ fn an_app_in_front_on_one_device_is_continued_on_another() {
     // Each session runs the development session's apps itself, seeded as `tilolang run` starts
     // them: a window of one is a place on a resource its own service holds.
     seed_the_apps();
-    let (site, _ada, laptop, phone) = two_devices_of_one_person_with_apps();
+    let (site, _ada, laptop, phone) = two_devices_of_one_person_running(&[NOTES, TASKS]);
 
     // The laptop opens its notebook: what it has in front is offered to the phone.
     let notebook = root_of(&laptop, NOTES);

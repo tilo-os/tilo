@@ -25,6 +25,11 @@ use tilo_server_protocol::workspaces::Role;
 
 /// Chat's package id: what its windows, its actions and its notices are listed under.
 const CHAT: &str = "so.tilo.chat";
+/// Notes' package id: the other window one test opens in front of Chat.
+const NOTES: &str = "so.tilo.notes";
+/// The apps these tests' devices run: Chat, and Notes for the one that puts another window in
+/// front of it.
+const APPS: [&str; 2] = [CHAT, NOTES];
 /// The kind a Chat message is published under.
 const MESSAGE: &str = "tl.so.tilo.chat.Message";
 /// The kind a direct conversation is published under.
@@ -54,7 +59,7 @@ impl Studio {
         let mut bob_laptop = bob.device("Bob's laptop");
         let mut bob_phone = bob.device("Bob's phone");
         for device in [&ada_laptop, &ada_phone, &bob_laptop, &bob_phone] {
-            device.install_dev_apps();
+            device.install_named_apps(&APPS);
         }
         // The four devices join the workspace its entry admits them to, and none needs another
         // started first: every session boots before any is waited for.
@@ -254,7 +259,7 @@ fn a_direct_message_is_one_notice_that_names_who_wrote() {
     // Choosing the notice of her second message on his laptop, as the banner's button does,
     // brings Chat in front there.
     let second = wait_for_notice(&studio.bob_laptop, "did you see?");
-    let other = studio.bob_laptop.window("so.tilo.notes", "In front");
+    let other = studio.bob_laptop.window(NOTES, "In front");
     tilo_test_env::wait_until("another window in front of Chat", || {
         chat_windows(&studio.bob_laptop)
             .iter()
@@ -418,7 +423,7 @@ fn another_pair_is_another_conversation() {
     // his with Ada.
     let carol = Person::new("Carol");
     let mut carol_laptop = carol.device("Carol's laptop");
-    carol_laptop.install_dev_apps();
+    carol_laptop.install_named_apps(&APPS);
     enter(
         &mut carol_laptop,
         &studio.site,
@@ -486,7 +491,7 @@ fn a_device_takes_the_key_its_host_did_not_hand_it_from_the_persons_other_device
     let mut bob_laptop = bob.device("Bob's laptop");
     let mut bob_phone = bob.device("Bob's phone");
     for device in [&bob_laptop, &bob_phone] {
-        device.install_dev_apps();
+        device.install_named_apps(&APPS);
     }
     let his = site.admit(bob.public);
     let his_phones = site.admit(bob.public);
@@ -506,7 +511,7 @@ fn a_device_takes_the_key_its_host_did_not_hand_it_from_the_persons_other_device
     // Ada enters, which moves the workspace's group to a new key, and Bob's phone writes to her
     // under it. The laptop reads it while the host is there to hand it the key.
     let mut ada_laptop = ada.device("Ada's laptop");
-    ada_laptop.install_dev_apps();
+    ada_laptop.install_named_apps(&APPS);
     enter(
         &mut ada_laptop,
         &site,
@@ -550,7 +555,7 @@ fn a_device_takes_the_key_its_host_did_not_hand_it_from_the_persons_other_device
 fn chat_opens_first_in_a_workspace_made_after_the_session_restarted() {
     let ada = Person::new("Ada");
     let mut laptop = ada.device("Ada's laptop");
-    laptop.install_dev_apps();
+    laptop.install_named_apps(&APPS);
     laptop.start();
     tilo_test_env::wait_for("the laptop showing a workspace", || laptop.showing());
     laptop.stop();
@@ -591,7 +596,7 @@ fn chat_opens_first_in_a_workspace_made_after_the_session_restarted() {
 fn chat_opens_on_a_device_alone_in_a_workspace_it_made_and_in_its_branch() {
     let ada = Person::new("Ada");
     let mut laptop = ada.device("Ada's laptop");
-    laptop.install_dev_apps();
+    laptop.install_named_apps(&APPS);
     laptop.start();
     tilo_test_env::wait_for("the laptop showing a workspace", || laptop.showing());
     let made = laptop.act_wait(
@@ -626,12 +631,12 @@ fn chat_opens_on_a_device_alone_in_a_workspace_it_made_and_in_its_branch() {
 fn a_running_apps_open_is_listed_and_brings_its_window_forward() {
     let ada = Person::new("Ada");
     let mut laptop = ada.device("Ada's laptop");
-    laptop.install_dev_apps();
+    laptop.install_named_apps(&APPS);
     laptop.start();
     tilo_test_env::wait_for("the laptop showing a workspace", || laptop.showing());
     laptop.open(CHAT);
     laptop.wait_for_window(CHAT);
-    let _other = laptop.window("so.tilo.notes", "In front");
+    let _other = laptop.window(NOTES, "In front");
     tilo_test_env::wait_for("the other window in front of Chat", || {
         chat_windows(&laptop)
             .iter()
