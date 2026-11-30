@@ -65,7 +65,9 @@
 # TILO_HEADLESS_SCALE=S (or TILO_HEADLESS_PANEL_MM=WxH, the panel's physical
 # size, from which the scale is derived) to have it draw at that density —
 # the same the DRM backend takes from its connector, so a HiDPI panel's
-# desktop can be driven and photographed headless.
+# desktop can be driven and photographed headless. TILO_HEADLESS_OUTPUTS
+# names further displays, space-separated as the session's `--output` takes
+# them (`NAME=WxH[@X,Y][:SCALE]`), each at its own scale where it names one.
 #
 # dist/dev/nested-session-build.sh builds everything with cargo, into
 # target/nested-session. Re-running repackages only apps
@@ -1109,6 +1111,9 @@ fi
 host_client=()
 if ((headless)); then
     backend=(--backend headless --size "$TILO_HEADLESS_SIZE")
+    for output in ${TILO_HEADLESS_OUTPUTS:-}; do
+        backend+=(--output "$output")
+    done
     if [[ -n ${TILO_HEADLESS_PANEL_MM:-} ]]; then
         backend+=(--panel-mm "$TILO_HEADLESS_PANEL_MM")
         density=", ${TILO_HEADLESS_PANEL_MM} mm panel"

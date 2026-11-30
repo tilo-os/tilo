@@ -1,5 +1,5 @@
 //! The native session: `tilo-session [--backend drm|headless|nested] [--size WxH]
-//! [--connector NAME] [--output [NAME=]WxH[@X,Y]]... [--scale S|--panel-mm WxH]
+//! [--connector NAME] [--output [NAME=]WxH[@X,Y][:S]]... [--scale S|--panel-mm WxH]
 //! [--host-desktop] [--agent-key FILE]
 //! [--test-control PATH] [--admin-control PATH] [--seed-apps] [-- command args...]`.
 //! It listens on a fresh `wayland-N` socket, serves X11 clients one display per
@@ -356,17 +356,24 @@ fn values<'a>(ours: &'a [String], flag: &str) -> Vec<&'a str> {
 }
 
 /// A headless display `--output` names: its connector, its size in pixels,
-/// and where its picture starts across and down the desktop.
+/// where its picture starts across and down the desktop, and the scale
+/// it draws at where it names one of its own.
 #[cfg(target_os = "linux")]
-type NamedOutput = (String, (u16, u16), Option<(i32, i32)>);
+type NamedOutput = (String, (u16, u16), Option<(i32, i32)>, Option<f64>);
 
-/// The headless display `value` names: `WxH` , `WxH@X,Y` , and `NAME=` before either to name the
-/// connector, which is `HEADLESS-{index}` otherwise.
+/// The headless display `value` names: `WxH` , `WxH@X,Y` , `WxH:SCALE` (after the place, where it
+/// names one too), and `NAME=` before any of them to name the connector, which is
+/// `HEADLESS-{index}` otherwise. A display that names no scale draws at the session's
+/// ([`HeadlessPanel`]).
 #[cfg(target_os = "linux")]
 fn named_output(value: &str, index: usize) -> Option<NamedOutput> {
     let (name, rest) = match value.split_once('=') {
         Some((name, rest)) => (name.to_owned(), rest),
         None => (format!("HEADLESS-{index}"), value),
+    };
+    let (rest, scale) = match rest.rsplit_once(':') {
+        Some((rest, scale)) => (rest, Some(scale.parse().ok()?)),
+        None => (rest, None),
     };
     let (size, place) = match rest.split_once('@') {
         Some((size, place)) => {
@@ -376,7 +383,12 @@ fn named_output(value: &str, index: usize) -> Option<NamedOutput> {
         None => (rest, None),
     };
     let (across, down) = size.split_once('x')?;
-    Some((name, (across.parse().ok()?, down.parse().ok()?), place))
+    Some((
+        name,
+        (across.parse().ok()?, down.parse().ok()?),
+        place,
+        scale,
+    ))
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -407,7 +419,12 @@ mod tests {
             assert_eq!(output.connector, "eDP-1");
             assert_eq!(
                 output.outputs,
-                vec![("HDMI-A-1".to_owned(), (1920, 1080), Some((1280, 0)))]
+                vec![(
+                    "HDMI-A-1".to_owned(),
+                    (1920, 1080),
+                    Some((1280, 0)),
+                    None
+                )]
             );
 
             assert_eq!(
@@ -419,6 +436,30 @@ mod tests {
                 parse_output(&flags(&["--backend", "nested", "--connector", "eDP-1"])).is_none(),
                 "only a headless session's outputs have connectors of their own"
             );
+
+            // A display names its own scale after its place, or its size where it has no place:
+            // two displays of one desktop draw at the densities the panels each want.
+            let output = parse_output(&flags(&[
+                "--backend",
+                "headless",
+                "--output",
+                "HDMI-A-1=1920x1200@1280,0:2",
+                "--output",
+                "eDP-2=2560x1600:1.5",
+            ]))
+            .expect("parsed");
+            assert_eq!(
+                output.outputs,
+                vec![
+                    (
+                        "HDMI-A-1".to_owned(),
+                        (1920, 1200),
+                        Some((1280, 0)),
+                        Some(2.0)
+                    ),
+                    ("eDP-2".to_owned(), (2560, 1600), None, Some(1.5)),
+                ]
+            );
         }
 
         phase an_output_names_its_size_place_and_connector;
@@ -426,16 +467,25 @@ mod tests {
             let named = |value: &str| named_output(value, 2);
             assert_eq!(
                 named("1280x800"),
-                Some(("HEADLESS-2".to_owned(), (1280, 800), None))
+                Some(("HEADLESS-2".to_owned(), (1280, 800), None, None))
             );
             assert_eq!(
                 named("1920x1080@1280,0"),
-                Some(("HEADLESS-2".to_owned(), (1920, 1080), Some((1280, 0))))
+                Some(("HEADLESS-2".to_owned(), (1920, 1080), Some((1280, 0)), None))
             );
             assert_eq!(
                 named("DP-2=2560x1440@-2560,0"),
-                Some(("DP-2".to_owned(), (2560, 1440), Some((-2560, 0)))),
+                Some(("DP-2".to_owned(), (2560, 1440), Some((-2560, 0)), None)),
                 "a connector named outright, left of the first display"
+            );
+            assert_eq!(
+                named("1920x1200@1280,0:2"),
+                Some(("HEADLESS-2".to_owned(), (1920, 1200), Some((1280, 0)), Some(2.0))),
+                "a display at a scale of its own"
+            );
+            assert_eq!(
+                named("2560x1600:1.5"),
+                Some(("HEADLESS-2".to_owned(), (2560, 1600), None, Some(1.5)))
             );
             assert_eq!(named("wide"), None);
             assert_eq!(named("1280"), None);
@@ -977,12 +1027,15 @@ fn start_session(
                 HeadlessPanel::Millimetres(mm) => output.panel(mm),
             };
             let mut displays = vec![output];
-            for (name, (across, down), place) in outputs {
+            for (name, (across, down), place, scale) in outputs {
                 let mut output =
                     OutputConfig::new(name.as_str(), i32::from(*across), i32::from(*down));
-                output = match headless {
-                    HeadlessPanel::Scale(scale) => output.with_scale(scale),
-                    HeadlessPanel::Millimetres(mm) => output.panel(mm),
+                output = match scale {
+                    Some(scale) => output.with_scale(*scale),
+                    None => match headless {
+                        HeadlessPanel::Scale(scale) => output.with_scale(scale),
+                        HeadlessPanel::Millimetres(mm) => output.panel(mm),
+                    },
                 };
                 if let Some((x, y)) = place {
                     output = output.at(*x, *y);
