@@ -205,7 +205,16 @@ fn the_mount_serves_the_workspace_the_session_shows() {
     let own = tilo_action_policy::roles::person_workspace_id(&person);
     assert_ne!(own, SESSION_WORKSPACE, "the session shows a work workspace");
     let run = root.join("run");
-    std::fs::create_dir_all(run.join("tilo")).expect("the daemon's sockets");
+    // The session makes the directory its daemon's sockets are named in this account's own and
+    // private (0700), and the mount refuses a shared one: the fixture makes it as the session does.
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .recursive(true)
+            .create(run.join("tilo"))
+            .expect("the daemon's sockets, private to this account");
+    }
     let state = root.join("state");
     std::fs::create_dir_all(&state).expect("the mount's state");
     let mount = root.join("mount");
