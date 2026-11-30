@@ -433,7 +433,7 @@ async fn lists(hosted: &Hosted, workspace: WorkspaceId, device: &TestDevice, wha
 /// same, every copy agrees on them, and a write on either device reaches the other after.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_server_signed_in_twice_and_handed_its_workspace_twice_keeps_one_change_per_number() {
-    use tilo_peer_state::join_log::GovernanceMessages as _;
+    use tilo_workspace_service::join_log::GovernanceMessages as _;
 
     let alice = TestUser::fresh("Alice");
     let nas = alice.enrol("nas", DeviceCapabilities::member());
@@ -551,7 +551,7 @@ async fn a_server_signed_in_twice_and_handed_its_workspace_twice_keeps_one_chang
 /// row the server's store keeps: no second change under its number.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_server_restarted_after_the_hand_over_signs_its_session_in_after_its_row() {
-    use tilo_peer_state::join_log::GovernanceMessages as _;
+    use tilo_workspace_service::join_log::GovernanceMessages as _;
 
     let alice = TestUser::fresh("Alice");
     let nas = alice.enrol("nas", DeviceCapabilities::member());

@@ -89,7 +89,7 @@ impl Presented {
     /// The workspace the invitation names, read without trusting it: the
     /// redemption is then verified against what that workspace issued.
     fn workspace(&self, now: u64) -> Result<WorkspaceId, CollaborationError> {
-        tilo_peer_state::join_log::invitation_workspace(&self.invitation, now)
+        tilo_workspace_join::invitation_workspace(&self.invitation, now)
     }
 
     /// What the workspace's join receipt keeps of the request, so the same
@@ -1163,7 +1163,7 @@ impl Workspaces {
 
     async fn inspected(&self, invitation: &[u8]) -> Result<JoinReply, CollaborationError> {
         let now = tilo_clock::unix_now_ns();
-        let workspace_id = tilo_peer_state::join_log::invitation_workspace(invitation, now)?;
+        let workspace_id = tilo_workspace_join::invitation_workspace(invitation, now)?;
         // Read without the workspace's lock: the card answers at once, however
         // long the workspace stays taken by what it is in the middle of.
         let reading = self
@@ -1172,7 +1172,7 @@ impl Workspaces {
             .ok_or_else(|| CollaborationError::new("this device does not have that workspace"))?;
         let issued = reading.invitations.now();
         let invite_id = *blake3::hash(invitation).as_bytes();
-        let join = tilo_peer_state::join_log::honourable(
+        let join = crate::join_log::honourable(
             issued.offer(invite_id),
             &self.revocations(),
             invitation,
@@ -1286,7 +1286,7 @@ impl Workspaces {
         now: u64,
     ) -> Result<JoinReply, CollaborationError> {
         let workspace = presented.workspace(now)?;
-        let issuer = tilo_peer_state::join_log::invitation_issuer(&presented.invitation, now)?;
+        let issuer = crate::join_log::invitation_issuer(&presented.invitation, now)?;
         let caller = Caller::invited(
             presented.device(),
             Invited {

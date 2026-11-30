@@ -2486,8 +2486,8 @@ impl Workspaces {
 
     /// What answers the workspace-join exchange for these workspaces.
     #[must_use]
-    pub fn join_service(&self) -> tilo_peer_state::join_answer::JoinAnswer<Self> {
-        tilo_peer_state::join_answer::JoinAnswer(self.clone())
+    pub fn join_service(&self) -> crate::join_answer::JoinAnswer {
+        crate::join_answer::JoinAnswer(self.clone())
     }
 
     /// The action service the host answers its workspaces' member devices on, as its

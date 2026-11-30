@@ -2092,7 +2092,7 @@ impl super::StatePeer {
     /// A current member's device whose person may invite, and may hand out
     /// `role` with what it makes: checked where an invitation is written, so
     /// no surface issues a link its person could not redeem itself.
-    pub(crate) fn require_invitation_authority(
+    pub fn require_invitation_authority(
         &self,
         key: &dyn DeviceSigner,
         role: Role,
@@ -2112,7 +2112,7 @@ impl super::StatePeer {
 
     /// Whether `key`'s device may invite someone as an administrator at
     /// `now` ([`tilo_action_policy::WorkspacePolicy::check_administrator_invite`]).
-    pub(crate) fn require_administrator_invitation(
+    pub fn require_administrator_invitation(
         &self,
         key: &dyn DeviceSigner,
         now: SystemTime,
@@ -2130,7 +2130,7 @@ impl super::StatePeer {
     }
 
     /// Whether `key`'s device may hand the workspace over: only a device of its owner does.
-    pub(crate) fn require_ownership_invitation(
+    pub fn require_ownership_invitation(
         &self,
         key: &dyn DeviceSigner,
         now: SystemTime,

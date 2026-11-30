@@ -698,7 +698,7 @@ impl Workspaces {
     ///
     /// This host holds no such workspace, or its governance does not encode.
     pub async fn entry_signed_changes(&self, workspace: &str) -> Result<Vec<Vec<u8>>, String> {
-        use tilo_peer_state::join_log::GovernanceMessages as _;
+        use crate::join_log::GovernanceMessages as _;
         self.workspace(workspace)
             .await
             .map_err(|error| error.to_string())?

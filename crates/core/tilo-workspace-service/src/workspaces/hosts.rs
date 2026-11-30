@@ -218,7 +218,7 @@ impl Workspaces {
         &self,
         hosted: &mut HostedWorkspace,
     ) -> Result<bool, String> {
-        use tilo_peer_state::join_log::GovernanceMessages as _;
+        use crate::join_log::GovernanceMessages as _;
         let host = &self.inner.host;
         let now = tilo_clock::unix_now_ns();
         let renews = hosted
@@ -1637,7 +1637,7 @@ const HAND_OVER_MEMBER_LIST_BYTES: usize = tilo_actions::remote::MAX_REMOTE_ACTI
 
 /// What `hosted`'s signed member list weighs as a hand-over carries it.
 fn member_list_bytes(hosted: &HostedWorkspace) -> Result<usize, String> {
-    use tilo_peer_state::join_log::GovernanceMessages as _;
+    use crate::join_log::GovernanceMessages as _;
     Ok(hosted
         .peer()
         .governance_messages()?

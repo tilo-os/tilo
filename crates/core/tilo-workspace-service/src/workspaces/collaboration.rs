@@ -10,9 +10,10 @@ use collab_types::signer::DeviceSigner;
 use collab_types::workspace_grant::WorkspaceGrant;
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
-use tilo_peer_state::join_answer::{JoinWorkspaces, WorkspaceTxn};
-use tilo_peer_state::join_log::{Administered, Listed, Signer};
-pub use tilo_peer_state::join_log::{JoinError as CollaborationError, Redeeming};
+use crate::join_answer::WorkspaceTxn;
+use crate::join_log::{Administered, Listed, Signer};
+pub use crate::join_log::Redeeming;
+pub use tilo_workspace_join::JoinError as CollaborationError;
 use tilo_server_protocol::workspaces::{
     CancelInvitationRequest, IssueInvitationRequest, IssuedInvitation, PendingInvitation,
     PreAdmission,
@@ -156,7 +157,7 @@ pub struct AddMemberRequest {
     pub name: Option<String>,
 }
 
-pub(super) use tilo_peer_state::join_log::JoinLog as CollaborationState;
+pub(super) use crate::join_log::JoinLog as CollaborationState;
 
 /// A committed governance change.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -214,7 +215,7 @@ impl HostedWorkspace {
 /// joins here, which need not be the device that hosts it.
 fn hosted<'a>(
     record: &'a WorkspaceDocumentEntry,
-    peer: tilo_peer_state::join_log::PeerRef<'a>,
+    peer: crate::join_log::PeerRef<'a>,
     answering: &'a DeviceCert,
 ) -> Listed<'a> {
     let generation = peer.governance().generation();
@@ -587,7 +588,7 @@ impl Workspaces {
         workspace: &str,
         (device, signer): (&DeviceCert, &dyn collab_types::signer::DeviceSigner),
     ) -> Result<Vec<Vec<u8>>, CollaborationError> {
-        use tilo_peer_state::join_log::GovernanceMessages as _;
+        use crate::join_log::GovernanceMessages as _;
         let now = tilo_clock::unix_now_ns();
         self.inner
             .host
@@ -1349,7 +1350,7 @@ impl Workspaces {
         hosted: &HostedWorkspace,
         command: &WorkspaceMembershipCommand,
     ) -> Result<tilo_actions::remote::SignFacts, CollaborationError> {
-        use tilo_peer_state::join_log::GovernanceMessages as _;
+        use crate::join_log::GovernanceMessages as _;
         Ok(tilo_actions::remote::SignFacts {
             workspace: hosted.workspace_id().to_string(),
             governance: hosted
@@ -1495,7 +1496,7 @@ pub(super) struct HeldWorkspace<'a, 'b> {
     staged: bool,
     pub(super) committed: bool,
     /// The rows devices signed for themselves that the commit took in, by device, for the
-    /// settle to carry ([`tilo_peer_state::join_answer::WorkspaceTxn::carry_own_row`]).
+    /// settle to carry ([`crate::join_answer::WorkspaceTxn::carry_own_row`]).
     own_rows: Vec<([u8; 32], Vec<Vec<u8>>)>,
 }
 
@@ -1610,16 +1611,16 @@ impl Workspaces {
     }
 }
 
-impl JoinWorkspaces for Workspaces {
-    fn signer(&self) -> &dyn collab_types::signer::DeviceSigner {
+impl Workspaces {
+    pub(crate) fn signer(&self) -> &dyn collab_types::signer::DeviceSigner {
         &self.inner.host.key
     }
 
-    fn nonce(&self) -> Result<[u8; 32], CollaborationError> {
+    pub(crate) fn nonce() -> Result<[u8; 32], CollaborationError> {
         random()
     }
 
-    async fn with_workspace<T: Send>(
+    pub(crate) async fn with_workspace<T: Send>(
         &self,
         workspace: &str,
         decide: impl FnOnce(&mut dyn WorkspaceTxn) -> Result<T, CollaborationError> + Send,
@@ -1664,7 +1665,7 @@ impl JoinWorkspaces for Workspaces {
         answer
     }
 
-    async fn admit_completed(
+    pub(crate) async fn admit_completed(
         &self,
         remote_endpoint: [u8; 32],
         request: &JoinCompleteRequest,
@@ -1681,14 +1682,14 @@ impl JoinWorkspaces for Workspaces {
         )
     }
 
-    async fn readmit_invited(
+    pub(crate) async fn readmit_invited(
         &self,
         workspace: &str,
         device: &DeviceCert,
         signed_invitation: &[u8],
         now: u64,
     ) -> Result<(), CollaborationError> {
-        let issuer = tilo_peer_state::join_log::invitation_issuer(signed_invitation, now)?;
+        let issuer = crate::join_log::invitation_issuer(signed_invitation, now)?;
         // A device that did not issue the invitation, or keeps no root, takes no removed device
         // back: the challenge then refuses it as removed.
         if issuer != self.inner.host.cert.device_public_key || !self.serves_at_root() {
@@ -1699,7 +1700,7 @@ impl JoinWorkspaces for Workspaces {
             .map_err(CollaborationError::new)
     }
 
-    fn entry_answered(
+    pub(crate) fn entry_answered(
         &self,
         workspace: &str,
         device: &DeviceCert,
@@ -1722,7 +1723,7 @@ impl HostedWorkspace {
     }
 }
 
-pub(super) use tilo_peer_state::join_log::request_digest;
+pub(super) use crate::join_log::request_digest;
 
 /// A refusal of `device` when `workspace` keeps it as a revoked key.
 fn refuse_revoked(

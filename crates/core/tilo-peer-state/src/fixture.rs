@@ -12,6 +12,7 @@
 
 use crate::{SeedDocument, SeedState, StatePeer, TransportOrigin, seed_workspace};
 use automerge::{AutoCommit, ROOT, transaction::Transactable as _};
+use collab_types::CommitNamed as _;
 use ed25519_dalek::SigningKey;
 use neighbour_wire::NeighbourMsg;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList, sign_device_cert};
@@ -480,4 +481,33 @@ pub fn found(
         now,
     )
     .unwrap();
+}
+
+/// Invite the person rooted at `root_seed`, with one device from
+/// `device_seed`, into `peer` as an Editor, signed by `authority`: their
+/// device key, certificate and person root.
+pub fn add_member_with(
+    peer: &mut StatePeer,
+    authority: &SigningKey,
+    now: SystemTime,
+    root_seed: u8,
+    device_seed: u8,
+) -> (SigningKey, DeviceCert, [u8; 32]) {
+    let (key, cert) = device(root_seed, device_seed);
+    assert!(join(peer, authority, (&key, &cert), device_seed, now));
+    let person = cert.user_public_key;
+    (key, cert, person)
+}
+
+/// The owner's two devices, `a` hosting the workspace with one record seeded, `b` beside it.
+pub fn seeded() -> (StatePeer, SigningKey, SigningKey, DeviceCert, SystemTime) {
+    let (a, b) = (device(1, 2), device(1, 3));
+    let mut document = AutoCommit::new();
+    document.put(ROOT, "value", "native").unwrap();
+    document.commit_edit("fixture", "value", &a.1.user_public_key);
+    let peer = Founding::by(&a)
+        .with([&b.1])
+        .seeding(RECORD, document.save())
+        .peer();
+    (peer, a.0, b.0, b.1, at())
 }

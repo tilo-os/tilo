@@ -68,6 +68,11 @@ pub mod handshake;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod i18n;
 #[cfg(not(target_arch = "wasm32"))]
+pub mod join_answer;
+/// What a host records between the steps of a workspace join, shared by every
+/// device that hosts workspaces.
+pub mod join_log;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod live;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod metrics;

@@ -301,7 +301,7 @@ impl Environment {
 #[error("a Browser environment joins nothing; it serves its one record")]
 pub struct JoinsNothing;
 
-impl From<JoinsNothing> for tilo_peer_state::join_log::JoinError {
+impl From<JoinsNothing> for tilo_workspace_join::JoinError {
     fn from(refusal: JoinsNothing) -> Self {
         Self::new(refusal.to_string())
     }

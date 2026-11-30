@@ -2,8 +2,8 @@
 //! The client half reaches a host over its iroh endpoint. The server half,
 //! [`WorkspaceJoinProtocol`], is how every host answers on its iroh endpoint: a
 //! server for the workspaces it hosts and a device for its own.
-//! The messages are `tilo_workspace_join`'s and the decisions are
-//! [`crate::join_answer`]'s, so a device answers and asks with what it already
+//! The messages are `tilo_workspace_join`'s and the decisions are the
+//! workspace service's, so a device answers and asks with what it already
 //! holds.
 
 use std::sync::Arc;

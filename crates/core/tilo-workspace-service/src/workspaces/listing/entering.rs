@@ -156,7 +156,7 @@ impl Admit for Workspaces {
                 (None, Through::Invitation { invitation, token }) => {
                     // The keys the entry asks for are the named workspace's group's: an
                     // invitation into another is not this entry's.
-                    let names = tilo_peer_state::join_log::invitation_workspace(
+                    let names = tilo_workspace_join::invitation_workspace(
                         &invitation,
                         tilo_clock::unix_now_ns(),
                     );
@@ -310,7 +310,7 @@ impl Workspaces {
         (cert, request_id): (&DeviceCert, [u8; 32]),
         through: Through,
     ) -> Entered {
-        use tilo_peer_state::join_log::GovernanceMessages as _;
+        use crate::join_log::GovernanceMessages as _;
         let answer = match self.workspace(workspace).await {
             Ok(hosted) => {
                 let hosted = hosted.lock().await;

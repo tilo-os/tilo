@@ -177,3 +177,11 @@ pub(crate) fn refused(message: &str) -> String {
         .collect();
     format!("the workspace's host refused: {message}")
 }
+
+impl From<crate::MembershipError> for tilo_workspace_join::JoinError {
+    /// A joining device the workspace does not admit is refused in the words its
+    /// membership refusal already has.
+    fn from(error: crate::MembershipError) -> Self {
+        Self::new(error.to_string())
+    }
+}

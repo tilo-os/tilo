@@ -142,7 +142,7 @@ pub async fn signed_changes(
     device: (&DeviceCert, &dyn DeviceSigner),
     now_ns: u64,
 ) -> Result<serde_json::Value, String> {
-    let now = crate::join_log::system_time(now_ns);
+    let now = crate::join::system_time(now_ns);
     let again = signed_again(request, facts, device, now).await?;
     Ok(match again.argument {
         InvokeArgument::Json(mut arguments) => {

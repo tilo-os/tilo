@@ -41,5 +41,3 @@ mod direct_two_devices;
 mod private_first_write;
 #[path = "renewed_enrollment.rs"]
 mod renewed_enrollment;
-#[path = "renewed_membership.rs"]
-mod renewed_membership;

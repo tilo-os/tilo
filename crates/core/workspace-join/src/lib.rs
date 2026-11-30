@@ -15,9 +15,12 @@
 
 pub mod delegation;
 pub mod invitations;
+mod join_error;
 pub mod key_caller;
 pub mod native;
 mod workspace_text;
+
+pub use join_error::{JoinError, invitation_workspace, names_its_person, system_time};
 
 use std::collections::BTreeMap;
 

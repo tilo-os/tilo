@@ -15,9 +15,6 @@ pub mod fixture;
 mod frames;
 pub mod governance;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod join_answer;
-pub mod join_log;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod join_transport;
 mod kept_states;
 /// The access policy of the workspaces a device holds, as their state stands.

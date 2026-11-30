@@ -274,9 +274,9 @@ fn a_change_of_the_record_opens_whole_or_not_at_all_wherever_it_stopped() {
 }
 
 /// A join receipt the record keeps, told apart by `n`.
-fn receipt(workspace: &HostedWorkspace, n: u8) -> tilo_peer_state::join_log::JoinCompletionRecord {
+fn receipt(workspace: &HostedWorkspace, n: u8) -> crate::join_log::JoinCompletionRecord {
     let (_, cert) = guest_device();
-    tilo_peer_state::join_log::JoinCompletionRecord {
+    crate::join_log::JoinCompletionRecord {
         remote_endpoint: [n; 32],
         request_id: [n; 32],
         proof_digest: [n; 32],

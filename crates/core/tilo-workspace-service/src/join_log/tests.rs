@@ -1,17 +1,17 @@
 use super::*;
-use crate::admission_tests::seeded;
-use crate::join::{
+use tilo_peer_state::fixture::seeded;
+use tilo_workspace_join::{
     JoinChallengeRequest, JoinCompleteRequest, MembershipCompleteRequest, sign_join_proof,
     sign_membership_proof,
 };
 use ed25519_dalek::SigningKey;
 use tilo_user_identity::{DeviceCapabilities, EndpointDelegation, RevocationList};
 
-use crate::fixture::{labelled_with, ns};
+use tilo_peer_state::fixture::{labelled_with, ns};
 fn guest() -> (SigningKey, DeviceCert) {
     let root = SigningKey::from_bytes(&[41; 32]);
     let key = SigningKey::from_bytes(&[42; 32]);
-    let cert = crate::fixture::cert(
+    let cert = tilo_peer_state::fixture::cert(
         &root,
         &key,
         tilo_user_identity::DeviceCapabilities::member(),
@@ -89,10 +89,10 @@ fn a_join_through_the_log_admits_once_and_replays_its_answer() {
     let verified = log
         .inspect(&workspace, &issued.signed_invitation, now_ns)
         .unwrap();
-    let reference = crate::join::native::InvitationRef::of(&verified);
+    let reference = tilo_workspace_join::native::InvitationRef::of(&verified);
     let resolve =
         |log: &JoinLog,
-         reference: &crate::join::native::InvitationRef,
+         reference: &tilo_workspace_join::native::InvitationRef,
          cert: &DeviceCert,
          endpoint,
          at| { log.resolve_invitation(&workspace, reference, cert, endpoint, at) };
@@ -107,7 +107,7 @@ fn a_join_through_the_log_admits_once_and_replays_its_answer() {
         .unwrap(),
         issued.signed_invitation
     );
-    let bearer = crate::join::native::parse_bearer(&crate::join::native::bearer_text(
+    let bearer = tilo_workspace_join::native::parse_bearer(&tilo_workspace_join::native::bearer_text(
         &issued.signed_invitation,
     ))
     .unwrap();
@@ -215,7 +215,7 @@ fn a_join_through_the_log_admits_once_and_replays_its_answer() {
         .unwrap();
     let proof_digest = request_digest(&complete.proof).unwrap();
     // The guest's device signs its own admission, naming its person.
-    let admission = crate::own_admission::own_admission(
+    let admission = tilo_peer_state::own_admission::own_admission(
         peer.workspace_id(),
         &[postcard::to_stdvec(&peer.workspace_message()).unwrap()],
         &redemption,
@@ -317,7 +317,7 @@ fn a_join_through_the_log_admits_once_and_replays_its_answer() {
             now_ns,
         )
         .unwrap_err();
-    assert_eq!(refresh.code(), crate::join::JOIN_COMPLETED_REFRESH);
+    assert_eq!(refresh.code(), tilo_workspace_join::JOIN_COMPLETED_REFRESH);
     assert!(
         log.redeem(
             &committed,
@@ -378,7 +378,7 @@ fn joined(
     let redemption = log
         .redeem(workspace, cert.device_public_key, &proof, now_ns)
         .unwrap();
-    let admission = crate::own_admission::own_admission(
+    let admission = tilo_peer_state::own_admission::own_admission(
         workspace.peer.workspace_id(),
         &[postcard::to_stdvec(&workspace.peer.workspace_message()).unwrap()],
         &redemption,
@@ -422,7 +422,7 @@ fn a_key_made_to_act_for_a_person_never_names_them() {
     let mut log = JoinLog::default();
     // Ada joins on a device of her own, going by her own name.
     let ada_key = SigningKey::from_bytes(&[52; 32]);
-    let ada = crate::fixture::cert(
+    let ada = tilo_peer_state::fixture::cert(
         &root,
         &ada_key,
         tilo_user_identity::DeviceCapabilities::member(),
@@ -504,7 +504,7 @@ fn a_key_made_to_act_for_a_person_never_names_them() {
             now_ns,
         )
         .unwrap();
-    let join = crate::join::decode_and_verify_invitation(
+    let join = tilo_workspace_join::decode_and_verify_invitation(
         &asked.signed_invitation,
         None,
         &RevocationList::new(),
@@ -555,8 +555,8 @@ fn a_cancelled_invitation_is_not_redeemable_and_cancelling_again_changes_nothing
     let verified = log
         .inspect(&workspace, &issued.signed_invitation, now_ns)
         .unwrap();
-    let reference = crate::join::native::InvitationRef::of(&verified);
-    let bearer = crate::join::native::parse_bearer(&crate::join::native::bearer_text(
+    let reference = tilo_workspace_join::native::InvitationRef::of(&verified);
+    let bearer = tilo_workspace_join::native::parse_bearer(&tilo_workspace_join::native::bearer_text(
         &issued.signed_invitation,
     ))
     .unwrap();
@@ -667,9 +667,9 @@ impl Client {
         let (mut peer, owner_key, _, _, now) = seeded();
         let now_ns = ns(now);
         let editor_root = SigningKey::from_bytes(&[5; 32]);
-        crate::admission_tests::add_member_with(&mut peer, &owner_key, now, 5, 6);
+        tilo_peer_state::fixture::add_member_with(&mut peer, &owner_key, now, 5, 6);
         let page_key = SigningKey::from_bytes(&[9; 32]);
-        let page_cert = crate::fixture::cert(
+        let page_cert = tilo_peer_state::fixture::cert(
             &editor_root,
             &page_key,
             tilo_user_identity::DeviceCapabilities::member(),

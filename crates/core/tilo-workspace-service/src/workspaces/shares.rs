@@ -4,7 +4,7 @@
 //! placed in the workspace: every other member shares from their own device.
 
 use tilo_action_policy::{Change, Context, Grantee, Role, TreePath};
-use tilo_peer_state::join_log::request_digest;
+use crate::join_log::request_digest;
 use tilo_user_identity::DeviceCert;
 
 use super::{CollaborationError, Workspaces, system_time};

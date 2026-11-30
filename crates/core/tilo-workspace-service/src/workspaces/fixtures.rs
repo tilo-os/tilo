@@ -1771,9 +1771,9 @@ impl Workspaces {
         request_id: [u8; 32],
         name: &str,
     ) -> Result<Vec<Vec<u8>>, String> {
-        use tilo_peer_state::join_log::GovernanceMessages as _;
+        use crate::join_log::GovernanceMessages as _;
         let now = tilo_clock::unix_now_ns();
-        let workspace = tilo_peer_state::join_log::invitation_workspace(invitation, now)
+        let workspace = tilo_workspace_join::invitation_workspace(invitation, now)
             .unwrap()
             .to_string();
         let governance = self

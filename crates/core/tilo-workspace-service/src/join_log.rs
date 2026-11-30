@@ -3,8 +3,8 @@
 //! the workspace. One log, so a workspace is joined the same way wherever it is
 //! hosted.
 //!
-//! The cryptographic and member-list contract is [`crate::join`]'s
-//! and [`crate::governance`]'s. The log keeps the invitations a workspace
+//! The cryptographic and member-list contract is [`tilo_workspace_join`]'s
+//! and [`tilo_peer_state::governance`]'s. The log keeps the invitations a workspace
 //! issued, the challenges it handed out, the receipts of completed joins and
 //! of administration requests, with the request idempotency each exchange
 //! needs. It never writes: the host stages a change here, makes the workspace
@@ -13,40 +13,25 @@
 //! Nothing here draws randomness or reads a clock; the host passes nonces
 //! and `now`, so the log runs wherever the workspace engine does.
 
-use crate::replica::PeerGuard;
+use tilo_peer_state::replica::PeerGuard;
 use std::collections::BTreeSet;
-use std::fmt;
 use std::ops::Deref;
-
-use web_time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 use tilo_user_identity::{DeviceCert, RevocationList};
 
-use crate::StatePeer;
-use crate::join::WorkspaceId;
-use crate::join::invitations::{
+use tilo_peer_state::StatePeer;
+use tilo_workspace_join::WorkspaceId;
+use tilo_workspace_join::invitations::{
     CancelInvitationRequest, IssueInvitationRequest, IssuedInvitation, PendingInvitation,
 };
-use crate::join::{
-    InviteGrant, Inviter, JoinBootstrap, JoinChallenge, JoinChallengeRequest, JoinProof,
+use tilo_workspace_join::{
+    InviteGrant, Inviter, JoinBootstrap, JoinChallenge, JoinChallengeRequest, JoinError, JoinProof,
     MembershipChallenge, MembershipChallengeRequest, MembershipCompleteRequest, Role,
     TransportHint, VerifiedJoin, VerifiedRedemption, decode_and_verify_invitation,
-    issue_invitation, issue_invitation_from, verify_connection_redemption, verify_join_proof,
-    verify_membership_proof,
+    issue_invitation, issue_invitation_from, system_time, verify_connection_redemption,
+    verify_join_proof, verify_membership_proof,
 };
-
-/// Whether a device joining under this certificate names its person as it
-/// comes in, or goes by a name of its own.
-///
-/// A device of the person's own says what they are called here
-/// ([`crate::PeerGovernanceMut::name_person`]). A key made to act for them —
-/// an agent's grant, a server key a backend holds, a key minted for one
-/// workspace — names itself: its label is the key's ("Jane Doe's agent"),
-/// and a key never names the person it acts for.
-pub(crate) fn names_its_person(cert: &DeviceCert) -> bool {
-    cert.capabilities.agent.is_none() && !cert.capabilities.stand_in
-}
 
 /// Pending challenges of one kind a workspace keeps at once.
 const MAX_PENDING_CHALLENGES: usize = 4096;
@@ -54,84 +39,6 @@ const MAX_PENDING_CHALLENGES: usize = 4096;
 pub const CHALLENGE_LIFETIME_NS: u64 = 60_000_000_000;
 /// The longest an invitation may stay redeemable.
 pub const MAX_INVITATION_LIFETIME_NS: u64 = 30 * 24 * 60 * 60 * 1_000_000_000;
-
-/// Why the host refused or failed a request.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct JoinError {
-    message: String,
-    /// What a workspace join answer carries as its code: 403 for a
-    /// refusal, [`crate::join::JOIN_PROOF_LAPSED`] for a proof this host
-    /// never admitted and no longer can.
-    code: u16,
-}
-
-impl From<crate::state::MembershipError> for JoinError {
-    /// A joining device the workspace does not admit is refused in the words its
-    /// membership refusal already has.
-    fn from(error: crate::state::MembershipError) -> Self {
-        Self::new(error.to_string())
-    }
-}
-
-impl JoinError {
-    /// A refusal.
-    pub fn new(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            code: 403,
-        }
-    }
-
-    /// A refusal carrying `code`, as another answered it ([`Self::code`]).
-    pub fn coded(message: impl Into<String>, code: u16) -> Self {
-        Self {
-            message: message.into(),
-            code,
-        }
-    }
-
-    /// A Complete whose proof this host never admitted and no longer can:
-    /// it holds neither the challenge it answers nor a completion of its
-    /// request.
-    fn lapsed(message: impl Into<String>) -> Self {
-        Self {
-            message: message.into(),
-            code: crate::join::JOIN_PROOF_LAPSED,
-        }
-    }
-
-    /// A Complete this host admitted before, whose device takes the workspace's
-    /// current state through the membership exchange instead
-    /// ([`crate::join::JOIN_COMPLETED_REFRESH`]).
-    fn refresh() -> Self {
-        Self {
-            message:
-                "join request ID already completed; refresh membership for the current workspace"
-                    .into(),
-            code: crate::join::JOIN_COMPLETED_REFRESH,
-        }
-    }
-
-    /// The code a workspace join answer carries for this refusal.
-    #[must_use]
-    pub const fn code(&self) -> u16 {
-        self.code
-    }
-}
-
-impl fmt::Display for JoinError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.message.fmt(formatter)
-    }
-}
-
-impl std::error::Error for JoinError {}
-
-impl From<String> for JoinError {
-    fn from(message: String) -> Self {
-        Self::new(message)
-    }
-}
 
 /// The workspace's admitted state, as a log reads it: handed over by the
 /// device that holds it, or held out of the engine's lock for one decision.
@@ -196,7 +103,7 @@ impl<F: Fn() -> Result<Vec<Vec<u8>>, String>> GovernanceMessages for F {
 /// A workspace's governance is the workspace's own committed document, as one
 /// message: a joining device admits governance alone, and what a host retains
 /// of its record publications builds on a document the newcomer does not hold.
-impl GovernanceMessages for crate::StatePeer {
+impl GovernanceMessages for tilo_peer_state::StatePeer {
     fn governance_messages(&self) -> Result<Vec<Vec<u8>>, String> {
         postcard::to_stdvec(&self.workspace_message())
             .map(|bytes| vec![bytes])
@@ -253,7 +160,7 @@ impl Listed<'_> {
 
     /// The workspace's governance as it stands now, as the messages a device
     /// takes it in by: what a joining device writes its own admission on top
-    /// of ([`crate::own_admission`]), and what a bootstrap carries.
+    /// of ([`tilo_peer_state::own_admission`]), and what a bootstrap carries.
     ///
     /// # Errors
     ///
@@ -292,7 +199,7 @@ pub struct Redeeming<'a> {
     pub proof_digest: [u8; 32],
     pub redemption: &'a VerifiedRedemption,
     /// The redeeming device's own admission, as the workspace changes it
-    /// signed ([`crate::own_admission::sign_own_admission`]), the name it
+    /// signed ([`tilo_peer_state::own_admission::sign_own_admission`]), the name it
     /// chose among them: the answering device passes them on unchanged.
     pub admission: &'a [Vec<u8>],
 }
@@ -398,17 +305,6 @@ pub fn request_digest(value: &impl Serialize) -> Result<[u8; 32], JoinError> {
         .map_err(|error| JoinError::new(error.to_string()))
 }
 
-/// The workspace an invitation names, read without trusting it: the workspace it
-/// names is then verified against what that workspace issued.
-pub fn invitation_workspace(
-    signed_invitation: &[u8],
-    now_ns: u64,
-) -> Result<WorkspaceId, JoinError> {
-    let join =
-        decode_and_verify_invitation(signed_invitation, None, &RevocationList::new(), now_ns)?;
-    Ok(join.grant().workspace_id)
-}
-
 /// The device key that issued `signed_invitation`, read once its signature
 /// holds: whose grant decides what the invitation admits.
 pub fn invitation_issuer(signed_invitation: &[u8], now_ns: u64) -> Result<[u8; 32], JoinError> {
@@ -423,12 +319,6 @@ pub enum Administered {
     Done(u64),
     /// Not asked before.
     New,
-}
-
-pub(crate) fn system_time(now_ns: u64) -> SystemTime {
-    SystemTime::UNIX_EPOCH
-        .checked_add(web_time::Duration::from_nanos(now_ns))
-        .unwrap_or(SystemTime::UNIX_EPOCH)
 }
 
 /// What a workspace's join log says of an invitation: whether it still keeps
@@ -593,7 +483,7 @@ impl JoinLog {
 
     /// [`Self::issue`] of an invitation that, when `makes_administrator`,
     /// also makes its holder an administrator: an Editor's invitation in the
-    /// layout that says so ([`crate::join::issue_administrator_invitation`]),
+    /// layout that says so ([`tilo_workspace_join::issue_administrator_invitation`]),
     /// naming `administrator`'s person as whom it is from. Whoever admits the
     /// holder checks that person may make administrators. The invitation
     /// names the device that signs it, so only a device the workspace lets
@@ -671,7 +561,7 @@ impl JoinLog {
             transport,
         };
         let signed_invitation = match request.inviter_name {
-            _ if makes_administrator => crate::join::issue_administrator_invitation(
+            _ if makes_administrator => tilo_workspace_join::issue_administrator_invitation(
                 grant.clone(),
                 // The person who asked, under the name they give: whom it is
                 // from is what an admitting member checks, and that is the
@@ -774,7 +664,7 @@ impl JoinLog {
                 recipient_user_public_key: record.grant.recipient_user_public_key,
                 invitee_name: record.grant.invitee_name.clone(),
                 expires_at_ns: record.grant.expires_at_ns,
-                administrator: crate::join::makes_administrator(&record.issued.signed_invitation),
+                administrator: tilo_workspace_join::makes_administrator(&record.issued.signed_invitation),
                 owner: record.grant.makes_owner(),
             })
             .collect::<Vec<_>>();
@@ -803,7 +693,7 @@ impl JoinLog {
     }
 
     /// The signed invitation a web link's secret names (its bearer,
-    /// [`crate::join::native::bearer_text`]), while it may still be redeemed
+    /// [`tilo_workspace_join::native::bearer_text`]), while it may still be redeemed
     /// at `now`: what the workspace answers whoever follows the link, before
     /// they are anyone it knows. Holding the secret is holding the
     /// invitation; redeeming it still checks for whom it was issued.
@@ -812,7 +702,7 @@ impl JoinLog {
         let record = self
             .invitations
             .iter()
-            .find(|record| crate::join::native::bears(&record.issued.signed_invitation, bearer))?;
+            .find(|record| tilo_workspace_join::native::bears(&record.issued.signed_invitation, bearer))?;
         self.open_invitation(record.issued.invite_id, now)
             .map(|(issued, _)| issued.signed_invitation)
     }
@@ -821,7 +711,7 @@ impl JoinLog {
     pub fn resolve_invitation(
         &self,
         workspace: &Listed<'_>,
-        reference: &crate::join::native::InvitationRef,
+        reference: &tilo_workspace_join::native::InvitationRef,
         device: &DeviceCert,
         remote_endpoint: [u8; 32],
         now: u64,
@@ -982,7 +872,7 @@ impl JoinLog {
     /// The request completed with a different proof or from another
     /// endpoint, its device is no longer a member, or the workspace moved on
     /// or the certificate it admitted ran out since
-    /// ([`crate::join::JOIN_COMPLETED_REFRESH`]).
+    /// ([`tilo_workspace_join::JOIN_COMPLETED_REFRESH`]).
     pub fn completed(
         &self,
         workspace: &Listed<'_>,
@@ -1027,7 +917,7 @@ impl JoinLog {
     /// # Errors
     ///
     /// The challenge was not issued here or lapsed
-    /// ([`crate::join::JOIN_PROOF_LAPSED`]), the proof is not the endpoint's
+    /// ([`tilo_workspace_join::JOIN_PROOF_LAPSED`]), the proof is not the endpoint's
     /// or does not verify, or the invitation is no longer redeemable.
     pub fn redeem(
         &self,
@@ -1254,7 +1144,7 @@ impl JoinLog {
         remote_endpoint: [u8; 32],
         request: &MembershipCompleteRequest,
         now: u64,
-    ) -> Result<(&MembershipChallengeRecord, crate::join::VerifiedMembership), JoinError> {
+    ) -> Result<(&MembershipChallengeRecord, tilo_workspace_join::VerifiedMembership), JoinError> {
         let issued = self
             .membership_challenges
             .iter()

@@ -108,9 +108,9 @@ pub(super) struct Issued {
 
 impl Issued {
     /// What the join log says of the invitation `invite_id`
-    /// ([`tilo_peer_state::join_log::Offer`]).
-    pub(super) fn offer(&self, invite_id: [u8; 32]) -> tilo_peer_state::join_log::Offer {
-        tilo_peer_state::join_log::Offer::of(
+    /// ([`crate::join_log::Offer`]).
+    pub(super) fn offer(&self, invite_id: [u8; 32]) -> crate::join_log::Offer {
+        crate::join_log::Offer::of(
             self.offered.get(&invite_id).copied(),
             self.redeemed.contains(&invite_id),
         )

@@ -133,7 +133,7 @@ pub(crate) fn own_admission_turn(
     // certificate name them.
     let name = name
         .filter(|name| !name.trim().is_empty())
-        .filter(|_| crate::join_log::names_its_person(own));
+        .filter(|_| crate::join::names_its_person(own));
     written(
         workspace,
         signed_on,
@@ -268,7 +268,7 @@ pub(crate) fn entry_admission_turn(
             let joined_as = name;
             let name = name
                 .filter(|name| !name.trim().is_empty())
-                .filter(|_| crate::join_log::names_its_person(own));
+                .filter(|_| crate::join::names_its_person(own));
             let admitted = peer
                 .governance_mut()
                 .admit_entered_member(own, digest, request_id, name, key, now)?;

@@ -287,7 +287,7 @@ impl StatePeer {
     /// A current member's device. What it writes into the workspace is admitted
     /// as far as its person's role and grants reach, as every receiver admits
     /// it (`workspace::membership`).
-    pub(crate) fn require_member_writer(
+    pub fn require_member_writer(
         &self,
         key: &dyn DeviceSigner,
         now: SystemTime,

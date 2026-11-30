@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use tilo_files::native::migration::Format;
-use tilo_peer_state::join_log::{
+use crate::join_log::{
     AdministrationRecord, InvitationEntry, JoinChallengeRecord, JoinCompletionRecord, JoinLog,
     MembershipChallengeRecord,
 };

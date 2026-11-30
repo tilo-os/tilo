@@ -20,7 +20,7 @@
 //!   the signature of the device that made it, since a page's link proves
 //!   nothing of its opener;
 //! - the join path: the workspace join exchange
-//!   ([`tilo_peer_state::join_answer::JoinAnswer`]), one request on each stream
+//!   ([`tilo_workspace_service::join_answer::JoinAnswer`]), one request on each stream
 //!   after the device proves itself on the first, whoever's it is, as anyone
 //!   may dial the join ALPN over iroh.
 

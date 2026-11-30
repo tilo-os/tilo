@@ -63,7 +63,7 @@ impl StatePeer {
     /// its invitation. The roster is the host's own, already verified, so it is not checked
     /// again here.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn joinable_through(&self, admitter: &DeviceCert, now: u64) -> Result<(), String> {
+    pub fn joinable_through(&self, admitter: &DeviceCert, now: u64) -> Result<(), String> {
         valid_origin(admitter.clone(), &self.core.revocations, now).map(drop)
     }
 

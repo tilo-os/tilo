@@ -233,7 +233,7 @@ impl Workspaces {
             recipient_user_public_key: Some(person),
             invitee_name: name,
             expires_at_ns: tilo_clock::unix_now_ns()
-                .saturating_add(tilo_peer_state::join_log::MAX_INVITATION_LIFETIME_NS),
+                .saturating_add(crate::join_log::MAX_INVITATION_LIFETIME_NS),
             inviter_name: None,
         };
         self.issue_for(workspace, administrator, request, false, None)
@@ -594,7 +594,7 @@ impl Workspaces {
     }
 
     /// Admit the verified `joins` to `workspace` in one governance change: the
-    /// shared admission ([`tilo_peer_state::join_answer::admit`]), each the
+    /// shared admission ([`crate::join_answer::admit`]), each the
     /// admission its own device signed, published before anyone hears their
     /// answer. People arriving together cost the workspace one write and one
     /// publication instead of one each, and each of those grows with the
@@ -617,7 +617,7 @@ impl Workspaces {
                 workspace,
                 &mut replica,
             );
-            let admitted = tilo_peer_state::join_answer::admit(&mut held, joins, now);
+            let admitted = crate::join_answer::admit(&mut held, joins, now);
             (admitted, held.committed)
         };
         if committed {
@@ -793,7 +793,7 @@ impl Workspaces {
         now: u64,
     ) -> Result<JoinBootstrap, CollaborationError> {
         let invitation = proof.challenge.signed_invitation.clone();
-        let issuer = tilo_peer_state::join_log::invitation_issuer(&invitation, now)?;
+        let issuer = crate::join_log::invitation_issuer(&invitation, now)?;
         let caller = Caller::invited(remote_endpoint, Invited { invitation, issuer });
         let workspace = proof.challenge.workspace_id;
         match self

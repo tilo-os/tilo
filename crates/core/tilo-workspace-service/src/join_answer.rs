@@ -1,24 +1,22 @@
 //! Answering the workspace-join exchange for a workspace this device holds.
 //!
-//! What differs between holders is only where a workspace lives and how a change
-//! to it becomes durable and reaches its members: a [`JoinWorkspaces`].
-//! Everything decided (which invitation a device redeems, what a challenge
+//! This device's [`Workspaces`] decide where a workspace lives and how a
+//! change to it becomes durable and reaches its members.
+//! Everything else (which invitation a device redeems, what a challenge
 //! binds, who is admitted, which certificate a member holds) is decided
 //! here, against the workspace's [`JoinLog`] and its committed governance, so
 //! a workspace is joined the same way whichever device answers.
 
-use crate::StatePeer;
-use crate::join::WorkspaceId;
-use crate::join::{
+use crate::workspaces::Workspaces;
+use tilo_peer_state::StatePeer;
+use tilo_workspace_join::WorkspaceId;
+use tilo_workspace_join::{
     JoinBootstrap, JoinChallengeRequest, JoinChallengeResponse, JoinCompleteRequest,
     JoinInspection, JoinTransportRequest, JoinTransportResponse, MembershipChallengeRequest,
     MembershipChallengeResponse, MembershipCompleteRequest,
 };
-use crate::join_log::{
-    JoinError, JoinLog, Listed, Redeeming, invitation_workspace, request_digest,
-};
-use collab_types::signer::DeviceSigner;
-use std::future::Future;
+use tilo_workspace_join::{JoinError, invitation_workspace};
+use crate::join_log::{JoinLog, Listed, Redeeming, request_digest};
 use std::time::{Duration, SystemTime};
 use tilo_delivery_protocol::workspace_join::WorkspaceJoinService;
 use tilo_user_identity::DeviceCert;
@@ -76,81 +74,9 @@ pub trait WorkspaceTxn {
     }
 }
 
-/// Where the workspaces a join is answered for live.
-pub trait JoinWorkspaces: Send + Sync {
-    /// This device's ownership of the key it signs the workspaces' governance with.
-    fn signer(&self) -> &dyn DeviceSigner;
-
-    /// Fresh randomness for a challenge.
-    fn nonce(&self) -> Result<[u8; 32], JoinError>;
-
-    /// Run `decide` on `workspace`, locked, then make what it staged durable
-    /// and send what it committed, and only then answer what `decide`
-    /// answered.
-    ///
-    /// # Errors
-    /// The workspace is not hosted here, `decide` refuses, or its change
-    /// cannot be made durable.
-    fn with_workspace<T: Send>(
-        &self,
-        workspace: &str,
-        decide: impl FnOnce(&mut dyn WorkspaceTxn) -> Result<T, JoinError> + Send,
-    ) -> impl Future<Output = Result<T, JoinError>> + Send;
-
-    /// Admit the device at `remote_endpoint` that proved `request` in one
-    /// change of its workspace, or answer again what its earlier, identical
-    /// request was answered: the workspace as the admission committed it.
-    /// `None` where the store leaves the admission to [`JoinAnswer`], which
-    /// decides it in [`Self::with_workspace`].
-    fn admit_completed(
-        &self,
-        remote_endpoint: [u8; 32],
-        request: &JoinCompleteRequest,
-        now: u64,
-    ) -> impl Future<Output = Option<Result<JoinBootstrap, JoinError>>> + Send {
-        let _ = (remote_endpoint, request, now);
-        std::future::ready(None)
-    }
-
-    /// Take `device`, which `workspace` removed, back onto its member list for the invitation
-    /// `signed_invitation` it brings, where this device issued that invitation and keeps its
-    /// person's root: the invitation is then that root's deliberate admission, and the change
-    /// clearing the mark is recorded as this device's. A device that keeps no root brings no
-    /// removed device back, whatever it invited, and a device that was not removed is left as it
-    /// is.
-    ///
-    /// # Errors
-    /// The readmission could not be written.
-    fn readmit_invited(
-        &self,
-        workspace: &str,
-        device: &tilo_user_identity::DeviceCert,
-        signed_invitation: &[u8],
-        now: u64,
-    ) -> impl Future<Output = Result<(), JoinError>> + Send {
-        let _ = (workspace, device, signed_invitation, now);
-        std::future::ready(Ok(()))
-    }
-
-    /// Whether this device's entry answered `device`, asking under `request_id`, at most a while
-    /// before `now`, that it may sign its own admission into `workspace`: the device is then
-    /// given the member list it signs on ([`JoinTransportRequest::EntryList`]), as the entry's
-    /// answer gave it before. A store that answers no entry answered none.
-    fn entry_answered(
-        &self,
-        workspace: &str,
-        device: &tilo_user_identity::DeviceCert,
-        request_id: [u8; 32],
-        now: u64,
-    ) -> bool {
-        let _ = (workspace, device, request_id, now);
-        false
-    }
-}
-
-/// The workspace-join exchange answered for the workspaces in `S`.
+/// The workspace-join exchange answered for this device's workspaces.
 #[derive(Clone, Debug)]
-pub struct JoinAnswer<S>(pub S);
+pub struct JoinAnswer(pub Workspaces);
 
 /// `now`, in nanoseconds since the Unix epoch, as a clock reading.
 fn at(now: u64) -> SystemTime {
@@ -238,7 +164,7 @@ pub fn admit(
     Ok(delivered)
 }
 
-impl<S: JoinWorkspaces> JoinAnswer<S> {
+impl JoinAnswer {
     /// Answer one workspace-join request from the device at
     /// `remote_endpoint`, its authenticated transport key.
     pub async fn answer(
@@ -265,7 +191,7 @@ impl<S: JoinWorkspaces> JoinAnswer<S> {
                 .await
                 .unwrap_or_else(refused)
         };
-        crate::member_list_since::trimmed(answered, heads)
+        tilo_peer_state::member_list_since::trimmed(answered, heads)
     }
 
     /// Decide one workspace-join request from the device at
@@ -379,7 +305,7 @@ impl<S: JoinWorkspaces> JoinAnswer<S> {
         request: JoinChallengeRequest,
         now: u64,
     ) -> Result<JoinTransportResponse, JoinError> {
-        let nonce = self.0.nonce()?;
+        let nonce = Workspaces::nonce()?;
         self.0
             .readmit_invited(
                 workspace,
@@ -399,7 +325,7 @@ impl<S: JoinWorkspaces> JoinAnswer<S> {
                     .governance()
                     .removed_from_member_list(&request.device_cert)
                 {
-                    return Err(JoinError::new(crate::REMOVED_DEVICE_REFUSED));
+                    return Err(JoinError::new(tilo_peer_state::REMOVED_DEVICE_REFUSED));
                 }
                 // The challenge is issued only once the invitation
                 // verified for the device at the authenticated
@@ -447,7 +373,7 @@ impl<S: JoinWorkspaces> JoinAnswer<S> {
         request: MembershipChallengeRequest,
         now: u64,
     ) -> Result<JoinTransportResponse, JoinError> {
-        let nonce = self.0.nonce()?;
+        let nonce = Workspaces::nonce()?;
         self.0
             .with_workspace(workspace, |workspace| {
                 // A further device of someone the workspace has in it
@@ -461,7 +387,7 @@ impl<S: JoinWorkspaces> JoinAnswer<S> {
                     .governance()
                     .removed_from_member_list(&request.device_cert)
                 {
-                    return Err(JoinError::new(crate::REMOVED_DEVICE_REFUSED));
+                    return Err(JoinError::new(tilo_peer_state::REMOVED_DEVICE_REFUSED));
                 }
                 let challenge =
                     log.membership_challenge(&hosted, remote_endpoint, request, nonce, now)?;
@@ -495,7 +421,7 @@ impl<S: JoinWorkspaces> JoinAnswer<S> {
     }
 }
 
-impl<S: JoinWorkspaces> JoinAnswer<S> {
+impl JoinAnswer {
     /// Resolve `reference`, an invitation to `workspace` this device issued, for the device
     /// `device_cert` names: the signed invitation, or why it is no longer available here.
     async fn resolve_invitation(
@@ -595,7 +521,7 @@ fn admit_member_device(
         .governance()
         .removed_from_member_list(&device)
     {
-        return Err(JoinError::new(crate::REMOVED_DEVICE_REFUSED));
+        return Err(JoinError::new(tilo_peer_state::REMOVED_DEVICE_REFUSED));
     }
     let mut candidate = workspace.hosted().peer.clone();
     if !candidate
@@ -620,7 +546,7 @@ fn admit_member_device(
 /// The workspace's current state for a member that proved its membership,
 /// with the row the device signed itself taken in first: a further device's,
 /// or a renewed certificate's in place of the one it replaces
-/// ([`crate::own_admission::sign_further_device_row`]), committed and sent
+/// ([`tilo_peer_state::own_admission::sign_further_device_row`]), committed and sent
 /// before the answer. No answering device writes a row for another.
 fn membership_complete(
     workspace: &mut dyn WorkspaceTxn,
@@ -634,10 +560,7 @@ fn membership_complete(
         .membership_complete(&workspace.hosted(), remote_endpoint, request, now)
 }
 
-impl<S> WorkspaceJoinService for JoinAnswer<S>
-where
-    S: JoinWorkspaces + Clone + std::fmt::Debug + 'static,
-{
+impl WorkspaceJoinService for JoinAnswer {
     async fn handle(
         &self,
         remote_endpoint: [u8; 32],

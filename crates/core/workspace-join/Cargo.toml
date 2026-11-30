@@ -45,6 +45,8 @@ tilo-member-types.workspace = true
 hex = { workspace = true }
 # Why a delegation is not usable.
 thiserror.workspace = true
+# A join answer's times, read the same on every target, the page's included.
+web-time = "1"
 
 [dev-dependencies]
 # Each signed invitation layout's kept bytes are read and written back by the

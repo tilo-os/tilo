@@ -1,4 +1,5 @@
 use super::*;
+pub(crate) use crate::fixture::{add_member_with, seeded};
 use automerge::{AutoCommit, ROOT, ReadDoc, transaction::Transactable};
 use collab_types::CommitNamed as _;
 use ed25519_dalek::{Signer as _, SigningKey};
@@ -986,28 +987,6 @@ pub(crate) fn add_editor(
     (cert, person)
 }
 
-/// Invite the person rooted at `root_seed`, with one device from
-/// `device_seed`, into `peer` as an Editor, signed by `authority`: their
-/// device key, certificate and person root.
-pub(crate) fn add_member_with(
-    peer: &mut StatePeer,
-    authority: &SigningKey,
-    now: SystemTime,
-    root_seed: u8,
-    device_seed: u8,
-) -> (SigningKey, DeviceCert, [u8; 32]) {
-    let (key, cert) = crate::fixture::device(root_seed, device_seed);
-    assert!(crate::fixture::join(
-        peer,
-        authority,
-        (&key, &cert),
-        device_seed,
-        now
-    ));
-    let person = cert.user_public_key;
-    (key, cert, person)
-}
-
 /// Redeem, with the key `key` that `cert` certifies, an invitation for its person that the
 /// owner's device `authority` issues at `now` (`seed` makes its nonces): whether the workspace
 /// took the key in.
@@ -1037,19 +1016,6 @@ fn redemption(
 ) -> crate::join::VerifiedRedemption {
     let (key, cert) = crate::fixture::device(root_seed, device_seed);
     crate::fixture::redeem(signed, (&key, &cert), request, now)
-}
-
-/// The owner's two devices, `a` hosting the workspace with one record seeded, `b` beside it.
-pub(crate) fn seeded() -> (StatePeer, SigningKey, SigningKey, DeviceCert, SystemTime) {
-    let (a, b) = (crate::fixture::device(1, 2), crate::fixture::device(1, 3));
-    let mut document = AutoCommit::new();
-    document.put(ROOT, "value", "native").unwrap();
-    document.commit_edit("fixture", "value", &a.1.user_public_key);
-    let peer = crate::fixture::Founding::by(&a)
-        .with([&b.1])
-        .seeding(crate::fixture::RECORD, document.save())
-        .peer();
-    (peer, a.0, b.0, b.1, crate::fixture::at())
 }
 
 #[test]
