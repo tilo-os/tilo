@@ -836,11 +836,20 @@ impl crate::Shared {
             .handle
             .read(|tree| tree.workspaces.iter().map(Workspace::id).collect());
         let mut opened = false;
+        // A workspace the person deleted is still listed and held by the daemon until its
+        // deletion lands there: showing it again would put back what the person said to delete.
+        // One the daemon refuses is shown again once it answers, as the person hears why.
+        let going: BTreeSet<WorkspaceId> = self
+            .deletions
+            .borrow()
+            .iter()
+            .map(|(workspace, _, _)| *workspace)
+            .collect();
         for listed in view.listed() {
             let Some(id) = WorkspaceId::parse(&listed.id) else {
                 continue;
             };
-            if view.holds(id) && !present.contains(&id) {
+            if view.holds(id) && !present.contains(&id) && !going.contains(&id) {
                 self.open_joined_workspace(&listed.id, &listed.name, Arrival::Listed);
                 opened = true;
             }
