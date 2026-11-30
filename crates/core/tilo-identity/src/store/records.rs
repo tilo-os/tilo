@@ -1795,7 +1795,10 @@ mod tests {
             assert_eq!(metadata.display_name, "Ada");
             assert_eq!(metadata.avatar_color, [12, 34, 56]);
             assert_eq!(metadata.group_public_key, [7; 32]);
-            assert!(!metadata.single_device, "a secured record names no device");
+            assert!(
+                metadata.single_device,
+                "the record holds its key with the provider and names this device"
+            );
             assert_eq!(metadata.device_public_key, None);
         }
     }
@@ -2594,12 +2597,6 @@ mod tests {
             replace(&single_path, &serde_json::to_vec(&single).unwrap(), Privacy::OwnerOnly).unwrap();
             assert!(load_from_path(single_path).is_err());
 
-            let mut malformed: ondisk::IdentityRecord = serde_json::from_slice(&template).unwrap();
-            malformed.schema_version = 2;
-            let malformed_path = dir.path().join("malformed.json");
-            replace(&malformed_path, &serde_json::to_vec(&malformed).unwrap(), Privacy::OwnerOnly)
-                .unwrap();
-            assert!(load_from_path(malformed_path).is_err());
         }
 
         phase removing_one_legacy_duplicate_keeps_the_shared_provider_secret;

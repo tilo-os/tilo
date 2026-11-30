@@ -514,8 +514,8 @@ test('a root this page writes and a root a computer keeps are the same record', 
   const record = JSON.parse(fixture);
   // The page reads the record a computer keeps: its root is the seed and public key inside.
   const {seed, publicKey} = rootOfPerson(record);
-  assert.deepEqual(seed, Uint8Array.from(record.threshold_identity.secret_bytes));
-  assert.deepEqual(publicKey, Uint8Array.from(record.threshold_identity.group_public_key));
+  assert.deepEqual(seed, Uint8Array.from(record.secret_bytes));
+  assert.deepEqual(publicKey, Uint8Array.from(record.group_public_key));
   // And writes it back byte for byte, so a tab's root and a computer's are one record.
   const written = JSON.stringify(personRecord({
     seed, publicKey, displayName: record.display_name, avatarColor: record.avatar_color, createdAt: record.created_at,

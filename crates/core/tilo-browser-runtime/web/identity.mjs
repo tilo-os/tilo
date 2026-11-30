@@ -380,7 +380,7 @@ export async function keptIdentity({storage} = {}) {
   const {idbStorage, readPerson} = await store();
   storage ??= idbStorage();
   const kept = await readPerson(storage);
-  return kept ? {rootPublicKey: hex(kept.record.threshold_identity.group_public_key)} : null;
+  return kept ? {rootPublicKey: hex(kept.record.group_public_key)} : null;
 }
 
 /**

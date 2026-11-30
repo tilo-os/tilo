@@ -502,14 +502,9 @@ export function personRecord({
     ...(photo ? {profile_photo: photo} : {}),
     display_name: String(displayName ?? '').trim(),
     avatar_color: [...avatarColor],
-    threshold_identity: {
-      single_device: true,
-      group_public_key: [...publicKey],
-      threshold: 1,
-      total_shares: 1,
-      share_index: 1,
-      secret_bytes: [...seed],
-    },
+    single_device: true,
+    group_public_key: [...publicKey],
+    secret_bytes: [...seed],
     created_at: createdAt,
     schema_version: 1,
   };
@@ -517,13 +512,12 @@ export function personRecord({
 
 /** The root an `IdentityRecord` keeps: `{seed, publicKey}`, 32 bytes each. */
 export function rootOfPerson(record) {
-  const identity = record?.threshold_identity;
-  if (!identity?.single_device
-    || !Array.isArray(identity.secret_bytes) || identity.secret_bytes.length !== 32
-    || !Array.isArray(identity.group_public_key) || identity.group_public_key.length !== 32) {
+  if (!record?.single_device
+    || !Array.isArray(record.secret_bytes) || record.secret_bytes.length !== 32
+    || !Array.isArray(record.group_public_key) || record.group_public_key.length !== 32) {
     throw new DeviceKeyError('person-corrupt', 'This browser keeps no single-device root');
   }
-  return {seed: Uint8Array.from(identity.secret_bytes), publicKey: Uint8Array.from(identity.group_public_key)};
+  return {seed: Uint8Array.from(record.secret_bytes), publicKey: Uint8Array.from(record.group_public_key)};
 }
 
 const readJson = async (storage, key) => {
