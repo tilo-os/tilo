@@ -11,7 +11,6 @@ use taffy::Size;
 use tilo_ui_app::app::driver::Driver;
 use tilo_ui_app::headless::*;
 use tilo_ui_app::kurbo::*;
-use tilo_ui_app::retained_present::*;
 use tilo_ui_app::testing::*;
 use tilo_ui_app::vello::*;
 use tilo_ui_app::widget::*;

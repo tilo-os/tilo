@@ -1510,7 +1510,6 @@ pub mod test_support {
     use std::time::*;
     use tilo_ui::automerge::*;
     use tilo_ui::kurbo::{Affine, Point, Rect};
-    use tilo_ui::retained_present::*;
     use tilo_ui::vello::Scene;
     use tilo_ui::widget::*;
     use tilo_ui_base::a11y::*;

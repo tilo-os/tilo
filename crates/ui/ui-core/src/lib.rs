@@ -198,7 +198,6 @@ pub mod widgets {
 }
 pub use tilo_lock::deferred;
 pub mod reader_hud;
-pub mod retained_present;
 /// Rich text as a component shows it: paragraphs with their marks, and how each reference in them reads
 /// (`ui.BlockEditor`'s value), the one model the runtime sends and the window draws.
 pub use tilo_ui_graph::rich;

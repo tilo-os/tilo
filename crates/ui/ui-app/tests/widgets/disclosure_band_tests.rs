@@ -8,7 +8,6 @@ use std::time::*;
 use tilo_ui_app::app::driver::Driver;
 use tilo_ui_app::headless::*;
 use tilo_ui_app::kurbo::*;
-use tilo_ui_app::retained_present::*;
 use tilo_ui_app::state::State;
 use tilo_ui_app::testing::*;
 use tilo_ui_app::time::testing::with_monotonic_time;

@@ -11,7 +11,6 @@ use tilo_ui_app::component_catalogue::TOOLKIT;
 use tilo_ui_app::component_testing::{Node, given, given_with_views, sample};
 use tilo_ui_app::headless::*;
 use tilo_ui_app::kurbo::*;
-use tilo_ui_app::retained_present::*;
 use tilo_ui_app::testing::*;
 use tilo_ui_app::vello::*;
 use tilo_ui_app::widget::ListRowProps;

@@ -12,7 +12,6 @@ use tilo_ui_app::application::{AppComponent, LaunchTarget, RestoreInput};
 use tilo_ui_app::headless::*;
 use tilo_ui_app::history_mode::{HistoryDefinition, HistoryPresentation, HistoryScopeDefinition};
 use tilo_ui_app::kurbo::*;
-use tilo_ui_app::retained_present::*;
 use tilo_ui_app::testing::*;
 use tilo_ui_app::vello::*;
 use tilo_ui_app::widget::*;
