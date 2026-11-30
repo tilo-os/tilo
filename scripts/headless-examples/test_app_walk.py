@@ -748,18 +748,29 @@ class TheRecordOfWhereACapabilityWent(unittest.TestCase):
                 self.assertRegex(key, r"^\S+ \S+#\S+$")
                 self.assertIsInstance(place, dict)
                 self.assertRegex(place.get("to", ""), r"^\S+ \S+#\S+$")
-                self.assertRegex(place.get("test", ""), r"^[^:]+:\d+$")
+                self.assertRegex(place.get("test", ""), r"^[^:]+(::\w+|:\d+)$")
 
     def test_every_named_test_is_in_the_repository(self):
+        """A test is named `path::function`, which stays right as the file around it changes;
+        `path:line`, which the next edit above it moves, is still read for the entries written
+        that way."""
         repo = HERE.parents[1]
         for key, place in walk.moved().items():
             with self.subTest(key=key):
-                path, line = place["test"].rsplit(":", 1)
+                test = place["test"]
+                path, _, name = test.partition("::")
+                if not name:
+                    path, _, name = test.rpartition(":")
                 where = repo / path
                 self.assertTrue(where.is_file(), f"{path} does not exist")
-                self.assertLessEqual(
-                    int(line), len(where.read_text().splitlines()),
-                    f"{path}:{line} is past the end")
+                text = where.read_text()
+                if name.isdigit():
+                    self.assertLessEqual(
+                        int(name), len(text.splitlines()), f"{test} is past the end")
+                else:
+                    self.assertTrue(
+                        re.search(rf"\bfn\s+{re.escape(name)}\b", text),
+                        f"{path} has no test {name}")
 
 
 class NamingAControl(unittest.TestCase):

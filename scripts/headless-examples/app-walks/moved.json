@@ -377,7 +377,7 @@
   },
   "so.tilo.tasks tasks.issues#share-link": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#share-link",
-    "test": "crates/lang/tilolang-service/tests/share.rs:70"
+    "test": "crates/lang/tilolang-service/tests/share.rs::every_resource_with_a_view_offers_its_link_and_the_host_mints_it"
   },
   "so.tilo.tasks tasks.issues#show-board": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Tasks#open-board",
@@ -505,7 +505,7 @@
   },
   "so.tilo.tasks tasks.tracker#share-link": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#share-link",
-    "test": "crates/lang/tilolang-service/tests/share.rs:70"
+    "test": "crates/lang/tilolang-service/tests/share.rs::every_resource_with_a_view_offers_its_link_and_the_host_mints_it"
   },
   "so.tilo.tasks tasks.tracker#show-board": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Tasks#open-board",
@@ -877,7 +877,7 @@
   },
   "so.tilo.terminal terminal.session#share-link": {
     "to": "so.tilo.terminal tl.so.tilo.terminal#share-link",
-    "test": "crates/lang/tilolang-service/tests/share.rs:70"
+    "test": "crates/lang/tilolang-service/tests/share.rs::every_resource_with_a_view_offers_its_link_and_the_host_mints_it"
   },
   "so.tilo.terminal terminal.session#stop": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Terminal#stop",
