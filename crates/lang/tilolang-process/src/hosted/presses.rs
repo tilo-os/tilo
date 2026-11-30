@@ -1,7 +1,8 @@
-//! Each press of the person's at the window is a call of its own: it has an invocation id, goes
-//! through the dispatch as the app's call of its own action, where it is admitted as the person
-//! whose press it was and kept as its `tilo.invocations` record, and runs here at once, in-process,
-//! under that id. What it writes is stamped with it, and the calls it makes continue it.
+//! Each press of the person's at the window is a call of its own: it has an invocation id, is
+//! told to the dispatch as the app's call of its own action before the action runs, where it is
+//! admitted as the person whose press it was and kept as its `tilo.invocations` record, and runs
+//! here at once, in-process, under that id. What it writes is stamped with it, and the calls it
+//! makes continue it.
 //!
 //! The dispatch hands the press back to this instance, which already ran it: the instance answers
 //! it with how it came out rather than running it again. A call the press made waits until then,
@@ -11,7 +12,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use tilo_actions::remote::InvokeRequest;
+use collaboration::CollabRequest;
+use tilo_actions::remote::{
+    InvokeArgument, InvokeRequest, RemoteActionMessage, RemoteActionTarget,
+};
 use tilo_actions::{ActionAddress, InvocationId, InvocationUpdate};
 use tilolang_tilo::instance::PressCalls;
 use tilolang_tilo::resources::ResourceStore;
@@ -151,6 +155,10 @@ impl Presses {
 pub(super) struct PressLine {
     pub store: ResourceStore,
     pub presses: Rc<RefCell<Presses>>,
+    /// The connection the press is announced on: the app's own, as the app's own call.
+    pub manager: Rc<RefCell<collaboration::CollaborationManager>>,
+    /// The app whose action the press runs.
+    pub app: String,
     /// The person at the window, whose press it is.
     pub person: String,
     /// Whether the instance has a dispatch to record a press with: a document on this device
@@ -158,7 +166,59 @@ pub(super) struct PressLine {
     pub recorded: bool,
 }
 
+impl PressLine {
+    /// Tell the dispatch the press `invocation` of the app's action at `address`, with
+    /// `argument`, is running: it is admitted as the person whose press it was and kept as its
+    /// invocation record. A press announces itself before the action it makes runs, so the call
+    /// exists at the device before what the action starts there names it.
+    pub(super) fn tell(
+        &self,
+        invocation: InvocationId,
+        address: &ActionAddress,
+        argument: InvokeArgument,
+    ) {
+        let request = InvokeRequest {
+            asks: false,
+            invocation,
+            target: RemoteActionTarget {
+                provider: tilo_actions::remote::OWN_PROVIDER.to_owned(),
+                address: address.clone(),
+            },
+            argument,
+            context: None,
+            // A press says nothing of a yes: where its action asks, the dispatch keeps it as its
+            // asked record, which only the person's answer on the system's confirm view approves.
+            confirmation: None,
+            revision: None,
+            on_behalf_of: None,
+            wait_ms: None,
+            appearance: None,
+            signed: None,
+        };
+        let message = RemoteActionMessage::Invoke(request);
+        let press = self.presses.borrow().serial(invocation);
+        tracing::debug!(
+            app = %self.app,
+            press = ?press,
+            %address.resource,
+            %address.action,
+            "announcing the person's press"
+        );
+        if let Err(error) = self
+            .manager
+            .borrow_mut()
+            .try_send(CollabRequest::RemoteAction { message, press })
+        {
+            tracing::warn!(app = %self.app, %error, "a press did not reach the dispatch");
+        }
+    }
+}
+
 impl PressCalls for PressLine {
+    fn announce(&self, press: InvocationId, address: &ActionAddress, argument: &InvokeArgument) {
+        self.tell(press, address, argument.clone());
+    }
+
     fn begin(&self, address: &ActionAddress) -> Option<InvocationId> {
         if !self.recorded {
             return None;

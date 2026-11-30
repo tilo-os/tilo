@@ -25,6 +25,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use serde_json::{Map, Value};
 use tilo_actions::remote::{
@@ -35,6 +36,11 @@ use tilo_actions::remote::{
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 
 use super::workspaces::ServiceWorkspaces;
+
+/// How long a job's start waits for the call that started it to reach the device: the process's
+/// action starts the job the moment it runs, and the press that made it the person's travels its
+/// own link here, behind whatever that link is still writing.
+const CALL_ARRIVES_WITHIN: Duration = Duration::from_secs(2);
 
 /// The device's engine jobs.
 pub struct DeviceJobs {
@@ -383,12 +389,18 @@ impl DeviceJobs {
     }
 
     /// Whom a job started under `invocation` acts as ([`JobEffects::actor`]): nobody under none.
+    /// A call on its way here is waited for a moment first ([`JobEffects::await_call`]): the
+    /// process's action starts its job over its own link, which can carry the start here before
+    /// the call the job is that person's press of.
     ///
     /// # Errors
     /// Why the job is refused.
     pub fn actor(&self, invocation: &str, workspace: &str, by: &str) -> Result<Value, String> {
         match self.effects() {
-            Some(effects) if !invocation.is_empty() => effects.actor(invocation, workspace, by),
+            Some(effects) if !invocation.is_empty() => {
+                effects.await_call(invocation, CALL_ARRIVES_WITHIN);
+                effects.actor(invocation, workspace, by)
+            }
             _ => Ok(Value::Null),
         }
     }

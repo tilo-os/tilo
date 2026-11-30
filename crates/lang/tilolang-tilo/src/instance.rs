@@ -2776,6 +2776,11 @@ impl Instance {
             let aref = action.as_ref()?;
             press::begin(self.press_calls.as_deref(), &host, &self.app, aref.acting())
         });
+        // The dispatch is told of the call before the action runs: a job the action starts names
+        // a call the device already has, rather than one still on its way there.
+        if let (Some(calls), Some((invocation, address, argument))) = (&self.press_calls, &press) {
+            calls.announce(*invocation, address, argument);
+        }
         let fired = view
             .borrow()
             .fire_held(key, name, value.as_ref(), gesture, held);

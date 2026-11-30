@@ -1492,6 +1492,9 @@ impl App {
         target: accesskit::NodeId,
         action: &tilo_ui_base::a11y::Action,
     ) -> Result<Option<(f64, f64)>, String> {
+        // An assistive activation is no input the compositor issued a serial for: the press
+        // this window last handled names another one, and a call it makes now claims none.
+        tilo_ui_base::press::unhandled();
         #[cfg(feature = "model")]
         let capture = self.begin_local_input_capture();
         let result = self.dispatch_local_a11y_action(target, action);

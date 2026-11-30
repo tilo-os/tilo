@@ -54,6 +54,14 @@ pub trait JobEffects: Send + Sync {
     /// The last live job of `invocation` ended.
     fn release(&self, invocation: &str);
 
+    /// Wait up to `within` for the invocation `invocation` to run here: a job its action starts
+    /// reaches the device before the call that started it may, the two on different links, so a
+    /// start decides nothing against a call the device has not been told of yet. Nothing by
+    /// default, and nothing once the call runs.
+    fn await_call(&self, invocation: &str, within: Duration) {
+        let _ = (invocation, within);
+    }
+
     /// Whom a job started under `invocation` acts as: its caller's member and name ([`vouched`]).
     ///
     /// # Errors
@@ -446,6 +454,37 @@ impl JobEffects for JobHandlers {
             self.inner.broker.hold_waited_jobs(invocation);
         } else {
             self.inner.broker.hold_jobs(invocation);
+        }
+    }
+
+    /// Wait up to `within` for the call to be admitted here, woken by every change of the
+    /// invocations this broker runs rather than by a clock: the app's action starts its job the
+    /// moment it runs, while the press that made it the person's is still on its way here.
+    fn await_call(&self, invocation: &str, within: Duration) {
+        let parsed = tilo_failure::ignored!(
+            "a job's invocation is the id its app's action wrote",
+            invocation.parse::<InvocationId>()
+        );
+        let Ok(invocation) = parsed else {
+            return;
+        };
+        let broker = &self.inner.broker;
+        if broker.running_peer(&invocation).is_some() {
+            return;
+        }
+        let Some(deadline) = tilo_clock::now().checked_add(within) else {
+            return;
+        };
+        let mut changes = broker.invocation_changes();
+        loop {
+            let left = deadline.saturating_duration_since(tilo_clock::now());
+            if left.is_zero() || broker.running_peer(&invocation).is_some() {
+                return;
+            }
+            // The engine host's thread is no runtime's own: the wait parks it until the call
+            // lands here, or the deadline comes.
+            let _ = tilo_rt::part()
+                .block_on(async { tokio::time::timeout(left, changes.changed()).await });
         }
     }
 

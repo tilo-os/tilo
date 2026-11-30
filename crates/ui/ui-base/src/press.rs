@@ -77,6 +77,13 @@ pub fn control() -> Option<crate::kurbo::Rect> {
 }
 
 /// Forget the newest input, so a test's press does not outlive it on a reused thread.
+/// The window is handling no press the compositor delivered: a call it makes now names none.
+/// An assistive activation is one such act: no input serial reaches the window with it, so it
+/// must not name the last press it handled.
+pub fn unhandled() {
+    pressing(None);
+}
+
 pub fn forget() {
     pressing(None);
 }

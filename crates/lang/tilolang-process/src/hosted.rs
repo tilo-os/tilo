@@ -2556,6 +2556,8 @@ impl Hosted {
         instance.set_press_calls(Rc::new(PressLine {
             store: store.clone(),
             presses: Rc::clone(&presses),
+            manager: connection.shared_manager(),
+            app: spec.app.clone(),
             person: spec.person.clone(),
             recorded: !connection.is_local(),
         }));
@@ -5009,6 +5011,8 @@ impl Hosted {
         PressLine {
             store: self.store.clone(),
             presses: Rc::clone(&self.presses),
+            manager: self.connection.shared_manager(),
+            app: self.spec.app.clone(),
             person: self.spec.person.clone(),
             recorded: !self.connection.is_local(),
         }
@@ -5020,9 +5024,8 @@ impl Hosted {
         use tilolang_tilo::instance::PressOutcome;
         let tilolang_tilo::instance::Pressed {
             invocation,
-            address,
-            argument,
             outcome,
+            ..
         } = pressed;
         let ran = match outcome {
             PressOutcome::Done(value) => PressRan::Done(output_of(&self.spec.app, &value)),
@@ -5041,56 +5044,22 @@ impl Hosted {
             },
             PressOutcome::Failed(why) => PressRan::Failed(Refused::new("action_failed", why)),
         };
-        self.announce_press(invocation, &address, argument);
+        // The press was announced before the action ran ([`PressCalls::announce`]).
         self.press_ran(invocation, ran);
     }
 
     /// Tell the dispatch the press `invocation` of the app's action at `address`, with `argument`,
     /// is running: it is admitted as the person whose press it was and kept as its invocation
     /// record, which what the press writes is read against. A press announces itself before it
-    /// runs, so a copy reading its changes knows the call that made them.
+    /// runs, so a copy reading its changes knows the call that made them, and a job the action
+    /// starts names a call the device has.
     fn announce_press(
         &self,
         invocation: tilo_actions::InvocationId,
         address: &ActionAddress,
         argument: tilo_actions::remote::InvokeArgument,
     ) {
-        let request = tilo_actions::remote::InvokeRequest {
-            asks: false,
-            invocation,
-            target: tilo_actions::remote::RemoteActionTarget {
-                provider: tilo_actions::remote::OWN_PROVIDER.to_owned(),
-                address: address.clone(),
-            },
-            argument,
-            context: None,
-            // A press says nothing of a yes: where its action asks, the dispatch keeps it as its
-            // asked record, which only the person's answer on the system's confirm view approves.
-            confirmation: None,
-            revision: None,
-            on_behalf_of: None,
-            wait_ms: None,
-            appearance: None,
-            signed: None,
-        };
-        let message = tilo_actions::remote::RemoteActionMessage::Invoke(request);
-        tracing::debug!(
-            app = self.spec.app,
-            press = ?self.presses.borrow().serial(invocation),
-            %address.resource,
-            %address.action,
-            "announcing the person's press"
-        );
-        if let Err(error) = self
-            .connection
-            .manager()
-            .try_send(CollabRequest::RemoteAction {
-                message,
-                press: self.presses.borrow().serial(invocation),
-            })
-        {
-            tracing::warn!(app = self.spec.app, %error, "a press did not reach the dispatch");
-        }
+        self.press_line().tell(invocation, address, argument);
     }
 
     /// The press `invocation` ran here as far as it runs now, to `ran`: it is answered with how

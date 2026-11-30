@@ -1,6 +1,8 @@
 //! A person's press of an app action is a call of its own: the host that runs the instance names
 //! it ([`PressCalls::begin`]) before the action runs, so what the action writes and the calls it
-//! makes are that call's, and hears how it went ([`Pressed`]) once it ran.
+//! makes are that call's, and hears how it went ([`Pressed`]) once it ran. The host also tells the
+//! dispatch of the call ([`PressCalls::announce`]) before the action runs, so a job its action
+//! starts names a call the device already has.
 
 use tilo_actions::remote::InvokeArgument;
 use tilo_actions::{ActionAddress, InvocationId};
@@ -15,6 +17,10 @@ pub trait PressCalls {
     /// writes and child calls are its own until [`Self::end`]. `None` when it runs as no call (a
     /// window with no dispatch to record it with).
     fn begin(&self, address: &ActionAddress) -> Option<InvocationId>;
+    /// Tell the dispatch the call [`Self::begin`] named, at the app's action `address` given
+    /// `argument`, is the person's press: said before the action runs, so what it starts on the
+    /// device names a call the device has.
+    fn announce(&self, press: InvocationId, address: &ActionAddress, argument: &InvokeArgument);
     /// The press [`Self::begin`] named ran as far as it runs now.
     fn end(&self);
 }
