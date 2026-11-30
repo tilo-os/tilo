@@ -1267,44 +1267,53 @@ fn a_sidebar_place_a_menu_command_and_a_row_are_pressed_by_their_keys_in_another
 /// The commands of a card's menu that run one action with another argument — Move to Todo,
 /// Move to Done — say apart what they do by that argument, and say the same after the window is
 /// opened again on the same workspace: what tells them apart is the status each moves to, never
-/// something of the session's.
+/// something of the session's. The card's menu opens by a right-click first, and by the card's
+/// identity after the restart.
 #[test]
 fn commands_of_one_action_say_apart_their_arguments_and_keep_them_after_a_restart() {
     let _settled = ui::motion::testing::settled();
     let storage = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("hosted-command-keys");
     let _ = std::fs::remove_dir_all(&storage);
+    // The board's card offers its moves in its own menu. A person opens it where the card is
+    // drawn; a screen reader, an agent or a walk opens it by what the card says it is.
     let moves = |session: &mut super::Session| {
-        let board = session
-            .window
-            .node_named("Board")
-            .expect("the window offers its board")
-            .0;
-        session
-            .window
-            .a11y_action(board, &ui::a11y::Action::Activate);
-        session.settle();
-        // The card offers its moves in its own menu, opened where a person opens it.
-        let Window::Harness(driver) = &mut session.window else {
-            panic!("the card is found where the driver draws it");
-        };
-        let card = driver
-            .inspection()
-            .root
-            .nodes()
-            .iter()
-            .find(|node| {
-                node.widget == "ListRow"
-                    && node
-                        .semantics
-                        .as_ref()
-                        .is_some_and(|access| access.answers_to("Water the plants"))
-            })
-            .map(|node| node.rect)
-            .expect("the board shows the card");
-        session
-            .window
-            .right_click_at(card[0] + card[2] / 2.0, card[1] + card[3] / 2.0);
-        session.settle();
+        if let Window::Live(_) = &session.window {
+            let board = session.identity_starting("Board");
+            session.press_identity(&board);
+            let card = session.identity_starting("Water the plants");
+            session.open_menu_of(&card);
+        } else {
+            let board = session
+                .window
+                .node_named("Board")
+                .expect("the window offers its board")
+                .0;
+            session
+                .window
+                .a11y_action(board, &ui::a11y::Action::Activate);
+            session.settle();
+            let Window::Harness(driver) = &mut session.window else {
+                panic!("the card is found where the driver draws it");
+            };
+            let card = driver
+                .inspection()
+                .root
+                .nodes()
+                .iter()
+                .find(|node| {
+                    node.widget == "ListRow"
+                        && node
+                            .semantics
+                            .as_ref()
+                            .is_some_and(|access| access.answers_to("Water the plants"))
+                })
+                .map(|node| node.rect)
+                .expect("the board shows the card");
+            session
+                .window
+                .right_click_at(card[0] + card[2] / 2.0, card[1] + card[3] / 2.0);
+            session.settle();
+        }
         (
             session.identity_starting("Move to Todo"),
             session.identity_starting("Move to Done"),
@@ -1337,7 +1346,7 @@ fn commands_of_one_action_say_apart_their_arguments_and_keep_them_after_a_restar
             "each still ends at the action it runs: {said:?}"
         );
     }
-    let mut again = super::Session::in_store(super::TASKS, "ada", &storage, Window::in_harness);
+    let mut again = super::Session::in_store(super::TASKS, "ada", &storage, Window::live);
     again.settle();
     assert_eq!(
         moves(&mut again),

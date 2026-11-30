@@ -152,7 +152,8 @@ pub trait A11yVisitor: Sized {
 /// The words a parent has for the child at `index` of its [`children`](Widget::children)
 /// ([`Widget::accessibility_child_name`], [`Widget::accessibility_child_description`]), said of
 /// `access`: its name where the child has none of it (or only found one, the value it shows), its
-/// description where the child describes nothing.
+/// description where the child describes nothing; and the menu the parent opens over it
+/// ([`Widget::offers_menu_over`]).
 pub fn with_slot_words(access: &mut AccessNode, slot: Option<&(&dyn Widget, usize)>) {
     let Some((parent, index)) = slot else {
         return;
@@ -165,6 +166,9 @@ pub fn with_slot_words(access: &mut AccessNode, slot: Option<&(&dyn Widget, usiz
     }
     if access.description.is_none() {
         access.description = parent.accessibility_child_description(*index);
+    }
+    if parent.offers_menu_over(*index) {
+        access.state.context_menu = true;
     }
 }
 
@@ -185,13 +189,15 @@ pub fn walk<const BOUND: bool, V: A11yVisitor>(
             let through = (children.len() == 1).then_some(slot).flatten();
             for (index, child) in children.into_iter().enumerate() {
                 // A widget with no node of its own still names the child it holds the words
-                // for (a field's body, named by its label); otherwise its one child takes the
-                // words its own parent has for it.
-                let slot = if w.accessibility_child_name(index).is_some() {
-                    Some((w, index))
-                } else {
-                    through
-                };
+                // for (a field's body, named by its label), and says of each child it opens a
+                // menu over that it has one; otherwise its one child takes the words its own
+                // parent has for it.
+                let slot =
+                    if w.accessibility_child_name(index).is_some() || w.offers_menu_over(index) {
+                        Some((w, index))
+                    } else {
+                        through
+                    };
                 walk::<BOUND, V>(v, child, slot, parent);
             }
         }

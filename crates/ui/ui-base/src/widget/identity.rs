@@ -540,6 +540,7 @@ decorator_trait! {
         fn lays_out_child(child_index: usize) -> bool;
         fn accessibility_child_description(child_index: usize) -> Option<String>;
         fn accessibility_child_name(child_index: usize) -> Option<String>;
+        fn offers_menu_over(child_index: usize) -> bool;
         fn child_path_name(child_index: usize) -> Option<String>;
         fn is_enabled() -> bool;
         fn ime_requires_deferred_ack() -> bool;

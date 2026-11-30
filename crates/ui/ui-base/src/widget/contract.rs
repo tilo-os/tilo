@@ -1082,6 +1082,14 @@ pub trait Widget {
         false
     }
 
+    /// Whether this widget opens a context menu over one retained [`children`](Widget::children)
+    /// entry (a context menu area around a card or a layout):
+    /// the child's node says it has a menu, so a screen reader, an agent or a walk opens it by the
+    /// child's identity, as a right-click on it does.
+    fn offers_menu_over(&self, _child_index: usize) -> bool {
+        false
+    }
+
     /// What describes one retained [`children`](Widget::children) entry to assistive technology, when
     /// this widget holds the words for it: a row's secondary line is its trailing switch's description.
     fn accessibility_child_description(&self, _child_index: usize) -> Option<String> {

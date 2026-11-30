@@ -954,10 +954,27 @@ impl tilo_ui_base::widget::Decorator for ContextMenuArea {
         self.content.as_mut()
     }
 
-    /// The area's node is its content's, which it does not rewrite: read as the content reads
-    /// its own, without its children (a list's rows).
+    /// The area's node is its content's, saying it has a menu: a screen reader, an agent or a
+    /// walk opens it by the node's identity, as a right-click does.
+    fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        let mut node = self.content.accessibility()?;
+        node.state.context_menu = true;
+        Some(node)
+    }
+
+    /// The area's children are its content's, and the menu opens over each of them: where the
+    /// content has no node of its own to say it (a layout), a card or a row inside says it has
+    /// the menu.
+    fn offers_menu_over(&self, child_index: usize) -> bool {
+        self.content.accessibility_root().is_none() && child_index < self.content.children().len()
+    }
+
+    /// [`Self::accessibility`]'s node read as the content reads its own, without its children (a
+    /// list's rows).
     fn accessibility_root(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
-        self.content.accessibility_root()
+        let mut node = self.content.accessibility_root()?;
+        node.state.context_menu = true;
+        Some(node)
     }
 
     fn accessibility_hidden(&self) -> bool {
@@ -1247,9 +1264,23 @@ impl tilo_ui_base::widget::Decorator for ContextMenuArea {
         {
             return self.activate(index, state, path);
         }
-        // Every other target is the content's, as it is without the menu.
-        self.content
+        // Every other target is the content's, as it is without the menu. The menu asked of the
+        // area's own node, where the content opens none itself (a list opens its row's), is the
+        // area's: it opens over the content, as the Menu key opens it. A part inside keeps its own
+        // (a field's text menu).
+        if self
+            .content
             .perform_semantic_action(target, action, state, path)
+        {
+            return true;
+        }
+        matches!(action, tilo_ui_base::a11y::Action::ShowContextMenu)
+            && self
+                .content
+                .accessibility_root()
+                .and_then(|node| node.action_target)
+                .is_some_and(|own| own == target)
+            && self.open_over(Widget::get_rect(self.content.as_ref()), None)
     }
 }
 
@@ -1446,6 +1477,48 @@ mod tests {
             ),
             Some(place),
             "the index names the picker, where it stands over the menu"
+        );
+    }
+
+    /// What the area stands around says it has a menu, so a screen reader, an agent or a walk
+    /// asks for it there: a card says it on its own node, and a layout with no node of its own
+    /// says it on what it holds.
+    #[test]
+    fn what_the_area_stands_around_says_it_has_a_menu() {
+        let entries = |_: Option<Point>| {
+            vec![MenuEntry::bound(
+                "Move to Done",
+                tilo_ui_controls::testing::bound_press("test:menu", "move"),
+            )]
+        };
+        let card = ContextMenuArea::new(
+            Box::new(tilo_ui_controls::widget::Button::new("card", "Card")),
+            entries,
+        );
+        let node = Widget::accessibility(&card).expect("the card is in the tree");
+        assert!(node.state.context_menu, "the card says it has a menu");
+        assert!(
+            !card.offers_menu_over(0),
+            "the card says it itself, not on what it holds"
+        );
+        let layout = ContextMenuArea::new(
+            Box::new(
+                tilo_ui_controls::widget::Container::new()
+                    .with_child(Box::new(tilo_ui_controls::widget::Button::new("a", "A"))),
+            ),
+            entries,
+        );
+        assert!(
+            Widget::accessibility(&layout).is_none(),
+            "a layout has no node of its own"
+        );
+        assert!(
+            layout.offers_menu_over(0),
+            "the control in the layout says it has the menu"
+        );
+        assert!(
+            !layout.offers_menu_over(1),
+            "the menu itself, standing over the content, has none"
         );
     }
 
