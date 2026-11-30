@@ -1716,7 +1716,7 @@ async fn a_keys_page_actions_ask_first_where_it_may_not_operate_them() {
         );
         let question = asked(&approver_actions, &approver_caller).await;
         assert_eq!(
-            question.name, action,
+            question.facts.name, action,
             "{action} is what they are asked about"
         );
         answer(

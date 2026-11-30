@@ -419,7 +419,7 @@ async fn a_computer_without_the_root_sets_up_its_disk_unlock_through_one_that_ke
             "the answered ask still waits on the laptop: {:?}",
             waiting
                 .iter()
-                .map(|asked| (&asked.name, &asked.facts.words))
+                .map(|asked| (&asked.facts.name, &asked.facts.words))
                 .collect::<Vec<_>>()
         );
         tokio::time::sleep(Duration::from_millis(20)).await;

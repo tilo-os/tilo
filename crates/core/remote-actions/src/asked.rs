@@ -1302,7 +1302,6 @@ impl Record {
             workspace: self.at.workspace.clone(),
             workspace_name: self.at.workspace.clone(),
             action: format!("{app}#{}", target.address.action),
-            name: facts.name.clone(),
             app,
             asked_at_ms: self.asked_at_ms,
             pressed: self.pressed.clone(),
@@ -1312,9 +1311,9 @@ impl Record {
     }
 }
 
-/// `facts` with the name its answer reads ([`answer_name`]). A row carries its facts flattened
-/// beside its own name, so the two are one key on the wire: facts that named no answer would
-/// otherwise write theirs empty over the row's, and the asking card's answer would read nothing.
+/// `facts` with the name its answer reads ([`answer_name`]). The row's facts are flattened into
+/// it, so its name is the row's one name on the wire: facts that named no answer would otherwise
+/// make the asking card's answer read nothing.
 fn named(facts: &AskedFacts, action: &str) -> AskedFacts {
     AskedFacts {
         name: answer_name(facts, action),
@@ -1487,7 +1486,8 @@ mod answer_name_tests {
     use tilo_actions::remote::asked::{Asked, RecordRef};
 
     /// A question the session asks with only its yes ("Allow", the network a program may reach):
-    /// the row a reader gets names its answer by that word, never by the empty name of its facts.
+    /// the row a reader gets names its answer by that word, never by the empty name it was asked
+    /// with.
     #[test]
     fn a_row_whose_facts_name_nothing_reads_its_answer_on_the_wire() {
         let facts = named(
@@ -1507,7 +1507,6 @@ mod answer_name_tests {
             workspace_name: "w".to_owned(),
             app: "so.tilo.discord".to_owned(),
             action: "so.tilo.discord#answer".to_owned(),
-            name: facts.name.clone(),
             asked_at_ms: 0,
             pressed: None,
             offers: Vec::new(),

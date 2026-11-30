@@ -235,8 +235,9 @@ pub struct AskedFacts {
     #[serde(default)]
     pub choices: Vec<String>,
     /// The action's name, as the person reads it on the answer that runs the call (`Add a
-    /// device`): the asking view names its answer with it, and a name the answer says alone.
-    /// Empty where the verb or the action's id names the answer.
+    /// device`), and the row's own name: the asking view names its answer with it, and a name
+    /// the answer says alone. Empty where the verb or the action's id names the answer, which
+    /// the row fills in from them.
     #[serde(default)]
     pub name: String,
     /// The action's verb alone (`set`), or the phrase it declares for always:
@@ -1043,8 +1044,6 @@ pub struct Asked {
     pub app: String,
     /// The action, `<app>#<action>`.
     pub action: String,
-    /// The action by its published label.
-    pub name: String,
     /// Since when it waits, in milliseconds since the Unix epoch.
     pub asked_at_ms: u64,
     #[serde(default)]
@@ -1074,11 +1073,11 @@ mod tests {
             workspace_name: "Acme".into(),
             app: "clocks".into(),
             action: "clocks#set-alarm".into(),
-            name: "Set alarm".into(),
             asked_at_ms: 9,
             pressed: None,
             offers: Vec::new(),
             facts: AskedFacts {
+                name: "Set alarm".into(),
                 verb: "set".into(),
                 plural: Some("alarms".into()),
                 ..AskedFacts::by(AskedBy::Agent(Named {
