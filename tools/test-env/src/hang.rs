@@ -44,6 +44,8 @@ pub const HANG_BOUND_ENV: &str = "TILO_TEST_HANG_BOUND_SECS";
 /// so the helper's message still comes first. Five minutes, because a machine running the whole
 /// suite is shared with every other check on it, and a test that starts a desktop there can spend
 /// two minutes merely getting its first frame — one that is progressing must not be called hung.
+/// A wait started so late that this bound would outlive the runner's own clock runs out with the
+/// runner's clock instead ([`hang_deadline`]), so the message comes first either way.
 pub const DEFAULT_HANG_BOUND: Duration = Duration::from_secs(300);
 
 const POLL_MIN: Duration = Duration::from_millis(1);
@@ -60,17 +62,94 @@ pub fn hang_bound() -> Duration {
     })
 }
 
+/// How long the ci profile's `slow-timeout` gives a test before nextest kills it: sixteen periods
+/// of thirty seconds, less ten for the report to be written. A wait that outlives this dies with
+/// the process and leaves no message at all, so a wait the bound says must fail still fails with
+/// its reason, however much of its test's patience the setup before it spent.
+const RUNNER_GIVES_UP: Duration = Duration::from_secs(470);
+
 pub fn hang_deadline() -> Instant {
-    Instant::now()
+    let now = Instant::now();
+    let suites = now
         .checked_add(hang_bound())
-        .expect("the hang bound fits in an Instant")
+        .expect("the hang bound fits in an Instant");
+    started()
+        .and_then(|started| started.checked_add(RUNNER_GIVES_UP))
+        .map_or(suites, |killed| suites.min(killed))
+}
+
+/// The time a wait started now may take: the suite's bound, no more than what is left of what the
+/// runner gives this test's process.
+fn left(deadline: Instant) -> Duration {
+    deadline.saturating_duration_since(Instant::now())
+}
+
+/// When this test's process started, where the system says: `/proc` keeps the process's own age,
+/// and the runner's clock starts with the process, not with the test's first wait. Nothing says
+/// it when no runner gives a test a clock of its own: a test run by hand waits as long as the
+/// bound is, a debugger included.
+#[cfg(target_os = "linux")]
+fn started() -> Option<Instant> {
+    static STARTED: OnceLock<Option<Instant>> = OnceLock::new();
+    *STARTED.get_or_init(|| {
+        // Nextest starts each test in a process of its own and kills it at the profile's
+        // `slow-timeout`. Any other runner, and a test binary started by hand, keeps the bound
+        // alone.
+        std::env::var_os("NEXTEST_RUN_ID")?;
+        let age = std::fs::read_to_string("/proc/self/stat")
+            .ok()
+            .and_then(|stat| {
+                // The process's name stands in parentheses and may hold anything, spaces and
+                // parentheses included: the fields after it start at its last `)`.
+                let (_, fields) = stat.rsplit_once(')')?;
+                let ticks: u64 = fields.split_whitespace().nth(19)?.parse().ok()?;
+                let uptime = std::fs::read_to_string("/proc/uptime").ok()?;
+                let field = uptime.split_whitespace().next()?;
+                let (whole, fraction) = field.split_once('.').unwrap_or((field, ""));
+                let mut milliseconds = [b'0'; 3];
+                for (slot, digit) in milliseconds.iter_mut().zip(fraction.bytes()) {
+                    *slot = digit;
+                }
+                let uptime_ms = whole
+                    .parse::<u64>()
+                    .ok()?
+                    .saturating_mul(1_000)
+                    .saturating_add(std::str::from_utf8(&milliseconds).ok()?.parse().ok()?);
+                // SAFETY: sysconf reads a constant of the system, and this name is one of its own.
+                let per_second = unsafe { libc::sysconf(libc::_SC_CLK_TCK) };
+                let per_second = u64::try_from(per_second).ok().filter(|rate| *rate > 0)?;
+                let born_ms = ticks
+                    .saturating_mul(1_000)
+                    .checked_div(per_second)
+                    .unwrap_or(0);
+                Some(Duration::from_millis(uptime_ms.saturating_sub(born_ms)))
+            })?;
+        Instant::now().checked_sub(age)
+    })
+}
+
+/// Nothing here says when this process started: waits keep the suite's bound alone.
+#[cfg(not(target_os = "linux"))]
+const fn started() -> Option<Instant> {
+    None
 }
 
 #[track_caller]
-fn hung(what: &dyn Display) -> ! {
+fn hung(what: &dyn Display, deadline: Instant) -> ! {
+    let suites = hang_bound();
+    // Whether the runner's clock, rather than the suite's bound, is what the wait ran out of:
+    // then no bound the environment sets reaches past the runner.
+    let capped = started()
+        .and_then(|started| started.checked_add(RUNNER_GIVES_UP))
+        .is_some_and(|killed| killed <= deadline);
+    assert!(
+        !capped,
+        "gave up waiting for {what}: this test has used the time the runner gives it before it is \
+         killed ({RUNNER_GIVES_UP:?}), and a wait that must fail says so before then (set \
+         {HANG_BOUND_ENV} to a smaller bound to find where it stops sooner)"
+    );
     panic!(
-        "gave up waiting for {what} after {:?}; it looks hung (set {HANG_BOUND_ENV} to wait longer)",
-        hang_bound()
+        "gave up waiting for {what} after {suites:?}; it looks hung (set {HANG_BOUND_ENV} to wait longer)"
     )
 }
 
@@ -91,7 +170,7 @@ pub fn wait_for<T>(what: impl Display, mut probe: impl FnMut() -> Option<T>) -> 
         }
         let now = Instant::now();
         if now >= deadline {
-            hung(&what);
+            hung(&what, deadline);
         }
         thread::sleep(pause.min(deadline.saturating_duration_since(now)));
         pause = pause.saturating_mul(2).min(POLL_MAX);
@@ -123,9 +202,10 @@ pub fn wait_for_within<T>(
 
 #[track_caller]
 pub fn recv<T>(what: impl Display, receiver: &Receiver<T>) -> T {
-    match receiver.recv_timeout(hang_bound()) {
+    let deadline = hang_deadline();
+    match receiver.recv_timeout(left(deadline)) {
         Ok(value) => value,
-        Err(RecvTimeoutError::Timeout) => hung(&what),
+        Err(RecvTimeoutError::Timeout) => hung(&what, deadline),
         Err(RecvTimeoutError::Disconnected) => {
             panic!("every sender was dropped while waiting for {what}")
         }
@@ -162,11 +242,12 @@ pub fn exited(what: impl Display, pid: u32) {
         events: libc::POLLIN,
         revents: 0,
     };
-    let timeout = i32::try_from(hang_bound().as_millis()).unwrap_or(i32::MAX);
+    let deadline = hang_deadline();
+    let timeout = i32::try_from(left(deadline).as_millis()).unwrap_or(i32::MAX);
     loop {
         // SAFETY: one valid pollfd, which outlives the call.
         match unsafe { libc::poll(&raw mut poll, 1, timeout) } {
-            0 => hung(&what),
+            0 => hung(&what, deadline),
             -1 if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {}
             -1 => panic!("waiting for {what}: {}", std::io::Error::last_os_error()),
             _ => return,
