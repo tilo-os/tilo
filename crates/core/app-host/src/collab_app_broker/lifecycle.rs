@@ -115,10 +115,7 @@ pub(crate) fn spawn_configured(
                     let quit = Arc::clone(&quit);
                     let socket_path = socket_path_for_thread.clone();
                     tilo_rt::panic_boundary::isolate(move || {
-                        let rt = match tokio::runtime::Builder::new_current_thread()
-                            .enable_all()
-                            .build()
-                        {
+                        let rt = match local_set_runtime(&quit) {
                             Ok(rt) => rt,
                             Err(e) => {
                                 tracing::warn!(
@@ -189,48 +186,81 @@ pub(super) async fn sleep_until(deadline: Option<std::time::Instant>) {
     }
 }
 
-/// Say where the broker's local set waits: a task of its own beats five times a second, and a
-/// thread beside it dumps every thread of the daemon when the beat stops for long. A call the
-/// daemon owes an answer for is not always the one that parks the set: this names the set's own
-/// stall, wherever it is.
-fn beat_beside_the_local_set(quit: &Arc<std::sync::atomic::AtomicBool>) {
-    /// How often the local set says it still runs.
-    const BEAT: Duration = Duration::from_millis(250);
-    /// How often the thread beside it looks.
+/// The runtime of the thread that drives the local set: one thread, its rests watched ([`BusySince`]) without waking it.
+fn local_set_runtime(quit: &Arc<AtomicBool>) -> std::io::Result<tokio::runtime::Runtime> {
+    let busy = BusySince::watched(quit);
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .on_thread_park({
+            let busy = Arc::clone(&busy);
+            move || busy.parked()
+        })
+        .on_thread_unpark(move || busy.unparked())
+        .build()
+}
+
+/// Since when the local set has run without resting: `None` while its thread is parked,
+/// waiting for something to arrive. Its runtime says so as it parks and wakes, so an idle set is
+/// never woken to tell it, and a thread beside it reads it. A call the daemon owes an answer for
+/// is not always the one that parks the set: this names the set's own stall, wherever it is.
+struct BusySince(std::sync::Mutex<Option<std::time::Instant>>);
+
+impl BusySince {
+    /// How often the thread beside the set looks.
     const WATCH: Duration = Duration::from_secs(1);
-    /// How long the beat may stop before the daemon says where it waits.
+    /// How long the set may run without resting before the daemon says where every thread waits.
     const STALLED: Duration = Duration::from_secs(4);
-    let beat = Arc::new(std::sync::Mutex::new(tilo_clock::now()));
-    {
-        let beat = Arc::clone(&beat);
-        tokio::task::spawn_local(async move {
-            loop {
-                *beat
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = tilo_clock::now();
-                tokio::time::sleep(BEAT).await;
-            }
-        });
+
+    /// A set's record, and a thread beside it that dumps every thread of the daemon once the set
+    /// has run without resting for [`Self::STALLED`]. The thread ends with the runtime that keeps
+    /// the record, or when the thread is asked to quit.
+    fn watched(quit: &Arc<std::sync::atomic::AtomicBool>) -> Arc<Self> {
+        let busy = Arc::new(Self(std::sync::Mutex::new(Some(tilo_clock::now()))));
+        let watched = Arc::downgrade(&busy);
+        let quit = Arc::clone(quit);
+        let watching = std::thread::Builder::new()
+            .name("tilo-broker-watch".to_owned())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(Self::WATCH);
+                    let Some(busy) = watched.upgrade() else {
+                        return;
+                    };
+                    if quit.load(std::sync::atomic::Ordering::Acquire) {
+                        return;
+                    }
+                    if busy.since().is_some_and(|since| {
+                        tilo_clock::now().saturating_duration_since(since) >= Self::STALLED
+                    }) {
+                        crate::shell::dumped_stall("the broker's local set has not moved");
+                    }
+                }
+            });
+        if let Err(error) = watching {
+            tracing::warn!(%error, "the broker's local set has no thread beside it to say where it waits");
+        }
+        busy
     }
-    let quit = Arc::clone(quit);
-    let watched = std::thread::Builder::new()
-        .name("tilo-broker-watch".to_owned())
-        .spawn(move || {
-            loop {
-                std::thread::sleep(WATCH);
-                if quit.load(std::sync::atomic::Ordering::Acquire) {
-                    return;
-                }
-                let last = *beat
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if tilo_clock::now().saturating_duration_since(last) >= STALLED {
-                    crate::shell::dumped_stall("the broker's local set has not moved");
-                }
-            }
-        });
-    if let Err(error) = watched {
-        tracing::warn!(%error, "the broker's local set has no thread beside it to say where it waits");
+
+    fn since(&self) -> Option<std::time::Instant> {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn parked(&self) {
+        *self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+    }
+
+    fn unparked(&self) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get_or_insert_with(tilo_clock::now);
     }
 }
 
@@ -302,7 +332,6 @@ pub(super) async fn serve_broker_thread(
     // an input announces a change or a registered expiry comes due, not on a
     // clock. The watch wakes this turn for the first announcement
     // after it is armed; the schedule coalesces the rest.
-    beat_beside_the_local_set(&quit);
     let policy_turn = Arc::new(tokio::sync::Notify::new());
     let policy_watch = {
         let turn = Arc::clone(&policy_turn);
