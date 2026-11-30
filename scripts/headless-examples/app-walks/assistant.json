@@ -56,7 +56,7 @@
         {"do": ["tilo.models", "models", "set-default", {"provider": {"served": "provider.id"}, "model": "fake-model"}]},
         {"must": {"see": ["Your Fake API key", "Use this key"], "within": 20}},
         {"click_any": [{"prefix": "Your Fake API key"}]},
-        {"type": "sk-fake"},
+        {"type": "sk-fake-api-walk"},
         {"click_any": [{"prefix": "Use this key"}]},
         {"must": {"see": ["Your assistant is almost ready", "Set up the assistant"], "within": 20}},
         {"click_any": [{"prefix": "Set up the assistant"}]},
@@ -78,18 +78,18 @@
         {"type": "What can you do?"},
         {"key": "Enter"},
         {"must": {"see": ["What can you do?"], "within": 20}},
-        {"must": {"see": ["fake-model"], "within": 90}}
+        {"must": {"see": [{"prefix": "[OpenAI fake-model] You said: What can you do?"}], "within": 90}}
       ],
       "budget_ms": 120000
     },
     {
       "id": "act",
-      "said": "Ask for a task: the answer shows the step it took and the app it acted in",
+      "said": "Ask for a task: the assistant makes it in Tasks and answers that it is done",
       "ops": [
         {"click_any": [{"prefix": "Ask your assistant"}]},
         {"type": "do tilo_do {\"path\": \"so.tilo.tasks#new_task\", \"args\": {\"title\": \"Buy milk\"}}"},
         {"key": "Enter"},
-        {"must": {"see": ["Tasks"], "within": 90}}
+        {"must": {"see": [{"prefix": "[OpenAI fake-model] Done: "}], "within": 90}}
       ],
       "dark": true,
       "budget_ms": 120000
