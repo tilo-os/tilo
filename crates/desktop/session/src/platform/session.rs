@@ -670,9 +670,11 @@ impl Session {
         // What Super alone means is read where every input arrives once, and answered on the
         // session's own pass.
         compositor.set_super_tap(Rc::clone(&super_tap));
-        // What the services take in wakes the loop instead of waiting for
-        // its next pass.
-        options.wake.bind(compositor.waker());
+        // The session's one wake: what anything off the loop hands it — a service, a search
+        // source, a setting, a control socket — wakes the loop and asks for the whole pass, the
+        // desktop's included, instead of waiting for whichever event comes next.
+        let woken = desktop.waking(compositor.waker());
+        options.wake.bind(woken.clone());
         // So does a command queued on the desktop's handle — an app's open among them: its pass is
         // one of the session's, and the window it asks for starts on that pass.
         desktop.wake_loop_with(options.wake.handle());
@@ -1160,7 +1162,7 @@ impl Session {
         // session is locked.
         let lock_layer = Rc::new(RefCell::new(crate::lock_screen::LockLayer::new(
             options.scale,
-            compositor.waker(),
+            woken.clone(),
             &options.person,
         )));
         compositor.add_surface(lock_layer.clone());
@@ -2369,7 +2371,7 @@ impl Session {
                     || captures.as_ref().is_some_and(|captures| captures(input))
             })));
         }
-        let loop_wake = compositor.waker();
+        let loop_wake = woken;
         // Signing in does not change the login screens; what the person
         // changes here afterwards does, where they let it follow.
         let comforts = options.machine.is_owned().then(|| {

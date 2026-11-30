@@ -1096,3 +1096,59 @@ fn the_socket_says_a_secret_is_on_the_clipboard_and_never_its_text() {
         clipboard(&mut session)
     );
 }
+
+/// An idle session answers its control socket at once: what a connection asks wakes the
+/// session's own loop, parked with nothing of its own due, and the pass it brings answers it.
+/// Every op once timed out on a dev session that had gone quiet.
+#[test]
+fn an_idle_session_answers_its_control_socket_at_once() {
+    use std::io::Write as _;
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let root = private_home();
+    let socket = root.path().join("test-control.sock");
+    let mut session = session_showing(shell(&[(20, "Alpha")]), &socket);
+    ask(&mut session, &socket, &json!({"op": "windows"}));
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stopping = std::sync::Arc::clone(&stop);
+    let waker = session.compositor().waker();
+    let (began, first_turn) = std::sync::mpsc::channel::<()>();
+    let asking = socket.clone();
+    let asker = std::thread::spawn(move || {
+        first_turn.recv().expect("the loop runs");
+        // The loop parks once its first turn is drawn: the ask comes to a loop that waits.
+        std::thread::sleep(Duration::from_millis(300));
+        let mut stream = UnixStream::connect(&asking).expect("the test-control socket");
+        stream
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .expect("a read timeout");
+        let asked = std::time::Instant::now();
+        stream
+            .write_all(b"{\"op\":\"windows\"}\n")
+            .expect("the socket reads");
+        let mut line = String::new();
+        let answered = BufReader::new(stream).read_line(&mut line);
+        let took = asked.elapsed();
+        stopping.store(true, std::sync::atomic::Ordering::Release);
+        waker.wake_by_ref();
+        (answered.map(|_| line), took)
+    });
+    let mut began = Some(began);
+    session
+        .run(|_| {
+            if let Some(began) = began.take() {
+                let _ = began.send(());
+            }
+            stop.load(std::sync::atomic::Ordering::Acquire)
+        })
+        .expect("the session's loop runs");
+    let (answer, took) = asker.join().expect("the asking thread");
+    let answer = answer.expect("the socket answered");
+    assert!(
+        answer.contains("\"windows\""),
+        "the op is answered: {answer}"
+    );
+    assert!(
+        took < Duration::from_millis(100),
+        "an idle session answered its control socket in {took:?}"
+    );
+}

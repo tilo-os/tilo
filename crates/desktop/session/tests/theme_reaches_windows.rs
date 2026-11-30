@@ -126,6 +126,7 @@ fn switched(device: &Device, switch: &tilo_actions::remote::RemoteActionTarget, 
     let before = settled(device);
     let asked = Instant::now();
     let answer = device.act_wait(switch, &json!({ "on": on }));
+    let acted = asked.elapsed();
     assert!(
         answer.get("err").is_none(),
         "the person switches dark mode {on}: {answer}"
@@ -141,8 +142,12 @@ fn switched(device: &Device, switch: &tilo_actions::remote::RemoteActionTarget, 
              {on}; its session last said:\n{}",
             device.diagnostic()
         );
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(5));
     }
+    eprintln!(
+        "dark mode {on} reached {APP}'s window frame in {:?} (the action answered in {acted:?})",
+        asked.elapsed()
+    );
     look(device, if on { "dark" } else { "light" })
 }
 

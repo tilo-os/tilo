@@ -310,6 +310,12 @@ impl Session {
         // the daemon in the pass that took it.
         self.shared.follow_telling();
         steps.step("notifications");
+        // A search a source still owes rows is looked at by the desktop's pass, where its palette
+        // takes in an answer or stops waiting on a source that has waited long enough: the loop's
+        // own clock brings this pass ([`search_poll`]), and nothing else asks for the desktop's.
+        if self.shared.handle.search_expecting() {
+            self.shared.desktop.ask();
+        }
         // What Super alone asked for: the search of a tap, and the keys a hold shows or takes
         // away, before the pass that runs the chord ending them.
         self.shared.follow_super_tap(self.compositor.locked());

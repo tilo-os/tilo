@@ -145,6 +145,23 @@ impl Desktop {
     }
 }
 
+/// [`ShellDesktop::waking`]: asks for the desktop's pass, then wakes the loop that runs it.
+struct Asking {
+    asked: Arc<AtomicBool>,
+    loop_waker: std::task::Waker,
+}
+
+impl std::task::Wake for Asking {
+    fn wake(self: Arc<Self>) {
+        self.wake_by_ref();
+    }
+
+    fn wake_by_ref(self: &Arc<Self>) {
+        self.asked.store(true, Ordering::Release);
+        self.loop_waker.wake_by_ref();
+    }
+}
+
 /// The desktop under every window; a clone is the same desktop.
 #[derive(Clone)]
 pub struct ShellDesktop {
@@ -203,6 +220,19 @@ impl ShellDesktop {
             .loop_wake
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(wake);
+    }
+
+    /// The session's one wake: `loop_waker` woken, and the desktop's next pass asked for. What
+    /// wakes the loop has something for it — a search source's answer, a setting, a control
+    /// socket's ask, an app's answer — and the desktop's pass is where the shell takes most of it
+    /// up (the palette merging an answer among them), so a wake that only woke the loop left it
+    /// for whichever command asked for the desktop next.
+    #[must_use]
+    pub fn waking(&self, loop_waker: std::task::Waker) -> std::task::Waker {
+        std::task::Waker::from(Arc::new(Asking {
+            asked: Arc::clone(&self.desktop.borrow().asked),
+            loop_waker,
+        }))
     }
 
     /// The desktop's policy, for everything else a session drives on it
