@@ -206,10 +206,8 @@ impl<'a> DropZoneFace<'a> {
 
 /// A retained drop zone.
 pub struct DropZone {
+    props: DropZoneProps,
     id: String,
-    title: String,
-    message: Option<String>,
-    icon: Icon,
     action: Option<Button>,
     action_node: Option<NodeId>,
     on_files: Option<Box<dyn FnMut(Vec<PathBuf>)>>,
@@ -223,10 +221,11 @@ pub struct DropZone {
 impl DropZone {
     pub fn new(id: impl Into<String>, title: impl Into<String>) -> Self {
         Self {
+            props: DropZoneProps {
+                title: title.into(),
+                ..DropZoneProps::default()
+            },
             id: id.into(),
-            title: title.into(),
-            message: None,
-            icon: Icon::Download,
             action_node: None,
             on_files: None,
             action: None,
@@ -241,13 +240,13 @@ impl DropZone {
     /// See [`DropZoneFace::message`].
     #[must_use]
     pub fn message(mut self, message: impl Into<String>) -> Self {
-        self.message = Some(message.into());
+        self.props.message = Some(message.into());
         self
     }
 
     #[must_use]
     pub fn icon(mut self, icon: Icon) -> Self {
-        self.icon = icon;
+        self.props.icon = Some(icon);
         self
     }
 
@@ -278,10 +277,10 @@ impl DropZone {
     }
 
     fn face(&self) -> DropZoneFace<'_> {
-        let mut face = DropZoneFace::new(&self.title)
-            .icon(self.icon)
+        let mut face = DropZoneFace::new(&self.props.title)
+            .icon(self.props.icon.unwrap_or(Icon::Download))
             .drag_over(self.drag_over);
-        if let Some(message) = &self.message {
+        if let Some(message) = &self.props.message {
             face = face.message(message);
         }
         face
@@ -504,8 +503,8 @@ impl Widget for DropZone {
 
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
         use tilo_ui_base::{a11y::AccessNode, a11y::Role};
-        let mut node = AccessNode::new(Role::Group).with_name(self.title.clone());
-        if let Some(message) = &self.message {
+        let mut node = AccessNode::new(Role::Group).with_name(self.props.title.clone());
+        if let Some(message) = &self.props.message {
             node = node.with_description(message.clone());
         }
         Some(node)
