@@ -20,7 +20,7 @@ use tilo_session::AppSocket;
 const LOCK: &str = "lock";
 
 /// What the screen says when a password did not unlock.
-pub(super) const WRONG_PASSWORD: &str = "That password did not unlock. Try again.";
+pub(super) const WRONG_PASSWORD: &str = "wrong_password";
 
 /// One display's refresh, while waiting for the lock screen to draw.
 const REFRESH: Duration = Duration::from_millis(16);
@@ -308,15 +308,16 @@ fn a_password_typed_into_the_lock_screen_unlocks_the_session() {
     );
 
     // A wrong password is refused, and the screen goes on showing it. The screen says it is
-    // checking while the answer is on its way.
-    for keycode in spelled("wrong") {
+    // checking while the answer is on its way. The word typed shares no letters with the refusal
+    // the reading carries ("wrong password"), so finding it there would be a leak.
+    for keycode in spelled("omega") {
         tap(&mut session, keycode);
     }
     tap(&mut session, ENTER);
     pump(&mut session, &mut [], |session, _| {
         let reading = session.read(LOCK).expect("the session publishes the lock");
         assert!(
-            !reading.to_string().contains("wrong"),
+            !reading.to_string().contains("omega"),
             "the password the person typed is in no reading the session publishes: {reading}"
         );
         reading["checking"] == true
@@ -325,7 +326,7 @@ fn a_password_typed_into_the_lock_screen_unlocks_the_session() {
     let mut leaked = false;
     pump(&mut session, &mut [], |session, _| {
         let reading = session.read(LOCK).expect("the session publishes the lock");
-        leaked |= reading.to_string().contains("wrong");
+        leaked |= reading.to_string().contains("omega");
         reading["error"].as_str() == Some(WRONG_PASSWORD)
     });
     assert!(

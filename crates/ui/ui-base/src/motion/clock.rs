@@ -79,9 +79,8 @@ pub fn pin_frame() -> PinnedFrame {
     PinnedFrame(FRAME_AT.with(|cell| cell.replace(Some(at))))
 }
 
-/// [`pin_frame`] at `at`: a test steps a gesture through frames at the pace a display presents them,
-/// without sleeping.
-#[cfg(any(test, feature = "test-support"))]
+/// [`pin_frame`] at `at`: a capture draws the frame partway through a motion, and a test steps a
+/// gesture through frames at the pace a display presents them, without sleeping.
 pub fn pin_frame_at(at: Instant) -> PinnedFrame {
     PinnedFrame(FRAME_AT.with(|cell| cell.replace(Some(at))))
 }

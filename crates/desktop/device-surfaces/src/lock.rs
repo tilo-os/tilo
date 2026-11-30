@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use tilo_resource::Effect;
 
 /// What the lock screen asks of the session.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Effect)]
+#[derive(Clone, Debug, PartialEq, Effect)]
 #[effect(operation = "so.tilo.lock.screen")]
 pub enum LockEffect {
     /// Type the password
@@ -93,6 +93,13 @@ pub struct Media {
     /// Its cover, by picture address: a small `data:` picture the screen paints beside the song.
     /// Empty while there is none.
     pub artwork: String,
+    /// Where the song is, in whole seconds: zero when the player does not say.
+    #[serde(default)]
+    pub position: i64,
+    /// How long it is, in whole seconds: zero when the player does not say or cannot seek, and
+    /// the screen shows no rail then.
+    #[serde(default)]
+    pub length: i64,
 }
 
 /// The battery, as the lock screen says it.
@@ -165,6 +172,19 @@ pub struct Status {
     pub notifications: i64,
 }
 
+/// Why the last password did not unlock, as the session says it: the screen says it in the
+/// person's own language.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, tilo_resource::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UnlockRefusal {
+    /// The field was empty, so there was nothing to hand over.
+    NoPassword,
+    /// The password did not unlock.
+    WrongPassword,
+    /// The password could not be checked, and the screen stays locked.
+    Unavailable,
+}
+
 /// One display the lock screen stands on, in the screen's own logical pixels: the corner of the
 /// rectangle every display makes is its origin.
 #[derive(
@@ -184,14 +204,14 @@ pub struct LockDisplay {
 pub struct Lock {
     /// The time, as the person reads clocks.
     pub clock: String,
-    /// The date under it.
-    pub date: String,
+    /// The day under it, as a date the view writes in the person's own style and language.
+    pub date: jiff::civil::Date,
     /// Whose session this is: the name they go by.
     pub person: String,
     /// The colour their face wears, `rrggbb`, as their own avatar on the bar wears it.
     pub colour: Option<String>,
     /// Why the last password did not unlock.
-    pub error: Option<String>,
+    pub error: Option<UnlockRefusal>,
     /// The password is being checked.
     pub checking: bool,
     /// What the device says about itself.

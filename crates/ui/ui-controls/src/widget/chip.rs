@@ -943,17 +943,17 @@ impl Chip {
         Self::grown_to_target(self.pill_rect(), self.pointer_target())
     }
 
-    /// How tall the chip's box is laid out: the pill, or on a coarse
-    /// pointer the minimum target for a chip a person presses. The pill
-    /// keeps its height and stands centred in the box, so the band a finger
-    /// may land in is the chip's own cell in its line, never its
-    /// neighbour's.
+    /// How tall the chip's box is laid out: the pill, or the minimum target for a chip a person
+    /// presses, whichever pointer it is reached with. The pill keeps its height and stands
+    /// centred in the box, so the band a finger or a pointer may land in is the chip's own cell
+    /// in its line, never its neighbour's, and the laid-out box is the target it was measured
+    /// against.
     fn box_height(&self) -> f64 {
         let pill = self.metrics.height.ceil();
-        if self.interaction.supports_hover() || !(self.pressable() || self.removable) {
-            pill
-        } else {
+        if self.pressable() || self.removable {
             pill.max(self.pointer_target().ceil())
+        } else {
+            pill
         }
     }
 

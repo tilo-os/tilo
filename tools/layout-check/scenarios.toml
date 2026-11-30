@@ -393,6 +393,24 @@ file = "apps/tl/lock/0009-quiet.scenario.tl"
 title = "quiet"
 
 [[scenario]]
+name = "lock/second-display"
+app = "lock"
+file = "apps/tl/lock/0010-second-display.scenario.tl"
+title = "second display"
+
+[[scenario]]
+name = "lock/unlocking"
+app = "lock"
+file = "apps/tl/lock/0011-unlocking.scenario.tl"
+title = "unlocking"
+
+[[scenario]]
+name = "lock/long-name"
+app = "lock"
+file = "apps/tl/lock/0012-long-name.scenario.tl"
+title = "long name"
+
+[[scenario]]
 name = "mail/a-busy-inbox"
 app = "mail"
 file = "apps/tl/mail/0001-a-busy-inbox.scenario.tl"

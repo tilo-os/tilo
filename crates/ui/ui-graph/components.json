@@ -157,6 +157,22 @@
           "name": "ring",
           "doc": "Wear the presence ring round the face, in its colour: the ring every face in a stack wears, for a face a surface draws on its own.",
           "type": "bool"
+        },
+        {
+          "name": "size",
+          "doc": "How large it stands: `.small`, `.regular`, `.large`, `.hero` or `.portrait`. Unsaid, `.regular`.",
+          "type": {
+            "choice": {
+              "name": "Avatar size",
+              "cases": [
+                "small",
+                "regular",
+                "large",
+                "hero",
+                "portrait"
+              ]
+            }
+          }
         }
       ],
       "semantics": {
@@ -2177,6 +2193,11 @@
           "type": "bool"
         },
         {
+          "name": "panel",
+          "doc": "Stand on its own plate: the band floats over a picture (a lock screen's artwork, a video frame) rather than lying on a surface, so its inset reads as the plate's and its words keep their contrast whatever is behind it.",
+          "type": "bool"
+        },
+        {
           "name": "position",
           "doc": "Where it is, in seconds.",
           "type": {
@@ -3294,6 +3315,11 @@
         {
           "name": "fill_height",
           "doc": "Fill the height of the room it is given rather than standing as tall as its content: a page whose scroller takes the window, where a row of cards stands as tall as its cards.",
+          "type": "bool"
+        },
+        {
+          "name": "centre",
+          "doc": "Stand the content in the middle of the room when it fits in it, and at its top when it is taller and scrolls: a prompt, whose few lines sit centred, or an empty state.",
           "type": "bool"
         },
         {

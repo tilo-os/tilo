@@ -143,6 +143,15 @@ fn button<'a>(screen: &'a ViewInstance, label: &str) -> Option<&'a UiNode> {
         .find(|node| node.props.get("label") == Some(&Value::text(label)))
 }
 
+/// The chip `label` names: a control a press takes, as the layout switch is.
+fn chip<'a>(screen: &'a ViewInstance, label: &str) -> Option<&'a UiNode> {
+    screen
+        .tree()
+        .of_kind("ui.Chip")
+        .into_iter()
+        .find(|node| node.props.get("label") == Some(&Value::text(label)))
+}
+
 /// Whether `node`'s `prop` is true.
 fn on(node: &UiNode, prop: &str) -> bool {
     node.props.get(prop) == Some(&Value::Bool(true))
@@ -154,15 +163,35 @@ tilo_test_env::scenario! {
     phase the_screen_says_the_time_whose_session_it_is_and_what_unlocks_it;
     {
         let (_host, _asked, screen) = screen("plain");
-        for said in ["10:42", "Thursday, 26 November", "Ada Lovelace", "2 notifications", "Home", "82%"] {
+        for said in [
+            "10:42",
+            "2026-11-26",
+            "Ada Lovelace",
+            "2 notifications",
+            "Home",
+            "82%",
+        ] {
             assert!(says(&screen, said), "the screen says {said:?}: {:?}", texts(screen.tree()));
         }
+        // The day reaches the view as a date, for the host to write in the person's own style and
+        // language: a lock screen says the day as its reader reads it.
+        let day = screen
+            .tree()
+            .of_kind("ui.Text")
+            .into_iter()
+            .find(|node| node.props.get("value") == Some(&Value::text("2026-11-26")))
+            .expect("the screen shows the staged day");
+        assert_eq!(
+            day.props.get("value:as"),
+            Some(&Value::text("date")),
+            "the host formats the day"
+        );
         let field = field(&screen);
         assert!(on(&field, "secret"), "the password is never shown");
         assert!(on(&field, "autofocus"), "the field holds the keyboard as the screen comes up");
         assert!(!on(&field, "invalid"), "nothing was refused yet");
         assert!(
-            button(&screen, "US").is_some(),
+            chip(&screen, "US").is_some(),
             "with two layouts the screen offers the next one"
         );
         for power in ["Suspend", "Restart", "Shut down"] {
@@ -201,8 +230,8 @@ tilo_test_env::scenario! {
         assert_eq!(asked.names(), ["type_password", "unlock"]);
         assert_eq!(
             screen.bound_value(&key),
-            Some(Value::text("")),
-            "the field empties: the session holds the password now"
+            Some(Value::text("sesame")),
+            "what was typed stays in the field, masked, while the session checks it"
         );
     }
 
@@ -218,7 +247,7 @@ tilo_test_env::scenario! {
     phase a_refused_password_says_why_and_marks_the_field;
     {
         let (_host, _asked, screen) = screen("refused");
-        assert!(says(&screen, "That password did not unlock. Try again."));
+        assert!(says(&screen, "Wrong password."));
         assert!(on(&field(&screen), "invalid"));
     }
 
@@ -226,7 +255,7 @@ tilo_test_env::scenario! {
     {
         let (_host, _asked, screen) = screen("checking");
         assert!(on(&field(&screen), "read_only"), "nothing is typed over a password being checked");
-        assert!(!screen.tree().of_kind("ui.Spinner").is_empty(), "the screen says it is checking");
+        assert!(says(&screen, "Checking…"), "the screen says it is checking");
     }
 
     phase a_failing_battery_is_said_under_the_field;
@@ -344,7 +373,7 @@ tilo_test_env::scenario! {
         assert_eq!(
             screen.tree().of_kind("ui.Backdrop").len(),
             2,
-            "the artwork fades in over the prompt as well as standing under it"
+            "the artwork dims under the prompt as well as standing under it"
         );
         // The person comes back and types: the keys that wake the screen land in the field.
         let key = field(&screen).key;
@@ -357,11 +386,15 @@ tilo_test_env::scenario! {
     phase the_prompt_stands_once_over_every_display;
     {
         let (_host, _asked, mut screen) = screen("two displays");
-        // The screen spans the arrangement it shows: given that room it draws a display's
-        // artwork in each display's place, and the prompt once.
+        // The artwork fills the window the displays make, so one backdrop paints on every
+        // display; the prompt stands on the working display alone.
         screen.set_space("", tilolang_runtime::Space::from_rem(200.0, 67.5));
         screen.poll_patches().unwrap();
-        assert_eq!(screen.tree().of_kind("ui.Backdrop").len(), 2, "the artwork on each display");
+        assert_eq!(
+            screen.tree().of_kind("ui.Backdrop").len(),
+            1,
+            "the artwork fills every display"
+        );
         assert_eq!(screen.tree().of_kind("ui.TextInput").len(), 1, "one prompt");
     }
 }

@@ -115,6 +115,15 @@ hover=${T_INPUT_HOVER:-}
 state=${T_INPUT_STATE:-}
 scenario=${T_INPUT_SCENARIO:-}
 locale=${T_INPUT_LOCALE:-}
+theme=${T_INPUT_THEME:-}
+text_scale=${T_INPUT_TEXT_SCALE:-}
+display_scale=${T_INPUT_DISPLAY_SCALE:-}
+targets=${T_INPUT_TARGETS:-false}
+restage=${T_INPUT_RESTAGE:-}
+motion=${T_INPUT_MOTION:-}
+expect_text=${T_INPUT_EXPECT_TEXT:-}
+expect_widget=${T_INPUT_EXPECT_WIDGET:-}
+expect_length=${T_INPUT_EXPECT_LENGTH:-}
 case $dump in true|false) ;; *) echo "dump must be true or false, not $dump" >&2; exit 2 ;; esac
 case $shots in true|false) ;; *) echo "shots must be true or false, not $shots" >&2; exit 2 ;; esac
 
@@ -160,6 +169,24 @@ states=()
 [[ -z $state ]] || states=(--state "$state")
 reading=()
 [[ -z $locale ]] || reading=(--locale "$locale")
+themed=()
+[[ -z $theme ]] || themed=(--theme "$theme")
+scaled=()
+[[ -z $text_scale ]] || scaled+=(--text-scale "$text_scale")
+[[ -z $display_scale ]] || scaled+=(--display-scale "$display_scale")
+outlined=()
+case $targets in
+    true) outlined=(--targets) ;;
+    false | "") ;;
+    *) echo "targets must be true or false, not $targets" >&2; exit 2 ;;
+esac
+restaged=()
+[[ -z $restage ]] || restaged=(--restage "$restage")
+[[ -z $motion ]] || restaged+=(--motion "$motion")
+expected=()
+[[ -z $expect_text ]] || expected+=(--expect "text:$expect_text")
+[[ -z $expect_widget ]] || expected+=(--expect "widget:$expect_widget")
+[[ -z $expect_length ]] || expected+=(--expect "length:$expect_length")
 
 if $merge; then
     # The whole tree as one report: every report the runs of the scenarios wrote under the build
@@ -206,7 +233,8 @@ else
     "$target/debug/tilo-layout-check" "${apps[@]}" \
         --allow tools/layout-check/tests/layout_check/allowed \
         "${verdict[@]}" "${opens[@]}" "${frames[@]}" "${presses[@]}" "${pointing[@]}" "${tall[@]}" \
-        "${states[@]}" "${scenes[@]}" "${reading[@]}" --report-json "$out/report.json" \
+        "${states[@]}" "${scenes[@]}" "${reading[@]}" "${themed[@]}" "${scaled[@]}" \
+        "${outlined[@]}" "${restaged[@]}" "${expected[@]}" --report-json "$out/report.json" \
         >"$out/report.txt" 2>"$out/dump.txt" || status=$?
     # A scenario's findings are data for the run that merges every scenario's report, which is
     # the verdict: this check passes when it laid its scenario out and says what it found. A run

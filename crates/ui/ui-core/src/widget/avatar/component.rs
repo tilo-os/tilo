@@ -6,6 +6,7 @@ use tilo_ui_base::icons::Icon;
 use tilo_ui_base::{component::Component, component::Described, component::Person};
 
 use super::{Avatar, PresenceStatus};
+use tilo_ui_base::widget::AvatarSize;
 
 /// Who someone is, at a glance: their picture, or their initials on their own colour.
 #[derive(Clone, Component, Debug, Default, PartialEq)]
@@ -40,6 +41,9 @@ pub struct AvatarProps {
     /// Wear the presence ring round the face, in its colour: the ring every face in a stack
     /// wears, for a face a surface draws on its own.
     pub ring: bool,
+    /// How large it stands: `.small`, `.regular`, `.large`, `.hero` or `.portrait`. Unsaid,
+    /// `.regular`.
+    pub size: AvatarSize,
 }
 
 /// The colour a `rrggbb` text names, `None` when it does not name one.
@@ -112,6 +116,7 @@ impl Described for Avatar {
         }
         avatar.call = props.call;
         avatar.ring = props.ring;
+        avatar.size = props.size;
         avatar
     }
 
@@ -149,6 +154,7 @@ impl Described for Avatar {
         self.status = props.status.as_deref().and_then(status_of);
         self.call = props.call;
         self.ring = props.ring;
+        self.size = props.size;
         if !props.call {
             self.call_since = None;
         }

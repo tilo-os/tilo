@@ -173,7 +173,7 @@ fn each_control_invokes_the_action_the_app_handed_it() {
 
 #[test]
 fn a_control_without_an_action_is_left_out() {
-    let (h, _) = banded_with(
+    let (h, feed) = banded_with(
         playing(),
         1400,
         TransportActions {
@@ -183,15 +183,70 @@ fn a_control_without_an_action_is_left_out() {
             ..actions()
         },
     );
-    for id in [
-        "transport.shuffle",
-        "transport.position",
-        "transport.volume",
-    ] {
+    for id in ["transport.shuffle", "transport.volume"] {
         assert_eq!(control(&h, id), None, "{id} is left out");
     }
+    // The rail is a reading, not a control: a track of a known length shows where it is even
+    // where the app hands nothing that could move it, and it takes no focus and holds nothing.
+    assert_eq!(
+        control(&h, "transport.position"),
+        None,
+        "a rail with no seek action is no control"
+    );
+    let rail = find(h.root::<NavShell>(), "transport.rail").expect("the rail shows the place");
+    assert!(
+        !rail.is_focusable(),
+        "the rail is a reading: the keyboard cannot land on it"
+    );
+    let spoken = rail
+        .accessibility()
+        .expect("a screen reader reads the place");
+    assert_eq!(
+        spoken.role,
+        tilo_ui_base::a11y::Role::ProgressBar,
+        "the place is a progress bar, not a slider to hold"
+    );
+    assert!(spoken.value.is_some(), "it says how far the song has got");
+    assert_eq!(
+        feed.take_events(),
+        Vec::new(),
+        "nothing was asked of the app"
+    );
     assert!(control(&h, "transport.play").is_some());
     assert!(control(&h, "transport.repeat").is_some());
+}
+
+/// A player with one song keeps its play in the middle of the band: the controls beside it are
+/// laid out where they stand, and no room is kept for a previous or next song it does not have.
+#[test]
+fn a_player_with_one_song_keeps_play_in_the_middle() {
+    for width in [320, 390, 1280] {
+        // A locked screen's player: one control in the middle row, nothing beside it to shuffle
+        // or repeat.
+        let one_song = TransportState {
+            shuffle: None,
+            repeat: None,
+            ..playing()
+        };
+        let (h, _) = banded_with(
+            one_song,
+            width,
+            TransportActions {
+                previous: None,
+                next: None,
+                shuffle: None,
+                repeat: None,
+                ..actions()
+            },
+        );
+        let play = control(&h, "transport.play").expect("play stands");
+        assert!(
+            (play.center().x - f64::from(width) / 2.0).abs() < 1.0,
+            "at {width}: play stands in the middle ({:.0} against {})",
+            play.center().x,
+            width / 2
+        );
+    }
 }
 
 #[test]

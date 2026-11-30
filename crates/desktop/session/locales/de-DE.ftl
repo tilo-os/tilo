@@ -437,9 +437,6 @@ app-list-app-name = Apps
 app-list-gone-title = App nicht gefunden
 app-list-gone-body = Sie ist nicht mehr unter deinen Apps.
 
-lock-no-password = Gib dein Passwort ein, um zu entsperren.
-lock-wrong-password = Das Passwort war falsch. Versuch es noch einmal.
-lock-unavailable = Das Passwort ließ sich nicht prüfen. Der Bildschirm bleibt gesperrt.
 app-list-uninstalled = { $name } deinstalliert
 app-list-uninstalled-file = Ihre Datei liegt im Papierkorb.
 app-list-uninstalled-files = Alle ihre Kopien liegen im Papierkorb.

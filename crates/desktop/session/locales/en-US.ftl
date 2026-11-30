@@ -428,9 +428,6 @@ app-list-app-name = Apps
 app-list-gone-title = App not found
 app-list-gone-body = It's no longer in your apps.
 
-lock-no-password = Type your password to unlock.
-lock-wrong-password = That password did not unlock. Try again.
-lock-unavailable = The password could not be checked. The screen stays locked.
 app-list-uninstalled = Uninstalled { $name }
 app-list-uninstalled-file = Its file is in the Trash.
 app-list-uninstalled-files = All its copies are in the Trash.

@@ -150,11 +150,9 @@ impl ViewStates {
     }
 
     /// The value a run staged the declaration `key` names at, when it staged one: what a window
-    /// shows where the person has set nothing.
+    /// shows where the person has set nothing. A screen's states are the runtime's kept slots
+    /// (`kept_state`), and a run stages them as it stages a view's declared ones.
     pub fn seeded(&self, key: &StateKey) -> Option<&Value> {
-        if !key.declared {
-            return None;
-        }
         self.seeds.get(&key.state).map(|(v, _)| v)
     }
 

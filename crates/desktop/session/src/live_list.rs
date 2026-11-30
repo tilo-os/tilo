@@ -740,6 +740,9 @@ pub(crate) fn lock_media(
         can_previous: declares("previous"),
         can_next: declares("next"),
         artwork: String::new(),
+        // A live resource names no place or length of its own, so the screen shows no rail.
+        position: 0,
+        length: 0,
     })
 }
 

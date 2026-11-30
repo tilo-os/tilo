@@ -37,6 +37,14 @@ impl AvatarSize {
     }
 }
 
+crate::choice!(AvatarSize, "Avatar size", {
+    Small => "small",
+    Regular => "regular",
+    Large => "large",
+    Hero => "hero",
+    Portrait => "portrait",
+});
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Tint<'a> {
     Identity(&'a str),

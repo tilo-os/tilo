@@ -18,14 +18,14 @@ fn staged_status() -> device.Status {
 fn staged_lock(
     status: device.Status,
     media: Option<device.Media>,
-    error: Option<Text>,
+    error: Option<device.UnlockRefusal>,
     checking: Bool,
     screens: List<device.LockDisplay>,
     quiet: Bool,
 ) -> device.Lock {
     return device.Lock(
         clock: "10:42",
-        date: "Thursday, 26 November",
+        date: Date("2026-11-26"),
         person: "Ada Lovelace",
         colour: .some("4f7cff"),
         error: error,

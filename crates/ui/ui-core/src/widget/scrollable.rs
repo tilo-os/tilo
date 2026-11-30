@@ -146,6 +146,9 @@ pub struct Scrollable {
     /// The content is at least as wide as the viewport while it only scrolls
     /// sideways ([`Self::with_content_min_viewport_width`]).
     content_fills_viewport_width: bool,
+    /// The content stands in the middle of the view when it is shorter than it, and at its top
+    /// when it is taller ([`Self::centred`]).
+    centre: bool,
     child: Option<Element>,
     /// A content shown in place of another since the host last read it
     /// ([`Self::replace_child`]): described.
@@ -363,6 +366,7 @@ impl Scrollable {
             fill_parent_height: false,
             content_fills_viewport: false,
             content_fills_viewport_width: false,
+            centre: false,
             child: None,
             structure: tilo_ui_base::widget::StructureChange::None,
             child_node: None,
@@ -451,8 +455,8 @@ impl Scrollable {
     /// `c` as the child, in the wrapper that keeps it at least the viewport's height when the
     /// view asks for one.
     fn content(&self, c: Element) -> Element {
-        if self.content_fills_viewport {
-            Box::new(ViewportContent::new(c))
+        if self.content_fills_viewport || self.centre {
+            Box::new(ViewportContent::new(c).centred(self.centre))
         } else {
             c
         }
@@ -470,10 +474,19 @@ impl Scrollable {
     pub fn with_content_min_viewport_height(mut self) -> Self {
         if !self.content_fills_viewport {
             if let Some(child) = self.child.take() {
-                self.child = Some(Box::new(ViewportContent::new(child)));
+                self.child = Some(Box::new(ViewportContent::new(child).centred(self.centre)));
             }
             self.content_fills_viewport = true;
         }
+        self
+    }
+
+    /// Stand the content in the middle of the view when it fits in it: a prompt or an empty state
+    /// whose few lines sit centred in the room, while content taller than the view starts at its
+    /// top and scrolls as ever.
+    #[must_use]
+    pub fn centred(mut self, on: bool) -> Self {
+        self.centre = on;
         self
     }
 
@@ -1444,6 +1457,8 @@ struct NeededGutters {
 /// without settling.
 struct ViewportContent {
     inner: tilo_ui_controls::widget::Container,
+    /// The content stands in the middle of the track when it is shorter than the view.
+    centre: bool,
 }
 
 impl ViewportContent {
@@ -1452,7 +1467,13 @@ impl ViewportContent {
             inner: tilo_ui_controls::widget::Container::new()
                 .with_no_padding()
                 .with_child(child),
+            centre: false,
         }
+    }
+
+    fn centred(mut self, on: bool) -> Self {
+        self.centre = on;
+        self
     }
 }
 
@@ -1510,6 +1531,9 @@ impl tilo_ui_base::widget::Decorator for ViewportContent {
                 display: taffy::Display::Grid,
                 grid_template_rows: vec![minmax(track_min, fr(1.0_f32))],
                 grid_template_columns: vec![minmax(length(0.0_f32), fr(1.0_f32))],
+                // Centred, the content stands in the middle of the track it fills; a track as tall
+                // as taller content leaves it where it starts.
+                align_items: self.centre.then_some(taffy::AlignItems::Center),
                 size: Size {
                     width: Dimension::percent(1.0),
                     // The content stands as tall as what it holds, floored at the room the
@@ -1651,6 +1675,28 @@ impl Widget for Scrollable {
                 style.min_size.width = Dimension::percent(1.0);
             }
             style.flex_shrink = 0.0;
+            let _ = taffy.set_style(child, style);
+        }
+        // Centred, the content takes the free room above and below it as margin, so it stands in
+        // the middle when it fits and starts at the top when it is taller than the view.
+        if self.centre
+            && self.axis_has_vertical()
+            && let Some(child) = self.child_node
+            && let Ok(current) = taffy.style(child)
+        {
+            // A fixed child in a fixed view tells, before the solve, whether it fits: content
+            // taller than the view starts at the top. A content-sized one is told after it is
+            // measured.
+            let centre = match current.size.height.into_option().zip(self.fixed_height) {
+                Some((content, viewport)) => content <= viewport + 0.5,
+                None => true,
+            };
+            let mut style = current.clone();
+            style.align_self = Some(if centre {
+                taffy::AlignSelf::Center
+            } else {
+                taffy::AlignSelf::FlexStart
+            });
             let _ = taffy.set_style(child, style);
         }
         let height = match self.fixed_height {
@@ -1798,8 +1844,26 @@ impl Widget for Scrollable {
         let content = *styles.laid(child);
         let (vertical, horizontal) =
             self.gutters((laid.size.width, laid.size.height), reserved, &content);
+        // Centred content takes the free room above and below as margin only while it fits: a
+        // page taller than the view starts at its top, where scrolling begins.
+        let mut changed = false;
+        if self.centre && self.axis_has_vertical() {
+            let fits = content.size.height <= laid.size.height + 0.5;
+            let current = styles.style(child).clone();
+            let centred = current.align_self == Some(taffy::AlignSelf::Center);
+            if centred != fits {
+                let mut style = current;
+                style.align_self = Some(if fits {
+                    taffy::AlignSelf::Center
+                } else {
+                    taffy::AlignSelf::FlexStart
+                });
+                styles.set_style(child, style);
+                changed = true;
+            }
+        }
         if (vertical, horizontal) == reserved {
-            return false;
+            return changed;
         }
         let mut style = styles.style(node).clone();
         style.padding.right =

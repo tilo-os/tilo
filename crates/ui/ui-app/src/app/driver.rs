@@ -293,6 +293,10 @@ pub struct Driver {
     pictures: pictures::Pictures,
     /// The cards the app stands over its window ([`cards`]).
     cards: cards::Cards,
+    /// A capture outlines every target the window hands a pointer: what a shot proves is a
+    /// control's whole hit area, not only what it paints.
+    #[cfg(not(target_arch = "wasm32"))]
+    target_outlines: bool,
 }
 
 /// The name the window's bar goes by in a scenario's `perform` step: its parts are performed on it
@@ -363,6 +367,8 @@ impl Driver {
             overlay: uicore::Overlay::default(),
             pictures: pictures::Pictures::default(),
             cards: cards::Cards::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            target_outlines: false,
         }
     }
 
@@ -2074,11 +2080,45 @@ impl Driver {
         let (width, height) = self.device_size();
         let mut renderer = tilo_ui_base::offscreen::OffscreenRenderer::new(width, height);
         renderer.set_backdrop(Some(self.records.captured_backdrops()));
-        renderer.render_png(
-            &self.scene,
-            self.app.theme.tokens.colors.surfaces.content,
-            out,
-        );
+        let frame = if self.target_outlines {
+            let mut frame = self.scene.clone();
+            frame.append(&self.target_outline_scene(), None);
+            frame
+        } else {
+            self.scene.clone()
+        };
+        renderer.render_png(&frame, self.app.theme.tokens.colors.surfaces.content, out);
+    }
+
+    /// Outline every target the window hands a pointer, in device pixels over the captured frame:
+    /// the whole area a press lands on, so a shot shows a control's target and not only its paint.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn target_outline_scene(&self) -> Scene {
+        use vello::kurbo::{Affine, Stroke};
+        let scale = self.surface.scale.get();
+        let ink = self.app.theme.tokens.colors.semantic.danger;
+        let mut marks = Scene::new();
+        for rect in self.targets().into_values() {
+            let outline = Rect::new(
+                rect.x0 * scale,
+                rect.y0 * scale,
+                rect.x1 * scale,
+                rect.y1 * scale,
+            );
+            marks.stroke(&Stroke::new(1.0), Affine::IDENTITY, ink, None, &outline);
+        }
+        marks
+    }
+
+    /// A capture from now on outlines every target over the frame it writes; whether the setting
+    /// changed.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn outline_targets(&mut self, on: bool) -> bool {
+        if self.target_outlines == on {
+            return false;
+        }
+        self.target_outlines = on;
+        true
     }
 
     /// The window's ground alone, written as a PNG: what a capture of a protected window keeps.

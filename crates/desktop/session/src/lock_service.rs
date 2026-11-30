@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value};
 use tilo_actions::{ActionAddress, ActionOutput, ApiError, ResourceSpec};
-use tilo_device_surfaces::lock::{Lock as Shown, LockEffect, Media};
+use tilo_device_surfaces::lock::{Lock as Shown, LockEffect, Media, UnlockRefusal};
 use tilo_resource::LiveRow;
 use tilo_service::{Service, Started, decode, offer, reading};
 use zeroize::{Zeroize, Zeroizing};
@@ -65,7 +65,7 @@ impl Lock {
     }
 
     /// The password did not unlock: say `why` and let the person try again.
-    pub fn refuse(&self, why: String) {
+    pub fn refuse(&self, why: UnlockRefusal) {
         self.show(Shown {
             error: Some(why),
             checking: false,
@@ -187,19 +187,19 @@ pub(crate) fn resource() -> ResourceSpec {
     )
 }
 
-/// What the screen says when there is no password to unlock with.
-pub(crate) fn no_password() -> String {
-    crate::i18n::t("lock-no-password")
+/// Why the screen refused the last password: an empty field has nothing to hand over.
+pub(crate) fn no_password() -> UnlockRefusal {
+    UnlockRefusal::NoPassword
 }
 
-/// What the screen says when the password did not unlock.
-pub fn wrong_password() -> String {
-    crate::i18n::t("lock-wrong-password")
+/// Why the screen refused the last password: it did not unlock.
+pub fn wrong_password() -> UnlockRefusal {
+    UnlockRefusal::WrongPassword
 }
 
-/// What the screen says when the password could not be checked.
-pub(crate) fn unavailable() -> String {
-    crate::i18n::t("lock-unavailable")
+/// Why the screen refused the last password: it could not be checked.
+pub(crate) fn unavailable() -> UnlockRefusal {
+    UnlockRefusal::Unavailable
 }
 
 impl Service for LockService {
@@ -249,6 +249,17 @@ pub fn media(
         .playing()
         .or_else(|| offered.map(tilo_session_core::desktop::now_playing::NowPlaying::offered))?;
     let artwork = lock_artwork(&playing);
+    // Where the song is and how long it runs, so the screen can show a rail.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a song's place in whole seconds, bounded by its length"
+    )]
+    let position = (playing.position_ms.max(0.0) / 1000.0) as i64;
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "a song's length in whole seconds, bounded by any track"
+    )]
+    let length = (playing.duration_ms.max(0.0) / 1000.0) as i64;
     Some(Media {
         title: playing.title,
         subtitle: playing.subtitle,
@@ -257,6 +268,8 @@ pub fn media(
         can_previous: playing.can_previous,
         can_next: playing.can_next,
         artwork,
+        position,
+        length,
     })
 }
 

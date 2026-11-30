@@ -40,6 +40,7 @@ use taffy::{NodeId, Size, TaffyTree};
 use vello::kurbo::{Point, Rect};
 use vello::peniko::ImageData;
 
+use tilo_ui_base::ColorCompat as _;
 use tilo_ui_base::component::Event;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::paint::PaintCtx;
@@ -164,6 +165,9 @@ pub(crate) mod metrics_local {
     #[derive(Clone, Copy, Debug, Default, PartialEq)]
     pub struct Metrics {
         pub control: f64,
+        /// The side the glyph inside a regular control takes: the ink a trailing icon's face
+        /// reaches past, so an edge reads on the band's inset rather than its face's.
+        pub glyph: f64,
         pub play: f64,
         pub skip: f64,
         pub caption: f64,
@@ -189,6 +193,7 @@ pub(crate) mod metrics_local {
             let line = |role| f64::from(theme.text(role).line_height_px());
             Self {
                 control: ButtonFace::height(ControlSize::Regular, theme),
+                glyph: ButtonFace::glyph(ControlSize::Regular, theme),
                 play: TransportFace::side(TransportControl::PlayPause { playing: false }, theme),
                 skip: TransportFace::side(TransportControl::Next, theme),
                 caption: line(TextRole::Caption),
@@ -214,6 +219,13 @@ pub(crate) mod metrics_local {
         /// the pointer is coarse, as the control itself grows there.
         pub fn control_side(&self) -> f64 {
             self.control.max(self.target)
+        }
+
+        /// How far a control's own edge stands from the ink at its middle: a trailing icon's face
+        /// reaches this far past its glyph, so the band moves the face out by it to put the glyph
+        /// on the band's inset.
+        pub fn ink_pad(&self) -> f64 {
+            ((self.control_side() - self.glyph) / 2.0).max(0.0)
         }
 
         /// The scrubber's row: a caption line, never under a comfortable
@@ -245,17 +257,14 @@ pub(crate) mod metrics_local {
 
         pub fn height(&self, form: Form) -> f64 {
             let controls = self.control_side().max(self.play);
+            let side = self.section;
             if form == Form::Compact {
                 // The cover and the words stand on their own line, the controls centred under
-                // them, and the rail under those.
-                2.0 * self.sibling
-                    + self.top(form)
-                    + self.related
-                    + controls
-                    + self.tight
-                    + self.scrub()
+                // them, and the rail under those. Every edge keeps the same inset, so the band
+                // reads as one plate rather than more air at its foot than its head.
+                2.0 * side + self.top(form) + self.related + controls + self.tight + self.scrub()
             } else {
-                2.0 * self.sibling + self.top(form) + self.tight + self.scrub()
+                2.0 * side + self.top(form) + self.tight + self.scrub()
             }
         }
     }
@@ -916,36 +925,50 @@ fn triggered_children(
         ));
     }
     let seek = triggers.seek.clone();
-    parts[SCRUBBER] = Box::new(Scrubber {
-        slider: Follow::new(
-            event_slider(
-                Slider::from_state(&tilo_ui_base::LocalState::new(0.0))
-                    .with_id("transport.position")
-                    .with_accessible_name(&tilo_ui_base::i18n::widget_format("media-position", &[]))
-                    .value_text({
-                        let shared = shared.clone();
-                        move |fraction| time(fraction * shared.state.borrow().duration_ms)
-                    })
-                    .reads_out_while_held()
-                    .commits_on_release(),
-                seek.as_ref(),
+    if seek.is_none() {
+        // Nothing can move the place (a locked screen): the rail only reads it, with no thumb,
+        // no focus and nothing to hold.
+        parts[SCRUBBER] = Box::new(Rail {
+            shared: shared.clone(),
+            rect: Rect::ZERO,
+            dirty: true,
+        });
+    } else {
+        parts[SCRUBBER] = Box::new(Scrubber {
+            slider: Follow::new(
+                event_slider(
+                    Slider::from_state(&tilo_ui_base::LocalState::new(0.0))
+                        .with_id("transport.position")
+                        .with_accessible_name(&tilo_ui_base::i18n::widget_format(
+                            "media-position",
+                            &[],
+                        ))
+                        .value_text({
+                            let shared = shared.clone();
+                            move |fraction| time(fraction * shared.state.borrow().duration_ms)
+                        })
+                        .reads_out_while_held()
+                        .commits_on_release(),
+                    seek.as_ref(),
+                ),
+                shared,
+                |slider, state| {
+                    let before = (slider.value(), slider.is_enabled());
+                    slider.set_enabled(!state.idle);
+                    if !slider.is_held() {
+                        let fraction = if state.duration_ms > 0.0 {
+                            (state.position_ms / state.duration_ms).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        slider.set_value(fraction);
+                    }
+                    (before.0 - slider.value()).abs() > f64::EPSILON
+                        || before.1 != slider.is_enabled()
+                },
             ),
-            shared,
-            |slider, state| {
-                let before = (slider.value(), slider.is_enabled());
-                slider.set_enabled(!state.idle);
-                if !slider.is_held() {
-                    let fraction = if state.duration_ms > 0.0 {
-                        (state.position_ms / state.duration_ms).clamp(0.0, 1.0)
-                    } else {
-                        0.0
-                    };
-                    slider.set_value(fraction);
-                }
-                (before.0 - slider.value()).abs() > f64::EPSILON || before.1 != slider.is_enabled()
-            },
-        ),
-    });
+        });
+    }
     if let Some(event) = &triggers.queue {
         parts[QUEUE] = Box::new(Follow::new(
             event_button(
@@ -1097,9 +1120,11 @@ impl Widget for TimeLabel {
         if !label.is_empty() {
             let style = theme.text(TextRole::Caption).numeric();
             let (width, height) = text.measure_style(&label, None, &style);
+            // The elapsed time starts at the plate's own inset, beside the rail it reads against,
+            // and the total ends there: each label sits on its side of the rail.
             let x = match self.side {
-                Caption::Elapsed => self.rect.x1 - f64::from(width),
-                Caption::Total => self.rect.x0,
+                Caption::Elapsed => self.rect.x0,
+                Caption::Total => self.rect.x1 - f64::from(width),
             };
             let y = self.rect.y0 + (self.rect.height() - f64::from(height)) / 2.0;
             text.draw_style(
@@ -1133,6 +1158,51 @@ impl Widget for TimeLabel {
     }
 }
 
+/// The rail a song's playhead rides: the track and the part played, without the knob a person
+/// drags, since the screen behind the lock takes no scrub.
+fn paint_track(
+    scene: &mut vello::Scene,
+    transform: vello::kurbo::Affine,
+    theme: &Theme,
+    rect: Rect,
+    value: f64,
+) {
+    let track_rect = SliderFace::new(rect, value).track_rect();
+    let track_radius = track_rect.height() / 2.0;
+    let unfilled = theme.tokens.colors.intent.selection;
+    let filled = theme.tokens.colors.intent.value_fill;
+    let track_shape = vello::kurbo::RoundedRect::from_rect(track_rect, track_radius);
+    scene.fill(
+        vello::peniko::Fill::NonZero,
+        transform,
+        unfilled,
+        None,
+        &track_shape,
+    );
+    scene.stroke(
+        &vello::kurbo::Stroke::new(1.0),
+        transform,
+        tilo_ui_base::surface::edge_on(unfilled),
+        None,
+        &track_shape,
+    );
+    let active = Rect::new(
+        track_rect.x0,
+        track_rect.y0,
+        track_rect.x0 + value.clamp(0.0, 1.0) * track_rect.width(),
+        track_rect.y1,
+    );
+    if active.width() > 0.0 {
+        scene.fill(
+            vello::peniko::Fill::NonZero,
+            transform,
+            filled,
+            None,
+            &vello::kurbo::RoundedRect::from_rect(active, track_radius),
+        );
+    }
+}
+
 struct Scrubber {
     slider: Follow<Slider>,
 }
@@ -1155,6 +1225,103 @@ impl tilo_ui_base::widget::Decorator for Scrubber {
             .shared
             .scrub
             .set(slider.is_held().then(|| slider.value()));
+    }
+}
+
+/// A rail that only reads the place in a song: what a band without a seek action shows where a
+/// slider would stand, with no thumb, no focus and nothing to hold.
+struct Rail {
+    shared: Rc<Shared>,
+    rect: Rect,
+    dirty: bool,
+}
+
+impl Rail {
+    fn fraction(&self) -> f64 {
+        let state = self.shared.state.borrow();
+        if state.duration_ms > 0.0 {
+            (state.position_ms / state.duration_ms).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+}
+
+impl Widget for Rail {
+    /// The band it stands in places it: it asks for no layout of its own.
+    fn is_layout_dirty(&self) -> bool {
+        false
+    }
+
+    fn build_layout(
+        &mut self,
+        taffy: &mut TaffyTree<()>,
+        _theme: &Theme,
+        node_map: &mut HashMap<NodeId, *mut dyn Widget>,
+    ) -> NodeId {
+        taffy.widget_leaf(taffy::Style::default(), node_map, self)
+    }
+
+    fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
+        let rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
+        self.dirty |= rect != self.rect;
+        self.rect = rect;
+    }
+
+    fn update(
+        &mut self,
+        _: &tilo_ui_base::widget::AppModel,
+        _: &tilo_ui_base::widget::ModelPath,
+    ) -> bool {
+        self.dirty = true;
+        true
+    }
+
+    fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        #[allow(
+            unused_variables,
+            unused_mut,
+            reason = "a draw binds only the parts it uses"
+        )]
+        let (scene, transform, _text, theme, mut env) = ctx.parts();
+        if self.rect.width() <= 0.0 || self.rect.height() <= 0.0 {
+            return;
+        }
+        paint_track(scene, transform, theme, self.rect, self.fraction());
+    }
+
+    fn needs_redraw(&self) -> bool {
+        self.dirty
+    }
+
+    fn mark_drawn(&mut self) {
+        self.dirty = false;
+    }
+
+    fn get_rect(&self) -> Rect {
+        self.rect
+    }
+
+    fn name(&self) -> &'static str {
+        "TransportRail"
+    }
+
+    fn test_id(&self) -> Option<&str> {
+        Some("transport.rail")
+    }
+
+    fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
+        use tilo_ui_base::{a11y::AccessNode, a11y::Role};
+        #[allow(
+            clippy::cast_possible_truncation,
+            reason = "a fraction of 100 rounds to a whole percent, from 0 to 100"
+        )]
+        let percent = (self.fraction() * 100.0).round() as i64;
+        Some(
+            AccessNode::new(Role::ProgressBar)
+                .with_name(tilo_ui_base::i18n::widget_format("media-position", &[]))
+                .with_value(format!("{percent}%")),
+        )
     }
 }
 
@@ -1224,7 +1391,9 @@ fn handed(actions: &TransportActions) -> [bool; CHILDREN] {
 }
 
 fn present(index: usize, state: &TransportState, form: Form, handed: &[bool; CHILDREN]) -> bool {
-    if !handed[index] {
+    // The rail is a reading, not only a control: a track whose length is known shows where it is
+    // even where the lock screen hands nothing that could move it.
+    if !handed[index] && index != SCRUBBER {
         return false;
     }
     // A track whose length nothing knows has no rail to stand on and no time to read: the band
@@ -1541,40 +1710,48 @@ fn children(shared: &Rc<Shared>, actions: &TransportActions) -> Vec<Element> {
             rect: Rect::ZERO,
             drawn: None,
         }),
-        Box::new(Scrubber {
-            slider: Follow::new(
-                bound_slider(
-                    Slider::from_state(&tilo_ui_base::LocalState::new(0.0))
-                        .with_id("transport.position")
-                        .with_accessible_name(&tilo_ui_base::i18n::widget_format(
-                            "media-position",
-                            &[],
-                        ))
-                        .value_text({
-                            let shared = shared.clone();
-                            move |fraction| time(fraction * shared.state.borrow().duration_ms)
-                        })
-                        .reads_out_while_held()
-                        .commits_on_release(),
-                    actions.seek.as_ref(),
+        if actions.seek.is_none() {
+            Box::new(Rail {
+                shared: shared.clone(),
+                rect: Rect::ZERO,
+                dirty: true,
+            })
+        } else {
+            Box::new(Scrubber {
+                slider: Follow::new(
+                    bound_slider(
+                        Slider::from_state(&tilo_ui_base::LocalState::new(0.0))
+                            .with_id("transport.position")
+                            .with_accessible_name(&tilo_ui_base::i18n::widget_format(
+                                "media-position",
+                                &[],
+                            ))
+                            .value_text({
+                                let shared = shared.clone();
+                                move |fraction| time(fraction * shared.state.borrow().duration_ms)
+                            })
+                            .reads_out_while_held()
+                            .commits_on_release(),
+                        actions.seek.as_ref(),
+                    ),
+                    shared,
+                    |slider, state| {
+                        let before = (slider.value(), slider.is_enabled());
+                        slider.set_enabled(!state.idle);
+                        if !slider.is_held() {
+                            let fraction = if state.duration_ms > 0.0 {
+                                (state.position_ms / state.duration_ms).clamp(0.0, 1.0)
+                            } else {
+                                0.0
+                            };
+                            slider.set_value(fraction);
+                        }
+                        (before.0 - slider.value()).abs() > f64::EPSILON
+                            || before.1 != slider.is_enabled()
+                    },
                 ),
-                shared,
-                |slider, state| {
-                    let before = (slider.value(), slider.is_enabled());
-                    slider.set_enabled(!state.idle);
-                    if !slider.is_held() {
-                        let fraction = if state.duration_ms > 0.0 {
-                            (state.position_ms / state.duration_ms).clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        };
-                        slider.set_value(fraction);
-                    }
-                    (before.0 - slider.value()).abs() > f64::EPSILON
-                        || before.1 != slider.is_enabled()
-                },
-            ),
-        }),
+            })
+        },
         Box::new(TimeLabel {
             shared: shared.clone(),
             side: Caption::Total,
@@ -1732,20 +1909,22 @@ fn place_song(
 
 fn place_scrub(rects: &mut [Rect; CHILDREN], m: &Metrics, x0: f64, x1: f64, y: f64) {
     let row = Rect::new(x0, y, x1, y + m.scrub());
-    let text = |a: f64, b: f64| {
-        Rect::new(
-            a,
-            row.center().y - m.caption / 2.0,
-            b,
-            row.center().y + m.caption / 2.0,
-        )
-    };
-    rects[ELAPSED] = text(row.x0, row.x0 + m.time);
-    rects[TOTAL] = text(row.x1 - m.time, row.x1);
+    // The words stand at the row's foot, on the band's own inset, and the rail's line on theirs:
+    // the rest of the row is the target a finger reaches for, kept above the words rather than
+    // below them, so the plate's foot reads as deep as its head.
+    let ink = Rect::new(row.x0, row.y1 - m.caption, row.x1, row.y1);
+    let text = |a: f64, b: f64| Rect::new(a, ink.y0, b, ink.y1);
+    rects[ELAPSED] = text(ink.x0, ink.x0 + m.time);
+    rects[TOTAL] = text(ink.x1 - m.time, ink.x1);
     let gap = m.related + SliderFace::overhang();
-    let knob0 = row.x0 + m.time + gap;
-    let knob1 = (row.x1 - m.time - gap).max(knob0);
-    rects[SCRUBBER] = Rect::new(knob0, row.y0, knob1, row.y1);
+    let knob0 = ink.x0 + m.time + gap;
+    let knob1 = (ink.x1 - m.time - gap).max(knob0);
+    rects[SCRUBBER] = Rect::new(
+        knob0,
+        ink.center().y - m.scrub() / 2.0,
+        knob1,
+        ink.center().y + m.scrub() / 2.0,
+    );
 }
 
 fn layout(
@@ -1763,11 +1942,24 @@ fn layout(
     } else {
         m.height(form) - m.tight - m.scrub()
     };
-    let (x0, x1) = (m.section, (width - m.section).max(m.section));
-    let y0 = m.sibling;
+    let side = m.section;
+    let x0 = side;
+    let x1 = (width - side).max(side);
+    let y0 = side;
     let top = m.top(form);
     let mid = y0 + top / 2.0;
     let scrub_y = y0 + top + m.tight;
+    // A trailing icon's face reaches past its glyph: moving the face out by that much puts the
+    // ink on the band's own inset, as the art's edge is, so every visible edge reads alike.
+    let ink_pad = m.ink_pad();
+    let nudge_ink = |rects: &mut [Rect; CHILDREN], on: &[bool; CHILDREN], indices: &[usize]| {
+        for &index in indices {
+            if on[index] {
+                let rect = rects[index];
+                rects[index] = Rect::new(rect.x0 + ink_pad, rect.y0, rect.x1 + ink_pad, rect.y1);
+            }
+        }
+    };
     if form == Form::Compact {
         // A narrow band stacks: the cover with the words that say what plays on top, and the
         // controls centred under them, so neither takes the other's room.
@@ -1781,14 +1973,31 @@ fn layout(
         run.push_back(MORE, m.control_side(), m.control_side(), m.sibling);
         run.push_back(VOLUME_MENU, m.control_side(), m.control_side(), m.sibling);
         let text_end = run.x;
+        nudge_ink(&mut rects, &on, &[MORE, VOLUME_MENU]);
         place_song(&mut rects, on, m, (x0, text_end), top, mid);
         let controls_y = y0 + top + m.related;
         let controls_mid = controls_y + controls_h / 2.0;
-        let row = 2.0 * m.skip + m.play + 2.0 * m.related;
+        // Only the controls the band holds take room: the place stands in the middle of
+        // whatever is there, with no space kept for a previous or next song it does not have.
+        let trio = [
+            (PREVIOUS, m.skip, m.related),
+            (PLAY, m.play, m.related),
+            (NEXT, m.skip, 0.0),
+        ];
+        let row = trio.iter().fold(
+            (0.0, 0.0, false),
+            |(span, last_gap, any), (index, side, gap)| {
+                if on[*index] {
+                    (span + if any { last_gap } else { 0.0 } + side, *gap, true)
+                } else {
+                    (span, last_gap, any)
+                }
+            },
+        );
         let mut run = Run {
             rects: &mut rects,
             on,
-            x: f64::midpoint(x0, x1) - row / 2.0,
+            x: f64::midpoint(x0, x1) - row.0 / 2.0,
             mid: controls_mid,
         };
         run.push(PREVIOUS, m.skip, m.related);
@@ -1800,7 +2009,7 @@ fn layout(
         return (form, rects, height);
     }
     let inner = x1 - x0;
-    let middle = (y0 + height - m.sibling) / 2.0;
+    let middle = y0 + (height - 2.0 * side) / 2.0;
     let left = x0 + (inner * 0.36).min(m.large);
     let mut run = Run {
         rects: &mut rects,
@@ -1823,19 +2032,46 @@ fn layout(
     run.push_back(VOLUME_MENU, m.control_side(), m.control_side(), m.related);
     run.push_back(QUEUE, m.control_side(), m.control_side(), m.related);
     let right = run.x + m.related;
+    // An icon button at the trailing edge moves out by its face's pad so the glyph lands on the
+    // band's inset; with the inline volume slider at the edge its own track is the edge.
+    if !on[VOLUME] {
+        nudge_ink(&mut rects, &on, &[MUTE, VOLUME_MENU, QUEUE]);
+    }
     let (c0, c1) = (left + m.group, (right - m.group).max(left + m.group));
-    let flank = |index: usize| {
-        if on[index] {
-            m.control_side() + m.sibling
-        } else {
-            0.0
-        }
+    // The central row is as wide as the controls the band holds: a player with one song keeps
+    // its play in the middle of the room, whatever it has beside it.
+    let centre = [
+        (SHUFFLE, m.control_side(), m.sibling),
+        (PREVIOUS, m.skip, m.related),
+        (PLAY, m.play, m.related),
+        (NEXT, m.skip, m.sibling),
+        (REPEAT, m.control_side(), 0.0),
+    ];
+    let row = centre.iter().fold(
+        (0.0, 0.0, false),
+        |(span, last_gap, any), (index, side, gap)| {
+            if on[*index] {
+                (span + if any { last_gap } else { 0.0 } + side, *gap, true)
+            } else {
+                (span, last_gap, any)
+            }
+        },
+    );
+    // The central row stands on the band's own middle, held inside the room the song and the
+    // trailing controls leave: a player with one song keeps its play in the middle of the window,
+    // never in the rest of the room beside it.
+    let middle_x = f64::midpoint(x0, x1) - row.0 / 2.0;
+    let x = if middle_x < c0 {
+        c0
+    } else if middle_x + row.0 > c1 {
+        (c1 - row.0).max(c0)
+    } else {
+        middle_x
     };
-    let row = flank(SHUFFLE) + flank(REPEAT) + 2.0 * m.skip + m.play + 2.0 * m.related;
     let mut run = Run {
         rects: &mut rects,
         on,
-        x: f64::midpoint(c0, c1) - row / 2.0,
+        x,
         mid,
     };
     run.push(SHUFFLE, m.control_side(), m.sibling);
@@ -1887,6 +2123,10 @@ pub struct MediaTransport {
     structure_dirty: bool,
     swipe: Option<Point>,
     cursor: Point,
+    /// Stand on its own plate: a floating panel over the picture rather than controls laid on a
+    /// surface, so the band's edge is a reason for its inset and its words read whatever is
+    /// behind it.
+    panel: bool,
 }
 
 impl MediaTransport {
@@ -1939,6 +2179,7 @@ impl MediaTransport {
             structure_dirty: false,
             swipe: None,
             cursor: Point::ZERO,
+            panel: false,
         }
     }
 
@@ -1977,7 +2218,25 @@ impl MediaTransport {
             structure_dirty: false,
             swipe: None,
             cursor: Point::ZERO,
+            panel: false,
         }
+    }
+    /// Stand on its own plate: the band floats over the picture it belongs to (a lock screen's
+    /// artwork, a video's frame) and paints the theme's raised surface under itself, so its
+    /// inset reads as the plate's and its words keep the contrast they were measured for.
+    #[must_use]
+    pub fn with_panel(mut self, panel: bool) -> Self {
+        self.panel = panel;
+        self
+    }
+
+    /// Show or hide the band's own plate; whether it changed.
+    pub fn set_panel(&mut self, panel: bool) -> bool {
+        if self.panel == panel {
+            return false;
+        }
+        self.panel = panel;
+        true
     }
 }
 
@@ -2092,6 +2351,54 @@ impl tilo_ui_base::widget::identity::concrete::Decorator for MediaTransport {
     fn take_structure_dirty(&mut self) -> bool {
         let own = std::mem::take(&mut self.structure_dirty);
         Widget::take_structure_dirty(&mut self.content) | own
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the band draws under its own key, the plate it paints first"
+    )]
+    fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        if self.panel {
+            let rect = self.content.get_rect();
+            #[allow(
+                unused_variables,
+                unused_mut,
+                reason = "a draw binds only the parts it uses"
+            )]
+            let (scene, transform, _text, theme, mut env) = ctx.parts();
+            if rect.width() > 0.0 && rect.height() > 0.0 && !env.should_cull(rect) {
+                let radius = theme.radius_standard.min(rect.height() / 2.0);
+                let shape = vello::kurbo::RoundedRect::from_rect(rect, radius);
+                let ground = theme
+                    .tokens
+                    .colors
+                    .surfaces
+                    .raised
+                    .with_alpha_factor(if theme.colors_are_forced() { 1.0 } else { 0.86 });
+                scene.fill(
+                    vello::peniko::Fill::NonZero,
+                    transform,
+                    ground,
+                    None,
+                    &shape,
+                );
+                let edge = if theme.colors_are_forced() {
+                    // A forced palette keeps the plate's edge at the contrast text keeps: the
+                    // derived hairline all but vanishes against the artwork.
+                    theme.text_primary
+                } else {
+                    tilo_ui_base::surface::edge_on(theme.tokens.colors.surfaces.raised)
+                };
+                scene.stroke(
+                    &vello::kurbo::Stroke::new(1.0),
+                    transform,
+                    edge,
+                    None,
+                    &shape,
+                );
+            }
+        }
+        self.content.draw(ctx);
     }
 
     fn needs_redraw(&self) -> bool {

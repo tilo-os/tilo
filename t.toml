@@ -4398,7 +4398,7 @@ outputs = ["/target/layout-check/{scenario}/**"]
 # what says why: they are kept as evidence, so `t outputs` fetches them from a failed run too.
 evidence = ["/target/layout-check/{scenario}/**"]
 timeout_secs = 1800
-dispatch_inputs = { size = "", shots = "false", press = "", dump = "false", shot_height = "", hover = "", state = "" }
+dispatch_inputs = { size = "", shots = "false", press = "", dump = "false", shot_height = "", hover = "", state = "", locale = "", theme = "", text_scale = "", display_scale = "", targets = "false", restage = "", motion = "", expect_text = "", expect_widget = "", expect_length = "" }
 [check.matrix]
 scenario = { from_toml = "tools/layout-check/scenarios.toml", key = "scenario" }
 

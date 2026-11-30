@@ -3592,11 +3592,14 @@ impl Instance {
         if !self.started {
             self.started = true;
             self.loading = false;
+            // What a run stages the view states at is the host's before any view reads it: a
+            // window's root below, and a part its host opens over another app's state after this
+            // frame, which stands in the same states.
+            self.seed_states(&host);
             // An instance with no window opens no view of its own: nobody shows one, and what a
             // caller reads of it is opened when it is read ([`Self::open_to_read`]). Its first
             // frame leaves the app's views to the callers that ask for them.
             if !self.rootless && !self.windowless {
-                self.seed_states(&host);
                 let _phase = tilo_resource::profiling::Phase::start("tl.view.open_root");
                 self.open_root(&host);
                 // The window is told what its first Undo and Redo would do: a window never told

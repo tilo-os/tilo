@@ -2862,7 +2862,7 @@ impl TextInput {
                 theme.tokens.colors.secondary_ink(),
                 text_transform,
                 Some(available_width),
-                &self.placeholder_style(size),
+                &self.placeholder_style(size * self.scale_for(theme.text_scale)),
             );
         } else if let Some(layout) = &self.single_layout {
             let color = if self.effectively_disabled() {
@@ -3139,7 +3139,7 @@ impl TextInput {
                 theme.tokens.colors.secondary_ink(),
                 origin,
                 Some(avail_w as f32),
-                &self.placeholder_style(size),
+                &self.placeholder_style(size * self.scale_for(theme.text_scale)),
             );
         }
 
@@ -4460,7 +4460,7 @@ impl TextInput {
 
     pub fn display_text(&self) -> String {
         if self.masked() {
-            "•".repeat(self.text.chars().count())
+            '\u{25cf}'.to_string().repeat(self.text.chars().count())
         } else {
             self.text.clone()
         }
@@ -4512,7 +4512,7 @@ impl TextInput {
             return String::new();
         };
         if self.masked() {
-            "•".repeat(prefix.chars().count())
+            '\u{25cf}'.to_string().repeat(prefix.chars().count())
         } else {
             prefix.to_string()
         }
@@ -4523,7 +4523,7 @@ impl TextInput {
             return String::new();
         };
         if self.masked() {
-            "•".repeat(slice.chars().count())
+            '\u{25cf}'.to_string().repeat(slice.chars().count())
         } else {
             slice.to_string()
         }

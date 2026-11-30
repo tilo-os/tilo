@@ -24,6 +24,9 @@ pub struct ScrollProps {
     /// Fill the height of the room it is given rather than standing as tall as its content: a page
     /// whose scroller takes the window, where a row of cards stands as tall as its cards.
     pub fill_height: bool,
+    /// Stand the content in the middle of the room when it fits in it, and at its top when it is
+    /// taller and scrolls: a prompt, whose few lines sit centred, or an empty state.
+    pub centre: bool,
     /// What the region holds, for assistive technology: Tab stops on a region whose content
     /// overflows and announces it ("Identity setup, step 2 of 4: Protect").
     pub label: Option<String>,
@@ -59,6 +62,7 @@ impl Described for Scrollable {
             both,
             shows_bar,
             fill_height,
+            centre,
             label,
             reveals_focus,
             keep,
@@ -94,6 +98,9 @@ impl Described for Scrollable {
             // fill the room. A scroller that fills is the exception, not the first shape.
             scroll = scroll.fit_content_height();
         }
+        if centre {
+            scroll = scroll.centred(true);
+        }
         if let Some(label) = label {
             scroll = scroll.with_label(label);
         }
@@ -114,7 +121,8 @@ impl Described for Scrollable {
         // How tall the scroller stands is part of how the view is built, not something one already
         // standing changes: a view that changes it is built again.
         let content_sized = !props.fill_height;
-        if content_sized != (self.max_height == Some(f32::INFINITY)) {
+        if content_sized != (self.max_height == Some(f32::INFINITY)) || props.centre != self.centre
+        {
             return false;
         }
         let same_axis = if props.both {

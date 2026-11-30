@@ -2078,6 +2078,12 @@ impl<'a> ButtonFace<'a> {
     pub fn height(size: ControlSize, theme: &Theme) -> f64 {
         FaceMetrics::of(size, theme).height
     }
+
+    /// The side of the glyph inside a control of `size`, as the face draws it: what a layout
+    /// beside a button's icon measures against.
+    pub fn glyph(size: ControlSize, theme: &Theme) -> f64 {
+        FaceMetrics::of(size, theme).icon
+    }
     pub fn intrinsic_width(&self, text: &mut TextRenderer, theme: &Theme) -> f64 {
         let label = localized_label(self.label);
         let metrics = FaceMetrics::of_role(self.control_size, self.role, theme);

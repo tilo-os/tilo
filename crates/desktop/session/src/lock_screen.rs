@@ -42,6 +42,8 @@ pub(crate) struct LockLayer {
     /// The reading the view has now.
     reading: String,
     person: String,
+    /// The theme the view draws in, as the session last handed it: another one lays it out again.
+    theme: Option<tilo_ui_base::Theme>,
     waker: Waker,
     /// When the screen goes quiet unless someone touches it first, while it is up and awake.
     quiet_at: Option<Instant>,
@@ -79,10 +81,22 @@ impl LockLayer {
             spec,
             reading: String::new(),
             person: person.to_owned(),
+            theme: None,
             waker,
             quiet_at: None,
             leaving: false,
         }
+    }
+
+    /// Draw the view in `theme`, the person's own, when it is another than the one it wears: a
+    /// light session locks into a light screen, and a palette changed while the lock is up
+    /// reaches it.
+    pub(crate) fn set_theme(&mut self, theme: tilo_ui_base::Theme) {
+        if self.theme.as_ref() == Some(&theme) {
+            return;
+        }
+        self.theme = Some(theme.clone());
+        self.part.set_theme(theme);
     }
 
     /// Whether a lock can be shown: the view was prepared.
@@ -379,6 +393,10 @@ impl crate::Session {
     /// accepted password lifts a lock. A suspend the idle timers asked for goes to the system.
     pub(crate) fn follow_lock(&mut self) -> Result<(), Error> {
         let lock = self.shared.lock.clone();
+        // The screen wears the person's theme, as every surface the session draws does.
+        self.lock_layer
+            .borrow_mut()
+            .set_theme(self.warmth.theme().clone());
         self.follow_session_transitions(&lock);
         // What the lock screen asked goes in first, over the same path a tool's ask takes, so the
         // same check answers it.
@@ -420,7 +438,7 @@ impl crate::Session {
         lock.show(Lock {
             screens: self.lock_screens(),
             clock: tilo_ui_base::clock::time_of_day(tilo_ui_base::clock::local_now()),
-            date: tilo_ui_base::format::day_heading(tilo_ui_base::clock::today(), false),
+            date: tilo_ui_base::clock::today(),
             person,
             colour,
             status: self.lock_status(),

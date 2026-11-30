@@ -128,10 +128,10 @@ fn draw_readability_veils(scene: &mut Scene, transform: Affine, base: Color) {
         &Rect::new(0.0, 0.0, 1.0, 1.0),
     );
 
-    let veil = Gradient::new_linear((0.42, 0.0), (0.84, 0.0)).with_stops(
+    let veil = Gradient::new_linear((0.36, 0.0), (0.80, 0.0)).with_stops(
         &[
             (0.0, base.with_alpha(0.0)),
-            (0.62, base.with_alpha(0.38)),
+            (0.55, base.with_alpha(0.55)),
             (1.0, base),
         ][..],
     );

@@ -1885,7 +1885,11 @@ impl Reconciler {
         // the pane's size and pans inside it instead of growing: the shell a person pans, and a row
         // of windows kept to their own widths whose bars and apps fill the room between the shell's
         // edges.
-        let filling = flag(node, "fill") || token(node, "axis") == Some("both");
+        // A centred surface stands its content in the middle of the room it is given: it takes the
+        // room itself, and its content keeps its own height in a wrapper at least as tall as the
+        // room, so a longer one scrolls from its top.
+        let centred = flag(node, "centre");
+        let filling = (flag(node, "fill") || token(node, "axis") == Some("both")) && !centred;
         if filling {
             inner = inner.fill_height();
         }
@@ -1899,6 +1903,8 @@ impl Reconciler {
             Scrollable::new(axis).fill_parent_height()
         } else if across == Some("horizontal") {
             Scrollable::new_horizontal()
+        } else if centred {
+            Scrollable::new_vertical().fill_parent_height()
         } else {
             Scrollable::new_vertical().fit_content_height()
         };
@@ -1915,6 +1921,11 @@ impl Reconciler {
         } else {
             scroll
         };
+        // A prompt or an empty state whose few lines stand in the middle of the room it is given,
+        // and at its top once it is taller and scrolls.
+        if centred {
+            scroll = scroll.with_content_min_viewport_height().centred(true);
+        }
         if let Some(keep) = token(node, "keep") {
             scroll.keep_in_view(keep);
         }

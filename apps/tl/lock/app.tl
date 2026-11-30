@@ -22,65 +22,134 @@ view lock(l: device.Lock) screen "Lock screen" {
     state keyboard: Bool = false
     state shifted: Bool = false
     state symbols: Bool = false
-    // The arrangement every display makes, and the room this window has: a window smaller than
-    // the arrangement stands on one display, and shows that display across itself rather than
-    // the places of the others, which are their own windows.
-    let union_w = l.screens.map(s -> s.x + s.width).sort_by(v -> 0 - v).first() ?? 0
-    let union_h = l.screens.map(s -> s.y + s.height).sort_by(v -> 0 - v).first() ?? 0
-    let fits = not l.screens.is_empty()
-        and union_w.to_float() <= space.width * space.rem
-        and union_h.to_float() <= space.height * space.rem
+    // The window the session draws the screen in, in logical pixels: a display larger than it is
+    // drawn clipped to it, so the lock never reaches past the window it was given.
+    let window_width = space.width * space.rem
+    let window_height = space.height * space.rem
+    // The displays this window shows: a window smaller than the arrangement the reading names
+    // shows the ones it overlaps, so a screen drawn in a phone's window stands on the display in
+    // use rather than on the places of the others, which are their own windows. The working
+    // display, which takes the prompt, is the first of those.
+    let visible = l.screens.filter(
+        s -> (s.x + s.width).to_float().min(window_width) - s.x.to_float().max(0.0) >= 1.0
+            and (s.y + s.height).to_float().min(window_height) - s.y.to_float().max(0.0) >= 1.0,
+    )
+    let working = visible.first()
+    // The height every display's clock stands against, so a smaller screen beside a larger one
+    // reads its time on the same line: the working display's own, or the window's when none of
+    // them stands in it.
+    let clock_height = if let s = working {
+        let top = s.y.to_float().max(0.0)
+        let bottom = (s.y + s.height).to_float().min(window_height)
+        if bottom > top { bottom - top } else { window_height }
+    } else { window_height }
     layers(fill) {
-        // A press on the artwork, on any display, brings up the screen's own keyboard by the prompt:
-        // the screen is what the person touches, wherever they touch it.
-        if l.screens.is_empty() or not fits {
-            ui.Backdrop(ground: .sign_in, fill) {
+        // A press on the artwork brings up the screen's own keyboard by the prompt: the screen is
+        // what the person touches, wherever they touch it. The artwork fills the window the screen
+        // is drawn in, whichever display that is, so a window smaller than the one the reading
+        // names keeps its lock whole.
+        ui.Backdrop(ground: .sign_in, fill) {
+            on press: set(keyboard, true)
+        }
+        if l.quiet and not l.unlocking {
+            // Quiet: the artwork dims, so the screen reads as resting, and the clock and the prompt
+            // stay at the contrast a person reads them at. A touch anywhere wakes it.
+            ui.Backdrop(ground: .scrim, fill) {
                 on press: set(keyboard, true)
             }
-        } else {
-            for s in l.screens {
-                stack(
-                    at: .top_leading,
-                    x: s.x.to_float(),
-                    y: s.y.to_float(),
-                    min: s.width.to_float() * 1dp,
-                    max: s.width.to_float() * 1dp,
-                    height: s.height.to_float() * 1dp,
-                ) {
-                    ui.Backdrop(ground: .sign_in, fill) {
-                        on press: set(keyboard, true)
+        }
+        // Every display shows the time over the artwork; the prompt stands on the one the person
+        // works on, the first display this window shows. The others keep the clock and the
+        // wallpaper, with no field and no caret, so only the display that takes typing shows where
+        // to type. Each display is drawn as much of it as the window holds, and lays itself out by
+        // its own width, so a small screen beside a large one keeps its own compact layout.
+        for s in l.screens {
+            // The working display is the one the prompt stands on.
+            if s.x != (working?.x ?? -1) or s.y != (working?.y ?? -1) {
+                let x = s.x.to_float().max(0.0)
+                let y = s.y.to_float().max(0.0)
+                let right = (s.x + s.width).to_float().min(window_width)
+                let bottom = (s.y + s.height).to_float().min(window_height)
+                if right - x >= 1.0 and bottom - y >= 1.0 {
+                    stack(
+                        at: .top_leading,
+                        x: x,
+                        y: y,
+                        min: (right - x) * 1dp,
+                        max: (right - x) * 1dp,
+                        height: (bottom - y) * 1dp,
+                    ) {
+                        // A wide display's clock stands on one line with the working display's:
+                        // the same share of the height down, whatever the prompt beside it holds.
+                        // A phone-sized one centres it in its own room, as its prompt is.
+                        if (right - x) / space.rem < 30.0 {
+                            row(fill, align: .center, distribute: .center) {
+                                stack(gap: .tight, align: .center) {
+                                    ui.Text(l.clock, role: .display, numeric: true)
+                                    ui.Text(l.date, role: .subheading, secondary: true)
+                                }
+                            }
+                        } else {
+                            stack(height: clock_height * 0.32 * 1dp) {
+                            }
+                            row(align: .center, distribute: .center) {
+                                stack(gap: .tight, align: .center) {
+                                    ui.Text(l.clock, role: .display, numeric: true)
+                                    ui.Text(l.date, role: .subheading, secondary: true)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        if fits {
-            if let s = l.screens.first() {
-                stack(
-                    at: .top_leading,
-                    x: s.x.to_float(),
-                    y: s.y.to_float(),
-                    min: s.width.to_float() * 1dp,
-                    max: s.width.to_float() * 1dp,
-                    height: s.height.to_float() * 1dp,
-                ) {
-                    prompt(l, typed, caps, keyboard, shifted, symbols)
-                }
+        // The prompt stands on the working display, at that display's own size; a window that
+        // holds none of the reading's displays stands the prompt on the window itself.
+        if let s = working {
+            let x = s.x.to_float().max(0.0)
+            let y = s.y.to_float().max(0.0)
+            let right = (s.x + s.width).to_float().min(window_width)
+            let bottom = (s.y + s.height).to_float().min(window_height)
+            stack(
+                at: .top_leading,
+                x: x,
+                y: y,
+                min: (right - x) * 1dp,
+                max: (right - x) * 1dp,
+                height: (bottom - y) * 1dp,
+            ) {
+                prompt(
+                    l,
+                    typed,
+                    caps,
+                    keyboard,
+                    shifted,
+                    symbols,
+                    (right - x) / space.rem < 30.0,
+                    (right - x) / space.rem,
+                    clock_height,
+                )
             }
         } else {
-            // One display is the whole window: the prompt takes it, so its column is read at
-            // the window's width rather than at the widest it could be, and what the device says
-            // stands at the window's own foot.
-            stack(fill, height: space.height * space.rem) {
-                prompt(l, typed, caps, keyboard, shifted, symbols)
-            }
+            prompt(
+                l,
+                typed,
+                caps,
+                keyboard,
+                shifted,
+                symbols,
+                space.compact,
+                space.width,
+                window_height,
+            )
         }
     }
 }
 
 /// What stands on the display the person works on: the time, who is here and the field that
-/// unlocks, with what the device says along the bottom edge. Quiet, the artwork fades in over it
-/// and the field keeps the keyboard, so the keys that wake the screen land in it; leaving, it
-/// shows the artwork alone.
+/// unlocks, with what the device says along the bottom edge. Quiet, the artwork dims under it and
+/// the field keeps the keyboard, so the keys that wake the screen land in it; leaving, it shows
+/// the artwork alone.
 template view prompt(
     l: device.Lock,
     typed: State<Text>,
@@ -88,54 +157,128 @@ template view prompt(
     keyboard: State<Bool>,
     shifted: State<Bool>,
     symbols: State<Bool>,
+    compact: Bool,
+    width: Float,
+    height: Float,
 ) {
-    // The display this prompt stands on, in the room the view is given: the column and the
-    // facts under it take the window's own width, never the width their words ask for.
-    let room_w = space.width * space.rem
-    let room_h = space.height * space.rem
+    // The clock stands the same share of the display's height down on every display, so two
+    // screens side by side read at one line. The group gutter the prompt keeps is taken off it
+    // here, since the content starts inside that gutter.
+    let lead = (height * 0.32 - 24.0).max(0.0)
     layers(fill, transition: .cross_fade) {
         if not l.unlocking {
-            // The prompt and what the device says stand in the window's column, the one above
-            // the other: the facts wrap at the foot without covering the field.
-            stack(align: .stretch, min: room_w * 1dp, max: room_w * 1dp, height: room_h * 1dp) {
-                // The prompt scrolls in the room above the foot: a phone with large text has
-                // more to say than it can show, and the field is never cut off by the foot.
-                scroll(fill) {
-                    row(fill, align: .center, distribute: .center, padding: .group) {
-                        stack(gap: .group, align: .center, max: 26rem, fill) {
-                            stack(gap: .tight, align: .center) {
-                                ui.Text(l.clock, role: .display, numeric: true)
-                                ui.Text(l.date, role: .subheading, secondary: true)
+            // The content takes the room above the status line, and the keys and the status keep
+            // their own rows under it: at a small window or a large text the prompt never draws
+            // over what the device says. A phone keeps a section's gutter at its screen's edge,
+            // with the keys up or not, and gives its own keyboard the room the keys take. The
+            // clock's lead keeps the content where it was as what stands under it grows: a
+            // checking line, a refusal or the battery warning never moves the clock.
+            stack(
+                fill,
+                gap: if compact { .tight } else { .section },
+                padding: if compact { .section } else { .group },
+            ) {
+                if compact {
+                    // A phone's prompt takes what the status line leaves and scrolls when the
+                    // words and what plays outgrow it, never drawing over the device's line, with
+                    // its group centred in the room it has.
+                    scroll(fill, centre: true) {
+                        row(align: .center, distribute: .center) {
+                            prompt_content(l, typed, caps, keyboard, compact, width)
+                        }
+                    }
+                } else {
+                    // A monitor's prompt starts at the clock's own line and scrolls when what
+                    // plays under it outgrows the room above the device's line.
+                    scroll(fill) {
+                        stack {
+                            stack(height: lead * 1dp) {
                             }
-                            if l.person.trim() != "" {
-                                stack(gap: .related, align: .center) {
-                                    ui.Avatar(name: l.person, colour: l.colour)
-                                    ui.Text(l.person, role: .large_title)
-                                }
-                            }
-                            password(l, typed, caps, keyboard)
-                            notice(l, caps)
-                            if let m = l.media {
-                                playing(l, m)
+                            row(align: .center, distribute: .center) {
+                                prompt_content(l, typed, caps, keyboard, compact, width)
                             }
                         }
                     }
                 }
-                // A row takes the window's width and the column in it stretches what it holds:
-                // a screen with many facts under it wraps them rather than running off its edge.
-                row {
-                    stack(fill, gap: .section, align: .stretch, padding: .group) {
-                        if keyboard {
-                            touch_keys(l, typed, shifted, symbols)
-                        }
-                        status_row(l, keyboard)
+                if keyboard {
+                    // The keys keep their own rows and take no share of the room above them: a
+                    // box that hugs them lets the pad dock at its foot, inside the prompt's
+                    // gutter, rather than grow past it.
+                    stack {
+                        touch_keys(l, typed, shifted, symbols)
                     }
+                }
+                // A phone's own keyboard takes the room the device's line had: the keys are what
+                // the person needs then, and they never stand over it.
+                if not (compact and keyboard) {
+                    status_row(l, keyboard, compact, width)
                 }
             }
         }
-        if l.quiet and not l.unlocking {
-            ui.Backdrop(ground: .sign_in, fill) {
-                on press: set(keyboard, true)
+    }
+}
+
+/// The prompt's parts, at a readable width on a wide screen and all the room a narrow one gives
+/// them: a fixed width wider than the window would scroll the prompt sideways.
+template view prompt_content(
+    l: device.Lock,
+    typed: State<Text>,
+    caps: State<Bool>,
+    keyboard: State<Bool>,
+    compact: Bool,
+    width: Float,
+) {
+    let budget = if width < 26.0 { width * space.rem * 1dp } else { 26.0 * space.rem * 1dp }
+    // Every part takes the prompt's width, so the field is a field and not a column of a letter's
+    // width; the words stand in the middle of it. The clock, the person and the field read as
+    // groups, so the same rhythm separates them on a phone as on a monitor, and the parts of one
+    // group stand closer than the groups do.
+    stack(gap: if compact { .section } else { .group }, align: .stretch, max: budget) {
+        row(align: .center, distribute: .center) {
+            stack(gap: .tight, align: .center) {
+                ui.Text(l.clock, role: .display, numeric: true)
+                ui.Text(l.date, role: .subheading, secondary: true)
+            }
+        }
+        // Who is here and the field that unlocks read as one group, closer to each other than to
+        // the clock over them or what plays under them.
+        stack(gap: if compact { .tight } else { .related }, align: .stretch) {
+            if l.person.trim() != "" {
+                // The face stands over the name on a wide screen: a name longer than the line
+                // takes two centred lines of the room the prompt has, and the rest ends in an
+                // ellipsis, so no word is ever broken and both widths behave alike. A phone keeps
+                // the face beside the name, where it takes a line rather than two, and the name
+                // takes what the face leaves, so the pair stands centred on the column and a long
+                // name never pushes the face off the screen's edge.
+                if compact {
+                    // The pair stands on the column: the face and the gap leave the name the
+                    // rest, which wraps inside it rather than pushing the pair off the screen's
+                    // edge. A long name takes a third line before it is elided.
+                    row(
+                        gap: .related,
+                        align: .center,
+                        distribute: .center,
+                        max: (width * space.rem - 32.0) * 1dp,
+                    ) {
+                        ui.Avatar(name: l.person, colour: l.colour, size: .regular)
+                        ui.Text(l.person, role: .title, lines: 3, align: .center)
+                    }
+                } else {
+                    row(align: .center, distribute: .center) {
+                        stack(gap: .related, align: .center) {
+                            ui.Avatar(name: l.person, colour: l.colour, size: .large)
+                            ui.Text(l.person, role: .large_title, lines: 2, align: .center)
+                        }
+                    }
+                }
+            }
+            row(align: .center) {
+                password(l, typed, caps, keyboard)
+            }
+        }
+        if let m = l.media {
+            row(align: .center) {
+                playing(l, m)
             }
         }
     }
@@ -143,13 +286,29 @@ template view prompt(
 
 /// The one password field. What is typed goes to the session as it is typed, and puts the
 /// screen's own keyboard away: the person has one. Enter asks the session to unlock; a refused
-/// password marks the field, and Escape empties it.
+/// password marks the field and says why under it, and Escape empties it.
 template view password(
     l: device.Lock,
     typed: State<Text>,
     caps: State<Bool>,
     keyboard: State<Bool>,
 ) {
+    // What the field says under itself: a message takes a line of its own, and a field with
+    // nothing to say keeps that line empty, so the line appearing never moves what stands on the
+    // screen.
+    let said: Option<Text> = if let why = l.error {
+        .some(
+            match why {
+                .no_password => std.say("Type your password to unlock."),
+                .wrong_password => std.say("Wrong password."),
+                .unavailable => std.say(
+                    "The password could not be checked. The screen stays locked.",
+                ),
+            },
+        )
+    } else if l.checking {
+        .some("Checking…")
+    } else if caps { .some("Caps Lock is on") } else { .some(" ") }
     ui.TextInput(
         bind: typed,
         placeholder: "Password",
@@ -157,10 +316,17 @@ template view password(
         autofocus: true,
         read_only: l.checking,
         invalid: l.error != .none,
+        message: said,
+        message_tone: if l.error != .none { .error } else { .neutral },
+        message_icon: if l.error != .none {
+            .circle_alert
+        } else if l.checking { .loader_circle } else if caps { .arrow_big_up } else { .info },
         fill,
     ) {
         on changed(t): device.type_password(l, password: t).then(set(keyboard, false))
-        on submit: ask_unlock(l, typed).then(set(typed, ""))
+        // What was typed stays in the field, masked, while the session checks it: a person sees
+        // their attempt still there rather than an empty field that reads as a fresh start.
+        on submit: ask_unlock(l, typed)
         on cancel: set(typed, "")
         on caps_lock(held): set(caps, held)
     }
@@ -169,36 +335,6 @@ template view password(
 /// Ask the session to check what was typed: an empty field has nothing to hand over.
 action ask_unlock(l: device.Lock, typed: Text) (label: "Unlock") {
     if typed != "" { device.unlock(l) }
-}
-
-/// The line under the field: why the last password did not unlock, the check in flight, a
-/// battery about to give out, or Caps Lock. The room for it is kept, so the field never moves
-/// when there is something to say.
-template view notice(l: device.Lock, caps: State<Bool>) {
-    stack(height: 1.5rem, align: .center) {
-        if let error = l.error {
-            row(gap: .related, align: .center) {
-                ui.Icon(.circle_alert, size: .small, tone: .danger)
-                ui.Text(error, role: .caption, live: .polite)
-            }
-        } else if l.checking {
-            ui.Spinner(label: "Checking…", beside: .caption)
-        } else if failing(l) {
-            row(gap: .related, align: .center) {
-                ui.Icon(.battery, size: .small, tone: .danger)
-                ui.Text(
-                    "Battery at {battery_percent(l)}%. Plug in to keep this machine running.",
-                    role: .caption,
-                    live: .polite,
-                )
-            }
-        } else if caps {
-            row(gap: .related, align: .center) {
-                ui.Icon(.arrow_big_up, size: .small, tone: .warning)
-                ui.Text("Caps Lock is on", role: .caption, live: .polite)
-            }
-        }
-    }
 }
 
 /// Whether the battery is about to give out.
@@ -222,7 +358,13 @@ template view playing(l: device.Lock, m: device.Media) {
         idle: not m.can_toggle and not m.can_previous and not m.can_next,
         can_previous: m.can_previous,
         can_next: m.can_next,
+        position: m.position.to_float(),
+        duration: m.length.to_float(),
+        panel: true,
+        fill,
     ) {
+        // The band floats on the sign-in artwork: its own plate gives the inset a reason and
+        // keeps the song's words on the surface they were measured against.
         on act_play_pause: device.play_pause(l)
         on act_previous: device.previous_track(l)
         on act_next: device.next_track(l)
@@ -230,69 +372,191 @@ template view playing(l: device.Lock, m: device.Media) {
 }
 
 /// What the device says about itself, and what the session lets this screen do about it: the
-/// person's news first, then the link, the battery, the keyboard layout and the power.
-template view status_row(l: device.Lock, keyboard: State<Bool>) {
-    row(gap: .sibling, align: .center, distribute: .center, wrap: true) {
-        if l.status.notifications > 0 {
-            row(gap: .tight, align: .center) {
-                ui.Icon(.bell, size: .small)
-                ui.Text(
-                    if l.status.notifications == 1 {
-                        "1 notification"
-                    } else { "{l.status.notifications} notifications" },
-                    role: .caption,
-                    secondary: true,
-                )
+/// person's news first, then the link, the charge, the keyboard layout and the power. A narrow
+/// screen keeps the news and what switches things on one centred line, and the keys and the power
+/// on another, the power's words under its glyphs as a phone's are.
+template view status_row(l: device.Lock, keyboard: State<Bool>, compact: Bool, width: Float) {
+    if compact {
+        // A phone's cells take the same share of the column, so the glyphs and the words under
+        // them stand at one pitch whatever each says. At a large text two stand on a line and
+        // the row takes two, so a word as long as "Keyboard" still reads whole.
+        let per_row = if space.rem > 18.0 { 2.0 } else { 4.0 }
+        let column = width * space.rem - 32.0
+        let cell = ((column - (per_row - 1.0) * 8.0) / per_row - 1.0).max(44.0)
+        let cell_width = cell * 1dp
+        stack(gap: .tight, align: .stretch) {
+            // A battery about to give out is the device speaking, not the password field's
+            // verdict: it stands where the news stands, so its words appearing never move the
+            // prompt over it.
+            if failing(l) {
+                row(gap: .tight, align: .center, distribute: .center, wrap: true) {
+                    ui.Text(
+                        "Battery at {battery_percent(l)}%. Plug in to keep this machine running.",
+                        role: .caption,
+                        align: .center,
+                    )
+                }
+            } else {
+                row(gap: .related, align: .center, distribute: .center, wrap: true) {
+                    if l.status.notifications > 0 {
+                        // The news reads as one cell the size of the row's other cells: a glyph and
+                        // its count never make a smaller target beside them.
+                        row(gap: .tight, align: .center, min: 44dp, height: 44dp) {
+                            ui.Icon(
+                                .bell,
+                                size: .small,
+                                description: if l.status.notifications == 1 {
+                                    "1 notification"
+                                } else { "{l.status.notifications} notifications" },
+                            )
+                            ui.Badge(count: l.status.notifications)
+                        }
+                    }
+                    if let link = l.status.link {
+                        ui.Icon(
+                            if link.kind == .wired {
+                                .ethernet_port
+                            } else if link.kind == .wifi { .wifi } else { .wifi_off },
+                            size: .small,
+                            description: link.name ?? "",
+                        )
+                    }
+                    if let b = l.status.battery {
+                        row(gap: .tight, align: .center) {
+                            ui.Charge(
+                                b.percent ?? 0,
+                                charging: b.charging,
+                                size: .small,
+                                description: if let p = b.percent { "{p}%" } else { "" },
+                            )
+                            if let p = b.percent {
+                                ui.Text("{p}%", role: .caption, secondary: true)
+                            }
+                        }
+                    }
+                    if l.status.layouts > 1 {
+                        // The layout the person types in, quiet beside the device's other words; a
+                        // press switches to the next one.
+                        ui.Chip(l.status.layout ?? "", min: 48dp) {
+                            on press: device.next_layout(l)
+                        }
+                    }
+                }
+            }
+            row(gap: .related, align: .center, distribute: .center, wrap: true) {
+                // The keys stand on the power's own glyph line, words under them as the rest, and
+                // every cell keeps the same width so the row's pitch is even whatever its words.
+                stack(gap: .tight, align: .center, min: cell_width, max: cell_width) {
+                    ui.Button(
+                        "On-screen keyboard",
+                        icon: .keyboard,
+                        icon_only: true,
+                        size: .small,
+                        toggled: .some(keyboard),
+                    ) {
+                        on press: set(keyboard, not keyboard)
+                    }
+                    ui.Text("Keyboard", role: .caption, secondary: true)
+                }
+                if l.status.power {
+                    stack(gap: .tight, align: .center, min: cell_width, max: cell_width) {
+                        ui.Button("Suspend", icon: .moon, icon_only: true, size: .small) {
+                            on press: device.suspend(l)
+                        }
+                        ui.Text("Sleep", role: .caption, secondary: true)
+                    }
+                    stack(gap: .tight, align: .center, min: cell_width, max: cell_width) {
+                        ui.Button("Restart", icon: .rotate_ccw, icon_only: true, size: .small) {
+                            on press: device.restart(l)
+                        }
+                        ui.Text("Restart", role: .caption, secondary: true)
+                    }
+                    stack(gap: .tight, align: .center, min: cell_width, max: cell_width) {
+                        ui.Button("Shut down", icon: .power, icon_only: true, size: .small) {
+                            on press: device.shut_down(l)
+                        }
+                        ui.Text("Off", role: .caption, secondary: true)
+                    }
+                }
             }
         }
-        if let link = l.status.link {
-            row(gap: .tight, align: .center) {
-                ui.Icon(
-                    if link.kind == .wired {
-                        .ethernet_port
-                    } else if link.kind == .wifi { .wifi } else { .wifi_off },
+    } else {
+        // The words stand together in the middle, as one line: a wide window spreads nothing
+        // across itself that a person reads as one sentence about the device. A battery about to
+        // give out stands above them, where it takes the room it needs.
+        stack(gap: .tight, align: .center) {
+            if failing(l) {
+                row(gap: .tight, align: .center, distribute: .center, wrap: true) {
+                    ui.Text(
+                        "Battery at {battery_percent(l)}%. Plug in to keep this machine running.",
+                        role: .caption,
+                        align: .center,
+                    )
+                }
+            }
+            row(gap: .sibling, align: .center, distribute: .center, wrap: true) {
+                if l.status.notifications > 0 {
+                    row(gap: .tight, align: .center) {
+                        ui.Icon(.bell, size: .small)
+                        ui.Text(
+                            if l.status.notifications == 1 {
+                                "1 notification"
+                            } else { "{l.status.notifications} notifications" },
+                            role: .caption,
+                            secondary: true,
+                        )
+                    }
+                }
+                if let link = l.status.link {
+                    // Which network the machine is on is the machine's own business on a locked
+                    // screen: the glyph says there is a link, and only a screen reader is told its
+                    // name.
+                    ui.Icon(
+                        if link.kind == .wired {
+                            .ethernet_port
+                        } else if link.kind == .wifi { .wifi } else { .wifi_off },
+                        size: .small,
+                        description: link.name ?? "",
+                    )
+                }
+                if let b = l.status.battery {
+                    row(gap: .tight, align: .center) {
+                        ui.Charge(
+                            b.percent ?? 0,
+                            charging: b.charging,
+                            size: .small,
+                            description: if let p = b.percent { "{p}%" } else { "" },
+                        )
+                        if let p = b.percent {
+                            ui.Text("{p}%", role: .caption, secondary: true)
+                        }
+                    }
+                }
+                if l.status.layouts > 1 {
+                    ui.Chip(l.status.layout ?? "", min: 48dp) {
+                        on press: device.next_layout(l)
+                    }
+                }
+                ui.Button(
+                    "On-screen keyboard",
+                    icon: .keyboard,
+                    icon_only: true,
                     size: .small,
-                )
-                if let name = link.name {
-                    ui.Text(name, role: .caption, secondary: true)
+                    toggled: .some(keyboard),
+                ) {
+                    on press: set(keyboard, not keyboard)
                 }
-            }
-        }
-        if let b = l.status.battery {
-            row(gap: .tight, align: .center) {
-                ui.Icon(if b.charging { .battery_charging } else { .battery }, size: .small)
-                if let p = b.percent {
-                    ui.Text("{p}%", role: .caption, secondary: true)
+                if l.status.power {
+                    ui.Button("Suspend", icon: .moon, icon_only: true, size: .small) {
+                        on press: device.suspend(l)
+                    }
+                    ui.Button("Restart", icon: .rotate_ccw, icon_only: true, size: .small) {
+                        on press: device.restart(l)
+                    }
+                    ui.Button("Shut down", icon: .power, icon_only: true, size: .small) {
+                        on press: device.shut_down(l)
+                    }
                 }
-            }
-        }
-        if l.status.layouts > 1 {
-            ui.Button(
-                l.status.layout ?? "",
-                size: .small,
-                description: "Switch to {l.status.next_layout ?? ""}",
-            ) {
-                on press: device.next_layout(l)
-            }
-        }
-        ui.Button(
-            "On-screen keyboard",
-            icon: .keyboard,
-            icon_only: true,
-            size: .small,
-            toggled: .some(keyboard),
-        ) {
-            on press: set(keyboard, not keyboard)
-        }
-        if l.status.power {
-            ui.Button("Suspend", icon: .moon, icon_only: true, size: .small) {
-                on press: device.suspend(l)
-            }
-            ui.Button("Restart", icon: .rotate_ccw, icon_only: true, size: .small) {
-                on press: device.restart(l)
-            }
-            ui.Button("Shut down", icon: .power, icon_only: true, size: .small) {
-                on press: device.shut_down(l)
             }
         }
     }

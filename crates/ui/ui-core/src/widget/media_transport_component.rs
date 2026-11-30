@@ -56,6 +56,10 @@ pub struct MediaTransportProps {
     pub playing: bool,
     /// Nothing can play: every control rests disabled.
     pub idle: bool,
+    /// Stand on its own plate: the band floats over a picture (a lock screen's artwork, a video
+    /// frame) rather than lying on a surface, so its inset reads as the plate's and its words
+    /// keep their contrast whatever is behind it.
+    pub panel: bool,
     /// Where it is, in seconds.
     pub position: Option<f64>,
     /// How long it is, in seconds.
@@ -384,6 +388,7 @@ impl DeclaredTransport {
     /// Take what the view declares: a new source plays from it, a changed play state plays or
     /// pauses, and a moved place seeks. The engine's own answers are shown again after.
     fn adopt(&mut self, mut props: MediaTransportProps) {
+        self.band.set_panel(props.panel);
         self.ended.clone_from(&props.ended);
         self.fail.clone_from(&props.fail);
         self.progress.clone_from(&props.progress);

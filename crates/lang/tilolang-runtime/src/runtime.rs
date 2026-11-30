@@ -2285,7 +2285,9 @@ impl Runtime {
                 .ok_or_else(|| format!("no loaded package is the app `{app}`"))?;
             let declared = crate::staging::declared_state(&pkg.meta, app, state)?;
             let value = crate::staging::state_value(&reg, app, &pkg.meta, &declared.ty, text)?;
-            (declared.id, value)
+            // A slot holds a scalar the way the view's `set` hands it over, boxed like `some_i`:
+            // a view reads the state it was staged in as the state it declares.
+            (declared.id, crate::exec::boxed(value))
         };
         self.core.view_states.borrow_mut().seed(&id, value);
         Ok(())

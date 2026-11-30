@@ -263,7 +263,7 @@ enum RunEnd {
 
 /// A scalar result as the guest receives it: boxed like `some_i`, so it unwraps with
 /// `unwrap_i` / `unwrap_f`. Handles and errors travel as they are.
-fn boxed(v: Value) -> Value {
+pub(crate) fn boxed(v: Value) -> Value {
     match v {
         Value::Int(_) | Value::Float(_) | Value::Bool(_) => Value::some(v),
         other => other,

@@ -1025,7 +1025,14 @@ impl ViewInstance {
 
     /// The view state slot `key` as it is now; with `unbox`, a scalar's value plain.
     fn state_now(&self, key: &StateKey, unbox: bool) -> Value {
-        let stored = self.core.view_states.borrow().get(key).cloned();
+        let stored = {
+            let states = self.core.view_states.borrow();
+            // What the person set, else what a run staged the declaration at.
+            states
+                .get(key)
+                .cloned()
+                .or_else(|| states.seeded(key).cloned())
+        };
         let value = stored.or_else(|| self.live.state_seen(key));
         // A slot the person never set is nothing, not a failure: an action reading it as an
         // argument (a composer's reply target before anything is answered, the run selected
@@ -1879,7 +1886,16 @@ impl ViewInstance {
                 self.core.read_value(target, &f, None).ok()
             }
             BindTarget::State { key, at, .. } => {
-                let stored = self.core.view_states.borrow().get(key).cloned();
+                let stored = {
+                    let states = self.core.view_states.borrow();
+                    // What the person set, else what a run staged the declaration at: a control
+                    // the run seeded shows it from the first frame, as a field set before it
+                    // opened would.
+                    states
+                        .get(key)
+                        .cloned()
+                        .or_else(|| states.seeded(key).cloned())
+                };
                 let value = stored.or_else(|| self.live.state_seen(key));
                 match at {
                     // A place the list does not reach yet holds nothing typed.

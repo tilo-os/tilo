@@ -17325,6 +17325,7 @@ dependencies = [
 name = "tilo-device-surfaces"
 version = "0.1.0"
 dependencies = [
+ "jiff 0.2.37",
  "serde",
  "serde_json",
  "tilo-app-host",
