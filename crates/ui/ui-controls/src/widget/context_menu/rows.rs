@@ -224,12 +224,10 @@ fn paint_action(
     let mut label_x = content_x0;
     if state.columns.gutter {
         let icon_size = f64::from(theme.tokens.metrics.icon_sm);
-        // A state row shows its state, not its icon: the check is what says
-        // a toggle is on.
-        let glyph = match checked {
-            Some(on) => on.then_some(Icon::Check),
-            None => icon,
-        };
+        // A state row that is on shows its check in its icon's place; a state row that is off
+        // keeps its own icon, so a menu of toggles beside plain commands stays one column of
+        // glyphs rather than showing holes.
+        let glyph = state_glyph(checked, icon);
         let slot = Rect::from_origin_size(
             (label_x, row.y0 + (row.height() - icon_size) / 2.0),
             (icon_size, icon_size),
@@ -417,5 +415,28 @@ fn paint_emoji(
                 LUCIDE_DEFAULT_STROKE_PX,
             );
         }
+    }
+}
+
+/// The glyph a menu row shows in its leading cell: a state row that is on shows its check in
+/// place of its icon, and one that is off keeps its icon, so a column of toggles beside plain
+/// commands never shows holes.
+pub(super) fn state_glyph(checked: Option<bool>, icon: Option<Icon>) -> Option<Icon> {
+    match checked {
+        Some(true) => Some(Icon::Check),
+        Some(false) | None => icon,
+    }
+}
+
+#[cfg(test)]
+mod state_glyph_tests {
+    use super::{Icon, state_glyph};
+
+    #[test]
+    fn a_toggle_off_keeps_its_icon_and_on_shows_its_check() {
+        assert_eq!(state_glyph(Some(false), Some(Icon::Flag)), Some(Icon::Flag));
+        assert_eq!(state_glyph(Some(false), None), None);
+        assert_eq!(state_glyph(Some(true), Some(Icon::Flag)), Some(Icon::Check));
+        assert_eq!(state_glyph(None, Some(Icon::Archive)), Some(Icon::Archive));
     }
 }
