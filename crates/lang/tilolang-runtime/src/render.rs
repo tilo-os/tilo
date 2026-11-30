@@ -512,7 +512,7 @@ impl Core {
                 }
                 Ok(rendered)
             }
-            Err(error) if self.read_waited(&error) => Ok(self.waiting_rendered()),
+            Err(error) if self.read_waited(&error) => Ok(self.waiting_rendered(key)),
             Err(error) if crate::store::unanswered(&error.to_string()) => {
                 Ok(self.unanswered_rendered(key))
             }
@@ -560,7 +560,7 @@ impl Core {
     /// (its skeleton, saying "Loading" to assistive technology), keyed by where the call
     /// stands, with the slot that moves when the reading comes noted as read so the call runs
     /// again then.
-    fn waiting_rendered(&self) -> Rendered {
+    fn waiting_rendered(&self, key: &str) -> Rendered {
         let mut acc = Acc {
             reads: Vec::new(),
             colls: Vec::new(),
@@ -592,7 +592,13 @@ impl Core {
         }
         let root = UiNode {
             kind: "ui.Skeleton".to_owned(),
-            key: "waiting".to_owned(),
+            // The call it stands in keys it: two calls waiting side by side are two parts of
+            // their holder, never one key twice.
+            key: if key.is_empty() {
+                "waiting".to_owned()
+            } else {
+                format!("{key}/waiting")
+            },
             props: std::collections::BTreeMap::from([("shape".to_owned(), Value::text("page"))]),
             binding: None,
             events: std::collections::BTreeMap::new(),
@@ -617,7 +623,7 @@ impl Core {
     /// What a view whose read the device keeping it did not answer renders, root or call: a
     /// state saying so, run again on what wakes a waiting view, so the read is asked again.
     fn unanswered_rendered(&self, key: &str) -> Rendered {
-        let mut rendered = self.waiting_rendered();
+        let mut rendered = self.waiting_rendered(key);
         let title = self.word_args(
             "tilolang-view-unanswered",
             &[],
@@ -856,7 +862,7 @@ impl Core {
             // it, and until it comes the call waits where it stands, so the rest of the view
             // draws. A call that failed for anything else is the caller's to report.
             Err(error) if self.read_waited(&error) => {
-                let waiting = self.waiting_rendered();
+                let waiting = self.waiting_rendered(&key);
                 Ok(Self::waiting_view(fragment, acc, waiting))
             }
             Err(RuntimeError::ViewFailed(failure)) => {
