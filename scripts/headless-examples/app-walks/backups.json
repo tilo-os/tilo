@@ -298,6 +298,13 @@
             "wait_for": "No keys of devices or people are ever in a backup."
           },
           {
+            "scroll_to": {
+              "to": "Calendar",
+              "in": "Set up a backup",
+              "above": "Cancel"
+            }
+          },
+          {
             "must": {
               "see": [
                 "Choose what to back up",
