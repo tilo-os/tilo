@@ -314,3 +314,60 @@ pub fn benchmark(device: &str) -> Result<Benchmark, String> {
         reads_per_sec: 0.0,
     })
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    /// `lsblk -J -b` on a machine whose second drive is a virtio disk holding one `vfat`
+    /// partition: what a USB stick or an SD card is, which the Disks walk attaches.
+    const VIRTIO_VFAT: &str = r#"{
+        "blockdevices": [
+            {"name": "vda", "kname": "vda", "model": null, "serial": null,
+             "size": 1073741824, "type": "disk", "rota": true, "tran": null,
+             "rm": false, "ro": false, "fstype": null, "fsver": null,
+             "label": null, "mountpoint": null, "fsused": null, "uuid": null,
+             "parttype": null, "parttypename": null},
+            {"name": "vdb", "kname": "vdb", "model": null, "serial": null,
+             "size": 36700160, "type": "disk", "rota": true, "tran": null,
+             "rm": false, "ro": false, "fstype": null, "fsver": null,
+             "label": null, "mountpoint": null, "fsused": null, "uuid": null,
+             "parttype": null, "parttypename": null,
+             "children": [
+                {"name": "vdb1", "kname": "vdb1", "model": null, "serial": null,
+                 "size": 35651584, "type": "part", "rota": true, "tran": null,
+                 "rm": false, "ro": false, "fstype": "vfat", "fsver": "FAT32",
+                 "label": "WALKDISK", "mountpoint": null, "fsused": null,
+                 "uuid": "1A2B-3C4D",
+                 "parttype": "ebd0a0a2-b9e5-4433-87c0-68b6b07a9a6b",
+                 "parttypename": "Microsoft basic data"}
+             ]}
+        ]
+    }"#;
+
+    /// A virtio disk with a `vfat` partition is a drive a person sees, with the partition and
+    /// the name written on it: nothing filters it out for having no transport or holding a
+    /// filesystem a stick carries.
+    #[test]
+    fn a_virtio_disk_holding_a_vfat_partition_reads_as_a_drive() {
+        let storage = tilo_system_stats::storage::from_lsblk(VIRTIO_VFAT.as_bytes(), &mut |_| None)
+            .expect("the capture is an lsblk document");
+        let vdb = storage
+            .devices
+            .iter()
+            .find(|device| device.name == "vdb")
+            .expect("the virtio disk is listed");
+        let drive = drive_of(vdb);
+        assert_eq!(drive.name, "vdb");
+        assert_eq!(drive.kind, "disk");
+        assert_eq!(drive.transport, None);
+        assert_eq!(drive.size_bytes, 36_700_160);
+        assert_eq!(drive.partitions.len(), 1);
+        let partition = &drive.partitions[0];
+        assert_eq!(partition.name, "vdb1");
+        assert_eq!(partition.fstype.as_deref(), Some("vfat"));
+        assert_eq!(partition.label.as_deref(), Some("WALKDISK"));
+        assert_eq!(partition.size_bytes, 35_651_584);
+        assert_eq!(partition.mountpoint, None);
+    }
+}
