@@ -851,6 +851,51 @@ class PressingTheControlASelectorNames(unittest.TestCase):
         self.assertEqual(session.pressed, [("doing", "row-7f3a\x1fopen")])
 
 
+class DiscoveringAViewsOwnControl(unittest.TestCase):
+    """A control the view answers itself says its view's key as what it does: a discovering walk
+    records it as the `doing` a step names it by, and a step that names it so presses that one."""
+
+    TARGETS = [
+        {"name": "Delete", "identity": "tilo.view\x1fx7k2m9qp.14/note-1", "rect": [0, 0, 60, 24]},
+        {"name": "Delete", "identity": "tilo.view\x1fx7k2m9qp.14/note-2", "rect": [0, 30, 60, 24]},
+    ]
+
+    class Session:
+        def __init__(self, found):
+            self.found = found
+            self.pressed = []
+
+        def targets(self, names=(), identities=(), prefixes=(), doing=None):
+            return [t for t in self.found
+                    if t.get("name") in names or t.get("identity") in identities
+                    or (doing is not None and t["identity"].rsplit("\x1f", 1)[-1] == doing)]
+
+        def click_named(self, name, verb="activate"):
+            self.pressed.append(("named", name))
+            return {"ok": {}}
+
+        def click_doing(self, identity, verb="activate"):
+            self.pressed.append(("doing", identity))
+            return {"ok": {}}
+
+    def test_a_step_naming_the_key_presses_that_rows_control_not_the_first_of_its_words(self):
+        session = self.Session(self.TARGETS)
+        walk.press(session, {"doing": "x7k2m9qp.14/note-2"})
+        self.assertEqual(session.pressed, [("doing", "tilo.view\x1fx7k2m9qp.14/note-2")])
+
+    def test_a_discovering_walk_records_the_key_a_step_names_it_by(self):
+        session = self.Session(self.TARGETS)
+        walked = walk.Walk({"tl": {"id": "so.tilo.notes"}, "steps": []}, "tl",
+                           Path("/nonexistent"), Path("/nonexistent"), session=session)
+        walked.discover = True
+        found = walked.op({"must": ["Delete"]})
+        self.assertEqual(found["identities"][0]["doing"], "x7k2m9qp.14/note-1")
+
+    def test_a_step_naming_the_key_finds_that_rows_control(self):
+        found = walk.control(self.Session(self.TARGETS), {"doing": "x7k2m9qp.14/note-2"})
+        self.assertEqual(found["rect"], [0, 30, 60, 24])
+
+
 class AskingOnlyForTheControlsAStepNames(unittest.TestCase):
     """A step asks the session for the controls it names, not for every control the desktop
     shows: one ask per look, and an ask narrowed to the names, identities or prefixes named."""

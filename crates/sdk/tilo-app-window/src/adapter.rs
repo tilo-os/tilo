@@ -31,9 +31,10 @@ use crate::reconcile::{Reconciler, UiEvent, presence_path};
 /// What a node of a described component is called: `ui.` and the component's name.
 pub const KIND_PREFIX: &str = "ui.";
 
-/// What a control bound to the view's own state says it does: its node's key follows, so the
-/// identity ends there as an action-bound control's ends at its action.
-pub const VIEW_STATE: &str = "tilo.view-state";
+/// What a control the view answers itself says it does, before its node's key
+/// ([`Published::identity_of`]): the identity ends at the key, as an action-bound control's ends at
+/// its action.
+pub const VIEW_CONTROL: &str = "tilo.view";
 
 pub const PART: &str = "part";
 
@@ -360,24 +361,45 @@ impl Published {
             return Some(field);
         }
         // A control bound to the view's own state edits no record, and the state is no action
-        // address. It says the node's key instead: the id the app's ids keep for the control, the
-        // same across the words it shows and where the view puts it, so a caller that names it by
-        // what it does reaches that field and not another that shares the start of its name.
+        // address. It says the node's key instead, before any event it also carries, so a caller
+        // that names it by what it does reaches that field and not another that shares the start
+        // of its name.
         if node
             .binding
             .as_ref()
             .is_some_and(|binding| binding.field.is_none())
         {
-            return Some(format!("{VIEW_STATE}{}{}", tilo_actions::KEY_SEP, node.key));
+            return Self::view_control_of(node);
         }
         // One event per control runs what the person presses it for. A node whose events run
         // several actions is none of them in particular, so the first the ordered map holds answers
         // for it, the same one every frame.
-        let invoked = node
+        if let Some(invoked) = node
             .events
             .values()
-            .find_map(|event| event.invokes.as_ref())?;
-        Some(self.naming_keyed(&invoked.resource, &invoked.action, invoked.key.as_deref()))
+            .find_map(|event| event.invokes.as_ref())
+        {
+            return Some(self.naming_keyed(
+                &invoked.resource,
+                &invoked.action,
+                invoked.key.as_deref(),
+            ));
+        }
+        Self::view_control_of(node)
+    }
+
+    /// What a control the view answers itself says it is — a button whose press is the view's own
+    /// event, a field bound to the view's own state — where it runs no action and edits no
+    /// record: [`VIEW_CONTROL`] and its node's key. The key is the id the app's ids keep for the
+    /// view and where in it the control is called (or for the anchor it is named by), with the
+    /// key of each row it stands in, so it is the same in every language and every build of the
+    /// window, each row's control is its own, and a caller that names a control by what it does
+    /// (the identity's end) names this one by its key. A node that answers nothing (a text, a
+    /// layout) is no control and says nothing.
+    fn view_control_of(node: &UiNode) -> Option<String> {
+        let answers = !node.events.is_empty() || node.binding.is_some();
+        (answers && !node.key.is_empty())
+            .then(|| format!("{VIEW_CONTROL}{}{}", tilo_actions::KEY_SEP, node.key))
     }
 
     /// [`Self::naming`], with what tells this control apart from another that runs the same action
@@ -1380,6 +1402,50 @@ pub fn views_of<'a>(node: &'a UiNode, description: &'a Description) -> Vec<(&'a 
 mod tests {
     use super::*;
 
+    /// A button whose press is the view's own event says it is its node's key, the end of what it
+    /// does, and each row's button apart from the next row's; a text, which answers nothing, says
+    /// nothing.
+    #[test]
+    fn a_control_the_view_answers_itself_says_its_key() {
+        let published = Published::new(Vec::new());
+        let said = |node: &UiNode| published.identity_of(node);
+        let ends_at = |identity: Option<String>| {
+            identity.and_then(|identity| {
+                let (said, key) = identity.rsplit_once(tilo_actions::KEY_SEP)?;
+                (said == VIEW_CONTROL).then(|| key.to_owned())
+            })
+        };
+        let pressed = |key: &str| {
+            let mut button = UiNode::empty("ui.Button", key);
+            button.events.insert(
+                "press".to_owned(),
+                tilo_render_protocol::patch::Event::default(),
+            );
+            button
+        };
+        assert_eq!(
+            ends_at(said(&pressed("v7cub7aw.18"))).as_deref(),
+            Some("v7cub7aw.18"),
+            "a button whose press is the view's own says its key"
+        );
+        assert_eq!(
+            ends_at(said(&pressed("v7cub7aw.21/note-1"))).as_deref(),
+            Some("v7cub7aw.21/note-1"),
+            "a row's button says its row's key"
+        );
+        assert_ne!(
+            said(&pressed("v7cub7aw.21/note-1")),
+            said(&pressed("v7cub7aw.21/note-2")),
+            "and each row's is its own"
+        );
+
+        assert_eq!(
+            said(&UiNode::empty("ui.Text", "v7cub7aw.30")),
+            None,
+            "a text answers nothing, and is no control"
+        );
+    }
+
     /// A document action that writes nothing.
     #[derive(Debug, serde::Serialize, serde::Deserialize)]
     struct Archive;
@@ -1468,7 +1534,7 @@ mod tests {
             .identity_of(&state)
             .expect("a state-bound control says what it does");
         assert!(
-            state_id.starts_with(VIEW_STATE),
+            state_id.starts_with(VIEW_CONTROL),
             "it says it edits the view's state: {state_id}"
         );
         assert_eq!(

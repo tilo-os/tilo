@@ -1644,10 +1644,16 @@ def press(session: Session, selector, verb: str = "activate") -> dict:
     target = control(session, selector)
     if target is None:
         raise Failed(f"no control named {selector!r} is offered")
+    identity = target.get("identity") or ""
+    # A control named by what it is is pressed by it where that is its alone: each row's Delete
+    # says its own row's key, though all of them say the same words.
+    named_by_doing = isinstance(selector, dict) and "doing" in selector
+    if (named_by_doing and ID_SEP in identity
+            and len(session.targets(identities=[identity])) == 1):
+        return session.click_doing(identity, verb)
     name = (target.get("name") or "").strip()
     if name:
         return session.click_named(name, verb)
-    identity = target.get("identity") or ""
     # Two controls run one action with different arguments (a question's Allow and Don't
     # allow both answer its record's `resolve`): the identity names either, and the press goes
     # by the control's own name instead.
@@ -2219,7 +2225,11 @@ class Walk:
         person got."""
         if not self.discover or not target or not target.get("identity"):
             return {}
-        return {"identity": target["identity"], "identity_name": target.get("name")}
+        # The identity's end is what `{"doing": ..}` names: the action a control runs, the field
+        # it edits, or — for a control its view answers itself (`tilo.view`) — its view's key,
+        # the same in every language and build, and each row's its own.
+        return {"identity": target["identity"], "identity_name": target.get("name"),
+                "doing": target["identity"].rsplit(ID_SEP, 1)[-1]}
 
     def actions(self, only_app: bool = False) -> list[dict]:
         """The actions the desktop lists now, in the words a person's palette

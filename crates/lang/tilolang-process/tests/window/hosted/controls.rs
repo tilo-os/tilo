@@ -982,3 +982,131 @@ mod access {
         assert!(task_in_workspace(&ada, "Water the plants", false));
     }
 }
+
+impl super::Session {
+    /// What every control the window's view answers itself says it is, in order: its node's key
+    /// after [`tilo_app_window::adapter::VIEW_CONTROL`], the same in every language and build.
+    fn view_controls(&mut self) -> Vec<String> {
+        let mut keys: Vec<String> = self
+            .controls()
+            .into_iter()
+            .filter_map(|control| {
+                let doing = control.doing?;
+                let (said, key) = doing.split_once('\u{1f}')?;
+                (said == tilo_app_window::adapter::VIEW_CONTROL).then(|| key.to_owned())
+            })
+            .collect();
+        keys.sort();
+        keys.dedup();
+        keys
+    }
+
+    /// Press the control `identity` names, as `tilo-control`'s `click_named` does: the live
+    /// window finds it by what it is and activates it as assistive technology does.
+    fn press_identity(&mut self, identity: &str) {
+        let Window::Live(app) = &mut self.window else {
+            panic!("a press by identity is the live window's");
+        };
+        assert!(
+            app.press_window_control(identity, ui::window_targets::TargetAction::Activate),
+            "the window shows a control {identity:?}"
+        );
+        self.settle();
+    }
+}
+
+/// Every control a tilolang window's view answers itself — a button whose press is the view's
+/// own, a field bound to the view's state — says it is its node's key: the id the app's ids give
+/// its view, with where in the view it is called. A person's language and a build of the window
+/// again leave every key as it was, so a walk or an agent that names a control so reaches it
+/// whatever the window says.
+#[test]
+fn a_views_own_controls_say_their_keys_through_a_language_and_a_rebuild() {
+    let _settled = ui::motion::testing::settled();
+    let mut english =
+        super::Session::opened_in_language(super::TASKS, "ada", "en-US", Window::live);
+    english.settle();
+    let keys = english.view_controls();
+    assert!(!keys.is_empty(), "the view's own controls say their keys");
+    let declared: Vec<String> = package(package_of(super::TASKS))
+        .meta
+        .views
+        .iter()
+        .flat_map(|view| {
+            std::iter::once(view.id.clone()).chain(view.anchors.iter().map(|a| a.id.clone()))
+        })
+        .collect();
+    assert!(
+        keys.iter().any(|key| {
+            let head = key.split(['.', '~', '/']).next().unwrap_or_default();
+            declared.iter().any(|id| id == head)
+        }),
+        "the keys start with the ids the app's ids give its views: {keys:?}, {declared:?}"
+    );
+
+    // The person reads the window in German: each control keeps its key where it stands.
+    let german = tilolang_process::Locale {
+        formats: english.host.formats().get(),
+        language: "de-DE".to_owned(),
+        zone: None,
+    };
+    assert!(
+        english.host.set_locale(&german),
+        "another language is a change"
+    );
+    english.settle();
+    assert!(
+        english
+            .shown()
+            .iter()
+            .any(|word| word.starts_with("Neue Aufgabe")),
+        "the window reads German"
+    );
+    assert_eq!(
+        english.view_controls(),
+        keys,
+        "and its controls keep their keys"
+    );
+
+    // A window built again, in German from the start: the same controls, by the same keys.
+    let mut rebuilt =
+        super::Session::opened_in_language(super::TASKS, "ada", "de-DE", Window::live);
+    rebuilt.settle();
+    assert_eq!(rebuilt.view_controls(), keys);
+}
+
+/// Two rows' controls say apart what they are, and a press by the second row's identity reaches
+/// that row's control alone, though both rows draw it at the same place in the view and say the
+/// same words around their titles.
+#[test]
+fn each_rows_control_is_named_and_pressed_apart() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = super::Session::live_tasks();
+    let new_task = session.identity_named("New task");
+    for title in ["Water the plants", "Call the plumber"] {
+        let answered = session.invoke_doing(
+            &new_task,
+            &serde_json::json!({ "title": title, "due": today() }),
+        );
+        assert!(
+            matches!(
+                answered,
+                ui::tilo_actions::InvocationUpdate::Succeeded { .. }
+            ),
+            "the API made {title:?}: {answered:?}"
+        );
+    }
+    let water = session.identity_named("Mark Water the plants done");
+    let plumber = session.identity_named("Mark Call the plumber done");
+    assert_ne!(water, plumber, "each row's control is its own");
+
+    session.press_identity(&plumber);
+    assert!(
+        super::task_in_workspace(&session, "Call the plumber", true),
+        "the press by the second row's identity marked its task done"
+    );
+    assert!(
+        super::task_in_workspace(&session, "Water the plants", false),
+        "and the first row's task is left as it was"
+    );
+}

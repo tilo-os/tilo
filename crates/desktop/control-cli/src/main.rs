@@ -129,6 +129,9 @@ enum Command {
     Labelled,
     Click {
         name: String,
+        /// `name` is the control's identity (`click --identity ID`): what it does or, for a
+        /// control its view answers itself, its view's key, the same in every language.
+        by_identity: bool,
     },
     ClickAt {
         x: f64,
@@ -363,10 +366,19 @@ fn parse_args(argv: &[String]) -> Result<Invocation, ParseError> {
     let command = match op.as_str() {
         "list-targets" => Command::ListTargets,
         "click" => {
-            let name = iter
+            let mut name = iter
                 .next()
                 .ok_or_else(|| ParseError::Usage("click NAME requires a name".to_string()))?;
-            Command::Click { name: name.clone() }
+            let by_identity = name == "--identity";
+            if by_identity {
+                name = iter.next().ok_or_else(|| {
+                    ParseError::Usage("click --identity ID requires an identity".to_string())
+                })?;
+            }
+            Command::Click {
+                name: name.clone(),
+                by_identity,
+            }
         }
         "click-at" => {
             let x = next_f64(&mut iter, "click-at X Y requires X")?;
@@ -690,7 +702,14 @@ fn command_to_wire(cmd: &Command) -> Result<String, ParseError> {
     use serde_json::json;
     let value = match cmd {
         Command::ListTargets | Command::Labelled => json!({ "op": "list_targets" }),
-        Command::Click { name } => json!({ "op": "click_named", "name": name }),
+        Command::Click {
+            name,
+            by_identity: true,
+        } => json!({ "op": "click_named", "identity": name }),
+        Command::Click {
+            name,
+            by_identity: false,
+        } => json!({ "op": "click_named", "name": name }),
         Command::ClickAt { x, y } => json!({ "op": "click_at", "x": x, "y": y }),
         Command::Drag { .. } | Command::Wheel { .. } => pointer_to_wire(cmd),
         Command::Key { key } => json!({ "op": "key", "key": key }),
@@ -766,7 +785,12 @@ fn print_list_targets(response: &serde_json::Value) {
         } else {
             "(?)".to_string()
         };
-        println!("{name}  {r}");
+        // What the control is, where its window says: what `click --identity` names it by,
+        // quoted, its unit separators escaped.
+        match entry.get("identity").and_then(|v| v.as_str()) {
+            Some(identity) => println!("{name}  {r}  identity={identity:?}"),
+            None => println!("{name}  {r}"),
+        }
     }
 }
 
@@ -977,6 +1001,7 @@ fn print_usage() {
          Prefer the action model; these exist for testing pointer, hit-testing and painting:\n\
          \x20 list-targets                  print every target as `NAME  (X, Y, W, H)`\n\
          \x20 click NAME                    click_named\n\
+         \x20 click --identity ID           click_named, by the control's identity\n\
          \x20 click-at X Y                  click_at\n\
          \x20 drag X1 Y1 X2 Y2 [STEPS] [--button left|right|middle]\n\
          \x20                               drag with that button held (left by default)\n\

@@ -315,13 +315,19 @@ impl Published for AppProcess {
     /// where the window is placed.
     fn controls(&mut self) -> Vec<ui::window_targets::WindowControl> {
         let (ox, oy) = self.placement.origin;
-        let mut shown: std::collections::BTreeMap<String, ui::window_targets::WindowControl> =
-            std::collections::BTreeMap::new();
+        let mut shown: std::collections::BTreeMap<
+            (String, Option<String>),
+            ui::window_targets::WindowControl,
+        > = std::collections::BTreeMap::new();
         for control in self.app.window_controls() {
             // Two controls of one name: the first in reading order is the one
-            // the name means, as the window itself finds it.
-            shown.entry(control.name.clone()).or_insert_with(|| {
-                ui::window_targets::WindowControl {
+            // the name means, as the window itself finds it. Controls that say
+            // apart what they are (each row's Delete) stay apart: a caller names
+            // each by its identity.
+            let at = (control.name.clone(), control.identity.clone());
+            shown
+                .entry(at)
+                .or_insert_with(|| ui::window_targets::WindowControl {
                     rect: (
                         f64::from(ox) + control.rect.0,
                         f64::from(oy) + control.rect.1,
@@ -329,8 +335,7 @@ impl Published for AppProcess {
                         control.rect.3,
                     ),
                     ..control
-                }
-            });
+                });
         }
         shown.into_values().collect()
     }
