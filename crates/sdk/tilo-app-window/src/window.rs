@@ -1492,8 +1492,8 @@ impl AppWindow {
             for rows in self.rows.borrow().values() {
                 rows_changed |= rows.borrow_mut().rebind();
             }
-            let changed = self
-                .built
+            let built = self.built_whole();
+            let changed = built
                 .as_ref()
                 .and_then(|built| rebind::rebound(&mut shown, adapter, built));
             (changed, rows_changed)
@@ -2070,6 +2070,17 @@ impl AppWindow {
             );
         }
         beside
+    }
+
+    /// The root the window built last, with what stood beside its shell then: what the next
+    /// reconcile starts from, and what a change of the offered actions walks to find the controls
+    /// it must build again.
+    fn built_whole(&self) -> Option<UiNode> {
+        let built = self.built.as_ref()?;
+        Some(crate::shell::with_surfaces(
+            built.clone(),
+            self.built_beside.clone(),
+        ))
     }
 
     /// A shell's part is its view, with no window shell composed around it. What its patches
