@@ -873,6 +873,44 @@ class PressingTheControlASelectorNames(unittest.TestCase):
         self.assertEqual(session.pressed, [("doing", "row-7f3a\x1fopen")])
 
 
+class PressingAControlByItsStableKey(unittest.TestCase):
+    """A window's "…" and a page's "…" may say the same words; the window's carries a key no
+    words name, and a step that names the key presses that one, never the first of the words."""
+
+    TARGETS = [
+        {"name": "More actions", "identity": "nav-more-open:content",
+         "rect": [1044, 12, 32, 32]},
+        {"name": "More actions", "identity": "detail~249.964~more",
+         "rect": [1030, 192, 32, 32]},
+    ]
+
+    class Session:
+        def __init__(self, found):
+            self.found = found
+            self.pressed = []
+
+        def targets(self, names=(), identities=(), prefixes=(), doing=None):
+            if not (names or identities or prefixes or doing is not None):
+                return self.found
+            return [t for t in self.found
+                    if t.get("name") in names
+                    or t.get("identity") in identities
+                    or any(str(t.get("name") or "").startswith(p) for p in prefixes)]
+
+        def click_named(self, name, verb="activate"):
+            self.pressed.append(("named", name))
+            return {"ok": {}}
+
+        def click_doing(self, identity, verb="activate"):
+            self.pressed.append(("doing", identity))
+            return {"ok": {}}
+
+    def test_a_step_naming_the_key_presses_that_button_not_the_first_of_its_words(self):
+        session = self.Session(self.TARGETS)
+        walk.press(session, {"key": "nav-more-open:content"})
+        self.assertEqual(session.pressed, [("doing", "nav-more-open:content")])
+
+
 class DiscoveringAViewsOwnControl(unittest.TestCase):
     """A control the view answers itself says its view's key as what it does: a discovering walk
     records it as the `doing` a step names it by, and a step that names it so presses that one."""

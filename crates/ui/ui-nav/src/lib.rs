@@ -4287,13 +4287,12 @@ pub use component::NavShellProps;
 
 impl NavShell {
     /// Each column's "…" that stands in its row, as the node a reader, a walk and an agent press
-    /// to open it: named for the page whose actions it opens, carrying the stable target
-    /// [`MORE_OPEN_TARGET`] names, and, while the menu is up, the commands behind it. The button
-    /// paints outside the widget tree the other controls stand in, so it is named here.
+    /// to open it: named "More actions", keyed by the stable target [`MORE_OPEN_TARGET`] names,
+    /// and, while the menu is up, the commands behind it. The button paints outside the widget
+    /// tree the other controls stand in, so it is named here.
     ///
-    /// The page's name is part of its name because that "…" is not the only one on screen: a row
-    /// or a card drawn inside the page has a "…" of its own, and pressing "More actions" alone
-    /// would find the first either way — as a reader, a walk and an agent all do.
+    /// A walk presses it by that key, never by its name: a page draws "…" buttons of its own
+    /// inside, named for what they act on, and the bar's is the window's.
     fn more_buttons(&self) -> Vec<tilo_ui_base::a11y::AccessNode> {
         let mut nodes = Vec::new();
         for column in Column::ALL {
@@ -4301,20 +4300,9 @@ impl NavShell {
             if !header.more.is_shown() || !self.laid_out_parts.contains(&Part::More(column)) {
                 continue;
             }
-            if let Some(mut node) = header.more.accessibility() {
-                if let Some(title) = header
-                    .title
-                    .title
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|title| !title.is_empty())
-                {
-                    node = node.with_name(format!(
-                        "{} {title}",
-                        tilo_ui_base::i18n::widget_text("window-toolbar-more")
-                    ));
-                }
-                nodes.push(node.with_action_target(format!("{MORE_OPEN_TARGET}{}", column.key())));
+            if let Some(node) = header.more.accessibility() {
+                let key = format!("{MORE_OPEN_TARGET}{}", column.key());
+                nodes.push(node.with_action_target(key.clone()).with_action(key));
             }
         }
         nodes

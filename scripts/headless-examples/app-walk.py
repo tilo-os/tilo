@@ -1375,6 +1375,8 @@ def targets_of(session: Session, selectors=()) -> list[dict]:
                 prefixes.append(selector["prefix"])
             elif set(selector) == {"menuitem"}:
                 names.append(selector["menuitem"])
+            elif set(selector) == {"key"}:
+                identities.append(selector["key"])
             elif set(selector) == {"doing"}:
                 doing = selector["doing"]
             else:
@@ -1422,6 +1424,8 @@ def matches(target: dict, selector) -> bool:
     if isinstance(selector, dict):
         if "prefix" in selector:
             return str(target.get("name", "")).startswith(selector["prefix"])
+        if "key" in selector:
+            return identity == selector["key"]
         return ID_SEP in identity and identity.rsplit(ID_SEP, 1)[-1] == selector.get("doing")
     if ID_SEP in str(selector):
         return identity == selector
@@ -1645,11 +1649,17 @@ def press(session: Session, selector, verb: str = "activate") -> dict:
     draw more than one control — a question's Allow and Don't allow both run the
     record's `resolve` — and a press by what it does lands on the first of them
     drawn, not on the one named. The identity answers for a control that has no
-    words of its own (a row the app names by its id)."""
+    words of its own (a row the app names by its id), and `{"key": ..}` presses a
+    control by the stable key its view gave it, which its words may share with
+    another."""
     target = control(session, selector)
     if target is None:
         raise Failed(f"no control named {selector!r} is offered")
     identity = target.get("identity") or ""
+    # A control named by its stable key is pressed by it, whatever it is called and whatever
+    # else is called the same.
+    if isinstance(selector, dict) and "key" in selector:
+        return session.click_doing(selector["key"], verb)
     # A control named by what it is is pressed by it where that is its alone: each row's Delete
     # says its own row's key, though all of them say the same words.
     named_by_doing = isinstance(selector, dict) and "doing" in selector

@@ -87,6 +87,10 @@ const ACTIONS: &str = "actions";
 /// The word a "…" is named by: the one the shell gives its own More button.
 const MORE: &str = "window-toolbar-more";
 
+/// The word the "…" beside a page's title is named by, over the page it opens: "More actions
+/// for Design review", where the window's own More is "More actions" alone.
+const MORE_ABOUT: &str = "window-toolbar-more-about";
+
 /// The list whose rows a person chooses more than one of: the one that keeps the choice where
 /// the window's bar reads it.
 const MULTI_SELECT: &str = "multi_select";
@@ -962,11 +966,20 @@ impl Core {
         Ok(())
     }
 
-    /// The button a bar keeps what its view left over behind: the shell's own "More", which
-    /// lists what it holds.
-    fn more_menu(&self, key: &str) -> NodeBuild {
+    /// The button a page keeps what its view left over behind, beside its title: the page's own
+    /// "…", named over the record `about` it opens ("More actions for Design review"), since a
+    /// window draws a "…" of its own and a person, a reader and a walk must tell the two apart.
+    /// With no record it names, it is the bar's own "More".
+    fn more_menu(&self, key: &str, about: Option<&str>) -> NodeBuild {
         let mut menu = empty("ui.MenuButton", key);
-        let label = self.word_args(MORE, &[], "More actions");
+        let label = match about.map(str::trim).filter(|about| !about.is_empty()) {
+            Some(about) => self.word_args(
+                MORE_ABOUT,
+                &[("about".to_owned(), about.to_owned())],
+                &format!("More actions for {about}"),
+            ),
+            None => self.word_args(MORE, &[], "More actions"),
+        };
         menu.props.insert("label".to_owned(), Value::text(&label));
         menu.props
             .insert("icon".to_owned(), Value::text("more-horizontal"));
@@ -1092,7 +1105,12 @@ impl Core {
         // A view that placed every action it offers leaves nothing for the action API: it opens on
         // nothing, so it does not stand there.
         if !rest.is_empty() {
-            let menu = self.more_menu(&format!("{key}~more"));
+            let about = self
+                .props(shell)?
+                .get("title")
+                .and_then(Value::as_text)
+                .map(str::to_owned);
+            let menu = self.more_menu(&format!("{key}~more"), about.as_deref());
             let at = self.push(menu)?;
             for (index, action) in rest.iter().enumerate() {
                 let item = Self::menu_item(action, &format!("{key}~more-{index}"));

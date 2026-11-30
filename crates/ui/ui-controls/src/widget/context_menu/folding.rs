@@ -49,7 +49,8 @@ impl MenuItem {
 
     /// The rows with each run of consecutive commands of one group (`group: "Due"`)
     /// folded into one row named for the group, which opens them: the first group
-    /// row keeps the run's icon and shows a check when one of its commands is on.
+    /// row keeps the run's icon, where every command of the run draws that one glyph,
+    /// and shows a check when one of its commands is on.
     /// A run of one command stays the command itself, since a menu that opens one
     /// row says nothing its label does not. The commands keep their order and
     /// their keys, and say why they cannot run now.
@@ -89,8 +90,15 @@ impl MenuItem {
                 picks.push(MenuPick::One(index));
                 continue;
             }
+            // One glyph stands for the row where the run agrees on it: a run whose commands
+            // draw different glyphs says nothing with any one of them (the arrows that go back
+            // and forward, the calendar that goes to today), so the row takes the words alone.
             let icon = match &run[0].1 {
-                MenuItem::Action { icon, .. } => *icon,
+                MenuItem::Action { icon, .. } => run
+                    .iter()
+                    .all(|(_, item)| matches!(item, MenuItem::Action { icon: also, .. } if also == icon))
+                    .then_some(*icon)
+                    .flatten(),
                 _ => None,
             };
             let enabled = run.iter().any(|(_, item)| item.is_enabled());
@@ -131,6 +139,7 @@ impl MenuItem {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tilo_ui_base::icons::Icon;
 
     fn labels(items: &[MenuItem]) -> Vec<String> {
         items
@@ -247,8 +256,39 @@ mod tests {
                 panic!("a run of two opens its members");
             };
             assert!(enabled, "one member can run, so the run opens");
-            assert_eq!(*icon, None, "the run takes the first row's glyph");
+            assert_eq!(*icon, None, "a run whose members wear no glyph wears none");
             assert!(!members[0].is_enabled(), "the member keeps its own refusal");
+        }
+
+        // A folded row carries a glyph only where every command of its run draws that one: a
+        // run of different glyphs (back and forward, today) leaves the group its words alone,
+        // and a run of one glyph keeps it.
+        phase a_runs_glyph_stands_only_where_its_members_agree;
+        {
+            let folded = MenuItem::fold_groups(vec![
+                MenuItem::selection("Previous week")
+                    .with_group("Window")
+                    .with_icon(Icon::ChevronLeft),
+                MenuItem::selection("Today")
+                    .with_group("Window")
+                    .with_icon(Icon::Calendar),
+                MenuItem::selection("Previous month")
+                    .with_group("Jump")
+                    .with_icon(Icon::ChevronLeft),
+                MenuItem::selection("Next month")
+                    .with_group("Jump")
+                    .with_icon(Icon::ChevronLeft),
+            ]);
+            assert_eq!(labels(&folded), ["Window", "Jump"]);
+            for (row, glyph, why) in [
+                (&folded[0], None, "its members draw different glyphs"),
+                (&folded[1], Some(Icon::ChevronLeft), "its members draw one"),
+            ] {
+                let MenuItem::Action { icon, .. } = row else {
+                    panic!("a run of two opens its members");
+                };
+                assert_eq!(*icon, glyph, "the run's row wears the glyph {why}");
+            }
         }
     }
 }

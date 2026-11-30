@@ -102,15 +102,27 @@ tilo_test_env::scenario! {
             "the closed menu's actions are named behind the bar's More: {names:?}"
         );
         // The "…" itself is one of the window's controls: a reader, a walk and an agent press it
-        // by name to open the menu, wherever its composition draws the button. It says the page
-        // whose actions it opens, since a page may draw a "…" of its own inside.
-        let more = format!(
-            "{} Inbox",
-            tilo_ui_base::i18n::widget_text("window-toolbar-more")
-        );
+        // to open the menu, wherever its composition draws the button. A walk presses it by its
+        // stable key, never by its name, since a page draws "…" buttons of its own inside.
+        let more = tilo_ui_base::i18n::widget_text("window-toolbar-more");
         assert!(
-            names.iter().any(|name| name == &more),
-            "the bar's More names the page it opens: {names:?}"
+            h.controls()
+                .iter()
+                .any(|control| control.name.as_deref() == Some(more.as_str())),
+            "the bar's More is named \"More actions\": {:?}",
+            h.controls()
+                .iter()
+                .map(|control| &control.name)
+                .collect::<Vec<_>>()
+        );
+        let tree = h.a11y_nodes();
+        assert!(
+            tree.iter()
+                .any(|(_, node)| node.author_id() == Some("nav-more-open:overview")),
+            "the bar's More keeps its stable key: {:?}",
+            tree.iter()
+                .filter_map(|(_, node)| node.author_id())
+                .collect::<Vec<_>>()
         );
     }
 

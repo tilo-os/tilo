@@ -59,6 +59,9 @@ window-toolbar-forward = Forward
 window-toolbar-new-tab = New tab
 window-toolbar-go = Go
 window-toolbar-more = More actions
+# The "…" beside a page's own title: the page it holds the commands of, so it is told apart
+# from the window's own More.
+window-toolbar-more-about = More actions for { $about }
 window-toolbar-views = View
 window-toolbar-suggestions = Suggestions
 window-toolbar-edited = Edited

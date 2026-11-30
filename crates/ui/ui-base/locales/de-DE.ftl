@@ -60,6 +60,7 @@ window-toolbar-forward = Vorwärts
 window-toolbar-new-tab = Neuer Tab
 window-toolbar-go = Öffnen
 window-toolbar-more = Weitere Aktionen
+window-toolbar-more-about = Weitere Aktionen für { $about }
 window-toolbar-views = Ansicht
 window-toolbar-suggestions = Vorschläge
 window-toolbar-edited = Bearbeitet

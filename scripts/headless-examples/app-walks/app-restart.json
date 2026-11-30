@@ -51,7 +51,9 @@
       "said": "Make a file called Walk.txt",
       "ops": [
         {
-          "press": "More actions"
+          "press": {
+            "key": "nav-more-open:content"
+          }
         },
         {
           "press_any": [
