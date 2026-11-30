@@ -489,6 +489,39 @@ fn a_control_that_runs_an_app_action_is_listed_and_pressed_by_what_it_does() {
     assert_eq!(pressed.get(), 1, "and the press reached it");
 }
 
+/// A table's open seats, each with a Sit here button that runs the one `sit` action for its own
+/// seat.
+fn seats_window(seats: usize) -> App {
+    let sit = format!("poker.Table{}sit", '\u{1f}');
+    let mut row = crate::widget::Row::new();
+    for seat in 0..seats {
+        let button = crate::widget::Button::new(&format!("sit-{seat}"), "Sit here");
+        row = row.push(Box::new(tilo_ui_base::widget::Identified::new(
+            Box::new(button),
+            sit.clone(),
+        )));
+    }
+    let mut app = app_with_root(crate::State::new(), Box::new(row));
+    layout(&mut app);
+    app
+}
+
+/// Buttons that run one action, each for its own seat, are as many controls as the person sees:
+/// an agent or a screen reader that reads the window reaches every seat, not the first alone.
+#[test]
+fn every_button_running_one_action_is_listed_where_it_stands() {
+    let mut app = seats_window(3);
+    let seats: Vec<_> = app
+        .window_controls()
+        .into_iter()
+        .filter(|control| control.name == "Sit here")
+        .collect();
+    assert_eq!(seats.len(), 3, "each seat's button is listed: {seats:?}");
+    let mut places: Vec<f64> = seats.iter().map(|seat| seat.rect.0).collect();
+    places.dedup();
+    assert_eq!(places.len(), 3, "each where it is drawn: {seats:?}");
+}
+
 /// A composer row: a field that sends what it holds on Enter and an icon-only Send button beside
 /// it, both running the one send action the app published.
 fn composer_window() -> App {

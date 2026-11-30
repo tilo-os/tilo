@@ -166,22 +166,11 @@ impl App {
                 }
                 continue;
             }
-            // One operation offered twice as the same control is one control to name: where a
-            // window shows the same button in more than one place — the bar's primary and the
-            // empty state that presents it — a caller that asks for it gets one answer, the first
-            // the window reads. Two different controls that run one action stay two: a composer's
-            // field sends on Enter and its Send button sends on a press, and a person, a screen
-            // reader and an agent each reach the one they mean.
+            // Every control the window draws is one to name, however many run one action: a
+            // table's six Sit here buttons each seat someone in another seat, a composer's field
+            // sends on Enter and its Send button on a press, and a person, a screen reader and an
+            // agent each reach the one they mean. A press by what it does reaches the first.
             let role = format!("{:?}", described.role());
-            if let Some(identity) = identity
-                && targets.iter().any(|known: &WindowTarget| {
-                    known.identity.as_deref() == Some(identity)
-                        && known.role == role
-                        && known.name == name.unwrap_or_default()
-                })
-            {
-                continue;
-            }
             targets.push(WindowTarget {
                 role,
                 name: name.unwrap_or_default().to_owned(),
