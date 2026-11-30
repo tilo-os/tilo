@@ -284,7 +284,7 @@ fn absolute(value: Option<OsString>) -> Option<PathBuf> {
 
 pub mod xdg {
     use std::ffi::{OsStr, OsString};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
 
     use super::{absolute, home};
 
@@ -342,13 +342,29 @@ pub mod xdg {
     #[cfg(any(unix, windows))]
     #[must_use]
     pub fn services_dir() -> PathBuf {
-        runtime_dir_or_default().join("tilo/services")
+        services_dir_in(runtime_dir_or_default())
+    }
+
+    /// [`services_dir`] for the login whose runtime directory is `runtime_dir`: what a program
+    /// naming another login's services reads (a computer's daemon asking the person's shell
+    /// runtime).
+    #[cfg(any(unix, windows))]
+    #[must_use]
+    pub fn services_dir_in(runtime_dir: impl AsRef<Path>) -> PathBuf {
+        runtime_dir.as_ref().join("tilo/services")
     }
 
     #[cfg(any(unix, windows))]
     #[must_use]
     pub fn service_socket(name: &str) -> PathBuf {
-        services_dir().join(format!("{name}.sock"))
+        service_socket_in(runtime_dir_or_default(), name)
+    }
+
+    /// [`service_socket`] for the login whose runtime directory is `runtime_dir`.
+    #[cfg(any(unix, windows))]
+    #[must_use]
+    pub fn service_socket_in(runtime_dir: impl AsRef<Path>, name: &str) -> PathBuf {
+        services_dir_in(runtime_dir).join(format!("{name}.sock"))
     }
 
     /// `$XDG_DATA_DIRS` in preference order, else `/usr/local/share` and

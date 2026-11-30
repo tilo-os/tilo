@@ -209,7 +209,7 @@ impl Environments {
     /// This device's: its runtime, and the machines its environment pays for.
     #[must_use]
     pub fn here() -> Self {
-        Self::new(launcher::services::socket_for("ush"), Paid::from_env())
+        Self::new(super::ush_line::socket(), Paid::from_env())
     }
 
     /// The environments of the runtime at `runtime`, and the machines `paid` pays for.
