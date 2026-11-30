@@ -694,16 +694,16 @@ class PrePushLintTests(unittest.TestCase):
                          [NATIVE_CLIPPY.replace("native", "web -p wasm-bindgen")])
 
     def test_a_profile_section_for_one_member_lints_only_that_member(self):
-        # `[profile.release.package.X]` decides how X alone is built, so a
+        # `[profile.dev.package.X]` decides how X alone is linted, so a
         # section that moves from a package the workspace no longer has to a
         # member names that member, not every member of the workspace.
         self.write("Cargo.toml", WORKSPACE
-                   + '\n[profile.release.package.fixture-gone]\nstrip = "symbols"\n')
-        self.commit("chore: strip a package's symbols")
+                   + '\n[profile.dev.package.fixture-gone]\nopt-level = 2\n')
+        self.commit("chore: optimize a package in dev")
         self.base = self.head()
         self.write("Cargo.toml", WORKSPACE
-                   + '\n[profile.release.package.fixture-web]\nstrip = "symbols"\n')
-        self.commit("refactor: the web member is the one shipped stripped")
+                   + '\n[profile.dev.package.fixture-web]\nopt-level = 2\n')
+        self.commit("refactor: optimize the web member in dev")
         result = self.push()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn("workspace-wide lint", result.stderr)
@@ -713,16 +713,25 @@ class PrePushLintTests(unittest.TestCase):
                         "the member whose section changed was not linted")
 
     def test_a_profile_change_for_every_member_lints_every_member(self):
-        # A setting at the profile's own level is how every member is built,
+        # A setting at dev/test profile level is how every member is linted,
         # so every member is linted, and the page with them.
-        self.write("Cargo.toml", WORKSPACE + '\n[profile.release]\nstrip = "symbols"\n')
-        self.commit("chore: strip every member")
+        self.write("Cargo.toml", WORKSPACE + '\n[profile.dev]\nopt-level = 1\n')
+        self.commit("chore: optimize dev builds")
         result = self.push()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("the whole workspace is linted", result.stderr)
         for member in ("fixture-native", "fixture-web"):
             self.assertTrue([call for call in self.calls() if f"-p {member}" in call],
                             f"{member} was not linted")
+
+    def test_a_release_profile_change_does_not_lint_dev_workspace(self):
+        # Clippy runs in dev/test; changing release/custom profiles does not
+        # affect what clippy compiles and must not trigger a workspace-wide lint.
+        self.write("Cargo.toml", WORKSPACE + '\n[profile.release]\nstrip = "symbols"\n')
+        self.commit("chore: strip release binaries")
+        result = self.push()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls(), [])
 
     def test_the_lint_gets_the_features_the_workspace_builds_with(self):
         # A member's code behind a feature no default build enables is compiled

@@ -489,18 +489,28 @@ def lock_seeds(root: Path, push: Push, members: set[str]) -> set[str] | None:
     return seeds
 
 
+# Profiles that `cargo clippy --all-targets` reads. Changes to release, fast,
+# lounge-local, wasm-*, thin-*, initrd, demo, or bench profiles do not affect
+# clippy's dev/test builds and must not trigger a 450-package workspace lint.
+LINTED_PROFILES = frozenset({"dev", "test"})
+
+
 def profile_seeds(before: object, after: object, packages: dict[str, dict]) -> set[str] | None:
     """The members a profile change reaches, or None when it reaches all of them.
 
-    A setting at a profile's own level (`[profile.release]`) decides how every
-    member of that profile is built; one under `package.<name>` (`[profile.
-    release.package.tilo-auth]`) decides only how that member is. A section
-    naming a package no longer in the workspace has no build to reach.
+    Only profiles that `cargo clippy --all-targets` reads (`dev` and `test`) can
+    change what the pre-push lint compiles. A setting at such a profile's own
+    level (`[profile.dev]`) decides how every member is linted; one under
+    `package.<name>` (`[profile.dev.package.tilo-auth]`) decides only how that
+    member is. A section naming a package no longer in the workspace has no
+    build to reach.
     """
     if not isinstance(before, dict) or not isinstance(after, dict):
         return None
     seeds: set[str] = set()
     for name in before.keys() | after.keys():
+        if name not in LINTED_PROFILES:
+            continue
         old, new = before.get(name), after.get(name)
         if old == new:
             continue
