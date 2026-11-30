@@ -15,9 +15,8 @@
 //!   beyond the signatures in [`crate::abi`].
 //! * A module may also be a linked set ([`Engine::compile_linked`]): modules instantiated into
 //!   one store, the first with the imports the engine links and each after it with the exports of the
-//!   ones before it, as the page links a split bundle. An app's model is one: the model runtime
-//!   every app shares, compiled once per process, then the app's own module. Each module of a
-//!   set is compiled, cached and tiered on its own, by its own hash; the set moves to compiled
+//!   ones before it, as the page links a split bundle. Each module of a set is compiled,
+//!   cached and tiered on its own, by its own hash; the set moves to compiled
 //!   code once all of its modules are.
 //!
 //! With the `wasmtime` feature, which every shipped build has, the engine is tiered
@@ -52,7 +51,6 @@ use std::time::Duration;
 
 use tilo_wasm_host::Failure;
 
-use crate::abi;
 use crate::ids::ModuleHash;
 
 /// A wasm scalar crossing the boundary. Handles and bools travel as `I32`.
@@ -81,53 +79,6 @@ pub trait Host {
     ///
     /// A [`HostFail`] traps or suspends the guest.
     fn import(&self, id: usize, memory: &[u8], args: &[Wasm]) -> Result<Option<Wasm>, HostFail>;
-
-    /// Run the import a module of another ABI calls, by its module and name. `memory` is the
-    /// caller's exported memory, as [`Self::import`] is given it.
-    ///
-    /// A device runs a module with an ABI of its own, whose imports are the record's, not
-    /// the `tl` table's. A host that answers for such an ABI names it with
-    /// [`Self::guest_abi`]; that ABI's imports are linked, and each is answered here.
-    ///
-    /// # Errors
-    ///
-    /// A [`HostFail`] traps or suspends the guest.
-    fn guest_import(
-        &self,
-        module: &str,
-        name: &str,
-        _memory: &[u8],
-        _args: &[Wasm],
-    ) -> Result<GuestAnswer, HostFail> {
-        Err(HostFail::Trap(format!(
-            "this host imports no {module}::{name}"
-        )))
-    }
-
-    /// The imports a module of its own ABI calls, as `(module, name, parameters, result)` in
-    /// the signs [`crate::abi`] writes: `i` (i32, which also carries handles and bools), `l`
-    /// (i64) and `f` (f64). They are linked beside the `tl` table, so a module of this ABI
-    /// loads with no import missing. An empty slice, the default, links none: the engine runs
-    /// packages and nothing else.
-    fn guest_abi(&self) -> &'static [(&'static str, &'static str, &'static str, &'static str)] {
-        &[]
-    }
-}
-
-/// What an import of another ABI answers.
-#[derive(Clone, Debug, PartialEq)]
-pub enum GuestAnswer {
-    /// Nothing.
-    Nothing,
-    /// This value, as the import's result.
-    Value(Wasm),
-    /// These bytes, copied to `offset` of the guest's memory; and this value, if any, as the
-    /// import's result — the shape an import that answers a `(pointer, length)` uses.
-    Bytes {
-        offset: u32,
-        bytes: Vec<u8>,
-        result: Option<Wasm>,
-    },
 }
 
 /// Why a call into a module failed.
@@ -366,9 +317,8 @@ trait Backend: Send + Sync + Sized + 'static {
     /// The functions the module imports from the `tl` table: each one's name, and its
     /// parameters and result in the table's spelling ([`crate::abi`]).
     fn tl_imports(module: &Self::Module) -> Vec<(String, String, String)>;
-    /// Import `(module, name, params, result)` of another ABI, answered by
-    /// [`Host::guest_import`].
-    fn linker(&self, imports: &[Imports]) -> Result<Self::Linker, String>;
+    /// The linker of the `tl` table's imports.
+    fn linker(&self) -> Result<Self::Linker, String>;
     /// An instance of `modules` with fuel for one call, their start functions called: the first
     /// linked with `linker`, each after it with every import answered by the export of that
     /// name of the latest module before it that has one ([`Engine::compile_linked`]).
@@ -410,53 +360,6 @@ fn import(
     result
 }
 
-/// [`import`] for an import of another ABI, with the guest's memory to write an answer into.
-fn guest_import(
-    cx: Option<&Cx>,
-    module: &str,
-    name: &str,
-    memory: &[u8],
-    args: &[Wasm],
-) -> Result<GuestAnswer, HostFail> {
-    let cx = cx.ok_or_else(|| HostFail::Trap("import called outside a host call".into()))?;
-    let started = cx.profile.as_ref().map(|_| tilo_clock::now());
-    let result = cx.host.guest_import(module, name, memory, args);
-    if let (Some(profile), Some(started)) = (&cx.profile, started) {
-        let mut p = profile.get();
-        p.imports = p.imports.saturating_add(1);
-        p.in_imports = p.in_imports.saturating_add(started.elapsed());
-        profile.set(p);
-    }
-    result
-}
-
-/// [`GuestAnswer`] as the engine answers a caller: what it puts in the results, and the bytes
-/// to copy into the guest's memory.
-pub(crate) fn guest_answer(answer: GuestAnswer) -> (Option<Wasm>, Option<(u32, Vec<u8>)>) {
-    match answer {
-        GuestAnswer::Nothing => (None, None),
-        GuestAnswer::Value(value) => (Some(value), None),
-        GuestAnswer::Bytes {
-            offset,
-            bytes,
-            result,
-        } => (result, Some((offset, bytes))),
-    }
-}
-
-/// The `tl` import table, one runtime's imports: what a [`Backend::Linker`] links for a host
-/// that executes packages, and beside them the imports of an ABI another device's modules
-/// use ([`Engine::link`]).
-pub type Imports = (&'static str, &'static str, &'static str, &'static str);
-
-/// The imports [`Backend::linker`] links when no host named an ABI of its own: the `tl` table.
-fn package_imports() -> Vec<Imports> {
-    abi::IMPORTS
-        .iter()
-        .map(|(_, name, params, result)| (abi::MODULE, *name, *params, *result))
-        .collect()
-}
-
 /// An import that did not return, carried through the engine back to [`Backend::call`].
 #[derive(Debug)]
 struct Unwind(HostFail);
@@ -487,8 +390,8 @@ impl From<&Unwind> for CallError {
 struct Compiler<B: Backend> {
     backend: B,
     modules: Mutex<HashMap<ModuleHash, B::Module>>,
-    /// The linker of each host ABI beside the `tl` table, by the ABI's address.
-    linkers: Mutex<Vec<(usize, Arc<B::Linker>)>>,
+    /// The one linker of the `tl` table, made by the first runtime that needs it.
+    linker: Mutex<Option<Arc<B::Linker>>>,
 }
 
 impl<B: Backend> Compiler<B> {
@@ -496,28 +399,20 @@ impl<B: Backend> Compiler<B> {
         Self {
             backend,
             modules: Mutex::new(HashMap::new()),
-            linkers: Mutex::new(Vec::new()),
+            linker: Mutex::new(None),
         }
     }
 
-    /// The linker of the `tl` table and the host's ABI `abi`, made by the first runtime that
-    /// links it.
-    fn linker(&self, abi: &'static [Imports]) -> Result<Arc<B::Linker>, String> {
-        let key = if abi.is_empty() {
-            0
-        } else {
-            abi.as_ptr() as usize
-        };
-        let mut linkers = self.linkers.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, linker)) = linkers.iter().find(|(at, _)| *at == key) {
+    /// The linker of the `tl` table, made by the first runtime that needs it.
+    fn linker(&self) -> Result<Arc<B::Linker>, String> {
+        let held = self.linker.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(linker) = held.as_ref() {
             return Ok(Arc::clone(linker));
         }
-        let mut imports = package_imports();
-        imports.extend_from_slice(abi);
-        let linker = Arc::new(self.backend.linker(&imports)?);
-        linkers.push((key, Arc::clone(&linker)));
-        drop(linkers);
-        Ok(linker)
+        drop(held);
+        let linker = Arc::new(self.backend.linker()?);
+        let mut held = self.linker.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(Arc::clone(held.get_or_insert(linker)))
     }
 
     fn known(&self, hash: &ModuleHash) -> Option<B::Module> {
@@ -696,34 +591,22 @@ type Part<'a> = (ModuleHash, &'a [u8]);
 /// One runtime's instances of the modules it loaded, on one engine.
 struct Pools<B: Backend> {
     compiler: &'static Compiler<B>,
-    /// The imports of the host's own ABI, beside the `tl` table ([`Engine::link`]): empty
-    /// until a host that runs modules of another ABI names it.
-    abi: Cell<&'static [Imports]>,
     modules: RefCell<HashMap<ModuleHash, Compiled<B>>>,
 }
 
 impl<B: Backend> Pools<B> {
     fn new(compiler: &'static Compiler<B>) -> Result<Self, String> {
-        const NONE: &[Imports] = &[];
-        compiler.linker(NONE)?;
+        compiler.linker()?;
         Ok(Self {
-            abi: Cell::new(NONE),
             compiler,
             modules: RefCell::new(HashMap::new()),
         })
     }
 
-    /// Link the host's own ABI ([`Engine::link`]) from now on.
-    fn link(&self, abi: &'static [Imports]) -> Result<(), String> {
-        self.abi.set(abi);
-        self.compiler.linker(abi)?;
-        Ok(())
-    }
-
-    /// The linker that links the `tl` table and the host's ABI.
+    /// The linker that links the `tl` table.
     fn linker(&self) -> Result<Arc<B::Linker>, CallError> {
         (self.compiler)
-            .linker(self.abi.get())
+            .linker()
             .map_err(|why| CallError::from(Failure::Link(why)))
     }
 
@@ -972,11 +855,6 @@ impl TieredPools {
             self.base.call(hash, export, args, limits, cx)
         }
     }
-
-    fn link(&self, abi: &'static [Imports]) -> Result<(), String> {
-        self.base.link(abi)?;
-        self.top.link(abi)
-    }
 }
 
 enum Pooled {
@@ -1103,10 +981,9 @@ impl Engine {
         }
     }
 
-    /// Load the module with these bytes, whose imports `host` answers: the `tl` table and, when
-    /// it names one, the imports of its own ABI ([`Host::guest_abi`]). A module the device's
-    /// daemon compiled runs on that code; one it did not runs on the interpreter. Nothing is
-    /// compiled here.
+    /// Load the module with these bytes, whose imports `host` answers: the `tl` table. A
+    /// module the device's daemon compiled runs on that code; one it did not runs on the
+    /// interpreter. Nothing is compiled here.
     pub fn compile(&self, bytes: &[u8]) -> Result<ModuleHash, CallError> {
         let hash = ModuleHash::of_bytes(bytes);
         let parts = [(hash.clone(), bytes)];
@@ -1148,13 +1025,6 @@ impl Engine {
             |took: Duration| self.count(|p| p.compiling = p.compiling.saturating_add(took));
         on_engine!(&self.pooled, pools => pools.compile(&hash, &parts, &self.limits, counted))?;
         Ok(hash)
-    }
-
-    /// Link `abi`'s imports beside the `tl` table, from now on: the imports a host that runs
-    /// modules of its own ABI ([`Host::guest_abi`]) answers ([`Host::guest_import`]). A module
-    /// loaded after this links with them; one loaded before is dropped and loaded again.
-    pub fn link(&self, abi: &'static [Imports]) -> Result<(), String> {
-        on_engine!(&self.pooled, pools => pools.link(abi))
     }
 
     /// The names of the module's exports.

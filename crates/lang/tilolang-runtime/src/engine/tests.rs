@@ -336,38 +336,6 @@ tilo_test_env::scenario! {
     }
 }
 
-/// A device whose one import of its own ABI answers the byte at an offset of the caller's
-/// memory, as the model ABI's imports read and write it.
-struct Peek;
-
-const PEEK_ABI: &[super::Imports] = &[("probe", "peek", "i", "i")];
-
-impl Host for Peek {
-    fn import(&self, _: usize, _: &[u8], _: &[Wasm]) -> Result<Option<Wasm>, HostFail> {
-        Err(HostFail::Trap("only probe::peek is answered".into()))
-    }
-
-    fn guest_abi(&self) -> &'static [super::Imports] {
-        PEEK_ABI
-    }
-
-    fn guest_import(
-        &self,
-        _: &str,
-        _: &str,
-        memory: &[u8],
-        args: &[Wasm],
-    ) -> Result<super::GuestAnswer, HostFail> {
-        let [Wasm::I32(at)] = args else {
-            return Err(HostFail::Trap("peek takes an offset".into()));
-        };
-        let byte = memory
-            .get(usize::try_from(*at).unwrap())
-            .ok_or_else(|| HostFail::Trap("no memory to peek at".into()))?;
-        Ok(super::GuestAnswer::Value(Wasm::I32(i32::from(*byte))))
-    }
-}
-
 tilo_test_env::scenario! {
     fn an_import_a_later_module_calls_answers_in_the_first_ones_memory;
 
@@ -377,9 +345,9 @@ tilo_test_env::scenario! {
             r#"
 (module
   (type $entry (func (result i32)))
-  (import "probe" "peek" (func $peek (param i32) (result i32)))
   (memory (export "memory") 1)
   (table (export "__indirect_function_table") 1 1 funcref)
+  (func $peek (param i32) (result i32) (i32.load8_u (local.get 0)))
   (export "peek" (func $peek))
   (func (export "apply") (result i32)
     (call_indirect (type $entry) (i32.const 0)))
@@ -402,9 +370,8 @@ tilo_test_env::scenario! {
         .unwrap();
         let process = Process::new(None);
         let engine = process.engine();
-        engine.link(PEEK_ABI).unwrap();
         let set = engine.compile_linked(&[&runtime, &app]).unwrap();
-        let peek = || engine.call(&set, "apply", &[], Rc::new(Peek));
+        let peek = || engine.call(&set, "apply", &[], Rc::new(NoImports));
         assert_eq!(engine.tier(&set), Some(EngineKind::Wasmi));
         assert_eq!(peek().unwrap(), Some(Wasm::I32(0x4d)));
 
@@ -414,64 +381,11 @@ tilo_test_env::scenario! {
         }
         let process = Process::new(None);
         let engine = process.engine();
-        engine.link(PEEK_ABI).unwrap();
         let set = engine.compile_linked(&[&runtime, &app]).unwrap();
-        let peek = || engine.call(&set, "apply", &[], Rc::new(Peek));
+        let peek = || engine.call(&set, "apply", &[], Rc::new(NoImports));
         assert_eq!(engine.tier(&set), Some(EngineKind::Cranelift));
         assert_eq!(peek().unwrap(), Some(Wasm::I32(0x4d)));
     }
-}
-
-/// Every runtime of a process links through the one linker of its ABI: runtimes made at once on
-/// many threads, some linking a host ABI of their own, each answer their own imports, and the
-/// process built one linker for each ABI. A linker made per runtime registered every import's
-/// type with the process's one engine, under a lock every other runtime of the process spun on.
-#[test]
-fn the_runtimes_of_a_process_share_one_linker_per_abi() {
-    let compiler = super::Compiler::new(super::wasmi_backend::Wasmi::new(Translation::Lazy));
-    let shared: &'static Shared = Box::leak(Box::new(Shared::Wasmi(compiler)));
-    let peeks = wat::parse_str(
-        r#"
-(module
-  (import "probe" "peek" (func $peek (param i32) (result i32)))
-  (memory (export "memory") 1)
-  (data (i32.const 200) "\4d")
-  (func (export "apply") (result i32) (call $peek (i32.const 200)))
-)
-"#,
-    )
-    .unwrap();
-    let adds = wat::parse_str(MODULE).unwrap();
-    std::thread::scope(|scope| {
-        for thread in 0..8 {
-            let (peeks, adds) = (&peeks, &adds);
-            scope.spawn(move || {
-                for runtime in 0..4 {
-                    let engine = Engine::on(shared, EngineKind::Wasmi, limits()).unwrap();
-                    if (thread + runtime) % 2 == 0 {
-                        engine.link(PEEK_ABI).unwrap();
-                        let module = engine.compile(peeks).unwrap();
-                        let peek = engine.call(&module, "apply", &[], Rc::new(Peek));
-                        assert_eq!(peek.unwrap(), Some(Wasm::I32(0x4d)));
-                    } else {
-                        let module = engine.compile(adds).unwrap();
-                        let sum = call(&engine, &module, "add", &[Wasm::I32(2), Wasm::I32(3)]);
-                        assert_eq!(sum.unwrap(), Some(Wasm::I32(5)));
-                    }
-                }
-            });
-        }
-    });
-    let Shared::Wasmi(compiler) = shared else {
-        unreachable!("the process was made on wasmi")
-    };
-    let linkers = compiler.linkers.lock().unwrap();
-    assert_eq!(
-        linkers.len(),
-        2,
-        "one linker for the `tl` table, one beside it for the probe's ABI"
-    );
-    drop(linkers);
 }
 
 /// A module compiled against another host's `tl` table is refused as it loads, on either engine,
