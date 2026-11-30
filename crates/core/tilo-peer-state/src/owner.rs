@@ -11,8 +11,6 @@ mod file_store;
 #[cfg(test)]
 #[path = "owner/fixture_tests.rs"]
 pub(crate) mod fixture;
-#[cfg(not(target_arch = "wasm32"))]
-mod history_content;
 mod history_keys;
 mod journal;
 mod journaled;
@@ -35,11 +33,9 @@ pub use crate::draft::{LocalWrite, admit_local_write, draft_local_write};
 #[cfg(not(target_arch = "wasm32"))]
 pub use crate::enroll;
 pub(crate) use crate::enrollment;
-pub use file_store::{FileHost, FileStore, open_owner};
+pub use file_store::{FileStore, open_owner};
 #[cfg(not(target_arch = "wasm32"))]
-pub use file_store::{open_file, open_file_with, owner_file_of, read_file};
-#[cfg(not(target_arch = "wasm32"))]
-pub use history_content::HistoryContent;
+pub use file_store::{open_file, owner_file_of, read_file};
 pub use history_keys::SealedHistoryKeys;
 pub use journaled::{Journaled, Parts};
 pub use stored::{
@@ -104,15 +100,6 @@ pub(crate) fn validate_host_hint(
 /// Where an owner's record is durable. A page's store lives on its one
 /// thread, so only a device with threads shares it between them.
 pub trait Store: std::any::Any + collab_types::signer::MaybeSendSync {
-    /// Durably retain immutable owner history through the existing content backend.
-    /// The state publication may reference the returned address only after this succeeds.
-    fn put_history(&self, _bytes: &[u8]) -> Result<[u8; 32], String> {
-        Err("native owner history content is unavailable".into())
-    }
-    /// Read and verify a retained history block. Absence is an error, not UUID absence.
-    fn read_history(&self, _hash: [u8; 32]) -> Result<Vec<u8>, String> {
-        Err("native owner history content is unavailable".into())
-    }
     /// False once a publication may or may not have reached disk; the owner
     /// then stays fenced until it is reopened from what the disk holds.
     fn healthy(&self) -> bool;

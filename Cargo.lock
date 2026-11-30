@@ -19475,7 +19475,6 @@ dependencies = [
  "tilo-clock",
  "tilo-collab-admission",
  "tilo-collab-types",
- "tilo-content",
  "tilo-delivery-protocol",
  "tilo-desktop-model",
  "tilo-device-identity",

@@ -1,8 +1,6 @@
 //! The record as an index and one snapshot per workspace, kept as [`Journaled`] keeps a record,
 //! on a [`Backend`]: a directory on this device's disk ([`FsBackend`]), or the files a page keeps
-//! in its database. The caller holds exclusive access to the directory. A host that keeps state of
-//! its own derived from the record (its workspaces of the workspaces) follows each publication
-//! through a [`FileHost`].
+//! in its database. The caller holds exclusive access to the directory.
 //!
 //! A publication writes what it changed, never the record whole, so a device holding many
 //! workspaces pays for the one it touched, and a workspace for the change: an entry appended to its
@@ -14,8 +12,6 @@
 //! Each part is a file in the directory the record's parts are kept in, named by
 //! [`journaled::file_of`], so a record's files never share the name of the file the host keeps
 //! them beside.
-#[cfg(not(target_arch = "wasm32"))]
-use crate::owner::HistoryContent;
 use crate::owner::journaled::{Journaled, Parts};
 use crate::owner::{Change, DeviceWorkspaces, NativeAuthorityStorage, Store};
 use crate::store::Backend;
@@ -41,33 +37,6 @@ use tilo_desktop_model::WorkspaceId;
 pub fn owner_file_of(state: &Path) -> PathBuf {
     state.with_extension("owner.json")
 }
-
-/// What a host that keeps state derived from the record does around each publication of it.
-pub trait FileHost: std::any::Any + Send + Sync {
-    /// Whether the host's shell holds `workspace`.
-    fn shows(&self, _workspace: WorkspaceId) -> bool {
-        false
-    }
-    /// Run `write`, which makes `next` durable and installs it, with whatever the host keeps
-    /// beside the record: it may refuse the publication before calling `write`, and follows
-    /// `change` once `write` succeeded. Nothing is installed when `write` is not called or fails.
-    ///
-    /// # Errors
-    /// The publication is refused, or `write` failed.
-    fn publish(
-        &self,
-        next: &NativeAuthorityStorage,
-        change: Change,
-        write: &mut dyn FnMut() -> Result<(), String>,
-    ) -> Result<(), String> {
-        let _ = (next, change);
-        write()
-    }
-}
-
-/// A host that keeps nothing beside the record.
-pub(crate) struct NoHost;
-impl FileHost for NoHost {}
 
 /// The directory beside the record file that holds the record: its index and one file per
 /// workspace.
@@ -135,53 +104,33 @@ pub struct FileStore {
     /// Whether this store keeps the record of the workspaces at all: a session that no later
     /// session starts over keeps none.
     keeps: bool,
-    host: Arc<dyn FileHost>,
     /// The record as its files keep it, as this store read or last wrote it.
     journaled: Mutex<Journaled>,
     healthy: AtomicBool,
     uncertain: RwLock<BTreeSet<WorkspaceId>>,
-    #[cfg(not(target_arch = "wasm32"))]
-    history: Option<HistoryContent>,
 }
 
 impl FileStore {
     /// The record `backend` keeps under `parts`, keeping it when `keeps` says so.
     #[must_use]
-    pub fn over(
-        backend: Arc<dyn Backend>,
-        parts: PathBuf,
-        keeps: bool,
-        host: Arc<dyn FileHost>,
-    ) -> Self {
+    pub fn over(backend: Arc<dyn Backend>, parts: PathBuf, keeps: bool) -> Self {
         Self {
             backend,
             parts,
             keeps,
-            host,
             journaled: Mutex::new(Journaled::start(&NativeAuthorityStorage::default())),
             healthy: AtomicBool::new(true),
             uncertain: RwLock::new(BTreeSet::new()),
-            #[cfg(not(target_arch = "wasm32"))]
-            history: None,
         }
     }
 
     /// The record this device keeps at `path` on its disk, beside the host's own state.
     #[cfg(not(target_arch = "wasm32"))]
-    fn at(path: &Path, host: Arc<dyn FileHost>) -> Self {
+    fn at(path: &Path) -> Self {
         let parts = parts_of(path);
         let root = parts.parent().map_or_else(PathBuf::new, Path::to_path_buf);
         let name = parts.file_name().map_or_else(PathBuf::new, PathBuf::from);
-        Self {
-            backend: Arc::new(FsBackend::owner_only(root)),
-            parts: name,
-            keeps: true,
-            host,
-            journaled: Mutex::new(Journaled::start(&NativeAuthorityStorage::default())),
-            healthy: AtomicBool::new(true),
-            uncertain: RwLock::new(BTreeSet::new()),
-            history: Some(HistoryContent::for_state_file(path)),
-        }
+        Self::over(Arc::new(FsBackend::owner_only(root)), name, true)
     }
 
     /// The parts of the record as this store reads or writes them.
@@ -219,22 +168,6 @@ impl FileStore {
 }
 
 impl Store for FileStore {
-    #[cfg(not(target_arch = "wasm32"))]
-    fn put_history(&self, bytes: &[u8]) -> Result<[u8; 32], String> {
-        match &self.history {
-            Some(history) => history.put(bytes),
-            None => Err("native owner history content is unavailable".into()),
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn read_history(&self, hash: [u8; 32]) -> Result<Vec<u8>, String> {
-        match &self.history {
-            Some(history) => history.read(hash),
-            None => Err("native owner history content is unavailable".into()),
-        }
-    }
-
     fn healthy(&self) -> bool {
         self.healthy.load(Ordering::Acquire)
     }
@@ -243,8 +176,8 @@ impl Store for FileStore {
         self.uncertain.read().contains(&workspace)
     }
 
-    fn shows(&self, workspace: WorkspaceId) -> bool {
-        self.host.shows(workspace)
+    fn shows(&self, _workspace: WorkspaceId) -> bool {
+        false
     }
 
     fn publish(
@@ -260,31 +193,19 @@ impl Store for FileStore {
             install();
             return Ok(());
         }
-        let written = match &change {
-            Change::Pending => Change::Pending,
-            Change::Workspace { workspace, shown } => Change::Workspace {
-                workspace: *workspace,
-                shown: *shown,
-            },
-            Change::Released { workspace } => Change::Released {
-                workspace: *workspace,
-            },
-        };
         let fence = || self.fence(next);
         let parts = Parts::fenced(self.backend.as_ref(), &self.parts, &fence);
-        self.host.publish(next, change, &mut || {
-            let indexed = self
-                .journaled
-                .lock()
-                .publish_indexed(&parts, next, &written)?;
-            install();
-            // Once the index moved, what it named before is not the record's.
-            if indexed {
-                let named = self.journaled.lock().named();
-                parts.prune(&named);
-            }
-            Ok(())
-        })
+        let indexed = self
+            .journaled
+            .lock()
+            .publish_indexed(&parts, next, &change)?;
+        install();
+        // Once the index moved, what it named before is not the record's.
+        if indexed {
+            let named = self.journaled.lock().named();
+            parts.prune(&named);
+        }
+        Ok(())
     }
 }
 
@@ -328,14 +249,8 @@ pub fn read_file(path: &Path) -> Result<NativeAuthorityStorage, String> {
 /// Open the owner whose record is the file at `path`, starting empty.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_file(path: &Path) -> Result<DeviceWorkspaces, String> {
-    open_file_with(path, Arc::new(NoHost))
-}
-
-/// [`open_file`] for a host that follows each publication through `host`.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn open_file_with(path: &Path, host: Arc<dyn FileHost>) -> Result<DeviceWorkspaces, String> {
     provision(&parts_of(path))?;
-    let store = Arc::new(FileStore::at(path, host));
+    let store = Arc::new(FileStore::at(path));
     let (owner, journaled) = restored(&store)?;
     *store.journaled.lock() = journaled;
     // A publication that stopped before the index left files the record does not name.
@@ -352,7 +267,7 @@ pub fn open_owner(
     parts: PathBuf,
     keeps: bool,
 ) -> DeviceWorkspaces {
-    let store = Arc::new(FileStore::over(store, parts, keeps, Arc::new(NoHost)));
+    let store = Arc::new(FileStore::over(store, parts, keeps));
     match restored(&store) {
         Ok((owner, journaled)) if holds_only(&owner, device) => {
             *store.journaled.lock() = journaled;

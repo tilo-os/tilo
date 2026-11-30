@@ -6,7 +6,7 @@
     clippy::expect_used,
     reason = "in a test these are the assertion, not a hazard"
 )]
-use super::{NoHost, index_of, open_file_with, part_bytes, parts_of};
+use super::{index_of, part_bytes, parts_of};
 use crate::owner::{DeviceWorkspaces, WorkspaceId, open_file, read_file, testing};
 use ed25519_dalek::SigningKey;
 use std::{
@@ -334,7 +334,7 @@ fn opening_the_owner_keeps_the_snapshot_an_earlier_version_wrote() {
     let snapshot = parts_of(&path).join(name);
     std::fs::write(&snapshot, &earlier).unwrap();
 
-    drop(open_file_with(&path, std::sync::Arc::new(NoHost)).unwrap());
+    drop(open_file(&path).unwrap());
     assert!(read_file(&path).unwrap().holds(founded));
     let now = part_files(&path);
     assert_eq!(now.len(), 1, "the pair the earlier build wrote is replaced");
