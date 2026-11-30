@@ -138,6 +138,9 @@
           ]
         },
         {
+          "answer": "approve"
+        },
+        {
           "must": {
             "see": [
               "A message an agent drafted"

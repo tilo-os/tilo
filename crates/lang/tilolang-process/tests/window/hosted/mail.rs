@@ -3562,6 +3562,75 @@ fn forward_reply_all_open_and_discard_work_on_the_composers_draft() {
     assert_eq!(waiting, vec![forwarded.clone()], "only the forward waits");
 }
 
+// USER REQUIREMENT: throwing away the draft the mailbox shows leaves the list in the person's
+// hands: the composer closes with its draft, and the draft beside it is not chosen for them.
+#[test]
+fn a_draft_discarded_from_the_mailbox_leaves_no_composer_and_chooses_no_other() {
+    let mut session = Session::new(APP, "ada");
+    let root = session.mail_root();
+    let _other = session.made("new_draft", &root, &json!({}));
+    let discarded = session.made("new_draft", &root, &json!({}));
+
+    // The person takes the draft up in the mailbox and writes a subject in its composer.
+    session.open_showing(&discarded);
+    let (x, y) = session.named("Subject");
+    session.window.click_at(x, y);
+    session.window.type_text("First message");
+    session.settle();
+    assert!(
+        session
+            .hosted()
+            .view()
+            .expect("the window is connected")
+            .detail_tree()
+            .is_some(),
+        "the composer stands beside the list"
+    );
+
+    // The person presses Discard in the composer. Throwing a draft away is destructive, so the
+    // app asks first, and they say yes.
+    let (x, y) = session.named("Discard");
+    session.window.click_at(x, y);
+    session.settle();
+    assert_eq!(session.allow_asked(), 1, "throwing a draft away asks first");
+    session.settle();
+
+    assert!(
+        session
+            .hosted()
+            .view()
+            .expect("the window is connected")
+            .detail_tree()
+            .is_none(),
+        "the composer closed with its draft"
+    );
+    let controls: Vec<String> = session
+        .controls()
+        .into_iter()
+        .map(|control| control.name)
+        .collect();
+    assert!(
+        !controls.iter().any(|said| said.starts_with("Subject")),
+        "no composer stands open: {controls:#?}"
+    );
+    let titles = session.titles();
+    assert!(
+        titles.iter().any(|title| title == "New message"),
+        "the other draft still stands in the list: {titles:#?}"
+    );
+    let chosen: Vec<String> = session
+        .window
+        .a11y()
+        .into_iter()
+        .filter(|(_, node)| node.is_selected() == Some(true))
+        .filter_map(|(_, node)| node.label().map(str::to_owned))
+        .collect();
+    assert!(
+        !chosen.iter().any(|said| said.starts_with("New message")),
+        "the draft that was thrown away did not hand the list to the one beside it: {chosen:#?}"
+    );
+}
+
 // USER REQUIREMENT: a mailbox opens as its own page: the conversations filed in it, and nothing
 // of another's.
 #[test]
