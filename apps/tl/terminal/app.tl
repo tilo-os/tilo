@@ -951,7 +951,6 @@ action record(s: Session, run: Finished, id: Text, printed: Option<File> = .none
             s.id,
             id,
             environment: s.target,
-            actor: .some(invoker),
         )
     }
 }
@@ -1141,7 +1140,6 @@ action remember(
     session: Text,
     run: Text,
     environment: Option<Text> = .none,
-    actor: Option<Actor> = .none,
 ) {
     require command.trim() != "" "a command line"
     t.history.insert(
@@ -1151,7 +1149,7 @@ action remember(
             environment: environment ?? "",
             exit: exit,
             ended_ms: ended_ms,
-            actor: .some(actor ?? invoker),
+            actor: .some(invoker),
             session: session,
             run: run,
         ),
@@ -1171,12 +1169,11 @@ action import_run(
     session: Text,
     run: Text,
     environment: Option<Text> = .none,
-    actor: Option<Actor> = .none,
 ) {
     if run != "" and t.history.any(r -> r.session == session and r.run == run) {
         return
     }
-    remember(t, command, cwd, exit, ended_ms, session, run, environment: environment, actor: actor)
+    remember(t, command, cwd, exit, ended_ms, session, run, environment: environment)
 }
 
 // ---------------------------------------------------------------- what a machine's programs get

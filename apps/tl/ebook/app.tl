@@ -365,8 +365,8 @@ action clear_cover(b: Book) (did: "took a book's cover off") {
 
 /// Where the person reading is in `b`: their own record, changed in place so its history says
 /// where they read and when.
-action record_at(b: Book, who: Actor, chapter: Int, block: Int, page: Int, place: Float) uses time {
-    if let held = b.progress.find(p -> p.who == who) {
+action record_at(b: Book, chapter: Int, block: Int, page: Int, place: Float) uses time {
+    if let held = b.progress.find(p -> p.who == invoker) {
         held.chapter = chapter
         held.block = block
         held.page = page
@@ -375,7 +375,7 @@ action record_at(b: Book, who: Actor, chapter: Int, block: Int, page: Int, place
         return
     }
     b.progress.insert(
-        Progress(who: who, chapter: chapter, block: block, page: page, place: place, at: today),
+        Progress(who: invoker, chapter: chapter, block: block, page: page, place: place, at: today),
     )
 }
 
@@ -417,30 +417,30 @@ fn my_place(b: Book, who: Actor) -> Float {
 }
 
 /// Opens `c` in `b`: the contents and where the person is are kept together.
-action read_chapter(b: Book, who: Actor, c: Chapter) {
-    record_at(b, who, b.chapters.index_of(c) ?? 0, 0, 0, 0.0)
+action read_chapter(b: Book, c: Chapter) {
+    record_at(b, b.chapters.index_of(c) ?? 0, 0, 0, 0.0)
 }
 
 /// Shows page `page` of the book's open chapter, counted from 0 (a spread in the two-page mode).
-action show_page(b: Book, who: Actor, chapter: Int, block: Int, page: Int) {
-    record_at(b, who, chapter, block, page.max(0), 0.0)
+action show_page(b: Book, chapter: Int, block: Int, page: Int) {
+    record_at(b, chapter, block, page.max(0), 0.0)
 }
 
 /// Shows the first page of the chapter `chapter` in `b`: a link to a passage lands on it.
-action show_passage(b: Book, who: Actor, chapter: Int, block: Int) {
+action show_passage(b: Book, chapter: Int, block: Int) {
     require block >= 0 "A passage stands at a block"
-    record_at(b, who, chapter.clamp(0, b.chapters.len() - 1), block, 0, 0.0)
+    record_at(b, chapter.clamp(0, b.chapters.len() - 1), block, 0, 0.0)
 }
 
 /// How far down the column the person scrolled.
-action show_place(b: Book, who: Actor, chapter: Int, block: Int, page: Int, place: Float) {
-    record_at(b, who, chapter, block, page, place.clamp(0.0, 1.0))
+action show_place(b: Book, chapter: Int, block: Int, page: Int, place: Float) {
+    record_at(b, chapter, block, page, place.clamp(0.0, 1.0))
 }
 
 /// Notes the block the page begins at as the person scrolls the column, so a bookmark lands
 /// where they are.
-action saw_blocks(b: Book, who: Actor, blocks: List<Int>) uses time {
-    if let held = b.progress.find(p -> p.who == who) {
+action saw_blocks(b: Book, blocks: List<Int>) uses time {
+    if let held = b.progress.find(p -> p.who == invoker) {
         held.block = blocks.at(0) ?? 0
         held.at = today
     }
@@ -572,17 +572,17 @@ fn finished_by(b: Book, who: Actor) -> Bool {
 }
 
 /// Marks `b` finished for the person reading it, or starts it again.
-action set_finished(b: Book, who: Actor, finished: Bool = true) uses time (
+action set_finished(b: Book, finished: Bool = true) uses time (
     icon: .circle_check,
     did: "changed whether a book is finished",
 ) {
-    if let held = b.progress.find(p -> p.who == who) {
+    if let held = b.progress.find(p -> p.who == invoker) {
         held.finished = finished
         held.at = today
     } else {
         b.progress.insert(
             Progress(
-                who: who,
+                who: invoker,
                 chapter: 0,
                 block: 0,
                 page: 0,
@@ -1420,7 +1420,7 @@ view screen_options(b: Book, lib: Library, chapter: Int, mode: State<Text>) {
             on choose: toggle_bookmark(b, chapter, my_block(b, invoker))
         }
         ui.MenuItem("Finished", icon: .circle_check, checked: finished_by(b, invoker)) {
-            on choose: set_finished(b, invoker, not finished_by(b, invoker))
+            on choose: set_finished(b, not finished_by(b, invoker))
         }
     }
 }
@@ -1465,7 +1465,7 @@ view page_options(b: Book, lib: Library, chapter: Int, mode: State<Text>) {
         on press: toggle_bookmark(b, chapter, my_block(b, invoker))
     }
     ui.Button("Finished", icon: .circle_check, icon_only: true, toggled: finished_by(b, invoker)) {
-        on press: set_finished(b, invoker, not finished_by(b, invoker))
+        on press: set_finished(b, not finished_by(b, invoker))
     }
 }
 
@@ -1525,7 +1525,7 @@ view book_page(b: Book) {
                     ui.NavList(selected: "{chapter}") {
                         for c in b.chapters {
                             ui.NavItem("{b.chapters.index_of(c) ?? 0}", c.title, item: c) {
-                                on select: read_chapter(b, invoker, c)
+                                on select: read_chapter(b, c)
                                     .then(
                                         set(chapter, b.chapters.index_of(c) ?? 0),
                                     )
@@ -1548,7 +1548,7 @@ view book_page(b: Book) {
                                             set(reveal, m.block),
                                         )
                                         .then(
-                                            show_passage(b, invoker, m.chapter, m.block),
+                                            show_passage(b, m.chapter, m.block),
                                         )
                                 }
                             }
@@ -1568,7 +1568,7 @@ view book_page(b: Book) {
                                             set(reveal, m.block),
                                         )
                                         .then(
-                                            show_passage(b, invoker, m.chapter, m.block),
+                                            show_passage(b, m.chapter, m.block),
                                         )
                                 }
                             }
@@ -1606,19 +1606,18 @@ view book_page(b: Book) {
                             .flat_map(m -> bands_of(m)),
                         fill,
                     ) {
-                        on turned(p: Int, top: Int): record_at(b, invoker, chapter, top, p, 0.0)
+                        on turned(p: Int, top: Int): record_at(b, chapter, top, p, 0.0)
                             .then(set(page, p))
                         on pages(n: Int): set(pages, n)
                         on moved(p: Float): show_place(
                                 b,
-                                invoker,
                                 chapter,
                                 my_block(b, invoker),
                                 page,
                                 p,
                             )
                             .then(set(place, p))
-                        on showing(seeing: List<Int>): saw_blocks(b, invoker, seeing)
+                        on showing(seeing: List<Int>): saw_blocks(b, seeing)
                         on selected(at: List<Int>): set(picked, at).then(set(noting, false))
                     }
                     if not picked.is_empty() {
@@ -1750,7 +1749,7 @@ view mark_line(b: Book, m: Mark, commenting: State<Option<Mark>>, comment_text: 
             secondary: if m.text.text == "" { m.kind } else { m.text.text },
             icon: if m.kind == "note" { .pencil } else { .highlighter },
         ) {
-            on activate: show_passage(b, invoker, m.chapter, m.block)
+            on activate: show_passage(b, m.chapter, m.block)
         }
         row(gap: .related, align: .center, wrap: true) {
             ui.Button("Comment", icon: .message_square) {
@@ -1807,7 +1806,7 @@ view chapter_page(c: Chapter) {
         actions: {
             if let b = c.book {
                 ui.Button("Read in {b.title}", icon: .file_text) {
-                    on press: read_chapter(b, invoker, c).then(open(b))
+                    on press: read_chapter(b, c).then(open(b))
                 }
             }
         }
@@ -1846,7 +1845,7 @@ view mark_page(m: Mark) {
                 text("Chapter {m.chapter + 1}", role: .caption, secondary: true)
                 if let b = m.book {
                     ui.Button("Show it in {b.title}", icon: .file_text) {
-                        on press: show_passage(b, invoker, m.chapter, m.block).then(open(b))
+                        on press: show_passage(b, m.chapter, m.block).then(open(b))
                     }
                 }
             }

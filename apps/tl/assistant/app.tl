@@ -21,11 +21,16 @@ root assistant: Assistant
 
 default view window for Assistant
 
-/// Writes `body` to the assistant `who`, in the one direct conversation with it, which the first
-/// message opens. It answers nothing, so the window stays on the conversation.
-action ask(a: Assistant, who: Actor, body: RichText) (icon: .send, label: "Ask the assistant") {
+/// Writes `body` to the workspace's assistant, in the direct conversation with it.
+///
+/// The first message opens that conversation; the assistant answers nothing, so the window stays
+/// on it. The person invoking it is who writes, so the message names them, and no caller names
+/// anyone.
+action ask(a: Assistant, body: RichText) (icon: .send, label: "Ask the assistant") {
     require not body.is_empty() "Type a message first"
-    chat.write_to(chat.conversations, who, body)
+    if let who = chat.assistant_member(workspace.agents) {
+        chat.write_to(chat.conversations, who, body)
+    }
 }
 
 /// Makes the workspace's assistant, through the workspace's own record of its agents, as Chat's
@@ -119,7 +124,7 @@ view conversation(a: Assistant, who: Actor) {
                 std.composer(
                     typed,
                     "Ask your assistant",
-                    ask(a, who, typed),
+                    ask(a, typed),
                     speakers: [who],
                     stop: stop,
                 )
@@ -178,7 +183,7 @@ view welcome(a: Assistant, who: Actor) {
         row(gap: .tight, wrap: true, distribute: .center) {
             for idea in ideas() {
                 ui.Chip(idea, icon: .sparkles) {
-                    on press: ask(a, who, RichText(idea))
+                    on press: ask(a, RichText(idea))
                 }
             }
         }

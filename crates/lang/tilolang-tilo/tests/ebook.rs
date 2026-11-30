@@ -9,7 +9,9 @@ mod cases {
     use std::rc::Rc;
     use tilolang_runtime::run::WebRequest;
     use tilolang_runtime::web::{WebReply, WebTransport};
-    use tilolang_runtime::{InvokeOutcome, ResourceRef, Runtime, UiNode, Value, ViewInstance};
+    use tilolang_runtime::{
+        Actor, InvokeOutcome, ResourceRef, Runtime, UiNode, Value, ViewInstance,
+    };
 
     const SOURCE: &str = include_str!("../../../../apps/tl/ebook/app.tl");
 
@@ -244,20 +246,16 @@ action open_window(resource: host.Resource) {
         }
 
         fn args(&self, action: &str, given: &[(&str, Value)]) -> Vec<Value> {
-            // The reader is the person the window is shown to: a test is that person, so an
-            // action taking `who` is given them unless the test says otherwise.
-            let mut given = given.to_vec();
-            let takes_who = self
-                .app
-                .meta()
-                .actions
-                .iter()
-                .find(|a| a.name == action)
-                .is_some_and(|a| a.params.iter().any(|p| p.name == "who"));
-            if takes_who && !given.iter().any(|(name, _)| *name == "who") {
-                given.push(("who", Value::Actor(me())));
-            }
-            self.app.args(&self.rt, action, &given)
+            self.app.args(&self.rt, action, given)
+        }
+
+        /// Invokes `action` as `actor`, who is who it acts for: a person's press or an agent's
+        /// call.
+        fn call_as(&self, actor: &Actor, action: &str, args: Vec<Value>) -> InvokeOutcome {
+            let id = self.app.action(action);
+            self.rt
+                .invoke_action(actor, (id.as_str(), args))
+                .unwrap_or_else(|error| panic!("{action}: {error:?}"))
         }
 
         /// The EPUB kept in this device's store as the file `name`.
@@ -572,7 +570,6 @@ action open_window(resource: host.Resource) {
                     "show_passage",
                     &[
                         ("b", Value::resource(&book)),
-                        ("who", Value::Actor(me())),
                         ("chapter", Value::Int(1)),
                         ("block", Value::Int(2)),
                     ],
@@ -1116,7 +1113,6 @@ action open_window(resource: host.Resource) {
                     "read_chapter",
                     &[
                         ("b", Value::resource(&book)),
-                        ("who", Value::Actor(me())),
                         ("c", Value::resource(&chapter)),
                     ],
                 ),
@@ -1127,7 +1123,6 @@ action open_window(resource: host.Resource) {
                     "show_passage",
                     &[
                         ("b", Value::resource(&book)),
-                        ("who", Value::Actor(me())),
                         ("chapter", Value::Int(2)),
                         ("block", Value::Int(3)),
                     ],
@@ -1172,7 +1167,6 @@ action open_window(resource: host.Resource) {
                     "set_finished",
                     &[
                         ("b", Value::resource(&book)),
-                        ("who", Value::Actor(me())),
                         ("finished", Value::Bool(true)),
                     ],
                 ),
@@ -1181,6 +1175,11 @@ action open_window(resource: host.Resource) {
                 books.progress(&book, "finished"),
                 serde_json::json!(true),
                 "the person finished the book"
+            );
+            assert_eq!(
+                books.progress(&book, "who")["actor"]["member"]["person"],
+                serde_json::json!("me"),
+                "their press is kept as theirs"
             );
             let hiding = |hidden: bool| {
                 books.call(
@@ -1422,5 +1421,37 @@ action open_window(resource: host.Resource) {
                 "the next passage is shown"
             );
         }
+
+        phase an_agents_place_is_kept_as_the_agents;
+        {
+            let books = Books::new();
+            let book = books.open();
+            let scribe = agent("scribe");
+            books.call_as(
+                &scribe,
+                "set_finished",
+                books.args(
+                    "set_finished",
+                    &[
+                        ("b", Value::resource(&book)),
+                        ("finished", Value::Bool(true)),
+                    ],
+                ),
+            );
+            assert_eq!(
+                books.progress(&book, "who")["actor"]["member"]["agent"]["id"],
+                serde_json::json!("scribe"),
+                "the place is the agent's own: an agent's call records the agent, never a member it names"
+            );
+            // The person's shelf still lists the book: the agent finished its copy of the book's
+            // place, not theirs.
+            let window = books.window("library", vec![Value::resource(&books.lib)]);
+            assert_eq!(
+                of_kind(window.tree(), "ui.MediaCard").len(),
+                1,
+                "the book is still on the person's shelf"
+            );
+        }
+
     }
 }
