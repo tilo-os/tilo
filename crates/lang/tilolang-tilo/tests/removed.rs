@@ -240,6 +240,43 @@ fn a_draft_discarded_by_another_caller_closes_its_composer() {
 }
 
 #[test]
+fn a_draft_discarded_at_its_own_composer_closes_it() {
+    let workspace = Workspace::new();
+    let mut reply = mail_with_a_draft(&workspace, false);
+    open(&mut reply.window, &reply.draft, Some(&reply.editor));
+    let _ = sent(&mut reply.far);
+    assert_eq!(
+        reply.window.detail_target().map(ResourceRef::id_string),
+        Some(reply.draft.id_string()),
+        "the composer shows the draft"
+    );
+
+    // The person presses Discard in the composer itself: the app's own action removes the draft.
+    reply
+        .host
+        .runtime()
+        .invoke_action(
+            &Actor::from(MemberId::person("ada")),
+            (
+                action_id(&reply.meta, "discard").as_str(),
+                vec![Value::resource(&reply.mail), Value::resource(&reply.draft)],
+            ),
+        )
+        .expect("the draft is discarded");
+    reply.window.sync();
+
+    assert!(
+        reply.window.detail_target().is_none(),
+        "the composer closed with its draft"
+    );
+    let after = sent(&mut reply.far);
+    assert!(
+        after.iter().any(|message| matches!(message, ToUi::Close)),
+        "the window goes back where it came from: {after:?}"
+    );
+}
+
+#[test]
 fn a_composer_with_nowhere_to_go_back_to_says_the_draft_is_gone() {
     let workspace = Workspace::new();
     let mut reply = mail_with_a_draft(&workspace, true);
