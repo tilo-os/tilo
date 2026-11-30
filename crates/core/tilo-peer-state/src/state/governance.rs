@@ -257,12 +257,39 @@ impl PeerGovernance<'_> {
     ///
     /// Why it does not: it does not verify, removes someone else, or its author could not.
     pub fn removal_verifies(self, operation: &[u8], person: &[u8; 32]) -> Result<(), String> {
+        // A revoked device's removal is refused whenever it says it was made: a device that was
+        // stolen signs whatever time it likes.
+        let op = crate::members::SignedMembershipOp::verified(operation)?;
+        if self.signer_revoked(&op.author) {
+            return Err("its author's device was revoked".into());
+        }
         self.peer
             .core
             .workspace_doc
             .as_ref()
             .ok_or("workspace governance missing")?
             .removal_verifies(&self.peer.core.workspace, operation, &hex::encode(person))
+    }
+
+    /// Whether this copy holds `signer` revoked, at any time: by its root, in the revocations the
+    /// copy knows ([`Self::revocations`]), or as a key grant the workspace took back.
+    #[must_use]
+    pub fn signer_revoked(self, signer: &tilo_user_identity::DeviceCert) -> bool {
+        self.revocations().refuses(signer) || self.revoked_key(&signer.device_public_key)
+    }
+
+    /// The revocations this copy knows: those its devices told it, and those the workspace's
+    /// governance carries on its device rows, which a copy started again reads from the
+    /// governance it keeps.
+    #[must_use]
+    pub fn revocations(self) -> RevocationList {
+        let mut revocations = self.peer.core.revocations.clone();
+        for entry in self.carried_revocations() {
+            if let Err(error) = revocations.insert(entry) {
+                tracing::warn!(%error, "a revocation the workspace's governance carries does not verify");
+            }
+        }
+        revocations
     }
 
     /// Whether the workspace's governance names `device` as a device of a

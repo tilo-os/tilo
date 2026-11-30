@@ -33,7 +33,7 @@ use tilo_peer_state::join_transport::WorkspaceJoinClient;
 use tilo_peer_state::owner::WriteRefusal;
 use tilo_peer_state::owner::session::hosted_by;
 use tilo_server_protocol::WorkspaceId;
-use tilo_server_protocol::ended::{Ended, WorkspaceDeletion};
+use tilo_server_protocol::ended::{DeletionError, Ended, WorkspaceDeletion};
 use tilo_server_protocol::refusal::Refusal;
 use tilo_user_identity::DeviceCert;
 use tilo_workspace_join::{
@@ -2387,9 +2387,18 @@ impl Workspaces {
             .state(workspace)
             .await
             .ok_or("this device holds no copy of the workspace")?;
-        let owner = state.governance().owner_user_public_key();
+        let governance = state.governance();
+        // A key grant the workspace took back is as revoked as a device its root revoked.
+        if governance.revoked_key(&deletion.signer.device_public_key) {
+            return Err(DeletionError::Revoked.to_string());
+        }
         deletion
-            .verify(id, &owner, tilo_clock::unix_now_ns())
+            .verify(
+                id,
+                &governance.owner_user_public_key(),
+                &governance.revocations(),
+                tilo_clock::unix_now_ns(),
+            )
             .map_err(|error| error.to_string())
     }
 

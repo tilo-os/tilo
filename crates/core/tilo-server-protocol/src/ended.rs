@@ -17,12 +17,12 @@
 
 use ed25519_dalek::{Signer as _, Verifier as _};
 use serde::{Deserialize, Serialize};
-use tilo_user_identity::DeviceCert;
+use tilo_user_identity::{DeviceCert, RevocationList};
 
 use crate::WorkspaceId;
 
-/// What a deletion signs over, before anything else: a device that signs these bytes for another
-/// purpose signs no deletion.
+/// What a deletion signs over, before anything else, and no other signed record of Tilo's: a
+/// device that signs bytes for another purpose signs no deletion.
 const DELETION_TAG: &[u8] = b"tilo.workspace.deletion/1\0";
 
 /// How far ahead of this device's clock a deletion may say it was made: two clocks disagree by
@@ -60,6 +60,10 @@ pub enum DeletionError {
     /// Its signer is no device of the workspace's owner.
     #[error("the deletion is not signed by a device of the workspace's owner")]
     NotTheOwner,
+    /// Its signer's device was revoked: whenever the deletion says it was made, a device that
+    /// was stolen or lost signs whatever time it likes.
+    #[error("the deletion's signer device was revoked")]
+    Revoked,
     /// Its signer's certificate does not verify, or was not valid when it says it deleted.
     #[error("the deletion's signer is not certified: {0}")]
     Certificate(String),
@@ -114,8 +118,9 @@ impl WorkspaceDeletion {
     }
 
     /// Whether this deletion ends `workspace`, whose owner's root is `owner`, as a device holding
-    /// a copy of it judges at `now_ns`: it names the workspace, its signer is a device of the
-    /// owner's, certified when it deleted, and the signature is that device's.
+    /// a copy of it judges at `now_ns` with the revocations it holds: it names the workspace, its
+    /// signer is a device of the owner's, certified when it deleted and never revoked, and the
+    /// signature is that device's.
     ///
     /// # Errors
     ///
@@ -124,6 +129,7 @@ impl WorkspaceDeletion {
         &self,
         workspace: WorkspaceId,
         owner: &[u8; 32],
+        revocations: &RevocationList,
         now_ns: u64,
     ) -> Result<(), DeletionError> {
         if self.workspace != workspace {
@@ -131,6 +137,10 @@ impl WorkspaceDeletion {
         }
         if self.signer.user_public_key != *owner {
             return Err(DeletionError::NotTheOwner);
+        }
+        // Refused at any time, not as of when it says it deleted: that time is the signer's word.
+        if revocations.refuses(&self.signer) {
+            return Err(DeletionError::Revoked);
         }
         if self.deleted_at_ns > now_ns.saturating_add(CLOCK_SKEW_NS) {
             return Err(DeletionError::Future);
@@ -234,7 +244,7 @@ mod tests {
         {
             let Setting { owners_root, key, cert, workspace, now, .. } = setting();
             let deletion = WorkspaceDeletion::signed(workspace, now, cert, &key).unwrap();
-            assert_eq!(deletion.verify(workspace, &owners_root, now), Ok(()));
+            assert_eq!(deletion.verify(workspace, &owners_root, &RevocationList::new(), now), Ok(()));
             let deletion = Ended::Deleted(Box::new(deletion));
             let carried: Ended =
                 postcard::from_bytes(&postcard::to_allocvec(&deletion).unwrap()).unwrap();
@@ -248,19 +258,19 @@ mod tests {
             let foreign =
                 WorkspaceDeletion::signed(workspace, now, strange_cert, &strange_key).unwrap();
             assert_eq!(
-                foreign.verify(workspace, &owners_root, now),
+                foreign.verify(workspace, &owners_root, &RevocationList::new(), now),
                 Err(DeletionError::NotTheOwner),
                 "a device of another person deletes nothing of the owner's"
             );
             let elsewhere = WorkspaceDeletion::signed(other, now, cert.clone(), &key).unwrap();
             assert_eq!(
-                elsewhere.verify(workspace, &owners_root, now),
+                elsewhere.verify(workspace, &owners_root, &RevocationList::new(), now),
                 Err(DeletionError::OtherWorkspace)
             );
             let mut forged = WorkspaceDeletion::signed(workspace, now, cert.clone(), &key).unwrap();
             forged.deleted_at_ns += 1;
             assert_eq!(
-                forged.verify(workspace, &owners_root, now),
+                forged.verify(workspace, &owners_root, &RevocationList::new(), now),
                 Err(DeletionError::Signature),
                 "a deletion changed after it was signed is not its signer's"
             );
@@ -272,9 +282,56 @@ mod tests {
             )
             .unwrap();
             assert_eq!(
-                ahead.verify(workspace, &owners_root, now),
+                ahead.verify(workspace, &owners_root, &RevocationList::new(), now),
                 Err(DeletionError::Future)
             );
+        }
+
+        phase nor_a_device_its_owner_revoked;
+        {
+            let Setting { owners_root, key, cert, workspace, now, .. } = setting();
+            let owner = ed25519_dalek::SigningKey::from_bytes(&[1; 32]);
+            let mut revocation = tilo_user_identity::RevocationEntry {
+                user_public_key: owners_root,
+                revoked_device_public_key: cert.device_public_key,
+                revoked_at_ns: now,
+                reason: tilo_user_identity::RevocationReason::Stolen,
+                signature: [0; 64],
+            };
+            tilo_user_identity::sign_revocation_entry(&mut revocation, &owner).unwrap();
+            let mut revocations = RevocationList::new();
+            revocations.insert(revocation).unwrap();
+            let backdated = WorkspaceDeletion::signed(workspace, now / 2, cert, &key)
+                .unwrap();
+            assert_eq!(
+                backdated.verify(workspace, &owners_root, &revocations, now),
+                Err(DeletionError::Revoked),
+                "a stolen device dates what it signs as it likes"
+            );
+        }
+
+        phase a_signature_is_a_deletion_only_under_its_tag;
+        {
+            let Setting { owners_root, key, cert, workspace, now, .. } = setting();
+            assert_eq!(DELETION_TAG, b"tilo.workspace.deletion/1\0");
+            let bytes = WorkspaceDeletion::signing_bytes(workspace, now, &cert).unwrap();
+            assert!(bytes.starts_with(DELETION_TAG));
+            let fields = &bytes[DELETION_TAG.len()..];
+            let mut elsewhere = b"tilo.workspace.membership/1".to_vec();
+            elsewhere.extend_from_slice(fields);
+            for (signed, what) in [
+                (fields.to_vec(), "the same fields without the tag"),
+                (elsewhere, "the same fields under another record's tag"),
+            ] {
+                let mut deletion = WorkspaceDeletion::signed(workspace, now, cert.clone(), &key)
+                    .unwrap();
+                deletion.signature = key.sign(&signed).to_bytes();
+                assert_eq!(
+                    deletion.verify(workspace, &owners_root, &RevocationList::new(), now),
+                    Err(DeletionError::Signature),
+                    "a signature over {what} is no deletion"
+                );
+            }
         }
     }
 }

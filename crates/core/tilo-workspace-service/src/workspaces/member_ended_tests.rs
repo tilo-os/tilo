@@ -10,7 +10,9 @@ use tilo_server_protocol::WorkspaceId;
 use tilo_server_protocol::ended::WorkspaceDeletion;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert};
 
-use super::super::fixtures::{TestHost, commit_member_change, device_cert, member_service, shared};
+use super::super::fixtures::{
+    TestHost, commit_member_change, device_cert, member_service, shared,
+};
 use super::super::sync::Status;
 
 /// The root of the person whose device serves every workspace [`shared`] makes: its owner.
@@ -28,6 +30,13 @@ struct Away {
 
 /// A member's device that joined a workspace and stopped.
 async fn away(name: &str, seed: u8) -> Away {
+    let (away, member) = joined(name, seed).await;
+    member.shutdown().await;
+    away
+}
+
+/// A member's device that joined a workspace, still on: what [`away`] is before it stops.
+async fn joined(name: &str, seed: u8) -> (Away, TestHost) {
     let serving_state = tempfile::tempdir().unwrap();
     let member_state = tempfile::tempdir().unwrap();
     let (serving, device, created, invitation) = shared(serving_state.path(), name, seed).await;
@@ -43,47 +52,68 @@ async fn away(name: &str, seed: u8) -> Away {
         .wait_member_link(workspace_id)
         .await
         .expect("the member copy's link is up");
-    member.shutdown().await;
-    Away {
+    let away = Away {
         serving,
         member_state,
         device,
         workspace: created.workspace,
         _serving_state: serving_state,
-    }
+    };
+    (away, member)
 }
 
-/// A deletion of `workspace` signed by a new device of the person whose root is `root`.
-fn deletion_by(root: [u8; 32], workspace: &str) -> WorkspaceDeletion {
-    let (key, cert) = device_cert(
+/// A new device of the person whose root is `root`.
+fn phone(root: [u8; 32]) -> (SigningKey, DeviceCert) {
+    device_cert(
         &SigningKey::from_bytes(&root),
         "phone",
         DeviceCapabilities::member(),
-    );
+    )
+}
+
+/// A deletion of `workspace` that `device` signed as made at `at_ns`.
+fn deletion_at(device: (SigningKey, DeviceCert), workspace: &str, at_ns: u64) -> WorkspaceDeletion {
+    let (key, cert) = device;
     WorkspaceDeletion::signed(
         WorkspaceId::parse(workspace).expect("a workspace id"),
-        tilo_clock::unix_now_ns(),
+        at_ns,
         cert,
         &key,
     )
     .expect("the deletion is signed")
 }
 
+/// A deletion of `workspace` signed now by a new device of the person whose root is `root`.
+fn deletion_by(root: [u8; 32], workspace: &str) -> WorkspaceDeletion {
+    deletion_at(phone(root), workspace, tilo_clock::unix_now_ns())
+}
+
 /// The member's device back on: its copy dials the serving device again. Waits until the copy of
-/// `workspace` stands as `status`.
+/// `workspace` stands as the serving device's answer makes it, which must be `status`.
 async fn back(away: &Away, status: Status) -> TestHost {
     let member = member_service(away.member_state.path(), away.device.clone()).await;
+    stands(&member, away, status).await;
+    member
+}
+
+/// Wait until `member`'s copy of `away`'s workspace stands as the serving device's answer makes
+/// it, which must be `status`.
+async fn stands(member: &TestHost, away: &Away, status: Status) {
     let mut standing = member.workspaces().member_standing();
     let workspace = away.workspace.clone();
-    tilo_test_env::within(
+    let stood = *tilo_test_env::within(
         "the copy stands as the serving device's answer makes it",
-        standing.wait_for(|standing| standing.get(&workspace) == Some(&status)),
+        standing.wait_for(|standing| {
+            standing.get(&workspace).is_some_and(|stood| {
+                matches!(stood, Status::NotAdmitted | Status::Deleted | Status::Removed)
+            })
+        }),
     )
     .await
-    .unwrap_or_else(|_| {
-        panic!("the copies' standing closed before {workspace} stood as {status:?}")
-    });
-    member
+    .unwrap_or_else(|_| panic!("the copies' standing closed before {workspace} stood"))
+    .get(&workspace)
+    .expect("the copy stands");
+    assert_eq!(stood, status, "the copy of {workspace} stands as its host's answer makes it");
 }
 
 /// Wait until `member` keeps nothing of `workspace`.
@@ -139,6 +169,55 @@ async fn a_deletion_the_owner_did_not_sign_keeps_the_copy() {
     let member = back(&away, Status::NotAdmitted).await;
     assert!(
         still_readable(&member, &away.workspace, "Forged").await,
+        "the copy stays, and what it holds reads"
+    );
+}
+
+/// The owner revokes a stolen phone, and the workspace's governance carries the revocation to a
+/// member's copy. The phone then signs a deletion dated before its revocation, and the host ends
+/// the member's link with it: the device refuses it, and keeps its copy, readable, marked as one
+/// its host no longer admits it to.
+#[tokio::test]
+async fn a_deletion_a_revoked_device_backdated_keeps_the_copy() {
+    let (away, member) = joined("Stolen", 45).await;
+    let (key, cert) = phone(OWNER_ROOT);
+    let now = tilo_clock::unix_now_ns();
+    let mut revocation = tilo_user_identity::RevocationEntry {
+        user_public_key: cert.user_public_key,
+        revoked_device_public_key: cert.device_public_key,
+        revoked_at_ns: now,
+        reason: tilo_user_identity::RevocationReason::Stolen,
+        signature: [0; 64],
+    };
+    tilo_user_identity::sign_revocation_entry(&mut revocation, &SigningKey::from_bytes(&OWNER_ROOT))
+        .expect("the owner's root signs the revocation");
+    away.serving
+        .workspaces()
+        .take_revocations(vec![revocation])
+        .await
+        .expect("the owner's device takes the revocation in");
+    let copies = member.workspaces().clone();
+    let (workspace, revoked) = (away.workspace.clone(), cert.clone());
+    tilo_test_env::within("the copy's governance carries the revocation", async move {
+        while !copies
+            .state(&workspace)
+            .await
+            .is_some_and(|state| state.governance().signer_revoked(&revoked))
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    let backdated = deletion_at((key, cert), &away.workspace, now - 3_600_000_000_000);
+    away.serving
+        .workspaces()
+        .delete(&away.workspace, Some(backdated))
+        .await
+        .expect("the host keeps what it was handed");
+
+    stands(&member, &away, Status::NotAdmitted).await;
+    assert!(
+        still_readable(&member, &away.workspace, "Stolen").await,
         "the copy stays, and what it holds reads"
     );
 }
