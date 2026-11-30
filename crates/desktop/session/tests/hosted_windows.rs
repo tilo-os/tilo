@@ -701,6 +701,92 @@ fn a_window_of_its_own_opens_in_the_tab_beside_the_one_the_app_has() {
     );
 }
 
+/// A headless session as [`session`] makes it, keeping the files the person opens in the device's
+/// content store served on `content`, where a hosted window reads them.
+fn session_keeping_content(apps: Rc<Apps>, content: &Path) -> Session {
+    crate::common::headless(Options {
+        person: PERSON.to_owned(),
+        collab: false,
+        apps: Some(Rc::clone(&apps) as Rc<dyn AppActions>),
+        launch: Some(apps),
+        content_socket: Some(content.to_owned()),
+        app_socket: AppSocket::Launcher,
+        ..Options::default()
+    })
+}
+
+/// A file of the person's, opened in [`APP`], is one window of it however often it is opened:
+/// pressed twice before its window came, as a double click or a press and an Enter on its row
+/// open it, and again once the window shows it, the window on the file comes forward.
+#[test]
+fn a_file_opened_again_comes_back_to_its_window() {
+    let mut home = tilo_test_env::TestHome::new().unwrap();
+    installed_windowed(&mut home);
+    let told = home.home().join("told");
+    let launcher = launcher_as_spares(&home, &told);
+    let _collaboration = collaboration_socket();
+    let socket = home.runtime().join("blobs.sock");
+    let _content = tilo_runtime::profile::MediaHost::start(&home.home().join("store"), &socket)
+        .expect("the device serves its content");
+    let apps = apps_at(&home, launcher.path().to_owned());
+    let mut session = session_keeping_content(apps.clone(), &socket);
+    let plan = home.home().join("plan.md");
+    fs::write(&plan, "# Plan\n").unwrap();
+    let opened = Launch::Package {
+        app: APP.to_owned(),
+        open: Some(tilo_app_launch::Open::File(plan)),
+    };
+
+    apps.open(&opened).expect("the file opens");
+    apps.open(&opened).expect("the file opens again");
+    let (_, instance) = bound(&mut session, &told, APP, 0);
+    apps.open(&opened)
+        .expect("the file opens once its window shows it");
+    // Whatever an open still has to settle (the tab the shell holds for it, a window bound in
+    // it) settles on the passes after it.
+    for _ in 0..200 {
+        session.step(std::time::Duration::from_millis(1)).unwrap();
+    }
+
+    let bound_to_app: Vec<u64> = bindings(&told)
+        .into_iter()
+        .filter(|(_, app, _)| app == APP)
+        .map(|(_, _, instance)| instance)
+        .collect();
+    assert_eq!(
+        bound_to_app,
+        vec![instance],
+        "one window of the app shows the file"
+    );
+    assert_eq!(tabs_of(&session, APP), vec![instance], "one tab of the app");
+
+    // The window closes: the file opens a window of its own again, rather than bringing back a
+    // tab the shell no longer holds.
+    assert!(
+        session
+            .desktop()
+            .with_policy(|policy| policy.close_tab_of(APP)),
+        "the window's tab is closed"
+    );
+    crate::common::wait_for(&mut session, "the window closes", |session| {
+        tabs_of(session, APP).is_empty().then_some(())
+    });
+    apps.open(&opened)
+        .expect("the file opens once its window closed");
+    let reopened = crate::common::wait_for(&mut session, "the file opens again", |session| {
+        tabs_of(session, APP).into_iter().next()
+    });
+    assert_ne!(
+        reopened, instance,
+        "the file's window after its close is a new one"
+    );
+    assert_eq!(
+        tabs_of(&session, APP),
+        vec![reopened],
+        "the file's new window is the only tab of the app"
+    );
+}
+
 /// Who the window a spare was bound for with instance `instance` browses as: `visitor` for one
 /// opened for whoever works its record, `person` for the person's own.
 fn browses_as(told: &Path, instance: u64) -> Option<String> {

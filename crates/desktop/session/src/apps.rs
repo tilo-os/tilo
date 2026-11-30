@@ -209,6 +209,10 @@ struct State {
     /// The windows apps asked this session for, by app and in ask order: each starts in the tab the
     /// shell holds for it once the shell asks back ([`Apps::start_asked`]).
     planned: BTreeMap<String, VecDeque<WindowAsk>>,
+    /// The tab each file a hosted window opened is in, by workspace and the launch that named
+    /// it — the app, its content and the name it was handed over under: the same file opened
+    /// again brings that window forward, and a window that closed is forgotten.
+    content_tabs: BTreeMap<(String, String), u64>,
     /// The tab each sign-in page shows in, by page, while its sign-in goes on.
     sign_in_tabs: BTreeMap<u64, u64>,
     /// Sign-in pages whose sign-in ended before the shell made their tab.
@@ -490,6 +494,7 @@ impl Apps {
                 held: BTreeMap::new(),
                 tickets: BTreeMap::new(),
                 planned: BTreeMap::new(),
+                content_tabs: BTreeMap::new(),
                 sign_in_tabs: BTreeMap::new(),
                 sign_ins_over: std::collections::BTreeSet::new(),
                 session_ending: crate::termination::asked,
@@ -1225,6 +1230,7 @@ impl Apps {
         self.follow_items();
         self.follow_ended();
         self.follow_workspaces();
+        self.forget_closed_content();
         #[cfg(target_os = "linux")]
         self.follow_kept();
         #[cfg(target_os = "linux")]
@@ -1860,13 +1866,27 @@ impl Apps {
         if let Some(opened) = self.opens_file_item(launch, workspace) {
             return opened.map(|()| false);
         }
+        // A file of the person's is the content a hosted window reads, kept once here: the same
+        // file opened again while its window is open or on its way, as a press and an Enter on
+        // one row or a double click open it, brings that window forward.
+        let hosted = launch.package().is_some() && self.runs_in_process(launch.app());
+        let opens = self
+            .hosted_or_borrowed(launch, hosted, workspace)
+            .map_err(ApiError::Failed)?;
+        let opens = opens.as_ref();
+        if self.raised_window_on(opens, workspace) {
+            if let Some(theirs) = instance {
+                self.release_tab(Some(theirs));
+            }
+            return Ok(false);
+        }
         match self.starting(launch, workspace, instance, place) {
             Beginning::Raised => Ok(false),
             Beginning::Start { new_window } => {
-                self.start_window(launch, workspace, new_window, instance, None)
+                self.start_window(opens, workspace, new_window, instance, None)
             }
             Beginning::StartIn { tab } => {
-                let started = self.start_window(launch, workspace, false, Some(tab), None);
+                let started = self.start_window(opens, workspace, false, Some(tab), None);
                 // The shell's own tab for this launch holds the place of the
                 // window that now fills the tab a saved window waited in: it
                 // goes, so the app is not left showing twice.
@@ -1882,6 +1902,76 @@ impl Apps {
                 started
             }
         }
+    }
+
+    /// Bring forward the window `launch`'s file is open in, or on its way to, when it opens the
+    /// content of one in `workspace`: whether there was one. A window that closed since is
+    /// forgotten, and the file opens again.
+    fn raised_window_on(&self, launch: &Launch, workspace: &Workspace) -> bool {
+        let Launch::Content { app, .. } = launch else {
+            return false;
+        };
+        let front = self.active_workspace().id;
+        let on_its_way = self.state.borrow().planned.get(app).is_some_and(|asks| {
+            asks.iter().any(|ask| {
+                ask.launch == *launch && ask.workspace.as_deref().unwrap_or(&front) == workspace.id
+            })
+        });
+        if on_its_way {
+            tracing::info!(%app, "the file is already opening; its window is on its way");
+            return true;
+        }
+        let key = (workspace.id.clone(), launch.id());
+        let Some(tab) = self.state.borrow().content_tabs.get(&key).copied() else {
+            return false;
+        };
+        let desktop = self.desktop.borrow().clone();
+        if let Some(desktop) = desktop
+            && desktop.with_policy(|policy| policy.focus_tab(tab))
+        {
+            desktop.ask();
+            tracing::info!(%app, tab, "raised the window the file is open in");
+            return true;
+        }
+        self.state.borrow_mut().content_tabs.remove(&key);
+        false
+    }
+
+    /// Keep the tab `instance` a window opening the content `launch` names stands in, which the
+    /// same file opened again comes back to ([`Self::raised_window_on`]).
+    fn keep_content_tab(&self, instance: Option<u64>, launch: &Launch, workspace: &Workspace) {
+        if let (Some(tab), Launch::Content { .. }) = (instance, launch) {
+            self.state
+                .borrow_mut()
+                .content_tabs
+                .insert((workspace.id.clone(), launch.id()), tab);
+        }
+    }
+
+    /// Forget the tab of each file whose window is gone, so a file opened again opens a window
+    /// rather than bringing back a tab the shell no longer holds.
+    fn forget_closed_content(&self) {
+        if self.state.borrow().content_tabs.is_empty() {
+            return;
+        }
+        let Some(desktop) = self.desktop.borrow().clone() else {
+            return;
+        };
+        let live: std::collections::BTreeSet<u64> = desktop.with_policy(|policy| {
+            policy.handle().read(|tree| {
+                tree.workspaces
+                    .iter()
+                    .flat_map(|workspace| &workspace.strips)
+                    .flat_map(|strip| &strip.window_groups)
+                    .flat_map(|group| &group.tabs)
+                    .map(|tab| tab.id)
+                    .collect()
+            })
+        });
+        self.state
+            .borrow_mut()
+            .content_tabs
+            .retain(|_, tab| live.contains(tab));
     }
 
     /// What a launch does about the app maybe already showing in `workspace`: start it,
@@ -2249,6 +2339,7 @@ impl Apps {
             .hosted_or_borrowed(launch, hosted, workspace)
             .map_err(failed)?;
         let launch = launch.as_ref();
+        self.keep_content_tab(instance, launch, workspace);
         if instance.is_none()
             && self.ask_shell_window(launch, workspace, new_window, reveal, hosted)?
         {
