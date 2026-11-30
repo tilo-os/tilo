@@ -645,6 +645,36 @@ fn a_system_sections_app_address_takes_no_app_preferences() {
     );
 }
 
+/// The keyboard's suggestions are turned off through its section's own action, and on again:
+/// the section's reading says so, which the keyboard's strip of words above the keys follows.
+#[test]
+fn the_keyboards_suggestions_turn_off_and_on_through_its_section() {
+    let _home = tilo_test_env::TestHome::new().unwrap();
+    let _settings = crate::in_memory::scoped();
+    let mut services = services();
+    let resource = "settings/apps/so.tilo.osk";
+    for on in [false, true] {
+        services
+            .invoke(
+                resource,
+                "set-suggestions",
+                &arguments(json!({ "value": on })),
+            )
+            .expect("the address is answered")
+            .expect("set");
+        let reading = services.read(resource).unwrap_or_default();
+        assert_eq!(
+            reading
+                .get("suggestions")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true),
+            on,
+            "the keyboard's suggestions read as turned {}: {reading}",
+            if on { "on" } else { "off" }
+        );
+    }
+}
+
 /// Two providers the person set up: one on this device with two models, and
 /// one hosted with one, the device's the one agents answer with.
 fn configured() -> agent_provider_config::ProviderConfig {
