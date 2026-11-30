@@ -143,6 +143,16 @@ fn styles_of(package: &str, meta: &Meta, layouts: &[(&str, &Meta)]) -> Vec<Style
         .filter_map(|t| meta.default_view(&t.id))
         .collect();
     let rows: BTreeSet<&str> = meta.row_views.iter().map(|r| r.view.as_str()).collect();
+    // A view another view calls draws a part of the layout inside that view — the shell's strip
+    // rail and widgets stand within the style that calls them — so it is no style itself: a
+    // style is an entry view the shell shows as the layout whole, and the switch would list a
+    // part as a thing to pick.
+    let parts: BTreeSet<&str> = meta
+        .views
+        .iter()
+        .chain(meta.template_views.iter())
+        .flat_map(|v| v.calls.iter().map(String::as_str))
+        .collect();
     meta.views
         .iter()
         // A row draws one item, not the layout whole; a presented view is a hidden view of an
@@ -152,6 +162,7 @@ fn styles_of(package: &str, meta: &Meta, layouts: &[(&str, &Meta)]) -> Vec<Style
                 && v.row_of.is_none()
                 && !rows.contains(v.id.as_str())
                 && !defaults.contains(v.id.as_str())
+                && !parts.contains(v.id.as_str())
         })
         .filter(|v| {
             matches!(&v.params[..], [only]
@@ -220,6 +231,13 @@ mod tests {
         })
     }
 
+    /// [`view`] that calls the views `calls`, as its body draws them.
+    fn view_calling(name: &str, doc: &str, param_ty: &str, calls: &[&str]) -> serde_json::Value {
+        let mut view = view(name, doc, param_ty);
+        view["calls"] = serde_json::json!(calls);
+        view
+    }
+
     #[test]
     fn a_view_of_the_layout_is_a_style_and_another_view_is_not() {
         let meta = meta(
@@ -247,6 +265,32 @@ mod tests {
         );
         assert_eq!(found[0].name, "strips");
         assert!(found[0].loads);
+    }
+
+    /// A view of the layout another view calls is that view's part, not a style: the shell's
+    /// strip rail and widgets take the layout its styles call them with and stand inside the
+    /// style that drew them, so the switch offers the style and never its parts.
+    #[test]
+    fn a_view_of_the_layout_another_view_calls_is_no_style() {
+        let meta = meta(
+            &layout_type(),
+            &serde_json::json!([
+                view_calling("strips", "Strips", "Layout", &["strip_rail"]),
+                view(
+                    "strip_rail",
+                    "Where the person is among the strips.",
+                    "Layout"
+                ),
+                view("frames", "Frames", "Layout"),
+            ]),
+        );
+        let modules = [("so.tilo.shell", &meta)];
+        let found = styles_of("so.tilo.shell", &meta, &modules);
+        assert_eq!(
+            found.iter().map(|s| s.style.as_str()).collect::<Vec<_>>(),
+            ["so.tilo.shell:strips", "so.tilo.shell:frames"],
+            "the part the style calls is no style: {found:?}"
+        );
     }
 
     #[test]

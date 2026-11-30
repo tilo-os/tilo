@@ -160,7 +160,10 @@ view timeline(a: shell.Layout) {
 ```
 
 There is no list of styles in code and no keyword. The type is the contract, as it is for every
-view (one-app-model.md §2).
+view (one-app-model.md §2). A view another view calls draws a part of the layout inside that
+view — the shell's strip rail and widgets take the layout their style calls them with — so it is
+no style itself: the switch lists the entry view a person shows as the layout whole, never its
+parts.
 
 **A host with no desktop.** A shell package can also give a host that arranges nothing a screen
 of its own, and such a screen takes no parameters: a view whose one parameter is the layout is a
