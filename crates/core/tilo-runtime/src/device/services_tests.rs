@@ -1726,6 +1726,98 @@ fn the_desktop_keeps_what_its_next_session_opens_on_as_the_devices_records() {
     );
 }
 
+/// A device setting is synced before its write is answered, and while that sync takes long (a
+/// disk under load) the daemon goes on answering every other call: the write waits beside the
+/// broker, never on the thread that answers every shell and app.
+#[cfg(unix)]
+#[test]
+fn a_settings_slow_sync_holds_no_other_call_and_its_answer_waits_for_it() {
+    use runtime_collab::wire::shell::SHELL_MAGIC;
+    use tilo_session_client::daemon_documents::DaemonShell;
+    use tilo_session_client::device_records::DeviceRecords;
+    use tokio::io::AsyncWriteExt as _;
+    const TEST: &str = "device::services::tests::a_settings_slow_sync_holds_no_other_call_and_its_answer_waits_for_it";
+    let Some(root) = isolated_root(TEST) else {
+        return;
+    };
+    let session = Daemon::start_in_dev_mode(&root, &mut |_| {}).unwrap();
+    let socket = session.broker.app_socket().to_path_buf();
+    let person = session.workspaces.device_cert().user_public_key;
+    let workspace = tilo_action_policy::roles::person_workspace_id(&person);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    let desktop = || {
+        let secret = session
+            .shell_links()
+            .make(tilo_app_host::shell::ShellCaller { person });
+        let link = runtime.block_on(async {
+            let mut stream = tokio::net::UnixStream::connect(&socket).await.unwrap();
+            stream.write_all(SHELL_MAGIC).await.unwrap();
+            stream.write_all(&secret).await.unwrap();
+            runtime_collab::ShellClient::open(stream).0
+        });
+        DeviceRecords::on(
+            DaemonShell::new(Ok(link), runtime.handle().clone()),
+            tilo_session_client::device_records::Place::Own(workspace.clone()),
+        )
+    };
+    let other = desktop();
+    other
+        .record("so.tilo.session-shown")
+        .set_now(json!({ "active": "front" }))
+        .expect("a setting is kept while nothing holds the disk");
+
+    // The disk holds the next setting's sync.
+    let held = crate::device::records::held::hold();
+    let writer = desktop();
+    let (wrote, written) = std::sync::mpsc::channel();
+    let writing = std::thread::spawn(move || {
+        let _ = wrote.send(
+            writer
+                .record("so.tilo.session-file-paste")
+                .set_now(json!({ "version": 2 })),
+        );
+    });
+    let deadline = tilo_test_env::hang_deadline();
+    while crate::device::records::held::waiting() == 0 {
+        assert!(Instant::now() < deadline, "the write never reached the disk");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    // Another desktop's call is answered meanwhile.
+    let (read, reading) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = read.send(other.record("so.tilo.session-shown").read());
+    });
+    let answered = reading
+        .recv_timeout(Duration::from_secs(10))
+        .expect("another call is answered while a setting's sync is held");
+    assert_eq!(answered.unwrap(), Some(json!({ "active": "front" })));
+    assert!(
+        written.try_recv().is_err(),
+        "the write was answered before its setting was synced"
+    );
+
+    // Once the disk syncs, the write is answered, and the setting is kept.
+    drop(held);
+    written
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the write is answered once its setting is synced")
+        .expect("the setting is kept");
+    writing.join().unwrap();
+    assert_eq!(
+        session
+            .workspaces
+            .device_records()
+            .expect("the daemon keeps the device's records")
+            .get("so.tilo.session-file-paste"),
+        Some(json!({ "version": 2 }))
+    );
+}
+
 /// What a desktop says of its device (its screens, what it is, how its session stands) is kept in
 /// the record of the person's devices by the device's daemon: the desktop runs the record's own
 /// action on the shell link the daemon handed it, and reads the fact back from the record, where

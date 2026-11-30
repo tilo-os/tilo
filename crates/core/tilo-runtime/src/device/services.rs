@@ -9149,9 +9149,30 @@ impl RuntimeActionProvider {
         let as_device = (self.is_the_person(caller)
             && caller.acting().person_id() == Some(hex::encode(cert.user_public_key).as_str()))
         .then(|| Caller::authenticated(cert.user_public_key, cert.device_public_key));
-        Some(Pending::ready(Ok(
-            records.receipt_for(as_device.as_ref().unwrap_or(caller), request)
-        )))
+        let (records, caller, request) = (
+            Arc::clone(records),
+            as_device.unwrap_or_else(|| caller.clone()),
+            request.clone(),
+        );
+        let write = move || Ok(records.receipt_for(&caller, &request));
+        // A setting is kept on disk and synced before it is answered. On the broker's thread,
+        // which answers every shell and app, a disk that takes seconds to sync would hold every
+        // other call for as long: the write runs on the blocking pool, and its answer comes from
+        // there once the setting is synced.
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return Some(Pending::ready(write()));
+        };
+        let (done, answer) = tilo_actions::remote::pending();
+        drop(runtime.spawn(async move {
+            done.complete(tokio::task::spawn_blocking(write).await.unwrap_or_else(
+                |error| {
+                    Err(ActionCallError::Unavailable {
+                        reason: format!("the device's setting was not kept: {error}"),
+                    })
+                },
+            ));
+        }));
+        Some(answer)
     }
 
     /// The person's shell runtime on this computer's answer to `request`, for the Terminal windows

@@ -169,6 +169,8 @@ impl DeviceRecords {
         let bytes = serde_json::to_vec(&value).map_err(|error| error.to_string())?;
         std::fs::create_dir_all(&self.dir).map_err(|error| error.to_string())?;
         let path = self.dir.join(format!("{name}.json"));
+        #[cfg(test)]
+        held::keeping();
         tilo_files::native::atomic::write_with_mode(&path, &bytes, 0o600)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         self.records.lock_recover().insert(name.to_owned(), value);
@@ -356,6 +358,33 @@ impl DeviceRecords {
             Err(error) => failed_as(invocation, "device-setting", &error.to_string()),
         };
         InvocationState::new(invocation, update).receipt()
+    }
+}
+
+/// A test's hold on the device's writes: while held, a setting's write waits before it is kept
+/// and synced, as one does on a disk that takes seconds to sync.
+#[cfg(test)]
+pub(crate) mod held {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{RwLock, RwLockWriteGuard};
+
+    static KEEPING: RwLock<()> = RwLock::new(());
+    static WAITING: AtomicUsize = AtomicUsize::new(0);
+
+    /// Hold every setting's write until the guard is dropped.
+    pub(crate) fn hold() -> RwLockWriteGuard<'static, ()> {
+        KEEPING.write().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// How many writes reached the hold.
+    pub(crate) fn waiting() -> usize {
+        WAITING.load(Ordering::Acquire)
+    }
+
+    pub(super) fn keeping() {
+        WAITING.fetch_add(1, Ordering::AcqRel);
+        drop(KEEPING.read().unwrap_or_else(std::sync::PoisonError::into_inner));
+        WAITING.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
