@@ -1919,7 +1919,7 @@ class Devices:
                 start_new_session=True)
             self.daemons.append(daemon)
             self.device_daemons[name] = daemon
-            socket = profile_socket(daemon_env["XDG_RUNTIME_DIR"], state / "profile")
+            endpoint = profile_socket(daemon_env["XDG_RUNTIME_DIR"], state / "profile")
 
             def daemon_died():
                 said = ""
@@ -1929,8 +1929,22 @@ class Devices:
                 raise Failed(
                     f"the {name}'s device daemon ended ({daemon.returncode}): {said}")
 
+            def listening() -> bool:
+                """Whether the daemon's endpoint takes a connection: one that has bound its
+                socket and not yet listened is no daemon to start a session beside, and a
+                session that finds only the bound socket waits for an answer that is not there
+                yet."""
+                probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                try:
+                    probe.connect(str(endpoint))
+                    return True
+                except OSError:
+                    return False
+                finally:
+                    probe.close()
+
             until(f"the {name}'s device daemon",
-                  lambda: socket.exists()
+                  lambda: listening()
                   or (daemon.poll() is not None and daemon_died()), 120, 0.1)
         session = Session(state)
         session.start(apps=apps, fresh=True, out=logs, tag=tag, tapps=tapps,
