@@ -398,15 +398,18 @@ impl Shell {
         // read and its views made. The frame path after this is each frame's own cost.
         tilo_startup_metrics::mark("shell-build-start");
         let (packages, installed) = shell_packages()?;
-        // The styles the shell this session runs offers, from its own package: the switch lists
-        // them even where the device's daemon published none, so nothing locks a person out of
-        // their layout (`shell.md` §6).
-        *lists.shell_styles.borrow_mut() = tilolang_workspace::styles::offered(&[], || {
-            packages
-                .iter()
-                .map(|package| package.meta.clone())
-                .collect()
-        });
+        // A session the device's daemon does not serve follows no list of its own: the styles of
+        // the shell it runs are what it offers, so nothing locks a person out of their layout
+        // (`shell.md` §6). A session the daemon serves takes its list from the daemon, and picks
+        // a style when the record that keeps the choice answers.
+        if !daemon {
+            *lists.shell_styles.borrow_mut() = tilolang_workspace::styles::offered(&[], || {
+                packages
+                    .iter()
+                    .map(|package| package.meta.clone())
+                    .collect()
+            });
+        }
         // The daemon runs the shell's actions from the installed package; the build's own copy it
         // has none of.
         let kept_elsewhere = daemon && installed;
