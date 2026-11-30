@@ -111,7 +111,6 @@ mod memory;
 pub use memory::remember_for_app as remember_sidebar_widths_for_app;
 mod nothing_listed;
 mod notices;
-mod open_states;
 mod parts;
 mod place;
 use place::{measure, place_parts};
@@ -736,12 +735,6 @@ struct ContentBack {
     go_back: Box<dyn FnMut()>,
 }
 
-/// An open/closed state the app keeps in a [`LocalState`].
-struct OpenBinding {
-    binding: LocalBinding<bool>,
-    wanted: Option<bool>,
-}
-
 /// What the host walks in place of a push screen that is not in front: no focus, no semantics, no
 /// children, though the shell still lays it out, paints and syncs it.
 #[derive(Debug, Default)]
@@ -804,8 +797,6 @@ pub struct NavShell {
     history_close: Box<Button>,
     requests: Rc<Requests>,
     pane_binding: Option<LocalBinding<NavPane>>,
-    sidebar_state: Option<OpenBinding>,
-    inspector_state: Option<OpenBinding>,
     /// The open state a view last asked for, per column: applied when the view asks for another,
     /// never reasserted over the person's own toggle.
     sidebar_open_asked: Option<bool>,
@@ -980,8 +971,6 @@ impl NavShell {
             )),
             requests,
             pane_binding: None,
-            sidebar_state: None,
-            inspector_state: None,
             sidebar_open_asked: None,
             inspector_open_asked: None,
             content_back: None,
@@ -1953,73 +1942,13 @@ impl NavShell {
         self.animating = true;
         self.structure_dirty = true;
         self.update_toggle_names();
-        self.publish_open_states();
+        self.publish_shell_parts();
         self.invalidate();
     }
 
-    fn publish_open_states(&mut self) {
-        let sidebar = self.is_sidebar_open();
-        let inspector = self.is_inspector_open();
-        if let Some(state) = self.sidebar_state.as_mut()
-            && state.wanted.is_none()
-        {
-            state.binding.publish(&sidebar);
-        }
-        if let Some(state) = self.inspector_state.as_mut()
-            && state.wanted.is_none()
-        {
-            state.binding.publish(&inspector);
-        }
+    fn publish_shell_parts(&self) {
         self.publish_window_parts();
         self.publish_inspector_frame();
-    }
-
-    /// Bring the sidebar and inspector in line with bound states that
-    /// changed, once the layout knows where they stand.
-    fn apply_open_states(&mut self) {
-        for sidebar in [true, false] {
-            let part = if sidebar {
-                &mut self.sidebar_state
-            } else {
-                &mut self.inspector_state
-            };
-            let Some(state) = part.as_mut() else {
-                continue;
-            };
-            if let Some(value) = state.binding.poll() {
-                state.wanted = Some(value);
-            }
-            let Some(wanted) = state.wanted else {
-                continue;
-            };
-            let placed = if sidebar {
-                self.geometry.sidebar != SidebarPlacement::None
-            } else {
-                self.geometry.inspector != InspectorPlacement::None
-            };
-            if !placed {
-                continue;
-            }
-            if let Some(state) = if sidebar {
-                self.sidebar_state.as_mut()
-            } else {
-                self.inspector_state.as_mut()
-            } {
-                state.wanted = None;
-            }
-            let open = if sidebar {
-                self.is_sidebar_open()
-            } else {
-                self.is_inspector_open()
-            };
-            if open != wanted {
-                if sidebar {
-                    self.toggle_sidebar();
-                } else {
-                    self.toggle_inspector();
-                }
-            }
-        }
     }
 
     /// Bring `pane` to the front of a narrow window's push stack. In a wide window every pane
@@ -2075,7 +2004,7 @@ impl NavShell {
             binding.publish(&pane);
         }
         self.update_toggle_names();
-        self.publish_open_states();
+        self.publish_shell_parts();
         self.animating = true;
         self.structure_dirty = true;
         self.invalidate();
@@ -3211,9 +3140,6 @@ impl Widget for NavShell {
             self.show(pane);
         }
         self.poll_bindings();
-        if self.built {
-            self.apply_open_states();
-        }
         self.take_requests();
         self.open_more_menus();
         self.follow_navigation();
@@ -3333,8 +3259,7 @@ impl Widget for NavShell {
         self.invalidation.acknowledge_applied();
         self.layout_dirty =
             stale.then(|| self.invalidation.invalidate()).is_some() || mirrored || covered;
-        self.apply_open_states();
-        self.publish_open_states();
+        self.publish_shell_parts();
         let visible = self.geometry.visible_parts(&self.inputs.borrow());
         if visible != self.laid_out_parts || !self.pending.is_empty() {
             self.structure_dirty = true;
@@ -3730,11 +3655,6 @@ impl Widget for NavShell {
     /// Only for what the next sync would change: a bound title or open state that moved, or a Back
     /// the page stack now answers differently. A binding alone asks nothing.
     fn needs_idle_sync(&self) -> bool {
-        let open_moved = |state: &Option<OpenBinding>| {
-            state
-                .as_ref()
-                .is_some_and(|state| state.wanted.is_some() || state.binding.changed())
-        };
         let mut needed = self.animating
             || self
                 .content_back
@@ -3743,9 +3663,7 @@ impl Widget for NavShell {
             || self
                 .headers
                 .iter()
-                .any(|header| header.binding.as_ref().is_some_and(LocalBinding::changed))
-            || open_moved(&self.sidebar_state)
-            || open_moved(&self.inspector_state);
+                .any(|header| header.binding.as_ref().is_some_and(LocalBinding::changed));
         self.for_each_owned(|child| needed |= child.needs_idle_sync());
         needed
     }

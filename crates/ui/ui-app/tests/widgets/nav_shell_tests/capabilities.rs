@@ -633,46 +633,6 @@ tilo_test_env::scenario! {
         assert!(ids.contains(&"sidebar".to_owned()));
     }
 
-    phase a_bound_state_opens_a_drawer_and_hears_the_persons_choice;
-    {
-        let open = LocalState::new(true);
-        let shell = mail_shell()
-            .content_kind(ContentKind::Document)
-            .with_sidebar_state(&open);
-        let mut h = harness(shell, 800, 600, Theme::dark());
-        settle(&mut h, 800, 600);
-        assert!(
-            !open.with(|v| *v),
-            "the shell wrote where it stands: a closed drawer"
-        );
-        open.set(true);
-        let doc = automerge::AutoCommit::new();
-        h.root_mut::<NavShell>().sync(&doc, &automerge::ROOT);
-        settle(&mut h, 800, 600);
-        assert!(
-            h.root::<NavShell>().is_sidebar_open(),
-            "the state opened the drawer"
-        );
-        h.root_mut::<NavShell>().close_sidebar();
-        assert!(!open.with(|v| *v), "the shell wrote the choice back");
-
-        let inspector = LocalState::new(false);
-        let shell = NavShell::new()
-            .content(TestLeaf::fill("content").boxed().0)
-            .inspector(TestLeaf::fill("inspector").boxed().0)
-            .with_inspector_state(&inspector);
-        let mut h = harness(shell, 1280, 800, Theme::dark());
-        settle(&mut h, 1280, 800);
-        assert!(inspector.with(|v| *v), "docked: open");
-        inspector.set(false);
-        h.root_mut::<NavShell>().sync(&doc, &automerge::ROOT);
-        settle(&mut h, 1280, 800);
-        assert!(
-            !h.root::<NavShell>().is_inspector_open(),
-            "docked, but closed by state"
-        );
-    }
-
     // The inspector keeps the choice made for its size class while the app
     // takes it away and gives it back.
     phase the_inspector_remembers_its_choice_across_removal;

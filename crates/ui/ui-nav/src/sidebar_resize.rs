@@ -147,7 +147,7 @@ impl NavShell {
             tilo_ui_base::widget::note_view_only_pan();
         } else {
             self.update_toggle_names();
-            self.publish_open_states();
+            self.publish_shell_parts();
             self.structure_dirty = true;
         }
         self.invalidate();
