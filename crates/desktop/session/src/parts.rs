@@ -95,29 +95,44 @@ pub struct Parts {
 
 impl Parts {
     /// The binding that draws `part` now: the person's, when `settings` names one for this device,
-    /// else the one the session ships (`shipped`).
-    fn bound(part: &str, shipped: (&str, &str), settings: Option<&Value>) -> Binding {
+    /// else the one the session ships (`shipped`) where it ships one.
+    fn bound(
+        part: &str,
+        shipped: Option<(&str, &str)>,
+        settings: Option<&Value>,
+    ) -> Option<Binding> {
         settings
             .and_then(|reading| bound_to(reading, part, DeviceClass::current()))
-            .unwrap_or_else(|| Binding {
-                app: shipped.0.to_owned(),
-                view: shipped.1.to_owned(),
+            .or_else(|| {
+                shipped.map(|(app, view)| Binding {
+                    app: app.to_owned(),
+                    view: view.to_owned(),
+                })
             })
     }
 
     /// Follow `part` : the view bound to it now, which runs for the session's life so every time
-    /// the part comes up the view already stands there.
-    pub fn follow(&mut self, part: &str, shipped: (&str, &str), settings: Option<&Value>) -> Mount {
+    /// the part comes up the view already stands there. A part the session ships no view for is
+    /// drawn only by one the person binds: nothing draws it until they do.
+    pub fn follow(
+        &mut self,
+        part: &str,
+        shipped: Option<(&str, &str)>,
+        settings: Option<&Value>,
+    ) -> Mount {
         self.stood.insert(part.to_owned());
         let bound = Self::bound(part, shipped, settings);
         let shipped = Self::bound(part, shipped, None);
         // What the person bound runs here; one this machine does not have leaves the part to the
         // view the shell ships with, and the part is that view's as long as the binding goes on
         // missing.
-        let view = if self.absent.contains(&bound) {
-            &shipped
-        } else {
-            &bound
+        let view = match &bound {
+            Some(bound) if !self.absent.contains(bound) => Some(bound),
+            _ => shipped.as_ref(),
+        };
+        let Some(view) = view else {
+            let restart = self.running.remove(part).is_some();
+            return if restart { Mount::Stop } else { Mount::Nothing };
         };
         if self.running.get(part) == Some(view) {
             return Mount::Nothing;
@@ -127,10 +142,13 @@ impl Parts {
         let restart = self.running.remove(part).is_some();
         let started = match self.view_of(part, view) {
             Some(started) => Some((started, view.clone())),
-            None if view != &shipped => self
-                .view_of(part, &shipped)
-                .map(|started| (started, shipped.clone())),
-            None => None,
+            None => shipped
+                .as_ref()
+                .filter(|shipped| *shipped != view)
+                .and_then(|shipped| {
+                    self.view_of(part, shipped)
+                        .map(|started| (started, shipped.clone()))
+                }),
         };
         match started {
             Some((view, started)) => {
@@ -372,7 +390,7 @@ mod tests {
             });
             let mut parts = Parts::default();
             assert_eq!(
-                parts.follow("menu", shipped, Some(&settings)),
+                parts.follow("menu", Some(shipped), Some(&settings)),
                 Mount::Start {
                     view: View::Program(PathBuf::from("/bin/sh")),
                     restart: false,
@@ -381,7 +399,7 @@ mod tests {
             // And it stays that view's: the missing binding is not tried again,
             // so the part is not started over on every pass.
             assert_eq!(
-                parts.follow("menu", shipped, Some(&settings)),
+                parts.follow("menu", Some(shipped), Some(&settings)),
                 Mount::Nothing
             );
             assert_eq!(
@@ -400,6 +418,35 @@ mod tests {
                 .program(),
                 "tilo-window-menu"
             );
+        }
+
+        phase a_part_the_session_ships_no_view_for_is_drawn_only_by_one_the_person_binds;
+        {
+            let mut env = tilo_test_env::ScopedEnv::new();
+            // The window menu is such a part: every shell draws its own strips' menu, so the
+            // session ships none, and a machine that binds none has nothing standing there.
+            env.set("TILO_SURFACE_TILO_SHIPPED", "/bin/sh");
+            let mut parts = Parts::default();
+            assert_eq!(
+                parts.follow("window-menu", None, None),
+                Mount::Nothing,
+                "a part with no view shipped and none bound draws nothing"
+            );
+            assert!(parts.running("window-menu").is_none());
+            // One the person binds is drawn, as any other part's binding is.
+            let settings = json!({
+                "bindings": { "window-menu": { "app": "so.tilo.shipped", "view": "shipped" } },
+            });
+            assert_eq!(
+                parts.follow("window-menu", None, Some(&settings)),
+                Mount::Start {
+                    view: View::Program(PathBuf::from("/bin/sh")),
+                    restart: false,
+                },
+                "a bound view draws the part, over the reading it publishes"
+            );
+            // And letting it go draws nothing again.
+            assert_eq!(parts.follow("window-menu", None, None), Mount::Stop);
         }
     }
 }

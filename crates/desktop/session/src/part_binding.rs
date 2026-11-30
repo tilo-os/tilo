@@ -9,10 +9,10 @@ use crate::{Session, parts, surfaces};
 
 impl Session {
     /// Put up the view that draws the shell's window menu, and show it while
-    /// the reading says a menu is up: the view the person bound to the part,
-    /// or the one the session ships with. Many a machine has no such view
-    /// installed, or another one bound in its place: the menu is a reading
-    /// either way, and this only puts it on the screen.
+    /// the reading says a menu is up: the view the person bound to the part.
+    /// The session ships none, since every shell draws its own strips' window
+    /// menu: the menu is a reading either way, and this only puts a bound view
+    /// on the screen.
     ///
     /// The view runs for the session's life, placement hidden over the shell
     /// between openings: an app takes a moment to start and connect, and a
@@ -29,9 +29,6 @@ impl Session {
 
         /// The view's surface name, whatever view draws it.
         const VIEW: &str = crate::shell::state::WINDOW_MENU_PART;
-        /// The app whose view the session shows the menu through until the person binds another:
-        /// the shell's own `window_menu`, over the reading `desktop:window-menu` publishes.
-        const SHIPPED: (&str, &str) = ("so.tilo.shell", "window_menu");
         // What the catalogue says cannot run now, to every view the session runs here: a part's
         // Delete stands disabled with its reason, as the same control does in the shell.
         self.part_views
@@ -63,7 +60,10 @@ impl Session {
         // opening, and not the session.
         if up || !self.parts.stood(VIEW) {
             let settings = self.read(parts::BINDINGS);
-            match self.parts.follow(VIEW, SHIPPED, settings.as_ref()) {
+            // A shell draws its strips' own window menu, so the session ships no view for
+            // this part: one the person binds to it draws the menu, and until they bind one
+            // the part is a reading nothing stands on.
+            match self.parts.follow(VIEW, None, settings.as_ref()) {
                 Mount::Nothing => {}
                 Mount::Stop => self.stop_part_view(VIEW),
                 Mount::Start { view, restart } => {

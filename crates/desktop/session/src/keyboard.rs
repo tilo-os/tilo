@@ -693,7 +693,7 @@ impl crate::Session {
     fn start_keyboard(&mut self, shown: &Shown) -> bool {
         use crate::parts::{Mount, View};
         let bindings = self.read(crate::parts::BINDINGS);
-        match self.parts.follow(PART, SHIPPED, bindings.as_ref()) {
+        match self.parts.follow(PART, Some(SHIPPED), bindings.as_ref()) {
             Mount::Start {
                 view: View::Package { dir, app, view },
                 restart,
