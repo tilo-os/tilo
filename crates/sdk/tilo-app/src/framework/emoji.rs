@@ -12,6 +12,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use tilo_actions::{ActionContext, ActionInvoker, verdicts::LivePermissions};
+use tilo_process_services::wake::WakeHandle;
 use tilo_resource::{Invoke, Resource};
 use tilo_ui_base::permissions::TreePath;
 use tilo_ui_base::{
@@ -22,7 +23,6 @@ use tilo_workspace_emoji::{OWNER, WorkspaceEmoji as Record, workspace_emoji as a
 use ui_app::automerge::ChangeHash;
 use ui_app::resource::StoredResource;
 use ui_app::resource::workspace::WorkspaceResources;
-use tilo_process_services::wake::WakeHandle;
 
 type State = <Record as Resource>::State;
 
@@ -77,6 +77,11 @@ impl WindowEmoji {
     fn record(&self) -> Option<Rc<StoredResource>> {
         if let Some(record) = self.record.borrow().as_ref() {
             return Some(Rc::clone(record));
+        }
+        // The record is founded alike on every device from its declared type, so the store
+        // learns the type before it is asked to found it.
+        if let Ok(store) = self.records.store_of(OWNER) {
+            store.declare_type(Record::KIND, Record::surface);
         }
         let opened = self.records.open_resource(OWNER, Record::KIND, &|doc| {
             Record::initialize(doc).map_err(|error| error.to_string())
@@ -179,10 +184,7 @@ impl WindowEmoji {
             verb,
         );
         self.permissions.as_ref().is_none_or(|permissions| {
-            permissions.permits(&ui_app::shown_actions::ShownAction::at(
-                node,
-                declared.kind,
-            ))
+            permissions.permits(&ui_app::shown_actions::ShownAction::at(node, declared.kind))
         })
     }
 
@@ -519,5 +521,46 @@ impl EmojiSource for Held {
 
     fn last_added(&self) -> (u64, Option<Adding>) {
         self.of((0, None), WindowEmoji::last_added)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A picture's bytes as the record takes them: a PNG's signature, then filler.
+    fn png() -> Vec<u8> {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        bytes.resize(64, 7);
+        bytes
+    }
+
+    /// An emoji one window adds is founded in the workspace's record, which no window had opened
+    /// before, and another app's window reads it from there: `:dot:` draws alike in both.
+    #[test]
+    fn an_emoji_added_in_one_window_is_read_in_another_apps_window() {
+        let owners = ui_app::resource::ResourceOwners::in_memory();
+        let window = |app_id: &'static str| {
+            let records = WorkspaceResources::in_workspace(
+                owners.clone(),
+                "00000000-0000-4000-8000-0000000000aa".into(),
+                tilo_ui_base::permissions::MemberId::person("alice"),
+            );
+            register(&WakeHandle::new(), records, None, app_id)
+        };
+        let notes = window("so.tilo.notes");
+        let chat = window("so.tilo.chat");
+
+        assert!(
+            notes.can_manage(),
+            "a window founds the record it offers to add to"
+        );
+        notes
+            .invoke_now(add_emoji("dot", png()))
+            .expect("the emoji is added");
+
+        let read = chat.emoji();
+        let dot = read.get("dot").expect("the other window reads the emoji");
+        assert_eq!(&*dot.image, png().as_slice());
     }
 }

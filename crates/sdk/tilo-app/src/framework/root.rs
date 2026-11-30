@@ -733,10 +733,9 @@ impl ui_app::history_mode::capability::DocumentHistory for ResourceRoot {
         doc: &ui_app::automerge::AutoCommit,
         path: &ui_app::automerge::ObjId,
     ) {
-        if let Some(content) = capability_mut::<
-            dyn ui_app::history_mode::capability::DocumentHistory,
-        >(self.content.as_mut())
-        {
+        if let Some(content) = capability_mut::<dyn ui_app::history_mode::capability::DocumentHistory>(
+            self.content.as_mut(),
+        ) {
             content.document_action_applied(action, before, doc, path);
         }
     }
@@ -770,7 +769,9 @@ impl RootApp for ResourceRoot {
     }
 
     fn resource_save_status(&mut self, status: ResourceSaveStatus) -> bool {
-        let shown = self.save.record(&status, tilo_process_services::time::now());
+        let shown = self
+            .save
+            .record(&status, tilo_process_services::time::now());
         self.saved.set_if_changed(status);
         shown
     }
