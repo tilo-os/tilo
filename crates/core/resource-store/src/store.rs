@@ -192,6 +192,8 @@ pub enum StoreError {
     /// A document that stays on the device that wrote it ([`collab_types::stays_on_device`])
     /// was offered from elsewhere: from another device, or from what was kept on disk.
     StaysOnDevice(String),
+    /// The change was judged and refused: which check refused it.
+    Refused(Refusal),
 }
 
 impl std::fmt::Display for StoreError {
@@ -205,6 +207,7 @@ impl std::fmt::Display for StoreError {
                 f,
                 "the document {doc} stays on the device that wrote it: none is taken from elsewhere"
             ),
+            Self::Refused(refusal) => write!(f, "the change was refused: {refusal}"),
         }
     }
 }
@@ -1385,7 +1388,8 @@ impl Store {
     /// Its permissions and declared write-set are checked against the actual change.
     ///
     /// # Errors
-    /// The resource is missing, its placement changes, or admission refuses the update.
+    /// The resource is missing, its placement changes, or admission refuses the update
+    /// ([`StoreError::Refused`]).
     pub fn draft_field_update(
         &mut self,
         (kind, id): (&str, &str),
@@ -1394,26 +1398,30 @@ impl Store {
         author: [u8; 32],
         schema: Option<&Schema>,
         admit: &dyn Admit,
-    ) -> Result<Option<Written>, String> {
+    ) -> Result<Option<Written>, StoreError> {
         let held = self
             .index
             .get(kind, id)
-            .ok_or("the resource does not exist")?;
+            .ok_or_else(|| StoreError::Missing {
+                kind: kind.to_owned(),
+                id: id.to_owned(),
+            })?;
         let doc = held.doc.clone();
         if self.index.readers(&doc) != Some(resource.readers.as_str())
             || held.parent != resource.parent
             || held.order != resource.order
         {
-            return Err("an update must preserve the resource's placement and readers".into());
+            return Err(StoreError::Readers(
+                "an update must preserve the resource's placement and readers".into(),
+            ));
         }
-        let mut draft = self.doc(&doc).map_err(|error| error.to_string())?.clone();
+        let mut draft = self.doc(&doc)?.clone();
         // The hosted device supplies its own author even when the live store last
         // wrote the document locally.
         draft.set_actor(automerge::ActorId::from(author.as_slice()));
         let stamp = stamp.for_change(&held_by_put(kind, id, resource));
         let merging = self.merging(kind, schema);
-        let Some(change) = put_fields(&mut draft, (kind, id), resource, &merging, &stamp, None)
-            .map_err(|e| e.to_string())?
+        let Some(change) = put_fields(&mut draft, (kind, id), resource, &merging, &stamp, None)?
         else {
             return Ok(None);
         };
@@ -1423,7 +1431,7 @@ impl Store {
             claimed: None,
         };
         self.judge(&doc, &resource.readers, &received, schema, admit)
-            .map_err(|reason| format!("the resource change was refused: {reason:?}"))?;
+            .map_err(StoreError::Refused)?;
         Ok(Some(Written {
             doc,
             readers: resource.readers.clone(),

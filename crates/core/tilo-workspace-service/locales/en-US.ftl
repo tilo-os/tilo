@@ -323,3 +323,11 @@ tilo-backups-plans-run-kept = A run was kept
 tilo-backups-plans-runs-held = The runs a backup holds were counted
 tilo-backups-plans-work-failed = A backup's work failed
 tilo-backups-plans-verified = A run was checked
+
+# What a person reads in a window's bar when the workspace does not keep a change of theirs:
+# what happened, and what they can do about it.
+store-refused-undeclared = This version of the app can't save this change. Update or reinstall the app, then try again.
+store-refused-not-permitted = You don't have permission to make this change here. Ask a workspace owner for access.
+store-refused-misclaimed = This change didn't match what it said it changes, so it wasn't kept. Try again.
+store-refused-uncalled = This change names an action its record doesn't hold, so it wasn't kept. Try again.
+store-refused-unplaced = This change didn't fit the record it was for, so it wasn't kept. Try again.

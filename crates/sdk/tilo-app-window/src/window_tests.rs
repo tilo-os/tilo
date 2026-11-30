@@ -5772,6 +5772,19 @@ fn a_refused_save_stands_in_the_bar_with_try_again_until_one_lands() {
         "the failure and its Try again are gone"
     );
     assert!(shown.actions.is_empty(), "and nothing asks to try again");
+
+    // A save that failed for a reason the app keeps to itself is said in the window's words.
+    send(
+        &mut app,
+        &[ToUi::Save(wire::SaveStatus::Failed(String::new()))],
+    );
+    drawn_window(&mut harness).receive();
+    harness.relayout();
+    let shown = ui::window_toolbar::notice().expect("the bar says the save failed");
+    assert_eq!(
+        shown.text,
+        "Save failed: Your latest changes are not stored yet."
+    );
 }
 
 /// A press and the release that completes it, with a frame between them, still run the control:

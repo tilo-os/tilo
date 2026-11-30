@@ -735,7 +735,8 @@ pub enum SaveStatus {
     /// The store took the last change; nothing of the person's is unsaved.
     Saved,
     /// The store refused the last change, and the app keeps the act that made it for their
-    /// Retry. The text says why, in the person's words.
+    /// Retry. The text says why, in the person's words; empty where the reason is none of
+    /// theirs to read, and the window says only that the change is not stored yet.
     Failed(String),
 }
 

@@ -1715,6 +1715,9 @@ impl AppWindow {
         let state = match status {
             wire::SaveStatus::Saving => ui::SaveState::Saving,
             wire::SaveStatus::Saved => ui::SaveState::Saved,
+            wire::SaveStatus::Failed(why) if why.is_empty() => {
+                ui::SaveState::Failed(tilo_ui_base::i18n::widget_text("save-status-failed-detail"))
+            }
             wire::SaveStatus::Failed(why) => ui::SaveState::Failed(why),
         };
         self.say_save(state);

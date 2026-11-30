@@ -2227,10 +2227,11 @@ impl Instance {
         }
         match self.store.take_refusal() {
             Some(why) => {
+                let said = refusal_words(&why);
                 self.refused = self.retry_act.take();
                 self.save_live = None;
-                self.tell_save(ui::SaveStatus::Failed(why.clone()));
-                self.save_failed = Some(why);
+                self.tell_save(ui::SaveStatus::Failed(said.clone()));
+                self.save_failed = Some(said);
             }
             None => self.follow_save(),
         }
@@ -3916,6 +3917,19 @@ pub fn cases(host: &Host, id: &str) -> Vec<wire::Case> {
     .unwrap_or_default()
 }
 
+/// What the window's bar says of a write the workspace did not take, from why it did not: the
+/// workspace's own words when it refused the write, which are written for the person. Any other
+/// failure (a lost connection, a store error) is plumbing: it goes to the log, and the empty text
+/// has the window say only that the change is not stored yet.
+fn refusal_words(why: &str) -> String {
+    match why.strip_prefix("refused: ") {
+        Some(said) => said.to_owned(),
+        None => {
+            tracing::warn!(why, "a write did not reach the workspace");
+            String::new()
+        }
+    }
+}
 #[cfg(test)]
 mod tests;
 

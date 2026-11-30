@@ -1502,6 +1502,26 @@ pub(super) enum Taken {
     Keys(super::wanted_keys::WantedKeys),
 }
 
+/// What a person reads of a change the store did not take: the message of a refusal that names
+/// no kind of its own.
+const REFUSED_UNPLACED: &str = "store-refused-unplaced";
+
+/// What a person reads when the store refuses a write of theirs: what happened and what they can
+/// do about it, in their language. The store's own account names kinds, fields and verbs, which
+/// are the app's plumbing and no one's to read in a window's bar: it goes to the log.
+pub(crate) fn refused_words(refusal: &tilo_resource_store::Refusal) -> String {
+    use tilo_resource_store::Refusal;
+    tracing::warn!(?refusal, "the store refused a write");
+    let key = match refusal {
+        Refusal::Undeclared(_) => "store-refused-undeclared",
+        Refusal::NotPermitted(_) => "store-refused-not-permitted",
+        Refusal::Misclaimed(_) => "store-refused-misclaimed",
+        Refusal::Uncalled(_) => "store-refused-uncalled",
+        Refusal::Unplaced | Refusal::OnRefused => REFUSED_UNPLACED,
+    };
+    crate::i18n::message(None, key, &tilo_history::FluentArgs::new())
+}
+
 impl HostedWorkspace {
     /// The workspace's store, with the types and verbs of the records the system keeps and of
     /// each app the workspace runs, at the version it runs, declared: what this device's writes
@@ -2794,7 +2814,7 @@ impl Workspaces {
         if whole {
             self.store_of(&mut *hosted)
                 .check_batch(writes, device.device())
-                .map_err(|refusal| format!("the resource change was refused: {refusal:?}"))?;
+                .map_err(|refusal| refused_words(&refusal))?;
         }
         self.take_resource_write(
             hosted,
@@ -2860,7 +2880,12 @@ impl Workspaces {
                 // Held, its part is taken with the action's last.
                 Taken::Kept | Taken::Held => {}
                 Taken::Refused => {
-                    return Err("the resource change was refused".into());
+                    return Err(crate::i18n::message(
+                        None,
+                        REFUSED_UNPLACED,
+                        &tilo_history::FluentArgs::new(),
+                    )
+                    .into());
                 }
                 // Another segment of the change is still on its way: the last one completes it.
                 Taken::Partial if !last => {}
@@ -3534,14 +3559,13 @@ impl Workspaces {
                     .as_ref()
                     .is_some_and(|leave| leave.admits(proposal).is_ok())
         };
-        let write = self.store_of(&mut *hosted).draft_field_update(
-            (kind, id),
-            resource,
-            stamp,
-            device.device(),
-            None,
-            &admit,
-        )?;
+        let write = self
+            .store_of(&mut *hosted)
+            .draft_field_update((kind, id), resource, stamp, device.device(), None, &admit)
+            .map_err(|error| match error {
+                tilo_resource_store::StoreError::Refused(refusal) => refused_words(&refusal),
+                other => other.to_string(),
+            })?;
         if let Some(write) = write {
             self.commit_resource_update(hosted, device, app, &write, |_| true)
                 .await?;
@@ -4057,7 +4081,7 @@ impl Workspaces {
         }
         self.store_of(hosted)
             .check_batch_with(writes, device, &OriginAdmission { origin })
-            .map_err(|refusal| format!("the resource change was refused: {refusal:?}"))
+            .map_err(|refusal| refused_words(&refusal))
     }
 
     /// Admit `writes`, drafted against `hosted`'s store, and keep them in order as `device`'s

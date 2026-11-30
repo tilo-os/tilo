@@ -83,6 +83,19 @@ pub enum Refusal {
     Uncalled(tilo_actions::stamp::CallUnresolved),
 }
 
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::OnRefused => f.write_str("it is built on a change that was refused"),
+            Self::Unplaced => f.write_str("it writes where the store writes nothing"),
+            Self::Undeclared(why) | Self::NotPermitted(why) | Self::Misclaimed(why) => {
+                f.write_str(why)
+            }
+            Self::Uncalled(why) => write!(f, "{why}"),
+        }
+    }
+}
+
 /// Whether the kinds a sealed op claims its change writes, `claimed`, are those its holder reads,
 /// `read`: the same on every holder, which reads them at the change's earlier changes.
 pub(crate) fn as_claimed(

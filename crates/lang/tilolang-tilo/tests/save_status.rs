@@ -22,6 +22,11 @@ const APP: &str = "t.save";
 /// Why the workspace says it keeps nothing, in its own words.
 const REFUSED: &str = "The workspace refused the change";
 
+/// How a refusal reaches the app: the workspace's words, under the refusal its actions answer.
+fn refused_on_the_wire() -> String {
+    format!("refused: {REFUSED}")
+}
+
 /// A note with one button that writes it: the smallest act a person makes that is a write.
 const SOURCE: &str = r#"app t.save "Save"
 
@@ -96,6 +101,9 @@ impl NameHost for Alone {
 #[derive(Default)]
 struct Writes {
     refuse: Cell<bool>,
+    /// Whether a write fails on its way rather than being refused: a store error, which says
+    /// nothing a person reads.
+    break_off: Cell<bool>,
     offered: Cell<u32>,
 }
 
@@ -113,7 +121,10 @@ impl tilo_resource_store::Port for Refusing {
                 .offered
                 .set(self.writes.offered.get().saturating_add(1));
             if self.writes.refuse.get() {
-                return Err(REFUSED.to_owned());
+                return Err(refused_on_the_wire());
+            }
+            if self.writes.break_off.get() {
+                return Err("the connection closed: Os { code: 32, kind: BrokenPipe }".to_owned());
             }
         }
         tilo_resource_store::Port::command(&self.store, command)
@@ -250,5 +261,25 @@ fn a_refused_change_says_not_saved_with_try_again_which_runs_it_once_more() {
     assert_eq!(
         saves(&told(&mut far)),
         [SaveStatus::Saving, SaveStatus::Saved]
+    );
+}
+
+#[test]
+fn a_change_lost_on_its_way_says_nothing_of_the_plumbing() {
+    let (mut instance, mut far, writes) = window();
+    let key = button(&mut far);
+    writes.break_off.set(true);
+    tell(&mut instance, &mut far, press(&key));
+    assert_eq!(
+        saves(&told(&mut far)),
+        [SaveStatus::Saving, SaveStatus::Failed(String::new())],
+        "the window hears the save failed with no words of the store's, and says its own"
+    );
+    writes.break_off.set(false);
+    tell(&mut instance, &mut far, ToApp::SaveAgain);
+    assert_eq!(
+        saves(&told(&mut far)),
+        [SaveStatus::Saving, SaveStatus::Saved],
+        "the retry lands"
     );
 }

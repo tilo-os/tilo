@@ -1,6 +1,6 @@
 //! An app version's types are declared before its root is written: installing an app, or moving
 //! it to a version that declares a type the one before did not, leaves the store judging that
-//! version's kinds, or the root write is refused as `Undeclared`.
+//! version's kinds, or the root write is refused as undeclared.
 
 use collab_types::store::wire::Command;
 use collab_types::store::{Cell, Resource, Value};
@@ -43,6 +43,15 @@ fn surface(kinds: &[&str]) -> Vec<u8> {
     tilo_surface_compile::compile(&toml)
         .expect("a surface")
         .into_bytes()
+}
+
+/// What a person reads of a write the store refused as one no declared verb or type allows.
+fn undeclared() -> String {
+    crate::i18n::message(
+        None,
+        "store-refused-undeclared",
+        &tilo_history::FluentArgs::new(),
+    )
 }
 
 /// Install `app` at the version whose surface is `surface` (`None` for a version that names
@@ -128,9 +137,10 @@ async fn an_installs_version_is_declared_before_its_root_is_written() {
     let refused = make_root(workspaces, &workspace, APP, ROOT)
         .await
         .expect_err("a workspace that runs no version of the app declares none of its kinds");
-    assert!(
-        refused.contains("Undeclared"),
-        "the root is refused by no declared type: {refused}"
+    assert_eq!(
+        refused,
+        undeclared(),
+        "the root is refused by no declared type, in the person's words"
     );
     install(workspaces, &workspace, APP, Some(&surface), "1.0.0").await;
     make_root(workspaces, &workspace, APP, ROOT)
@@ -186,9 +196,10 @@ async fn a_version_whose_surface_arrives_later_declares_before_its_root_is_writt
     let refused = make_root(workspaces, &workspace, APP, ROOT)
         .await
         .expect_err("the version's surface is nowhere here, so its kind is not declared");
-    assert!(
-        refused.contains("Undeclared"),
-        "the root is refused by no declared type: {refused}"
+    assert_eq!(
+        refused,
+        undeclared(),
+        "the root is refused by no declared type, in the person's words"
     );
     // The surface arrives as the content store of a start that kept it: no count moves here.
     let surfaces = state.path().join("surfaces");
