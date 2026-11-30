@@ -172,18 +172,51 @@ impl Page {
 
     /// [`Self::act`], or why the device refused the page.
     async fn try_act(&self, act: Option<(u32, PageAction)>) -> Result<String, PageRefusal> {
+        self.acted(act.map(|(id, action)| PageAct {
+            id,
+            target: None,
+            action,
+            signed: None,
+        }))
+        .await
+    }
+
+    /// A press of element `id` of `shown`, signed by the browser `browser` as the page script
+    /// signs it: with the call the element says it runs (its `data-c`), or `call` in its place.
+    async fn press_signed(
+        &self,
+        host: &host::Host,
+        browser: &(ed25519_dalek::SigningKey, DeviceCert),
+        (shown, id): (&str, u32),
+        call: Option<&str>,
+    ) -> Result<String, PageRefusal> {
+        let opening = format!("data-p=\"{id}\"");
+        let element = &shown[shown
+            .find(&opening)
+            .unwrap_or_else(|| panic!("element {id} on the page: {shown}"))..];
+        let element = &element[..element.find('>').unwrap()];
+        let shows = element
+            .split_once("data-c=\"")
+            .and_then(|(_, rest)| rest.split_once('"'))
+            .map(|(call, _)| call);
+        let call = call
+            .or(shows)
+            .unwrap_or_else(|| panic!("element {id} says the call it runs: {element}"));
+        let act = json!({"id": id, "target": null, "action": PageAction::Activate, "call": call});
+        let signed = host.signs(browser, &self.opened.app, &act);
+        self.acted(Some(PageAct {
+            id,
+            target: None,
+            action: PageAction::Activate,
+            signed: Some(Box::new(signed)),
+        }))
+        .await
+    }
+
+    /// `act` on the page: what moved on it, or why the device refused the page.
+    async fn acted(&self, act: Option<PageAct>) -> Result<String, PageRefusal> {
         let pages = self.daemon.pages().unwrap();
-        let patches = answered(pages.act(
-            self.workspace,
-            self.opened.page,
-            act.map(|(id, action)| PageAct {
-                id,
-                target: None,
-                action,
-                signed: None,
-            }),
-        ))
-        .await?;
+        let patches = answered(pages.act(self.workspace, self.opened.page, act)).await?;
         Ok(patched(&patches))
     }
 
@@ -1987,14 +2020,17 @@ fn a_pages_launcher_lists_exactly_the_apps_its_person_may_open() {
     });
 }
 
-/// One page's flow: a dock tile brings its window forward through `focus`, and a press on an
-/// element the page no longer carries answers the page whole, numbered afresh.
+/// One page's flow: a dock tile brings its window forward in its person's own view, on the press
+/// they signed; a press nobody signed, one signed for another call, and another member's ask
+/// leave the window in front where it was. Closing the window in front brings the one beside it
+/// forward in her view.
 #[test]
-fn a_pages_dock_focuses_a_window_and_a_stale_press_draws_the_page_again() {
+fn a_pages_dock_brings_a_window_forward_on_its_persons_signed_press() {
     host::run_with(&["shell", "tasks", "notes"], |host| async move {
         let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
+        let person = host.person().to_owned();
         let computer = Computer::of(&daemon, &workspace);
-        computer.open_first(host.person(), (TASKS, "Tasks")).await;
+        computer.open_first(&person, (TASKS, "Tasks")).await;
         let page = Page::of(&daemon, &workspace, &browser(&host, &workspace).await).await;
         let shown = page
             .until("the window is on the page", |html| {
@@ -2025,8 +2061,6 @@ fn a_pages_dock_focuses_a_window_and_a_stale_press_draws_the_page_again() {
             Some(notes),
             "the window the launcher opened stands in front"
         );
-
-        // The dock's tile for Tasks brings it forward: the session's `focus`, carried out.
         let whole = page
             .until("the dock's tile for Tasks", |html| {
                 labelled(html, "Tasks").is_some()
@@ -2034,8 +2068,50 @@ fn a_pages_dock_focuses_a_window_and_a_stale_press_draws_the_page_again() {
             .await;
         let tile =
             labelled(&whole, "Tasks").unwrap_or_else(|| panic!("the dock's Tasks tile: {whole}"));
-        page.act(Some((tile, PageAction::Activate))).await;
-        tilo_test_env::within("the computer follows the focus", async {
+
+        // A press nobody signed, and one signed for another call than the tile's, move nothing.
+        let _ = page.try_act(Some((tile, PageAction::Activate))).await;
+        let _ = page
+            .press_signed(
+                &host,
+                &host.browser_key(),
+                (&whole, tile),
+                Some("not-the-tiles-call"),
+            )
+            .await;
+        let _ = page.try_act(None).await;
+        assert_eq!(
+            computer.front(&person).await,
+            Some(notes),
+            "a press she did not sign for the tile leaves her front window as it was"
+        );
+
+        // Another member, from his own device, asks this computer to bring Tasks forward: he
+        // reaches only his own view, never hers, and with no press of his signed for it not
+        // even that.
+        let (bo, _, _) = host
+            .other_member(
+                "Bo's laptop",
+                &workspace,
+                tilo_peer_state::join::Role::Editor,
+            )
+            .await;
+        let asked = asks_layout(&bo, "activate", &json!({ "window": tasks.to_string() })).await;
+        assert!(
+            !matches!(asked, Ok(tilo_actions::InvocationUpdate::Succeeded { .. })),
+            "another member's unsigned activate is not carried out: {asked:?}"
+        );
+        assert_eq!(
+            computer.front(&person).await,
+            Some(notes),
+            "another member leaves her front window as it was"
+        );
+
+        // Her own signed press on the tile brings Tasks forward, in her view.
+        page.press_signed(&host, &host.browser_key(), (&whole, tile), None)
+            .await
+            .expect("her signed press is taken");
+        tilo_test_env::within("her view follows her press", async {
             loop {
                 if computer.front(host.person()).await == Some(tasks) {
                     return;
@@ -2045,10 +2121,30 @@ fn a_pages_dock_focuses_a_window_and_a_stale_press_draws_the_page_again() {
         })
         .await;
 
-        // Her press on the window's Close closes it, and the view loses the frame she pressed
-        // from: a second press names a widget the page no longer carries, answered the whole page.
+        // Her press on the window's Close closes it, and Notes comes forward in her view.
         page.act(Some((close, PageAction::Activate))).await;
         computer.shows(&[NOTES]).await;
+        assert_eq!(
+            computer.front(&person).await,
+            Some(notes),
+            "with Tasks closed, Notes stands in front for her"
+        );
+        page.close();
+    });
+}
+
+/// A press on an element the page no longer carries answers the page whole, numbered afresh: her
+/// press on a window's Close closes it, and the view loses the frame she pressed from.
+#[test]
+fn a_stale_press_draws_the_page_again() {
+    host::run_with(&["shell", "tasks"], |host| async move {
+        let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
+        let computer = Computer::of(&daemon, &workspace);
+        computer.open_first(host.person(), (TASKS, "Tasks")).await;
+        let page = Page::of(&daemon, &workspace, &browser(&host, &workspace).await).await;
+        let close = tasks_close(&page).await;
+        page.act(Some((close, PageAction::Activate))).await;
+        computer.shows(&[]).await;
         let fresh = page.act(Some((close, PageAction::Activate))).await;
         assert_eq!(
             fresh.matches("class=\"tilo-view\"").count(),

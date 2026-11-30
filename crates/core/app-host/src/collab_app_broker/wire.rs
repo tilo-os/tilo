@@ -777,14 +777,14 @@ impl JoinedChannel {
             // device is. One whose key no longer admits them is no press of theirs, and the call
             // is the app's own, asked as that is.
             let signed_press = match &pressed_by {
-                Some(super::presses::Pressed::Signed(certificate)) => state
-                    .signed_press(&route.cluster_id, &app_id, certificate)
+                Some(super::presses::Pressed::Signed(certificate, act)) => state
+                    .signed_press(&route.cluster_id, &app_id, (certificate, act.as_ref()))
                     .ok(),
                 _ => None,
             };
             let pressed = match &pressed_by {
                 Some(super::presses::Pressed::Here) => true,
-                Some(super::presses::Pressed::Signed(_)) => signed_press.is_some(),
+                Some(super::presses::Pressed::Signed(..)) => signed_press.is_some(),
                 // The member signed the press for another call than this one: the press is spent,
                 // and this call is refused rather than run as theirs or asked as the app's.
                 Some(super::presses::Pressed::Elsewhere) => {

@@ -49,6 +49,10 @@ struct Press {
     /// action and arguments the member's browser signed with the act. `None` for a press at this
     /// device's own screen.
     call: Option<String>,
+    /// The act the member signed, as their browser sent it: what the call it proves carries
+    /// ([`tilo_actions::remote::Caller::pressed_with`]), so a change of their own view it makes
+    /// keeps it. `None` for a press at this device's own screen.
+    proof: Option<Arc<tilo_actions::remote::SignedCall>>,
     /// It proved a call already, and proves no other.
     used: bool,
 }
@@ -58,8 +62,12 @@ struct Press {
 pub(super) enum Pressed {
     /// The person at this device's own screen, as its compositor attested.
     Here,
-    /// The member who signed the press on a page, on the device this certificate names.
-    Signed(Arc<tilo_user_identity::DeviceCert>),
+    /// The member who signed the press on a page, on the device this certificate names, and
+    /// the act they signed.
+    Signed(
+        Arc<tilo_user_identity::DeviceCert>,
+        Option<Arc<tilo_actions::remote::SignedCall>>,
+    ),
     /// The member signed the press for another call: it is spent, and proves nothing.
     Elsewhere,
     /// The compositor pressed past the serial the call named in that window: its serials are
@@ -112,6 +120,7 @@ impl Presses {
             at,
             signer: None,
             call: None,
+            proof: None,
             used: false,
         });
     }
@@ -193,7 +202,7 @@ impl Presses {
                 Some(match &press.signer {
                     None => Pressed::Here,
                     Some(signer) if press.call.as_deref() == call && call.is_some() => {
-                        Pressed::Signed(Arc::clone(signer))
+                        Pressed::Signed(Arc::clone(signer), press.proof.clone())
                     }
                     Some(_) => Pressed::Elsewhere,
                 })
@@ -376,7 +385,11 @@ impl super::AppBrokerState {
         &self,
         window: u64,
         serial: u32,
-        (signer, call): (tilo_user_identity::DeviceCert, String),
+        (signer, call, proof): (
+            tilo_user_identity::DeviceCert,
+            String,
+            tilo_actions::remote::SignedCall,
+        ),
     ) {
         self.presses.noted(Press {
             window,
@@ -385,6 +398,7 @@ impl super::AppBrokerState {
             at: tilo_clock::now(),
             signer: Some(Arc::new(signer)),
             call: Some(call),
+            proof: Some(Arc::new(proof)),
             used: false,
         });
     }
@@ -526,12 +540,13 @@ mod tests {
             at: tilo_clock::now(),
             signer: Some(Arc::new(signer.clone())),
             call: Some(review.clone()),
+            proof: None,
             used: false,
         };
         presses.noted(press(3));
         let taken = presses.taken(Some(7), Some(3), Some(&review)).await;
         assert!(
-            matches!(&taken, Some(Pressed::Signed(cert)) if **cert == signer),
+            matches!(&taken, Some(Pressed::Signed(cert, _)) if **cert == signer),
             "its signer's: {taken:?}"
         );
         assert!(

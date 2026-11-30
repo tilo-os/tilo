@@ -346,7 +346,10 @@ impl AppBrokerState {
         &self,
         workspace: &str,
         app: &str,
-        certificate: &tilo_user_identity::DeviceCert,
+        (certificate, act): (
+            &tilo_user_identity::DeviceCert,
+            Option<&std::sync::Arc<tilo_actions::remote::SignedCall>>,
+        ),
     ) -> Result<(Caller, InvocationCaller), String> {
         let time = self
             .registered_policy_time()?
@@ -355,9 +358,14 @@ impl AppBrokerState {
         let admitted = self
             .admit_certificate(&route, certificate, false)
             .map_err(|error| error.to_string())?;
-        let caller = admitted
+        let mut caller = admitted
             .certified_caller(workspace, false)
             .through_app(app.to_owned());
+        // The act they signed goes with the call, and with each call it makes: what it changes
+        // of their own view keeps it, for every holder to check.
+        if let Some(act) = act {
+            caller = caller.pressed_with(std::sync::Arc::clone(act));
+        }
         let origin = InvocationCaller::Local {
             route,
             admitted: Box::new(admitted),

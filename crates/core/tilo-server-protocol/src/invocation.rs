@@ -503,18 +503,22 @@ fn signs_a_press(call: &tilo_actions::remote::SignedCall) -> bool {
 }
 
 /// The person who writes `app`'s record `record` of `kind` in `workspace` with `call`, a press
-/// they signed on the shell's window, at `now_ns`: the record is their own view of the layout
-/// ([`collab_types::shell_press_view`]), and the key that signed is one they certified, valid
-/// then. The device that writes the change for them names them its maker; whether that key is
-/// revoked, and whether the workspace admits them, every holder decides with the change
-/// ([`verify_recorded`]).
+/// they signed on the shell's window, at `now_ns`, for a change that carries out `carried` (the
+/// call it makes, as [`tilo_actions::remote::press_call`] hashes it): the record is their own
+/// view of the layout ([`collab_types::shell_press_view`]), the press signed that very call, it
+/// is fresh, and the key that signed is one they certified, valid then. The device that writes
+/// the change for them names them its maker; whether that key is revoked, and whether the
+/// workspace admits them, every holder decides with the change ([`verify_recorded`]). That the
+/// press is spent once is the writing device's to keep.
 ///
 /// # Errors
-/// The call is not such a press, names another workspace, or another person signed it.
+/// The call is not such a press, signed another call than `carried`, is stale, names another
+/// workspace, or another person signed it.
 pub fn pressed_view_writer(
     call: &tilo_actions::remote::SignedCall,
     workspace: &str,
     (app, kind, record): (&str, &str, &str),
+    carried: &str,
     now_ns: u64,
 ) -> Result<String, InvocationError> {
     check_signature(&call.signed, None)?;
@@ -524,6 +528,18 @@ pub fn pressed_view_writer(
     }
     if !signs_a_press(call) {
         return Err(StatementMismatch::Arguments.into());
+    }
+    let pressed_for = match &call.argument {
+        Some(tilo_actions::remote::InvokeArgument::Json(act)) => {
+            act.get("call").and_then(serde_json::Value::as_str)
+        }
+        _ => None,
+    };
+    if pressed_for != Some(carried) {
+        return Err(StatementMismatch::Arguments.into());
+    }
+    if !statement.fresh_at(now_ns) {
+        return Err(InvocationError::Stale);
     }
     let person = collab_types::shell_press_view(&statement.target, (app, kind, record))
         .ok_or(StatementMismatch::Target)?;

@@ -9995,7 +9995,12 @@ impl crate::key_sessions::PageViews for AppViews {
             .map_err(tilo_server_protocol::page::PageRefusal::Unavailable)
     }
 
-    fn pressed(&self, app: &str, window: u64, (signer, call): (&DeviceCert, &str)) -> Option<u32> {
+    fn pressed(
+        &self,
+        app: &str,
+        window: u64,
+        (signer, call, act): (&DeviceCert, &str, &tilo_actions::remote::SignedCall),
+    ) -> Option<u32> {
         // A press a member signs on a page runs its call as them, with no yes asked, only where
         // what the page shows is the system's interpreter laying out a tilolang package: that
         // window process runs no code of the app's, so the call it wrote on the control (the
@@ -10013,7 +10018,11 @@ impl crate::key_sessions::PageViews for AppViews {
         // is going with the part.
         let broker = self.1.upgrade().ok()?;
         let serial = self.2.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        broker.note_signed_press(window, serial, (signer.clone(), call.to_owned()));
+        broker.note_signed_press(
+            window,
+            serial,
+            (signer.clone(), call.to_owned(), act.clone()),
+        );
         Some(serial)
     }
 }

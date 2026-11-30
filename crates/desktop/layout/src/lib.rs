@@ -15,7 +15,7 @@ mod window;
 mod tests;
 
 pub use asked::place_asked;
-pub use document::{NotApplied, Written, apply_to_document};
+pub use document::{NotApplied, Written, apply_to_document, written_view};
 pub use tree::{clamp_coord, clamp_side, locate};
 
 use tilo_desktop_model::ownership::OpenedBy;

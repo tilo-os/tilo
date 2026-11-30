@@ -3282,7 +3282,13 @@ impl Hosted {
                     .map(|meta| tilolang_tilo::platform::prefs_address(&meta.app)),
             };
             match &self.shell {
-                Some(shell) => host.runtime().set_foreign_invoker(shell.invoker(apis)),
+                Some(shell) => host.runtime().set_foreign_invoker(shell.invoker(
+                    apis,
+                    WindowLink {
+                        presses: Rc::clone(&self.presses),
+                        manager: self.connection.shared_manager(),
+                    },
+                )),
                 None => host.runtime().set_foreign_invoker(apis),
             }
             self.sending = true;

@@ -170,6 +170,12 @@ pub struct RemoteActionTarget {
     pub address: ActionAddress,
 }
 
+/// The provider the actions on a workspace's layout are published under, by the device that keeps
+/// it: a device's own, so a change made through it shows no window of its own.
+pub const LAYOUT_PROVIDER: &str = "tilo.layout";
+/// The resource those actions are published on: the layout of the workspace the call is made in.
+pub const LAYOUT_RESOURCE: &str = "workspace:layout";
+
 /// The provider a workspace's own governance actions (membership, roles, grants,
 /// bans) are answered under. It is the provider's, not an app's, so it is the
 /// one provider a caller names without reading it from a catalogue page.

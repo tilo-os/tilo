@@ -20,7 +20,10 @@
 //! - **What the views ask of the session** is carried out where its state is: a window's Close
 //!   and the launcher's Open are the layout's `close` and `place`, which the window asks the
 //!   device to carry out (`ToUi::Desktop`) and the device runs as the person at the page, as
-//!   their own session would, never as the shell; the surface over the windows (`desktop:overlays`) is the page's own, as a device's shell
+//!   their own session would, never as the shell. A window the person brings forward (a dock
+//!   tile, a press on its place) is their own view of the layout, not the workspace's: the
+//!   press they signed goes on to the layout's `activate` through the dispatch, which writes it
+//!   into that view as theirs, kept with the press. The surface over the windows (`desktop:overlays`) is the page's own, as a device's shell
 //!   keeps its own, so nobody else's screen moves when this person opens the launcher.
 //!
 //! What else a view asks of a session goes through the dispatch as any call does, and is
@@ -43,12 +46,14 @@ use std::sync::{Arc, Mutex};
 use collaboration::{CollabEvent, CollabRequest};
 use serde_json::{Value, json};
 use tilo_actions::remote::{
-    APPLICATION_OPEN_ACTION, CatalogueQuery, ReadAnswer, RemoteActionMessage, ResourceReadRequest,
+    APPLICATION_OPEN_ACTION, CatalogueQuery, InvokeRequest, LAYOUT_PROVIDER, LAYOUT_RESOURCE,
+    ReadAnswer, RemoteActionMessage, RemoteActionTarget, ResourceReadRequest,
 };
 use tilo_process_services::time::{Duration, Instant};
 use tilo_server_protocol::page::carried::{
     CarriedAnswer, CarriedAsk, CarriedReply, CarriedRequest,
 };
+use tilolang_tilo::dispatched::CallLink;
 use tilolang_tilo::instance::Instance;
 use tilolang_tilo::runtime::delegate::{Invocation, Invoked, Invoker};
 use tilolang_tilo::shell::{LayoutOrigin, LayoutReading, LayoutWorkspaceReading};
@@ -324,11 +329,17 @@ impl ShellPage {
     }
 
     /// Where the runtime sends the calls of the shell's views: what the page carries out is kept
-    /// for it, and every other call goes to `others`.
-    pub fn invoker(&self, others: impl Invoker + 'static) -> impl Invoker + 'static {
+    /// for it, a window brought forward goes on through `link` as the press that asked for it,
+    /// and every other call goes to `others`.
+    pub fn invoker(
+        &self,
+        others: impl Invoker + 'static,
+        link: impl CallLink + 'static,
+    ) -> impl Invoker + 'static {
         Taking {
             asked: Rc::clone(&self.asked),
             others,
+            link,
         }
     }
 
@@ -640,13 +651,11 @@ impl ShellPage {
                     &json!({ "window": window, "width": width, "height": height }),
                 );
             }
-            Some(Taken::Activate(window)) => {
-                instance.ask_desktop("activate", &json!({ "window": window }));
-            }
-            // What the canvas sees of a hugging place is this device's view of it, which the
-            // shared layout does not keep for a page: the window a page shows is its app's, and
-            // the page lays its own view out.
-            Some(Taken::Drawn) | None => {}
+            // A window brought forward went on through the dispatch when the press asked for it
+            // ([`Taking::invoke`]), as that press. What the canvas sees of a hugging place is
+            // this device's view of it, which the shared layout does not keep for a page: the
+            // window a page shows is its app's, and the page lays its own view out.
+            Some(Taken::Activate(_) | Taken::Drawn) | None => {}
         }
     }
 
@@ -1082,20 +1091,43 @@ fn taken(invocation: &Invocation) -> Option<Taken> {
     None
 }
 
-/// The shell's calls: what the page carries out is kept for it, and answered as done; every
-/// other call goes to `others`.
-struct Taking<I> {
+/// The shell's calls: what the page carries out is kept for it, and answered as done; a window
+/// brought forward goes to the layout's `activate` through `link`; every other call goes to
+/// `others`.
+struct Taking<I, L> {
     asked: Asked,
     others: I,
+    link: L,
 }
 
-impl<I: Invoker> Invoker for Taking<I> {
+impl<I: Invoker, L: CallLink> Invoker for Taking<I, L> {
     fn invoke(&self, invocation: &Invocation) -> Invoked {
-        if taken(invocation).is_some() {
-            self.asked.borrow_mut().push(invocation.clone());
-            return Invoked::Done(tilolang_tilo::runtime::Value::Unit);
+        match taken(invocation) {
+            // Sent while the press that asked for it is served, so the dispatch decides it as
+            // that press: the member who signed it, writing their own view, with the press kept.
+            // A press nobody signed brings nothing forward.
+            Some(Taken::Activate(window)) => {
+                let request = InvokeRequest::plain(
+                    RemoteActionTarget {
+                        provider: LAYOUT_PROVIDER.to_owned(),
+                        address: tilo_actions::ActionAddress::new(LAYOUT_RESOURCE, "activate"),
+                    },
+                    json!({ "window": window })
+                        .as_object()
+                        .cloned()
+                        .unwrap_or_default(),
+                );
+                match self.link.send(LAYOUT_PROVIDER, request) {
+                    Ok(()) => Invoked::Done(tilolang_tilo::runtime::Value::Unit),
+                    Err(refusal) => Invoked::Refused(refusal),
+                }
+            }
+            Some(_) => {
+                self.asked.borrow_mut().push(invocation.clone());
+                Invoked::Done(tilolang_tilo::runtime::Value::Unit)
+            }
+            None => self.others.invoke(invocation),
         }
-        self.others.invoke(invocation)
     }
 }
 

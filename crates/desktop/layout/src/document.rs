@@ -86,7 +86,13 @@ pub fn apply_to_document(
     .map_err(NotApplied::Refused)?;
     let author = applying.author;
     let view = match applied.front {
-        Some(front) => written_view(view, &desktop.tree, front, author, time)?,
+        Some(front) => written_view(
+            view,
+            &desktop.tree,
+            front,
+            &|doc: &AutoCommit| person_view::change_message(author, doc),
+            time,
+        )?,
         None => None,
     };
     if !applied.changed {
@@ -125,13 +131,18 @@ pub fn apply_to_document(
     Ok(Written { layout, view })
 }
 
-/// The change of `view`, `author`'s view of the layout, that brings the window `front` of `tree`
-/// in front: `None` when it was in front already.
-fn written_view(
+/// The change of `view`, a person's view of the layout, that brings the window `front` of `tree`
+/// in front, committed with the message `message` makes of it: their edit
+/// ([`person_view::change_message`]), or one that keeps the press they signed for it
+/// ([`person_view::pressed_change_message`]). `None` when it was in front already.
+///
+/// # Errors
+/// The view did not write.
+pub fn written_view(
     view: &AutoCommit,
     tree: &tilo_desktop_model::Layout,
     front: tilo_desktop_model::TabId,
-    author: &str,
+    message: &dyn Fn(&AutoCommit) -> String,
     time: i64,
 ) -> Result<Option<Vec<u8>>, NotApplied> {
     let mut doc = view.clone();
@@ -144,7 +155,7 @@ fn written_view(
     if !person.write(&mut doc).map_err(unwritten)? {
         return Ok(None);
     }
-    let message = person_view::change_message(author, &doc);
+    let message = message(&doc);
     doc.commit_with(
         automerge::transaction::CommitOptions::default()
             .with_message(message)

@@ -70,6 +70,57 @@ pub fn pressed_change_message(
     context.entry_in(doc).unwrap_or_default()
 }
 
+/// The call a press brings the window `tab` forward with: the layout's `activate` of it, as the
+/// shell's dock and launcher ask for it. A press signs this call ([`tilo_actions::remote::press_call`]),
+/// so the view a change of it brings forward is the one the press was for.
+#[must_use]
+pub fn activate_call(tab: TabId) -> String {
+    let mut argument = serde_json::Map::new();
+    argument.insert(
+        "window".to_owned(),
+        serde_json::Value::String(tab.to_string()),
+    );
+    tilo_actions::remote::press_call(
+        &tilo_actions::ActionAddress::new(tilo_actions::remote::LAYOUT_RESOURCE, "activate"),
+        &tilo_actions::remote::InvokeArgument::Json(argument),
+    )
+}
+
+/// The call `changes` carry out on a person's view kept as `before` (`None` before its first
+/// change), where all they do is bring one window forward ([`PersonView::bring_forward`]): that
+/// window's [`activate_call`]. A press is for one call, so a change it comes with does that and
+/// nothing else of the view.
+///
+/// # Errors
+/// The view or the changes do not read, no window is in front after them, or they change more
+/// of the view than bringing it forward.
+pub fn pressed_call(before: Option<&[u8]>, changes: &[u8]) -> Result<String, String> {
+    let mut doc = match before {
+        Some(bytes) => AutoCommit::load(bytes).map_err(|error| error.to_string())?,
+        None => AutoCommit::new(),
+    };
+    let was = PersonView::read(&doc);
+    let hidden = recents_hidden(&doc);
+    tilo_automerge::ApplyIncoming::load_incoming(&mut doc, changes)
+        .map_err(|error| error.to_string())?;
+    let now = PersonView::read(&doc);
+    let front = now.front_strip.and_then(|strip| {
+        let group = *now.front_group.get(&strip)?;
+        Some((strip, group, *now.front_tab.get(&group)?))
+    });
+    let Some((strip, group, tab)) = front else {
+        return Err("the change brings no window forward".to_owned());
+    };
+    let mut brought = was;
+    brought.front_strip = Some(strip);
+    brought.front_group.insert(strip, group);
+    brought.front_tab.insert(group, tab);
+    if brought != now || recents_hidden(&doc) != hidden {
+        return Err("the change does more of the view than bring one window forward".to_owned());
+    }
+    Ok(activate_call(tab))
+}
+
 /// The keys a view is kept under.
 const FRONT_STRIP: &str = "front_strip";
 const FRONT_GROUP: &str = "front_group";
@@ -247,6 +298,48 @@ impl PersonView {
         self.front_group.insert(strip, group);
         self.front_tab.insert(group, tab);
         changed
+    }
+
+    /// The window that comes in front for the person when `tab` of `tree` closes while it is in
+    /// front in this view: another tab of its group, else the group beside it on its strip, else
+    /// the first group on another strip of its workspace. `None` when `tab` is not in front here,
+    /// or nothing is left to bring forward.
+    #[must_use]
+    pub fn successor(&self, tree: &Layout, tab: TabId) -> Option<TabId> {
+        let (workspace, strip, group) = tree.workspaces.iter().find_map(|workspace| {
+            workspace.strips.iter().find_map(|strip| {
+                strip
+                    .window_groups
+                    .iter()
+                    .find(|group| group.tabs.iter().any(|shown| shown.id == tab))
+                    .map(|group| (workspace, strip, group))
+            })
+        })?;
+        if self.front_group.get(&strip.id) != Some(&group.id) {
+            return None;
+        }
+        if let Some(other) = group.tabs.iter().find(|shown| shown.id != tab) {
+            return Some(other.id);
+        }
+        let at = strip
+            .window_groups
+            .iter()
+            .position(|held| held.id == group.id)?;
+        strip
+            .window_groups
+            .get(at.saturating_add(1))
+            .or_else(|| {
+                at.checked_sub(1)
+                    .and_then(|before| strip.window_groups.get(before))
+            })
+            .or_else(|| {
+                workspace
+                    .strips
+                    .iter()
+                    .filter(|other| other.id != strip.id)
+                    .find_map(|other| other.window_groups.first())
+            })
+            .map(|beside| beside.active_tab)
     }
 
     /// Put the person's own windows this view keeps back on `workspace` where they stood. One
@@ -745,6 +838,42 @@ mod tests {
             stored.over(&here, None),
             stored,
             "a page that showed none of it takes it whole"
+        );
+    }
+
+    /// A window brought forward stands in front in the person's view alone, and when the window
+    /// in front closes, the one beside it takes its place: in its group, then on its strip, then
+    /// on another strip.
+    #[test]
+    fn a_window_brought_forward_and_closed_hands_the_front_to_the_one_beside_it() {
+        let tree = Layout {
+            workspaces: vec![workspace()],
+            ..Layout::default()
+        };
+        let mut view = PersonView::default();
+        assert!(view.bring_forward(&tree, 33), "Chat comes forward");
+        assert!(!view.bring_forward(&tree, 33), "in front already");
+        assert!(!view.bring_forward(&tree, 99), "no such window");
+        assert_eq!(view.front_strip, Some(StripId(11)));
+        assert_eq!(view.front_group.get(&StripId(11)), Some(&22));
+        assert_eq!(view.front_tab.get(&22), Some(&33));
+        assert_eq!(
+            view.successor(&tree, 33),
+            Some(31),
+            "the group beside it on its strip"
+        );
+        assert_eq!(view.successor(&tree, 31), None, "Notes is not in front");
+        view.bring_forward(&tree, 32);
+        assert_eq!(
+            view.successor(&tree, 32),
+            Some(31),
+            "another tab of its group"
+        );
+        view.bring_forward(&tree, 34);
+        assert_eq!(
+            view.successor(&tree, 34),
+            Some(31),
+            "the first group on another strip"
         );
     }
 }

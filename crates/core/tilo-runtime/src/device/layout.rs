@@ -37,14 +37,14 @@ use super::workspaces::{ServiceWorkspaces, block_on_owned};
 /// The provider the layout's actions are published under: a device's own, named apart from the
 /// app it is listed under ([`APP`]), so a change made through it shows no window of its own, as a
 /// change through `tilo.wifi` shows none.
-pub const PROVIDER: &str = "tilo.layout";
+pub const PROVIDER: &str = tilo_actions::remote::LAYOUT_PROVIDER;
 
 /// The app the layout is listed under, whose grants decide what is asked of it, and which a
 /// path names it by (`layout#place`).
 pub const APP: &str = "so.tilo.layout";
 
 /// The resource they are published on: the layout of the workspace the call is made in.
-pub const RESOURCE: &str = "workspace:layout";
+pub const RESOURCE: &str = tilo_actions::remote::LAYOUT_RESOURCE;
 
 /// The layout of a workspace, as its actions publish it.
 #[derive(tilo_resource::Row)]
@@ -363,6 +363,64 @@ impl DeviceLayouts {
         showing_of(&layout, app, document)
     }
 
+    /// Bring the window `place` in front in `person`'s own view of `workspace`'s layout, on
+    /// `press`, the press they signed for it on a page: the change keeps the press, which makes
+    /// it theirs on a device that is not their own, and the workspace admits it only as the one
+    /// change that press was for. A window in front already, or one the layout here does not
+    /// hold, is left as it is.
+    ///
+    /// # Errors
+    /// The workspace refused the change as theirs.
+    fn activate_pressed(
+        &self,
+        workspace: &str,
+        person: &str,
+        place: u64,
+        press: &tilo_actions::remote::SignedCall,
+    ) -> Result<(), String> {
+        let LayoutHere::Here(layout) = self.layout(workspace) else {
+            return Ok(());
+        };
+        let Some(desktop) = tilo_desktop_model::shared_resource::read(&layout, None) else {
+            return Ok(());
+        };
+        let message =
+            |doc: &automerge::AutoCommit| person_view::pressed_change_message(person, press, doc);
+        let view = self.view_record(workspace, person);
+        let Some(changes) = tilo_layout::written_view(&view, &desktop.tree, place, &message, now())
+            .map_err(|why| why.to_string())?
+        else {
+            return Ok(());
+        };
+        let copies = self.workspaces.copies().clone();
+        let (workspace, record, press) = (
+            workspace.to_owned(),
+            person_view::resource_of(person),
+            press.clone(),
+        );
+        block_on_owned(async move {
+            copies
+                .own_record_write(
+                    &workspace,
+                    (DESKTOP_APP, Some(person_view::PERSON_VIEW_KIND), &record),
+                    &changes,
+                    Some(&press),
+                )
+                .await
+        })
+        .map_err(|refusal| format!("the window was not brought forward: {refusal}"))
+    }
+
+    /// The window that comes in front for `person` when `place` of `workspace`'s layout closes
+    /// while it is in front in their view ([`PersonView::successor`]).
+    fn successor(&self, workspace: &str, person: &str, place: u64) -> Option<u64> {
+        let LayoutHere::Here(layout) = self.layout(workspace) else {
+            return None;
+        };
+        let desktop = tilo_desktop_model::shared_resource::read(&layout, None)?;
+        self.view(workspace, person).successor(&desktop.tree, place)
+    }
+
     /// The people's view of `workspace`'s layout as `person` keeps it: the strip and group in
     /// front, the tab in front of each group.
     fn view(&self, workspace: &str, person: &str) -> PersonView {
@@ -641,13 +699,27 @@ fn run(
         }
         LayoutCall::Close { window } => {
             let place = window_key(&window)?;
-            layouts
-                .apply(
+            // Where it stood in front in the person's own view, the window beside it comes in
+            // front there instead, as this device's change: a press that closed it signed the
+            // close, not that.
+            let next = layouts.successor(workspace, &person, place);
+            layouts.apply(
+                workspace,
+                &person,
+                &tilo_layout::LayoutAction::Close { place },
+            )?;
+            // The window closed whether or not their view takes the next one in front: on a
+            // device not theirs, only a press of theirs changes it.
+            if let Some(next) = next
+                && let Err(refusal) = layouts.apply(
                     workspace,
                     &person,
-                    &tilo_layout::LayoutAction::Close { place },
+                    &tilo_layout::LayoutAction::Activate { place: next },
                 )
-                .map(|()| None)
+            {
+                tracing::debug!(%refusal, "a window closed, the next not brought forward in its person's view");
+            }
+            Ok(None)
         }
         LayoutCall::Position { window, x, y } => {
             let place = window_key(&window)?;
@@ -679,13 +751,21 @@ fn run(
         }
         LayoutCall::Activate { window } => {
             let place = window_key(&window)?;
-            layouts
-                .apply(
+            // A window comes forward on its person's own word: a press they signed, or a call of
+            // theirs that no app makes for them. An app's own call, a press nobody signed among
+            // them, moves nobody's front window.
+            match caller.signed_press() {
+                Some(press) => layouts.activate_pressed(workspace, &person, place, press),
+                None if caller.acting().app.is_some() => {
+                    Err("a window comes forward only on a press its person signed".to_owned())
+                }
+                None => layouts.apply(
                     workspace,
                     &person,
                     &tilo_layout::LayoutAction::Activate { place },
-                )
-                .map(|()| None)
+                ),
+            }
+            .map(|()| None)
         }
     }
 }

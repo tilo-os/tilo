@@ -80,8 +80,14 @@ pub trait PageViews: Send + Sync {
     /// the one call `call` hashes ([`tilo_actions::remote::press_call`]), as the act they signed
     /// on their device for it says, checked: the serial this device issues the press with, as a
     /// compositor issues one to the window its person pressed in. That call names it, once, and
-    /// is decided as that member on that device. `None` where the device attests no press.
-    fn pressed(&self, _app: &str, _instance: u64, _signed: (&DeviceCert, &str)) -> Option<u32> {
+    /// is decided as that member on that device, carrying `act`, the act they signed. `None`
+    /// where the device attests no press.
+    fn pressed(
+        &self,
+        _app: &str,
+        _instance: u64,
+        _signed: (&DeviceCert, &str, &tilo_actions::remote::SignedCall),
+    ) -> Option<u32> {
         None
     }
 }
@@ -678,10 +684,16 @@ impl Inner {
                 let press = invoker
                     .as_ref()
                     .and_then(|(_, cert, call)| {
-                        Some((window.instance?, self.views.get()?, cert, call.as_deref()?))
+                        Some((
+                            window.instance?,
+                            self.views.get()?,
+                            cert,
+                            call.as_deref()?,
+                            act.signed.as_deref()?,
+                        ))
                     })
-                    .and_then(|(instance, views, cert, call)| {
-                        views.pressed(app, instance, (cert, call))
+                    .and_then(|(instance, views, cert, call, signed)| {
+                        views.pressed(app, instance, (cert, call, signed))
                     });
                 let invoker = invoker.map(|(stamp, _, _)| stamp);
                 patches.extend(

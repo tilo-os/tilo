@@ -145,6 +145,29 @@ pub struct Caller {
             super::launch_attestation::OpenLine,
         )>,
     >,
+    // The press the caller signed on a page that this call runs for (`Self::pressed_with`): set
+    // only by the broker that checked it for this call, never from a frame. What the call writes
+    // of the caller's own view keeps it, for every holder to check.
+    press: Option<SignedPress>,
+}
+
+/// A press a member signed on a page, as the call it runs for carries it ([`Caller::pressed_with`]).
+/// Compared and hashed by its signature, which names the one statement it signed.
+#[derive(Clone, Debug)]
+struct SignedPress(std::sync::Arc<super::SignedCall>);
+
+impl PartialEq for SignedPress {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.signed.signature() == other.0.signed.signature()
+    }
+}
+
+impl Eq for SignedPress {}
+
+impl std::hash::Hash for SignedPress {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.signed.signature().hash(state);
+    }
 }
 
 /// The key one of a person's calls came in on, beside the person it acts as
@@ -245,6 +268,7 @@ impl Caller {
             program: None,
             program_image: None,
             launch: None,
+            press: None,
         }
     }
 
@@ -1245,6 +1269,20 @@ impl Caller {
         self
     }
 
+    /// The call runs for `press`, the press this caller signed on a page, which the broker
+    /// checked was for this very call and spent on it. Set only there, never from a payload.
+    #[must_use]
+    pub fn pressed_with(mut self, press: std::sync::Arc<super::SignedCall>) -> Self {
+        self.press = Some(SignedPress(press));
+        self
+    }
+
+    /// The press this caller signed on a page that the call runs for ([`Self::pressed_with`]).
+    #[must_use]
+    pub fn signed_press(&self) -> Option<&super::SignedCall> {
+        self.press.as_ref().map(|press| &*press.0)
+    }
+
     /// The device whose link brought this caller's request, when another device than its own
     /// did ([`Self::forwarded_by`]).
     #[must_use]
@@ -1427,6 +1465,8 @@ impl KeptCaller {
             program_image: None,
             // A kept call is no launch's: only the daemon that started a program attests it.
             launch: None,
+            // A kept call runs again on its person's yes, never on a press spent before.
+            press: None,
         }
     }
 }
