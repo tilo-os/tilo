@@ -77,7 +77,7 @@
   },
   "so.tilo.notes notes.notebook#new-tag": {
     "to": "so.tilo.notes tl.so.tilo.notes.Notebook#new_tag",
-    "test": "crates/lang/tilolang-tilo/tests/notes.rs:672"
+    "test": "crates/lang/tilolang-tilo/tests/notes.rs::a_new_tag_is_listed_before_a_note_carries_it_and_made_once"
   },
   "so.tilo.notes notes.notebook#open-resource": {
     "to": "so.tilo.notes tl.so.tilo.notes.Note#open",
@@ -134,7 +134,7 @@
   "so.tilo.session activities.layer#activate-window": {
     "to": "so.tilo.session tl.so.tilo.shell.Shell#open_item",
     "description": "the open on a live card in quick settings",
-    "test": "crates/desktop/session/tests/live_activities.rs:144"
+    "test": "crates/desktop/session/tests/traditional_desktop.rs::a_dock_item_press_opens_or_focuses_what_it_stands_for"
   },
   "so.tilo.session activities.layer#apply": {
     "to": "so.tilo.session session.live#keep-off-bar",
@@ -169,7 +169,7 @@
   "so.tilo.session activities.layer#open-link": {
     "to": "so.tilo.session tl.so.tilo.shell.Shell#open_item",
     "description": "a live row is its resource (`tl:<app>:<id>`): its link is that resource's own",
-    "test": "crates/desktop/session/tests/live_activities.rs:144"
+    "test": "crates/desktop/session/tests/traditional_desktop.rs::a_dock_item_press_opens_or_focuses_what_it_stands_for"
   },
   "so.tilo.session activities.layer#outline": {
     "to": "so.tilo.session tl.so.tilo.shell.Shell#dock_cards",
@@ -245,7 +245,7 @@
   },
   "so.tilo.tasks tasks.issues#checkpoint": {
     "to": "so.tilo.activity activity.window#checkpoint",
-    "test": "crates/core/resource-store/tests/it.rs::a_restore_to_a_checkpoint_brings_back_what_stood_then_and_is_undone_as_one_step"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_tasks_window_says_what_differs_from_its_checkpoint_and_goes_back_to_it"
   },
   "so.tilo.tasks tasks.issues#comment": {
     "to": "so.tilo.lang.discussion tl.so.tilo.lang.discussion.Comments#comment",
@@ -269,7 +269,7 @@
   },
   "so.tilo.tasks tasks.issues#diff": {
     "to": "so.tilo.activity activity.window#diff",
-    "test": "crates/lang/tilolang-tilo/tests/activity.rs::a_range_compares_the_workspace_either_side_of_it"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_tasks_window_says_what_differs_from_its_checkpoint_and_goes_back_to_it"
   },
   "so.tilo.tasks tasks.issues#field-edit": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Task#edit-text",
@@ -337,7 +337,7 @@
   },
   "so.tilo.tasks tasks.issues#restore": {
     "to": "so.tilo.history workspace.activity#restore",
-    "test": "crates/desktop/session/src/activity.rs::a_restore_from_the_history_writes_the_shell_back"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_tasks_window_says_what_differs_from_its_checkpoint_and_goes_back_to_it"
   },
   "so.tilo.tasks tasks.issues#restore-reviewed": {
     "to": "so.tilo.activity activity.window#restore-reviewed",
@@ -417,7 +417,7 @@
   },
   "so.tilo.tasks tasks.tracker#checkpoint": {
     "to": "so.tilo.activity activity.window#checkpoint",
-    "test": "crates/core/resource-store/tests/it.rs::a_restore_to_a_checkpoint_brings_back_what_stood_then_and_is_undone_as_one_step"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_tasks_window_says_what_differs_from_its_checkpoint_and_goes_back_to_it"
   },
   "so.tilo.tasks tasks.tracker#create-area": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Tasks#new_project",
@@ -429,7 +429,7 @@
   },
   "so.tilo.tasks tasks.tracker#diff": {
     "to": "so.tilo.activity activity.window#diff",
-    "test": "crates/lang/tilolang-tilo/tests/activity.rs::a_range_compares_the_workspace_either_side_of_it"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_tasks_window_says_what_differs_from_its_checkpoint_and_goes_back_to_it"
   },
   "so.tilo.tasks tasks.tracker#field-edit": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Project#edit-text",
@@ -477,7 +477,7 @@
   },
   "so.tilo.tasks tasks.tracker#remove-person": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Project#remove_person",
-    "test": "crates/lang/tilolang-tilo/tests/tasks.rs:2922"
+    "test": "crates/lang/tilolang-tilo/tests/tasks_features.rs::a_person_removed_from_a_projects_page_leaves_it"
   },
   "so.tilo.tasks tasks.tracker#rename-area": {
     "to": "so.tilo.tasks tl.so.tilo.tasks.Project#rename",
@@ -489,7 +489,7 @@
   },
   "so.tilo.tasks tasks.tracker#restore": {
     "to": "so.tilo.history workspace.activity#restore",
-    "test": "crates/desktop/session/src/activity.rs::a_restore_from_the_history_writes_the_shell_back"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_tasks_window_says_what_differs_from_its_checkpoint_and_goes_back_to_it"
   },
   "so.tilo.tasks tasks.tracker#restore-reviewed": {
     "to": "so.tilo.activity activity.window#restore-reviewed",
@@ -662,7 +662,7 @@
   "so.tilo.osk osk.keyboard#set-suggestions": {
     "to": "so.tilo.settings.sections settings/apps/so.tilo.osk#set-suggestions",
     "description": "whether the keyboard offers words, in the person's settings",
-    "test": "crates/desktop/settings-sections/src/osk.rs:321"
+    "test": "crates/desktop/settings-sections/src/service/tests.rs::the_keyboards_suggestions_turn_off_and_on_through_its_section"
   },
   "so.tilo.osk osk.keyboard#set-autocorrect": {
     "to": "so.tilo.settings.sections settings/apps/so.tilo.osk#set-autocorrect",
@@ -704,7 +704,7 @@
   },
   "so.tilo.terminal terminal.session#checkpoint": {
     "to": "so.tilo.activity activity.window#checkpoint",
-    "test": "crates/core/resource-store/tests/it.rs::a_restore_to_a_checkpoint_brings_back_what_stood_then_and_is_undone_as_one_step"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_terminal_window_says_what_differs_from_its_checkpoint_and_goes_back_to_it"
   },
   "so.tilo.terminal terminal.session#claim-pane": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#attach",
@@ -722,24 +722,24 @@
   },
   "so.tilo.terminal terminal.session#copy-visible": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#copy_visible",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:503"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::the_window_copies_stops_and_reaches_the_editor_its_shell_runs"
   },
   "so.tilo.terminal terminal.session#create-environment": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#create_environment",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:341"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::the_window_copies_stops_and_reaches_the_editor_its_shell_runs"
   },
   "so.tilo.terminal terminal.session#diff": {
     "to": "so.tilo.activity activity.window#diff",
-    "test": "crates/lang/tilolang-tilo/tests/activity.rs::a_range_compares_the_workspace_either_side_of_it"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_terminal_window_says_what_differs_from_its_checkpoint_and_goes_back_to_it"
   },
   "so.tilo.terminal terminal.session#field-edit": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Terminal#set_copy_on_select",
     "description": "each person's preferences are set by their own actions",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:536"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::the_window_copies_stops_and_reaches_the_editor_its_shell_runs"
   },
   "so.tilo.terminal terminal.session#grant-folder": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#grant_folder",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:341"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::the_window_copies_stops_and_reaches_the_editor_its_shell_runs"
   },
   "so.tilo.terminal terminal.session#group": {
     "to": "tilo.invocations workspace.invocations#resolve",
@@ -761,7 +761,7 @@
   },
   "so.tilo.terminal terminal.session#inspect-editor": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#inspect_editor",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:459"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::the_window_copies_stops_and_reaches_the_editor_its_shell_runs"
   },
   "so.tilo.terminal terminal.session#inspect-session": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#inspect_session",
@@ -828,7 +828,7 @@
   },
   "so.tilo.terminal terminal.session#rename-environment": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#rename_environment",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:341"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::the_window_copies_stops_and_reaches_the_editor_its_shell_runs"
   },
   "so.tilo.terminal terminal.session#render": {
     "to": "so.tilo.session desktop.window#look",
@@ -836,7 +836,7 @@
   },
   "so.tilo.terminal terminal.session#replace-editor-selection": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#replace_editor_selection",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:459"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::the_window_copies_stops_and_reaches_the_editor_its_shell_runs"
   },
   "so.tilo.terminal terminal.session#rerun": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#rerun",
@@ -852,7 +852,7 @@
   },
   "so.tilo.terminal terminal.session#restore": {
     "to": "so.tilo.history workspace.activity#restore",
-    "test": "crates/desktop/session/src/activity.rs::a_restore_from_the_history_writes_the_shell_back"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::a_terminal_window_says_what_differs_from_its_checkpoint_and_goes_back_to_it"
   },
   "so.tilo.terminal terminal.session#restore-reviewed": {
     "to": "so.tilo.activity activity.window#restore-reviewed",
@@ -881,7 +881,7 @@
   },
   "so.tilo.terminal terminal.session#stop": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Terminal#stop",
-    "test": "crates/os/daemon/tests/language/agent_terminal.rs:88"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::the_window_copies_stops_and_reaches_the_editor_its_shell_runs"
   },
   "so.tilo.terminal terminal.session#undo": {
     "to": "so.tilo.terminal tl.so.tilo.terminal#undo",
@@ -897,7 +897,7 @@
   },
   "so.tilo.messages tilo.messages#close-groups": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#close_groups",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:986"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::an_open_group_is_read_again_and_the_groups_close"
   },
   "so.tilo.messages tilo.messages#deliver-message": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#deliver_message",
@@ -929,7 +929,7 @@
   },
   "so.tilo.messages tilo.messages#open-conversation": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#open_conversation",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:1072"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::agents_keep_search_and_export_the_conversations_handed_to_messages"
   },
   "so.tilo.messages tilo.messages#open-person": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#open_person",
@@ -937,7 +937,7 @@
   },
   "so.tilo.messages tilo.messages#read-group-history": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#read_group_history",
-    "test": "crates/lang/tilolang-tilo/tests/messages.rs:986"
+    "test": "crates/lang/tilolang-tilo/tests/messages.rs::an_open_group_is_read_again_and_the_groups_close"
   },
   "so.tilo.messages tilo.messages#read-group-membership": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#read_group_membership",
