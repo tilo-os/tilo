@@ -356,10 +356,12 @@ fn overview() -> String {
         .collect();
     let mut text = String::from(
         "tilolang: write a Tilo app, run it while you work on it, check, package and publish it.\n\n\
-         An app is written in tilolang (a package: a directory of .tl files) or in Rust (a Cargo\n\
-         package on the tilo-app crate). A command given an app reads which from its directory\n\
-         (default: the working directory): one holding .tl files is a package; any other is in a\n\
-         Rust app, found from there up to its Cargo.toml.\n\n\
+         An app is a tilolang package: a directory of .tl files. Its Rust comes as parts the\n\
+         package names: `rust:`, a crate built to wasm that runs in the package's sandbox and\n\
+         answers its engine calls, and `native:`, a program built for the device that runs as\n\
+         a process of its own. A command given an app reads it from its directory (default: the\n\
+         working directory): one holding .tl files is a package; any other is read as a Rust\n\
+         crate, found from there up to its Cargo.toml.\n\n\
          usage: tilolang [--json] <COMMAND> [ARGS]...\n",
     );
     for (heading, commands) in GROUPS {

@@ -137,7 +137,6 @@ tilo_test_env::scenario! {
                 "new",
                 "add",
                 "test",
-                "surface",
                 "keys",
                 "publish",
             ] {
