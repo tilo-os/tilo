@@ -4455,11 +4455,42 @@ impl DirectSync {
             })
             .map(|_| ())
         };
-        tokio::select! {
-            result = received => result,
-            result = Box::pin(self.take_answers(answers_accepted)) => result,
-            result = Box::pin(self.receive_content(content_accepted, remote, &admit)) => result,
-            result = sorting => result,
+        // Content and the other device's answers travel on streams of their own, and are taken by
+        // tasks of their own: a content frame read, hashed and gathered on this link's task would
+        // hold the workspace's records back behind it, bulk behind a frame's worth of a move.
+        // A page's streams are its runtime's alone to take, so they share its link's task.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut content_taker = {
+                let link = self.clone();
+                let admit = admit.clone();
+                tokio::spawn(
+                    async move { link.receive_content(content_accepted, remote, &admit).await },
+                )
+            };
+            let mut answers_taker = {
+                let link = self.clone();
+                tokio::spawn(async move { link.take_answers(answers_accepted).await })
+            };
+            let ended = tokio::select! {
+                result = received => result,
+                result = &mut answers_taker => joined(result),
+                result = &mut content_taker => joined(result),
+                result = sorting => result,
+            };
+            // The link ended: nothing of its other streams is taken any more.
+            content_taker.abort();
+            answers_taker.abort();
+            ended
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            tokio::select! {
+                result = received => result,
+                result = Box::pin(self.take_answers(answers_accepted)) => result,
+                result = Box::pin(self.receive_content(content_accepted, remote, &admit)) => result,
+                result = sorting => result,
+            }
         }
     }
 
@@ -6330,6 +6361,13 @@ fn holds_every_change(replica: &StatePeer, message: &NeighbourMsg) -> bool {
 
 fn short(key: &[u8; 32]) -> String {
     hex::encode(&key[..4])
+}
+
+/// What a stream's own task answered the link, once it ended: a task that panicked ended the
+/// stream it took, which ends the link.
+#[cfg(not(target_arch = "wasm32"))]
+fn joined(joined: Result<Result<(), String>, tokio::task::JoinError>) -> Result<(), String> {
+    joined.unwrap_or_else(|error| Err(format!("a stream of the link ended: {error}")))
 }
 
 #[cfg(test)]
