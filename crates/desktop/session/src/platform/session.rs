@@ -2560,16 +2560,6 @@ impl Session {
     /// The compositor did not bind its socket.
     pub fn bind_display(&mut self, session_bus: Option<String>) -> Result<String, crate::Error> {
         let socket = self.compositor.listen()?;
-        // A clipboard manager the person runs is no app of this session, so it reaches the
-        // selection through the login's privileged display, never the public one. A session that
-        // cannot bind it still serves its desktop; only clipboard managers lose the selection.
-        match self.compositor.listen_privileged() {
-            Ok(name) => tracing::info!(display = ?name, "the privileged display"),
-            Err(error) => tracing::warn!(
-                %error,
-                "no privileged display: clipboard managers cannot see the selection"
-            ),
-        }
         let x11 = self.compositor.x11_displays();
         let node = self.compositor.render_node();
         if let Some(apps) = &self.shared.launch {
