@@ -24,8 +24,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 use tilo_actions::remote::{
-    ActionCallError, InvocationReceipt, InvokeArgument, InvokeRequest, Pending, ReceiptStatus,
-    RemoteActionTarget,
+    ActionCallError, InvocationReceipt, InvocationState, InvokeArgument, InvokeRequest, Pending,
+    ReceiptStatus, RemoteActionTarget,
 };
 use tilo_actions::{ActionAddress, ActionFailure, ActionOutput, InvocationId, InvocationUpdate};
 
@@ -102,6 +102,27 @@ impl AppBrokerState {
         self.job_invocations
             .lock()
             .is_ok_and(|held| held.contains(&invocation.to_string()))
+    }
+
+    /// The update the invocation `invocation` runs under here, or the one it ended with when
+    /// this broker took it: what a handler's call was answered with once its run ended.
+    fn invocation_update(&self, invocation: &InvocationId) -> Option<InvocationUpdate> {
+        if let Ok(pending) = self.pending_invocations.lock()
+            && let Some(job) = pending
+                .values()
+                .find(|job| job.update.invocation() == *invocation)
+        {
+            return Some(job.update.clone());
+        }
+        self.completed_invocations
+            .lock()
+            .ok()
+            .and_then(|completed| {
+                completed
+                    .values()
+                    .find(|(_, update)| update.invocation() == *invocation)
+                    .map(|(_, update)| update.clone())
+            })
     }
 
     /// What cancels the jobs of a held invocation, once the daemon runs them.
@@ -351,7 +372,8 @@ impl Inner {
     /// such handler or the invocation no longer runs.
     fn call(&self, job: &Job, kind: &str) -> Option<InvocationReceipt> {
         let handler = job.handler(kind)?;
-        self.broker
+        let admitted = self
+            .broker
             .invoke_job_handler(
                 job.invocation,
                 &job.workspace,
@@ -362,7 +384,37 @@ impl Inner {
             .wait_timeout(HANDLER_DEADLINE)
             .ok()
             .flatten()
-            .and_then(Result::ok)
+            .and_then(Result::ok)?;
+        Some(self.outcome(admitted))
+    }
+
+    /// What the handler answered: a call the dispatch delivers is taken with
+    /// [`ReceiptStatus::Accepted`] and records what the run did when it ends, so a taken handler
+    /// is waited on for that update, as the caller that made the call waits.
+    fn outcome(&self, admitted: InvocationReceipt) -> InvocationReceipt {
+        if !matches!(admitted.status, ReceiptStatus::Accepted) {
+            return admitted;
+        }
+        let invocation = admitted.invocation;
+        let Some(deadline) = tilo_clock::now().checked_add(HANDLER_DEADLINE) else {
+            return admitted;
+        };
+        let mut changes = self.broker.invocation_changes();
+        loop {
+            if let Some(update) = self.broker.invocation_update(&invocation)
+                && update.is_terminal()
+            {
+                return InvocationState::new(invocation, update).receipt();
+            }
+            let left = deadline.saturating_duration_since(tilo_clock::now());
+            if left.is_zero() {
+                return admitted;
+            }
+            // The handler runs on the app's thread: park this one until it ends, or the deadline
+            // comes.
+            let _ = tilo_rt::part()
+                .block_on(async { tokio::time::timeout(left, changes.changed()).await });
+        }
     }
 
     /// Run the job's `progress` handler now, or owe one after the call in flight.
