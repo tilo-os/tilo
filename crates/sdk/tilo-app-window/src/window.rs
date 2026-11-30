@@ -3745,6 +3745,7 @@ impl AppWindow {
                     at: u32::try_from(at).unwrap_or(u32::MAX),
                     delete: u32::try_from(delete).unwrap_or(u32::MAX),
                     insert,
+                    shown: before,
                 }
             }
         }
@@ -3813,6 +3814,7 @@ impl AppWindow {
             at: u32::try_from(at).unwrap_or(u32::MAX),
             delete: u32::try_from(delete).unwrap_or(u32::MAX),
             insert,
+            shown: before.to_owned(),
         })
     }
 

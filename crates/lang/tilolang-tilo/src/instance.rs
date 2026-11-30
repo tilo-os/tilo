@@ -3118,7 +3118,8 @@ impl Instance {
                 at,
                 delete,
                 insert,
-            } => self.splice(level, &target, &key, seq, (at, delete), &insert),
+                shown,
+            } => self.splice(level, &target, &key, seq, (at, delete), &insert, &shown),
             ToApp::Edit {
                 level,
                 target,
@@ -3182,8 +3183,14 @@ impl Instance {
     }
 
     /// Apply a splice of the bound text control `key` of the view of `target` in `level`:
-    /// `delete` bytes at `at` replaced by `insert`, against the text the control holds for
-    /// `target`, which the view need not be showing when it arrives.
+    /// `delete` bytes at `at` replaced by `insert`, against `before`, the text the control
+    /// showed. It is laid over the text the field holds for `target` now, which the view need
+    /// not be showing when it arrives, and which another member's words may have changed since
+    /// the control showed it: theirs stay, and the typing lands where it was typed.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a splice is its place, its count, the change and the text it was made against"
+    )]
     fn splice(
         &mut self,
         level: Level,
@@ -3192,13 +3199,15 @@ impl Instance {
         seq: u64,
         (at, delete): (u32, u32),
         insert: &str,
+        before: &str,
     ) -> Result<(), Words> {
         let place = self.edited(level, target, key)?;
         let shown = place.shown();
         let current = wire::runtime_resource(target)
             .and_then(|at| place.view().borrow().text_shown(key, &at))
             .unwrap_or_default();
-        let text = spliced(&current, at as usize, delete as usize, insert);
+        let typed = spliced(before, at as usize, delete as usize, insert);
+        let text = tilo_actions::merged(before, &current, &typed);
         let applied = self.edit_at(
             level,
             target,

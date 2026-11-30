@@ -490,6 +490,7 @@ fn typing_is_sent_as_splices_and_what_the_app_sent_before_it_saw_them_is_not_sho
             at: 2,
             delete: 0,
             insert: " plan".to_owned(),
+            shown: "Q3".to_owned(),
         }]
     );
     // What the app sent before it took the splice does not take the typing back.
@@ -675,6 +676,7 @@ fn typing_after_a_press_goes_to_the_field_as_the_press_left_it_once_the_app_ran_
             at: 8,
             delete: 0,
             insert: " xy".to_owned(),
+            shown: "Untitled".to_owned(),
         }]
     );
     assert_eq!(
@@ -972,6 +974,7 @@ fn typing_into_a_field_put_the_keyboard_in_while_a_press_runs_stays_with_its_not
             at: 5,
             delete: 0,
             insert: "!".to_owned(),
+            shown: "Alpha".to_owned(),
         }],
         "what was typed into note a's title goes to note a"
     );
@@ -1013,6 +1016,7 @@ fn typing_after_a_press_in_the_field_that_still_had_the_keyboard_follows_into_wh
             at: 8,
             delete: 0,
             insert: "Echo".to_owned(),
+            shown: "Untitled".to_owned(),
         }],
         "only what was typed after the press goes to note b's title, where the press left \
          the keyboard; note a keeps what it held"

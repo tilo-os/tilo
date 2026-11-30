@@ -1652,6 +1652,12 @@ fn key_edit(
             at,
             delete: 0,
             insert: key.to_string(),
+            // What the field showed before the key: `shown` without it.
+            shown: shown
+                .get(..at as usize)
+                .into_iter()
+                .chain(shown.get(at as usize + key.len_utf8()..))
+                .collect(),
         }
     }
 }
@@ -1994,6 +2000,7 @@ fn an_edit_lands_in_the_note_it_was_typed_into_whatever_the_window_shows_when_it
         at: 0,
         delete: 0,
         insert: "Plan ".to_owned(),
+        shown: String::new(),
     }]);
     settle(&mut host, &mut window);
     let second = window
@@ -2011,6 +2018,127 @@ fn an_edit_lands_in_the_note_it_was_typed_into_whatever_the_window_shows_when_it
         "",
         "and none of it in the note shown when it arrived"
     );
+}
+
+/// Typing in a title another member changes at the same time: the window sends each key as a
+/// splice of the title it shows, and the other member's words reach the store before that
+/// splice reaches the app. Both stay, each where it was typed.
+#[test]
+fn typing_lands_where_it_was_typed_while_another_members_words_arrive() {
+    let bus = Rc::new(Bus::default());
+    let (mut host, mut window, _sent, inbox, _route) =
+        running_on("ada", NOTES, notes(), Rc::default(), &bus);
+    settle(&mut host, &mut window);
+    press_new_note(&mut window);
+    settle(&mut host, &mut window);
+    let note = window
+        .in_place
+        .clone()
+        .expect("the note shows beside the list");
+    let title = node_with(window.root.as_ref().unwrap(), "placeholder", "Untitled")
+        .expect("the note's title")
+        .key
+        .clone();
+    let splice = |seq: u64, at: u32, insert: &str, shown: &str| ToApp::Splice {
+        level: Level::Root,
+        target: note.clone(),
+        key: title.clone(),
+        seq,
+        at,
+        delete: 0,
+        insert: insert.to_owned(),
+        shown: shown.to_owned(),
+    };
+    window.send(&[splice(1, 0, "Buy milk and bread", "")]);
+    settle(&mut host, &mut window);
+    assert_eq!(title_of(&host, &note), "Buy milk and bread");
+
+    // Grace types "Oat " at the title's start on her device; it reaches this one's store, as
+    // sync brings it, before ada's next key reaches her app.
+    let resource = tilolang_tilo::instance::wire::runtime_resource(&note).unwrap();
+    let kind = tilolang_tilo::resources::kinds::kind_of_type(&resource.ty);
+    let id = resource.id_string();
+    let workspace = bus.workspace();
+    let held = match workspace
+        .command(
+            collab_types::store::wire::Command::Get {
+                kind: kind.clone(),
+                id: id.clone(),
+            },
+            "grace",
+        )
+        .unwrap()
+    {
+        collab_types::store::wire::Reply::Resource(Some(held)) => held,
+        other => panic!("the note is held: {other:?}"),
+    };
+    let mut fields = held.fields.clone();
+    assert_eq!(
+        fields.get("title"),
+        Some(&collab_types::store::Cell::One("Buy milk and bread".into())),
+        "the note's title is held as its field: {fields:?}"
+    );
+    fields.insert(
+        "title".to_owned(),
+        collab_types::store::Cell::One("Oat Buy milk and bread".into()),
+    );
+    workspace
+        .command(
+            collab_types::store::wire::Command::Put {
+                kind: kind.clone(),
+                id: id.clone(),
+                resource: collab_types::store::Resource {
+                    readers: collab_types::EVERY_MEMBER.to_owned(),
+                    parent: held.parent.clone(),
+                    order: held.order.clone(),
+                    fields,
+                    read: Some(held.fields),
+                },
+                stamp: tilo_resource_store::Stamp {
+                    verb: "edit".to_owned(),
+                    invoker: "grace".to_owned(),
+                    invocation: uuid::Uuid::new_v4().to_string(),
+                    ..tilo_resource_store::Stamp::default()
+                },
+            },
+            "grace",
+        )
+        .unwrap();
+
+    // The broker tells ada's app the records moved; her window still shows the title without
+    // Grace's words when she types on at its end.
+    inbox.borrow_mut().push_back(CollabEvent::RecordsMoved {
+        records: workspace
+            .documents()
+            .into_iter()
+            .map(collab_types::store::MovedRecord::whole)
+            .collect(),
+    });
+    settle(&mut host, &mut window);
+    assert_eq!(title_of(&host, &note), "Oat Buy milk and bread");
+    window.send(&[splice(2, 18, " today", "Buy milk and bread")]);
+    settle(&mut host, &mut window);
+    let stored = match workspace
+        .command(
+            collab_types::store::wire::Command::Get {
+                kind: kind.clone(),
+                id: id.clone(),
+            },
+            "grace",
+        )
+        .unwrap()
+    {
+        collab_types::store::wire::Reply::Resource(Some(held)) => held.fields.get("title").cloned(),
+        other => panic!("the note is held: {other:?}"),
+    };
+    assert_eq!(
+        stored,
+        Some(collab_types::store::Cell::One(
+            "Oat Buy milk and bread today".into()
+        )),
+        "the store keeps both members' words"
+    );
+    assert_eq!(title_of(&host, &note), "Oat Buy milk and bread today");
 }
 
 /// A member, by the hex of their user root key: the workspace's owner.

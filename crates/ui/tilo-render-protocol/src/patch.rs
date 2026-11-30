@@ -816,8 +816,10 @@ pub enum ToApp {
         checked: bool,
     },
     /// Text typed into the bound control `key` of the view of `target`: `delete` bytes at byte
-    /// `at` replaced by `insert`, against what the control showed. `seq` counts the control's
-    /// splices.
+    /// `at` replaced by `insert`, against `shown`, what the control showed. `seq` counts the
+    /// control's splices. The app lays the change over the text the field holds by the time it
+    /// takes it, which words another member wrote meanwhile may have changed: they stay, and the
+    /// typing lands where it was typed among the words both hold.
     Splice {
         level: Level,
         target: ResourceRef,
@@ -826,6 +828,7 @@ pub enum ToApp {
         at: u32,
         delete: u32,
         insert: String,
+        shown: String,
     },
     /// The bound control `key` of the view of `target`, which edits a value other than text (a
     /// number, a date), now holds `text`.

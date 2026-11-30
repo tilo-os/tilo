@@ -4794,63 +4794,12 @@ fn splice_over(
     (was, now): (&str, &str),
     new: &str,
 ) -> Result<(), automerge::AutomergeError> {
-    let Some(ours) = tilo_actions::splice_between(was, new) else {
-        return Ok(());
-    };
-    let splices = match tilo_actions::splice_between(was, now) {
-        Some(theirs) => rebased(&ours, &theirs),
-        None => vec![ours],
-    };
     // Last first, so the places of those before stay.
-    for splice in splices.iter().rev() {
+    for splice in tilo_actions::splices_over(was, now, new).iter().rev() {
         let delete = isize::try_from(splice.delete).map_err(|_| automerge::AutomergeError::Fail)?;
         tx.splice_text(text, splice.at, delete, &splice.insert)?;
     }
     Ok(())
-}
-
-/// `ours`, a splice of a text as it was, placed in that text after `theirs`, another splice of
-/// the same text, changed it: a place before what they changed stays, one after it moves by
-/// what they changed, and one inside it goes after what they wrote there. What they wrote is
-/// never deleted, as the writer of `ours` never saw it: a run deleted around it goes on either
-/// side of it. Ascending and disjoint.
-fn rebased(
-    ours: &tilo_actions::Splice,
-    theirs: &tilo_actions::Splice,
-) -> Vec<tilo_actions::Splice> {
-    let wrote = theirs.insert.chars().count();
-    let changed = theirs.at.saturating_add(theirs.delete);
-    let written = theirs.at.saturating_add(wrote);
-    let place = |at: usize| {
-        if at < theirs.at {
-            at
-        } else if at >= changed {
-            at.saturating_sub(theirs.delete).saturating_add(wrote)
-        } else {
-            written
-        }
-    };
-    let from = place(ours.at);
-    let to = place(ours.at.saturating_add(ours.delete)).max(from);
-    if wrote > 0 && from < theirs.at && to >= written {
-        return vec![
-            tilo_actions::Splice {
-                at: from,
-                delete: theirs.at.saturating_sub(from),
-                insert: ours.insert.clone(),
-            },
-            tilo_actions::Splice {
-                at: written,
-                delete: to.saturating_sub(written),
-                insert: String::new(),
-            },
-        ];
-    }
-    vec![tilo_actions::Splice {
-        at: from,
-        delete: to.saturating_sub(from),
-        insert: ours.insert.clone(),
-    }]
 }
 
 /// Splices `text`, which holds `was`, until it holds `new`: only the characters between what the

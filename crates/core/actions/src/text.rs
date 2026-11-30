@@ -1,4 +1,4 @@
-//! The smallest change between two texts.
+//! The smallest change between two texts, and a change of one text laid over another's.
 
 /// How long a run `a` and `b` share at their start, and how long a run they
 /// share at their end after it (the two never overlap).
@@ -72,4 +72,105 @@ pub fn splice_between(before: &str, after: &str) -> Option<Splice> {
         delete: deleted.chars().count(),
         insert: inserted.to_owned(),
     })
+}
+
+/// `ours`, a splice of a text as it was, placed in that text after `theirs`, another splice of
+/// the same text, changed it: a place before what they changed stays, one after it moves by
+/// what they changed, and one inside it goes after what they wrote there. What they wrote is
+/// never deleted, as the writer of `ours` never saw it: a run deleted around it goes on either
+/// side of it. Ascending and disjoint, in characters.
+#[must_use]
+pub fn rebased(ours: &Splice, theirs: &Splice) -> Vec<Splice> {
+    let wrote = theirs.insert.chars().count();
+    let changed = theirs.at.saturating_add(theirs.delete);
+    let written = theirs.at.saturating_add(wrote);
+    let place = |at: usize| {
+        if at < theirs.at {
+            at
+        } else if at >= changed {
+            at.saturating_sub(theirs.delete).saturating_add(wrote)
+        } else {
+            written
+        }
+    };
+    let from = place(ours.at);
+    let to = place(ours.at.saturating_add(ours.delete)).max(from);
+    if wrote > 0 && from < theirs.at && to >= written {
+        return vec![
+            Splice {
+                at: from,
+                delete: theirs.at.saturating_sub(from),
+                insert: ours.insert.clone(),
+            },
+            Splice {
+                at: written,
+                delete: to.saturating_sub(written),
+                insert: String::new(),
+            },
+        ];
+    }
+    vec![Splice {
+        at: from,
+        delete: to.saturating_sub(from),
+        insert: ours.insert.clone(),
+    }]
+}
+
+/// The splices that make of `now` what the change from `was` to `new` makes of `was`, where
+/// `now` is `was` as someone else changed it since: their change stays, and this one is placed
+/// where it was made among the characters both hold. Ascending and disjoint, in characters of
+/// `now`; none when the change changes nothing.
+#[must_use]
+pub fn splices_over(was: &str, now: &str, new: &str) -> Vec<Splice> {
+    let Some(ours) = splice_between(was, new) else {
+        return Vec::new();
+    };
+    match splice_between(was, now) {
+        Some(theirs) => rebased(&ours, &theirs),
+        None => vec![ours],
+    }
+}
+
+/// `now` with the change from `was` to `new` laid over it ([`splices_over`]).
+#[must_use]
+pub fn merged(was: &str, now: &str, new: &str) -> String {
+    let mut chars: Vec<char> = now.chars().collect();
+    for splice in splices_over(was, now, new).iter().rev() {
+        let at = splice.at.min(chars.len());
+        let end = at.saturating_add(splice.delete).min(chars.len());
+        chars.splice(at..end, splice.insert.chars());
+    }
+    chars.into_iter().collect()
+}
+
+#[cfg(test)]
+mod merged_tests {
+    use super::merged;
+
+    #[test]
+    fn typing_at_either_end_keeps_both() {
+        let was = "Buy milk and bread";
+        assert_eq!(
+            merged(was, "Oat Buy milk and bread", "Buy milk and bread today"),
+            "Oat Buy milk and bread today"
+        );
+        assert_eq!(
+            merged(was, "Buy milk and bread today", "Oat Buy milk and bread"),
+            "Oat Buy milk and bread today"
+        );
+    }
+
+    #[test]
+    fn a_deletion_around_words_written_meanwhile_keeps_them() {
+        // The run "cut " is deleted, and the X written inside it meanwhile stays.
+        assert_eq!(
+            merged("keep cut keep", "keep cXut keep", "keep keep"),
+            "keep Xkeep"
+        );
+    }
+
+    #[test]
+    fn an_unchanged_base_is_the_change_itself() {
+        assert_eq!(merged("abc", "abc", "abXc"), "abXc");
+    }
 }

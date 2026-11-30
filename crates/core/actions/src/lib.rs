@@ -462,7 +462,9 @@ pub use selection::{
 };
 pub use send_to::{Recipient, RecipientKind, recipients_matching};
 pub use step::{Step, StepKind};
-pub use text::{Splice, common_ends, common_text_ends, splice_between};
+pub use text::{
+    Splice, common_ends, common_text_ends, merged, rebased, splice_between, splices_over,
+};
 /// Grants and the decisions over them, as apps read and show them.
 pub use tilo_action_policy as policy;
 /// The field a resource's comments live in: an action that only comments

@@ -788,7 +788,10 @@ impl<'a> Validator<'a> {
             ToApp::Fire {
                 value: Some(value), ..
             } => self.value(value, 0),
-            ToApp::Splice { insert, .. } => self.string(insert),
+            ToApp::Splice { insert, shown, .. } => {
+                self.string(insert)?;
+                self.string(shown)
+            }
             ToApp::Edit { text, .. } | ToApp::FormEdit { text, .. } => self.string(text),
             ToApp::EditRich { edits, .. } => {
                 self.value(&Value::Rich(edits.base.clone()), 0)?;
