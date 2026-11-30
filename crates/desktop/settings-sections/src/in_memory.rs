@@ -130,7 +130,28 @@ pub fn attached() -> (Arc<WorkspaceSettings>, Arc<Workspaces>) {
 
 /// Settings over fresh [`Workspaces`], of this thread alone while the scope lives: what no other
 /// test sees.
-#[must_use]
-pub fn scoped() -> SourceScope {
-    settings_store::scoped_source(Some(attached().0))
+pub fn scoped() -> Scoped {
+    let (settings, _workspaces) = attached();
+    let source =
+        settings_store::scoped_source(Some(Arc::clone(&settings) as Arc<dyn SettingsSource>));
+    Scoped {
+        settings,
+        _source: source,
+    }
+}
+
+/// The settings a test's [`scoped`] installed, alive while its scope is.
+#[must_use = "the scope ends when it is dropped"]
+pub struct Scoped {
+    settings: Arc<WorkspaceSettings>,
+    _source: SourceScope,
+}
+
+impl Scoped {
+    /// Write what the settings wait to write, and take the steps asked of them, as the session's
+    /// pass does on the thread that carries its changes. A step is asked where the person
+    /// pressed, and taken here: what a test reads after asking for an undo or redo has taken it.
+    pub fn sync(&self) {
+        self.settings.sync();
+    }
 }

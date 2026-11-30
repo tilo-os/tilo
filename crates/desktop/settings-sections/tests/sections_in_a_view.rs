@@ -164,7 +164,7 @@ fn a_view_sets_the_persons_appearance_and_this_devices_lock_through_their_setter
     let _home = tilo_test_env::TestHome::new().unwrap();
     // The settings this process reads and writes, kept in the person's and the device owner's
     // workspaces in memory.
-    let _settings = settings_sections::in_memory::scoped();
+    let settings = settings_sections::in_memory::scoped();
     ui::settings_device::read_settings_on(DEVICE);
     let mut service = settings_sections::service::SettingsService::new();
     tilo_service::Service::own_person(&mut service, "ada", &[]);
@@ -217,9 +217,9 @@ fn a_view_sets_the_persons_appearance_and_this_devices_lock_through_their_setter
             .id
             .clone()
     };
-    appearance_section(&host, &services, &declared, &anchor);
+    appearance_section(&host, &services, &settings, &declared, &anchor);
     power_section(&host, &services, &declared, &anchor);
-    control_hints_section(&host, &services, &declared, &anchor);
+    control_hints_section(&host, &services, &settings, &declared, &anchor);
 }
 
 /// The person's appearance at `settings/appearance`: a press sets the mode, the switch bound to
@@ -228,6 +228,7 @@ fn a_view_sets_the_persons_appearance_and_this_devices_lock_through_their_setter
 fn appearance_section(
     host: &Host,
     services: &Rc<RefCell<Services>>,
+    settings: &settings_sections::in_memory::Scoped,
     declared: &impl Fn(&str) -> String,
     anchor: &impl Fn(&str) -> String,
 ) {
@@ -284,6 +285,7 @@ fn appearance_section(
         .invoke(&published, "undo", &serde_json::Map::new())
         .expect("the undo runs")
         .expect("the undo answers");
+    settings.sync();
     assert_eq!(
         reading(services, &published)
             .get("reduce_motion")
@@ -419,6 +421,7 @@ fn power_section(
 fn control_hints_section(
     host: &Host,
     services: &Rc<RefCell<Services>>,
+    settings: &settings_sections::in_memory::Scoped,
     declared: &impl Fn(&str) -> String,
     anchor: &impl Fn(&str) -> String,
 ) {
@@ -463,6 +466,7 @@ fn control_hints_section(
         .invoke(&published, "undo", &serde_json::Map::new())
         .expect("the undo runs")
         .expect("the undo answers");
+    settings.sync();
     assert_eq!(
         learned(services, "shown"),
         Some(serde_json::json!({ "pan-view": 1 })),

@@ -416,7 +416,7 @@ fn a_choice_the_same_as_this_devices_default_is_kept_as_the_persons() {
 #[test]
 fn a_change_is_a_step_the_person_takes_back_through_the_section() {
     let _home = tilo_test_env::TestHome::new().unwrap();
-    let _settings = crate::in_memory::scoped();
+    let settings = crate::in_memory::scoped();
     let mut services = services();
     let section = &section("appearance");
     let published = services
@@ -449,6 +449,7 @@ fn a_change_is_a_step_the_person_takes_back_through_the_section() {
         .invoke(section, "undo", &Map::new())
         .unwrap()
         .unwrap();
+    settings.sync();
     assert_eq!(
         services.read(section).unwrap()["high_contrast"],
         json!(false),
@@ -458,6 +459,7 @@ fn a_change_is_a_step_the_person_takes_back_through_the_section() {
         .invoke(section, "redo", &Map::new())
         .unwrap()
         .unwrap();
+    settings.sync();
     assert_eq!(
         services.read(section).unwrap()["high_contrast"],
         json!(true),
@@ -468,21 +470,23 @@ fn a_change_is_a_step_the_person_takes_back_through_the_section() {
 #[test]
 fn someone_else_cannot_take_back_a_step_that_is_not_theirs() {
     let _home = tilo_test_env::TestHome::new().unwrap();
-    let _settings = crate::in_memory::scoped();
+    let settings = crate::in_memory::scoped();
     let mut ada = own_person("ada");
     let mut bob = own_person("bob");
     high_contrast_on(&mut bob);
     let section = &section("appearance");
-    assert!(
-        ada.invoke(section, "undo", &Map::new()).is_err(),
-        "bob's step is bob's to take back"
-    );
+    // A step is asked where the person pressed and taken on the thread that carries the changes:
+    // a step of nobody's is taken by none, so ada's undo leaves bob's step standing.
+    ada.invoke(section, "undo", &Map::new())
+        .expect("the step is asked");
+    settings.sync();
     assert_eq!(
         ada.read(section).unwrap()["high_contrast"],
         json!(true),
         "ada's undo changed nothing"
     );
     bob.invoke(section, "undo", &Map::new()).expect("undone");
+    settings.sync();
     assert_eq!(bob.read(section).unwrap()["high_contrast"], json!(false));
 }
 
@@ -720,7 +724,7 @@ fn the_agent_model_reading_lists_a_providers_models_and_the_one_in_use() {
 #[test]
 fn use_model_changes_what_agents_answer_with_and_is_undone_as_one_step() {
     let _home = tilo_test_env::TestHome::new().unwrap();
-    let _settings = crate::in_memory::scoped();
+    let settings = crate::in_memory::scoped();
     configured();
     let mut services = services();
     let resolve = || {
@@ -755,6 +759,7 @@ fn use_model_changes_what_agents_answer_with_and_is_undone_as_one_step() {
         .invoke(resource, "undo-model", &Map::new())
         .unwrap()
         .unwrap();
+    settings.sync();
     assert_eq!(
         resolve(),
         ("local".into(), Some("small".into())),
@@ -764,6 +769,7 @@ fn use_model_changes_what_agents_answer_with_and_is_undone_as_one_step() {
         .invoke(resource, "redo-model", &Map::new())
         .unwrap()
         .unwrap();
+    settings.sync();
     assert_eq!(
         resolve(),
         ("hosted".into(), Some("claude".into())),
@@ -1027,7 +1033,7 @@ const APPEARANCE: &str = "settings/appearance";
 #[test]
 fn a_theme_package_is_applied_by_its_action_and_undo_returns_the_previous_theme() {
     let _home = tilo_test_env::TestHome::new().expect("a home");
-    let _settings = crate::in_memory::scoped();
+    let settings = crate::in_memory::scoped();
     let (_payload, bytes) = install_theme_package();
     let mut services = services();
 
@@ -1091,6 +1097,7 @@ fn a_theme_package_is_applied_by_its_action_and_undo_returns_the_previous_theme(
         .invoke(APPEARANCE, "undo", &Map::new())
         .expect("published")
         .expect("undone");
+    settings.sync();
     let section = services.read(APPEARANCE).expect("published");
     assert_eq!(section["theme_package"], Value::Null);
     let prefs: crate::prefs::AppearancePrefs =
