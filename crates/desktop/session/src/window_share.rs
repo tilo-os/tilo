@@ -1624,7 +1624,9 @@ impl WindowShares {
                     );
                 }
                 Control::Input { tab, event } => {
-                    self.apply_input(compositor, from, tab, &event);
+                    if may_change(session, sync, &workspace, publisher) {
+                        self.apply_input(compositor, from, tab, &event);
+                    }
                 }
                 Control::Keyframe { tab, seq } => {
                     if let Some(hosted) = self.hosted.get(&tab) {
@@ -1632,6 +1634,14 @@ impl WindowShares {
                     }
                 }
                 Control::Page { tab: named, .. } => {
+                    if !may_change(session, sync, &workspace, publisher) {
+                        tracing::debug!(
+                            workspace,
+                            device = %publisher,
+                            "a member the workspace narrows to reading shares no window"
+                        );
+                        continue;
+                    }
                     let surface = named;
                     // A page's announcement, with what only this desktop knows of it: who it is to
                     // the sender, what the session calls the window, whose device it comes from, and
@@ -2844,6 +2854,26 @@ fn shares_of_unheard(
         .iter()
         .filter_map(|entry| window_of_node(&entry.scope))
         .any(|(_, tab)| !owners.contains_key(&peer_salt_of(tab)))
+}
+
+/// Whether the device `device` may change `workspace`: one of a member the workspace's policy lets
+/// edit, or one whose person it says nothing of (a workspace held only here, or a device it has not
+/// heard). A member narrowed to reading is streamed the windows other members share and sends
+/// nothing that would change the workspace: no window of its own, and no input into one.
+fn may_change(session: &DesktopHandle, sync: &Client, workspace: &str, device: EndpointId) -> bool {
+    let Some(person) = sync
+        .workspace_device(workspace, device)
+        .and_then(|heard| heard.user)
+    else {
+        return true;
+    };
+    let role = session.read(|tree| {
+        tree.workspaces
+            .iter()
+            .find(|held| held.policy.workspace == workspace)
+            .and_then(|held| held.policy.role_of(&person))
+    });
+    role.is_none_or(|role| tilo_desktop_model::commands::policy::writes(Some(role)))
 }
 
 /// A viewer's pointer, in this device's terms: the point on the picture it watches, in the layout
