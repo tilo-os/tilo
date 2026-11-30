@@ -27,8 +27,8 @@ use serde_json::{Value, json};
 use tilo_action_services::workspace_invocations::{self, Invocation};
 use tilo_actions::InvocationId;
 use tilo_actions::remote::{
-    InvocationReceipt, InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionMessage,
-    ResourceReadRequest,
+    ActionCallError, InvocationReceipt, InvokeArgument, InvokeRequest, ReceiptStatus,
+    RemoteActionMessage, ResourceReadRequest,
 };
 use tilolang_tilo::instance::Instance;
 use tilolang_tilo::runtime::platform::call_place;
@@ -110,6 +110,8 @@ struct Followed {
     waiting: bool,
     /// The views were told what was read last.
     told: bool,
+    /// The log said its last read answered no record: said once until one does.
+    unread_said: bool,
 }
 
 /// What a call in flight was for.
@@ -414,7 +416,7 @@ impl Invocations {
             if !self.reads.contains_key(correlation) {
                 return false;
             }
-            self.read(*correlation, result.as_ref().ok());
+            self.read(*correlation, result.as_ref());
             return true;
         }
         let receipt = match message {
@@ -474,7 +476,7 @@ impl Invocations {
     }
 
     /// Take the reading `result` of the invocation views read as `correlation` asked for.
-    fn read(&mut self, correlation: u64, result: Option<&String>) {
+    fn read(&mut self, correlation: u64, result: Result<&String, &ActionCallError>) {
         let Some(read) = self.reads.remove(&correlation) else {
             return;
         };
@@ -482,26 +484,18 @@ impl Invocations {
             return;
         };
         followed.waiting = false;
-        let Some(text) = result else {
-            // A read the dispatch refused says nothing of the invocation: it is read again when
-            // it is due.
-            tracing::debug!(%read, "an invocation's record was not read");
-            return;
-        };
-        let readings = match serde_json::from_str::<Value>(text) {
-            Ok(readings) => readings,
-            Err(why) => {
-                tracing::debug!(%read, %why, "an invocation's reading is not JSON");
-                return;
+        // What a view shows of an agent's turn and its steps comes from this read alone: one
+        // that is refused or reads nothing leaves the view without them, so it is said, once
+        // until a read answers again. It is read again when it is due.
+        let item = match reading(result) {
+            Ok(item) => {
+                followed.unread_said = false;
+                item
             }
-        };
-        let Some(value) = readings.pointer("/records/0/value").cloned() else {
-            return;
-        };
-        let item = match serde_json::from_value::<Invocation>(value) {
-            Ok(item) => item,
             Err(why) => {
-                tracing::debug!(%read, %why, "an invocation's reading is not one");
+                if !std::mem::replace(&mut followed.unread_said, true) {
+                    tracing::warn!(%read, %why, "an invocation a window shows was not read");
+                }
                 return;
             }
         };
@@ -556,6 +550,19 @@ fn invocation_in(read: &str) -> Option<InvocationId> {
                 None
             }
         })
+}
+
+/// The invocation a read's `result` answers, or why it answers none: refused, or no record.
+fn reading(result: Result<&String, &ActionCallError>) -> Result<Invocation, String> {
+    let text = result.map_err(|refused| format!("refused: {refused}"))?;
+    let readings = serde_json::from_str::<Value>(text)
+        .map_err(|why| format!("its reading is not JSON: {why}"))?;
+    let value = readings
+        .pointer("/records/0/value")
+        .cloned()
+        .ok_or_else(|| "it reads as no record".to_owned())?;
+    serde_json::from_value::<Invocation>(value)
+        .map_err(|why| format!("its reading is no invocation: {why}"))
 }
 
 /// `item`, the record of the invocation `id`, as a view reads it.
@@ -698,6 +705,20 @@ mod tests {
             ("Fake", "fake-model")
         );
         assert!((read.cost - 0.5).abs() < 1e-9, "{}", read.cost);
+    }
+
+    /// A read that answers no invocation says why: refused, or no record.
+    #[test]
+    fn a_read_that_answers_no_invocation_says_why() {
+        let refused = ActionCallError::NotPermitted;
+        assert!(reading(Err(&refused)).unwrap_err().starts_with("refused"));
+        let empty = json!({ "records": [] }).to_string();
+        assert_eq!(reading(Ok(&empty)).unwrap_err(), "it reads as no record");
+        let one = json!({ "records": [{ "value": { "action": "so.tilo.tasks#new_task" } }] });
+        assert_eq!(
+            reading(Ok(&one.to_string())).unwrap().action.as_deref(),
+            Some("so.tilo.tasks#new_task")
+        );
     }
 
     #[test]
