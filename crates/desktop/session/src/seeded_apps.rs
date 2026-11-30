@@ -275,7 +275,7 @@ fn seed_items() -> Option<usize> {
 /// here.
 fn told(mut service: ResourceService, device: Option<&str>) -> ResourceService {
     service.set_tell(Toolkit::new(
-        ui::notify::system(Some("so.tilo.session")),
+        tilo_process_services::notify::system(Some("so.tilo.session")),
         NOTICE_TAGS,
     ));
     if let Some(device) = device {

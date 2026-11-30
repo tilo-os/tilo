@@ -15,6 +15,8 @@ name = "video_picture"
 path = "src/lib.rs"
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
+tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 video-edit = { package = "tilo-video-edit", path = "../video-edit", default-features = false }
 # Decode and encode run through the system's GStreamer under `decode`/`gst`.
 media = { package = "tilo-media", path = "../tilo-media", default-features = false }

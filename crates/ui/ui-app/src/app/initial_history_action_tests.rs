@@ -201,7 +201,7 @@ tilo_test_env::scenario! {
         while !app.published_action_history_ready() {
             app.poll_and_apply_collab_events();
             assert!(
-                crate::time::now() < deadline,
+                tilo_process_services::time::now() < deadline,
                 "actual original history never applied"
             );
             std::thread::yield_now();
@@ -270,7 +270,7 @@ tilo_test_env::scenario! {
         while !app.published_action_history_ready() {
             app.poll_and_apply_collab_events();
             assert!(
-                crate::time::now() < deadline,
+                tilo_process_services::time::now() < deadline,
                 "actual original history never applied"
             );
             std::thread::yield_now();
@@ -372,7 +372,7 @@ tilo_test_env::scenario! {
         while !fixture.app.published_action_history_ready() {
             fixture.app.poll_and_apply_collab_events();
             assert!(
-                crate::time::now() < deadline,
+                tilo_process_services::time::now() < deadline,
                 "the actual two record histories never applied"
             );
             std::thread::yield_now();
@@ -430,7 +430,7 @@ tilo_test_env::scenario! {
 fn ordinary_native_pump_exports_admission_before_any_action() {
     const CHILD: &str = "TILO_ADMISSION_CHECKPOINT_CHILD";
     if let Ok(case) = std::env::var(CHILD) {
-        let diagnostics = &crate::process::environment().diagnostics;
+        let diagnostics = &tilo_process_services::process::environment().diagnostics;
         assert!(
             !diagnostics.presentation_profile,
             "this is not a synthetic scenario"
@@ -450,7 +450,7 @@ fn ordinary_native_pump_exports_admission_before_any_action() {
         while !app.published_action_history_ready() || !directory_answered(&app) {
             app.pump_collab_presence();
             assert!(
-                crate::time::now() < deadline,
+                tilo_process_services::time::now() < deadline,
                 "original socket-backed owner history never applied"
             );
             std::thread::yield_now();
@@ -540,7 +540,7 @@ fn accepted_delivery_is_refused_after_its_document_is_replaced() {
     let deadline = tilo_test_env::hang_deadline();
     while !app.published_action_history_ready() {
         app.pump_collab_presence();
-        assert!(crate::time::now() < deadline);
+        assert!(tilo_process_services::time::now() < deadline);
         std::thread::yield_now();
     }
     let invocation = uuid::Uuid::from_u128(21);
@@ -556,7 +556,7 @@ fn accepted_delivery_is_refused_after_its_document_is_replaced() {
         }) {
             break event;
         }
-        assert!(crate::time::now() < deadline);
+        assert!(tilo_process_services::time::now() < deadline);
         std::thread::yield_now();
     };
     // The window moves to another document generation before dispatch.
@@ -571,7 +571,7 @@ fn accepted_delivery_is_refused_after_its_document_is_replaced() {
     );
     while (fixture.updates)().is_empty() {
         app.pump_collab_presence();
-        assert!(crate::time::now() < deadline);
+        assert!(tilo_process_services::time::now() < deadline);
         std::thread::yield_now();
     }
     let updates = (fixture.updates)();
@@ -667,7 +667,10 @@ fn a_resolution_of_a_resource_still_being_read_is_answered_once_it_is_read() {
         let deadline = tilo_test_env::hang_deadline();
         while !app.published_action_history_ready() {
             app.poll_and_apply_collab_events();
-            assert!(crate::time::now() < deadline, "history never applied");
+            assert!(
+                tilo_process_services::time::now() < deadline,
+                "history never applied"
+            );
             std::thread::yield_now();
         }
         app.publish_action_surface();

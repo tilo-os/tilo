@@ -1376,7 +1376,7 @@ fn carried_formats(formats: &[String]) -> Vec<String> {
         .iter()
         .filter(|format| {
             !tilo_ui_base::dnd::is_file_mime(format)
-                && format.as_str() != ui::clipboard::SECRET_MIME
+                && format.as_str() != tilo_process_services::clipboard::SECRET_MIME
         })
         .take(MAX_CARRIED_OFFERS)
         .cloned()

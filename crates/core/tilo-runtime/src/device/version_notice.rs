@@ -224,21 +224,21 @@ mod tests {
                 // clamping. A line break may drop the space that ended it, so the banner may paint
                 // exactly one glyph fewer per extra line and not one more.
                 let painted = |width: f64| {
-                    let theme = ui::Theme::dark();
-                    let mut text = ui::TextRenderer::new();
+                    let theme = tilo_ui_base::Theme::dark();
+                    let mut text = tilo_ui_base::TextRenderer::new();
                     let height = ui::widget::Banner::height(&content, width, &mut text, &theme);
-                    let rect = ui::vello::kurbo::Rect::new(0.0, 0.0, width, height);
-                    let mut scene = ui::vello::Scene::new();
+                    let rect = tilo_ui_base::vello::kurbo::Rect::new(0.0, 0.0, width, height);
+                    let mut scene = tilo_ui_base::vello::Scene::new();
                     ui::widget::Banner::paint(
-                        &mut ui::paint::PaintCtx::new(
+                        &mut tilo_ui_base::paint::PaintCtx::new(
                             &mut scene,
-                            ui::vello::kurbo::Affine::IDENTITY,
+                            tilo_ui_base::vello::kurbo::Affine::IDENTITY,
                             &mut text,
                             &theme,
                         ),
                         rect,
                         &content,
-                        ui::vello::kurbo::Point::new(-1.0, -1.0),
+                        tilo_ui_base::vello::kurbo::Point::new(-1.0, -1.0),
                     );
                     let runs = &scene.encoding().resources.glyph_runs;
                     let glyphs = runs.iter().map(|run| run.glyphs.len()).sum::<usize>();

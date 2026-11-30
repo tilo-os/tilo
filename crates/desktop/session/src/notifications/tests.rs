@@ -496,7 +496,7 @@ tilo_test_env::scenario! {
         let banner = rig.banner();
         // Lay it on screen at one instant and look again once its time is up: the pass sees the
         // banner leave the stack with nobody having touched it.
-        let shown_at = ui::time::now();
+        let shown_at = tilo_process_services::time::now();
         rig.desktop.present(shown_at, &[banner.id], false);
         let ran_out = shown_at
             .checked_add(banner.dismiss_after + Duration::from_millis(1))

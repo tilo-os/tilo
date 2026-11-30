@@ -3,8 +3,8 @@ use tilo_actions::policy::{MemberAccess, Role, WorkspacePolicy};
 use tilo_member_types::{Acting, Actor, MemberId};
 use tilo_resource::Model;
 use tilo_ui_base::permissions::Verdicts;
-use ui_core::harness_device::HarnessDevice;
-use ui_core::resource::ResourceOwners;
+use ui_app::harness_device::HarnessDevice;
+use ui_app::resource::ResourceOwners;
 
 #[derive(Model, Default, Debug, Clone, PartialEq)]
 pub struct History {

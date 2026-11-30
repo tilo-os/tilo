@@ -9,7 +9,7 @@ use tilo_actions::remote::native_media::{Picture, PictureSource};
 use tilo_lock::MutexRecover as _;
 use vello::peniko::ImageData;
 
-use crate::wake::WakeHandle;
+use tilo_process_services::wake::WakeHandle;
 
 /// Coded pictures waiting for the decoder at most: past them a stream starts
 /// over at its next keyframe rather than fall further behind.
@@ -160,7 +160,7 @@ impl CallPictures {
         let work = Arc::clone(&self.work);
         let decoded = Arc::clone(&self.decoded);
         let wake = self.wake.clone();
-        if crate::background::Background::current()
+        if tilo_ui_base::background::Background::current()
             .spawn("call-pictures", move || decode(&work, &decoded, &wake))
             .is_err()
         {

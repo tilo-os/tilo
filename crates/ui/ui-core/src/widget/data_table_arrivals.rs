@@ -4,7 +4,7 @@
 use super::{Arrival, DataTableCore};
 
 impl DataTableCore {
-    pub(super) fn observe_arrivals(&mut self, now: crate::time::Instant) {
+    pub(super) fn observe_arrivals(&mut self, now: tilo_process_services::time::Instant) {
         let Some(model) = self.model.as_deref() else {
             return;
         };

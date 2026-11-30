@@ -2758,7 +2758,7 @@ impl Daemon {
         bound: Option<iroh::Endpoint>,
     ) -> io::Result<Self> {
         // Every listing it answers names its actions in the language its caller reads.
-        ui::i18n::install_resource_words();
+        tilo_ui_base::i18n::install_resource_words();
         // The calls the device took before this person's services ran: they answer them too, so
         // a founding call followed after they start reads its state where it was kept.
         let inherited = founding
@@ -8657,7 +8657,7 @@ impl ActionProvider for RuntimeActionProvider {
             // A look at one app names it; any other is a look at the apps.
             let app = query.provider.as_deref();
             let app = app.filter(|app| tilo_actions::remote::names_app(app));
-            voice.say(ui::step::lines::looking(app));
+            voice.say(tilo_ui_base::step::lines::looking(app));
         }
         if !self.seat_kept_from(caller) {
             return self.listing(caller, query);
@@ -8689,7 +8689,7 @@ impl ActionProvider for RuntimeActionProvider {
         }
         if let Some(voice) = &self.voice {
             let target = &request.target;
-            voice.say(ui::step::lines::doing(
+            voice.say(tilo_ui_base::step::lines::doing(
                 &target.provider,
                 &target.address.action,
                 None,

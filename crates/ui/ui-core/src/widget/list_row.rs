@@ -3679,7 +3679,9 @@ impl tilo_ui_base::widget::ResourceOperations for ListRow {
             ));
         }
         if let Some(below) = &self.below {
-            handlers.extend(crate::widget::resource_operation_handlers(&*below.element));
+            handlers.extend(tilo_ui_base::widget::resource_operation_handlers(
+                &*below.element,
+            ));
         }
         handlers
     }

@@ -54,7 +54,6 @@ SRCS = (
     crate("tilo-ui-conversation") / "src",
     crate("tilo-ui-keypad") / "src",
     crate("tilo-ui-timeline") / "src",
-    crate("tilo-ui-capture") / "src",
     crate("tilo-ui-video") / "src",
     crate("tilo-ui-secret") / "src",
     crate("tilo-ui-search") / "src",

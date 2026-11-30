@@ -21,9 +21,9 @@ use std::fmt::Write as _;
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use tilo_resource::{self, JsonSchema};
-use tilo_ui::vello::kurbo::{Affine, BezPath, Point, Rect};
-use tilo_ui::vello::peniko::Color;
 use usvg::roxmltree;
+use vello::kurbo::{Affine, BezPath, Point, Rect};
+use vello::peniko::Color;
 
 use crate::actions::{Draw, NewMark};
 use crate::media;

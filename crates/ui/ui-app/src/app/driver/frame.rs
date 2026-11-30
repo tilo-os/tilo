@@ -22,7 +22,7 @@ pub struct FrameSchedule {
     /// invocation, a presence change, a layout a row declaration asked for.
     pub queued_work: bool,
     pub needs_animation_frame: bool,
-    pub next_wake_deadline: Option<crate::time::Instant>,
+    pub next_wake_deadline: Option<tilo_process_services::time::Instant>,
 }
 
 /// Why a widget asks a live host for a frame (the driven app's frame requesters).
@@ -37,13 +37,14 @@ pub enum FrameDemand {
 /// The pace a capture presents frames at, and so the length of one frame of a
 /// capture's bound ([`capture_frames`]): a live window's 60 Hz, so a bound
 /// reads as the motion a person would have seen by then.
-pub const CAPTURE_FRAME_INTERVAL: crate::time::Duration = crate::time::Duration::from_millis(16);
+pub const CAPTURE_FRAME_INTERVAL: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_millis(16);
 
 /// The frames a capture bound of `bound` allows: the bound is counted in
 /// frames at [`CAPTURE_FRAME_INTERVAL`], never in the time the machine takes
 /// to draw them, so a loaded machine gets the frames an idle one does.
 #[must_use]
-pub fn capture_frames(bound: crate::time::Duration) -> u32 {
+pub fn capture_frames(bound: tilo_process_services::time::Duration) -> u32 {
     let interval = CAPTURE_FRAME_INTERVAL.as_micros().max(1);
     u32::try_from(bound.as_micros() / interval).unwrap_or(u32::MAX)
 }
@@ -64,6 +65,6 @@ pub struct FrameOutput<'a> {
     /// Independent continuous-update demand, even while pixels are clean.
     pub needs_animation_frame: bool,
     /// Earliest future update across the active presentation roots.
-    pub next_wake_deadline: Option<crate::time::Instant>,
+    pub next_wake_deadline: Option<tilo_process_services::time::Instant>,
     pub ime: Option<tilo_ui_base::ime::ImeWindowState>,
 }

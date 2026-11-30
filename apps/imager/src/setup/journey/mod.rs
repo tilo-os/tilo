@@ -296,7 +296,7 @@ pub(super) fn changes(
 
 /// The guided setup's window on `store`: the preview, and the USB media writer it hands the
 /// reviewed names to. Each keeps what it shows while the other one does.
-pub(crate) fn window(store: &Store, wake: &ui::WakeHandle, opened: Opened<'_>) -> Box<dyn Widget> {
+pub(crate) fn window(store: &Store, wake: &tilo_process_services::wake::WakeHandle, opened: Opened<'_>) -> Box<dyn Widget> {
     let media = tilo_ui_base::LocalState::new(false);
     let (store, wake) = (store.clone(), wake.clone());
     let preview_media = media.clone();

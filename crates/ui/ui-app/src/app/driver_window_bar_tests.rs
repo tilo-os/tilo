@@ -841,7 +841,7 @@ fn a_row_holding_the_bar_names_its_new_tab_and_opens_one() {
             "Design review",
             vec![
                 Box::new(crate::widget::Button::new("new", "New channel").on_open(|| {}))
-                    as crate::widget::Element,
+                    as tilo_ui_base::widget::Element,
             ],
         );
     let mut driver = Driver::for_root(
@@ -974,7 +974,7 @@ fn the_sidebar_rows_stand_under_the_windows_bar() {
         .collect();
     for (wide, high) in [(1280u32, 800u32), (390, 844)] {
         let shell = tilo_ui_nav::NavShell::new()
-            .sidebar(Box::new(NavList::new(sections.clone())) as crate::widget::Element)
+            .sidebar(Box::new(NavList::new(sections.clone())) as tilo_ui_base::widget::Element)
             .content(TestLeaf::fill("content").boxed().0)
             .sidebar_header("Settings", Vec::new())
             .content_header("Appearance", Vec::new());

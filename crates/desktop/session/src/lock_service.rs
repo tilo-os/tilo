@@ -44,7 +44,7 @@ pub struct Lock {
     /// What the screen asked beyond unlocking, oldest first.
     asked: Rc<RefCell<Vec<LockEffect>>>,
     /// The password was accepted, and when the screen started leaving.
-    dissolving: Rc<Cell<Option<ui::time::Instant>>>,
+    dissolving: Rc<Cell<Option<tilo_process_services::time::Instant>>>,
     /// The screen has finished leaving.
     gone: Rc<Cell<bool>>,
 }
@@ -92,7 +92,8 @@ impl Lock {
     /// [`Lock::left`].
     pub fn unlocked(&self) {
         self.gone.set(false);
-        self.dissolving.set(Some(ui::time::now()));
+        self.dissolving
+            .set(Some(tilo_process_services::time::now()));
         self.show(Shown {
             error: None,
             checking: false,
@@ -116,7 +117,7 @@ impl Lock {
             return false;
         };
         self.gone.get()
-            || ui::time::now()
+            || tilo_process_services::time::now()
                 .checked_duration_since(since)
                 .is_some_and(|leaving| leaving >= DISSOLVE_LIMIT)
     }

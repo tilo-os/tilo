@@ -4,9 +4,9 @@
 
 pub(crate) mod resource_trace;
 
-use crate::time::{Duration, Instant};
 use std::collections::VecDeque;
 use std::path::Path;
+use tilo_process_services::time::{Duration, Instant};
 use tilo_sort::CompactSort as _;
 use tilo_ui_base::{num::f32_of_f64, num::f64_of_u64, num::f64_of_usize, num::usize_of_f64};
 
@@ -103,7 +103,7 @@ impl InputPhaseClock {
 
     #[inline]
     pub fn start(&self) -> Option<Instant> {
-        self.enabled.then(crate::time::now)
+        self.enabled.then(tilo_process_services::time::now)
     }
 
     /// Attributes the time since `start` to `phase`.
@@ -334,7 +334,7 @@ struct HudLayout {
 impl FrameProfiler {
     fn new(hud: bool, dump: Option<DumpWriter>) -> Self {
         Self {
-            origin: crate::time::now(),
+            origin: tilo_process_services::time::now(),
             frame_index: 0,
             cur: FrameTiming::default(),
             pending_handle_event_us: 0,
@@ -350,12 +350,14 @@ impl FrameProfiler {
     /// per-frame dump (CSV when the path ends in `.csv`, JSON-lines otherwise); either alone enables
     /// profiling.
     pub fn from_env() -> Option<Self> {
-        Self::from_diagnostics(&crate::process::environment().diagnostics)
+        Self::from_diagnostics(&tilo_process_services::process::environment().diagnostics)
     }
 
     /// The profiler `diagnostics` asks for, if any: its HUD flag and dump path correspond to
     /// `TILO_PROFILE` and `TILO_PROFILE_OUT`.
-    pub fn from_diagnostics(diagnostics: &crate::process::RunnerDiagnostics) -> Option<Self> {
+    pub fn from_diagnostics(
+        diagnostics: &tilo_process_services::process::RunnerDiagnostics,
+    ) -> Option<Self> {
         let hud = diagnostics.profile_hud;
         let out = diagnostics.profile_out.as_deref();
         if !hud && out.is_none() {

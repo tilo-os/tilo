@@ -112,11 +112,11 @@ fn a_tree_row_open_in_its_place_hands_a_reader_what_it_holds() {
 /// holds them under the disclosure it offers.
 #[test]
 fn a_branch_on_its_way_offers_nothing_to_fold_until_it_arrives() {
-    use tilo_ui_app::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     use tilo_ui_app::widget::ListRow;
     use tilo_ui_base::{arriving::GRACE, arriving::MIN_SHOWN};
 
-    let t0 = tilo_ui_app::time::now();
+    let t0 = tilo_process_services::time::now();
     let ready = Rc::new(Cell::new(false));
     let model = ArrivingNested {
         rows: Nested {

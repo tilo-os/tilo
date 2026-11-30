@@ -4,7 +4,7 @@
 
 use winit::keyboard::{Key, NamedKey};
 
-use crate::time::Instant;
+use tilo_process_services::time::Instant;
 use tilo_ui_base::selection::KeySelection;
 use tilo_ui_base::{
     virtual_viewport::ScrollAlignment, virtual_viewport::ScrollMomentum,
@@ -90,7 +90,7 @@ impl<K: PartialEq> Clicks<K> {
     pub(crate) fn is_double(&self, key: &K) -> bool {
         self.last.as_ref().is_some_and(|(last, at)| {
             last == key
-                && crate::time::now().saturating_duration_since(*at)
+                && tilo_process_services::time::now().saturating_duration_since(*at)
                     < tilo_ui_base::gesture::multi_click_interval()
         })
     }
@@ -109,7 +109,7 @@ impl<K: PartialEq> Clicks<K> {
 
     /// Note a click on `key` that completes no double click itself.
     pub(crate) fn record(&mut self, key: K) {
-        self.last = Some((key, crate::time::now()));
+        self.last = Some((key, tilo_process_services::time::now()));
     }
 
     pub(crate) fn reset(&mut self) {

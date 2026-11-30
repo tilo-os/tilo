@@ -254,7 +254,7 @@ impl Session {
                         );
                         let face = tilo_session_client::presence::view(
                             0,
-                            ui::time::unix_now_ms(),
+                            tilo_process_services::time::unix_now_ms(),
                             &present.name,
                             [r, g, b],
                             line,
@@ -333,7 +333,7 @@ fn shell(
     Some(Box::new(ShellPresence {
         // The board numbers each view it says: this one only says what changed.
         seq: 0,
-        sent_at_ms: ui::time::unix_now_ms(),
+        sent_at_ms: tilo_process_services::time::unix_now_ms(),
         label: focus.label.clone(),
         agent: false,
         colour: focus.colour.clone(),

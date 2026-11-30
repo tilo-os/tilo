@@ -17,7 +17,7 @@ fn diff_pair() -> Json {
     json!({
         "left_label": "rate_limiter.rs (HEAD)",
         "left": "\
-use ui::time::Instant;
+use tilo_process_services::time::Instant;
 
 pub struct RateLimiter {
     capacity: u32,
@@ -31,7 +31,7 @@ impl RateLimiter {
         Self {
             capacity,
             tokens: capacity,
-            last: ui::time::now(),
+            last: tilo_process_services::time::now(),
             paused: false,
         }
     }
@@ -48,7 +48,7 @@ impl RateLimiter {
 ",
         "right_label": "rate_limiter.rs (working tree)",
         "right": "\
-use ui::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 
 pub struct RateLimiter {
     capacity: u32,
@@ -63,7 +63,7 @@ impl RateLimiter {
             capacity,
             tokens: capacity as f64,
             refill_per_sec,
-            last: ui::time::now(),
+            last: tilo_process_services::time::now(),
         }
     }
 
@@ -71,7 +71,7 @@ impl RateLimiter {
         let elapsed = self.last.elapsed().as_secs_f64();
         self.tokens = (self.tokens + elapsed * self.refill_per_sec)
             .min(self.capacity as f64);
-        self.last = ui::time::now();
+        self.last = tilo_process_services::time::now();
     }
 
     pub fn try_acquire(&mut self) -> bool {

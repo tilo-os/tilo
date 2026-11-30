@@ -130,7 +130,8 @@ impl Notices for Shown {
 
 /// Look again, past the pause the role keeps between two looks.
 fn look_again(mentions: &Mentions) {
-    let after = ui::time::now().checked_add(ui::time::Duration::from_secs(1));
+    let after = tilo_process_services::time::now()
+        .checked_add(tilo_process_services::time::Duration::from_secs(1));
     mentions.step_at(after.expect("a second after now"));
 }
 
@@ -366,7 +367,7 @@ tilo_test_env::scenario! {
         let device = Device::empty();
         let shown = Rc::new(Shown::default());
         let mentions = device.role(&shown);
-        let first = ui::time::now();
+        let first = tilo_process_services::time::now();
         let mut written = notebook("Ask @Bea", Some((4, 8, BEA)), ADA);
         device.writes(NOTES, NOTE, &mut written);
         mentions.step_at(first);
@@ -376,8 +377,8 @@ tilo_test_env::scenario! {
         written.splice_text(&block, 0, 0, "Please ").unwrap();
         written.commit();
         device.writes(NOTES, NOTE, &mut written);
-        mentions.step_at(first + ui::time::Duration::from_millis(10));
-        mentions.step_at(first + ui::time::Duration::from_millis(LOOK_EVERY_MS));
+        mentions.step_at(first + tilo_process_services::time::Duration::from_millis(10));
+        mentions.step_at(first + tilo_process_services::time::Duration::from_millis(LOOK_EVERY_MS));
         assert_eq!(shown.up.borrow().len(), 1, "one record, one notice");
     }
 
@@ -552,12 +553,12 @@ fn a_large_record_is_read_whole_only_for_the_change_that_mentions_the_person() {
         wake: None,
     });
     // Each look a second after the one before, past the pause the role keeps between looks.
-    let clock = std::cell::Cell::new(ui::time::now());
+    let clock = std::cell::Cell::new(tilo_process_services::time::now());
     let look = |mentions: &Mentions| {
         clock.set(
             clock
                 .get()
-                .checked_add(ui::time::Duration::from_secs(1))
+                .checked_add(tilo_process_services::time::Duration::from_secs(1))
                 .unwrap(),
         );
         mentions.step_at(clock.get());

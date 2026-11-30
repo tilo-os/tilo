@@ -211,7 +211,7 @@ fn dialogs<A: ResourceApp, H: Host>(app: &mut HeadlessApp<A, H>) -> usize {
     app.harness()
         .a11y_nodes()
         .iter()
-        .filter(|(_, node)| node.role() == ui_core::accesskit::Role::Dialog && !node.is_hidden())
+        .filter(|(_, node)| node.role() == ui_app::accesskit::Role::Dialog && !node.is_hidden())
         .count()
 }
 

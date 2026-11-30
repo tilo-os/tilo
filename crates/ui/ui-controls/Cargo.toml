@@ -38,7 +38,6 @@ tilo-platform-caps = { version = "0.1.0", path = "../../platform/tilo-platform-c
 tilo-local-identity = { version = "0.1.0", path = "../../platform/local-identity" }
 tilo-advisory-lock = { version = "0.1.0", path = "../../platform/advisory-lock" }
 tilo-spellcheck = { version = "0.1.0", path = "../spellcheck" }
-tilo-highlight = { version = "0.1.0", path = "../highlight" }
 tilo-highlight-grammars = { version = "0.1.0", path = "../highlight-grammars" }
 tilo-engine-loader = { version = "0.1.0", path = "../../core/engine-loader", optional = true }
 tilolang-lex = { version = "0.1.0", path = "../../lang/tilolang-lex" }

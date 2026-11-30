@@ -48,7 +48,9 @@ impl App {
     }
 
     fn consume_dev_checkpoint(&mut self) -> Option<crate::view::View> {
-        let dir = crate::process::environment().dev_session.clone()?;
+        let dir = tilo_process_services::process::environment()
+            .dev_session
+            .clone()?;
         let path = dir.join(CHECKPOINT_FILE);
         if !path.is_file() {
             return None;
@@ -97,7 +99,7 @@ const RELOAD_TIMINGS_SUFFIX: &str = ".timings.json";
 pub(crate) struct DevReloadTiming {
     pub library: std::path::PathBuf,
     /// When the event loop took the reload request.
-    pub received: crate::time::SystemTime,
+    pub received: tilo_process_services::time::SystemTime,
     /// Freezing the running app into `checkpoint.bin`.
     pub checkpoint: std::time::Duration,
     /// `dlopen` and symbol lookup.
@@ -114,11 +116,11 @@ impl DevReloadTiming {
     /// renderer and the time that frame was presented.
     pub(crate) fn record(
         &self,
-        submitted: crate::time::SystemTime,
-        presented: crate::time::SystemTime,
+        submitted: tilo_process_services::time::SystemTime,
+        presented: tilo_process_services::time::SystemTime,
     ) {
-        let unix_ms = |at: crate::time::SystemTime| {
-            at.duration_since(crate::time::UNIX_EPOCH)
+        let unix_ms = |at: tilo_process_services::time::SystemTime| {
+            at.duration_since(tilo_process_services::time::UNIX_EPOCH)
                 .map_or(0.0, |since| since.as_secs_f64() * 1000.0)
         };
         let ms = |duration: std::time::Duration| duration.as_secs_f64() * 1000.0;
@@ -176,7 +178,9 @@ pub(crate) fn install_dev_session_stop(proxy: winit::event_loop::EventLoopProxy<
     use std::io::Read as _;
     use std::os::fd::{AsFd as _, IntoRawFd as _};
     use std::os::unix::fs::FileTypeExt as _;
-    if crate::process::environment().dev_session.is_none()
+    if tilo_process_services::process::environment()
+        .dev_session
+        .is_none()
         || DEV_STOP_INSTALLED.swap(true, Ordering::Relaxed)
     {
         return;
@@ -280,7 +284,10 @@ pub(crate) fn reload_dev_locale_catalogs_from(dir: &std::path::Path) -> bool {
 
 #[cfg(feature = "native")]
 pub(crate) fn write_dev_checkpoint_now(app: &App) {
-    if let Some(dir) = crate::process::environment().dev_session.as_deref() {
+    if let Some(dir) = tilo_process_services::process::environment()
+        .dev_session
+        .as_deref()
+    {
         write_dev_checkpoint(app, dir);
     }
 }

@@ -100,7 +100,7 @@
 //!   persisted, never shared, never undone.
 //!   A surface whose window should reopen as it was left (the open note,
 //!   the caret) also provides
-//!   [`ApplicationViewState`](ui_core::application_view::ApplicationViewState):
+//!   [`ApplicationViewState`](ui_app::application_view::ApplicationViewState):
 //!   the root saves and restores it with the window.
 //! * **Launching on something** — a path or URL on the command line, a file
 //!   a host hands over — asks the app which record that is
@@ -137,7 +137,7 @@
 //!   [`ResourceEnv::launch_option`].
 //! * **A system surface** — the session's on-screen keyboard — declares its
 //!   window's role in [`ResourceApp::BEHAVIOUR`]
-//!   ([`WindowRole::InputSurface`](ui_core::application::WindowRole)): the
+//!   ([`WindowRole::InputSurface`](ui_app::application::WindowRole)): the
 //!   window announces the app's id to the compositor and no headless drive
 //!   operates it. The connections it serves the session through (an input
 //!   method, a virtual keyboard) are the surface's own, opened in a live run
@@ -146,7 +146,7 @@
 //!   its own — the app is the same component, on a record the host opens
 //!   for it, publishing into the host's palette and MCP server. What only
 //!   the host can provide (the session's process supervisor) it lends
-//!   ([`ProcessContext::lend`](ui_core::application::ProcessContext::lend)); the
+//!   ([`ProcessContext::lend`](ui_app::application::ProcessContext::lend)); the
 //!   view takes it with [`ResourceEnv::take_lent`] and otherwise uses its own.
 //! * **Who is editing** is [`ResourceEnv::me`] for the reader
 //!   of a view, and [`ActionCx::author`](tilo_resource::ActionCx::author)
@@ -369,11 +369,11 @@ mod share_link;
 mod stage;
 // The harnesses that stand in for a device run where the native presentation does.
 #[cfg(not(target_arch = "wasm32"))]
-pub use ui_core::harness_device;
+pub use ui_app::harness_device;
 mod surface;
 mod switch;
 // The test hosts discover native presentation, which the browser has not got.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-support")))]
 pub mod testing;
 mod text;
 mod upkeep;
@@ -433,8 +433,8 @@ pub use stage::{stage, time_frames};
 pub use surface::{ResourceSelection, ResourceSurface, SurfaceCx};
 pub use text::{EditsText, TextControl};
 pub use tilo_resource::{Effect, NoEffect};
-pub use ui_core::resource::{chain_of_resource_id, chain_resource_id};
-pub use ui_core::{settings_device::read_settings_on, settings_device::settings_device};
+pub use ui_app::resource::{chain_of_resource_id, chain_resource_id};
+pub use ui_app::{settings_device::read_settings_on, settings_device::settings_device};
 pub use upkeep::Upkeep;
 pub use view::{Bindable, EffectsHandle, Mounts, ViewCx};
 pub use window_bar::{Binding, Choice, WindowBar};

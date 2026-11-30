@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
-use ui_core::background::Pumped;
-use ui_core::time::Duration;
+use ui_app::background::Pumped;
+use ui_app::time::Duration;
 
 use super::*;
 

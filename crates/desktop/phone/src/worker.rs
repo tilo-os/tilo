@@ -83,7 +83,7 @@ fn mount() {
     static MOUNTED: std::sync::Once = std::sync::Once::new();
     MOUNTED.call_once(|| {
         tilo_runtime::device::capabilities::mount(capabilities(
-            ui::process::current().notifications,
+            tilo_process_services::process::current().notifications,
         ));
     });
 }
@@ -92,7 +92,7 @@ fn mount() {
 /// moments its apps land on this phone are armed with.
 #[must_use]
 pub fn capabilities(
-    alarms: Arc<dyn ui::notify::Notifier>,
+    alarms: Arc<dyn tilo_process_services::notify::Notifier>,
 ) -> tilo_runtime::device::capabilities::Capabilities {
     tilo_runtime::device::capabilities::Capabilities {
         alarms: Some(alarms),

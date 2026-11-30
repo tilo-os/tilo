@@ -10,10 +10,7 @@ use winit::event::WindowEvent;
 use super::{CONTROL_PX, Part, SECTION_GAP, ToolbarRow, Widget};
 use crate::widget::reaction_strip::{self, ReactionStrip, StripMetrics};
 use tilo_ui::{widget::emoji_picker::EmojiPicker, widget::emoji_picker::PickerEvent};
-use tilo_ui::{
-    window_toolbar::ToolbarEvent, window_toolbar::ToolbarReaction, window_toolbar::WindowToolbar,
-    window_toolbar::reaction_action,
-};
+use tilo_ui::{window_toolbar::ToolbarEvent, window_toolbar::ToolbarReaction, window_toolbar::WindowToolbar, window_toolbar::reaction_action};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;

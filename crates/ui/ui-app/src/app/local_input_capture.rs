@@ -52,8 +52,8 @@ struct PendingCapture {
     /// The published surface a capture made under a stale one is reported
     /// against, held until its outcome is known.
     _pin: Option<Rc<action_directory_snapshot::LocalDocumentDirectoryPin>>,
-    retry_at: crate::time::Instant,
-    retry_delay: crate::time::Duration,
+    retry_at: tilo_process_services::time::Instant,
+    retry_delay: tilo_process_services::time::Duration,
 }
 
 impl LocalInputCapture {
@@ -64,7 +64,7 @@ impl LocalInputCapture {
         route: ::collaboration::RouteSpec,
         capture: crate::local_document_action::CapturedAction,
         lease: crate::local_document_action::Lease,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
     ) {
         let mut request_id = capture.invocation.as_u64_pair().0;
         while self.pending.contains_key(&request_id) {
@@ -78,7 +78,7 @@ impl LocalInputCapture {
                 _lease: lease,
                 _pin: None,
                 retry_at: now,
-                retry_delay: crate::time::Duration::from_secs(1),
+                retry_delay: tilo_process_services::time::Duration::from_secs(1),
             },
         );
     }
@@ -91,7 +91,7 @@ impl LocalInputCapture {
     #[cfg(test)]
     pub(super) fn retry_now(&mut self) {
         for pending in self.pending.values_mut() {
-            pending.retry_at = crate::time::now();
+            pending.retry_at = tilo_process_services::time::now();
         }
     }
 
@@ -349,7 +349,7 @@ impl App {
             self.local_input_capture_failed("local input has no published action route");
         }
         let mut failures = Vec::new();
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         let queues: Vec<_> = self
             .local_input_capture
             .queues
@@ -410,7 +410,7 @@ impl App {
                             .manager
                             .connection_snapshot(&pending.route)
                 {
-                    pending.retry_at = now + crate::time::Duration::from_secs(30);
+                    pending.retry_at = now + tilo_process_services::time::Duration::from_secs(30);
                     // Never reported on another connection's authority: this
                     // change cannot be saved to the history from here.
                     failures.push(
@@ -430,13 +430,15 @@ impl App {
                 // The transport owns a four-second RPC deadline. Do not
                 // enqueue another report behind an ordinary in-flight call.
                 let wait = if result.is_ok() {
-                    pending.retry_delay.max(crate::time::Duration::from_secs(5))
+                    pending
+                        .retry_delay
+                        .max(tilo_process_services::time::Duration::from_secs(5))
                 } else {
                     pending.retry_delay
                 };
                 pending.retry_at = now + wait;
-                pending.retry_delay =
-                    (pending.retry_delay * 2).min(crate::time::Duration::from_secs(30));
+                pending.retry_delay = (pending.retry_delay * 2)
+                    .min(tilo_process_services::time::Duration::from_secs(30));
                 if let Err(error) = result {
                     if is_connection_without_reports(&error) {
                         reports_nothing.push(*request_id);
@@ -482,7 +484,7 @@ impl App {
     /// known, so it is reported against that one. A change whose action that
     /// surface no longer offers is refused by the broker, and the person is
     /// told then; until a surface can be pinned, nothing is said.
-    fn fill_pending_revisions(&mut self, now: crate::time::Instant) {
+    fn fill_pending_revisions(&mut self, now: tilo_process_services::time::Instant) {
         if !self
             .local_input_capture
             .pending
@@ -528,7 +530,9 @@ impl App {
         }
     }
 
-    pub(super) fn local_input_capture_deadline(&self) -> Option<crate::time::Instant> {
+    pub(super) fn local_input_capture_deadline(
+        &self,
+    ) -> Option<tilo_process_services::time::Instant> {
         self.collaboration
             .manager
             .is_connected()
@@ -672,7 +676,7 @@ impl App {
                 .entry(route.clone())
                 .or_default()
                 .restore_lease(&capture, None)?;
-            history.hold(route, capture, lease, crate::time::now());
+            history.hold(route, capture, lease, tilo_process_services::time::now());
         }
         Ok(())
     }

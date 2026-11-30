@@ -404,8 +404,8 @@ fn a_property_list_action_carries_its_press_across_a_rebuild() {
 #[test]
 fn a_property_value_copy_carries_its_press_across_a_rebuild() {
     use tilo_ui_app::widget::PropertyValue;
-    let services = tilo_ui_app::process::ProcessServices::null();
-    let _host = tilo_ui_app::process::enter(&services);
+    let services = tilo_process_services::process::ProcessServices::null();
+    let _host = tilo_process_services::process::enter(&services);
     // Each generation shows its own value; the copied one says which ran.
     let build: Build = |_, generation| {
         Box::new(

@@ -2,7 +2,7 @@
 use super::*;
 use tilo_action_policy::Role;
 use tilo_app_test_host::TestApp;
-use ui_core::automerge::transaction::Transactable;
+use ui_app::automerge::transaction::Transactable;
 
 fn review(app: &mut TestApp<BoardApp>, version: &str, paths: &[String]) -> Value {
     app.call(
@@ -35,7 +35,7 @@ tilo_test_env::scenario! {
         // Deliberately omitted from the app's typed read adapter.
         app.merge_peer_edit(|doc| {
             doc.put(
-                ui_core::automerge::ROOT,
+                ui_app::automerge::ROOT,
                 "private-raw-key",
                 "do-not-disclose",
             )

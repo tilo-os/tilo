@@ -80,7 +80,7 @@ fn twins(
     let (mut culled_scene, mut full_scene) = (Scene::new(), Scene::new());
     // The twins see one clock, a frame at 120 Hz apart: what moves with
     // time (a bar fading in, a glide) stands the same in both.
-    let start = crate::time::now();
+    let start = tilo_process_services::time::now();
     let clock = |tick: u64| start + std::time::Duration::from_nanos(tick * FRAME_NS);
     let mut tick = 0;
     for at in 0..6 {

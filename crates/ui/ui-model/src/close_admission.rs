@@ -138,7 +138,7 @@ pub struct Admission {
     pub save_local: Option<tilo_actions::InvocationId>,
     pub save_broker_request: Option<u64>,
     pub save_broker_id: Option<tilo_actions::InvocationId>,
-    pub save_poll_at: tilo_ui::time::Instant,
+    pub save_poll_at: tilo_process_services::time::Instant,
     pub save_waiting: bool,
     pub save_result: Option<Result<(), String>>,
     pub leaving: Leaving,
@@ -167,7 +167,7 @@ impl Default for Admission {
             save_local: None,
             save_broker_request: None,
             save_broker_id: None,
-            save_poll_at: tilo_ui::time::now(),
+            save_poll_at: tilo_process_services::time::now(),
             save_waiting: false,
             save_result: None,
             leaving: Leaving::Staying,
@@ -322,11 +322,11 @@ pub fn retry_reports(reports: &mut [crate::application::ComponentCloseReport]) -
 
 #[cfg(feature = "native")]
 pub fn wake_deadline(
-    scheduled: Option<tilo_ui::time::Instant>,
+    scheduled: Option<tilo_process_services::time::Instant>,
     waiting: bool,
-    now: tilo_ui::time::Instant,
-) -> Option<tilo_ui::time::Instant> {
-    let close = waiting.then(|| now + tilo_ui::time::Duration::from_millis(100));
+    now: tilo_process_services::time::Instant,
+) -> Option<tilo_process_services::time::Instant> {
+    let close = waiting.then(|| now + tilo_process_services::time::Duration::from_millis(100));
     scheduled.into_iter().chain(close).min()
 }
 
@@ -336,10 +336,10 @@ mod tests {
     #[test]
     fn close_admission_keeps_deadlines_and_refuses_stale_session_closes() {
         {
-            let now = tilo_ui::time::now();
-            let close = now + tilo_ui::time::Duration::from_millis(100);
+            let now = tilo_process_services::time::now();
+            let close = now + tilo_process_services::time::Duration::from_millis(100);
             assert_eq!(wake_deadline(None, true, now), Some(close));
-            let sooner = now + tilo_ui::time::Duration::from_millis(10);
+            let sooner = now + tilo_process_services::time::Duration::from_millis(10);
             assert_eq!(wake_deadline(Some(sooner), true, now), Some(sooner));
             assert_eq!(wake_deadline(None, false, now), None);
         }

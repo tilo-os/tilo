@@ -249,7 +249,7 @@ fn presence_frame(
         layer,
         Affine::scale(PRESENCE_SCALE),
         PRESENCE_WINDOW,
-        crate::time::now(),
+        tilo_process_services::time::now(),
     )?;
     let mut regions = widget.to_vec();
     submit_presence_damage(

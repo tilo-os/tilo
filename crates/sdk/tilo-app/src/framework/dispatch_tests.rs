@@ -1,5 +1,5 @@
 use super::*;
-use ui_core::automerge::{AutoCommit, ROOT, ReadDoc, transaction::Transactable};
+use ui_app::automerge::{AutoCommit, ROOT, ReadDoc, transaction::Transactable};
 
 thread_local! {
     static ENCODINGS: Cell<usize> = const { Cell::new(0) };
@@ -77,7 +77,7 @@ tilo_test_env::scenario! {
     {
         let dispatcher = Dispatcher::<Document>::new("test.dispatch", "body", false, Some(&MemberId::person("author")));
         let mut doc = AutoCommit::new();
-        let queue = ui_core::local_document_action::Queue::new();
+        let queue = ui_app::local_document_action::Queue::new();
         let _input = queue.enter("published-revision".into());
         // No drain, admission or host response occurs between these real SDK
         // edits. Every one lands; those beyond the queue's workspace go unreported.
@@ -114,7 +114,7 @@ tilo_test_env::scenario! {
 
     phase standalone_dispatch_before_after_timing_distribution;
     {
-        let _nonlocal = ui_core::local_document_action::suspend();
+        let _nonlocal = ui_app::local_document_action::suspend();
         let mut before = Vec::new();
         let mut after = Vec::new();
         // Reproduce the removed eager Invoke construction, not an old binary.
@@ -171,7 +171,7 @@ tilo_test_env::scenario! {
 
     phase standalone_immediate_dispatch_has_no_capture_encoding;
     {
-        let _nonlocal = ui_core::local_document_action::suspend();
+        let _nonlocal = ui_app::local_document_action::suspend();
         let dispatcher = Dispatcher::<Document>::new("test.dispatch", "body", false, Some(&MemberId::person("author")));
         let mut doc = AutoCommit::new();
         ENCODINGS.with(|count| count.set(0));
@@ -180,9 +180,9 @@ tilo_test_env::scenario! {
             .unwrap();
         assert_eq!(ENCODINGS.with(Cell::get), 1, "only the executor encodes");
         assert_eq!(doc.get(ROOT, "value").unwrap().unwrap().0.as_u64(), Some(7));
-        assert!(!ui_core::local_document_action::has_invocation());
+        assert!(!ui_app::local_document_action::has_invocation());
 
-        let queue = ui_core::local_document_action::Queue::new();
+        let queue = ui_app::local_document_action::Queue::new();
         let _input = queue.enter("published-revision".into());
         dispatcher
             .apply_now(&mut Edits::lend(&mut doc), &Put(8))

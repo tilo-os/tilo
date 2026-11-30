@@ -4,9 +4,9 @@
 //! A launch names things beside the app: a file a person opened with it, the
 //! paths or URLs of its command line. The app answers in two steps, each
 //! through a concept it already has. Which record the launch opens is a
-//! [`DocumentId`](ui_core::resource::DocumentId)
+//! [`DocumentId`](ui_app::resource::DocumentId)
 //! ([`ResourceApp::launch_resource`](super::ResourceApp::launch_resource)): the
-//! file's own record ([`DocumentId::identify_file`](ui_core::resource::DocumentId::identify_file)),
+//! file's own record ([`DocumentId::identify_file`](ui_app::resource::DocumentId::identify_file)),
 //! a record derived from it, a minted one. What the launch then does in that
 //! record is the resource's actions
 //! ([`ResourceApp::launch`](super::ResourceApp::launch)), submitted through
@@ -21,7 +21,7 @@
 //! views and surfaces read them where they set themselves up
 //! ([`ResourceEnv::launch_option`](super::ResourceEnv::launch_option)).
 
-use ui_core::application::{LaunchOption, OpenFile, PlaybackHandoff};
+use ui_app::application::{LaunchOption, OpenFile, PlaybackHandoff};
 
 /// What a launch handed the app: the arguments of its command line or of an
 /// "open with" (paths, URLs), the app's own options it named, the file a
@@ -183,11 +183,11 @@ pub struct Helper {
 /// [`ResourceEnv::open_here`](super::ResourceEnv::open_here) does, kept by a custom
 /// surface for the input that later asks for it (a file chosen in a picker).
 #[derive(Clone)]
-pub struct OpenHere(std::rc::Rc<dyn Fn(Vec<String>) -> ui_core::application::ReplacementOutcome>);
+pub struct OpenHere(std::rc::Rc<dyn Fn(Vec<String>) -> ui_app::application::ReplacementOutcome>);
 
 impl OpenHere {
     pub(crate) fn new(
-        open: impl Fn(Vec<String>) -> ui_core::application::ReplacementOutcome + 'static,
+        open: impl Fn(Vec<String>) -> ui_app::application::ReplacementOutcome + 'static,
     ) -> Self {
         Self(std::rc::Rc::new(open))
     }
@@ -197,7 +197,7 @@ impl OpenHere {
     /// answers whether the window shows it, or why not — the record is
     /// unavailable, the file unreadable — so the asker can answer the
     /// operation that asked and tell the person.
-    pub fn open(&self, arguments: &[String]) -> ui_core::application::ReplacementOutcome {
+    pub fn open(&self, arguments: &[String]) -> ui_app::application::ReplacementOutcome {
         (self.0)(arguments.to_vec())
     }
 }

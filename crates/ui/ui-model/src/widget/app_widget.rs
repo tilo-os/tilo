@@ -306,7 +306,7 @@ mod component_adapter {
 
     use crate::application::AppComponent;
     use crate::widget::IconDescriptor;
-    use tilo_ui::time::Instant;
+    use tilo_process_services::time::Instant;
     use tilo_ui_base::widget::DrawChild;
     use tilo_ui_base::widget::Widget;
     use tilo_ui_base::{
@@ -432,7 +432,7 @@ mod component_adapter {
             let Ok(_entry) = binding.enter() else {
                 return false;
             };
-            let now = tilo_ui::time::now();
+            let now = tilo_process_services::time::now();
             if Self::busy(root) || root.next_wake_deadline().is_some_and(|due| due <= now) {
                 return false;
             }

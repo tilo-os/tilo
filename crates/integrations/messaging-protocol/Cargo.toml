@@ -13,6 +13,7 @@ whatsapp-sdk = ["dep:whatsapp-rust", "dep:tokio", "dep:futures-util", "dep:reqwe
 sms-dbus = ["dep:zbus", "dep:tokio", "dep:jiff", "dep:futures-util"]
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
 tilo-messaging = { path = "../tilo-messaging", optional = true }
 tilo-contact-directory = { path = "../../core/tilo-contact-directory", optional = true }
 tilo-resource = { path = "../../core/tilo-resource", optional = true }

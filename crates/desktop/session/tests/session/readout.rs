@@ -11,14 +11,17 @@ use super::*;
 /// happen at one reading of the clock, so the readout the key raised is the one read.
 #[track_caller]
 pub(super) fn readout_saying(session: &mut Session, words: &str) -> String {
-    ui::time::testing::with_monotonic_time(ui::time::now(), || {
-        pump(session, &mut [], |session, _| {
-            session
-                .accessible_labels()
-                .iter()
-                .any(|label| label.contains(words))
-        });
-    });
+    tilo_process_services::time::testing::with_monotonic_time(
+        tilo_process_services::time::now(),
+        || {
+            pump(session, &mut [], |session, _| {
+                session
+                    .accessible_labels()
+                    .iter()
+                    .any(|label| label.contains(words))
+            });
+        },
+    );
     session
         .accessible_labels()
         .iter()

@@ -43,7 +43,7 @@ fn area(chosen: &Rc<RefCell<Vec<String>>>) -> ContextMenuArea {
 
 fn frames(app: &mut App) {
     for _ in 0..4 {
-        let mut scene = crate::vello::Scene::new();
+        let mut scene = tilo_ui_base::vello::Scene::new();
         if !app.surface_frame(&Window, &mut scene) || !app.unsettled() {
             break;
         }

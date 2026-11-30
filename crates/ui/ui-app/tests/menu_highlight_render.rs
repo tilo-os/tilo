@@ -134,7 +134,7 @@ impl Rendered {
     }
 
     fn dump(&self, name: &str) {
-        let Ok(dir) = tilo_ui_app::env::var("TILO_UI_SCREENSHOT_DIR") else {
+        let Ok(dir) = tilo_process_services::env::var("TILO_UI_SCREENSHOT_DIR") else {
             return;
         };
         std::fs::create_dir_all(&dir).unwrap();

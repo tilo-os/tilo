@@ -12,8 +12,8 @@
 
 use std::collections::BTreeMap;
 
-use ui_core::accesskit::Role;
-use ui_core::launch::LaunchError;
+use ui_app::accesskit::Role;
+use ui_app::launch::LaunchError;
 
 use super::HeadlessApp;
 use crate::framework::app::ResourceApp;
@@ -33,7 +33,7 @@ pub struct Report {
     /// Each named scope's total time (ns) and calls over every step.
     phases: BTreeMap<&'static str, (u128, usize)>,
     /// The frame passes the steps ran.
-    frames: Vec<ui_core::profiling::FrameTiming>,
+    frames: Vec<ui_app::profiling::FrameTiming>,
 }
 
 impl Report {
@@ -117,7 +117,7 @@ impl Report {
         );
         let frames = self.frames.len();
         let steps = u64::try_from(self.samples.len().max(1)).unwrap_or(1);
-        let per_step = |pass: fn(&ui_core::profiling::FrameTiming) -> u64| {
+        let per_step = |pass: fn(&ui_app::profiling::FrameTiming) -> u64| {
             self.frames
                 .iter()
                 .map(pass)
@@ -166,18 +166,18 @@ fn quantile(samples: &[u64], q: f64) -> u64 {
 
 /// The two clocks a step is read on, started together: wall time, what the
 /// step took, and the measuring thread's CPU time, what it cost that thread
-/// ([`ui_core::rt::thread_cpu_time`]; wall time where the platform keeps no
+/// ([`ui_app::rt::thread_cpu_time`]; wall time where the platform keeps no
 /// per-thread clock).
 struct Clocks {
-    wall: ui_core::time::Instant,
+    wall: ui_app::time::Instant,
     cpu: Option<std::time::Duration>,
 }
 
 impl Clocks {
     fn start() -> Self {
         Self {
-            cpu: ui_core::rt::thread_cpu_time(),
-            wall: ui_core::time::now(),
+            cpu: ui_app::rt::thread_cpu_time(),
+            wall: ui_app::time::now(),
         }
     }
 
@@ -186,7 +186,7 @@ impl Clocks {
         let wall = self.wall.elapsed();
         let cpu = self
             .cpu
-            .zip(ui_core::rt::thread_cpu_time())
+            .zip(ui_app::rt::thread_cpu_time())
             .map_or(wall, |(start, now)| now.saturating_sub(start));
         let us =
             |elapsed: std::time::Duration| u64::try_from(elapsed.as_micros()).unwrap_or(u64::MAX);
@@ -567,10 +567,10 @@ pub fn scroll<A: ResourceApp>(app: &mut HeadlessApp<A>, at: (f64, f64), steps: u
 /// window runs them at the display's rate. Flings until `frames` glide
 /// frames are measured or `flings` gestures stopped gliding.
 pub fn glide<A: ResourceApp>(app: &mut HeadlessApp<A>, at: (f64, f64), frames: usize) -> Report {
-    use ui_core::winit::event::{MouseScrollDelta, TouchPhase, WindowEvent};
+    use ui_app::winit::event::{MouseScrollDelta, TouchPhase, WindowEvent};
     let wheel = |phase: TouchPhase, dy: f64| WindowEvent::MouseWheel {
-        device_id: ui_core::winit::event::DeviceId::dummy(),
-        delta: MouseScrollDelta::PixelDelta(ui_core::winit::dpi::PhysicalPosition::new(0.0, dy)),
+        device_id: ui_app::winit::event::DeviceId::dummy(),
+        delta: MouseScrollDelta::PixelDelta(ui_app::winit::dpi::PhysicalPosition::new(0.0, dy)),
         phase,
     };
     app.harness()
@@ -601,7 +601,7 @@ pub fn glide<A: ResourceApp>(app: &mut HeadlessApp<A>, at: (f64, f64), frames: u
             }
             report.record(&start, scopes);
             // The glide advances on the toolkit's clock: a frame's worth.
-            let _ = ui_core::rt::sleep_thread(std::time::Duration::from_millis(4));
+            let _ = ui_app::rt::sleep_thread(std::time::Duration::from_millis(4));
         }
         if report.samples.len() >= frames {
             break;
@@ -766,9 +766,9 @@ fn targets_with_area<A: ResourceApp>(
 }
 
 /// What one pointer sweep over a window's sidebar cost and repainted, as a
-/// window of its own runs it: the real [`ui_core::App`] fed each motion
-/// through [`ui_core::App::surface_input`] and painted by
-/// [`ui_core::App::surface_frame_with_damage`], which decides what the
+/// window of its own runs it: the real [`ui_app::App`] fed each motion
+/// through [`ui_app::App::surface_input`] and painted by
+/// [`ui_app::App::surface_frame_with_damage`], which decides what the
 /// window submits.
 #[cfg(feature = "native")]
 pub struct Sweep {
@@ -787,10 +787,10 @@ pub struct SweepStep {
     pub to: String,
     /// Where the two rows are, in logical pixels: what a hover change has
     /// to repaint.
-    pub rows: [ui_core::vello::kurbo::Rect; 2],
+    pub rows: [ui_app::vello::kurbo::Rect; 2],
     /// What the frames after the motion damaged, or why they repainted the
     /// window whole.
-    pub damage: Result<Vec<ui_core::vello::kurbo::Rect>, &'static str>,
+    pub damage: Result<Vec<ui_app::vello::kurbo::Rect>, &'static str>,
     /// The motion left a sync or a layout for the frame to run.
     pub unsettled: bool,
 }
@@ -803,7 +803,7 @@ impl SweepStep {
     #[must_use]
     pub fn damaged_area(&self) -> f64 {
         let window =
-            ui_core::vello::kurbo::Rect::new(0.0, 0.0, f64::from(YOGA.0), f64::from(YOGA.1));
+            ui_app::vello::kurbo::Rect::new(0.0, 0.0, f64::from(YOGA.0), f64::from(YOGA.1));
         match &self.damage {
             Ok(rects) => rects.iter().map(|rect| rect.intersect(window).area()).sum(),
             // A frame that cannot say where it repainted counts as the whole
@@ -817,10 +817,7 @@ impl SweepStep {
     /// The logical pixels of the two rows the hover moved between.
     #[must_use]
     pub fn rows_area(&self) -> f64 {
-        self.rows
-            .iter()
-            .map(ui_core::vello::kurbo::Rect::area)
-            .sum()
+        self.rows.iter().map(ui_app::vello::kurbo::Rect::area).sum()
     }
 }
 
@@ -862,7 +859,7 @@ impl Sweep {
     pub fn assert_each_hover_repaints_only_its_rows(&self) {
         for step in &self.steps {
             let rows = step.rows.map(|row| row.inflate(2.0, 2.0));
-            let allowed: f64 = rows.iter().map(ui_core::vello::kurbo::Rect::area).sum();
+            let allowed: f64 = rows.iter().map(ui_app::vello::kurbo::Rect::area).sum();
             assert!(
                 step.damaged_area() <= allowed,
                 "{}: hovering from {:?} to {:?} repainted {:.0}px, more than its two rows' {allowed:.0}px: {:?}",
@@ -896,15 +893,15 @@ impl Sweep {
 struct SweepSurface;
 
 #[cfg(feature = "native")]
-impl ui_core::app::AppSurface for SweepSurface {
+impl ui_app::app::AppSurface for SweepSurface {
     fn scale_factor(&self) -> f64 {
         1.0
     }
-    fn inner_size(&self) -> ui_core::winit::dpi::PhysicalSize<u32> {
-        ui_core::winit::dpi::PhysicalSize::new(YOGA.0, YOGA.1)
+    fn inner_size(&self) -> ui_app::winit::dpi::PhysicalSize<u32> {
+        ui_app::winit::dpi::PhysicalSize::new(YOGA.0, YOGA.1)
     }
     fn request_redraw(&self) {}
-    fn set_cursor(&self, _: ui_core::winit::window::CursorIcon) {}
+    fn set_cursor(&self, _: ui_app::winit::window::CursorIcon) {}
 }
 
 /// Sweep the pointer over the sidebar rows (`TreeItem`s) of the
@@ -924,7 +921,7 @@ pub fn sidebar_sweep<A: ResourceApp>(rounds: usize) -> Result<Sweep, LaunchError
 /// The sidebar rows (`TreeItem`s) the window shows inside [`YOGA`],
 /// by name, with their bounds.
 #[cfg(feature = "native")]
-fn sidebar_rows(app: &ui_core::App) -> Vec<(String, ui_core::vello::kurbo::Rect)> {
+fn sidebar_rows(app: &ui_app::App) -> Vec<(String, ui_app::vello::kurbo::Rect)> {
     let (width, height) = (f64::from(YOGA.0), f64::from(YOGA.1));
     app.semantic_tree()
         .iter()
@@ -946,9 +943,9 @@ fn sidebar_rows(app: &ui_core::App) -> Vec<(String, ui_core::vello::kurbo::Rect)
 /// left work to settle, as a window runs frames until it rests.
 #[cfg(feature = "native")]
 fn sweep_frame(
-    app: &mut ui_core::App,
-    scene: &mut ui_core::vello::Scene,
-    damage: &mut ui_core::app::SurfaceDamage,
+    app: &mut ui_app::App,
+    scene: &mut ui_app::vello::Scene,
+    damage: &mut ui_app::app::SurfaceDamage,
 ) {
     for _ in 0..3 {
         scene.reset();
@@ -970,16 +967,16 @@ fn sweep_frame(
 )]
 fn sweep_rest(
     label: &str,
-    app: &mut ui_core::App,
-    scene: &mut ui_core::vello::Scene,
-    damage: &mut ui_core::app::SurfaceDamage,
+    app: &mut ui_app::App,
+    scene: &mut ui_app::vello::Scene,
+    damage: &mut ui_app::app::SurfaceDamage,
 ) {
     // A window whose model wakes it for every frame never rests: that is
     // the finding, not something to measure hovers over. Work the window
     // says will change what it shows (a scan whose networks replace
     // "Scanning…") belongs to no motion either: it is waited out, as a
     // capture waits for it, so it never lands inside a measured hover.
-    let background = ui_core::background::Background::current();
+    let background = ui_app::background::Background::current();
     for _ in 0..10_000 {
         if app.wake_pending() {
             sweep_frame(app, scene, damage);
@@ -990,9 +987,9 @@ fn sweep_rest(
             return;
         }
         // Until the work's thread wakes the window with its answer.
-        let slice = ui_core::time::now()
-            .checked_add(ui_core::time::Duration::from_millis(1))
-            .unwrap_or_else(ui_core::time::now);
+        let slice = ui_app::time::now()
+            .checked_add(ui_app::time::Duration::from_millis(1))
+            .unwrap_or_else(ui_app::time::now);
         background.park(slice);
     }
     panic!(
@@ -1004,10 +1001,10 @@ fn sweep_rest(
 /// Whether the motion left a sync or a layout for them.
 #[cfg(feature = "native")]
 fn sweep_motion(
-    app: &mut ui_core::App,
-    scene: &mut ui_core::vello::Scene,
-    damage: &mut ui_core::app::SurfaceDamage,
-    to: &(String, ui_core::vello::kurbo::Rect),
+    app: &mut ui_app::App,
+    scene: &mut ui_app::vello::Scene,
+    damage: &mut ui_app::app::SurfaceDamage,
+    to: &(String, ui_app::vello::kurbo::Rect),
 ) -> bool {
     let centre = to.1.center();
     app.surface_input(
@@ -1025,9 +1022,9 @@ fn sweep_motion(
     clippy::panic,
     reason = "a measurement fails loudly when the window shows no sidebar"
 )]
-fn sweep_rows(label: &str, app: &mut ui_core::App, rounds: usize) -> Sweep {
-    use ui_core::app::SurfaceDamage;
-    use ui_core::vello::Scene;
+fn sweep_rows(label: &str, app: &mut ui_app::App, rounds: usize) -> Sweep {
+    use ui_app::app::SurfaceDamage;
+    use ui_app::vello::Scene;
     let mut damage = SurfaceDamage::default();
     let mut scene = Scene::new();
     app.init_layout();
@@ -1043,7 +1040,7 @@ fn sweep_rows(label: &str, app: &mut ui_core::App, rounds: usize) -> Sweep {
     );
     // Down the rows and back up, each round from the row after the last
     // round's end.
-    let path: Vec<&(String, ui_core::vello::kurbo::Rect)> = rows
+    let path: Vec<&(String, ui_app::vello::kurbo::Rect)> = rows
         .iter()
         .chain(rows.iter().rev().skip(1).take(rows.len().saturating_sub(2)))
         .collect();

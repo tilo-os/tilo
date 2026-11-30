@@ -1,7 +1,7 @@
 //! A window shown before its record ([`ResourceApp::opening`](super::ResourceApp::opening)).
 //!
 //! The workspace's record opens off the frame
-//! ([`ResourceStore::begin_opening`](ui_core::resource::ResourceStore::begin_opening)); meanwhile the
+//! ([`ResourceStore::begin_opening`](ui_app::resource::ResourceStore::begin_opening)); meanwhile the
 //! window's component is an [`OpeningRoot`] over what the app shows before it. Once the record
 //! is decoded, the window, about to sync, asks the root for the component to show in its
 //! place ([`AppWidget::take_component_replacement`]): the root takes the record in and builds
@@ -14,10 +14,10 @@
 use std::cell::RefCell;
 
 use tilo_ui_base::widget::Widget;
-use ui_core::application::ComponentReplacement;
-use ui_core::launch::LaunchError;
-use ui_core::resource::{ResourceOpenError, ResourceOpening};
-use ui_core::{widget::AppKind, widget::AppWidget, widget::IconDescriptor};
+use ui_app::application::ComponentReplacement;
+use ui_app::launch::LaunchError;
+use ui_app::resource::{ResourceOpenError, ResourceOpening};
+use ui_app::{widget::AppKind, widget::AppWidget, widget::IconDescriptor};
 
 use super::app::OpeningView;
 
@@ -60,7 +60,7 @@ impl OpeningRoot {
         (title, icon): (&'static str, IconDescriptor),
     ) -> Self {
         // The window wakes when the record is decoded, to take it in.
-        record.wake_when_decoded(ui_core::wake::WakeHandle::new());
+        record.wake_when_decoded(ui_app::wake::WakeHandle::new());
         Self {
             shown,
             record,
@@ -119,7 +119,7 @@ impl AppWidget for OpeningRoot {
                 tracing::warn!(%refusal, "the workspace's record did not arrive");
                 self.build = None;
                 self.shown = Box::new(
-                    ui_core::widget::EmptyState::new(tilo_ui_base::i18n::widget_text(
+                    ui_app::widget::EmptyState::new(tilo_ui_base::i18n::widget_text(
                         "framework-unreadable",
                     ))
                     .with_icon(tilo_ui_base::icons::Icon::CircleAlert)
@@ -130,7 +130,7 @@ impl AppWidget for OpeningRoot {
             Err(error) => tracing::warn!(%error, "the workspace's record did not open"),
         }
         let build = self.build.take()?;
-        let shown = std::mem::replace(&mut self.shown, Box::new(ui_core::widget::Absent::new()));
+        let shown = std::mem::replace(&mut self.shown, Box::new(ui_app::widget::Absent::new()));
         match build(shown) {
             Ok(replacement) => Some(replacement),
             Err(error) => {

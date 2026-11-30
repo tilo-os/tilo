@@ -1928,8 +1928,9 @@ impl Session {
             clipboard.attach_daemon(&daemon, identity.device_cert.user_public_key);
         }
         // The shell's own fields copy and paste through the shell's clipboard, as apps do.
-        ui::process::install_default(
-            ui::process::ProcessServices::null().with_clipboard(Arc::new(clipboard.shell())),
+        tilo_process_services::process::install_default(
+            tilo_process_services::process::ProcessServices::null()
+                .with_clipboard(Arc::new(clipboard.shell())),
         );
         let boot_join = crate::boot_join::BootJoin::at_boot(&directory_store, &handle);
         // The person's mentions in the workspaces' records: told through those notifications, kept

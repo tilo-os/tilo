@@ -337,7 +337,7 @@ impl Session {
         self.follow_part_views()?;
         steps.step("part views");
         // The toolkit's clock, which a capture pins the frame's instant on.
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         self.windows.step(&mut self.compositor, now);
         steps.step("windows");
         // Where each window stands now: a view that pictures one (the overview, the switcher)

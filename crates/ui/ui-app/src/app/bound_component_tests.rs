@@ -19,7 +19,7 @@ thread_local! {
 }
 
 thread_local! {
-    static COLLABORATION_OBSERVATIONS: RefCell<Option<(Rc<Cell<usize>>, Rc<RefCell<Vec<crate::WakeHandle>>>)>> = const { RefCell::new(None) };
+    static COLLABORATION_OBSERVATIONS: RefCell<Option<(Rc<Cell<usize>>, Rc<RefCell<Vec<tilo_ui_base::WakeHandle>>>)>> = const { RefCell::new(None) };
 }
 
 fn collaboration_probe_factory(
@@ -740,7 +740,7 @@ fn bound_components_keep_child_binding() {
                 sender.send(event).unwrap();
             })
             .unwrap();
-        let mut outer = crate::wake::WakeScope::new();
+        let mut outer = tilo_process_services::wake::WakeScope::new();
         let (tx, rx) = std::sync::mpsc::channel();
         outer
             .bind(move |event| {
@@ -902,7 +902,7 @@ impl ActionFixture {
         shared: bool,
         separate: bool,
         queue: Option<&crate::owner_wake::OwnerWakeQueue>,
-        scope: Option<crate::wake::WakeScope>,
+        scope: Option<tilo_process_services::wake::WakeScope>,
         store_writes: bool,
     ) -> Self {
         // A store that writes for itself sends its records' changes through its own writer; one
@@ -3272,7 +3272,7 @@ fn a_step_heard_elsewhere_reaches_the_window_through_its_bound_component() {
     );
     let shown = app
         .presence_ctx
-        .agent_marker_interactions(crate::time::now());
+        .agent_marker_interactions(tilo_process_services::time::now());
     assert_eq!(
         shown.first().map(|shown| shown.invocation),
         Some(step.invocation)

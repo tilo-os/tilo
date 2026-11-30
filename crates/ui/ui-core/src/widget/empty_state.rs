@@ -723,7 +723,7 @@ fn paint_empty_state(
     let mut waiting_step = None;
     if let Some(since) = waiting.as_ref().and_then(|waiting| waiting.spinner_since) {
         let turning = ctx.theme.motion().loops();
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         let (step, next) = if turning {
             (
                 tilo_ui_base::animation::indicator_step(since, now),

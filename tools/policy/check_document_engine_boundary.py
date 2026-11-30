@@ -56,7 +56,6 @@ ENGINE_OWNERS = (
     scope("crates/ui/ui-conversation/"),
     scope("crates/ui/ui-keypad/"),
     scope("crates/ui/ui-timeline/"),
-    scope("crates/ui/ui-capture/"),
     scope("crates/ui/ui-video/"),
     scope("crates/ui/ui-secret/"),
     scope("crates/ui/ui-search/"),

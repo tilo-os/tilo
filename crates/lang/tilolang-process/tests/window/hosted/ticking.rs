@@ -3,9 +3,9 @@
 //! app open, and not while nobody can see the window.
 
 use super::*;
+use tilo_process_services::time::testing::with_monotonic_time;
 use tilolang_process::testing::Bus;
 use tilolang_tilo::runtime::{ResourceRef, Value as RtValue};
-use ui::time::testing::with_monotonic_time;
 
 const TICKING: &str = "so.tilo.lang.ticking";
 
@@ -35,7 +35,7 @@ impl Session {
 }
 
 /// Both devices' hosts and windows at `at`, until neither owes anything.
-fn settled_at(at: ui::time::Instant, devices: [&mut Session; 2]) {
+fn settled_at(at: tilo_process_services::time::Instant, devices: [&mut Session; 2]) {
     with_monotonic_time(at, || {
         for device in devices {
             device.settle();
@@ -55,7 +55,7 @@ fn a_views_clock_ticks_on_the_device_whose_window_shows_it() {
     let route = RouteSpec::app(TICKING, uuid::Uuid::new_v4());
     let mut ada = Session::on_bus(&bus, &route, spec_of(&route, "ada"));
     let mut bo = Session::on_bus(&bus, &route, spec_of(&route, "bo"));
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let second = |n: u64| start + std::time::Duration::from_millis(n * 1000 + 50);
 
     settled_at(start, [&mut ada, &mut bo]);

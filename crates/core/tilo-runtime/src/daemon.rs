@@ -604,7 +604,7 @@ impl Running {
         }
         // Every listing it answers, root's before anyone claims the computer among them, names its
         // actions in the language its caller reads.
-        ui::i18n::install_resource_words();
+        tilo_ui_base::i18n::install_resource_words();
         let native = Arc::new(Native::new(
             device.answers(),
             crate::seats::peer_of,

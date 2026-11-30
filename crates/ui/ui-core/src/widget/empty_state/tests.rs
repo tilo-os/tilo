@@ -472,10 +472,11 @@ fn a_screen_reader_hears_what_the_screen_says_before_the_workspace_synced() {
 /// run stands on a line of its own, and its Copy action, pressed or called, copies exactly it.
 #[test]
 fn details_keep_their_lines_and_copy_the_command_they_name() {
-    use crate::clipboard::{ClipboardBackend, ClipboardTarget, InProcessClipboard};
+    use tilo_process_services::clipboard::{ClipboardBackend, ClipboardTarget, InProcessClipboard};
     let clipboard = std::sync::Arc::new(InProcessClipboard::default());
-    let services = crate::process::ProcessServices::null().with_clipboard(clipboard.clone());
-    crate::process::scoped(&services, || {
+    let services =
+        tilo_process_services::process::ProcessServices::null().with_clipboard(clipboard.clone());
+    tilo_process_services::process::scoped(&services, || {
         let mut es = EmptyState::new("Settings could not open")
             .with_action("Try again")
             .on_open(|| {})

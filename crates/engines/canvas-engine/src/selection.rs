@@ -14,7 +14,7 @@
 use serde::{Deserialize, Serialize};
 use tilo_resource::Refusal;
 use tilo_resource::{self, JsonSchema, order};
-use tilo_ui::vello::kurbo::{BezPath, Rect, Shape as _};
+use vello::kurbo::{BezPath, Rect, Shape as _};
 
 use crate::actions::{add_marks, derived_id, placed, refuse, target_layer, units};
 use crate::model::{
@@ -88,7 +88,7 @@ fn mark_region(mark: &Mark) -> Result<Region, Refusal> {
 
 /// The outline of the area a mark covers, in artwork units.
 pub(crate) fn mark_outline(mark: &Mark) -> Result<BezPath, Refusal> {
-    use tilo_ui::vello::kurbo::{Cap, Join, Stroke, StrokeOpts};
+    use vello::kurbo::{Cap, Join, Stroke, StrokeOpts};
     let filled = mark.style.fill.is_some() || mark.style.gradient.is_some() || !mark.inked();
     let path: BezPath = match &mark.shape {
         Shape::Text { .. } => {
@@ -104,7 +104,7 @@ pub(crate) fn mark_outline(mark: &Mark) -> Result<BezPath, Refusal> {
             let pen = Stroke::new(width)
                 .with_caps(Cap::Round)
                 .with_join(Join::Round);
-            tilo_ui::vello::kurbo::stroke(shape.path(), &pen, &StrokeOpts::default(), 0.05)
+            vello::kurbo::stroke(shape.path(), &pen, &StrokeOpts::default(), 0.05)
         }
     };
     let mut path = path;
@@ -161,7 +161,7 @@ impl Select {
         }
         if let Some(bounds) = self.ellipse {
             let bounds = check_box(bounds, "ellipse")?;
-            let ellipse = tilo_ui::vello::kurbo::Ellipse::from_rect(bounds);
+            let ellipse = vello::kurbo::Ellipse::from_rect(bounds);
             parts.push(Region::of_path(&ellipse.to_path(0.05)));
         }
         if let Some(points) = &self.points {
@@ -548,9 +548,9 @@ impl Combine {
             style.stroke_width = 0.0;
         }
         if let (Some(gradient), Some(transform)) = (&mut style.gradient, bottom.transform) {
-            let affine = tilo_ui::vello::kurbo::Affine::new(transform);
+            let affine = vello::kurbo::Affine::new(transform);
             for point in [&mut gradient.from, &mut gradient.to] {
-                let at = affine * tilo_ui::vello::kurbo::Point::new(point[0], point[1]);
+                let at = affine * vello::kurbo::Point::new(point[0], point[1]);
                 *point = [at.x, at.y];
             }
         }

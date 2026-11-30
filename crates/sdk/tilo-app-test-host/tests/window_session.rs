@@ -9,9 +9,9 @@ use ::collaboration::CollabRequest;
 use tilo_ui_base::taffy::{self, NodeId, TaffyTree};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::{ResourceOperationStart, TaffyTreeExt as _, Widget};
-use ui_core::headless::Driver;
-use ui_core::state::State;
-use ui_core::tilo_actions;
+use ui_app::headless::Driver;
+use ui_app::state::State;
+use ui_app::tilo_actions;
 
 use tilo_actions::{ActionAddress, InvocationId, InvocationUpdate, ResourceSpec};
 
@@ -23,7 +23,7 @@ struct Worker {
 
 impl Widget for Worker {
     tilo_ui_base::provides!(
-        dyn ui_core::widget::resources::PublishesResources,
+        dyn ui_app::widget::resources::PublishesResources,
         dyn tilo_ui_base::widget::ResourceOperations
     );
     fn build_layout(
@@ -40,19 +40,19 @@ impl Widget for Worker {
     }
 }
 
-impl ui_core::AppWidget for Worker {
-    fn app_kind(&self) -> ui_core::AppKind {
-        ui_core::AppKind::Editor
+impl ui_app::AppWidget for Worker {
+    fn app_kind(&self) -> ui_app::AppKind {
+        ui_app::AppKind::Editor
     }
     fn app_title(&self) -> &'static str {
         "Worker"
     }
-    fn app_icon(&self) -> ui_core::IconDescriptor {
-        ui_core::IconDescriptor::Glyph("W")
+    fn app_icon(&self) -> ui_app::IconDescriptor {
+        ui_app::IconDescriptor::Glyph("W")
     }
 }
 
-impl ui_core::widget::resources::PublishesResources for Worker {
+impl ui_app::widget::resources::PublishesResources for Worker {
     fn resources(&self, _doc: &automerge::AutoCommit) -> Vec<ResourceSpec> {
         vec![
             ResourceSpec::new("test.worker", "test.worker", "Worker").with_action(photos().spec(
@@ -131,7 +131,7 @@ fn the_window_s_session_opens_another_app_and_its_receipt_comes_back() {
     let workspace = uuid::Uuid::new_v4();
     let session = std::sync::Arc::new(tilo_actions::remote::TestProvider::new());
     driver.set_session_api(
-        ui_core::RemoteActions::with_provider(
+        ui_app::RemoteActions::with_provider(
             session.clone(),
             tilo_actions::remote::Caller::local_app("test.worker")
                 .in_workspace(workspace.to_string()),

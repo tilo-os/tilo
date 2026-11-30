@@ -13,8 +13,8 @@ fn agent_acting(frame: &mut Driver, resource: &str) -> tilo_actions::SemanticInt
     event.action.label = "Edit".into();
     event.resource.kind = "example".into();
     event.resource.label = "Same label".into();
-    let at = tilo_ui::time::now()
-        .checked_sub(tilo_ui::time::Duration::from_secs(1))
+    let at = tilo_process_services::time::now()
+        .checked_sub(tilo_process_services::time::Duration::from_secs(1))
         .expect("the clock is later than a second ago");
     frame.update_presence(|presence| presence.apply_interaction_at(event.clone(), at).is_ok());
     event

@@ -43,9 +43,9 @@ pub use syntax::{SyntaxHighlighter, SyntaxState};
 pub use tilolang::TilolangHighlighter;
 
 /// The syntactic category of a run of source, and a coloured run within one line: shared with the
-/// grammar set (`tilo-highlight`), which the shared runtime opens only when code is first
+/// grammar set (`tilo-highlight-grammars`), which the shared runtime opens only when code is first
 /// highlighted.
-pub use tilo_highlight::{Span, TokenKind};
+pub use tilo_highlight_grammars::{Span, TokenKind};
 
 /// Opaque cross-line carry so multi-line constructs — block comments, fenced code — survive from
 /// one line to the next.

@@ -9,7 +9,7 @@ use tilo_ui_base::{
     input::TouchGesture,
 };
 
-use crate::widget::{Decorator, Widget};
+use tilo_ui_base::widget::{Decorator, Widget};
 use tilo_ui_controls::widget::Container;
 
 use super::InputHint;

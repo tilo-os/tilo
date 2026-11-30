@@ -1,7 +1,6 @@
-//! The reveal kernel every collapsible panel shares: `NavShell`'s sidebar and inspector,
-//! and the headless [`crate::widget::SidebarDrawer`].
+//! The reveal kernel every collapsible panel shares: `NavShell`'s sidebar and inspector.
 
-use crate::time::Instant;
+use tilo_process_services::time::Instant;
 use tilo_ui_base::{motion::Direction, motion::MotionValue, motion::PanelSlide};
 use tilo_ui_base::{tokens::EffectiveMotion, tokens::MotionSource};
 
@@ -78,7 +77,7 @@ impl FlapState {
         let source = self
             .asked
             .map_or(MotionSource::Pointer, |(_, source)| source);
-        self.asked = Some((crate::time::now(), source));
+        self.asked = Some((tilo_process_services::time::now(), source));
         match layout {
             SplitLayout::Docked => self.docked_choice = Some(open),
             SplitLayout::Overlay => self.overlay_choice = Some(open),
@@ -87,7 +86,9 @@ impl FlapState {
 
     /// Say what input the next choice comes from: a shortcut lands at once.
     pub fn from_input(&mut self, source: MotionSource) {
-        let at = self.asked.map_or_else(crate::time::now, |(at, _)| at);
+        let at = self
+            .asked
+            .map_or_else(tilo_process_services::time::now, |(at, _)| at);
         self.asked = Some((at, source));
     }
 
@@ -122,7 +123,7 @@ impl FlapState {
         let source = self
             .asked
             .map_or(MotionSource::Action, |(_, source)| source);
-        self.asked = Some((crate::time::now(), source));
+        self.asked = Some((tilo_process_services::time::now(), source));
         self.docked_choice = Some(open);
         self.overlay_choice = Some(open);
     }
@@ -151,7 +152,7 @@ impl FlapState {
             return;
         }
         self.land(0.0);
-        self.asked = Some((crate::time::now(), MotionSource::Pointer));
+        self.asked = Some((tilo_process_services::time::now(), MotionSource::Pointer));
     }
 
     /// Follow the resolved state to `now` (the frame's time) on the panel slide `motion`
@@ -227,7 +228,7 @@ impl FlapState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::time::Duration;
+    use tilo_process_services::time::Duration;
     use tilo_ui_base::tokens::Motion;
 
     fn motion() -> EffectiveMotion {
@@ -263,7 +264,7 @@ mod tests {
             let layout = SplitLayout::Docked;
             let mut flap = FlapState::closed_by_default();
             flap.reconcile(layout);
-            let idle_frame = crate::time::now();
+            let idle_frame = tilo_process_services::time::now();
             assert!(!flap.advance(layout, idle_frame, motion()), "at rest");
             flap.open();
             let (toggled, _) = flap.asked.expect("a choice starts the slide");
@@ -376,7 +377,7 @@ mod tests {
                 let mut flap = FlapState::closed_by_default();
                 flap.reconcile(layout);
                 flap.open();
-                let later = crate::time::now() + Duration::from_secs(2);
+                let later = tilo_process_services::time::now() + Duration::from_secs(2);
                 assert!(
                     flap.is_animating(layout),
                     "asks for the frame that moves it"
@@ -395,7 +396,7 @@ mod tests {
         phase a_shortcut_and_reduced_motion_land_at_once;
         {
             let layout = SplitLayout::Docked;
-            let now = crate::time::now();
+            let now = tilo_process_services::time::now();
             let mut flap = FlapState::closed_by_default();
             flap.reconcile(layout);
             flap.from_input(MotionSource::Keyboard);

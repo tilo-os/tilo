@@ -97,7 +97,7 @@ fn render_case(theme: &Theme, bg: Color, name: &str) {
         "expected painted content ({name}), got {non_bg} px"
     );
 
-    if let Ok(dir) = tilo_ui_app::env::var("TILO_UI_SCREENSHOT_DIR") {
+    if let Ok(dir) = tilo_process_services::env::var("TILO_UI_SCREENSHOT_DIR") {
         let _ = std::fs::create_dir_all(&dir);
         let path = format!("{dir}/tooltip_over_icon_button_{name}.png");
         tilo_ui_app::png::write_rgba8(&path, canvas_w, canvas_h, &rgba).unwrap();

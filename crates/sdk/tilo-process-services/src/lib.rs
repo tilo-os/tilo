@@ -24,7 +24,7 @@
 //! never the platform's location service, which stays in the device's daemon.
 //!
 //! Apps do not depend on this crate: `tilo-ui` re-exports every module here
-//! under the same path (`ui::portal`, `ui::process`, `ui::time`, …), and
+//! under the same path (`tilo_process_services::portal`, `tilo_process_services::process`, `tilo_process_services::time`, …), and
 //! `tilo-app` turns every service on by default.
 
 /// Network hints shared with the app-facing SDK. Process transport integration only.

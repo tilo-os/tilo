@@ -7,7 +7,7 @@ use std::any::Any;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError};
-use ui_core::WakeHandle;
+use ui_app::WakeHandle;
 
 /// The signals that stop a job: the UI thread's own, which it sets when the
 /// caller stops waiting, and the invoker's, which fires past the caller's
@@ -53,7 +53,7 @@ impl Signals {
 pub(super) struct JobCore {
     events: Receiver<JobEvent>,
     signals: Signals,
-    pub(super) task: Option<ui_core::rt::JoinHandle<()>>,
+    pub(super) task: Option<ui_app::rt::JoinHandle<()>>,
     pub(super) source: Option<super::Source>,
     sequence: u64,
 }

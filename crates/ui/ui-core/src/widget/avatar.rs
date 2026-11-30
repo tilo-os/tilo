@@ -49,7 +49,7 @@ pub struct Avatar {
     /// They are in a call now: an arc sweeps round their face while they are.
     call: bool,
     /// When the call was first drawn, so the sweep reads from where it began.
-    call_since: Option<crate::time::Instant>,
+    call_since: Option<tilo_process_services::time::Instant>,
     /// Whether this theme's motion loops at all: a face whose sweep is still asks for no frame.
     sweeping: bool,
     /// A face standing on its own wears the presence ring every face wears in a stack, so it
@@ -330,7 +330,7 @@ impl Widget for Avatar {
         }
         // Someone in a call wears the arc sweeping round their face, from where the call began.
         let sweeping = if self.call {
-            let now = crate::time::now();
+            let now = tilo_process_services::time::now();
             let since = *self.call_since.get_or_insert(now);
             let motion = theme.motion();
             self.sweeping = motion.loops();

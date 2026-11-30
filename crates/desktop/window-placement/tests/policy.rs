@@ -13,7 +13,7 @@ use tilo_desktop_model::{GroupId, TileContent, WindowWidth, WorkspaceId};
 use tilo_desktop_policy::displays::Output;
 use tilo_desktop_policy::{DesktopPolicy, Placement, Window};
 use tilo_session_core::desktop::navigation::{ChromeEffect, LayoutEffect};
-use ui::kurbo::Rect;
+use tilo_ui_base::kurbo::Rect;
 use ui::widget::{HANDLE_SLOT_PX, STRIP_EDGE_GUTTER_PX};
 
 const WIDTH: f64 = 1200.0;

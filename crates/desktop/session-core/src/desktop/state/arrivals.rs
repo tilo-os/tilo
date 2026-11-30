@@ -10,7 +10,7 @@
 use std::collections::{HashMap, HashSet};
 
 use tilo_desktop_model::{Layout, TabId};
-use ui::time::Instant;
+use tilo_process_services::time::{Duration, Instant};
 
 use super::DesktopHandle;
 

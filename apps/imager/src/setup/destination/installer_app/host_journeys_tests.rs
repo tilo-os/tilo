@@ -335,8 +335,8 @@ fn finish_walk(app: &mut App, account: &str, disk_secret: &str) {
     reason = "one person's install, read as the steps they take"
 )]
 fn an_offline_erase_install_ends_on_its_recovery_key_and_power() {
-    let (services, recorder) = ui::process::ProcessServices::recording();
-    let _host = ui::process::enter(&services);
+    let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+    let _host = tilo_process_services::process::enter(&services);
     let backend = FakeBackend::new();
     let network = RecordedNetwork::refusing("NetworkManager is not running");
     let mut app = opened(installer(backend.clone(), network.clone()));

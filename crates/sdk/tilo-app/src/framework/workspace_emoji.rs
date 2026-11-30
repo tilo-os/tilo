@@ -36,7 +36,7 @@ pub(crate) struct WindowEmoji {
     /// The emoji as last read, with the record's revision then.
     read: RefCell<Option<(u64, Rc<WorkspaceEmoji>)>>,
     /// Pictures the person chose, waiting for the chooser's answer.
-    choosing: RefCell<Vec<ui_core::portal::OpenFileChannel>>,
+    choosing: RefCell<Vec<ui_app::portal::OpenFileChannel>>,
     /// What became of the last picture chosen, and how many were settled.
     added: RefCell<(u64, Option<Adding>)>,
 }
@@ -80,7 +80,7 @@ impl WindowEmoji {
         self.choosing
             .borrow_mut()
             .retain(|channel| match channel.try_recv() {
-                Ok(ui_core::portal::OpenFileOutcome::Opened(opened)) => {
+                Ok(ui_app::portal::OpenFileOutcome::Opened(opened)) => {
                     let name = opened.display_name().to_owned();
                     let mut file = opened.into_file();
                     let mut bytes = Vec::new();
@@ -95,12 +95,12 @@ impl WindowEmoji {
                     }
                     false
                 }
-                Ok(ui_core::portal::OpenFileOutcome::Failed(error)) => {
+                Ok(ui_app::portal::OpenFileOutcome::Failed(error)) => {
                     tracing::warn!(%error, "no picture was chosen for an emoji");
                     self.settled(Adding::Failed(error));
                     false
                 }
-                Ok(ui_core::portal::OpenFileOutcome::Cancelled)
+                Ok(ui_app::portal::OpenFileOutcome::Cancelled)
                 | Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
                 Err(std::sync::mpsc::TryRecvError::Empty) => true,
             });
@@ -225,12 +225,12 @@ impl EmojiSource for WindowEmoji {
             return;
         }
         let lookup = tilo_ui_base::i18n::widget_text;
-        let request = ui_core::portal::PickRequest::open(
+        let request = ui_app::portal::PickRequest::open(
             &lookup("workspace-emoji-choose-title"),
             &lookup("workspace-emoji-choose-accept"),
         )
         .filter(
-            ui_core::portal::FileFilter::new(&lookup("workspace-emoji-image-files"))
+            ui_app::portal::FileFilter::new(&lookup("workspace-emoji-image-files"))
                 .glob("*.png")
                 .glob("*.jpg")
                 .glob("*.jpeg")
@@ -272,7 +272,7 @@ fn unavailable() -> String {
 /// names, held in `state`. The registry holds it weakly: the window keeps
 /// the source, and what the window held goes with it.
 pub(crate) fn register(
-    window: &ui_core::wake::WakeHandle,
+    window: &ui_app::wake::WakeHandle,
     state: Rc<WorkspaceState>,
 ) -> Rc<WindowEmoji> {
     let source = WindowEmoji::new(state);

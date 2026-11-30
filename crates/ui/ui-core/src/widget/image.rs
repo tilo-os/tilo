@@ -715,8 +715,8 @@ impl Image {
 }
 
 fn decode_png(bytes: &[u8]) -> Result<(Vec<u8>, u32, u32), ImageDecodeError> {
-    let decoded =
-        crate::png::decode_rgba8(bytes).map_err(|e| ImageDecodeError::Decode(e.to_string()))?;
+    let decoded = tilo_ui_base::png::decode_rgba8(bytes)
+        .map_err(|e| ImageDecodeError::Decode(e.to_string()))?;
     Ok((decoded.rgba, decoded.width, decoded.height))
 }
 

@@ -5,7 +5,7 @@ use vello::kurbo::Point;
 use winit::keyboard::{Key, NamedKey};
 
 use super::{ListKey, VirtualRows};
-use crate::time::Instant;
+use tilo_process_services::time::Instant;
 use tilo_ui_base::{reorder::DropPlacement, reorder::DropTarget, reorder::ReorderDrop};
 
 impl VirtualRows {
@@ -55,7 +55,7 @@ impl VirtualRows {
         let (Some(from), Some(to)) = (self.row_rect(source), self.row_rect(before)) else {
             return false;
         };
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         self.reorder.begin(source.clone(), from.center());
         let at = Point::new(to.center().x, to.y0 + to.height() * 0.1);
         self.last_cursor = Some(at);

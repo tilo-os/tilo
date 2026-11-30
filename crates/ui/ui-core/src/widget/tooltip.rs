@@ -1,6 +1,6 @@
 //! `Tooltip` primitive — a small label revealed after a short hover delay.
-use crate::time::{Duration, Instant};
 use taffy::{NodeId, Size, Style, TaffyTree};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::num::f32_of_f64;
 use vello::Scene;
 use vello::kurbo::{Affine, Rect};
@@ -512,7 +512,7 @@ impl Widget for Tooltip {
         let (scene, transform, text_renderer, theme, mut env) = ctx.parts();
         if let Some(since) = self.hover_since
             && !self.is_visible
-            && crate::time::now().saturating_duration_since(since) >= self.delay
+            && tilo_process_services::time::now().saturating_duration_since(since) >= self.delay
         {
             self.set_shown(true);
         }
@@ -561,7 +561,7 @@ impl Widget for Tooltip {
                 let inside = self.anchor.contains(p);
                 if inside && self.hover_since.is_none() {
                     self.on_hover_enter(Duration::ZERO);
-                    self.hover_since = Some(crate::time::now());
+                    self.hover_since = Some(tilo_process_services::time::now());
                 } else if !inside && self.hover_since.is_some() {
                     self.on_hover_leave();
                     self.hover_since = None;
@@ -591,7 +591,8 @@ impl Widget for Tooltip {
         _path: &tilo_ui_base::widget::ModelPath,
     ) -> bool {
         let due = self.hover_since.is_some_and(|since| {
-            !self.is_visible && crate::time::now().saturating_duration_since(since) >= self.delay
+            !self.is_visible
+                && tilo_process_services::time::now().saturating_duration_since(since) >= self.delay
         });
         if due {
             self.set_shown(true);
@@ -903,7 +904,7 @@ mod host_tests {
         {
             let _settled = tilo_ui_base::motion::testing::settled();
             let mut host = TooltipHost::new().with_dwell(Duration::ZERO);
-            let now = crate::time::now();
+            let now = tilo_process_services::time::now();
             host.on_pointer(Some(tip("Hide layer")), now);
             host.tick(now);
             host.refresh(Some(tip("Show layer")));
@@ -915,7 +916,7 @@ mod host_tests {
         phase a_control_acted_on_shows_no_tooltip_until_the_pointer_leaves_it;
         {
             let mut host = TooltipHost::new();
-            let t0 = crate::time::now();
+            let t0 = tilo_process_services::time::now();
             let at = |ms: u64| t0.checked_add(Duration::from_millis(ms)).unwrap_or(t0);
             let dwell = u64::try_from(HOVER_DWELL.as_millis()).unwrap_or(u64::MAX);
             host.on_pointer(Some(tip("Pinned messages")), at(0));
@@ -944,7 +945,7 @@ mod host_tests {
             let _settled = tilo_ui_base::motion::testing::settled();
             {
                 let mut h = TooltipHost::new().with_dwell(Duration::from_millis(500));
-                let t0 = crate::time::now();
+                let t0 = tilo_process_services::time::now();
                 assert!(
                     h.on_pointer(Some(tip("Search")), t0),
                     "new target changes state"
@@ -973,7 +974,7 @@ mod host_tests {
 
             {
                 let mut h = TooltipHost::new().with_dwell(Duration::ZERO);
-                let t0 = crate::time::now();
+                let t0 = tilo_process_services::time::now();
                 h.on_pointer(Some(tip("Zoom in")), t0);
                 assert!(h.visible().is_some(), "zero-dwell shows on hover");
                 assert!(h.dismiss(), "dismiss reports it was showing");
@@ -984,7 +985,7 @@ mod host_tests {
 
             {
                 let mut h = TooltipHost::new().with_dwell(Duration::from_millis(500));
-                let t0 = crate::time::now();
+                let t0 = tilo_process_services::time::now();
                 h.on_pointer(Some(tip("Back")), t0);
                 h.tick(t0 + Duration::from_millis(450));
                 assert!(h.visible().is_none());
@@ -998,7 +999,7 @@ mod host_tests {
 
             {
                 let mut h = TooltipHost::new().with_dwell(Duration::from_millis(500));
-                let t0 = crate::time::now();
+                let t0 = tilo_process_services::time::now();
                 h.on_pointer(Some(tip("Search")), t0);
                 // The pointer keeps reporting the same region (a stable rect+label)
                 // as it jitters — the accumulated dwell must not reset.
@@ -1081,7 +1082,7 @@ mod tests {
                 assert!(!t.is_visible());
                 let doc = automerge::AutoCommit::new();
                 assert!(
-                    crate::time::testing::with_monotonic_time(due, || {
+                    tilo_process_services::time::testing::with_monotonic_time(due, || {
                         Widget::update(&mut t, &doc, &automerge::ROOT)
                     }),
                     "the due reveal asks for a frame"

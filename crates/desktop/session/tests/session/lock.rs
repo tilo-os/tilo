@@ -1088,7 +1088,7 @@ fn the_lock_screen_draws_what_plays_and_its_transport_steers_the_player() {
     let _settled = tilo_ui_base::motion::testing::settled();
     // The session publishes the time it is to the minute and the screen draws it: held at the
     // minute the test runs in, the screen changes for what plays and for nothing else.
-    let at = ui::time::wall()
+    let at = tilo_process_services::time::wall()
         .checked_sub(Duration::from_secs(
             u64::try_from(
                 tilo_ui_base::clock::local_now()
@@ -1099,7 +1099,7 @@ fn the_lock_screen_draws_what_plays_and_its_transport_steers_the_player() {
             .expect("a second of the minute"),
         ))
         .expect("the minute the test runs in");
-    ui::time::testing::with_wall(at, || {
+    tilo_process_services::time::testing::with_wall(at, || {
         let mut locked = Locked::new();
         let quiet = locked.quiet.clone();
 
@@ -1342,38 +1342,41 @@ fn a_level_key_pressed_on_the_lock_screen_answers_over_it() {
     // whole suite can spend that moment on the turn that raised it: the key,
     // the words it answers with and the frame that draws them are read at one
     // reading of the clock, so the frame measured is the one the key drew.
-    let after = ui::time::testing::with_monotonic_time(ui::time::now(), || {
-        tap(&mut session, keys::VOLUME_UP);
-        assert_eq!(
-            readout_saying(&mut session, "Speakers, Muted"),
-            "Speakers, Muted",
-            "the locked session answers the device key, naming the output"
-        );
-        assert_eq!(
-            session
-                .accessible_labels()
-                .iter()
-                .filter(|label| *label == "Speakers, Muted")
-                .count(),
-            1,
-            "the readout is offered once, over the lock, and the shell behind it stays unread"
-        );
-        // The frame the answer is drawn in, over the lock's own: step until a frame differs from
-        // the lock's and the next one is the same, so what is measured is the readout at rest
-        // rather than a frame of its arrival.
-        let mut last: Option<tilo_compositor::Screenshot> = None;
-        pump(&mut session, &mut [], |session, _| {
-            let now = session
-                .compositor()
-                .screenshot(DISPLAY)
-                .expect("screenshot");
-            let drawn = changed(&before, &now).is_some();
-            let settled = last.as_ref().is_some_and(|last| last.rgba == now.rgba);
-            last = Some(now);
-            drawn && settled
-        });
-        last.expect("the readout's frame")
-    });
+    let after = tilo_process_services::time::testing::with_monotonic_time(
+        tilo_process_services::time::now(),
+        || {
+            tap(&mut session, keys::VOLUME_UP);
+            assert_eq!(
+                readout_saying(&mut session, "Speakers, Muted"),
+                "Speakers, Muted",
+                "the locked session answers the device key, naming the output"
+            );
+            assert_eq!(
+                session
+                    .accessible_labels()
+                    .iter()
+                    .filter(|label| *label == "Speakers, Muted")
+                    .count(),
+                1,
+                "the readout is offered once, over the lock, and the shell behind it stays unread"
+            );
+            // The frame the answer is drawn in, over the lock's own: step until a frame differs from
+            // the lock's and the next one is the same, so what is measured is the readout at rest
+            // rather than a frame of its arrival.
+            let mut last: Option<tilo_compositor::Screenshot> = None;
+            pump(&mut session, &mut [], |session, _| {
+                let now = session
+                    .compositor()
+                    .screenshot(DISPLAY)
+                    .expect("screenshot");
+                let drawn = changed(&before, &now).is_some();
+                let settled = last.as_ref().is_some_and(|last| last.rgba == now.rgba);
+                last = Some(now);
+                drawn && settled
+            });
+            last.expect("the readout's frame")
+        },
+    );
     assert!(
         !asked.borrow().is_empty(),
         "the key reached the sound service while locked"

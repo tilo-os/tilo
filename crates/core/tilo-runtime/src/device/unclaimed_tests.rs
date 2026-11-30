@@ -302,7 +302,7 @@ fn a_computer_nobody_claimed_names_its_actions_in_the_callers_language() {
     use tilo_actions::remote::{ActionProvider as _, Caller, CatalogueQuery, MAX_CATALOGUE_PAGE};
 
     // What the daemon does before its endpoint answers anyone.
-    ui::i18n::install_resource_words();
+    tilo_ui_base::i18n::install_resource_words();
     let dir = tempfile::tempdir().unwrap();
     let keys = tilo_device_identity::IdentityPaths::under(dir.path().join("identity"));
     let device = crate::device::unclaimed::DeviceOnly::new(

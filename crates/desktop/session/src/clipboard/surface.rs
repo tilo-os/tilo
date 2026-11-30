@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
 use tilo_lock::MutexRecover as _;
-use ui::clipboard::{ClipboardBackend, ClipboardTarget, InProcessClipboard};
+use tilo_process_services::clipboard::{ClipboardBackend, ClipboardTarget, InProcessClipboard};
 
 #[derive(Clone)]
 pub(crate) struct SurfaceClipboard {

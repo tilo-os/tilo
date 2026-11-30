@@ -320,7 +320,7 @@ impl StagedWindow {
         }
         assert!(
             self.harness
-                .settle_for_capture(ui::time::Duration::from_secs(30)),
+                .settle_for_capture(tilo_process_services::time::Duration::from_secs(30)),
             "the window comes to rest"
         );
     }
@@ -328,10 +328,10 @@ impl StagedWindow {
     /// Let the window and its instance answer each other for one frame read at `at`, laying the
     /// window out after each answer: no motion is run out, so a test steps a fade a frame at a
     /// time.
-    pub(crate) fn frame_at(&mut self, at: ui::time::Instant) {
+    pub(crate) fn frame_at(&mut self, at: tilo_process_services::time::Instant) {
         use tilo_app_window::AppWindow;
 
-        ui::time::testing::with_monotonic_time(at, || {
+        tilo_process_services::time::testing::with_monotonic_time(at, || {
             self.instance.settle_pending();
             if let Some(window) = self
                 .harness

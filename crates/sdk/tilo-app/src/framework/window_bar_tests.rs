@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use super::*;
 use tilo_resource::{Effect as _, Model, Resource as _, resource};
-use ui_core::window_toolbar::{ToolbarEvent, deliver};
+use ui_app::window_toolbar::{ToolbarEvent, deliver};
 
 #[derive(Model, Default, Debug, Clone)]
 pub struct Tally {

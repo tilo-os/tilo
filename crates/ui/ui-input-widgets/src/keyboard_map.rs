@@ -62,14 +62,14 @@ struct PressState {
 #[derive(Clone)]
 pub struct KeyboardMapInput {
     state: Arc<Mutex<PressState>>,
-    wake: tilo_ui::WakeHandle,
+    wake: tilo_process_services::wake::WakeHandle,
 }
 
 impl Default for KeyboardMapInput {
     fn default() -> Self {
         Self {
             state: Arc::new(Mutex::new(PressState::default())),
-            wake: tilo_ui::WakeHandle::new(),
+            wake: tilo_process_services::wake::WakeHandle::new(),
         }
     }
 }

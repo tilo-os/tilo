@@ -5,7 +5,6 @@
 use tilo_ui_app::application::{AppComponent, LaunchTarget, ProcessContext, RestoreInput};
 use tilo_ui_app::headless::Driver;
 use tilo_ui_app::launch::LaunchError;
-use tilo_ui_app::ui_graph::{UiDocument, UiDocumentExt as _, UiNode, UiTextRole, UiTextSource};
 use tilo_ui_app::winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use tilo_ui_app::{widget::AppKind, widget::AppWidget, widget::IconDescriptor};
 use tilo_ui_base::widget::Widget;
@@ -133,34 +132,23 @@ fn create(
             .initialize_new_resource(|_| Ok(()))
             .map_err(LaunchError::Record)?;
     }
-    let root = UiDocument::new(UiNode::Column {
-        id: "root".into(),
-        children: vec![
-            UiNode::Text {
-                id: "title-view".into(),
-                text: UiTextSource::Document {
-                    path: "title".into(),
-                },
-                role: UiTextRole::Title,
-            },
-            UiNode::TextInput {
-                id: "title-input".into(),
-                label: Some("Title".into()),
-                accessible_name: String::new(),
-                placeholder: "Untitled".into(),
-                value_path: Some("title".into()),
-                initial_value: "Hello".into(),
-                multiline: false,
-                disabled: false,
-            },
-        ],
-        gap: Some(8.0),
-        no_padding: false,
-        intrinsic_height: false,
-        fill_remaining_height: false,
-    })
-    .build(&tilo_ui_base::Theme::dark())
-    .map_err(|e| LaunchError::Operation(e.to_string()))?;
+    use tilo_ui_app::widget::{Column, Text, TextInput, labeled_field};
+    let value = tilo_ui_base::LocalState::new("Hello".to_owned());
+    let root = Column::new()
+        .with_id("root")
+        .with_gap(8.0)
+        .push(Box::new(
+            Text::from_document_string("title")
+                .with_role(tilo_ui_base::tokens::TextRole::Title)
+                .with_id("title-view"),
+        ))
+        .push(Box::new(labeled_field(
+            "Title",
+            TextInput::from_state(&value)
+                .with_id("title-input")
+                .with_accessible_name("Title")
+                .with_placeholder("Untitled"),
+        )));
     Ok(AppComponent::new(
         context,
         Box::new(Page(root)),

@@ -287,7 +287,7 @@ fn component_mounts_capture_their_descendants_for_dispatch_and_layout() {
                 sender.send(event).unwrap();
             })
             .unwrap();
-        let mut outer = tilo_ui_app::wake::WakeScope::new();
+        let mut outer = tilo_process_services::wake::WakeScope::new();
         let (outer_sender, outer_receiver) = std::sync::mpsc::channel();
         outer
             .bind(move |event| {
@@ -1268,7 +1268,7 @@ fn driver_tiles_route_root_callbacks_and_paint_with_current_permissions() {
                 sender.send(event).unwrap();
             })
             .unwrap();
-        let mut outer = tilo_ui_app::wake::WakeScope::new();
+        let mut outer = tilo_process_services::wake::WakeScope::new();
         let (tx, rx) = std::sync::mpsc::channel();
         outer
             .bind(move |event| {

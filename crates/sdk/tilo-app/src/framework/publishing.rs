@@ -17,8 +17,8 @@ use tilo_resource::{ActionDecl, Resource, SearchEntry};
 use tilo_ui_base::{
     widget::AppModel, widget::Decorator, widget::Element, widget::ModelPath, widget::Widget,
 };
-use ui_core::search::SearchQuery;
-use ui_core::widget::AppProcessIntent;
+use ui_app::search::SearchQuery;
+use ui_app::widget::AppProcessIntent;
 
 use super::effect::EffectStatus;
 use super::rows::LiveRow;
@@ -180,7 +180,7 @@ impl<R: Resource> Publishes<R> {
     /// every published item child and published beside its effects, so a
     /// caller reaches the projection the app registered.
     ///
-    /// [`read_action`]: ui_core::semantic_document_read::read_action
+    /// [`read_action`]: ui_app::semantic_document_read::read_action
     #[must_use]
     pub fn item_reads(
         mut self,
@@ -261,7 +261,7 @@ impl<R: Resource> Publishes<R> {
 pub(crate) fn publishing<R: Resource>(
     publishes: Publishes<R>,
     content: Element,
-    wake: Option<ui_core::WakeHandle>,
+    wake: Option<ui_app::WakeHandle>,
 ) -> Element {
     element(
         std::any::TypeId::of::<R>(),
@@ -276,7 +276,7 @@ fn element(
     resource: std::any::TypeId,
     sources: Sources,
     content: Element,
-    wake: Option<ui_core::WakeHandle>,
+    wake: Option<ui_app::WakeHandle>,
 ) -> Element {
     // Only a view that looks queries up is asked them.
     let queries = SearchQueries::waking(wake.filter(|_| sources.query.is_some()));
@@ -460,11 +460,11 @@ struct QueryDelivery {
     /// Wakes the window, so a query asked between frames reaches the
     /// view without waiting for input. `None` where no query is ever
     /// delivered (History).
-    wake: Option<ui_core::WakeHandle>,
+    wake: Option<ui_app::WakeHandle>,
 }
 
 impl SearchQueries {
-    pub(crate) fn waking(wake: Option<ui_core::WakeHandle>) -> Self {
+    pub(crate) fn waking(wake: Option<ui_app::WakeHandle>) -> Self {
         Self(Rc::new(RefCell::new(QueryDelivery {
             wake,
             ..QueryDelivery::default()
@@ -492,7 +492,7 @@ impl SearchQueries {
         if query
             .text()
             .chars()
-            .nth(ui_core::search::MAX_SEARCH_QUERY_SCALARS)
+            .nth(ui_app::search::MAX_SEARCH_QUERY_SCALARS)
             .is_some()
         {
             return;

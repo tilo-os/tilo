@@ -15,7 +15,7 @@ use tilo_ui_base::num::f64_of_usize;
 
 use serde::{Deserialize, Serialize};
 use tilo_resource::{self, Id, Identified, JsonSchema, Keyed, Map, Model};
-use tilo_ui::vello::kurbo::{Affine, BezPath, Point, Rect, Shape as _};
+use vello::kurbo::{Affine, BezPath, Point, Rect, Shape as _};
 
 /// The largest artwork side, in units.
 pub const MAX_SIDE: f64 = 8192.0; // a document limit in artwork units, not on-screen spacing
@@ -1140,7 +1140,7 @@ impl Shape {
                 }
             }
             Self::Ellipse { cx, cy, rx, ry } => {
-                tilo_ui::vello::kurbo::Ellipse::new((*cx, *cy), (*rx, *ry), 0.0).to_path(0.1)
+                vello::kurbo::Ellipse::new((*cx, *cy), (*rx, *ry), 0.0).to_path(0.1)
             }
             Self::Polygon { points } => polyline(points, true),
             Self::Line { points } => polyline(points, false),
@@ -1438,7 +1438,7 @@ pub fn short_number(value: f64) -> String {
 /// SVG path data for `path`, to a thousandth of a unit.
 #[must_use]
 pub fn path_data(path: &BezPath) -> String {
-    use tilo_ui::vello::kurbo::PathEl;
+    use vello::kurbo::PathEl;
     let point = |p: Point| format!("{},{}", short_number(p.x), short_number(p.y));
     let parts: Vec<String> = path
         .elements()
@@ -1658,9 +1658,7 @@ impl Mark {
         // A path with no segments (a one-point stroke: a click with a
         // brush) has an empty box at the origin; its extent is its point.
         let extent = match path.elements().first() {
-            Some(&tilo_ui::vello::kurbo::PathEl::MoveTo(point))
-                if path.segments().next().is_none() =>
-            {
+            Some(&vello::kurbo::PathEl::MoveTo(point)) if path.segments().next().is_none() => {
                 Rect::from_points(point, point)
             }
             _ => path.bounding_box(),
@@ -1713,14 +1711,14 @@ impl Mark {
     }
 
     fn near_outline(&self, point: Point, within: f64) -> bool {
-        use tilo_ui::vello::kurbo::ParamCurveNearest as _;
+        use vello::kurbo::ParamCurveNearest as _;
         let mut near = false;
         let mut last: Option<Point> = None;
-        tilo_ui::vello::kurbo::flatten(self.shape.path(), 0.5, |element| match element {
-            tilo_ui::vello::kurbo::PathEl::MoveTo(at) => last = Some(at),
-            tilo_ui::vello::kurbo::PathEl::LineTo(at) => {
+        vello::kurbo::flatten(self.shape.path(), 0.5, |element| match element {
+            vello::kurbo::PathEl::MoveTo(at) => last = Some(at),
+            vello::kurbo::PathEl::LineTo(at) => {
                 if let Some(from) = last {
-                    let line = tilo_ui::vello::kurbo::Line::new(from, at);
+                    let line = vello::kurbo::Line::new(from, at);
                     if line.nearest(point, 0.1).distance_sq <= within * within {
                         near = true;
                     }

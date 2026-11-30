@@ -21,8 +21,8 @@
 //! it's content-addressed and stable across peers, letting
 //! [`heads_for_entry`] turn a clicked row back into a document state.
 
+use tilo_process_services::time::{Duration, SystemTime, UNIX_EPOCH};
 use tilo_sort::CompactSort as _;
-use tilo_ui::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::widget::EntryKind;
 use automerge::transaction::Transactable;

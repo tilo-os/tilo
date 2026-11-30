@@ -746,7 +746,7 @@ fn the_seeded_inbox_placed_through_the_server_fills_in_settles_is_drawn_and_rere
     // The bar draws the time, and a minute turning over is a change, not idle work: the test holds
     // the clock at the minute it runs in, as a capture does, so what it watches at rest is the
     // shell and nothing else. Held from before the session starts, as the idle watch needs it.
-    ui::time::testing::with_wall(this_minute(), || {
+    tilo_process_services::time::testing::with_wall(this_minute(), || {
         let root = private_home();
         let mut session = seeded_session(root.path());
         assert!(
@@ -897,8 +897,8 @@ fn a_change_to_one_thread_rereads_only_that_threads_reading(session: &mut Sessio
 /// The start of the minute the test runs in, as the session's clock reads it: what a test watching
 /// a session at rest holds the wall clock at, so the bar's time cannot turn over inside the window
 /// it watches.
-fn this_minute() -> ui::time::SystemTime {
-    ui::time::wall()
+fn this_minute() -> tilo_process_services::time::SystemTime {
+    tilo_process_services::time::wall()
         .checked_sub(Duration::from_secs(
             u64::try_from(
                 tilo_ui_base::clock::local_now()

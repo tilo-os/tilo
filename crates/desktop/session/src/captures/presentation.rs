@@ -25,7 +25,7 @@ struct Inner {
     phase: Cell<Phase>,
     /// When the session last put the bar up: a key pressed before then is not an
     /// answer to it.
-    opened_at: Cell<Option<ui::time::Instant>>,
+    opened_at: Cell<Option<tilo_process_services::time::Instant>>,
     /// How many times the session opened the bar: the bar shows each opening
     /// afresh.
     openings: Cell<u64>,
@@ -52,7 +52,9 @@ impl Presentation {
     /// The session puts the bar up.
     pub fn open(&self, _by_keyboard: bool) {
         self.0.phase.set(Phase::Open);
-        self.0.opened_at.set(Some(ui::time::now()));
+        self.0
+            .opened_at
+            .set(Some(tilo_process_services::time::now()));
         self.0.openings.set(self.0.openings.get().wrapping_add(1));
         self.changed();
     }
@@ -88,7 +90,7 @@ impl Presentation {
 
     /// When the session last put the bar up: a key whose press began before
     /// then is not the person answering it. `None` while it was never up.
-    pub fn opened_at(&self) -> Option<ui::time::Instant> {
+    pub fn opened_at(&self) -> Option<tilo_process_services::time::Instant> {
         self.0.opened_at.get()
     }
 

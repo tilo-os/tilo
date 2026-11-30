@@ -15,8 +15,8 @@
 
 use tilo_ui_base::num::usize_of_f64;
 
-use tilo_ui::vello::kurbo::{Affine, Point};
 use tilo_ui_base::TextRenderer;
+use vello::kurbo::{Affine, Point};
 
 use crate::model::{Artwork, Matte};
 use crate::region::{Coverage, Op, Region};
@@ -52,14 +52,14 @@ pub struct Prepared {
     rgba: Vec<u8>,
     width: u32,
     height: u32,
-    view: tilo_ui::vello::kurbo::Rect,
+    view: vello::kurbo::Rect,
     to_cells: Affine,
     at: Option<(usize, usize)>,
     at_units: Option<[f64; 2]>,
     subject: bool,
     current: Option<Vec<bool>>,
     reach: f64,
-    bounds: tilo_ui::vello::kurbo::Rect,
+    bounds: vello::kurbo::Rect,
 }
 
 pub fn prepare(
@@ -175,7 +175,7 @@ impl Prepared {
             )
             .ok_or("the selection is too small to refine")?,
         };
-        let began = tilo_ui::time::now();
+        let began = tilo_process_services::time::now();
         let matte = if self.reach > 0.0 {
             let picture = tilo_subject::Picture {
                 rgba: &self.rgba,
@@ -255,7 +255,7 @@ fn view_of(
     subject: bool,
     current: Option<&Region>,
     refine: f64,
-) -> Result<(tilo_ui::vello::kurbo::Rect, f64), String> {
+) -> Result<(vello::kurbo::Rect, f64), String> {
     if subject {
         return Ok((
             art.bounds(),
@@ -307,7 +307,7 @@ fn matte_picture(matte: &tilo_subject::Matte) -> Result<Vec<u8>, String> {
         .collect();
     let width = u32::try_from(matte.width).map_err(|_| "the matte is too wide")?;
     let height = u32::try_from(matte.height).map_err(|_| "the matte is too tall")?;
-    tilo_ui::png::encode_rgba8(width, height, &rgba)
+    tilo_ui_base::png::encode_rgba8(width, height, &rgba)
         .map_err(|error| format!("the matte could not be kept: {error}"))
 }
 
@@ -495,9 +495,9 @@ fn encode_like(
 ) -> Result<Vec<u8>, String> {
     let (width, height) = (picture.width, picture.height);
     let kept = if tilo_ui::image_codec::sniff(source) == Some(tilo_ui::image_codec::Format::Jpeg) {
-        tilo_ui::jpeg::encode_rgba8_opaque(width, height, &picture.rgba, CLEANED_JPEG_QUALITY)
+        tilo_ui_base::jpeg::encode_rgba8_opaque(width, height, &picture.rgba, CLEANED_JPEG_QUALITY)
     } else {
-        tilo_ui::png::encode_rgba8(width, height, &picture.rgba)
+        tilo_ui_base::png::encode_rgba8(width, height, &picture.rgba)
     };
     kept.map_err(|error| format!("the cleaned picture could not be kept: {error}"))
 }

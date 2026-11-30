@@ -129,7 +129,7 @@ impl Widget for ScopeProbe {
     ) -> NodeId {
         self.0
             .borrow_mut()
-            .push(tilo_ui::widget::panic_scope::current());
+            .push(tilo_ui_base::widget::panic_scope::current());
         taffy.widget_leaf(Style::default(), node_map, self)
     }
     fn name(&self) -> &'static str {
@@ -158,7 +158,7 @@ fn a_windows_application_runs_under_its_tab_for_a_panic_hook() {
     let mut nodes = std::collections::HashMap::new();
     host.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
     assert_eq!(*seen.borrow(), [Some(41)]);
-    assert_eq!(tilo_ui::widget::panic_scope::current(), None);
+    assert_eq!(tilo_ui_base::widget::panic_scope::current(), None);
 }
 
 struct Starting {
@@ -250,65 +250,68 @@ pub(super) fn paint(host: &mut TileHost, theme: &Theme) -> Scene {
 
 #[test]
 fn a_tile_holds_its_place_opaquely_until_the_app_can_be_shown() {
-    tilo_ui::time::testing::with_monotonic_time(tilo_ui::time::now(), || {
-        let theme = Theme::default();
-        let rect = Rect::new(50.0, 50.0, 150.0, 150.0);
-        let mut host = TileHost::new(TileContent::Notice {
-            title: "Calculator".into(),
-            detail: "Restoring this window…".into(),
-        });
-        host.rect = rect;
-        assert!(Widget::presented(&host));
-        let _ = paint(&mut host, &theme);
-        let drawn = std::rc::Rc::new(std::cell::Cell::new(false));
-        host.replace_content(TileContent::App(Box::new(Starting {
-            rect,
-            drawn: std::rc::Rc::clone(&drawn),
-            presented: false,
-        })));
+    tilo_process_services::time::testing::with_monotonic_time(
+        tilo_process_services::time::now(),
+        || {
+            let theme = Theme::default();
+            let rect = Rect::new(50.0, 50.0, 150.0, 150.0);
+            let mut host = TileHost::new(TileContent::Notice {
+                title: "Calculator".into(),
+                detail: "Restoring this window…".into(),
+            });
+            host.rect = rect;
+            assert!(Widget::presented(&host));
+            let _ = paint(&mut host, &theme);
+            let drawn = std::rc::Rc::new(std::cell::Cell::new(false));
+            host.replace_content(TileContent::App(Box::new(Starting {
+                rect,
+                drawn: std::rc::Rc::clone(&drawn),
+                presented: false,
+            })));
 
-        assert!(
-            Widget::presented(&host),
-            "an already visible tab must not disappear"
-        );
-        assert!(
-            host.is_arriving(),
-            "pending replacement content stands as an arrival at once"
-        );
-        let _ = paint(&mut host, &theme);
-        assert!(
-            !drawn.get(),
-            "unready replacement must not draw behind its placeholder"
-        );
-        let TileContent::App(app) = &mut host.content else {
-            panic!("replacement app");
-        };
-        app.as_any_mut()
-            .and_then(|app| app.downcast_mut::<Starting>())
-            .expect("controlled replacement")
-            .presented = true;
-        assert!(
-            !host.is_arriving(),
-            "the arrival observes new content readiness without a parent presentation poll"
-        );
-        assert!(Widget::presented(&host));
-        let _ = paint(&mut host, &theme);
-        assert!(drawn.get(), "ready replacement must become visible");
+            assert!(
+                Widget::presented(&host),
+                "an already visible tab must not disappear"
+            );
+            assert!(
+                host.is_arriving(),
+                "pending replacement content stands as an arrival at once"
+            );
+            let _ = paint(&mut host, &theme);
+            assert!(
+                !drawn.get(),
+                "unready replacement must not draw behind its placeholder"
+            );
+            let TileContent::App(app) = &mut host.content else {
+                panic!("replacement app");
+            };
+            app.as_any_mut()
+                .and_then(|app| app.downcast_mut::<Starting>())
+                .expect("controlled replacement")
+                .presented = true;
+            assert!(
+                !host.is_arriving(),
+                "the arrival observes new content readiness without a parent presentation poll"
+            );
+            assert!(Widget::presented(&host));
+            let _ = paint(&mut host, &theme);
+            assert!(drawn.get(), "ready replacement must become visible");
 
-        let TileContent::App(app) = &mut host.content else {
-            panic!("replacement app");
-        };
-        let app = app
-            .as_any_mut()
-            .and_then(|app| app.downcast_mut::<Starting>())
-            .expect("controlled replacement");
-        app.presented = false;
-        assert!(Widget::presented(&host));
-        assert!(
-            !host.is_arriving(),
-            "the same content resizing must not stand for an arrival again"
-        );
-    });
+            let TileContent::App(app) = &mut host.content else {
+                panic!("replacement app");
+            };
+            let app = app
+                .as_any_mut()
+                .and_then(|app| app.downcast_mut::<Starting>())
+                .expect("controlled replacement");
+            app.presented = false;
+            assert!(Widget::presented(&host));
+            assert!(
+                !host.is_arriving(),
+                "the same content resizing must not stand for an arrival again"
+            );
+        },
+    );
 
     {
         let theme = Theme::default();

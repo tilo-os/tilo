@@ -615,12 +615,14 @@ tilo_test_env::scenario! {
 }
 #[test]
 fn a_press_on_the_track_glides_the_thumb_and_the_drag_after_it_is_welded_to_the_hand() {
-    use crate::time::testing::with_monotonic_time;
-    let ms = |t0: crate::time::Instant, ms: u64| t0 + crate::time::Duration::from_millis(ms);
+    use tilo_process_services::time::testing::with_monotonic_time;
+    let ms = |t0: tilo_process_services::time::Instant, ms: u64| {
+        t0 + tilo_process_services::time::Duration::from_millis(ms)
+    };
     let theme = Theme::dark();
     // Rect [0..200, 0..30]; the track runs flush, so x is 200 × value.
     let mut s = slider_at(0.0, 0.0, 200.0, 30.0);
-    let t0 = crate::time::now();
+    let t0 = tilo_process_services::time::now();
     with_monotonic_time(t0, || present(&mut s, &theme));
     assert!(!s.needs_animation_frame() && !s.needs_redraw(), "at rest");
     with_monotonic_time(t0, || {
@@ -663,10 +665,10 @@ fn a_press_on_the_track_glides_the_thumb_and_the_drag_after_it_is_welded_to_the_
 
 #[test]
 fn keys_and_reduced_motion_land_the_thumb() {
-    use crate::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     let theme = Theme::dark();
     let mut s = slider_at(0.0, 0.0, 200.0, 30.0);
-    let t0 = crate::time::now();
+    let t0 = tilo_process_services::time::now();
     with_monotonic_time(t0, || {
         present(&mut s, &theme);
         Widget::set_focus(&mut s, true);

@@ -7,8 +7,8 @@ use std::rc::Rc;
 
 use tilo_action_policy::Role;
 use tilo_resource::Resource;
-use ui_core::application::Capture;
-use ui_core::headless::Driver;
+use ui_app::application::Capture;
+use ui_app::headless::Driver;
 
 use super::super::{PersonKind, controls, reserved_action_ids};
 use super::{
@@ -18,7 +18,7 @@ use super::{
 
 /// The longest a document the view opened may take to arrive in the report's own workspace,
 /// which holds every one it is asked for.
-const OPENS_WITHIN: ui_core::time::Duration = ui_core::time::Duration::from_secs(15);
+const OPENS_WITHIN: ui_app::time::Duration = ui_app::time::Duration::from_secs(15);
 
 /// What `A` publishes and how its view binds to it, as `tilolang surface`
 /// commits it and `tilolang check` compares it: the resource's

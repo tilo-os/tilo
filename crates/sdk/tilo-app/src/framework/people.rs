@@ -21,10 +21,10 @@ use tilo_ui_base::icons::Icon;
 use tilo_ui_base::presence::PresenceCtx;
 use tilo_ui_base::tokens::PresenceHue;
 use tilo_ui_base::{widget::Element, widget::Tone};
-use ui_core::peniko::Color;
-use ui_core::widget::arrange::Stack as Arranged;
-use ui_core::widget::mention_picker::MentionCandidate;
-use ui_core::{widget::Button, widget::ButtonRole, widget::Chip};
+use ui_app::peniko::Color;
+use ui_app::widget::arrange::Stack as Arranged;
+use ui_app::widget::mention_picker::MentionCandidate;
+use ui_app::{widget::Button, widget::ButtonRole, widget::Chip};
 
 use super::ViewCx;
 use tilo_resource::MemberId;
@@ -44,7 +44,7 @@ pub struct People {
     /// device keys and the hover that names the computer whose session vouched for the writer.
     /// The members themselves are read from the workspace's members' resource each time a
     /// surface asks for them.
-    devices: Rc<RefCell<ui_core::history_source::AuthorDirectory>>,
+    devices: Rc<RefCell<ui_app::history_source::AuthorDirectory>>,
     /// The members the workspace named when `revision` last moved.
     seen: Rc<RefCell<Vec<(MemberId, String)>>>,
 }
@@ -194,7 +194,7 @@ impl People {
     /// The members as a history directory reads them: what a file
     /// version's person and device keys resolve through, and the hover that
     /// names the computer whose session vouched for the writer.
-    pub fn registry(&self) -> ui_core::history_source::AuthorDirectory {
+    pub fn registry(&self) -> ui_app::history_source::AuthorDirectory {
         let mut registry = self.devices.borrow().clone();
         let listed = tilo_resource::members::listed();
         if !listed.is_empty() {
@@ -259,7 +259,7 @@ impl People {
     /// Whether the names changed.
     pub(crate) fn follow(&self, presence: &PresenceCtx) -> bool {
         let next = {
-            let mut registry = ui_core::history_source::AuthorDirectory::from_presence(presence);
+            let mut registry = ui_app::history_source::AuthorDirectory::from_presence(presence);
             // This window's own person: presence names their devices, and the device this page
             // is knows its person's name. That is the key their writes carry, so a page never
             // shows it raw.
@@ -271,7 +271,7 @@ impl People {
                     .unwrap_or(me);
                 registry.register_member(
                     &MemberId::person(me),
-                    ui_core::history_source::author_for_identity(name.to_owned(), me),
+                    ui_app::history_source::author_for_identity(name.to_owned(), me),
                 );
                 registry.set_reader(MemberId::person(me));
             }
@@ -390,7 +390,7 @@ impl<R: Resource, T: 'static> ViewCx<R, T> {
                 // What a reader hears keeps the kind in words: the agent mark beside the name is
                 // not something a screen reader can see.
                 let spoken = if agent {
-                    ui_core::history_source::agent_spoken_label(&name)
+                    ui_app::history_source::agent_spoken_label(&name)
                 } else {
                     name
                 };
@@ -539,7 +539,7 @@ mod tests {
                 "no surface joins what a member is into their name"
             );
             assert_eq!(
-                ui_core::history_source::agent_spoken_label("Planner"),
+                ui_app::history_source::agent_spoken_label("Planner"),
                 "Planner, agent",
                 "a reader hears the kind the mark shows"
             );

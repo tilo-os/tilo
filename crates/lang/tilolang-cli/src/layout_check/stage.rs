@@ -14,7 +14,8 @@ use ui::headless::Driver;
 /// The motion a read window is allowed before it is a finding: two seconds of frames at the pace a
 /// live window presents them, counted in frames so a loaded machine reads the same window a quiet
 /// one does ([`ui::headless::capture_frames`]).
-const SETTLE_BOUND: ui::time::Duration = ui::time::Duration::from_secs(2);
+const SETTLE_BOUND: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_secs(2);
 
 pub use tilolang_window::Packages;
 use tilolang_window::{EXCHANGES, Opening, Window};
@@ -629,8 +630,10 @@ impl Staged {
             ui::headless::capture_frames(SETTLE_BOUND),
             self.window.harness.capture_blockers().join("\n  "),
             self.window.harness.wanting_motions(),
-            (self.window.harness.presence())
-                .interaction_animation_demand(ui::time::now(), self.window.harness.theme()),
+            (self.window.harness.presence()).interaction_animation_demand(
+                tilo_process_services::time::now(),
+                self.window.harness.theme()
+            ),
             self.window.harness.frame_schedule(),
             self.window.harness.queued_work_sources(),
         ))
@@ -847,7 +850,7 @@ mod tests {
         assert!(
             staged
                 .harness_mut()
-                .settle_for_capture(ui::time::Duration::from_secs(30)),
+                .settle_for_capture(tilo_process_services::time::Duration::from_secs(30)),
             "the marker comes to rest"
         );
         staged.harness_mut().poll_frame().expect("a frame is drawn");

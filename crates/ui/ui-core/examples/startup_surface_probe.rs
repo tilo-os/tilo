@@ -3,14 +3,14 @@
 
 use std::sync::Arc;
 
-use tilo_ui::vello::wgpu;
-use tilo_ui::winit::{
+use tilo_ui_base::gpu::RenderContext;
+use vello::wgpu;
+use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, EventLoop},
     window::{Window, WindowId},
 };
-use tilo_ui_base::gpu::RenderContext;
 
 #[derive(Default)]
 struct Probe {
@@ -29,11 +29,11 @@ impl Probe {
             event_loop.create_window(
                 Window::default_attributes()
                     .with_title("Tilo surface startup probe")
-                    .with_inner_size(tilo_ui::winit::dpi::PhysicalSize::new(320, 240)),
+                    .with_inner_size(winit::dpi::PhysicalSize::new(320, 240)),
             )?,
         );
         let size = window.inner_size();
-        let started = tilo_ui::time::now();
+        let started = tilo_process_services::time::now();
         let surface = pollster::block_on(context.create_surface_unconfigured(
             window.clone(),
             size.width.max(1),

@@ -9,7 +9,7 @@
 
 use super::Session;
 use serde_json::Map;
-use ui::time::testing::with_wall;
+use tilo_process_services::time::testing::with_wall;
 
 use crate::change_marks::{Driven as _, action_id, named, published_with, run, settle};
 use crate::history_window::{after, press_history, shoot, shows_history, sleeps_for, times};
@@ -22,7 +22,7 @@ fn a_notes_history_shows_who_changed_it_and_when_and_reads_anew_as_time_passes()
     let root = super::root_id(&app, NOTES);
     let notebook = format!("tl:{NOTES}:{root}");
     let new_note = action_id(&mut app, &notebook, "New note");
-    let made = ui::time::SystemTime::now();
+    let made = tilo_process_services::time::SystemTime::now();
     app.invoke(None, None, &notebook, &new_note, &Map::new())
         .unwrap();
     settle(&mut app);
@@ -47,7 +47,7 @@ fn a_notes_history_shows_who_changed_it_and_when_and_reads_anew_as_time_passes()
         )
         .unwrap();
     }
-    let done = ui::time::SystemTime::now();
+    let done = tilo_process_services::time::SystemTime::now();
     settle(&mut app);
 
     // Opened, a moment after: the note's page holds no history; the window's bar offers it, and
@@ -80,8 +80,9 @@ fn a_notes_history_shows_who_changed_it_and_when_and_reads_anew_as_time_passes()
     let sleeps = with_wall(soon, || sleeps_for(&mut app)).expect("the window waits to read anew");
     let made_ago = soon.duration_since(made).unwrap();
     assert!(
-        sleeps > ui::time::Duration::ZERO
-            && sleeps <= ui::time::Duration::from_secs(90).saturating_sub(made_ago),
+        sleeps > tilo_process_services::time::Duration::ZERO
+            && sleeps
+                <= tilo_process_services::time::Duration::from_secs(90).saturating_sub(made_ago),
         "the window wakes when the moment's text next changes: {sleeps:?}"
     );
     with_wall(soon, || {
@@ -105,7 +106,7 @@ fn a_notes_history_shows_who_changed_it_and_when_and_reads_anew_as_time_passes()
             .harness()
             .frame_schedule()
             .next_wake_deadline
-            .is_some_and(|deadline| deadline <= ui::time::now());
+            .is_some_and(|deadline| deadline <= tilo_process_services::time::now());
         assert!(
             due,
             "the window's deadline is due once the text reads differently"

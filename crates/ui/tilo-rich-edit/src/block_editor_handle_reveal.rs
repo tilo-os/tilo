@@ -6,8 +6,8 @@ use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
 use super::BlockEditor;
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::{animation::CHROME_FADE, animation::IdleFade};
-use ui::time::{Duration, Instant};
 
 pub(super) const HANDLE_HOLD: Duration = Duration::from_secs(3);
 

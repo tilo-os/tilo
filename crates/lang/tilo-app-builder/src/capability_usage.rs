@@ -303,7 +303,7 @@ mod tests {
                 app.join("src/lib.rs"),
                 "use ui::{location, time};\n\
              pub fn open(files: &dyn Picker) { let _ = files.open_contents(); }\n\
-             pub fn save() { let _ = ui::portal::PickRequest::save(\"a\", \"b\", \"c\"); }\n\
+             pub fn save() { let _ = tilo_process_services::portal::PickRequest::save(\"a\", \"b\", \"c\"); }\n\
              pub fn read() { let _ = std::fs::read(\"x\"); }\n\
              #[cfg(test)]\nmod tests { fn t() { std::thread::spawn(|| {}); } }\n",
             )
@@ -330,7 +330,7 @@ mod tests {
             assert_eq!(missing, ["location", "media.session"]);
             let message = render("location", &uses["location"], "tilo-app.toml");
             assert!(message.contains("error[capability]: the code uses `location`"));
-            assert!(message.contains("--> src/lib.rs:1: `ui::location`"));
+            assert!(message.contains("--> src/lib.rs:1: `tilo_process_services::location`"));
             assert!(message.contains("tilolang add capability location"));
         }
     }

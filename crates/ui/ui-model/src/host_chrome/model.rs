@@ -2,7 +2,7 @@
 //! its binding addresses a resource the host serves, its enabled state is that action's availability,
 //! and invoking it opens the same API the palette uses.
 
-use tilo_ui::time::SystemTime;
+use tilo_process_services::time::SystemTime;
 
 use fluent::FluentArgs;
 use tilo_actions::{ActionBinding, ActionSpec, ControlInvocation, OperationKind, ResourceSpec};

@@ -262,7 +262,10 @@ impl DesktopPass {
             ..
         } = &mut *shared;
         asking.retain(|tab| Some(*tab) != looking && route_of(tree, *tab).is_some());
-        let mut newest: Option<(ui::time::Instant, tilo_desktop_model::TabId)> = None;
+        let mut newest: Option<(
+            tilo_process_services::time::Instant,
+            tilo_desktop_model::TabId,
+        )> = None;
         for arrival in arrivals.iter_mut().filter(|arrival| !arrival.revealed) {
             if opened_by.contains_key(&arrival.tab) && !keeps(holders, arrival.tab) {
                 arrival.revealed = true;
@@ -968,9 +971,9 @@ impl DesktopPass {
                 #[cfg(not(target_arch = "wasm32"))]
                 match fallback {
                     Some(fallback) => {
-                        let host = ui::process::current();
+                        let host = tilo_process_services::process::current();
                         std::thread::spawn(move || {
-                            ui::process::scoped(&host, || {
+                            tilo_process_services::process::scoped(&host, || {
                                 if tilo_ui_base::platform::try_os_open(&uri).is_err() {
                                     tilo_ui_base::platform::os_open(&fallback);
                                 }

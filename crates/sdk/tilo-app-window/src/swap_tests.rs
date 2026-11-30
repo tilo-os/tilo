@@ -3,11 +3,11 @@
 //! played only the new one stands. Reduced motion lands it at once.
 
 use super::*;
+use tilo_process_services::time::testing::with_monotonic_time as clock;
+use tilo_process_services::time::{Duration, Instant};
 use tilo_render_protocol::patch::{Patch, local};
 use tilo_ui_base::tokens::MotionSource;
 use tilo_ui_window_widgets::Swapped;
-use ui::time::testing::with_monotonic_time as clock;
-use ui::time::{Duration, Instant};
 
 /// A page of the stage: a stack keyed by its name, holding a line of its own.
 fn page(name: &str) -> UiNode {
@@ -138,7 +138,7 @@ const FRAME: Duration = Duration::from_millis(16);
 
 #[test]
 fn a_page_swapped_for_another_keeps_both_laid_out_and_fades_from_one_to_the_other() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut shown = Shown::open("a", Some("cross_fade"), false, start);
     shown.change(start, MotionSource::Pointer, swap_page());
 
@@ -179,7 +179,7 @@ fn a_page_swapped_for_another_keeps_both_laid_out_and_fades_from_one_to_the_othe
 
 #[test]
 fn a_shortcut_that_swaps_the_page_plays_the_fade_at_fast() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut shown = Shown::open("a", Some("cross_fade"), false, start);
     shown.change(start, MotionSource::Keyboard, swap_page());
     let midway = start + FRAME;
@@ -194,7 +194,7 @@ fn a_shortcut_that_swaps_the_page_plays_the_fade_at_fast() {
 
 #[test]
 fn reduced_motion_lands_the_swap_without_a_fade() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut shown = Shown::open("a", Some("cross_fade"), true, start);
     shown.change(start, MotionSource::Pointer, swap_page());
     shown.frame(start + FRAME);
@@ -209,7 +209,7 @@ fn reduced_motion_lands_the_swap_without_a_fade() {
 
 #[test]
 fn a_change_of_the_same_page_is_reconciled_in_place_and_never_swaps() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut shown = Shown::open("a", Some("cross_fade"), false, start);
     shown.change(
         start,
@@ -236,7 +236,7 @@ fn a_change_of_the_same_page_is_reconciled_in_place_and_never_swaps() {
 /// the page is reconciled where it stands, holding what arrived, and the stage swaps nothing.
 #[test]
 fn a_node_arriving_inside_the_page_is_reconciled_in_place_and_never_swaps() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut shown = Shown::open("a", Some("cross_fade"), false, start);
     let mut arriving = UiNode::empty("ui.Text", "a-arriving");
     arriving
@@ -266,7 +266,7 @@ fn a_node_arriving_inside_the_page_is_reconciled_in_place_and_never_swaps() {
 /// is reconciled where it stands, never left as it was when the swap began.
 #[test]
 fn what_arrives_on_the_page_a_swap_brought_is_shown_during_and_after_the_swap() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut shown = Shown::open("a", Some("cross_fade"), false, start);
     shown.change(start, MotionSource::Pointer, swap_page());
     shown.frame(start + FRAME);
@@ -340,7 +340,7 @@ impl Shown {
 
 #[test]
 fn the_page_a_swap_brought_takes_the_persons_press_while_it_fades_in_and_after() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut shown = Shown::open("a", Some("cross_fade"), false, start);
     shown.change(start, MotionSource::Pointer, swap_to_pressable());
 

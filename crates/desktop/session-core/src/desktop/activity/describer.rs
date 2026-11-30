@@ -12,10 +12,10 @@
 use std::collections::{HashMap, HashSet};
 
 use automerge::{AutoCommit, ReadDoc as _};
+use tilo_process_services::models::{Content, Message, ModelRequest, Role, ToolChoice};
 use tilo_ui_base::widget::HistoryEntryId;
 use ui::history_source::groups::MAX_LABEL_LEN;
 use ui::history_source::{GENERATED_BY, descriptions, groups};
-use ui::models::{Content, Message, ModelRequest, Role, ToolChoice};
 use ui::widget::history::HistoryEntry;
 use ui::widget::history_group::{GroupingConfig, NamedRange, group_entries};
 
@@ -143,7 +143,7 @@ fn truncate(value: &str, limit: usize) -> String {
 
 /// The text of a model's answer, from whichever content part carried it.
 #[must_use]
-pub fn answer_text(response: &ui::models::ModelResponse) -> String {
+pub fn answer_text(response: &tilo_process_services::models::ModelResponse) -> String {
     response
         .message
         .content
@@ -652,7 +652,7 @@ mod tests {
         let entries = ui::HistorySource::new().entries(&mut doc);
         let digest = ui::history_source::ActivityDigest::from_entries(
             &entries,
-            ui::time::UNIX_EPOCH,
+            tilo_process_services::time::UNIX_EPOCH,
             entries.len(),
         );
         assert!(!digest.briefs.is_empty(), "the digest stands in its place");

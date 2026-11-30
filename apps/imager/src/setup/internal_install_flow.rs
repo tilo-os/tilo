@@ -1313,7 +1313,10 @@ pub(super) mod tests {
         let deadline = tilo_test_env::hang_deadline();
         while !done(install.run_state()) {
             install.poll();
-            assert!(ui::time::now() < deadline, "run did not finish");
+            assert!(
+                tilo_process_services::time::now() < deadline,
+                "run did not finish"
+            );
             std::thread::sleep(Duration::from_millis(1));
         }
     }

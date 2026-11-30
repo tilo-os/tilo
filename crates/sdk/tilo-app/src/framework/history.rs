@@ -1,13 +1,13 @@
 //! The resource's history as actions every framework app answers: the
-//! verbs themselves are [`ui_core::history_source::verbs`], the same ones a
+//! verbs themselves are [`ui_app::history_source::verbs`], the same ones a
 //! tilolang host answers for its instances. What is here says them in this
 //! thread's words ([`ThreadWords`]) and keeps the in-app history lists up
 //! to date.
 
-use ui_core::automerge::{AutoCommit, ChangeHash, Patch};
-use ui_core::history_source::ThreadWords;
+use ui_app::automerge::{AutoCommit, ChangeHash, Patch};
+use ui_app::history_source::ThreadWords;
 
-pub use ui_core::history_source::verbs::{
+pub use ui_app::history_source::verbs::{
     EDIT_TYPE, HistoryEdit, HistoryVersion, PART_EDIT_TYPE, PartEdit, VIEW_TYPE, edit_payload,
     is_edit, part_edit_specs, review, specs, version_name,
 };
@@ -61,7 +61,7 @@ impl<'de, R> serde::Deserialize<'de> for ResourceHistoryEdit<R> {
 /// decoded by one function for every resource.
 #[inline(never)]
 fn history_edit(payload: &[u8]) -> Result<HistoryEdit, String> {
-    ui_core::history_source::verbs::edit_from_payload(payload)
+    ui_app::history_source::verbs::edit_from_payload(payload)
 }
 
 impl<R: tilo_resource::Resource> tilo_actions::Action for ResourceHistoryEdit<R> {
@@ -124,7 +124,7 @@ pub(crate) fn part_action<R: tilo_resource::Resource>(part: &PartEdit) -> Resour
 
 /// The last `last` versions, oldest first, in this thread's words.
 pub(crate) fn recent(doc: &AutoCommit, last: usize) -> Vec<HistoryVersion> {
-    ui_core::history_source::verbs::recent(doc, last, &ThreadWords)
+    ui_app::history_source::verbs::recent(doc, last, &ThreadWords)
 }
 
 /// Answer a history view of `doc` and the parts of the chains `parts` kept
@@ -132,22 +132,22 @@ pub(crate) fn recent(doc: &AutoCommit, last: usize) -> Vec<HistoryVersion> {
 /// the record's and its parts' alike.
 pub(crate) fn answer(
     doc: &AutoCommit,
-    parts: &[(ui_core::history_mode::HistoryPart, AutoCommit)],
+    parts: &[(ui_app::history_mode::HistoryPart, AutoCommit)],
     payload: &[u8],
 ) -> Result<tilo_actions::ActionOutput, String> {
     let beside: Vec<_> = parts
         .iter()
         .filter_map(|(part, doc)| {
-            Some(ui_core::history_source::verbs::BesideDocument {
-                resource: ui_core::resource::chain_resource_id(
-                    &ui_core::resource::DocumentId::parse(&part.chain)?,
+            Some(ui_app::history_source::verbs::BesideDocument {
+                resource: ui_app::resource::chain_resource_id(
+                    &ui_app::resource::DocumentId::parse(&part.chain)?,
                 ),
                 index: part.index,
                 doc,
             })
         })
         .collect();
-    ui_core::history_source::verbs::answer_with(doc, &beside, payload, &ThreadWords)
+    ui_app::history_source::verbs::answer_with(doc, &beside, payload, &ThreadWords)
 }
 
 /// What a history verb did, answered to its caller in this thread's words.
@@ -156,7 +156,7 @@ pub(crate) fn result(
     doc: &AutoCommit,
     patches: &[Patch],
 ) -> Option<serde_json::Value> {
-    ui_core::history_source::verbs::result(action, doc, patches, &ThreadWords)
+    ui_app::history_source::verbs::result(action, doc, patches, &ThreadWords)
 }
 
 /// The parts of the chains a window's views opened, whose versions its History shows and restores:
@@ -165,16 +165,16 @@ pub(crate) fn result(
 pub(crate) struct ChainHistory {
     pub(crate) storage: std::rc::Weak<super::settings::ViewStorage>,
     pub(crate) preview: super::preview::PartPreview,
-    pub(crate) record: Option<ui_core::resource::DocumentId>,
+    pub(crate) record: Option<ui_app::resource::DocumentId>,
 }
 
-impl ui_core::history_mode::HistoryParts for ChainHistory {
+impl ui_app::history_mode::HistoryParts for ChainHistory {
     fn heads(&self) -> Vec<ChangeHash> {
         self.storage
             .upgrade()
             .map(|storage| {
                 storage
-                    .read_chain_parts(&ui_core::automerge::transaction::Transactable::base_heads)
+                    .read_chain_parts(&ui_app::automerge::transaction::Transactable::base_heads)
                     .into_iter()
                     .flat_map(|(_, heads)| heads)
                     .collect()
@@ -182,7 +182,7 @@ impl ui_core::history_mode::HistoryParts for ChainHistory {
             .unwrap_or_default()
     }
 
-    fn documents(&self) -> Vec<(ui_core::history_mode::HistoryPart, AutoCommit)> {
+    fn documents(&self) -> Vec<(ui_app::history_mode::HistoryPart, AutoCommit)> {
         self.storage
             .upgrade()
             .map(|storage| storage.read_chain_parts(&AutoCommit::clone))
@@ -191,8 +191,8 @@ impl ui_core::history_mode::HistoryParts for ChainHistory {
 
     fn preview(
         &self,
-        version: ui_core::history_mode::PartVersion<'_>,
-    ) -> Result<Box<dyn ui_core::history_mode::HistoryPreview>, String> {
+        version: ui_app::history_mode::PartVersion<'_>,
+    ) -> Result<Box<dyn ui_app::history_mode::HistoryPreview>, String> {
         let storage = self.storage.upgrade().ok_or("the window closed")?;
         let past = storage.past_part(&version)?;
         (self.preview)(past, self.record.clone(), version)
@@ -200,7 +200,7 @@ impl ui_core::history_mode::HistoryParts for ChainHistory {
 
     fn restore(
         &self,
-        part: &ui_core::history_mode::HistoryPart,
+        part: &ui_app::history_mode::HistoryPart,
         heads: &[ChangeHash],
         author: &tilo_resource::MemberId,
     ) -> Result<(), String> {
@@ -276,9 +276,9 @@ impl HistoryFeeds {
 mod tests {
     use super::*;
     use tilo_actions::EncodedAction;
-    use ui_core::automerge::ROOT;
-    use ui_core::automerge::transaction::Transactable;
-    use ui_core::history_source::verbs::review::RestoreReview;
+    use ui_app::automerge::ROOT;
+    use ui_app::automerge::transaction::Transactable;
+    use ui_app::history_source::verbs::review::RestoreReview;
 
     #[derive(tilo_resource::Model, Default, Debug, Clone, PartialEq)]
     pub struct ReplayBoard {
@@ -290,7 +290,7 @@ mod tests {
 
     #[test]
     fn reviewed_restore_replays_identically_beside_concurrent_work_and_duplicate_delivery() {
-        use ui_core::automerge::{ActorId, ReadDoc};
+        use ui_app::automerge::{ActorId, ReadDoc};
         let mut origin = AutoCommit::new();
         origin.put(ROOT, "title", "old").unwrap();
         let target = origin.commit().unwrap();

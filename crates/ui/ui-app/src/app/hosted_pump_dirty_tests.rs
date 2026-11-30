@@ -86,7 +86,7 @@ impl crate::widget::resources::PublishesResources for HostedPumpProbe {
 
 struct HostedPumpFixture {
     app: App,
-    wake: crate::wake::WakeHandle,
+    wake: tilo_process_services::wake::WakeHandle,
     calls: std::rc::Rc<Cell<usize>>,
     syncs: std::rc::Rc<Cell<usize>>,
     pending_label: std::rc::Rc<RefCell<Option<String>>>,
@@ -122,7 +122,7 @@ impl ::collaboration::PeerTransport for HostedPumpTransport {
 impl HostedPumpFixture {
     /// An application worker: unbound instance wake scope, no event loop.
     fn new(actions: usize) -> Self {
-        let scope = crate::wake::WakeScope::new();
+        let scope = tilo_process_services::wake::WakeScope::new();
         let wake = scope.handle();
         let calls = std::rc::Rc::new(Cell::new(0));
         let syncs = std::rc::Rc::new(Cell::new(0));
@@ -342,7 +342,7 @@ tilo_test_env::scenario! {
 
     phase hosted_pump_invocation_advances_and_publishes_then_idles;
     {
-        let scope = crate::wake::WakeScope::new();
+        let scope = tilo_process_services::wake::WakeScope::new();
         let mut app = App::from_scoped_parts_with_controlled_inputs(
             scope,
             State::new(),
@@ -815,7 +815,7 @@ mod input_publication {
     fn app() -> (App, Rc<Cell<usize>>) {
         let calls = Rc::new(Cell::new(0));
         let mut app = App::from_scoped_parts_with_controlled_inputs(
-            crate::wake::WakeScope::new(),
+            tilo_process_services::wake::WakeScope::new(),
             State::new(),
             Box::new(InputProbe {
                 calls: calls.clone(),
@@ -968,7 +968,7 @@ impl Widget for AnswerPart {
 
 #[test]
 fn a_part_built_for_an_answer_is_published() {
-    let scope = crate::wake::WakeScope::new();
+    let scope = tilo_process_services::wake::WakeScope::new();
     let wake = scope.handle();
     let answered = std::rc::Rc::new(Cell::new(false));
     let waiting = Box::new(Button::new("waiting", "Waiting").on_open(|| {}));

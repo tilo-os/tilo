@@ -61,9 +61,9 @@ pub fn rejoin(connection: Result<::collaboration::HandedConnection, String>) {
 #[cfg(feature = "host")]
 fn install_handed(handed: Option<&::collaboration::HandedConnection>) {
     if let Some(handed) = handed {
-        let mut launched = (*crate::process::environment()).clone();
+        let mut launched = (*tilo_process_services::process::environment()).clone();
         launched.identity.workspace_id = Some(handed.workspace.to_string());
-        crate::process::install_environment(launched);
+        tilo_process_services::process::install_environment(launched);
     }
 }
 
@@ -594,7 +594,7 @@ pub fn run_or_exit(spec: &LaunchSpec) {
 /// ([`bind_window_process`]) and [`run`] runs it.
 #[cfg(feature = "native")]
 pub fn warm_window_process() {
-    let _detached = crate::wake::WakeScope::enter_detached();
+    let _detached = tilo_process_services::wake::WakeScope::enter_detached();
     #[cfg(feature = "host")]
     let _ = tilo_content_device::device();
     prepare_font_database_beside();
@@ -638,7 +638,7 @@ fn run_with_args_with_attachment(
     raw_args: &[String],
     attach: impl FnOnce(&str) -> std::io::Result<()>,
 ) -> Result<(), LaunchError> {
-    let _detached = crate::wake::WakeScope::enter_detached();
+    let _detached = tilo_process_services::wake::WakeScope::enter_detached();
     #[cfg(feature = "native")]
     let _ = tilo_content_device::device();
     let args = parse_args_extended(
@@ -731,8 +731,7 @@ fn run_parsed(
     {
         return Ok(());
     }
-    let attaches =
-        !tilo_ui_base::surface_services::is_surface() && (spec.runtime_attachment)(&args);
+    let attaches = !tilo_ui::surface_services::is_surface() && (spec.runtime_attachment)(&args);
     if opens_native_window(&args) && attaches {
         attach(spec.app_id).map_err(|error| {
             LaunchError::Operation(format!("native runtime attachment failed: {error}"))
@@ -741,7 +740,7 @@ fn run_parsed(
     // A surface app reads what its session publishes over the connection the
     // session's broker admits for its launch, as any app does; it is made
     // before the window opens, so the first frame already shows it.
-    crate::surface_services::connect();
+    tilo_ui::surface_services::connect();
     // Threads may start from here on; startup marks are written from their
     // own, never by the thread that marks.
     tilo_startup_metrics::start_writer();
@@ -754,7 +753,8 @@ fn run_parsed(
     }
     // A process started with no window makes none until the shell asks for
     // one: nothing is drawn, so nothing is prepared to draw.
-    let shows = opens_native_window(&args) && !crate::process::environment().windowless;
+    let shows =
+        opens_native_window(&args) && !tilo_process_services::process::environment().windowless;
     if shows {
         // A window finds the system's fonts once its first frame is presented, never in front of
         // it: the preparation below would otherwise scan every installed face here.
@@ -859,12 +859,15 @@ fn run_parsed(
 /// opening.
 #[cfg(feature = "native")]
 fn prepare_font_database_beside() {
-    let _ = crate::background::Background::current().spawn("font-database-prepare", || {
-        tilo_startup_metrics::span(
-            "font-database-prepare",
-            tilo_ui_base::text_render::prepare_font_database,
-        );
-    });
+    let _ = tilo_process_services::background::Background::current().spawn(
+        "font-database-prepare",
+        || {
+            tilo_startup_metrics::span(
+                "font-database-prepare",
+                tilo_ui_base::text_render::prepare_font_database,
+            );
+        },
+    );
 }
 
 #[cfg(feature = "host")]
@@ -946,7 +949,7 @@ fn dispatch_definition_with_manager(
     ) -> Result<App, LaunchError>,
     manager: impl FnOnce() -> Result<::collaboration::CollaborationManager, LaunchError>,
 ) -> Result<DefinitionDispatch, LaunchError> {
-    let scope = live_native(spec, args).then(crate::wake::WakeScope::new);
+    let scope = live_native(spec, args).then(tilo_process_services::wake::WakeScope::new);
     dispatch_definition_with(spec, args, native, scope, manager).map_err(Unbuilt::into_error)
 }
 
@@ -959,14 +962,16 @@ fn dispatch_definition_with(
         crate::application::ComponentRunnerInputs,
         bool,
     ) -> Result<App, LaunchError>,
-    scope: Option<crate::wake::WakeScope>,
+    scope: Option<tilo_process_services::wake::WakeScope>,
     manager: impl FnOnce() -> Result<::collaboration::CollaborationManager, LaunchError>,
 ) -> Result<DefinitionDispatch, Unbuilt> {
     validate_spec_args(args, spec)?;
     let _selected_local = (!opens_native_window(args))
         .then(selected_local_construction)
         .transpose()?;
-    let _wake_entry = scope.as_ref().map(crate::wake::WakeScope::enter);
+    let _wake_entry = scope
+        .as_ref()
+        .map(tilo_process_services::wake::WakeScope::enter);
     let construction = scope
         .map(|scope| {
             ::collaboration::native_initial::NativeConstruction::enter_component(manager()?, scope)
@@ -1102,10 +1107,10 @@ fn selected_local_construction()
 }
 
 /// The actions socket the session handed this process, when it is a surface app's: `None` when the
-/// number in [`tilo_ui_base::surface_services::ACTIONS_FD_ENV`] names no socket.
+/// number in [`tilo_ui::surface_services::ACTIONS_FD_ENV`] names no socket.
 #[cfg(feature = "host")]
 fn surface_peer() -> Option<crate::surface_peer::SurfacePeer> {
-    let number = std::env::var(tilo_ui_base::surface_services::ACTIONS_FD_ENV).ok()?;
+    let number = std::env::var(tilo_ui::surface_services::ACTIONS_FD_ENV).ok()?;
     let number: i32 = number.trim().parse().ok()?;
     crate::surface_peer::SurfacePeer::from_descriptor(number)
 }
@@ -1144,7 +1149,8 @@ fn validate_spec_args(args: &LaunchArgs, spec: &LaunchSpec) -> Result<(), Launch
 
 /// How long a capture waits for the window to settle (animations finished, thumbnails loaded) before it
 /// writes anyway.
-pub const CAPTURE_SETTLE_BOUND: crate::time::Duration = crate::time::Duration::from_secs(3);
+pub const CAPTURE_SETTLE_BOUND: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_secs(3);
 
 /// The largest `--device-scale`: a 1280 x 800 window at 4x is 5120 x 3200.
 pub const MAX_SHOT_DEVICE_SCALE: u32 = 4;
@@ -1177,7 +1183,7 @@ pub fn shot_theme(args: &LaunchArgs) -> Theme {
         .unwrap_or_else(Theme::dark);
     let theme = match std::env::var("TILO_SHOTS_ACCENT")
         .ok()
-        .and_then(|hex| crate::color::parse_hex(&hex))
+        .and_then(|hex| tilo_ui_base::color::parse_hex(&hex))
         .and_then(tilo_ui_base::tokens::nearest_presence_hue)
     {
         Some(hue) => theme.with_your_colour(hue),

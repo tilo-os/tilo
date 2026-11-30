@@ -4,14 +4,14 @@
 //! there, and the day is its own date — never one sentence joined with
 //! separators, and never the whole thing as text a reader would have to parse.
 
-use ui_core::peniko::Color;
+use ui_app::peniko::Color;
 
 use tilo_resource::{MemberId, Origin};
 use tilo_ui_base::i18n::ArgValue;
 use tilo_ui_base::widget::Element;
 use tilo_ui_base::{tokens::PresenceHue, tokens::Rhythm, tokens::TextRole};
 use tilo_ui_input_widgets::Link;
-use ui_core::{widget::Chip, widget::Container, widget::Row, widget::Text};
+use ui_app::{widget::Chip, widget::Container, widget::Row, widget::Text};
 
 use super::people::{Actor, People};
 
@@ -125,7 +125,7 @@ impl Provenance {
         // A reader hears what the chip's mark says to the eye: that an agent wrote it.
         let name: ArgValue = match &self.actor {
             Some(actor) if actor.agent() => {
-                ui_core::history_source::agent_spoken_label(&self.name).into()
+                ui_app::history_source::agent_spoken_label(&self.name).into()
             }
             _ => self.name.clone().into(),
         };
@@ -263,7 +263,7 @@ mod tests {
     use std::collections::HashMap;
 
     use tilo_ui_base::widget::Widget;
-    use ui_core::accesskit::Role as AkRole;
+    use ui_app::accesskit::Role as AkRole;
 
     use super::People;
 
@@ -377,7 +377,7 @@ mod tests {
     /// The row a page draws, walked as the accessibility tree a reader meets:
     /// one group named by the whole description, and the same fields under it
     /// as their own elements.
-    fn nodes(row: &mut dyn Widget) -> Vec<(ui_core::accesskit::NodeId, ui_core::accesskit::Node)> {
+    fn nodes(row: &mut dyn Widget) -> Vec<(ui_app::accesskit::NodeId, ui_app::accesskit::Node)> {
         let theme = tilo_ui_base::theme::Theme::dark();
         let mut taffy = crate::advanced::TaffyTree::<()>::new();
         let mut node_map: HashMap<crate::advanced::NodeId, *mut dyn Widget> = HashMap::new();

@@ -13,10 +13,10 @@ use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
 use vello::kurbo::{Point, Rect};
 use winit::event::WindowEvent;
 
+use tilo_process_services::portal::{FileFilter, PickRequest};
 use tilo_ui_base::i18n::ArgValue;
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::local_state::LocalState;
-use ui::portal::{FileFilter, PickRequest};
 
 use tilo_ui_base::text_render::ParagraphAlign;
 use tilo_ui_base::theme::Theme;
@@ -88,7 +88,7 @@ pub struct ImagerApp {
     pending_writer_result: Option<PendingWriterResult>,
     close_requested: bool,
     close_intent: bool,
-    write_mark: Option<(u64, ui::time::Instant)>,
+    write_mark: Option<(u64, tilo_process_services::time::Instant)>,
     write_reply: Option<Reply>,
     release_download: Option<ReleaseDownload>,
     export_dialog: ExportDialog,
@@ -386,16 +386,20 @@ impl ImagerApp {
         self.set_status("Reopening the image this window showed…");
         self.port.start_job(
             "imager-restore",
-            move |_| ui::portal::reopen(&shown, false).recv().ok(),
+            move |_| {
+                tilo_process_services::portal::reopen(&shown, false)
+                    .recv()
+                    .ok()
+            },
             |app: &mut Self, outcome| {
                 let opened = match outcome {
-                    Some(ui::portal::OpenFileOutcome::Opened(opened)) => opened,
-                    Some(ui::portal::OpenFileOutcome::Cancelled) => {
+                    Some(tilo_process_services::portal::OpenFileOutcome::Opened(opened)) => opened,
+                    Some(tilo_process_services::portal::OpenFileOutcome::Cancelled) => {
                         app.set_status("The image this window showed is no longer available.");
                         app.dirty = true;
                         return;
                     }
-                    Some(ui::portal::OpenFileOutcome::Failed(reason)) => {
+                    Some(tilo_process_services::portal::OpenFileOutcome::Failed(reason)) => {
                         app.fail_status(&reason);
                         app.dirty = true;
                         return;
@@ -1421,7 +1425,10 @@ impl ImagerApp {
                 .mimetype("application/x-iso9660-image"),
         )
     }
-    fn take_chosen_image(&mut self, chosen: Option<ui::portal::ChosenHandle>) -> EffectAnswer {
+    fn take_chosen_image(
+        &mut self,
+        chosen: Option<tilo_process_services::portal::ChosenHandle>,
+    ) -> EffectAnswer {
         self.dirty = true;
         let Some(chosen) = chosen else {
             self.set_status(&crate::setup::strings::t("imager-status-pick-cancelled"));
@@ -1871,9 +1878,9 @@ impl ImagerApp {
         let Some(progress) = self.port.job(WRITE_JOB) else {
             return;
         };
-        self.follow_write(&progress, ui::time::now());
+        self.follow_write(&progress, tilo_process_services::time::now());
     }
-    fn follow_write(&mut self, progress: &JobProgress, at: ui::time::Instant) {
+    fn follow_write(&mut self, progress: &JobProgress, at: tilo_process_services::time::Instant) {
         let phase = JobPhase::from_key(&progress.phase);
         if !phase.is_active() {
             return;
@@ -2219,11 +2226,13 @@ impl ImagerApp {
                 let chosen = Self::folder_request().send();
                 Ok(cx.thread(
                     move |_| match chosen.recv() {
-                        Ok(ui::portal::PortalOutcome::Opened(folder)) => {
+                        Ok(tilo_process_services::portal::PortalOutcome::Opened(folder)) => {
                             crate::handoff::brought_sizes(&[folder]).map(Some)
                         }
-                        Ok(ui::portal::PortalOutcome::Cancelled) => Ok(None),
-                        Ok(ui::portal::PortalOutcome::Failed(reason)) => Err(reason),
+                        Ok(tilo_process_services::portal::PortalOutcome::Cancelled) => Ok(None),
+                        Ok(tilo_process_services::portal::PortalOutcome::Failed(reason)) => {
+                            Err(reason)
+                        }
                         Err(_) => Err(crate::setup::strings::t("imager-bring-chooser-closed")),
                     },
                     |app: &mut Self, sized, _| {
@@ -2403,7 +2412,7 @@ impl crate::hosting::Window for ImagerApp {
 }
 
 /// The image writer's window on `store`, as `opened` says.
-pub(crate) fn window(store: &Store, wake: &ui::WakeHandle, opened: Opened<'_>) -> Box<dyn Widget> {
+pub(crate) fn window(store: &Store, wake: &tilo_process_services::wake::WakeHandle, opened: Opened<'_>) -> Box<dyn Widget> {
     Box::new(crate::hosting::Hosted(ImagerApp::opened(
         Port::new(store.clone(), wake.clone()),
         opened,

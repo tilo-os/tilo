@@ -15,7 +15,7 @@ use tilo_app::prelude::*;
 use tilo_app_test_host::TestApp;
 use tilo_resource::Bytes;
 use tilo_resource::evolution::VERSION_KEY;
-use ui_core::automerge::ROOT;
+use ui_app::automerge::ROOT;
 
 use super::history_actions::BoardApp;
 

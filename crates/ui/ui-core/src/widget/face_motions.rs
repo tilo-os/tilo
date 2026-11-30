@@ -3,10 +3,10 @@
 //! the retained [`super::Toggle`] and [`super::Checkbox`] do.
 
 use super::toggle::{SwitchMotion, SwitchPose};
-use crate::time::Instant;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use tilo_process_services::time::Instant;
 use tilo_ui_base::motion::Presence;
 use tilo_ui_base::{tokens::EffectiveMotion, tokens::MotionSource};
 use tilo_ui_controls::{
@@ -125,15 +125,15 @@ impl FaceMotions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     use tilo_ui_base::{tokens::Motion, tokens::MotionSource};
 
     #[test]
     fn a_painted_switch_and_box_move_on_a_click_land_on_a_key_and_then_rest() {
         let motion = EffectiveMotion::new(Motion::default(), false);
         let faces = FaceMotions::default();
-        let t0 = crate::time::now();
-        let at = |ms: u64| t0 + crate::time::Duration::from_millis(ms);
+        let t0 = tilo_process_services::time::now();
+        let at = |ms: u64| t0 + tilo_process_services::time::Duration::from_millis(ms);
         with_monotonic_time(t0, || {
             assert_eq!(
                 faces.switch("wifi", false, motion),
@@ -187,8 +187,8 @@ mod tests {
     fn a_hover_comes_in_and_goes_out_with_the_pointer() {
         let motion = EffectiveMotion::new(Motion::default(), false);
         let faces = FaceMotions::default();
-        let t0 = crate::time::now();
-        let at = |ms: u64| t0 + crate::time::Duration::from_millis(ms);
+        let t0 = tilo_process_services::time::now();
+        let at = |ms: u64| t0 + tilo_process_services::time::Duration::from_millis(ms);
         with_monotonic_time(t0, || {
             assert_eq!(faces.hover("row", false, motion), 0.0, "at rest, no tint");
             tilo_ui_base::motion::note_source(MotionSource::Pointer);

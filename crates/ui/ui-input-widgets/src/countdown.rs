@@ -7,7 +7,7 @@
 
 use std::cell::Cell;
 
-use tilo_ui::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::{component::Component, component::Described, component::Moment};
 use tilo_ui_base::{widget::AppModel, widget::Decorator, widget::ModelPath, widget::Widget};
 use tilo_ui_controls::{
@@ -100,7 +100,7 @@ impl Countdown {
             total,
             changes_at: Cell::new(None),
         };
-        countdown.read(tilo_ui::time::unix_now_i64());
+        countdown.read(tilo_process_services::time::unix_now_i64());
         countdown
     }
 
@@ -132,7 +132,7 @@ impl Countdown {
     }
 
     fn follow_clock(&mut self) -> bool {
-        let now = tilo_ui::time::unix_now_i64();
+        let now = tilo_process_services::time::unix_now_i64();
         match self.changes_at.get() {
             Some(due) if due > now => false,
             None => false,
@@ -175,9 +175,10 @@ impl Decorator for Countdown {
         let due = self.changes_at.get()?;
         let wait_ms = due
             .saturating_mul(1000)
-            .saturating_sub(tilo_ui::time::unix_now_ms_i64())
+            .saturating_sub(tilo_process_services::time::unix_now_ms_i64())
             .max(0);
-        tilo_ui::time::now().checked_add(Duration::from_millis(u64::try_from(wait_ms).ok()?))
+        tilo_process_services::time::now()
+            .checked_add(Duration::from_millis(u64::try_from(wait_ms).ok()?))
     }
 }
 

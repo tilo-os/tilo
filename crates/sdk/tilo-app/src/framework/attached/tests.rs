@@ -5,8 +5,8 @@
 
 use super::*;
 use std::collections::BTreeSet;
-use ui_core::automerge::transaction::Transactable;
-use ui_core::automerge::{AutoCommit, ObjType, ROOT, ReadDoc};
+use ui_app::automerge::transaction::Transactable;
+use ui_app::automerge::{AutoCommit, ObjType, ROOT, ReadDoc};
 
 #[test]
 fn a_change_names_the_keys_it_writes_from_its_operations() {

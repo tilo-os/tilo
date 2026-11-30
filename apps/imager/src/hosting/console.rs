@@ -52,7 +52,7 @@ impl Console {
         root: Box<dyn Widget>,
         store: Store,
         provider: &'static str,
-        wake: ui::WakeHandle,
+        wake: tilo_process_services::wake::WakeHandle,
     ) -> Self {
         let server = ConsoleServer::new(provider);
         server.serve_discovered(std::sync::Arc::new(move || wake.wake()));

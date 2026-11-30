@@ -86,7 +86,7 @@ impl HarnessDevice {
     #[must_use]
     pub fn decide(&self, actions: &[ShownAction]) -> Vec<ActionDecision> {
         let access = self.0.borrow();
-        let now = tilo_ui::time::unix_now();
+        let now = tilo_process_services::time::unix_now();
         // As a device answers: each action, and around it the action as declared and at each node
         // below that a grant names.
         let authority = access.authority();

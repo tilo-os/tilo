@@ -34,7 +34,7 @@ native = ["dep:tilo-runner-native"]
 # `broker-transport`. Native only.
 broker-transport = ["tilo-runner-native?/broker-transport"]
 test-support = [
-    "ui-core/test-support",
+    "ui-app/test-support",
     "tilo-resource/test-support",
     "tilo-actions/test-support",
 ]
@@ -50,10 +50,10 @@ dmabuf-import = ["tilo-runner-native?/dmabuf-import"]
 gpu-video = ["tilo-runner-native?/gpu-video"]
 # The real-time video decoder behind `ui::call_pictures` (GStreamer): an app
 # that shows a call's pictures turns it on.
-realtime-video = ["ui-core/realtime-video"]
+realtime-video = ["ui-app/realtime-video"]
 # File and stream decode behind a declared `ui.VideoPlayer` (GStreamer `playbin`): a host
 # that draws tilolang apps' windows turns it on so the video a person opened plays.
-decode = ["ui-core/decode"]
+decode = ["ui-app/decode"]
 mpris = ["tilo-runner-native?/mpris"]
 # Optional native presentation diagnostics shared by app entrypoints.
 presentation-feedback = ["tilo-runner-native?/presentation-feedback"]
@@ -76,7 +76,7 @@ tilo-lock = { version = "0.1.0", path = "../../platform/tilo-lock" }
 tilo-paths.workspace = true
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 # An app shows pages (`ui.WebView`) and keeps content in the device's store on every target.
-ui-core = { version = "0.1.0", package = "tilo-ui-app", path = "../../ui/ui-app", default-features = false, features = ["model", "webview", "content"] }
+ui-app = { version = "0.1.0", package = "tilo-ui-app", path = "../../ui/ui-app", default-features = false, features = ["model", "webview", "content"] }
 settings-model = { package = "tilo-settings-model", version = "0.1.0", path = "../settings-model" }
 # The document editor and its text stack: what an app edits rich text and notes with.
 tilo-rich-edit = { version = "0.1.0", path = "../../ui/tilo-rich-edit" }
@@ -91,7 +91,6 @@ tilo-ui-webview = { version = "0.1.0", path = "../../ui/ui-webview" }
 tilo-ui-conversation = { version = "0.1.0", path = "../../ui/ui-conversation" }
 tilo-ui-keypad = { version = "0.1.0", path = "../../ui/ui-keypad" }
 tilo-ui-timeline = { version = "0.1.0", path = "../../ui/ui-timeline" }
-tilo-ui-capture = { version = "0.1.0", path = "../../ui/ui-capture" }
 tilo-ui-video = { version = "0.1.0", path = "../../ui/ui-video" }
 tilo-ui-secret = { version = "0.1.0", path = "../../ui/ui-secret" }
 tilo-ui-search = { version = "0.1.0", path = "../../ui/ui-search" }

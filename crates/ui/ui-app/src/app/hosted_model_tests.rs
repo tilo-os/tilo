@@ -167,7 +167,7 @@ fn an_app_with_no_window_hears_its_workspace_and_publishes_its_view() {
             break;
         }
         if let Some(at) = next {
-            std::thread::sleep(at.saturating_duration_since(crate::time::now()));
+            std::thread::sleep(at.saturating_duration_since(tilo_process_services::time::now()));
         }
         next = app.wake_unshown();
     }
@@ -810,7 +810,7 @@ impl Widget for OwingCounter {
         }
         self.seen = count;
         if let Some(check) = self.check.take() {
-            let owed = crate::wake::WakeHandle::new().owe();
+            let owed = tilo_process_services::wake::WakeHandle::new().owe();
             let (reply, replies) = std::sync::mpsc::channel();
             *self.worker.borrow_mut() = Some(std::thread::spawn(move || {
                 let _ = check.recv();
@@ -852,7 +852,7 @@ fn a_delivered_action_answers_once_the_work_it_caused_has_landed() {
     let (go, check) = std::sync::mpsc::channel();
     let taken = Rc::new(Cell::new(None));
     let worker = Rc::new(RefCell::new(None));
-    let scope = crate::wake::WakeScope::new();
+    let scope = tilo_process_services::wake::WakeScope::new();
     let widget = {
         let _entry = scope.enter();
         Box::new(OwingCounter {

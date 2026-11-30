@@ -72,7 +72,7 @@ impl Acting {
     /// now.
     #[inline(never)]
     fn now(presence: tilo_actions::PresenceId) -> Self {
-        let invoker = ui_core::invocation_scope::current_invoker()
+        let invoker = ui_app::invocation_scope::current_invoker()
             .filter(|invoker| invoker.view().as_ref() == Some(&presence));
         let member = invoker
             .as_ref()

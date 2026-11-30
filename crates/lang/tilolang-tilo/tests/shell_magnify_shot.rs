@@ -101,7 +101,7 @@ fn settle(shell: &mut StagedWindow) {
     assert!(
         shell
             .harness
-            .settle_for_capture(ui::time::Duration::from_secs(10)),
+            .settle_for_capture(tilo_process_services::time::Duration::from_secs(10)),
         "the window comes to rest"
     );
 }

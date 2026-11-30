@@ -15,7 +15,7 @@ use std::cell::Cell;
 use taffy::{NodeId, TaffyTree};
 use vello::kurbo::{Point, Rect};
 
-use tilo_ui::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{component::Component, component::Described, component::Event};
 use tilo_ui_base::{widget::TaffyTreeExt as _, widget::Widget};
@@ -105,7 +105,7 @@ impl Timer {
         self.tick = props.tick;
         let first = self.every.or(self.after);
         self.due
-            .set(first.and_then(|length| tilo_ui::time::now().checked_add(length)));
+            .set(first.and_then(|length| tilo_process_services::time::now().checked_add(length)));
     }
 
     /// Tick when the time came and the window is seen. True when it ticked.
@@ -174,7 +174,7 @@ impl Widget for Timer {
         _state: &tilo_ui_base::widget::AppModel,
         _path: &tilo_ui_base::widget::ModelPath,
     ) -> bool {
-        self.serve(tilo_ui::time::now())
+        self.serve(tilo_process_services::time::now())
     }
 
     fn serve_deadline(&mut self, now: Instant) -> bool {

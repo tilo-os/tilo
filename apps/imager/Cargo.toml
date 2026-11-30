@@ -59,6 +59,7 @@ flatpak-media-writer = ["installation", "block-devices/udisks", "dep:zbus"]
 test-support = ["dep:tilo-install-helpers", "dep:tilo-test-env"]
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../crates/sdk/tilo-process-services", default-features = false }
 tilo-ui-choosers = { version = "0.1.0", path = "../../crates/ui/ui-choosers" }
 tilo-ui-input-widgets = { version = "0.1.0", path = "../../crates/ui/ui-input-widgets" }
 # What the profile's session left for processes outside it, which this process reads

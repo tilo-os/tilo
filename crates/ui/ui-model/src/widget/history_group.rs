@@ -7,8 +7,8 @@
 //! [`group_entries`] for concurrent naming.
 
 use std::collections::HashMap;
+use tilo_process_services::time::{Duration, SystemTime};
 use tilo_sort::CompactSort as _;
-use tilo_ui::time::{Duration, SystemTime};
 use tilo_ui_base::i18n::widget_format;
 
 use crate::widget::EntryKind;
@@ -782,7 +782,7 @@ pub fn authors_more(first: &str, second: &str, rest: usize) -> String {
 mod tests {
     use super::*;
     use collab_types::ArtifactKind;
-    use tilo_ui::time::Duration;
+    use tilo_process_services::time::Duration;
 
     fn entry(id: u8, author: &str, secs: u64, op: EntryKind) -> HistoryEntry {
         let mut bytes = [0u8; 16];

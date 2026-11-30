@@ -4,7 +4,7 @@
 //! workspace.
 use super::{MAX_HISTORY, Notification, NotificationSeverity};
 use serde::{Deserialize, Serialize};
-use ui::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use tilo_process_services::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Longest title/body/app label kept on disk. The live toast never shows more than a few lines; a
 /// hostile sender must not be able to grow the private store without bound through one enormous
@@ -164,7 +164,7 @@ mod tests {
 
         phase real_retained_history_survives_reload_without_stale_actions;
         {
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             let wall = UNIX_EPOCH + Duration::from_secs(1_000);
             let mut notification = Notification::numbered("Timer finished", "Tea is ready");
             notification.app_id = Some("so.tilo.clocks".into());
@@ -196,7 +196,7 @@ mod tests {
             let history: Vec<_> = (0..MAX_HISTORY + 3)
                 .map(|i| Notification::numbered(i.to_string(), "ä".repeat(MAX_PERSISTED_TEXT)))
                 .collect();
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             let bytes = encode_history(&history, |_| false, UNIX_EPOCH, now).unwrap();
             let restored = decode_history(&bytes, UNIX_EPOCH, now).unwrap();
             assert_eq!(restored.len(), MAX_HISTORY);

@@ -69,13 +69,13 @@ struct AppHandler {
     /// When what widgets paint from presence next changes on its own: a "just
     /// typed" highlight steps down its fade, or a composer gone quiet drops
     /// out of "… is typing" (`PresenceCtx::widgets_change_at`).
-    widgets_change_at: Option<crate::time::Instant>,
+    widgets_change_at: Option<tilo_process_services::time::Instant>,
     /// When the next presence step is due: a phase's dwell beginning, or a step
     /// of the fade of the text it wrote (`PresenceCtx::interaction_next_wake_deadline`).
-    interaction_step_at: Option<crate::time::Instant>,
+    interaction_step_at: Option<tilo_process_services::time::Instant>,
     /// A frame held for a local read ([`tilo_ui_base::arriving`]): drawn when the
     /// read answers, or at this instant when its frame budget runs out.
-    held_frame: Option<crate::time::Instant>,
+    held_frame: Option<tilo_process_services::time::Instant>,
     /// The state passes of the window while it takes no frame.
     undrawn: tilo_ui_render::render_thread::retry::UndrawnTicks,
     /// Debug check that animation frames move something.
@@ -203,17 +203,17 @@ struct AppHandler {
     /// other closes alone ([`process_windows`]).
     closing: std::cell::Cell<bool>,
     /// The session started this app with no window
-    /// ([`crate::process::NO_WINDOW_ENV`]): it serves its actions and records
+    /// ([`tilo_process_services::process::NO_WINDOW_ENV`]): it serves its actions and records
     /// and makes no window. The first window the shell asks of the process
     /// takes its place ([`process_windows`]).
     windowless: bool,
     /// How long a process the daemon started with no window runs on with no
-    /// call before it ends ([`crate::process::NO_WINDOW_IDLE_ENV`]): the
+    /// call before it ends ([`tilo_process_services::process::NO_WINDOW_IDLE_ENV`]): the
     /// daemon starts it again on the next call. `None` for a process that
     /// stays until it is ended.
-    no_window_idle: Option<crate::time::Duration>,
+    no_window_idle: Option<tilo_process_services::time::Duration>,
     /// When a call last came to this process, which is when the loop last woke.
-    no_window_seen: crate::time::Instant,
+    no_window_seen: tilo_process_services::time::Instant,
 }
 
 #[cfg(test)]
@@ -1030,7 +1030,7 @@ impl NativeRendererPlan {
         let options = RendererOptions {
             // Diagnostic and low-end fallback: CPU coarse stages with the same GPU fine raster;
             // opt-in until a benchmark proves it faster on a device.
-            use_cpu: crate::env::var_os("TILO_UI_VELLO_CPU").is_some(),
+            use_cpu: tilo_process_services::env::var_os("TILO_UI_VELLO_CPU").is_some(),
             // Every frame renders with `AaConfig::Area`; advertising 8x/16x MSAA only compiles and
             // retains variants this framework never selects, costing startup and GPU memory on the
             // devices we target.
@@ -1494,7 +1494,9 @@ impl AppHandler {
                 | FrameOutcome::Reconfigured
                 | FrameOutcome::Skipped
                 | FrameOutcome::Occluded => {
-                    render.retry.observe(outcome, crate::time::now());
+                    render
+                        .retry
+                        .observe(outcome, tilo_process_services::time::now());
                 }
                 FrameOutcome::SurfaceGone => return false,
             }
@@ -1502,7 +1504,7 @@ impl AppHandler {
         match tilo_ui_render::render_thread::prepare_frame(
             &mut render.retry,
             &mut render.buffers,
-            crate::time::now(),
+            tilo_process_services::time::now(),
         ) {
             Ok(true) => {}
             Ok(false) => return true,
@@ -1743,7 +1745,7 @@ impl AppHandler {
             }
             existing.shell_rect = rect;
             existing.coordinate_offset = coordinate_offset;
-            existing.prepared_at = crate::time::now();
+            existing.prepared_at = tilo_process_services::time::now();
             existing.lifecycle.resume(
                 self.app.root_widget.as_mut(),
                 &existing.id,
@@ -1793,7 +1795,7 @@ impl AppHandler {
             window,
             render: None,
             render_init: None,
-            prepared_at: crate::time::now(),
+            prepared_at: tilo_process_services::time::now(),
             lifecycle: NativeFloatingSurfaceLifecycle::default(),
             a11y_adapter,
             ime_state: None,
@@ -2095,7 +2097,9 @@ impl AppHandler {
                 | FrameOutcome::Reconfigured
                 | FrameOutcome::Skipped
                 | FrameOutcome::Occluded => {
-                    render.retry.observe(outcome, crate::time::now());
+                    render
+                        .retry
+                        .observe(outcome, tilo_process_services::time::now());
                 }
                 FrameOutcome::SurfaceGone => return false,
             }
@@ -2103,7 +2107,7 @@ impl AppHandler {
         match tilo_ui_render::render_thread::prepare_frame(
             &mut render.retry,
             &mut render.buffers,
-            crate::time::now(),
+            tilo_process_services::time::now(),
         ) {
             Ok(true) => {}
             Ok(false) => return true,
@@ -2271,7 +2275,7 @@ impl AppHandler {
     fn handle_redraw_requested(&mut self, window: &Arc<Window>) {
         let native_redraw_entry = self
             .native_input_origin
-            .map(|origin| (origin, crate::time::now()));
+            .map(|origin| (origin, tilo_process_services::time::now()));
         // Capture only the initial frame attempts, not steady-state redraws.
         // An early return leaves its final marker absent rather than inventing
         // a completed stage. A later successful submission ends capture.
@@ -2300,7 +2304,8 @@ impl AppHandler {
             self.app.layout.layout_dirty = true;
         }
         tilo_ui_base::input_frame::frame_started();
-        self.input_backlog.frame_started(crate::time::now());
+        self.input_backlog
+            .frame_started(tilo_process_services::time::now());
         if first_primary_frame {
             // The frame budget local reads get is one refresh of the display
             // the window opens on.
@@ -2338,7 +2343,8 @@ impl AppHandler {
         }
         let visible_sibling = self.visible_auxiliary_needs_shared_root();
         if visible_sibling {
-            self.primary_retry.keep_shared_cadence(crate::time::now());
+            self.primary_retry
+                .keep_shared_cadence(tilo_process_services::time::now());
         }
         let Some(render) = self.render.as_mut() else {
             return;
@@ -2372,14 +2378,14 @@ impl AppHandler {
                         .capture_frame_presented(self.primary_frames_completed);
                     self.primary_retry.observe_for_shared_root(
                         outcome,
-                        crate::time::now(),
+                        tilo_process_services::time::now(),
                         visible_sibling,
                     );
                 }
                 FrameOutcome::Reconfigured | FrameOutcome::Skipped | FrameOutcome::Occluded => {
                     self.primary_retry.observe_for_shared_root(
                         outcome,
-                        crate::time::now(),
+                        tilo_process_services::time::now(),
                         visible_sibling,
                     );
                 }
@@ -2454,7 +2460,7 @@ impl AppHandler {
         match tilo_ui_render::render_thread::prepare_frame(
             &mut self.primary_retry,
             &mut render.buffers,
-            crate::time::now(),
+            tilo_process_services::time::now(),
         ) {
             Ok(true) => {}
             Ok(false) => return,
@@ -2538,7 +2544,10 @@ impl AppHandler {
         // A different record is a different document under the same tree.
         full_redraw_required |= repaint_why.note("record", resource_changed);
 
-        let __prof_frame_start = app.profiler.as_ref().map(|_| crate::time::now());
+        let __prof_frame_start = app
+            .profiler
+            .as_ref()
+            .map(|_| tilo_process_services::time::now());
         // Drain model notifications and advance update-driven widgets before
         // synchronization. A worker's `Wake` event reaches this pass without
         // requiring the app to own a proxy or poll inside its model.
@@ -2596,7 +2605,10 @@ impl AppHandler {
         // scroll fast path below.
         let structure_rebuilt = app.layout.structure_dirty;
         floating_content_changed |= structure_rebuilt;
-        let __prof_build = app.profiler.as_ref().map(|_| crate::time::now());
+        let __prof_build = app
+            .profiler
+            .as_ref()
+            .map(|_| tilo_process_services::time::now());
         if app.layout.structure_dirty {
             let _structure = slow_event::phase("structure");
             app.rebuild_structure();
@@ -2608,7 +2620,11 @@ impl AppHandler {
         mark_first_frame("first-frame-build-layout-done");
 
         let perf = perf_enabled();
-        let t_frame_start = if perf { Some(crate::time::now()) } else { None };
+        let t_frame_start = if perf {
+            Some(tilo_process_services::time::now())
+        } else {
+            None
+        };
         let Some(root_node) = app.layout.root_node else {
             tracing::error!("root_node unset during a redraw; skipping frame");
             return;
@@ -2655,7 +2671,7 @@ impl AppHandler {
         // out (`about_to_wait` redraws then), so a window or a view opens
         // complete. Like an aborted layout, the held frame keeps its render
         // admission; the frame that is drawn rebuilds and repaints in full.
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         if let Some(until) = app
             .root_widget
             .holds_frame_until(now)
@@ -2695,7 +2711,10 @@ impl AppHandler {
 
         // Admission reserved this pair before state updates. Taking it cannot
         // wait on GPU work; aborted layouts retain it in the handle for retry.
-        let __prof_pool_wait = app.profiler.as_ref().map(|_| crate::time::now());
+        let __prof_pool_wait = app
+            .profiler
+            .as_ref()
+            .map(|_| tilo_process_services::time::now());
         let Ok((mut scene, mut damage_regions)) = render.buffers.recv() else {
             stop_abnormally(&self.closing, "its render thread stopped".to_owned());
             return;
@@ -2721,7 +2740,11 @@ impl AppHandler {
         // The worker resets scenes before returning them to this pool; the
         // pre-seeded scenes are empty too.
 
-        let t_draw_start = if perf { Some(crate::time::now()) } else { None };
+        let t_draw_start = if perf {
+            Some(tilo_process_services::time::now())
+        } else {
+            None
+        };
         #[cfg(feature = "host")]
         tilo_webview::frame_trace::begin_scene();
         // Floating chrome (menus, popovers, sheets, the palette, tooltips)
@@ -2802,7 +2825,10 @@ impl AppHandler {
                 },
             )
         };
-        let __prof_presence = app.profiler.as_ref().map(|_| crate::time::now());
+        let __prof_presence = app
+            .profiler
+            .as_ref()
+            .map(|_| tilo_process_services::time::now());
         // Peer pointers, names and activity paint over the widgets and damage
         // only the marks that changed. Carets, selections and marks widgets
         // paint from presence carry no widget damage: a change to them (or
@@ -2812,7 +2838,7 @@ impl AppHandler {
             &mut self.presence_layer,
             transform,
             window_rect,
-            crate::time::now(),
+            tilo_process_services::time::now(),
         );
         over.append(self.presence_layer.scene(), None);
         full_redraw_required |= repaint_why.note("presence", presence_damage.is_none());
@@ -3078,7 +3104,7 @@ impl AppHandler {
         {
             tilo_ui_base::diag!(
                 "tilo-ui: a second of animation frames painted nothing; asked for by {:?}. \
-                 Wait on a wake deadline or a waking channel (ui::wake::waking_channel) instead.",
+                 Wait on a wake deadline or a waking channel (tilo_process_services::wake::waking_channel) instead.",
                 animation_schedule::animating_leaves(app.root_widget.as_ref())
             );
         }
@@ -3320,7 +3346,10 @@ impl AppHandler {
                 windows.push(("audience".to_owned(), audience.window.clone()));
             }
         }
-        let Some(session) = crate::process::environment().dev_session.clone() else {
+        let Some(session) = tilo_process_services::process::environment()
+            .dev_session
+            .clone()
+        else {
             return;
         };
         let library = dev_reload_library(&session)
@@ -3336,8 +3365,8 @@ impl AppHandler {
             }
             return;
         };
-        let received = crate::time::wall();
-        let started = crate::time::now();
+        let received = tilo_process_services::time::wall();
+        let started = tilo_process_services::time::now();
         let _ = super::write_dev_checkpoint(&self.app, &session);
         let checkpoint = std::fs::read(session.join("checkpoint.bin")).unwrap_or_default();
         let checkpointed = started.elapsed();
@@ -3352,7 +3381,7 @@ impl AppHandler {
                     .unwrap_or_else(|| checkpoint.clone()),
             })
             .collect::<Vec<_>>();
-        let loading = crate::time::now();
+        let loading = tilo_process_services::time::now();
         let reloaded = match super::reload_from_library(&library, &dev_windows) {
             Ok(reloaded) => reloaded,
             Err(error) => {
@@ -3361,7 +3390,7 @@ impl AppHandler {
             }
         };
         let loaded = loading.elapsed();
-        let installing = crate::time::now();
+        let installing = tilo_process_services::time::now();
         if let Some(root) = reloaded.root {
             if !self.app.install_reloaded_view(root) {
                 eprintln!(
@@ -3407,7 +3436,7 @@ impl AppHandler {
         backlog.route(
             budget,
             wake_ends,
-            crate::time::now,
+            tilo_process_services::time::now,
             |window_id, event, serial| {
                 // What an invocation the event makes names: the press it is handling, set before
                 // the window sees it.
@@ -4050,12 +4079,12 @@ impl ApplicationHandler<UserEvent> for AppHandler {
                     Some(_) => None,
                     None => self.no_window_idle.map(|idle| self.no_window_seen + idle),
                 };
-                if idle_until.is_some_and(|until| crate::time::now() >= until) {
+                if idle_until.is_some_and(|until| tilo_process_services::time::now() >= until) {
                     self.closing.set(true);
                     event_loop.exit();
                     return;
                 }
-                self.no_window_seen = crate::time::now();
+                self.no_window_seen = tilo_process_services::time::now();
                 event_loop.set_control_flow(match (next, idle_until) {
                     (Some(next), _) => ControlFlow::WaitUntil(next),
                     (None, Some(idle)) => ControlFlow::WaitUntil(idle),
@@ -4065,7 +4094,10 @@ impl ApplicationHandler<UserEvent> for AppHandler {
             return;
         };
         // Both volume keys have been held long enough, or a finger rested.
-        if self.app.tick_screen_reader(crate::time::now()) {
+        if self
+            .app
+            .tick_screen_reader(tilo_process_services::time::now())
+        {
             window.request_redraw();
         }
         if std::mem::take(&mut self.primary_preedit_clear_pending) {
@@ -4094,7 +4126,8 @@ impl ApplicationHandler<UserEvent> for AppHandler {
         // 60Hz while a visible auxiliary depends on its update/sync projection.
         // Only all-known-occluded surfaces receive full idle backoff.
         if self.visible_auxiliary_needs_shared_root() {
-            self.primary_retry.keep_shared_cadence(crate::time::now());
+            self.primary_retry
+                .keep_shared_cadence(tilo_process_services::time::now());
         }
         // Once admission defers, periodic animation/startup demand must not
         // spin redraw events against the busy worker. Keep updating dirty state;
@@ -4114,14 +4147,16 @@ impl ApplicationHandler<UserEvent> for AppHandler {
             if let Some(deadline) = render.and_then(|render| render.retry.deadline()) {
                 auxiliary_retry_at =
                     Some(auxiliary_retry_at.map_or(deadline, |prior| prior.min(deadline)));
-                if deadline <= crate::time::now() && auxiliary_redraw_allowed(render) {
+                if deadline <= tilo_process_services::time::now()
+                    && auxiliary_redraw_allowed(render)
+                {
                     aux_window.request_redraw();
                 }
             }
         }
-        let auxiliary_retry_due =
-            auxiliary_retry_at.is_some_and(|deadline| deadline <= crate::time::now());
-        let retry_now = crate::time::now();
+        let auxiliary_retry_due = auxiliary_retry_at
+            .is_some_and(|deadline| deadline <= tilo_process_services::time::now());
+        let retry_now = tilo_process_services::time::now();
         let primary_blocked_until = self
             .primary_retry
             .occlusion_blocked(retry_now)
@@ -4142,12 +4177,13 @@ impl ApplicationHandler<UserEvent> for AppHandler {
                     .is_none_or(|render| !render.retry.occlusion_blocked(retry_now))
             });
         let retry_at = self.primary_retry.deadline();
-        let retry_due = retry_at.is_some_and(|deadline| deadline <= crate::time::now());
+        let retry_due =
+            retry_at.is_some_and(|deadline| deadline <= tilo_process_services::time::now());
         let redraw_deferred = self
             .render
             .as_ref()
             .is_some_and(|render| render.buffers.redraw_deferred())
-            || retry_at.is_some_and(|deadline| crate::time::now() < deadline);
+            || retry_at.is_some_and(|deadline| tilo_process_services::time::now() < deadline);
         let request_primary_redraw = || {
             if !redraw_deferred {
                 window.request_redraw();
@@ -4244,16 +4280,18 @@ impl ApplicationHandler<UserEvent> for AppHandler {
         if self.input_backlog.answered_since_frame()
             && self.render.is_some()
             && !self.surface_suspended
-            && self
-                .undrawn
-                .owed_past_tick(self.primary_retry.known_occluded(), crate::time::now())
+            && self.undrawn.owed_past_tick(
+                self.primary_retry.known_occluded(),
+                tilo_process_services::time::now(),
+            )
         {
             let _owed = slow_event::phase("owed_frame");
             self.handle_redraw_requested(&window);
         }
         let app = &mut self.app;
         if force_theme {
-            if let Some(due) = crate::time::now().checked_sub(std::time::Duration::from_millis(750))
+            if let Some(due) = tilo_process_services::time::now()
+                .checked_sub(std::time::Duration::from_millis(750))
             {
                 app.last_theme_store_check = due;
             }
@@ -4273,7 +4311,10 @@ impl ApplicationHandler<UserEvent> for AppHandler {
             if app.pump_collab_presence() {
                 request_primary_redraw();
             }
-            if app.presence_ctx.prune_interactions(crate::time::now()) {
+            if app
+                .presence_ctx
+                .prune_interactions(tilo_process_services::time::now())
+            {
                 request_primary_redraw();
             }
             if app.poll_model_invocations() {
@@ -4293,7 +4334,7 @@ impl ApplicationHandler<UserEvent> for AppHandler {
         if self.undrawn.due(
             self.primary_retry.known_occluded(),
             app.needs_sync,
-            crate::time::now(),
+            tilo_process_services::time::now(),
         ) {
             let _tick = slow_event::phase("state_tick");
             app.run_state_tick();
@@ -4311,7 +4352,7 @@ impl ApplicationHandler<UserEvent> for AppHandler {
         // drops out of "… is typing", each a wake deadline: one that came due
         // paints once, and the loop sleeps between them instead of repainting
         // the window at every refresh while a peer types.
-        let typing_now = crate::time::now();
+        let typing_now = tilo_process_services::time::now();
         app.presence_ctx.prune_typing(typing_now);
         app.presence_ctx.prune_composing(typing_now);
         let typing_step_due = self.widgets_change_at.is_some_and(|due| due <= typing_now);
@@ -4326,7 +4367,7 @@ impl ApplicationHandler<UserEvent> for AppHandler {
         // in its own right. A deadline pass alone presents no presence-only
         // change, so without this the mark waited for an unrelated expiry two
         // seconds later and then showed whole.
-        let interaction_now = crate::time::now();
+        let interaction_now = tilo_process_services::time::now();
         if self
             .interaction_step_at
             .is_some_and(|due| due <= interaction_now)
@@ -4409,15 +4450,15 @@ impl ApplicationHandler<UserEvent> for AppHandler {
                 .chain(app.model_deadline())
                 .chain(
                     app.presence_ctx
-                        .interaction_next_wake_deadline(crate::time::now()),
+                        .interaction_next_wake_deadline(tilo_process_services::time::now()),
                 )
                 .chain(app.accessibility.zoom.deadline())
                 .min(),
             app.close_admission.waiting(),
-            crate::time::now(),
+            tilo_process_services::time::now(),
         );
-        let scheduled_due =
-            scheduled_deadline.is_some_and(|deadline| deadline <= crate::time::now());
+        let scheduled_due = scheduled_deadline
+            .is_some_and(|deadline| deadline <= tilo_process_services::time::now());
         if scheduled_due {
             // A due deadline means "run sync" (poll a directory, settle
             // spellcheck), not "commit a buffer". Files' 750ms metadata
@@ -4429,7 +4470,7 @@ impl ApplicationHandler<UserEvent> for AppHandler {
             // serving it changed something ([`Widget::serve_deadline`]): a
             // directory poll that found nothing reads nothing again and
             // keeps the published tree.
-            let now = crate::time::now();
+            let now = tilo_process_services::time::now();
             let host_due = self
                 .touch_pointer
                 .long_press_deadline()
@@ -4486,15 +4527,16 @@ impl ApplicationHandler<UserEvent> for AppHandler {
                 .chain(app.model_deadline())
                 .chain(
                     app.presence_ctx
-                        .interaction_next_wake_deadline(crate::time::now()),
+                        .interaction_next_wake_deadline(tilo_process_services::time::now()),
                 )
                 .chain(app.accessibility.zoom.deadline())
                 .min(),
             app.close_admission.waiting(),
-            crate::time::now(),
+            tilo_process_services::time::now(),
         );
         let widget_still_due = !scheduled_due
-            && scheduled_deadline.is_some_and(|deadline| deadline <= crate::time::now());
+            && scheduled_deadline
+                .is_some_and(|deadline| deadline <= tilo_process_services::time::now());
 
         // A hover tooltip is not motion, so it reveals even under
         // reduce-motion. Its dwell is a wait: the loop sleeps until the
@@ -4508,7 +4550,7 @@ impl ApplicationHandler<UserEvent> for AppHandler {
         // A frame held for a local read is drawn once its budget runs out.
         let held_due = self
             .held_frame
-            .is_some_and(|until| until <= crate::time::now());
+            .is_some_and(|until| until <= tilo_process_services::time::now());
         if held_due {
             self.held_frame = None;
             request_primary_redraw();
@@ -4517,7 +4559,7 @@ impl ApplicationHandler<UserEvent> for AppHandler {
         // a frame paints it and damages its part alone, with no sync, no
         // layout and no frames between poses.
         let spinner_pose = tilo_ui_base::workspace_sync::next_pose();
-        let spinner_due = spinner_pose.is_some_and(|at| at <= crate::time::now());
+        let spinner_due = spinner_pose.is_some_and(|at| at <= tilo_process_services::time::now());
         if spinner_due {
             request_primary_redraw();
         }
@@ -4540,11 +4582,11 @@ impl ApplicationHandler<UserEvent> for AppHandler {
         let widget_animation = app.root_widget.needs_animation_frame()
             || app.window_box.needs_animation_frame()
             || self.part_bar.needs_frame()
-            || tilo_ui_base::motion::frames_wanted(crate::time::now());
+            || tilo_ui_base::motion::frames_wanted(tilo_process_services::time::now());
         let needs_frame = widget_animation
             || app
                 .presence_ctx
-                .interaction_animation_demand(crate::time::now(), &app.theme);
+                .interaction_animation_demand(tilo_process_services::time::now(), &app.theme);
         let animate = any_render_available && needs_frame;
         if animate && self.animation_schedule.idle() {
             // An animation starts: beat at the refresh of the output the
@@ -4555,8 +4597,9 @@ impl ApplicationHandler<UserEvent> for AppHandler {
                     .and_then(|monitor| monitor.refresh_rate_millihertz()),
             );
         }
-        let (animation_due, animation_deadline) =
-            self.animation_schedule.poll(crate::time::now(), animate);
+        let (animation_due, animation_deadline) = self
+            .animation_schedule
+            .poll(tilo_process_services::time::now(), animate);
         if animation_due {
             // An animation frame advances what moves in the frame's update
             // (`update_native_model`), which syncs, and drops the published
@@ -4588,10 +4631,11 @@ impl ApplicationHandler<UserEvent> for AppHandler {
         let awaiting_floating_pixels = self.floating_windows.iter().any(|surface| {
             !surface.lifecycle.suspended
                 && !surface.lifecycle.adopted
-                && surface
-                    .render
-                    .as_ref()
-                    .is_none_or(|render| !render.retry.occlusion_blocked(crate::time::now()))
+                && surface.render.as_ref().is_none_or(|render| {
+                    !render
+                        .retry
+                        .occlusion_blocked(tilo_process_services::time::now())
+                })
         });
         let retry_at = retry_at.into_iter().chain(auxiliary_retry_at).min();
         // Widget deadlines are serviced by sync/redraw. While occluded they can
@@ -4607,7 +4651,7 @@ impl ApplicationHandler<UserEvent> for AppHandler {
             frame_interval: self.animation_schedule.interval(),
         };
         let deadline = tilo_ui_render::render_thread::retry::next_wake(
-            crate::time::now(),
+            tilo_process_services::time::now(),
             primary_blocked_until,
             any_render_available,
             demand,
@@ -4626,7 +4670,7 @@ impl ApplicationHandler<UserEvent> for AppHandler {
             .chain(
                 self.private_input
                     .busy()
-                    .then(|| crate::time::now() + Duration::from_millis(50)),
+                    .then(|| tilo_process_services::time::now() + Duration::from_millis(50)),
             )
             .chain(self.undrawn.deadline())
             .chain(
@@ -4646,7 +4690,7 @@ impl ApplicationHandler<UserEvent> for AppHandler {
                         .map(|leaf| format!("animating:{leaf}")),
                 );
                 askers.extend(
-                    tilo_ui_base::motion::frames_wanted_by(crate::time::now())
+                    tilo_ui_base::motion::frames_wanted_by(tilo_process_services::time::now())
                         .into_iter()
                         .map(|wish| format!("motion:{wish}")),
                 );
@@ -4671,7 +4715,7 @@ impl ApplicationHandler<UserEvent> for AppHandler {
                     "deadline:{}",
                     animation_schedule::waking_leaves(
                         self.app.root_widget.as_ref(),
-                        crate::time::now()
+                        tilo_process_services::time::now()
                     )
                     .join("+")
                 ));
@@ -5245,7 +5289,9 @@ impl AppHandler {
     /// A still finger that reached the long-press delay becomes a secondary
     /// click even though no touch event marks the moment.
     fn poll_touch_hold(&mut self, window: &Arc<Window>) {
-        if let Some((device_id, events)) = self.touch_pointer.poll(crate::time::now()) {
+        if let Some((device_id, events)) =
+            self.touch_pointer.poll(tilo_process_services::time::now())
+        {
             self.dispatch_touch_pointer(window, device_id, events);
             self.settle_touch_modality();
             window.request_redraw();
@@ -5309,7 +5355,7 @@ impl App {
         // A process the daemon started with no window that nothing can ever ask for a window
         // runs on a loop of its own, which needs no display at all: a server runs the app's
         // code for the calls that reach it.
-        if crate::process::environment().no_window() {
+        if tilo_process_services::process::environment().no_window() {
             // No first frame of this process will come to start the find its construction
             // deferred, and a server app sets text in the system's fonts as it always did.
             tilo_ui_base::font_catalog::find_system_fonts_now();
@@ -5323,13 +5369,18 @@ impl App {
             self.input.platform,
         ));
         tilo_startup_metrics::mark("run-presentation-prepared");
-        crate::process::native::install_default_if_unset(self.window.app_id.as_deref());
+        tilo_process_services::process::native::install_default_if_unset(
+            self.window.app_id.as_deref(),
+        );
         // The event loop never waits on async work: anything that must is
         // spawned onto the app runtime and handed back through the wake scope.
         tilo_rt::mark_ui_thread();
         let mut event_loop_builder = EventLoop::<UserEvent>::with_user_event();
         #[cfg(target_os = "macos")]
-        if crate::process::environment().diagnostics.window_no_activate {
+        if tilo_process_services::process::environment()
+            .diagnostics
+            .window_no_activate
+        {
             use winit::platform::macos::EventLoopBuilderExtMacOS;
             // Native scripted input does not need to take the user's keyboard.
             // Keep normal launches unchanged; this is an opt-in profiling mode.
@@ -5376,8 +5427,8 @@ impl App {
         #[cfg(feature = "local-daemons")]
         let open = open.and_then(|open| process_windows::serve_link(&proxy).map(|()| open));
         let mut handler = self.into_handler(&proxy, native_scenario, setup);
-        handler.windowless = crate::process::environment().windowless;
-        handler.no_window_idle = crate::process::environment().no_window_idle;
+        handler.windowless = tilo_process_services::process::environment().windowless;
+        handler.no_window_idle = tilo_process_services::process::environment().no_window_idle;
         #[cfg(feature = "local-daemons")]
         let mut handler = process_windows::ProcessWindows::new(handler, proxy, open);
         #[cfg(not(feature = "local-daemons"))]
@@ -5417,7 +5468,7 @@ impl App {
     /// no window and nothing can ask it for one, so what wakes it is the app's own wake scope
     /// rather than a window system. Each wake runs the passes a frame runs before it paints (the
     /// app takes its actions and publishes what it offers), and the loop ends once no call came
-    /// for the period the launch named ([`crate::process::NO_WINDOW_IDLE_ENV`]); the daemon
+    /// for the period the launch named ([`tilo_process_services::process::NO_WINDOW_IDLE_ENV`]); the daemon
     /// starts the process again on the next call.
     #[allow(
         clippy::expect_used,
@@ -5425,12 +5476,15 @@ impl App {
     )]
     fn run_no_window(mut self) {
         tilo_startup_metrics::mark("run-no-window-start");
-        crate::process::native::install_default_if_unset(self.window.app_id.as_deref());
+        tilo_process_services::process::native::install_default_if_unset(
+            self.window.app_id.as_deref(),
+        );
         tilo_rt::mark_ui_thread();
         tilo_host_search::forward_to_runtime();
         // What the app's scope signals, this loop waits on: a document change, a call, a
         // permission change or a scheduled wake. Nothing here asks a window system for anything.
-        let (wake_tx, wake_rx) = std::sync::mpsc::channel::<crate::wake::WakeEvent>();
+        let (wake_tx, wake_rx) =
+            std::sync::mpsc::channel::<tilo_process_services::wake::WakeEvent>();
         let bound = self.wake_scope.as_mut().map(|scope| {
             scope.bind(move |event| {
                 let _ = wake_tx.send(event);
@@ -5454,7 +5508,7 @@ impl App {
             .watch_system_settings
             .then(|| {
                 let pending = Arc::clone(&settings_store_changed);
-                let wake = crate::wake::WakeHandle::new();
+                let wake = tilo_process_services::wake::WakeHandle::new();
                 watch_settings(move || {
                     pending.store(true, Ordering::Release);
                     wake.wake();
@@ -5466,17 +5520,19 @@ impl App {
             // A change of an outside authority the app's controls follow moves its permissions on
             // and wakes the loop, exactly as it does for a window.
             #[cfg(feature = "model")]
-            tilo_ui_base::permissions::wake_loop_on_outside_change(crate::wake::WakeHandle::new());
+            tilo_ui_base::permissions::wake_loop_on_outside_change(
+                tilo_process_services::wake::WakeHandle::new(),
+            );
             self.init_layout();
         }
-        let idle = crate::process::environment().no_window_idle;
-        let mut last_call = crate::time::now();
+        let idle = tilo_process_services::process::environment().no_window_idle;
+        let mut last_call = tilo_process_services::time::now();
         loop {
             let next = {
                 let _entry = self.enter_wake_scope();
                 self.wake_unshown()
             };
-            let now = crate::time::now();
+            let now = tilo_process_services::time::now();
             if let Some(idle) = idle
                 && now.saturating_duration_since(last_call) >= idle
             {
@@ -5488,14 +5544,15 @@ impl App {
                 (None, Some(idle)) => Some(last_call + idle),
                 (None, None) => None,
             };
-            let wait = until.map_or(crate::time::Duration::from_secs(60), |until| {
-                until.saturating_duration_since(now)
-            });
+            let wait = until.map_or(
+                tilo_process_services::time::Duration::from_secs(60),
+                |until| until.saturating_duration_since(now),
+            );
             match wake_rx.recv_timeout(wait) {
                 Ok(_) => {
                     // Every wake is a call or a change: the app was not idle. More waiting ones
                     // are taken by the pass at the top of the loop.
-                    last_call = crate::time::now();
+                    last_call = tilo_process_services::time::now();
                     while wake_rx.try_recv().is_ok() {}
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
@@ -5520,7 +5577,7 @@ impl App {
     /// no, or the connection to it is gone.
     pub(super) fn keep_last_writes(
         &mut self,
-        wake_rx: &std::sync::mpsc::Receiver<crate::wake::WakeEvent>,
+        wake_rx: &std::sync::mpsc::Receiver<tilo_process_services::wake::WakeEvent>,
     ) {
         self.close_admission.barrier.wanted = true;
         loop {
@@ -5542,7 +5599,7 @@ impl App {
                 );
                 return;
             }
-            let _ = wake_rx.recv_timeout(crate::time::Duration::from_millis(20));
+            let _ = wake_rx.recv_timeout(tilo_process_services::time::Duration::from_millis(20));
         }
     }
 
@@ -5590,7 +5647,7 @@ impl App {
             self.watch_system_settings
                 .then(|| {
                     let pending = Arc::clone(&settings_store_changed);
-                    let wake = crate::wake::WakeHandle::new();
+                    let wake = tilo_process_services::wake::WakeHandle::new();
                     watch_settings(move || {
                         pending.store(true, Ordering::Release);
                         wake.wake();
@@ -5605,7 +5662,9 @@ impl App {
             // follow (the host's view of the app's action authority) moves
             // the permissions' revision on and wakes the loop to show it.
             let _entry = self.enter_wake_scope();
-            tilo_ui_base::permissions::wake_loop_on_outside_change(crate::wake::WakeHandle::new());
+            tilo_ui_base::permissions::wake_loop_on_outside_change(
+                tilo_process_services::wake::WakeHandle::new(),
+            );
         }
         let host_appearance = {
             let _entry = self.enter_wake_scope();
@@ -5674,7 +5733,7 @@ impl App {
             held_frame: None,
             still_animation: animation_schedule::StillAnimation::default(),
             dev_window_state: std::collections::HashMap::new(),
-            dev_loaded_library: crate::process::environment()
+            dev_loaded_library: tilo_process_services::process::environment()
                 .dev_session
                 .as_deref()
                 .and_then(dev_reload_library),
@@ -5693,7 +5752,7 @@ impl App {
             closing: std::cell::Cell::new(false),
             windowless: false,
             no_window_idle: None,
-            no_window_seen: crate::time::now(),
+            no_window_seen: tilo_process_services::time::now(),
         }
     }
 }
@@ -5804,7 +5863,7 @@ fn present_hook(
     if reload.is_none() && key.is_none() {
         return None;
     }
-    let submitted = crate::time::wall();
+    let submitted = tilo_process_services::time::wall();
     Some(Box::new(move |presented| {
         if let Some(timing) = reload {
             timing.record(submitted, presented);

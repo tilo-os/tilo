@@ -228,7 +228,6 @@ tilo-spellcheck = { version = "0.1.0", path = "../spellcheck" }
 # Grammar-backed highlighting (`widget::code_editor::syntax`): the token
 # vocabulary, and the grammar set (syntect over two-face's extended syntax
 # set), linked unless `lazy-highlight` opens it from its engine library.
-tilo-highlight = { version = "0.1.0", path = "../highlight" }
 tilo-highlight-grammars = { version = "0.1.0", path = "../highlight-grammars" }
 tracing.workspace = true
 # The app log reads RUST_LOG (`launch::app_log`): an app built outside this

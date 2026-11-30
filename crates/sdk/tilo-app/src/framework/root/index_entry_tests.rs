@@ -1,5 +1,5 @@
 use super::*;
-use ui_core::search::index_publication::{IndexAction, IndexWeight};
+use ui_app::search::index_publication::{IndexAction, IndexWeight};
 
 tilo_test_env::scenario! {
     fn an_index_entry_is_kept_by_what_it_opens;

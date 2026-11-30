@@ -2,7 +2,7 @@
 
 use super::coach::{CUE_FRESH, IGNORED_AFTER, MIN_GAP};
 use super::*;
-use crate::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sig {
@@ -62,7 +62,7 @@ impl Run {
     fn with(learned: Learned) -> Self {
         let mut run = Self {
             coach: Coach::new(SPECS, learned),
-            start: crate::time::now(),
+            start: tilo_process_services::time::now(),
             facts: Vec::new(),
             quiet: None,
         };

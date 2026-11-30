@@ -7,7 +7,7 @@
 use vello::Scene;
 use vello::kurbo::{Affine, Rect, Vec2};
 
-use crate::time::Instant;
+use tilo_process_services::time::Instant;
 use tilo_ui_base::collection_transition::RowMotions;
 use tilo_ui_base::draw::DrawEnv;
 use tilo_ui_base::motion::Feel;

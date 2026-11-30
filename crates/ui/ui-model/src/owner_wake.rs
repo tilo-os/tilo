@@ -9,7 +9,7 @@ use std::rc::{Rc, Weak as LocalWeak};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
 use tilo_lock::MutexRecover as _;
-use tilo_ui::wake::{WakeEvent, WakeHandle};
+use tilo_process_services::wake::{WakeEvent, WakeHandle};
 use uuid::Uuid;
 
 /// Non-authoritative progress from an actual snapshot service.
@@ -164,7 +164,7 @@ impl OwnerWakeRequest {
         self.requires_sync
     }
     /// Every wake taken here said only that the owner's record's save moved on
-    /// ([`tilo_ui::wake::WakeHandle::wake_save_progress`]): its service shows the save status, and runs
+    /// ([`tilo_process_services::wake::WakeHandle::wake_save_progress`]): its service shows the save status, and runs
     /// no model callback.
     pub const fn save_progress_only(&self) -> bool {
         self.save_progress_only
@@ -325,13 +325,13 @@ impl OwnerWakeQueue {
     }
     /// Park the calling thread, as an idle host's event loop does, until a wake is queued or `deadline`
     /// passes.
-    pub fn wait_pending_until(&self, deadline: tilo_ui::time::Instant) -> bool {
+    pub fn wait_pending_until(&self, deadline: tilo_process_services::time::Instant) -> bool {
         let mut pending = self.pending.0.lock_recover();
         loop {
             if !pending.entries.is_empty() {
                 return true;
             }
-            let left = deadline.saturating_duration_since(tilo_ui::time::now());
+            let left = deadline.saturating_duration_since(tilo_process_services::time::now());
             if left.is_zero() {
                 return false;
             }

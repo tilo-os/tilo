@@ -6,9 +6,9 @@ use std::rc::Rc;
 
 use super::MountedRowState;
 use super::{ListKey, VirtualRows};
-use crate::time::Instant;
 use crate::widget::Showing;
 use crate::widget::arriving_rows::RowReserve;
+use tilo_process_services::time::Instant;
 use tilo_ui_base::widget::Element;
 
 impl VirtualRows {
@@ -56,7 +56,7 @@ impl VirtualRows {
 impl VirtualRows {
     pub(super) fn arrivals_wake(&self) -> Option<Instant> {
         self.arrivals
-            .next_wake_deadline(crate::time::now())
+            .next_wake_deadline(tilo_process_services::time::now())
             .into_iter()
             .chain(super::super::defaults::next_wake_deadline(&|visit| {
                 tilo_ui_base::widget::Widget::for_each_child(self, visit);

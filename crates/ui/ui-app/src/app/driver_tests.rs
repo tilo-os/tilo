@@ -22,8 +22,8 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 
 use crate::headless::Driver;
 use crate::state::State;
-use crate::time::{Duration, Instant};
 use crate::{widget::Banner, widget::Button, widget::Column, widget::Container, widget::TextInput};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
 
@@ -75,7 +75,7 @@ impl Widget for Slider {
                 button: MouseButton::Left,
                 ..
             } if self.rect.contains(self.cursor) => {
-                self.started = Some(crate::time::now());
+                self.started = Some(tilo_process_services::time::now());
                 self.clicks.set(self.clicks.get() + 1);
                 *ctx.handled = true;
             }
@@ -84,13 +84,14 @@ impl Widget for Slider {
     }
 
     fn needs_animation_frame(&self) -> bool {
-        self.progress(crate::time::now()) < 1.0 && self.started.is_some()
+        self.progress(tilo_process_services::time::now()) < 1.0 && self.started.is_some()
     }
 
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
         let transform = ctx.transform;
         let scene = &mut *ctx.scene;
-        let x = self.rect.x0 + self.progress(crate::time::now()) * (self.rect.width() - SQUARE);
+        let x = self.rect.x0
+            + self.progress(tilo_process_services::time::now()) * (self.rect.width() - SQUARE);
         let y = self.rect.y0 + (self.rect.height() - SQUARE) / 2.0;
         scene.fill(
             vello::peniko::Fill::NonZero,
@@ -121,7 +122,7 @@ fn red_at(driver: &Driver, x: u32, y: u32) -> bool {
 
 #[test]
 fn a_widget_that_draws_itself_animates_on_the_frame_clock_and_takes_the_pointer() {
-    let start = crate::time::now();
+    let start = tilo_process_services::time::now();
     let clicks = Rc::new(Cell::new(0));
     let slider = Slider {
         rect: Rect::ZERO,
@@ -129,24 +130,28 @@ fn a_widget_that_draws_itself_animates_on_the_frame_clock_and_takes_the_pointer(
         started: None,
         clicks: clicks.clone(),
     };
-    let mut driver = crate::time::testing::with_monotonic_time(start, || {
+    let mut driver = tilo_process_services::time::testing::with_monotonic_time(start, || {
         Driver::new(State::new(), Box::new(slider), (WIDTH, HEIGHT))
     });
     assert!(red_at(&driver, 10, 50), "the square starts at the left");
     assert!(
-        !crate::time::testing::with_monotonic_time(start, || driver.frame_schedule())
-            .needs_animation_frame
+        !tilo_process_services::time::testing::with_monotonic_time(start, || driver
+            .frame_schedule())
+        .needs_animation_frame
     );
 
-    crate::time::testing::with_monotonic_time(start, || driver.click_at(100.0, 50.0));
+    tilo_process_services::time::testing::with_monotonic_time(start, || {
+        driver.click_at(100.0, 50.0)
+    });
     assert_eq!(
         clicks.get(),
         1,
         "the click reached the widget that drew itself"
     );
     assert!(
-        crate::time::testing::with_monotonic_time(start, || driver.frame_schedule())
-            .needs_animation_frame,
+        tilo_process_services::time::testing::with_monotonic_time(start, || driver
+            .frame_schedule())
+        .needs_animation_frame,
         "a running slide asks for frames"
     );
 
@@ -154,7 +159,9 @@ fn a_widget_that_draws_itself_animates_on_the_frame_clock_and_takes_the_pointer(
     let mut ran = 0;
     for frame in 1..=6 {
         let now = start + Duration::from_millis(16 * frame);
-        if crate::time::testing::with_monotonic_time(now, || driver.poll_frame()).unwrap() {
+        if tilo_process_services::time::testing::with_monotonic_time(now, || driver.poll_frame())
+            .unwrap()
+        {
             ran += 1;
         }
     }
@@ -168,14 +175,15 @@ fn a_widget_that_draws_itself_animates_on_the_frame_clock_and_takes_the_pointer(
 
     for frame in 7..=15 {
         let now = start + Duration::from_millis(16 * frame);
-        crate::time::testing::with_monotonic_time(now, || driver.poll_frame()).unwrap();
+        tilo_process_services::time::testing::with_monotonic_time(now, || driver.poll_frame())
+            .unwrap();
     }
     assert!(
         red_at(&driver, WIDTH - 10, 50),
         "the slide ends at the right"
     );
     let rest = start + Duration::from_millis(16 * 16);
-    crate::time::testing::with_monotonic_time(rest, || {
+    tilo_process_services::time::testing::with_monotonic_time(rest, || {
         assert!(!driver.frame_schedule().needs_animation_frame);
         assert!(
             !driver.poll_frame().unwrap(),

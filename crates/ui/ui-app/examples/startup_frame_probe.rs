@@ -14,7 +14,7 @@ struct MesaFixture {
 fn fixture_seed() -> Result<Option<(std::path::PathBuf, &'static str)>, Box<dyn std::error::Error>>
 {
     let mut roots = Vec::new();
-    if let Some(dir) = tilo_ui_app::process::environment()
+    if let Some(dir) = tilo_process_services::process::environment()
         .paths
         .pipeline_seed
         .clone()

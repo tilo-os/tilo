@@ -34,7 +34,9 @@ impl HostChrome {
     pub fn current(conventions: PlatformConventions) -> Self {
         Self::detect(
             conventions,
-            tilo_ui::process::environment().desktop.as_deref(),
+            tilo_process_services::process::environment()
+                .desktop
+                .as_deref(),
         )
     }
 

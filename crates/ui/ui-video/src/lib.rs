@@ -76,8 +76,8 @@
 
 use std::borrow::Cow;
 use std::sync::Arc;
+use tilo_process_services::time::{Duration, Instant};
 use tilo_sort::CompactSort as _;
-use tilo_ui::time::{Duration, Instant};
 use tilo_ui_base::num::f64_of_u64;
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
 
@@ -1039,7 +1039,8 @@ impl VideoPlayer {
     pub fn reveal_controls(&mut self) {
         // `checked_add` rather than `+`: `Instant` addition panics on
         // overflow, though `now + 1h` cannot realistically overflow.
-        self.controls_visible_until = tilo_ui::time::now().checked_add(Duration::from_secs(3600));
+        self.controls_visible_until =
+            tilo_process_services::time::now().checked_add(Duration::from_secs(3600));
         self.dirty = true;
     }
 
@@ -1055,7 +1056,7 @@ impl VideoPlayer {
 
     fn controls_shown_for_a_while(&self) -> bool {
         match self.controls_visible_until {
-            Some(deadline) => tilo_ui::time::now() < deadline,
+            Some(deadline) => tilo_process_services::time::now() < deadline,
             None => false,
         }
     }
@@ -1069,7 +1070,7 @@ impl VideoPlayer {
         let Some(deadline) = self.controls_visible_until else {
             return 0.0;
         };
-        let now = tilo_ui::time::now();
+        let now = tilo_process_services::time::now();
         if now >= deadline {
             return 0.0;
         }
@@ -1085,7 +1086,8 @@ impl VideoPlayer {
     }
 
     fn show_controls(&mut self) {
-        self.controls_visible_until = tilo_ui::time::now().checked_add(CONTROLS_AUTO_HIDE);
+        self.controls_visible_until =
+            tilo_process_services::time::now().checked_add(CONTROLS_AUTO_HIDE);
         self.reveal_unpainted = true;
     }
 
@@ -1103,7 +1105,7 @@ impl VideoPlayer {
         let Some(deadline) = self.controls_visible_until else {
             return false;
         };
-        let now = tilo_ui::time::now();
+        let now = tilo_process_services::time::now();
         tilo_ui_base::motion::Transient::is_moving(
             tilo_ui_base::motion::Transient::CONFIRMATION,
             (now, deadline),
@@ -1119,7 +1121,7 @@ impl VideoPlayer {
             return None;
         }
         let deadline = self.controls_visible_until?;
-        let now = tilo_ui::time::now();
+        let now = tilo_process_services::time::now();
         if self.motion_reduced {
             return (now < deadline).then_some(deadline);
         }
@@ -1144,7 +1146,7 @@ impl VideoPlayer {
     /// When the next picture is taken up: a beat while one plays.
     fn picture_wake(&self) -> Option<Instant> {
         self.picture_playing()
-            .then(|| tilo_ui::time::now().checked_add(PICTURE_BEAT))
+            .then(|| tilo_process_services::time::now().checked_add(PICTURE_BEAT))
             .flatten()
     }
 

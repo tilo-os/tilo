@@ -24,12 +24,16 @@
 //! Shell and framework internals may depend on the lower `tilo-ui` package directly;
 //! ordinary applications should use this facade.
 
-pub use ui_core::*;
+/// The base every widget is built on, named through the SDK for app authors.
+pub use tilo_ui_base::*;
+/// The runner's surface services, which differ from the base's by name.
+pub use ui_app::surface_services;
+pub use ui_app::*;
 
 /// The widgets: the contract, layout and identity every widget shares, and the controls built on them.
 pub mod widget {
     pub use tilo_ui_base::widget::*;
-    pub use ui_core::widget::*;
+    pub use ui_app::widget::*;
 }
 
 /// The document editor and the rich text widgets it is made of: a block editor, a rich text
@@ -73,7 +77,7 @@ pub use tilo_ui_keypad as key_pad;
 pub use tilo_ui_timeline as timeline;
 
 /// The capture studio: screenshots, recordings of the screen or a window, and marking a screenshot up.
-pub use tilo_ui_capture as capture;
+pub use tilo_ui_base::capture;
 
 /// The video player: a video with its transport, captions, playback rates and picture in picture.
 pub use tilo_ui_video as video_player;
@@ -96,7 +100,7 @@ pub use tilo_ui_map as map;
 /// The host's raw operation protocol stays the toolkit's: this empty module
 /// takes the place of `tilo_ui_base::host_operation` in the glob above, so an app
 /// cannot name the protocol through the facade. Tests deliver operations with
-/// [`framework::HostDelivery`]; the framework reaches `ui_core` directly.
+/// [`framework::HostDelivery`]; the framework reaches `ui_app` directly.
 #[doc(hidden)]
 pub mod host_operation {}
 
@@ -115,7 +119,7 @@ mod runner;
 pub mod launch {
     #[cfg(not(target_family = "wasm"))]
     pub use crate::runner::{run, run_or_exit};
-    pub use ui_core::launch::*;
+    pub use ui_app::launch::*;
 }
 
 /// The binary entry point of an app, identical on every target.
@@ -238,7 +242,7 @@ macro_rules! built_in_definition {
 #[doc(hidden)]
 pub fn register_built_in_surface(app_id: &str, surface: Option<&'static str>) {
     if let Some(json) = surface {
-        ui_core::app_surface::register_built_in(app_id, json);
+        ui_app::app_surface::register_built_in(app_id, json);
     }
 }
 
@@ -287,17 +291,17 @@ pub use tilo_files as files;
 /// out with: the renderer's scene and transforms, the layout tree and the
 /// windowing events. Views built from [`framework::ViewCx`] never name them.
 pub mod advanced {
-    pub use ui_core::taffy::{NodeId, TaffyTree};
-    pub use ui_core::vello::Scene;
-    pub use ui_core::vello::kurbo::Affine;
-    pub use ui_core::winit::event::WindowEvent;
+    pub use ui_app::taffy::{NodeId, TaffyTree};
+    pub use ui_app::vello::Scene;
+    pub use ui_app::vello::kurbo::Affine;
+    pub use ui_app::winit::event::WindowEvent;
 }
 
 /// The usual imports for application code.
 pub mod prelude {
     #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
     pub use crate::framework::run;
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-support")))]
     pub use crate::framework::testing::HeadlessApp;
     pub use crate::framework::{
         ActionControl, Actions, Bindable, Command, Dispatcher, Each, EditsText, EffectCx,
@@ -335,31 +339,31 @@ pub mod prelude {
         widget::ControlBindingMetadata, widget::Element, widget::EventCtx,
         widget::FullscreenProvider, widget::NativeViewLifecycle, widget::Spacer, widget::Widget,
     };
-    pub use ui_core::application::{
+    pub use ui_app::application::{
         ANY_MEDIA_TYPE, AppComponent, ApplicationCatalog, ApplicationDefinition,
         ComponentBehaviour, ComponentRunnerInputs, LaunchTarget, OpenFile, PlaybackHandoff,
         PreparedComponentInputs, ProcessContext, ProcessContextInputs, RestoreInput,
     };
-    pub use ui_core::application_view::{InstanceViewStore, SavedInstanceView};
-    pub use ui_core::floating_surface::FloatingSurfaceProvider;
-    pub use ui_core::launch::ComponentHostPreparer;
-    pub use ui_core::resource::{
+    pub use ui_app::application_view::{InstanceViewStore, SavedInstanceView};
+    pub use ui_app::floating_surface::FloatingSurfaceProvider;
+    pub use ui_app::launch::ComponentHostPreparer;
+    pub use ui_app::resource::{
         DOCUMENT_ID_XATTR, DocumentCheckout, DocumentId, ResourceSaveStatus, ResourceType,
         WorkspaceAnswer,
     };
-    pub use ui_core::tilo_actions;
-    pub use ui_core::tilo_actions::{ActionError, ActionNeed, ActionRegistry, ExecutionLocus};
-    pub use ui_core::vello::kurbo::{Point, Rect, Size};
-    pub use ui_core::widget::data_table::{
+    pub use ui_app::tilo_actions;
+    pub use ui_app::tilo_actions::{ActionError, ActionNeed, ActionRegistry, ExecutionLocus};
+    pub use ui_app::vello::kurbo::{Point, Rect, Size};
+    pub use ui_app::widget::data_table::{
         ColumnDef, ColumnWidth, DataTable, TableModel, TableModelChange,
     };
-    pub use ui_core::widget::virtual_list::{ListModel, VirtualList};
-    pub use ui_core::widget::{Collaborative, Continuable};
-    pub use ui_core::{
+    pub use ui_app::widget::virtual_list::{ListModel, VirtualList};
+    pub use ui_app::widget::{Collaborative, Continuable};
+    pub use ui_app::{
         SearchRegistry, State, UndoAccess, UndoRequest, UndoStatus, column, history_source, row,
         search, stack,
     };
-    pub use ui_core::{
+    pub use ui_app::{
         widget::Banner, widget::Button, widget::Card, widget::Checkbox, widget::Column,
         widget::Container, widget::Dropdown, widget::EmptyState, widget::FilterCount,
         widget::Filterable, widget::Filtered, widget::FindBar, widget::FindMatch,

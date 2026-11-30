@@ -259,7 +259,7 @@ fn land(deltas: &Sender<Chunk>, wake: Option<&tilo_service::Wake>, chunk: Chunk)
     reason = "the model capability is not Send on the web; natively the ask runs on its own thread"
 )]
 async fn answer_with(
-    models: &ui::models::Models,
+    models: &tilo_process_services::models::Models,
     question: String,
     deltas: &Sender<Chunk>,
     wake: Option<&tilo_service::Wake>,
@@ -458,7 +458,7 @@ mod tests {
                     ..Answering::default()
                 };
             }
-            let models = ui::models::Models::new(std::rc::Rc::new(Writing(vec![
+            let models = tilo_process_services::models::Models::new(std::rc::Rc::new(Writing(vec![
                 "A conflict-free ",
                 "replicated data type.",
             ])));
@@ -580,11 +580,10 @@ mod tests {
     struct Host;
 
     impl tilo_session_search::Models for Host {
-        fn models(&self) -> Option<ui::models::Models> {
-            Some(ui::models::Models::new(std::rc::Rc::new(Writing(vec![
-                "A conflict-free ",
-                "replicated data type.",
-            ]))))
+        fn models(&self) -> Option<tilo_process_services::models::Models> {
+            Some(tilo_process_services::models::Models::new(
+                std::rc::Rc::new(Writing(vec!["A conflict-free ", "replicated data type."])),
+            ))
         }
     }
 }

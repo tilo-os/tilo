@@ -3,10 +3,10 @@
 //! and its lines, from the text's edge to the row's own.
 
 use super::ListRow;
-use crate::widget::Element;
 use taffy::{NodeId, TaffyTree};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::tokens::TextRole;
+use tilo_ui_base::widget::Element;
 use tilo_ui_controls::widget::Text;
 use vello::kurbo::Rect;
 use vello::peniko::Color;

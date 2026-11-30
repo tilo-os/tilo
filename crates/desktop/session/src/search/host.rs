@@ -22,7 +22,7 @@ impl Shared {
         // it says from the clock alone: who is away, and who counts as an
         // agent.
         let people = self.sync.as_ref().map_or(0, |sync| sync.people_revision());
-        let second = ui::time::unix_now();
+        let second = tilo_process_services::time::unix_now();
         if self.here_at.get() != second || self.here_seen.get() != people {
             self.here_at.set(second);
             self.here_seen.set(people);

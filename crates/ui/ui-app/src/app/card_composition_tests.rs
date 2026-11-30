@@ -189,8 +189,10 @@ fn card_hosts_are_coherent_before_paint_and_activate_through_the_real_route() {
             phase: TouchPhase::Ended,
         };
         send_widget_then_host_fallback(&mut app, &lifted);
-        let rested = crate::time::now() + std::time::Duration::from_secs(5);
-        crate::time::testing::with_monotonic_time(rested, || layout_in(&mut app, 480, 360));
+        let rested = tilo_process_services::time::now() + std::time::Duration::from_secs(5);
+        tilo_process_services::time::testing::with_monotonic_time(rested, || {
+            layout_in(&mut app, 480, 360)
+        });
         let after = app
             .inspect_node(final_node, |widget| widget.get_rect())
             .unwrap();

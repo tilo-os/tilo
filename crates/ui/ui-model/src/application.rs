@@ -15,7 +15,7 @@ use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use tilo_ui::wake::{WakeEvent, WakeHandle, WakeScope};
+use tilo_process_services::wake::{WakeEvent, WakeHandle, WakeScope};
 use tilo_ui_base::{permissions::MemberId, permissions::SharedPermissions, permissions::Verdicts};
 
 mod component_inputs;
@@ -129,9 +129,9 @@ pub struct ProcessContext {
     >,
     control_domain: tilo_ui_base::ControlDomain,
     closing: Rc<Cell<bool>>,
-    services: tilo_ui::process::ProcessServices,
-    models: tilo_ui::models::Models,
-    provider_admin: tilo_ui::models::ProviderAdministration,
+    services: tilo_process_services::process::ProcessServices,
+    models: tilo_process_services::models::Models,
+    provider_admin: tilo_process_services::models::ProviderAdministration,
     retirement: Option<crate::semantic_document_read::retirement::MountRetirement>,
     content: Option<tilo_content::ContentStore>,
     open_file: Option<OpenFile>,
@@ -252,7 +252,7 @@ impl ComponentRunnerInputs {
     /// Explicit native-runner discovery of the system's presentation settings and fonts.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_native_process() -> Self {
-        let accessibility = tilo_ui::process::environment().accessibility;
+        let accessibility = tilo_process_services::process::environment().accessibility;
         let theme = tilo_ui_base::Theme::configured().with_a11y(
             &tilo_ui_base::a11y::A11ySettings {
                 high_contrast: accessibility.high_contrast,
@@ -400,7 +400,7 @@ pub struct Reopener {
     author: MemberId,
     action_context: tilo_actions::ActionContext,
     writes_as_author: bool,
-    services: tilo_ui::process::ProcessServices,
+    services: tilo_process_services::process::ProcessServices,
     content: Option<tilo_content::ContentStore>,
     settings: tilo_ui_controls::storage::SettingsDocument,
     workspace: Option<crate::resource::workspace::WorkspaceResources>,
@@ -664,9 +664,9 @@ impl ProcessContext {
             search_requests: Rc::default(),
             control_domain: tilo_ui_base::control_domain::ControlDomain::new(),
             closing: Rc::new(Cell::new(false)),
-            services: tilo_ui::process::current(),
-            models: tilo_ui::models::Models::default(),
-            provider_admin: tilo_ui::models::ProviderAdministration::default(),
+            services: tilo_process_services::process::current(),
+            models: tilo_process_services::models::Models::default(),
+            provider_admin: tilo_process_services::models::ProviderAdministration::default(),
             retirement: None,
             content: None,
             open_file: None,
@@ -845,38 +845,42 @@ impl ProcessContext {
     pub fn wake_handle(&self) -> WakeHandle {
         self.wake_scope.handle()
     }
-    /// The host services this component was prepared under — the ones [`tilo_ui::process::current`] resolved
+    /// The host services this component was prepared under — the ones [`tilo_process_services::process::current`] resolved
     /// when the host prepared it.
-    pub fn services(&self) -> &tilo_ui::process::ProcessServices {
+    pub fn services(&self) -> &tilo_process_services::process::ProcessServices {
         &self.services
     }
     /// This app's secrets, in the store its host provides: the system's (the Secret Service, the
     /// Keychain, the browser's wrapped store) or a host.
-    pub fn secrets(&self) -> tilo_ui::secrets::SecretStore {
+    pub fn secrets(&self) -> tilo_process_services::secrets::SecretStore {
         self.services.secrets.store(&self.app_id)
     }
     /// Bind the model capability authorized by this host's authenticated session.
-    pub fn provide_models(&mut self, models: tilo_ui::models::Models) {
+    pub fn provide_models(&mut self, models: tilo_process_services::models::Models) {
         self.lent
-            .retain(|service| !service.is::<tilo_ui::models::Models>());
+            .retain(|service| !service.is::<tilo_process_services::models::Models>());
         self.lend(models.clone());
         self.models = models;
     }
     /// Loan separately authorized provider administration to this component only.
-    pub fn provide_provider_admin(&mut self, handle: tilo_ui::models::ProviderAdministration) {
-        self.lent
-            .retain(|service| !service.is::<tilo_ui::models::ProviderAdministration>());
+    pub fn provide_provider_admin(
+        &mut self,
+        handle: tilo_process_services::models::ProviderAdministration,
+    ) {
+        self.lent.retain(|service| {
+            !service.is::<tilo_process_services::models::ProviderAdministration>()
+        });
         self.lend(handle.clone());
         self.provider_admin = handle;
     }
 
     /// This component's administration authority, unavailable unless explicitly loaned.
-    pub fn provider_admin(&self) -> tilo_ui::models::ProviderAdministration {
+    pub fn provider_admin(&self) -> tilo_process_services::models::ProviderAdministration {
         self.provider_admin.clone()
     }
 
     /// Asynchronous model access, unavailable unless the host explicitly supplied it.
-    pub fn models(&self) -> tilo_ui::models::Models {
+    pub fn models(&self) -> tilo_process_services::models::Models {
         self.models.clone()
     }
     /// This app's private file areas (data, config, cache, state): the per-user directories natively,
@@ -1467,8 +1471,8 @@ impl AppComponent {
         let _entry = captured.enter()?;
         // What the component code starts off the frame reports back to
         // it: a wake it captures here that reaches no component is a broken
-        // wire, caught where it is made ([`tilo_ui::wake::FeedsComponent`]).
-        let _feeding = tilo_ui::wake::FeedsComponent::begin();
+        // wire, caught where it is made ([`tilo_process_services::wake::FeedsComponent`]).
+        let _feeding = tilo_process_services::wake::FeedsComponent::begin();
         let current = self.callback_binding();
         if !captured.same_component(&current) {
             return Err(crate::bound_dispatch::BoundDispatchError::ClosedLifetime);
@@ -2726,14 +2730,14 @@ mod host_tests {
         phase models_are_explicitly_bound_to_each_host_context;
         {
             struct Backend;
-            impl tilo_ui::models::ModelBackend for Backend {
+            impl tilo_process_services::models::ModelBackend for Backend {
                 fn complete<'a>(
                     &'a self,
-                    _: &'a tilo_ui::models::ModelRequest,
-                ) -> tilo_ui::models::CompletionFuture<'a> {
+                    _: &'a tilo_process_services::models::ModelRequest,
+                ) -> tilo_process_services::models::CompletionFuture<'a> {
                     Box::pin(async {
-                        Err(tilo_ui::models::ModelError {
-                            kind: tilo_ui::models::ErrorKind::PermissionDenied,
+                        Err(tilo_process_services::models::ModelError {
+                            kind: tilo_process_services::models::ErrorKind::PermissionDenied,
                             message: "fixture session".into(),
                         })
                     })
@@ -2764,22 +2768,22 @@ mod host_tests {
             };
             let mut first = prepare(41);
             assert!(!first.models().is_available());
-            first.provide_models(tilo_ui::models::Models::new(Rc::new(Backend)));
-            first.provide_models(tilo_ui::models::Models::new(Rc::new(Backend)));
+            first.provide_models(tilo_process_services::models::Models::new(Rc::new(Backend)));
+            first.provide_models(tilo_process_services::models::Models::new(Rc::new(Backend)));
             let mut second = prepare(42);
             assert!(!first.provider_admin().is_available());
-            first.provide_provider_admin(tilo_ui::models::ProviderAdministration::default());
-            first.provide_provider_admin(tilo_ui::models::ProviderAdministration::default());
+            first.provide_provider_admin(tilo_process_services::models::ProviderAdministration::default());
+            first.provide_provider_admin(tilo_process_services::models::ProviderAdministration::default());
             let mut loans = first.take_lent();
             let admin = loans.remove(
                 loans
                     .iter()
-                    .position(|loan| loan.is::<tilo_ui::models::ProviderAdministration>())
+                    .position(|loan| loan.is::<tilo_process_services::models::ProviderAdministration>())
                     .unwrap(),
             );
             assert!(
                 !admin
-                    .downcast::<tilo_ui::models::ProviderAdministration>()
+                    .downcast::<tilo_process_services::models::ProviderAdministration>()
                     .unwrap()
                     .is_available()
             );
@@ -2789,7 +2793,7 @@ mod host_tests {
                 .into_iter()
                 .next()
                 .unwrap()
-                .downcast::<tilo_ui::models::Models>()
+                .downcast::<tilo_process_services::models::Models>()
                 .unwrap();
             assert!(loaned.is_available());
             assert!(second.take_lent().is_empty());

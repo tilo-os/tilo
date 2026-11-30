@@ -1,7 +1,7 @@
 //! The capture studio's value types: what a screenshot or a recording is of, where it goes, and
 //! what a view of the studio reads of it.
 
-use tilo_ui::vello::kurbo::Rect;
+use vello::kurbo::Rect;
 
 /// What the bar makes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,7 +27,6 @@ pub enum SourceMode {
 pub enum CaptureDestination {
     File,
     Clipboard,
-    FloatingWindow,
     FileAndClipboard,
 }
 

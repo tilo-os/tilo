@@ -56,12 +56,15 @@ fn a_delivered_job_answers_when_it_finishes() {
         None,
     );
     assert!(
-        driver.wait_until(crate::time::Duration::from_secs(5), |driver| {
-            driver
-                .call_updates(invocation)
-                .iter()
-                .any(tilo_actions::InvocationUpdate::is_terminal)
-        }),
+        driver.wait_until(
+            tilo_process_services::time::Duration::from_secs(5),
+            |driver| {
+                driver
+                    .call_updates(invocation)
+                    .iter()
+                    .any(tilo_actions::InvocationUpdate::is_terminal)
+            }
+        ),
         "the job finishes and answers: {:?}",
         driver.call_updates(invocation)
     );

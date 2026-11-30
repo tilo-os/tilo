@@ -9,7 +9,7 @@
 //! whatever size it keeps: a fixed size is how an X11 settings window opens
 //! under Proton as much as how a calculator's main window does.
 
-use ui::kurbo::{Point, Rect};
+use tilo_ui_base::kurbo::{Point, Rect};
 
 use crate::Window;
 

@@ -24,6 +24,7 @@ samples = []
 thin = ["dep:runtime-dylib"]
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../crates/sdk/tilo-process-services", default-features = false }
 runtime-dylib = { path = "../../crates/sdk/runtime-dylib", optional = true }
 discord-wire = { path = "../../crates/engines/discord-wire", features = ["resource"] }
 # What a Discord event or a workspace change means for both sides.

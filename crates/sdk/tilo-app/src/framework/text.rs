@@ -5,9 +5,9 @@ use tilo_resource::{Doc, Model, Path, PlainText, Resource, Segment, TextEdit};
 use tilo_ui_base::{
     widget::AppModel, widget::Decorator, widget::EventCtx, widget::ModelPath, widget::Widget,
 };
-use ui_core::automerge::{ObjId, ReadDoc as _};
-use ui_core::winit::event::WindowEvent;
-use ui_core::{widget::Autocomplete, widget::CodeEditor, widget::TextInput};
+use ui_app::automerge::{ObjId, ReadDoc as _};
+use ui_app::winit::event::WindowEvent;
+use ui_app::{widget::Autocomplete, widget::CodeEditor, widget::TextInput};
 
 use super::dispatch::Dispatcher;
 
@@ -207,10 +207,10 @@ pub(crate) fn bound_field(input: TextInput, path: Vec<Segment>) -> TextInput {
 /// The text object at `path` in `doc`: fields and map entries by key, items
 /// of a collection through their entry's value.
 fn text_at(doc: &Doc, path: &[Segment]) -> Option<ObjId> {
-    let mut obj = ui_core::automerge::ROOT;
+    let mut obj = ui_app::automerge::ROOT;
     for segment in path {
         let child = |obj: &ObjId, key: &str| match doc.get(obj, key) {
-            Ok(Some((ui_core::automerge::Value::Object(_), id))) => Some(id),
+            Ok(Some((ui_app::automerge::Value::Object(_), id))) => Some(id),
             _ => None,
         };
         obj = match segment {
@@ -244,7 +244,7 @@ impl<W: EditsText, R: Resource> TextControl<W, R> {
     /// widget tree, before it reads the control each frame.
     pub fn pull(&mut self, doc: &Doc) {
         self.follow(doc);
-        self.control.sync(doc, &ui_core::automerge::ROOT);
+        self.control.sync(doc, &ui_app::automerge::ROOT);
         self.stored = self.control.shown_text().to_owned();
     }
 

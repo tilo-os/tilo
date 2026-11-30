@@ -232,7 +232,7 @@ fn a_workspace_emoji_is_added_reacted_with_drawn_offered_and_kept_from_others() 
     assert_eq!(ben.state().unwrap().names(), ["party_parrot"]);
 
     // Ada's window draws the workspace's emoji from the record.
-    let scope = ui::WakeScope::new();
+    let scope = tilo_process_services::wake::WakeScope::new();
     let _in = scope.enter();
     tilo_ui_base::workspace_emoji::register(
         &scope.handle(),

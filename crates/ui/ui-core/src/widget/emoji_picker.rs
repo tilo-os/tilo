@@ -14,8 +14,8 @@ use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Politeness, a11y::
 use tilo_ui_base::{emoji_catalogue, emoji_catalogue::CatalogueGroup};
 use tilo_ui_base::{num::f32_of_f64, num::f64_of_usize, num::usize_of_f64};
 
-use crate::time::{Duration, Instant};
 use crate::{widget::SegmentedFace, widget::SegmentedStyle, widget::ToggleGroup};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::text_render::TextWeight;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
@@ -864,7 +864,7 @@ impl EmojiPicker {
 
     fn button(&mut self, state: ElementState, button: MouseButton, point: Point) -> bool {
         let hit = self.hit(point);
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         match (state, button) {
             (ElementState::Pressed, MouseButton::Left) => {
                 self.notice = None;

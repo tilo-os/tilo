@@ -2,10 +2,7 @@
 
 use super::*;
 use crate::widget::window_toolbar_row::reactions::{REACTION_ADD_TARGET, REACTION_TARGET_PREFIX};
-use tilo_ui::{
-    window_toolbar::ToolbarReaction, window_toolbar::ToolbarReactions,
-    window_toolbar::reaction_action,
-};
+use tilo_ui::{window_toolbar::ToolbarReaction, window_toolbar::ToolbarReactions, window_toolbar::reaction_action};
 
 fn pill(emoji: &str, count: u32, mine: bool) -> ToolbarReaction {
     ToolbarReaction {

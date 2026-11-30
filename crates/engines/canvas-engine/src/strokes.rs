@@ -7,7 +7,7 @@
 
 use tilo_resource::Refusal;
 use tilo_resource::order;
-use tilo_ui::vello::kurbo::{Line, ParamCurveNearest as _, Point};
+use vello::kurbo::{Line, ParamCurveNearest as _, Point};
 
 use crate::model::{Artwork, MAX_POINTS, Mark, Shape, StrokePoint};
 

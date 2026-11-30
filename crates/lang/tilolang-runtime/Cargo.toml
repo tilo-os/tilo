@@ -17,6 +17,7 @@ name = "it"
 path = "tests/it.rs"
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
 tilo-member-types.workspace = true
 # A seeded hasher several times faster than SipHash, for the read cache and index keyed by
 # resource ids.

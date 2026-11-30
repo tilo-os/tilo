@@ -50,11 +50,14 @@ fn a_windows_search_finds_what_the_host_adds_for_the_app() {
         ..SearchData::default()
     });
     search.set_query("voice");
-    let deadline = ui::time::now()
+    let deadline = tilo_process_services::time::now()
         .checked_add(crate::tests::SETTLE)
-        .unwrap_or_else(ui::time::now);
+        .unwrap_or_else(tilo_process_services::time::now);
     while search.refresh() || search.answering() {
-        assert!(ui::time::now() < deadline, "the search never settled");
+        assert!(
+            tilo_process_services::time::now() < deadline,
+            "the search never settled"
+        );
     }
     let titles: Vec<&str> = search
         .results()

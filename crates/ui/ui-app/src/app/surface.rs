@@ -477,7 +477,10 @@ impl App {
             window.request_redraw();
             return true;
         }
-        let __prof_input = app.profiler.as_ref().map(|_| crate::time::now());
+        let __prof_input = app
+            .profiler
+            .as_ref()
+            .map(|_| tilo_process_services::time::now());
         // Splits this event's cost into the phases a slow input stream has
         // to be attributed to; reads no clock unless profiling is on.
         let mut phases = crate::profiling::InputPhaseClock::new(__prof_input.is_some());
@@ -507,7 +510,7 @@ impl App {
             let publication = phases.start();
             match &event {
                 WindowEvent::CursorMoved { position, .. } => {
-                    let now = crate::time::now();
+                    let now = tilo_process_services::time::now();
                     if pointer_broadcast_allowed(
                         app.presence.last_pointer_broadcast,
                         now,
@@ -762,7 +765,11 @@ impl App {
         // ([`App::record_sideways_wheel`] decided at its first event).
         #[cfg(feature = "native")]
         if !handled
-            && app.strip_takes_sideways_wheel(&event, window.scale_factor(), crate::time::now())
+            && app.strip_takes_sideways_wheel(
+                &event,
+                window.scale_factor(),
+                tilo_process_services::time::now(),
+            )
         {
             return true;
         }
@@ -918,7 +925,12 @@ impl App {
         // strip pans by it, and every later event of the gesture keeps that
         // owner ([`App::record_sideways_wheel`]).
         #[cfg(feature = "native")]
-        app.record_sideways_wheel(&event, window.scale_factor(), handled, crate::time::now());
+        app.record_sideways_wheel(
+            &event,
+            window.scale_factor(),
+            handled,
+            tilo_process_services::time::now(),
+        );
 
         // Arrows, Enter and Space, search and typed keys, the shell's tab
         // chords (unless the window answers them) and range steps nobody
@@ -1052,7 +1064,11 @@ impl App {
             }
             // `on_pointer` keeps the dwell running over the same
             // region and restarts it on a new one.
-            if app.input.tooltips.on_pointer(target, crate::time::now()) {
+            if app
+                .input
+                .tooltips
+                .on_pointer(target, tilo_process_services::time::now())
+            {
                 window.request_redraw();
             }
         }
@@ -1149,7 +1165,7 @@ impl App {
     pub fn wake_pending(&self) -> bool {
         self.wake_scope
             .as_ref()
-            .is_some_and(crate::wake::WakeScope::is_pending)
+            .is_some_and(tilo_process_services::wake::WakeScope::is_pending)
     }
 
     /// Which surface this app is on the thread's motion clock: the frames it
@@ -1164,7 +1180,10 @@ impl App {
     /// host that schedules its own frames and asks at `now`: `now` itself
     /// while something moves, else the earliest deadline its widgets set (a
     /// caret's blink, the clock's next minute) or a tooltip's dwell runs out.
-    pub fn surface_next_frame(&self, now: crate::time::Instant) -> Option<crate::time::Instant> {
+    pub fn surface_next_frame(
+        &self,
+        now: tilo_process_services::time::Instant,
+    ) -> Option<tilo_process_services::time::Instant> {
         tilo_ui_base::motion::own(self.motion_owner(), || self.surface_next_frame_own(now))
     }
 
@@ -1173,9 +1192,9 @@ impl App {
     /// asking the tree twice.
     pub(crate) fn surface_next_frame_moving(
         &self,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
         moving: bool,
-    ) -> Option<crate::time::Instant> {
+    ) -> Option<tilo_process_services::time::Instant> {
         tilo_ui_base::motion::own(self.motion_owner(), || {
             self.surface_next_frame_own_moving(now, moving)
         })
@@ -1184,12 +1203,12 @@ impl App {
     /// Whether something in the app moves at `now`: a widget's motion, a
     /// frame a motion asked for, or a press or hover still settling. A host
     /// draws it again while it does, as a window of its own is redrawn.
-    pub fn surface_moving(&self, now: crate::time::Instant) -> bool {
+    pub fn surface_moving(&self, now: tilo_process_services::time::Instant) -> bool {
         tilo_ui_base::motion::own(self.motion_owner(), || self.surface_moving_own(now))
     }
 
     /// [`Self::surface_moving`], asked as this app.
-    fn surface_moving_own(&self, now: crate::time::Instant) -> bool {
+    fn surface_moving_own(&self, now: tilo_process_services::time::Instant) -> bool {
         self.root_widget.needs_animation_frame()
             || tilo_ui_base::motion::frames_wanted(now)
             || self
@@ -1198,7 +1217,10 @@ impl App {
     }
 
     /// [`Self::surface_next_frame`], asked as this app.
-    fn surface_next_frame_own(&self, now: crate::time::Instant) -> Option<crate::time::Instant> {
+    fn surface_next_frame_own(
+        &self,
+        now: tilo_process_services::time::Instant,
+    ) -> Option<tilo_process_services::time::Instant> {
         self.surface_next_frame_own_moving(now, self.surface_moving_own(now))
     }
 
@@ -1206,9 +1228,9 @@ impl App {
     /// now, so nothing walks the tree for a deadline it would not use.
     fn surface_next_frame_own_moving(
         &self,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
         moving: bool,
-    ) -> Option<crate::time::Instant> {
+    ) -> Option<tilo_process_services::time::Instant> {
         // Due at the very instant the host asks at: read from its own clock instead, the answer
         // could fall after the host's `now` on a slow frame, and a motion's last frame would
         // never come due.
@@ -1284,7 +1306,7 @@ impl App {
         &mut self,
         window: &dyn AppSurface,
         emulator: &mut tilo_ui_base::interaction::TouchPointerEmulator,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
     ) -> bool {
         let Some((device_id, events)) = emulator.poll(now) else {
             return false;
@@ -1436,7 +1458,10 @@ impl App {
         // collaboration (inbound edits, directory requests, publication),
         // invocations and idle model work.
         // What the frame costs and draws, for a profiler the app runs with.
-        let started = self.profiler.as_ref().map(|_| crate::time::now());
+        let started = self
+            .profiler
+            .as_ref()
+            .map(|_| tilo_process_services::time::now());
         let commands_before = scene.encoding().draw_tags.len();
         #[cfg(test)]
         let pump_probe = crate::frame_probe::span("frame.pump");
@@ -1562,8 +1587,10 @@ impl App {
         // where the last frame painted presence and where this one does —
         // unless the change is one no marks bound (a peer joining a widget,
         // a name, semantic activity), which still repaints the window.
-        let presence =
-            damage.widgets_presence_changed(self.presence_ctx.widget_presence(crate::time::now()));
+        let presence = damage.widgets_presence_changed(
+            self.presence_ctx
+                .widget_presence(tilo_process_services::time::now()),
+        );
         let hud = self
             .profiler
             .as_ref()
@@ -1652,7 +1679,7 @@ impl App {
                 &mut peers.layer,
                 drawn.transform,
                 drawn.window_rect,
-                crate::time::now(),
+                tilo_process_services::time::now(),
             );
             // Over the widgets: a culled frame composes them first.
             if culling.is_none() {
@@ -1844,7 +1871,7 @@ impl App {
             || self
                 .root_widget
                 .next_wake_deadline()
-                .is_some_and(|deadline| deadline <= crate::time::now())
+                .is_some_and(|deadline| deadline <= tilo_process_services::time::now())
     }
 }
 
@@ -2328,7 +2355,7 @@ mod tests {
             ])
             .expect("a widget key");
             let member = tilo_ui_base::permissions::MemberId::person("ada");
-            let now = crate::time::now();
+            let now = tilo_process_services::time::now();
             presence.set_caret(&key, member.clone(), 3);
             // Nothing on screen to compare the first frame with.
             assert_eq!(
@@ -2741,7 +2768,9 @@ mod tests {
             "the system text size stays on top of the zoom"
         );
         assert!(
-            app.accessibility.zoom.indicator_visible(crate::time::now()),
+            app.accessibility
+                .zoom
+                .indicator_visible(tilo_process_services::time::now()),
             "the level shows"
         );
 
@@ -2811,7 +2840,9 @@ mod tests {
         assert!(app.content_zoom() > 1.0, "Zoom in zoomed in");
         assert!(app.theme.ui_scale > scale, "the content scale rose");
         assert!(
-            app.accessibility.zoom.indicator_visible(crate::time::now()),
+            app.accessibility
+                .zoom
+                .indicator_visible(tilo_process_services::time::now()),
             "the level shows, as it does for the keys"
         );
 
@@ -3051,15 +3082,15 @@ mod tests {
         // Its frames run at fixed instants a frame apart, as a host presents
         // them: how long the test machine takes between them is not the
         // palette's time.
-        let opened = crate::time::now();
-        let next = opened + crate::time::Duration::from_millis(16);
-        crate::time::testing::with_monotonic_time(opened, || {
+        let opened = tilo_process_services::time::now();
+        let next = opened + tilo_process_services::time::Duration::from_millis(16);
+        tilo_process_services::time::testing::with_monotonic_time(opened, || {
             tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
             app.open_action_palette();
             let _ = app.surface_frame(&region, &mut Scene::new());
             assert!(app.palette_moving(), "a palette a click opened arrives");
         });
-        crate::time::testing::with_monotonic_time(next, || {
+        tilo_process_services::time::testing::with_monotonic_time(next, || {
             assert!(
                 app.surface_frame(&region, &mut Scene::new()),
                 "the arriving palette asks for the frame that draws it further in"

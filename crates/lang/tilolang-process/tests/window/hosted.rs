@@ -2063,8 +2063,8 @@ fn enter_in_a_new_notes_title_moves_the_keyboard_to_its_body_in_the_live_window(
 /// window shows it then, not whenever something else wakes it.
 #[test]
 fn what_the_instance_sends_wakes_the_component_that_took_the_window_over() {
+    use tilo_process_services::wake::WakeScope;
     use tilo_render_protocol::patch::Transport as _;
-    use ui::wake::WakeScope;
 
     fn woken(scope: &mut WakeScope) -> std::sync::mpsc::Receiver<()> {
         let (woke, woken) = std::sync::mpsc::channel();
@@ -2570,7 +2570,7 @@ fn shots() {
 /// person's, and the change comes back through the host's patch connection.
 #[test]
 fn a_task_checked_off_through_the_host_fills_its_box_over_frames() {
-    use ui::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     use ui::winit::keyboard::NamedKey;
 
     let mut session = Session::new(TASKS, "ada");
@@ -2596,17 +2596,17 @@ fn a_task_checked_off_through_the_host_fills_its_box_over_frames() {
     let (boxed, marked) = *found.first().expect("the task's window shows its box");
     assert!(!marked, "the task starts open");
 
-    let start = ui::time::Instant::now();
+    let start = tilo_process_services::time::Instant::now();
     let rest = session.window.harness().render_rgba();
     let was = pixels_of(&rest, boxed);
 
-    let pressed = start + ui::time::Duration::from_millis(100);
+    let pressed = start + tilo_process_services::time::Duration::from_millis(100);
     with_monotonic_time(pressed, || {
         session.window.click_at(boxed.center().x, boxed.center().y);
     });
     let mut series = Vec::new();
     for step in 1..=40 {
-        let at = pressed + ui::time::Duration::from_millis(16 * step);
+        let at = pressed + tilo_process_services::time::Duration::from_millis(16 * step);
         let pixels = with_monotonic_time(at, || {
             session.host.turn();
             session.window.frame();

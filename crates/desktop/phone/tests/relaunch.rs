@@ -181,7 +181,10 @@ fn pick_studio(
         .expect("the phone's window opens again, joined to Studio");
     let window = ui::headless::Driver::showing(app, (412, 915));
     assert_eq!(
-        ui::process::environment().identity.workspace_id.as_deref(),
+        tilo_process_services::process::environment()
+            .identity
+            .workspace_id
+            .as_deref(),
         Some(server.workspace.as_str()),
         "the window built again takes part in Studio"
     );

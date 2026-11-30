@@ -63,13 +63,13 @@ pub fn render_still(project: &Project, frame: &AgentFrameSettings) -> Result<Vec
     let mut sources = crate::gpu::MediaFrameSource::new(project, crate::gpu::Fetch::Exact)
         .with_timeout(Duration::from_secs(2))
         .strict();
-    let asked = ui::time::now();
+    let asked = tilo_process_services::time::now();
     let rgba = loop {
         let rgba = compositor.frame(project, frame.at, frame.width, frame.height, &mut sources);
         if sources.missing_pictures().is_empty() {
             break rgba;
         }
-        if ui::time::now().saturating_duration_since(asked) >= STILL_PATIENCE {
+        if tilo_process_services::time::now().saturating_duration_since(asked) >= STILL_PATIENCE {
             return Err("the footage under that time gave no picture".to_owned());
         }
     };

@@ -11,27 +11,27 @@ use tilo_ui_base::permissions::ActionKind;
 use tilo_ui_base::permissions::LivePermissions;
 use tilo_ui_base::permissions::MemberId;
 use tilo_ui_base::widget::Element;
-use ui_core::application::{
+use ui_app::application::{
     AppComponent, ApplicationDefinition, ComponentBehaviour, ComponentFactory, LaunchTarget,
     ProcessContext, RestoreInput,
 };
-use ui_core::launch::LaunchError;
-use ui_core::resource::{DocumentId, ResourceType};
-use ui_core::shown_actions::ShownAction;
-use ui_core::storage::AppStorage;
-use ui_core::widget::IconDescriptor;
+use ui_app::launch::LaunchError;
+use ui_app::resource::{DocumentId, ResourceType};
+use ui_app::shown_actions::ShownAction;
+use ui_app::storage::AppStorage;
+use ui_app::widget::IconDescriptor;
 
 // Launching (live windows, captures, headless drives, test hosts) discovers
 // native presentation and profiles; a browser host prepares components itself.
 #[cfg(not(target_arch = "wasm32"))]
 use {
     tilo_ui_base::permissions::Role,
-    ui_core::application::{
+    ui_app::application::{
         ApplicationOwner, Capture, ComponentRunnerInputs, NativeProcess, PreparedComponentInputs,
     },
-    ui_core::headless::Driver,
-    ui_core::launch::{LaunchArgs, LaunchSpec},
-    ui_core::resource::DocumentCheckout,
+    ui_app::headless::Driver,
+    ui_app::launch::{LaunchArgs, LaunchSpec},
+    ui_app::resource::DocumentCheckout,
 };
 
 use super::dispatch::Dispatcher;
@@ -78,13 +78,13 @@ pub trait ResourceApp: 'static {
     /// secrets declares `capture_protected` here, so the live launch, the
     /// shell and every other host of its component protect it alike; an
     /// on-screen keyboard declares its window an
-    /// [input surface](ui_core::application::WindowRole::InputSurface).
+    /// [input surface](ui_app::application::WindowRole::InputSurface).
     const BEHAVIOUR: ComponentBehaviour = ComponentBehaviour::DEFAULT;
     /// Media types (`type/subtype`, lowercase) of the files the app opens
     /// when a host hands it one (a file association, a file dropped on its
     /// icon, a path of that type on its command line); [`Self::launch`]
     /// receives the file. `"*/*"`
-    /// ([`ANY_MEDIA_TYPE`](ui_core::application::ANY_MEDIA_TYPE)) opens every
+    /// ([`ANY_MEDIA_TYPE`](ui_app::application::ANY_MEDIA_TYPE)) opens every
     /// file, a file whose name says nothing of its type as
     /// `application/octet-stream`.
     const OPENS: &'static [&'static str] = &[];
@@ -136,7 +136,7 @@ pub trait ResourceApp: 'static {
     /// that captures it must then name one of its [scenarios](Self::scenarios)
     /// and is built from that scenario's fixtures, so no picture of the app
     /// shows the machine of whoever took it.
-    const READS_HOST: &'static [ui_core::launch::HostSource] = &[];
+    const READS_HOST: &'static [ui_app::launch::HostSource] = &[];
 
     /// The app this process is, when only the launch knows it: a runtime that runs a package
     /// (a tilolang app) is the package's app, with its id, title and icon, rather than
@@ -313,7 +313,7 @@ pub trait ResourceApp: 'static {
     /// Must be deterministic, like the rest of the scenario.
     fn scenario_input(
         name: Option<&str>,
-        input: &mut ui_core::headless::Driver,
+        input: &mut ui_app::headless::Driver,
     ) -> Result<(), String> {
         let _ = (name, input);
         Ok(())
@@ -455,7 +455,7 @@ impl OtherWindow {
 pub struct OpeningCx<'a> {
     pub(crate) me: &'a MemberId,
     pub(crate) workspace: String,
-    pub(crate) files: ui_core::storage::AppFiles,
+    pub(crate) files: ui_app::storage::AppFiles,
 }
 
 impl OpeningCx<'_> {
@@ -474,7 +474,7 @@ impl OpeningCx<'_> {
     /// The app's private file areas, as [`ResourceEnv::storage`](super::ResourceEnv::storage) gives
     /// them to the view.
     #[must_use]
-    pub fn files(&self) -> ui_core::storage::AppFiles {
+    pub fn files(&self) -> ui_app::storage::AppFiles {
         self.files.clone()
     }
 }
@@ -664,24 +664,24 @@ pub(crate) struct AppHooks {
     /// [`ResourceApp::opening`].
     pub(crate) opening: fn(&OpeningCx<'_>) -> Option<Box<dyn OpeningView>>,
     pub(crate) action_registry: fn() -> tilo_actions::ActionRegistry,
-    history: fn() -> &'static ui_core::history_mode::HistoryDefinition,
-    folder_history_observation: fn() -> &'static ui_core::history_mode::HistoryDefinition,
+    history: fn() -> &'static ui_app::history_mode::HistoryDefinition,
+    folder_history_observation: fn() -> &'static ui_app::history_mode::HistoryDefinition,
 }
 
 /// [`AppHooks::new_resource`] — the context, and what the launch named.
 type NewResource = fn(
     &mut ProcessContext,
     &[String],
-    Option<&ui_core::application::OpenFile>,
-    &[ui_core::application::LaunchOption],
+    Option<&ui_app::application::OpenFile>,
+    &[ui_app::application::LaunchOption],
 ) -> Result<(), LaunchError>;
 
 /// [`AppHooks::open`] — the context, who edits, whether it is a capture and
 /// whether the launch created the record.
 /// The window's root, and the parts whose versions its History shows and restores.
 type OpenedRoot = (
-    Box<dyn ui_core::widget::AppWidget>,
-    Rc<dyn ui_core::history_mode::HistoryParts>,
+    Box<dyn ui_app::widget::AppWidget>,
+    Rc<dyn ui_app::history_mode::HistoryParts>,
 );
 
 type OpenRoot =
@@ -885,7 +885,7 @@ pub(crate) fn build_root<A: ResourceApp>(
     let share = super::share_link::ShareLinks::default();
     // History names this app's fields by their titles.
     if let Some(shape) = <A::Resource as Resource>::shape() {
-        ui_core::history_source::sentence::learn_field_titles(&shape);
+        ui_app::history_source::sentence::learn_field_titles(&shape);
     }
     let shell = RootShell::new(app, editing, storage, hosted);
     let runs_effects = shell.runs_effects();
@@ -1011,7 +1011,7 @@ fn finish_root(
     app: &AppHooks,
     (permissions, scope): (Option<LivePermissions>, ShownAction),
     open_link: super::root::OpenLink,
-    window: ui_core::application::WindowRole,
+    window: ui_app::application::WindowRole,
     past: Option<PastDrawing>,
 ) -> ResourceRoot {
     let live = permissions.is_some();
@@ -1024,7 +1024,7 @@ fn finish_root(
     // hides its keys takes the whole of its window with them.
     if matches!(
         window,
-        ui_core::application::WindowRole::Sheet | ui_core::application::WindowRole::InputSurface
+        ui_app::application::WindowRole::Sheet | ui_app::application::WindowRole::InputSurface
     ) {
         root = root.without_ground();
     }
@@ -1137,7 +1137,7 @@ fn apply_seed_actions(
     encoded: Vec<tilo_actions::EncodedAction>,
 ) -> Result<(), String> {
     let writer =
-        ui_core::history_source::authors::device_actor(&author.actor_bytes(), doc.get_actor());
+        ui_app::history_source::authors::device_actor(&author.actor_bytes(), doc.get_actor());
     for (action, encoded) in actions.iter().zip(encoded) {
         let context = tilo_actions::ActionContext::for_resource(app.kind, app.kind, app.label)
             .with_app(app.id(), app.title())
@@ -1168,8 +1168,8 @@ fn write_genesis<R: Resource>(
 fn new_resource<A: ResourceApp>(
     context: &mut ProcessContext,
     arguments: &[String],
-    file: Option<&ui_core::application::OpenFile>,
-    options: &[ui_core::application::LaunchOption],
+    file: Option<&ui_app::application::OpenFile>,
+    options: &[ui_app::application::LaunchOption],
 ) -> Result<(), LaunchError> {
     let genesis = A::genesis(
         &LaunchInput::new(arguments, file)
@@ -1297,7 +1297,7 @@ fn opening_component(
     app: &'static AppHooks,
     mut context: ProcessContext,
     view: Box<dyn OpeningView>,
-    record: ui_core::resource::ResourceOpening,
+    record: ui_app::resource::ResourceOpening,
     restore: &RestoreInput,
 ) -> AppComponent {
     let arguments = context.take_launch_arguments();
@@ -1320,7 +1320,7 @@ fn opening_component(
         }
         context.lend(super::Opened::new(shown));
         let component = definition.instantiate(context, target, restore)?;
-        Ok(ui_core::application::ComponentReplacement::new(
+        Ok(ui_app::application::ComponentReplacement::new(
             component, arguments,
         ))
     });
@@ -1429,7 +1429,7 @@ fn create_component(
         // One the workspace answers it holds none of is made as the window's first frame
         // builds over it.
         if !record.take_in(true).map_err(LaunchError::Record)? {
-            let arriving = Box::new(ui_core::widget::Skeleton::new(
+            let arriving = Box::new(ui_app::widget::Skeleton::new(
                 tilo_ui_base::widget::SkeletonShape::Page,
             ));
             return Ok(opening_component(app, context, arriving, record, restore));
@@ -1446,7 +1446,7 @@ struct Starting {
     replay: Option<tilo_resource::recording::Recording>,
     /// The folder the window's History lists, when the app declares one: filled once the
     /// root's storage is open.
-    folder: Option<ui_core::history_mode::folder::FolderHistorySource>,
+    folder: Option<ui_app::history_mode::folder::FolderHistorySource>,
     /// Who edits, over the run the launch started.
     editing: Editing,
     /// Whether the launch created the record.
@@ -1489,7 +1489,7 @@ fn start_resource(
     let capture = context.capture().is_some();
     let folder = app
         .folder_history
-        .map(|_| ui_core::history_mode::folder::FolderHistorySource::default());
+        .map(|_| ui_app::history_mode::folder::FolderHistorySource::default());
     // A window someone uses can open another record in its place; a
     // capture shows the one it staged.
     let opener = (!capture).then(|| {
@@ -1522,7 +1522,7 @@ fn start_resource(
             handoff: context.take_handoff(),
             lent: super::scenario::Lent::new(context.take_lent()),
             reveal: std::cell::RefCell::new(
-                ui_core::window_link::requested_reveal().or_else(|| revealed(target)),
+                ui_app::window_link::requested_reveal().or_else(|| revealed(target)),
             ),
             shows: Some(context.window_shows()),
         })
@@ -1580,7 +1580,7 @@ fn window(
     if let Some(start) = replay.as_ref().and_then(|recording| recording.heads_at(0)) {
         for hash in start {
             component
-                .open_history_at(ui_core::history_source::entry_id_from_hash(
+                .open_history_at(ui_app::history_source::entry_id_from_hash(
                     &hash.to_string(),
                 ))
                 .map_err(|error| LaunchError::Operation(error.to_string()))?;
@@ -1600,7 +1600,7 @@ fn window(
 fn replay_of(
     app: &AppHooks,
     context: &mut ProcessContext,
-    file: &ui_core::application::OpenFile,
+    file: &ui_app::application::OpenFile,
     created: bool,
 ) -> Result<tilo_resource::recording::Recording, LaunchError> {
     if !app.document_history {
@@ -1682,7 +1682,7 @@ pub(super) fn resource_route(
 /// A record whose workspace this host cannot name: a window opened outside
 /// every workspace, or on a profile opened by a name rather than an id.
 fn route_in(
-    records: &ui_core::resource::ResourceStore,
+    records: &ui_app::resource::ResourceStore,
     app: &str,
     record: &DocumentId,
 ) -> Result<::collaboration::RouteSpec, LaunchError> {
@@ -1828,7 +1828,7 @@ fn prepare_hooked(
     // stood in its environment; a capture continues nothing, and neither does
     // a later window the shell opens in the process.
     if args.shots.is_none()
-        && ui_core::window_link::requested_instance().is_none()
+        && ui_app::window_link::requested_instance().is_none()
         && let Some(handoff) = process_handoff()
     {
         prepared.context.provide_handoff(handoff);
@@ -1849,12 +1849,12 @@ fn names_recording(arguments: &[String]) -> bool {
 
 /// The playback handoff the session handed this process at its start.
 #[cfg(tilo_native_runner)]
-fn process_handoff() -> Option<ui_core::application::PlaybackHandoff> {
+fn process_handoff() -> Option<ui_app::application::PlaybackHandoff> {
     let position_ms = std::env::var("TILO_MEDIA_HANDOFF_POSITION_MS")
         .ok()?
         .parse()
         .ok()?;
-    Some(ui_core::application::PlaybackHandoff {
+    Some(ui_app::application::PlaybackHandoff {
         position_ms,
         resume_playing: std::env::var("TILO_MEDIA_HANDOFF_RESUME_PLAYING")
             .is_ok_and(|value| value == "1"),
@@ -1866,10 +1866,10 @@ fn process_handoff() -> Option<ui_core::application::PlaybackHandoff> {
 
 /// The options of `A`'s own that `args` named, in declaration order.
 #[cfg(tilo_native_runner)]
-fn launch_options(app: &AppHooks, args: &LaunchArgs) -> Vec<ui_core::application::LaunchOption> {
+fn launch_options(app: &AppHooks, args: &LaunchArgs) -> Vec<ui_app::application::LaunchOption> {
     let options = app.options.iter().filter_map(|&name| {
         args.value(name)
-            .map(|value| ui_core::application::LaunchOption {
+            .map(|value| ui_app::application::LaunchOption {
                 name: name.to_owned(),
                 value: Some(value.to_owned()),
             })
@@ -1878,7 +1878,7 @@ fn launch_options(app: &AppHooks, args: &LaunchArgs) -> Vec<ui_core::application
         .flags
         .iter()
         .filter(|&&name| args.has(name))
-        .map(|&name| ui_core::application::LaunchOption {
+        .map(|&name| ui_app::application::LaunchOption {
             name: name.to_owned(),
             value: None,
         });
@@ -1937,9 +1937,9 @@ fn hand_launch_to(
 /// answer the returned outcome gives.
 fn open_in_place(
     app: &'static AppHooks,
-    reopener: &ui_core::application::Reopener,
+    reopener: &ui_app::application::Reopener,
     arguments: Vec<String>,
-) -> ui_core::application::ReplacementOutcome {
+) -> ui_app::application::ReplacementOutcome {
     // Built when the host takes it: the record store is busy while the
     // asking view handles the event or operation that asked.
     reopener.replace_with(move |reopener| {
@@ -1953,7 +1953,7 @@ fn open_in_place(
         let (mut context, target) = reopener.prepare(definition, record)?;
         hand_launch_to(definition, rest, &mut context)?;
         let component = definition.instantiate(context, target, RestoreInput::None)?;
-        Ok(ui_core::application::ComponentReplacement::new(
+        Ok(ui_app::application::ComponentReplacement::new(
             component, arguments,
         ))
     })
@@ -1965,7 +1965,7 @@ fn open_in_place(
 fn launched_file(
     definition: &ApplicationDefinition,
     path: &std::path::Path,
-) -> Result<Option<ui_core::application::OpenFile>, LaunchError> {
+) -> Result<Option<ui_app::application::OpenFile>, LaunchError> {
     // A regular file whose name says nothing of its type is plain bytes.
     let Some(media_type) = tilo_ui_base::dnd::mime_for_path(path)
         .or_else(|| path.is_file().then_some("application/octet-stream"))
@@ -1984,7 +1984,7 @@ fn launched_file(
         .and_then(|(dir, file)| tilo_files::blocking::read(&dir, &file))
         .map_err(|error| unreadable(error.to_string()))?;
     let (file, _receipt) =
-        ui_core::application::OpenFile::new(&name, media_type, bytes).map_err(unreadable)?;
+        ui_app::application::OpenFile::new(&name, media_type, bytes).map_err(unreadable)?;
     Ok(Some(file))
 }
 
@@ -2008,7 +2008,7 @@ fn kept_on_this_device(
     app: &AppHooks,
     definition: &ApplicationDefinition,
 ) -> Option<std::path::PathBuf> {
-    if app.attaches_runtime || ui_core::launch::connection_handed() || NativeProcess::connected() {
+    if app.attaches_runtime || ui_app::launch::connection_handed() || NativeProcess::connected() {
         return None;
     }
     tilo_paths::data_dir().map(|data| data.join(definition.app_id()))
@@ -2184,7 +2184,7 @@ pub(crate) fn profile_content(directory: &std::path::Path) -> tilo_content::Cont
 /// first idle tick does, before anything else drives the window.
 #[cfg(tilo_native_runner)]
 pub(crate) fn settle_launch(driver: &mut Driver) {
-    driver.wait_until(ui_core::time::Duration::ZERO, |_| true);
+    driver.wait_until(ui_app::time::Duration::ZERO, |_| true);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2267,7 +2267,7 @@ pub fn launch_spec<A: ResourceApp>() -> LaunchSpec {
         // Such an app attaches to no runtime beside it, but a process that is its own launcher
         // (a phone running the device's daemon) attaches its window to the workspace over the
         // connection it handed it, as any launched app's window is.
-        spec.runtime_attachment(|_| ui_core::launch::connection_handed())
+        spec.runtime_attachment(|_| ui_app::launch::connection_handed())
     } else if A::PRIVATE_WINDOWS {
         // A private window is nobody's runtime member: it neither syncs
         // nor shares what it shows.
@@ -2278,7 +2278,7 @@ pub fn launch_spec<A: ResourceApp>() -> LaunchSpec {
     // An input surface types into other apps' fields: nothing drives it
     // without a person. It is a session service the compositor starts
     // without a workspace, so it has no workspace runtime to attach to.
-    if A::BEHAVIOUR.window == ui_core::application::WindowRole::InputSurface {
+    if A::BEHAVIOUR.window == ui_app::application::WindowRole::InputSurface {
         spec.disable_headless().runtime_attachment(|_| false)
     } else {
         spec

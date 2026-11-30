@@ -119,219 +119,107 @@ pub enum StepperPart {
     Increase,
 }
 
-/// Immediate-mode number stepper: `− value +`, the face of a [`NumberInput`].
-#[derive(Clone, Copy, Debug)]
-pub struct NumberStepperFace<'a> {
+/// The `−` and `+` button faces: squares of the rect's height.
+fn stepper_boxes(rect: Rect) -> (Rect, Rect) {
+    let h = rect.height();
+    (
+        Rect::new(rect.x0, rect.y0, rect.x0 + h, rect.y1),
+        Rect::new(rect.x1 - h, rect.y0, rect.x1, rect.y1),
+    )
+}
+
+/// The ignored part of an inline stepper's rect: between its two buttons.
+fn stepper_value_rect(rect: Rect) -> Rect {
+    let (minus, plus) = stepper_boxes(rect);
+    Rect::new(minus.x1 + GAP, rect.y0, plus.x0 - GAP, rect.y1)
+}
+
+fn stepper_button<'a>(
     rect: Rect,
-    value: &'a str,
-    names: (&'a str, &'a str),
+    part: StepperPart,
     control_size: tilo_ui_controls::widget::ControlSize,
     framed: bool,
     hovered: Option<StepperPart>,
     pressed: Option<StepperPart>,
-    /// The buttons that cannot move the value further: the `−` at the range's start, the `+`
-    /// at its end.
     spent: (bool, bool),
     disabled: bool,
+) -> tilo_ui_controls::widget::ButtonFace<'a> {
+    let (icon, name) = match part {
+        StepperPart::Decrease => (tilo_ui_base::icons::Icon::Minus, "Decrease"),
+        StepperPart::Increase => (tilo_ui_base::icons::Icon::Plus, "Increase"),
+    };
+    let role = if framed {
+        tilo_ui_controls::widget::ButtonRole::Secondary
+    } else {
+        tilo_ui_controls::widget::ButtonRole::Plain
+    };
+    let spent = match part {
+        StepperPart::Decrease => spent.0,
+        StepperPart::Increase => spent.1,
+    };
+    let live = !disabled && !spent;
+    tilo_ui_controls::widget::ButtonFace::icon_only(rect, icon, name)
+        .role(role)
+        .control_size(control_size)
+        .hovered(hovered == Some(part) && live)
+        .pressed(pressed == Some(part) && live)
+        .disabled(spent && !disabled)
 }
 
-impl<'a> NumberStepperFace<'a> {
-    /// An inline stepper in `rect` showing `value` (already formatted: a
-    /// number and its unit, or the host's own terms such as a clock time).
-    #[must_use]
-    pub fn new(rect: Rect, value: &'a str) -> Self {
-        Self {
-            rect,
-            value,
-            names: ("Decrease", "Increase"),
-            control_size: tilo_ui_controls::widget::ControlSize::Regular,
-            framed: false,
-            hovered: None,
-            pressed: None,
-            spent: (false, false),
-            disabled: false,
-        }
-    }
-
-    /// What the two buttons are called for assistive technology and
-    /// tooltips, when "Decrease" and "Increase" say less than the host's
-    /// own words ("Earlier", "Later").
-    #[must_use]
-    pub fn names(mut self, decrease: &'a str, increase: &'a str) -> Self {
-        self.names = (decrease, increase);
-        self
-    }
-
-    #[must_use]
-    pub fn control_size(mut self, size: tilo_ui_controls::widget::ControlSize) -> Self {
-        self.control_size = size;
-        self
-    }
-
-    /// The framed control's secondary steppers; the value is the host's
-    /// field, not painted here.
-    #[must_use]
-    pub fn framed(mut self) -> Self {
-        self.framed = true;
-        self
-    }
-
-    #[must_use]
-    pub fn hovered(mut self, part: Option<StepperPart>) -> Self {
-        self.hovered = part;
-        self
-    }
-
-    /// The button held down, which shows pressed until it is let go.
-    #[must_use]
-    pub fn pressed(mut self, part: Option<StepperPart>) -> Self {
-        self.pressed = part;
-        self
-    }
-
-    /// Which buttons have nowhere left to go (the value stands at that end of its range): they
-    /// show unavailable, so the end is seen before it is pressed against.
-    #[must_use]
-    pub fn spent(mut self, decrease: bool, increase: bool) -> Self {
-        self.spent = (decrease, increase);
-        self
-    }
-
-    #[must_use]
-    pub fn disabled(mut self, disabled: bool) -> Self {
-        self.disabled = disabled;
-        self
-    }
-
-    #[must_use]
-    pub fn height(size: tilo_ui_controls::widget::ControlSize, theme: &Theme) -> f64 {
-        size.height(theme)
-    }
-
-    /// The width an inline stepper of `size` needs so each of `values` fits between its
-    /// steppers without the control changing width as it steps.
-    #[must_use]
-    pub fn width(
-        size: tilo_ui_controls::widget::ControlSize,
-        values: &[&str],
-        text: &mut TextRenderer,
-        theme: &Theme,
-    ) -> f64 {
-        let style = size.label_style(theme).numeric();
-        let padding = f64::from(theme.padding_standard);
-        let value = values
-            .iter()
-            .map(|value| f64::from(text.measure_style(value, None, &style).0))
-            .fold(0.0, f64::max);
-        (value + 2.0 * padding + 2.0 * size.height(theme) + 2.0 * GAP).ceil()
-    }
-
-    /// The `−` and `+` button faces: squares of the rect's height.
-    #[must_use]
-    pub fn steppers(&self) -> (Rect, Rect) {
-        let r = self.rect;
-        let h = r.height();
-        (
-            Rect::new(r.x0, r.y0, r.x0 + h, r.y1),
-            Rect::new(r.x1 - h, r.y0, r.x1, r.y1),
-        )
-    }
-
-    #[must_use]
-    pub fn value_rect(&self) -> Rect {
-        let (minus, plus) = self.steppers();
-        Rect::new(minus.x1 + GAP, self.rect.y0, plus.x0 - GAP, self.rect.y1)
-    }
-
-    #[must_use]
-    pub fn hit_rects(&self, theme: &Theme) -> (Rect, Rect) {
-        let (minus, plus) = self.steppers();
-        (
-            self.button(minus, StepperPart::Decrease).hit_rect(theme),
-            self.button(plus, StepperPart::Increase).hit_rect(theme),
-        )
-    }
-
-    /// The button under `point`, by its pointer target.
-    #[must_use]
-    pub fn part_at(&self, theme: &Theme, point: Point) -> Option<StepperPart> {
-        let (minus, plus) = self.hit_rects(theme);
-        if minus.contains(point) {
-            Some(StepperPart::Decrease)
-        } else if plus.contains(point) {
-            Some(StepperPart::Increase)
-        } else {
-            None
-        }
-    }
-
-    fn button(&self, rect: Rect, part: StepperPart) -> tilo_ui_controls::widget::ButtonFace<'a> {
-        let (icon, name) = match part {
-            StepperPart::Decrease => (tilo_ui_base::icons::Icon::Minus, self.names.0),
-            StepperPart::Increase => (tilo_ui_base::icons::Icon::Plus, self.names.1),
-        };
-        let role = if self.framed {
-            tilo_ui_controls::widget::ButtonRole::Secondary
-        } else {
-            tilo_ui_controls::widget::ButtonRole::Plain
-        };
-        let spent = match part {
-            StepperPart::Decrease => self.spent.0,
-            StepperPart::Increase => self.spent.1,
-        };
-        let live = !self.disabled && !spent;
-        tilo_ui_controls::widget::ButtonFace::icon_only(rect, icon, name)
-            .role(role)
-            .control_size(self.control_size)
-            .hovered(self.hovered == Some(part) && live)
-            .pressed(self.pressed == Some(part) && live)
-            .disabled(spent && !self.disabled)
-    }
-
-    pub fn paint_steppers(&self, ctx: &mut PaintCtx<'_>) {
-        let (minus, plus) = self.steppers();
-        for (rect, part) in [
-            (minus, StepperPart::Decrease),
-            (plus, StepperPart::Increase),
-        ] {
-            tilo_ui_controls::widget::Button::paint(
-                ctx.scene,
-                ctx.transform,
-                ctx.text,
-                ctx.theme,
-                &self.button(rect, part),
-            );
-        }
-    }
-
-    pub fn paint_value(&self, ctx: &mut PaintCtx<'_>) {
-        let style = self.control_size.label_style(ctx.theme).numeric();
-        let (w, h) = ctx.text.measure_style(self.value, None, &style);
-        let centre = self.value_rect().center();
-        let x = centre.x - f64::from(w) / 2.0;
-        let y = centre.y - f64::from(h) / 2.0;
-        ctx.text.draw_style(
+fn paint_steppers(
+    ctx: &mut PaintCtx<'_>,
+    rect: Rect,
+    control_size: tilo_ui_controls::widget::ControlSize,
+    framed: bool,
+    hovered: Option<StepperPart>,
+    pressed: Option<StepperPart>,
+    spent: (bool, bool),
+    disabled: bool,
+) {
+    let (minus, plus) = stepper_boxes(rect);
+    for (box_rect, part) in [
+        (minus, StepperPart::Decrease),
+        (plus, StepperPart::Increase),
+    ] {
+        let button = stepper_button(
+            box_rect,
+            part,
+            control_size,
+            framed,
+            hovered,
+            pressed,
+            spent,
+            disabled,
+        );
+        tilo_ui_controls::widget::Button::paint(
             ctx.scene,
-            self.value,
-            ctx.theme.tokens.colors.text_primary,
-            ctx.transform.pre_translate((x, y).into()),
-            None,
-            &style,
+            ctx.transform,
+            ctx.text,
+            ctx.theme,
+            &button,
         );
     }
+}
 
-    pub fn paint(&self, ctx: &mut PaintCtx<'_>) {
-        if self.disabled {
-            tilo_ui_controls::widget::paint_disabled(ctx.scene, ctx.transform, &self.rect);
-        }
-        self.paint_steppers(ctx);
-        if !self.framed {
-            self.paint_value(ctx);
-        }
-        if self.disabled {
-            ctx.scene.pop_layer();
-        }
-    }
+fn paint_stepper_value(
+    ctx: &mut PaintCtx<'_>,
+    rect: Rect,
+    value: &str,
+    control_size: tilo_ui_controls::widget::ControlSize,
+) {
+    let style = control_size.label_style(ctx.theme).numeric();
+    let (w, h) = ctx.text.measure_style(value, None, &style);
+    let centre = stepper_value_rect(rect).center();
+    let x = centre.x - f64::from(w) / 2.0;
+    let y = centre.y - f64::from(h) / 2.0;
+    ctx.text.draw_style(
+        ctx.scene,
+        value,
+        ctx.theme.tokens.colors.text_primary,
+        ctx.transform.pre_translate((x, y).into()),
+        None,
+        &style,
+    );
 }
 
 #[allow(
@@ -898,17 +786,21 @@ impl Widget for NumberInput {
         } else {
             None
         };
-        let face = NumberStepperFace::new(self.rect, &shown)
-            .control_size(self.control_size)
-            .hovered(hovered)
-            .pressed(self.held)
-            .spent(self.value <= self.min, self.value >= self.max)
-            .disabled(disabled);
-        let face = if self.compact { face } else { face.framed() };
+        let framed = !self.compact;
+        let spent = (self.value <= self.min, self.value >= self.max);
         let mut ctx = PaintCtx::new(scene, transform, text_renderer, theme);
-        face.paint_steppers(&mut ctx);
+        paint_steppers(
+            &mut ctx,
+            self.rect,
+            self.control_size,
+            framed,
+            hovered,
+            self.held,
+            spent,
+            disabled,
+        );
         if self.compact && !self.field.is_focused() {
-            face.paint_value(&mut ctx);
+            paint_stepper_value(&mut ctx, self.rect, &shown, self.control_size);
         } else {
             self.field
                 .draw_child(ctx.scene, ctx.transform, ctx.text, theme, &env);
@@ -1394,21 +1286,19 @@ mod tests {
             dispatch(&mut n, &named_key(NamedKey::Escape));
             assert_eq!(n.field.value(), n.format_value(), "Escape takes back the typing");
             assert_eq!(n.value(), 24.0);
-            let face = |n: &NumberInput| {
-                NumberStepperFace::new(n.rect, "")
-                    .pressed(n.held)
-                    .spent(n.value <= n.min, n.value >= n.max)
-            };
             n.field.set_focus(false);
             let plus = n.plus_rect.center();
             dispatch(&mut n, &cursor_moved(plus.x, plus.y));
             dispatch(&mut n, &mouse_press());
             assert_eq!(n.held, Some(StepperPart::Increase), "held while down");
-            assert_eq!(face(&n).pressed, Some(StepperPart::Increase));
             dispatch(&mut n, &mouse_release());
             assert_eq!(n.held, None, "let go on release");
             n.set_value(64.0);
-            assert_eq!(face(&n).spent, (false, true), "only + is spent at the end");
+            assert_eq!(
+                (n.value <= n.min, n.value >= n.max),
+                (false, true),
+                "only + is spent at the end"
+            );
         }
 
         phase value_bindings_sync_silently_from_models;

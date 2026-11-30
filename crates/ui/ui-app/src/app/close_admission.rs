@@ -620,8 +620,8 @@ impl App {
             Ok((id, update)) => {
                 self.close_admission.save_broker_id = Some(*id);
                 self.observe_close_save(update);
-                self.close_admission.save_poll_at =
-                    crate::time::now() + crate::time::Duration::from_millis(100);
+                self.close_admission.save_poll_at = tilo_process_services::time::now()
+                    + tilo_process_services::time::Duration::from_millis(100);
             }
             Err(error) => self.close_admission.save_result = Some(Err(error.clone())),
         }
@@ -693,7 +693,7 @@ impl App {
         if self.close_admission.save_waiting
             && self.close_admission.save_broker_id.is_some()
             && self.close_admission.save_broker_request.is_none()
-            && crate::time::now() >= self.close_admission.save_poll_at
+            && tilo_process_services::time::now() >= self.close_admission.save_poll_at
         {
             if !self.collaboration.manager.is_connected() {
                 self.close_admission.save_result = Some(Err("save broker disconnected".into()));
@@ -1142,7 +1142,7 @@ mod tests {
                     return false;
                 }
                 assert!(
-                    crate::time::now() < deadline,
+                    tilo_process_services::time::now() < deadline,
                     "the close never went or asked"
                 );
             }
@@ -1664,7 +1664,10 @@ mod tests {
         close_choice(&mut app, Choice::Retry);
         let deadline = tilo_test_env::hang_deadline();
         while !app.close_admission.ready {
-            assert!(crate::time::now() < deadline, "the close never went");
+            assert!(
+                tilo_process_services::time::now() < deadline,
+                "the close never went"
+            );
             app.service_close_admission();
             workspace.answer(&Ok(()));
         }

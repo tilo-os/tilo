@@ -83,7 +83,7 @@ impl EntryKind {
 
 #[cfg(test)]
 mod tests {
-    use tilo_ui::time::SystemTime;
+    use tilo_process_services::time::SystemTime;
 
     use collab_types::ArtifactKind;
     use tilo_actions::{ActionContext, ActionFacet};

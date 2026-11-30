@@ -15,8 +15,8 @@
 
 use std::collections::HashMap;
 
-use tilo_ui::vello::kurbo::{Affine, Rect};
-use tilo_ui::vello::peniko::ImageData;
+use vello::kurbo::{Affine, Rect};
+use vello::peniko::ImageData;
 
 use crate::adjust::Grade;
 use crate::model::{Adjust, Shape};
@@ -456,7 +456,7 @@ impl Pictures {
         let owned = address.to_owned();
         // The decoder reads the window's store, handed to it here.
         let content = self.content();
-        let wake = tilo_ui::WakeHandle::new();
+        let wake = tilo_process_services::wake::WakeHandle::new();
         let sent = address.to_owned();
         tilo_ui::rt::app().spawn_then(
             async move { decode_all(content, sent).await },
@@ -614,7 +614,7 @@ mod tests {
         phase the_whole_picture_fills_its_frame;
         {
             let map = placement([0.0, 0.0, 1.0, 1.0]).picture_to_local((800, 600));
-            let corner = map * tilo_ui::vello::kurbo::Point::new(800.0, 600.0);
+            let corner = map * vello::kurbo::Point::new(800.0, 600.0);
             assert!((corner.x - 410.0).abs() < 1e-9 && (corner.y - 320.0).abs() < 1e-9);
         }
 
@@ -625,7 +625,7 @@ mod tests {
             assert!((cropped.crop[0] - 0.25).abs() < 1e-9);
             assert!((cropped.crop[3] - 2.0 / 3.0).abs() < 1e-9);
             let size = (800, 600);
-            let pixel = tilo_ui::vello::kurbo::Point::new(400.0, 100.0);
+            let pixel = vello::kurbo::Point::new(400.0, 100.0);
             let before = whole.picture_to_local(size) * pixel;
             let after = cropped.picture_to_local(size) * pixel;
             assert!(before.distance(after) < 1e-6);
@@ -646,9 +646,9 @@ mod tests {
             let map = turned.picture_to_local((800, 600)).inverse();
             for corner in [
                 turned.frame.origin(),
-                tilo_ui::vello::kurbo::Point::new(turned.frame.x1, turned.frame.y1),
-                tilo_ui::vello::kurbo::Point::new(turned.frame.x0, turned.frame.y1),
-                tilo_ui::vello::kurbo::Point::new(turned.frame.x1, turned.frame.y0),
+                vello::kurbo::Point::new(turned.frame.x1, turned.frame.y1),
+                vello::kurbo::Point::new(turned.frame.x0, turned.frame.y1),
+                vello::kurbo::Point::new(turned.frame.x1, turned.frame.y0),
             ] {
                 let at = map * corner;
                 assert!(at.x >= -1e-6 && at.y >= -1e-6 && at.x <= 800.0 + 1e-6 && at.y <= 600.0 + 1e-6);
@@ -671,7 +671,7 @@ mod tests {
     }
 
     fn stored(content: &tilo_content::ContentStore) -> String {
-        let png = tilo_ui::png::encode_rgba8(6, 4, &[230, 30, 20, 255].repeat(6 * 4))
+        let png = tilo_ui_base::png::encode_rgba8(6, 4, &[230, 30, 20, 255].repeat(6 * 4))
             .expect("the fixture encodes");
         let hash = content.put(&png).expect("the fixture is kept");
         tilo_ui::tilo_actions::content_resource(&hash).expect("the fixture has an address")
@@ -683,7 +683,7 @@ mod tests {
         let deadline = tilo_test_env::hang_deadline();
         while !shows() {
             assert!(
-                tilo_ui::time::now() < deadline,
+                tilo_process_services::time::now() < deadline,
                 "the picture did not decode off the frame in time"
             );
             std::thread::sleep(std::time::Duration::from_millis(1));

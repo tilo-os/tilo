@@ -831,7 +831,7 @@ impl Layouts for LayoutDocument {
     ) {
         self.resource_action(
             tree,
-            ui::time::unix_now_i64(),
+            tilo_process_services::time::unix_now_i64(),
             &crate::layout::step_context(asked, action, self.person()),
             shows,
         );
@@ -1530,7 +1530,7 @@ impl Layout {
         // A window that just closed keeps its frame, where it stood, while the shell draws it back
         // into the control the person opened it from; a window opening now comes out of the
         // control they pressed.
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         let control = tilo_ui_base::motion::recent_input(now)
             .filter(|source| !source.lands_at_once())
             .and_then(|_| tilo_ui_base::motion::last_pointer());
@@ -1564,8 +1564,11 @@ impl Layout {
     /// Clear the person's recents of `scope` up to now: what they opened before stays in the
     /// workspace's history and leaves their list. Whether it was kept.
     pub fn clear_recents(&self, scope: &tilo_desktop_model::recents::Scope) -> bool {
-        self.layouts
-            .hide_recents(&self.person, scope, ui::time::unix_now_i64())
+        self.layouts.hide_recents(
+            &self.person,
+            scope,
+            tilo_process_services::time::unix_now_i64(),
+        )
     }
 
     /// The name the workspace in front lists `person` by, or their id where it lists none.

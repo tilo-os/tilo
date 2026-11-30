@@ -3,8 +3,8 @@
 //! disclose.
 
 use serde::{Deserialize, Serialize};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::theme::Theme;
-use ui::time::{Duration, Instant};
 use ui::widget::toast::Dwell;
 
 use super::words::t_args;
@@ -80,7 +80,7 @@ impl ScheduledNotificationTarget {
             && !self.workspace.chars().any(char::is_control)
             && self.token.len() == 32
             && self.token.bytes().all(|byte| byte.is_ascii_hexdigit())
-            && ui::notify::valid_activation(&self.uri)
+            && tilo_process_services::notify::valid_activation(&self.uri)
             && self
                 .uri
                 .split_once(':')
@@ -196,7 +196,7 @@ impl Notification {
             body: body.into(),
             icon_kind: NotificationIconKind::default(),
             severity: NotificationSeverity::default(),
-            created_at: ui::time::now(),
+            created_at: tilo_process_services::time::now(),
             dismiss_after: DEFAULT_DISMISS_AFTER,
             dwell: Dwell::new(),
             answers_sender: false,

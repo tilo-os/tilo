@@ -83,9 +83,12 @@ pub fn app_rows(apps: impl IntoIterator<Item = (String, Option<String>)>) -> Vec
                     || package_store::display_name_for_package_id(&app),
                     |known| known.display_name.clone(),
                 ),
-                icon: ui::icons::app_glyph(&app, found.and_then(|known| known.category.as_deref()))
-                    .name()
-                    .to_owned(),
+                icon: tilo_ui_base::icons::app_glyph(
+                    &app,
+                    found.and_then(|known| known.category.as_deref()),
+                )
+                .name()
+                .to_owned(),
                 category: found
                     .and_then(|known| known.category.clone())
                     .unwrap_or_default(),

@@ -43,7 +43,7 @@ fn step_from(session: &mut Session, clock: &mut std::time::Instant, millis: u64)
     while *clock < target {
         *clock = (*clock + FRAME).min(target);
         let at = *clock;
-        ui::time::testing::with_monotonic_time(at, || {
+        tilo_process_services::time::testing::with_monotonic_time(at, || {
             session.step(Duration::from_millis(1)).expect("step");
         });
     }
@@ -57,7 +57,7 @@ fn invoke_with_at(
     action: &str,
     arguments: &serde_json::Value,
 ) {
-    ui::time::testing::with_monotonic_time(clock, || {
+    tilo_process_services::time::testing::with_monotonic_time(clock, || {
         invoke_with(session, CHROME_RESOURCE, action, arguments);
     });
 }
@@ -86,7 +86,7 @@ pub(super) fn light_presentation() -> ui::application::ComponentRunnerInputs {
 /// date and time are then the same on every run, and a frame in which nothing but the real minute
 /// turned over is not a change. Only this thread follows it, so the other tests of the process read
 /// their own clock.
-pub(super) fn held_clock() -> ui::time::testing::SharedWall {
+pub(super) fn held_clock() -> tilo_process_services::time::testing::SharedWall {
     tilo_test_env::held_wall_clock()
 }
 
@@ -303,7 +303,7 @@ fn the_overview_moves_while_it_opens_and_closes() {
     let _clients = shell_of_three_workspaces(&mut session);
     settle(&mut session, 6);
 
-    let mut clock = ui::time::now();
+    let mut clock = tilo_process_services::time::now();
     invoke_with_at(
         &mut session,
         clock,

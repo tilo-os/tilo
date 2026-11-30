@@ -1,7 +1,7 @@
 //! What a component's pass reads of the resource store: each record it reads, followed until its
 //! frontier moves.
 
-use tilo_ui::wake::WakeHandle;
+use tilo_process_services::wake::WakeHandle;
 use tilo_ui_base::{
     component_inputs::Key, component_inputs::Reads, component_inputs::fold, component_inputs::probe,
 };

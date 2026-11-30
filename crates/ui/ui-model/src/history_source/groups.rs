@@ -23,8 +23,8 @@
 //! history surfaces — see [`is_group_marker`].
 
 use tilo_automerge::ReadTyped as _;
+use tilo_process_services::time::{Duration, UNIX_EPOCH};
 use tilo_sort::CompactSort as _;
-use tilo_ui::time::{Duration, UNIX_EPOCH};
 
 use automerge::transaction::Transactable;
 use automerge::{AutoCommit, ObjType, ReadDoc, Value};

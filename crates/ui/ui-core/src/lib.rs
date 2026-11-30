@@ -68,31 +68,21 @@
 
 //! The Tilo UI toolkit: retained-mode, CRDT-native widgets.
 //!
-//! # Reach for the toolkit's stack through the toolkit
+//! # One version of each crate in the stack
 //!
-//! An app that uses `ui` cannot avoid touching `vello`, `taffy`, `winit` and
-//! `automerge` — it hands scenes to a widget tree, sizes nodes in the same
-//! Taffy tree, receives the same winit events, and mutates the same Automerge
-//! document. Each is re-exported here; prefer `tilo_ui::vello` over declaring a
-//! separate `vello` dependency.
-//!
-//! This is not a style preference. Cargo will happily resolve two
-//! semver-incompatible copies of a crate into one binary, and for `vello` and
-//! `winit` that is fatal: `vello::Scene` from one copy is a *different type*
-//! from `vello::Scene` in the other, so a widget tree built against the
-//! toolkit's copy cannot be handed a scene built against the app's — a type
-//! error at best, and a confusing one ("expected `Scene`, found `Scene`").
-//! Going through `tilo_ui::` makes the version question unaskable.
-//!
-//! ```ignore
-//! use tilo_ui::vello::kurbo::{Affine, Rect};   // not `use vello::kurbo::...`
-//! use tilo_ui::winit::event::WindowEvent;
-//! ```
-//!
-//! Apps that already declare these directly keep working — the workspace
-//! pins every member to one version. The re-exports are what lets new code
-//! get it right by default.
+//! A widget tree hands scenes to `vello`, sizes nodes in the same `taffy` tree, receives
+//! `winit` events, and mutates the same `automerge` document. The workspace pins every member
+//! to one version of each, so a crate declares the dependency it uses: `vello::Scene`, a
+//! `winit::event::WindowEvent`, `automerge::AutoCommit`. The toolkit re-exports `accesskit`,
+//! `automerge` and `taffy` because its own API names their types.
 
+#![cfg_attr(
+    test,
+    allow(
+        clippy::disallowed_methods,
+        reason = "unit tests may drive real threads and wait on the real clock; the rule guards the library"
+    )
+)]
 #![cfg_attr(
     test,
     allow(
@@ -120,12 +110,6 @@ pub mod surface_services;
 pub use {tilo_app_id::apps, tilo_app_id::chat};
 pub mod shell;
 extern crate self as tilo_ui;
-/// The base every widget is built on (the widget contract, layout, text, theming, input and
-/// accessibility), named here as before it was a crate of its own: a program that depends on
-/// `tilo-ui` alone writes `tilo_ui::Widget`, `tilo_ui::LocalState` and `tilo_ui::TextRole`. What
-/// this crate names itself takes precedence over the base's.
-pub use tilo_ui_base::*;
-
 /// The app surface an app's changes are decided against, kept with the collab client that names it on
 /// every signed op.
 #[cfg(feature = "model")]
@@ -202,7 +186,6 @@ pub mod reader_hud;
 /// (`ui.BlockEditor`'s value), the one model the runtime sends and the window draws.
 pub use tilo_ui_graph::rich;
 pub mod shell_tabs;
-pub mod ui_graph;
 pub mod window_link;
 pub mod window_name;
 pub mod window_share;
@@ -216,43 +199,24 @@ pub mod terminal;
 pub mod widget;
 pub mod window_icon;
 
-/// The model services an app's inference and provider administration travel as.
-#[cfg(feature = "model")]
-#[doc(inline)]
-pub use tilo_process_services::models;
-#[doc(inline)]
-pub use {
-    tilo_process_services::background, tilo_process_services::capture,
-    tilo_process_services::clipboard, tilo_process_services::env, tilo_process_services::location,
-    tilo_process_services::mpris, tilo_process_services::notify, tilo_process_services::portal,
-    tilo_process_services::process, tilo_process_services::secrets,
-    tilo_process_services::shell_choosers, tilo_process_services::time,
-    tilo_process_services::wake,
-};
-
 /// The AccessKit types the bridge and the headless driver hand back, re-exported so an app crate
 /// can name them (`tilo_ui::accesskit::Role`) without taking its own dependency on a version that must
 /// match this one exactly.
 pub use accesskit;
 pub use automerge;
+pub use color_compat::ColorCompat;
 pub use taffy;
+pub use tilo_actions;
+/// The one image codec: sniff, decode, encode and transform pixels, with the browser's own codecs on
+/// the web.
+pub use tilo_image_codec as image_codec;
 /// Locks that hand out a poisoned lock's guard (`ui::lock::MutexRecover`).
 pub use tilo_lock as lock;
 /// The async runtime model: the app runtime off the UI thread, the CPU pool, the file-I/O pool and
 /// `block_on` for synchronous entry points.
 pub use tilo_rt as rt;
-pub use vello;
-pub use vello_encoding;
-pub use winit;
-pub use {vello::kurbo, vello::peniko};
-
-pub use color_compat::ColorCompat;
-/// The one image codec: sniff, decode, encode and transform pixels, with the browser's own codecs on
-/// the web.
-pub use tilo_image_codec as image_codec;
 pub use {pictures::BLOB_SCHEME, pictures::Pictures, pictures::Shown as ShownPicture};
 pub use {pictures::lend_content, pictures::set_remote_fetcher};
-pub use {portal::FileFilter, portal::PickRequest, portal::PortalChannel, portal::PortalOutcome};
 pub use {
     reader_hud::HudAction, reader_hud::HudControls, reader_hud::HudPlacement, reader_hud::HudSide,
     reader_hud::HudSwatch, reader_hud::MarkerDrag, reader_hud::SelectionHud,
@@ -261,16 +225,6 @@ pub use {
     tilo_text_layout::paragraph::ComposedLine, tilo_text_layout::paragraph::ParagraphBox,
     tilo_text_layout::paragraph::ParagraphOptions, tilo_text_layout::paragraph::compose_paragraph,
 };
-pub use {
-    ui_graph::GraphPropKind, ui_graph::LIVE_GRAPH_DIR_ENV, ui_graph::LIVE_GRAPH_OPERATION,
-    ui_graph::LiveUi, ui_graph::UI_GRAPH_VERSION, ui_graph::UiBuildContext, ui_graph::UiButtonRole,
-    ui_graph::UiComponentRequest, ui_graph::UiDocument, ui_graph::UiDocumentExt,
-    ui_graph::UiGraphEdit, ui_graph::UiGraphEditor, ui_graph::UiGraphError,
-    ui_graph::UiGraphHandle, ui_graph::UiNavigation, ui_graph::UiNode, ui_graph::UiTextRole,
-    ui_graph::UiTextSource, ui_graph::UiValues, ui_graph::parse_ui_graph_edits,
-};
-
-pub use tilo_actions;
 
 /// The word-boundary corrections every text field applies, for an input method that commits whole words
 /// itself (the on-screen keyboard).
@@ -289,7 +243,6 @@ pub use {
 pub use {widget::EditOutcome, widget::EditableLabel};
 pub use {widget::NavItem, widget::NavList, widget::NavSection};
 
-pub use {widget::name_field::NameField, widget::name_field::NameFieldOutcome};
 // Re-exported so an app reaches the whole history stack through `tilo_ui::`
 // without knowing the module layout.
 #[cfg(feature = "model")]
@@ -298,10 +251,6 @@ pub use {
     tilo_presence::Availability, tilo_presence::IDLE_AFTER, tilo_presence::INFERRED_STATUS_TTL,
     tilo_presence::LiveStatus, tilo_presence::MAX_STATUS_CHARS, tilo_presence::PresenceVisibility,
     tilo_presence::StatusOrigin, tilo_presence::StatusSharing,
-};
-
-pub use {
-    wake::WakeBindError, wake::WakeEvent, wake::WakeHandle, wake::WakeScope, wake::WakeScopeGuard,
 };
 
 #[cfg(feature = "native")]
@@ -324,32 +273,6 @@ pub use settings_model;
 #[cfg(all(feature = "model", feature = "test-support"))]
 #[doc(hidden)]
 pub use settings_store;
-
-/// The bytes a frozen app is carried in, for the tests above the toolkit that read them.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use postcard;
-
-/// The graph the UI editor reads and writes, for the tests above the toolkit that build it.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use tilo_ui_graph;
-
-/// The calendar types a date picker names its day in, for the tests above the toolkit.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use jiff;
-
-/// The Objective-C bindings the macOS chrome is built on, for the tests above the toolkit.
-#[cfg(all(target_os = "macos", feature = "native", feature = "test-support"))]
-#[doc(hidden)]
-pub use objc2;
-#[cfg(all(target_os = "macos", feature = "native", feature = "test-support"))]
-#[doc(hidden)]
-pub use objc2_app_kit;
-#[cfg(all(target_os = "macos", feature = "native", feature = "test-support"))]
-#[doc(hidden)]
-pub use objc2_foundation;
 
 // Tests of the base that drive the widgets above it.
 #[cfg(test)]

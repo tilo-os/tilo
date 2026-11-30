@@ -180,14 +180,14 @@ fn a_banner_added_to_a_hugging_answer_stands_without_the_pointer() {
             .with_widget_mut(|banner: &mut tilo_ui_app::widget::Banner| banner.get_rect())
             .map(|rect| rect.height())
     };
-    let deadline = tilo_ui_app::time::now() + std::time::Duration::from_millis(1500);
+    let deadline = tilo_process_services::time::now() + std::time::Duration::from_millis(1500);
     loop {
         harness.idle();
         if banner_height(&mut harness).is_some_and(|height| height > 20.0) {
             break;
         }
         assert!(
-            tilo_ui_app::time::now() < deadline,
+            tilo_process_services::time::now() < deadline,
             "the banner did not lay itself out without a pointer"
         );
         std::thread::sleep(std::time::Duration::from_millis(8));

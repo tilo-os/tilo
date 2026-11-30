@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use tilo_resource::{Doc, Invoke, Resource};
-use ui_core::history_mode::HistoryDefinition;
+use ui_app::history_mode::HistoryDefinition;
 
 use super::surface::ResourceSelection;
 
@@ -74,7 +74,7 @@ pub(crate) struct Run {
     /// workspace's tree once the root's storage is open, and observed by the root under
     /// the app's History scope.
     pub(crate) folder_history: Option<(
-        ui_core::history_mode::folder::FolderHistorySource,
+        ui_app::history_mode::folder::FolderHistorySource,
         &'static HistoryDefinition,
     )>,
     /// The names of the members, as the host's roster has them.
@@ -82,7 +82,7 @@ pub(crate) struct Run {
     /// Opens another record in this window, in a window someone uses.
     pub(crate) opener: Option<super::launch::OpenHere>,
     /// A capture a headless drive invokes actions on
-    /// ([`Capture::driven`](ui_core::application::Capture::driven)): the
+    /// ([`Capture::driven`](ui_app::application::Capture::driven)): the
     /// effects it is asked for run, though it starts no work on its own.
     pub(crate) driven: bool,
     /// What the workspace holds, when the record the window opened was not
@@ -98,24 +98,24 @@ pub(crate) struct Run {
 #[derive(Default)]
 pub(crate) struct Launched {
     /// The record selected by the host for this launch.
-    pub(crate) record: Option<ui_core::resource::DocumentId>,
+    pub(crate) record: Option<ui_app::resource::DocumentId>,
     pub(crate) arguments: Vec<String>,
-    pub(crate) options: Vec<ui_core::application::LaunchOption>,
-    pub(crate) file: Option<ui_core::application::OpenFile>,
-    pub(crate) handoff: Option<ui_core::application::PlaybackHandoff>,
+    pub(crate) options: Vec<ui_app::application::LaunchOption>,
+    pub(crate) file: Option<ui_app::application::OpenFile>,
+    pub(crate) handoff: Option<ui_app::application::PlaybackHandoff>,
     /// The services the host that mounts the app in-process lent it.
     pub(crate) lent: Lent,
     /// The item the launch asked to show ([`LaunchTarget::Record`]'s
     /// `reveal`), until a view that opens items has shown it.
     ///
-    /// [`LaunchTarget::Record`]: ui_core::application::LaunchTarget::Record
+    /// [`LaunchTarget::Record`]: ui_app::application::LaunchTarget::Record
     pub(crate) reveal: std::cell::RefCell<Option<String>>,
     /// Where the window says which file or folder it shows.
-    pub(crate) shows: Option<ui_core::application_view::WindowShows>,
+    pub(crate) shows: Option<ui_app::application_view::WindowShows>,
 }
 
 /// What an in-process host lent the app
-/// ([`ProcessContext::lend`](ui_core::application::ProcessContext::lend)), each
+/// ([`ProcessContext::lend`](ui_app::application::ProcessContext::lend)), each
 /// taken once by the view or surface that uses it.
 #[derive(Default)]
 pub(crate) struct Lent(std::cell::RefCell<Vec<Box<dyn Any>>>);
@@ -172,7 +172,7 @@ impl Run {
     pub(crate) fn showing_folder_history(
         mut self,
         folder_history: Option<(
-            ui_core::history_mode::folder::FolderHistorySource,
+            ui_app::history_mode::folder::FolderHistorySource,
             &'static HistoryDefinition,
         )>,
     ) -> Self {
@@ -227,7 +227,7 @@ impl Run {
     pub(crate) fn open_here(
         &self,
         arguments: &[String],
-    ) -> Result<ui_core::application::ReplacementOutcome, String> {
+    ) -> Result<ui_app::application::ReplacementOutcome, String> {
         Ok(self
             .opener
             .as_ref()
@@ -424,7 +424,7 @@ impl<R: Resource> Fixture<R> {
         R::State: tilo_resource::Fields,
     {
         self.start = Some(Box::new(move |doc| {
-            let root = ui_core::automerge::ROOT;
+            let root = ui_app::automerge::ROOT;
             let before = <R::State as tilo_resource::Fields>::read_fields(doc, &root)
                 .map_err(|error| format!("read the record: {error}"))?;
             tilo_resource::Fields::write_changed_fields(
@@ -436,7 +436,7 @@ impl<R: Resource> Fixture<R> {
             )
             .map_err(|error| format!("write the record's start: {error}"))?;
             doc.commit_with(
-                ui_core::automerge::transaction::CommitOptions::default()
+                ui_app::automerge::transaction::CommitOptions::default()
                     .with_message(tilo_actions::FrameworkChange::Genesis.change_message()),
             );
             Ok(())

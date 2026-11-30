@@ -182,7 +182,9 @@ impl Held {
                 crate::i18n::t("mention-notice-open"),
             )])
             // News, not a demand: it leaves the banner by itself and the centre keeps it.
-            .staying(Some(ui::time::Duration::from_secs(NOTICE_SECONDS)));
+            .staying(Some(tilo_process_services::time::Duration::from_secs(
+                NOTICE_SECONDS,
+            )));
             live_tags.insert(tag, (notice, seen));
         }
         let told = self.told.entry((look.app.to_owned(), route)).or_default();
@@ -305,7 +307,7 @@ struct Inner {
     /// The places the person chose and the host has not opened yet.
     chosen: RefCell<Vec<Place>>,
     /// When the records were last looked at.
-    looked_at: Cell<Option<ui::time::Instant>>,
+    looked_at: Cell<Option<tilo_process_services::time::Instant>>,
 }
 
 impl Mentions {
@@ -359,12 +361,12 @@ impl Mentions {
     /// Look for mentions in the records a change reached since the last pass, and open what the
     /// person chose from a notice.
     pub fn step(&self) {
-        self.step_at(ui::time::now());
+        self.step_at(tilo_process_services::time::now());
     }
 
     /// [`Self::step`] at `now`, as a pass reads the clock. Never waits for a read: what it reads
     /// is looked at again on the pass after the read lands.
-    pub(crate) fn step_at(&self, now: ui::time::Instant) {
+    pub(crate) fn step_at(&self, now: tilo_process_services::time::Instant) {
         if self.0.notices.is_none() && self.0.records.is_none() {
             return;
         }
@@ -390,7 +392,7 @@ impl Mentions {
         }
         let mut looking = std::mem::take(&mut *self.0.arriving.borrow_mut());
         if !self.0.pending.borrow().is_empty() {
-            let pause = ui::time::Duration::from_millis(LOOK_EVERY_MS);
+            let pause = tilo_process_services::time::Duration::from_millis(LOOK_EVERY_MS);
             if self
                 .0
                 .looked_at

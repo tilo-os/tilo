@@ -363,7 +363,7 @@ pub struct LiveOwner {
     pub completions: Rc<Cell<usize>>,
     pub local_events: Rc<Cell<usize>>,
     pub collab_events: Rc<Cell<usize>>,
-    pub collab_wake_handles: Rc<RefCell<Vec<tilo_ui::WakeHandle>>>,
+    pub collab_wake_handles: Rc<RefCell<Vec<tilo_process_services::wake::WakeHandle>>>,
     pub bracket: Rc<RefCell<Option<Vec<automerge::ChangeHash>>>>,
     pub undo_request: Rc<Cell<Option<tilo_ui_base::widget::undo_access::UndoRequest>>>,
     pub active: Option<tilo_actions::InvocationId>,
@@ -377,7 +377,7 @@ impl tilo_ui::widget::Collaborative for LiveOwner {
         self.collab_events.set(self.collab_events.get() + 1);
         self.collab_wake_handles
             .borrow_mut()
-            .push(tilo_ui::WakeHandle::new());
+            .push(tilo_process_services::wake::WakeHandle::new());
     }
 }
 
@@ -536,7 +536,7 @@ pub struct EffectProbe {
     pub finish: Rc<Cell<bool>>,
     pub completions: Rc<Cell<usize>>,
     pub collab_events: Rc<Cell<usize>>,
-    pub collab_wake_handles: Rc<RefCell<Vec<tilo_ui::WakeHandle>>>,
+    pub collab_wake_handles: Rc<RefCell<Vec<tilo_process_services::wake::WakeHandle>>>,
 }
 pub fn native_effect_probe_parts(id: &'static str, operation: &'static str) -> EffectProbe {
     let starts = Rc::new(Cell::new(0));

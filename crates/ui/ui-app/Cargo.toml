@@ -53,6 +53,7 @@ portal = ["native", "tilo-ui/portal"]
 host-portals = ["tilo-ui/host-portals"]
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
 # The action palette shows its answers as search results.
 tilo-ui-search = { version = "0.1.0", path = "../ui-search", optional = true }
 tilo-ui-nav = { version = "0.1.0", path = "../ui-nav" }
@@ -180,7 +181,8 @@ tilo-ui-assistant = { path = "../ui-assistant", features = ["test-support"] }
 tilo-ui-conversation = { path = "../ui-conversation", features = ["test-support"] }
 tilo-ui-keypad = { path = "../ui-keypad", features = ["test-support"] }
 tilo-ui-timeline = { path = "../ui-timeline", features = ["test-support"] }
-tilo-ui-capture = { path = "../ui-capture" }
+# The graph schemas a render patch names (a picture, a file), read directly.
+tilo-ui-graph = { path = "../ui-graph" }
 tilo-ui-video = { path = "../ui-video", features = ["test-support"] }
 tilo-ui-secret = { path = "../ui-secret", features = ["test-support"] }
 tilo-ui-file-picker = { path = "../ui-file-picker", features = ["test-support"] }

@@ -562,10 +562,10 @@ impl RoutedOwners {
                 .document_route_publishable(&entry.route)
         }) {
             assert!(
-                crate::time::now() < deadline,
+                tilo_process_services::time::now() < deadline,
                 "owned routes never became publishable"
             );
-            std::thread::sleep(crate::time::Duration::from_millis(5));
+            std::thread::sleep(tilo_process_services::time::Duration::from_millis(5));
         }
         Self {
             app,
@@ -1926,7 +1926,7 @@ tilo_test_env::scenario! {
             .unwrap();
             let handle = {
                 let _scope = app.enter_wake_scope();
-                crate::WakeHandle::new()
+                tilo_ui_base::WakeHandle::new()
             };
             layout(&mut app);
             assert!(app.validate_history_registration().is_ok());
@@ -3095,7 +3095,7 @@ struct ComponentControlSlot {
     binding: crate::bound_dispatch::CallbackBinding,
     live: ComponentControlOwner,
     registry: tilo_actions::ActionRegistry,
-    _scope: crate::WakeScope,
+    _scope: tilo_ui_base::WakeScope,
     _registry_owner: Rc<()>,
 }
 
@@ -3308,7 +3308,7 @@ fn component_control_root(
                 Ok(())
             })
             .unwrap();
-        let scope = crate::WakeScope::new();
+        let scope = tilo_ui_base::WakeScope::new();
         let registry_owner = Rc::new(());
         let live = ComponentControlOwner::new(
             id,
@@ -5266,7 +5266,7 @@ tilo_test_env::scenario! {
 
     phase control_ownership_core_mounted_modelview_hidden_builder_and_fresh_button;
     {
-        let scope = crate::WakeScope::new();
+        let scope = tilo_ui_base::WakeScope::new();
         let _entry = scope.enter();
         let domain = tilo_ui_base::control_domain::ControlDomain::outer();
         let key = Rc::new(Cell::new(false));
@@ -5473,8 +5473,8 @@ fn committed_queued_publication_failure_restores_all_producer_frontiers() {
         {
             break;
         }
-        assert!(crate::time::now() < deadline);
-        std::thread::sleep(crate::time::Duration::from_millis(10));
+        assert!(tilo_process_services::time::now() < deadline);
+        std::thread::sleep(tilo_process_services::time::Duration::from_millis(10));
     }
     fixture
         .app

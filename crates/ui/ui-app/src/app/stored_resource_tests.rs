@@ -142,10 +142,10 @@ fn app_holding(record: &StoredResource) -> App {
             .document_route_publishable(&entry.route)
     }) {
         assert!(
-            crate::time::now() < deadline,
+            tilo_process_services::time::now() < deadline,
             "the record's route never opened"
         );
-        std::thread::sleep(crate::time::Duration::from_millis(5));
+        std::thread::sleep(tilo_process_services::time::Duration::from_millis(5));
     }
     app
 }

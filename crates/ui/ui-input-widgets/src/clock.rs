@@ -10,7 +10,7 @@ use std::cell::Cell;
 
 use jiff::civil::Date;
 
-use tilo_ui::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{component::Component, component::Described};
 use tilo_ui_base::{i18n::ArgValue, i18n::widget_format};
@@ -151,7 +151,7 @@ impl WallClock {
             facts,
             changes_at: Cell::new(None),
         };
-        clock.read(tilo_ui::time::unix_now_i64());
+        clock.read(tilo_process_services::time::unix_now_i64());
         clock
     }
 
@@ -187,7 +187,7 @@ impl WallClock {
     }
 
     fn follow_clock(&mut self) -> bool {
-        let now = tilo_ui::time::unix_now_i64();
+        let now = tilo_process_services::time::unix_now_i64();
         match self.changes_at.get() {
             Some(due) if due > now => false,
             _ => self.read(now),
@@ -224,9 +224,10 @@ impl Decorator for WallClock {
         let due = self.changes_at.get()?;
         let wait_ms = due
             .saturating_mul(1000)
-            .saturating_sub(tilo_ui::time::unix_now_ms_i64())
+            .saturating_sub(tilo_process_services::time::unix_now_ms_i64())
             .max(0);
-        tilo_ui::time::now().checked_add(Duration::from_millis(u64::try_from(wait_ms).ok()?))
+        tilo_process_services::time::now()
+            .checked_add(Duration::from_millis(u64::try_from(wait_ms).ok()?))
     }
 }
 

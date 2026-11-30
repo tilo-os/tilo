@@ -139,7 +139,7 @@ the interpreter (wasmi) a theme's painter set loaded from wasm runs on. No
 app names those engines: the toolkit opens them by name the first time
 (`tilo-engine-loader`: `dlopen` with local symbols, never closed) and calls
 one entry function, whose type the toolkit defines and the engine crate is
-checked against at compile time (`tilo_highlight::GrammarsEntry`,
+checked against at compile time (`tilo_highlight_grammars::GrammarsEntry`,
 `tilo_webview::adblock::EngineEntry`, `tilo_theme_sdk::PainterEntry`):
 
 | engine library | opened by | the first time |

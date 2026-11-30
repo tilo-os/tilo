@@ -32,7 +32,11 @@ impl App {
             return false;
         };
         let (mut component, outcome) = replacement.into_parts();
-        let Some(handle) = self.wake_scope.as_ref().map(crate::wake::WakeScope::handle) else {
+        let Some(handle) = self
+            .wake_scope
+            .as_ref()
+            .map(tilo_process_services::wake::WakeScope::handle)
+        else {
             let _ = component.close();
             outcome.answer(Err("this window cannot show another record".into()));
             return false;

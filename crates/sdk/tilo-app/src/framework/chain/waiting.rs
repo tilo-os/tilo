@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use tilo_actions::{ActionError, ActionInvoker};
-use ui_core::automerge::transaction::Transactable as _;
-use ui_core::automerge::{ObjType, ROOT, ReadDoc as _, Value};
+use ui_app::automerge::transaction::Transactable as _;
+use ui_app::automerge::{ObjType, ROOT, ReadDoc as _, Value};
 
 use super::{ChainCore, ChainState, PART_ARRIVING, Write, answer};
 
@@ -167,7 +167,7 @@ impl ChainState {
             return None;
         }
         let part = self.part();
-        let mut doc = ui_core::automerge::AutoCommit::new();
+        let mut doc = ui_app::automerge::AutoCommit::new();
         (part.initialize)(&mut doc).ok()?;
         let base = (self.base)();
         // As held, without a refresh: this is read while one runs.

@@ -12,9 +12,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use tilo_ui_base::widget::Element;
-use ui_core::vello::kurbo::Rect;
-use ui_core::widget::context_menu::{ContextMenu, MenuItem};
-use ui_core::{widget::Chip as ChipWidget, widget::Row};
+use ui_app::vello::kurbo::Rect;
+use ui_app::widget::context_menu::{ContextMenu, MenuItem};
+use ui_app::{widget::Chip as ChipWidget, widget::Row};
 
 use super::engine::QueryResults;
 use super::kind::{FilterKind, Item, KindDecl, filters};
@@ -223,7 +223,7 @@ pub fn facet_bar(
 ) -> Element {
     let mut row = Row::new()
         .with_gap(6.0)
-        .with_align_items(ui_core::taffy::AlignItems::Center);
+        .with_align_items(ui_app::taffy::AlignItems::Center);
     for offer in offers {
         let mut chip =
             ChipWidget::new(offer.label.clone()).with_id(format!("view-chip:{}", offer.key));

@@ -2309,7 +2309,7 @@ fn told(app: &mut local::End) -> Vec<ToApp> {
 /// same on every run, not as "Overdue" once the day has gone by.
 fn at_capture_day<T>(test: impl FnOnce() -> T) -> T {
     let at = tilo_ui_base::clock::capture_wall().expect("the capture day exists in the local zone");
-    ui::time::testing::with_wall(at, test)
+    tilo_process_services::time::testing::with_wall(at, test)
 }
 
 fn node_named(harness: &ui::headless::Driver, name: &str) -> ui::accesskit::NodeId {
@@ -4848,14 +4848,14 @@ fn a_players_sound_reaches_the_host_that_plays_it() {
 #[test]
 #[expect(clippy::too_many_lines, reason = "one notice's whole life in the bar")]
 fn a_notice_the_app_says_shows_in_its_bar_leaves_by_itself_and_its_undo_reaches_the_app() {
-    use ui::time::{Duration, testing::with_monotonic_time};
+    use tilo_process_services::time::{Duration, testing::with_monotonic_time};
     let words = "Copied work@example.com code";
     let (mut app, mut said_window) = window();
     said_window.receive();
     let mut harness =
         ui::headless::Driver::new(ui::State::new(), Box::new(said_window), (900, 700));
     harness.present_in_window_bar();
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     with_monotonic_time(start, || {
         send(
             &mut app,
@@ -4941,7 +4941,7 @@ fn a_notice_the_app_says_shows_in_its_bar_leaves_by_itself_and_its_undo_reaches_
     let mut undo_harness =
         ui::headless::Driver::new(ui::State::new(), Box::new(undo_window), (900, 700));
     undo_harness.present_in_window_bar();
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     with_monotonic_time(start, || {
         send(
             &mut undo_app,
@@ -5942,7 +5942,7 @@ fn a_control_the_window_drew_again_takes_a_press_the_pointer_has_not_moved_for()
 /// in the bar that the save still waits and asks the app to submit it again.
 #[test]
 fn a_save_that_never_settles_stalls_into_the_bar_with_no_input_and_no_frame() {
-    use ui::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     tilo_ui_base::i18n::I18nManager::init("en-US");
     let (mut app, mut saved_window) = window();
     saved_window.receive();
@@ -5950,10 +5950,10 @@ fn a_save_that_never_settles_stalls_into_the_bar_with_no_input_and_no_frame() {
         ui::headless::Driver::new(ui::State::new(), Box::new(saved_window), (900, 700));
     harness.present_in_window_bar();
 
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let after = |secs| {
         start
-            .checked_add(ui::time::Duration::from_secs(secs))
+            .checked_add(tilo_process_services::time::Duration::from_secs(secs))
             .expect("the clock reaches it")
     };
     with_monotonic_time(start, || {
@@ -6009,7 +6009,7 @@ fn a_save_that_never_settles_stalls_into_the_bar_with_no_input_and_no_frame() {
 /// for a notice already seen would redraw every frame it is open.
 #[test]
 fn a_save_that_gave_up_rests_once_the_window_drew_it() {
-    use ui::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     tilo_ui_base::i18n::I18nManager::init("en-US");
     let (mut app, mut saved_window) = window();
     saved_window.receive();
@@ -6017,8 +6017,8 @@ fn a_save_that_gave_up_rests_once_the_window_drew_it() {
         ui::headless::Driver::new(ui::State::new(), Box::new(saved_window), (900, 700));
     harness.present_in_window_bar();
 
-    let start = ui::time::now();
-    let after = |by: ui::time::Duration| start.checked_add(by).expect("the clock reaches it");
+    let start = tilo_process_services::time::now();
+    let after = |by: tilo_process_services::time::Duration| start.checked_add(by).expect("the clock reaches it");
     with_monotonic_time(start, || {
         send(&mut app, &[ToUi::Save(wire::SaveStatus::Saving)]);
         drawn_window(&mut harness).receive();
@@ -6036,7 +6036,7 @@ fn a_save_that_gave_up_rests_once_the_window_drew_it() {
         !shown.actions.is_empty(),
         "the save that gave up asks the person to try again"
     );
-    let rest = after(ui::SAVE_GIVE_UP.saturating_add(ui::time::Duration::from_secs(5)));
+    let rest = after(ui::SAVE_GIVE_UP.saturating_add(tilo_process_services::time::Duration::from_secs(5)));
     let schedule = with_monotonic_time(rest, || {
         drawn_window(&mut harness).flush();
         harness.relayout();
@@ -6800,9 +6800,9 @@ fn a_page_opens_with_no_save_under_way_from_the_page_before_it() {
     tilo_ui_base::i18n::I18nManager::init("en-US");
     ui::window_toolbar::notify(None);
     let (mut app, mut window) = window();
-    let t0 = ui::time::now();
+    let t0 = tilo_process_services::time::now();
     let after = |secs| {
-        t0.checked_add(ui::time::Duration::from_secs(secs))
+        t0.checked_add(tilo_process_services::time::Duration::from_secs(secs))
             .expect("a time after the stall")
     };
     send(&mut app, &[ToUi::Save(wire::SaveStatus::Saving)]);

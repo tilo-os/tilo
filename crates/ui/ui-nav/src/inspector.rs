@@ -318,12 +318,12 @@ impl NavShell {
                 // The inspector's drawer stands on the window's trailing edge, as the
                 // navigation drawer does on its leading one: square corners there, the floating
                 // radius on the edge over the content.
-                tilo_ui_chrome::widget::sidebar::paint_floating_drawer_on(
+                tilo_ui_chrome::widget::floating_drawer::paint_floating_drawer_on(
                     f.scene,
                     f.transform,
                     rect,
                     f.theme,
-                    Some(tilo_ui_chrome::widget::sidebar::SidebarSide::Right),
+                    Some(tilo_ui_chrome::widget::floating_drawer::SidebarSide::Right),
                 );
             } else {
                 self.inputs
@@ -343,12 +343,12 @@ impl NavShell {
         } else {
             // The navigation drawer stands on the window's leading edge: square corners there,
             // the floating radius on the edge over the content.
-            tilo_ui_chrome::widget::sidebar::paint_floating_drawer_on(
+            tilo_ui_chrome::widget::floating_drawer::paint_floating_drawer_on(
                 f.scene,
                 f.transform,
                 rect,
                 f.theme,
-                Some(tilo_ui_chrome::widget::sidebar::SidebarSide::Left),
+                Some(tilo_ui_chrome::widget::floating_drawer::SidebarSide::Left),
             );
         }
     }

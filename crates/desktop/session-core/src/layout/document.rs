@@ -14,7 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::rc::Rc;
 use std::time::Duration;
-use ui::time::Instant;
+use tilo_process_services::time::Instant;
 
 use automerge::AutoCommit;
 use automerge::transaction::Transactable as _;
@@ -207,7 +207,7 @@ impl LayoutDocument {
             );
         }
         if looks_only {
-            self.looks_at.set(Some(ui::time::now()));
+            self.looks_at.set(Some(tilo_process_services::time::now()));
         }
         self.keep(&mut doc);
         true

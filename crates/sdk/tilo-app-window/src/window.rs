@@ -300,7 +300,7 @@ fn shows_a_view(message: &ToUi) -> bool {
 }
 
 fn by_input() -> MotionSource {
-    tilo_ui_base::motion::recent_input(ui::time::now()).unwrap_or(MotionSource::Action)
+    tilo_ui_base::motion::recent_input(tilo_process_services::time::now()).unwrap_or(MotionSource::Action)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1716,7 +1716,7 @@ impl AppWindow {
             report(state);
             return;
         }
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         self.save.set(state, now);
         self.save.advance(now);
         self.save.publish();
@@ -2346,7 +2346,7 @@ impl AppWindow {
             || self
                 .save
                 .next_wake_deadline()
-                .is_some_and(|due| due <= ui::time::now())
+                .is_some_and(|due| due <= tilo_process_services::time::now())
             || self
                 .rows
                 .borrow()
@@ -2454,7 +2454,7 @@ impl AppWindow {
         }
         // A save under way that stalled, and a notice whose time ran: the bar says it as this
         // frame goes out, and a save that gave up asks the app for its changes again.
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         if self.save_report.is_none() {
             took |= self.save.advance(now);
             self.save.publish();
@@ -4849,7 +4849,7 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
     /// that stalls speaks to a person who is not typing, so the host's clock wakes at the
     /// surface's next stage, as it does at any widget's deadline, and no input is needed for the
     /// bar to say it.
-    fn next_wake_deadline(&self) -> Option<ui::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         match (
             self.save_report
                 .is_none()

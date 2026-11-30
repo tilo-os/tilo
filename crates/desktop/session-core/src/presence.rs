@@ -9,11 +9,11 @@
 use collab_types::MemberId;
 use collab_types::presence::Shown;
 use tilo_live::presence::{KEEPALIVE_MS, Tile, tile};
+use tilo_process_services::time::Instant;
 use tilo_ui_base::tokens::EffectiveMotion;
 use tilo_ui_base::{
     presence::CursorChats, presence::PeerCursor, presence::PlacedPointer, presence::PresenceCtx,
 };
-use ui::time::Instant;
 
 use crate::layout::Busy;
 

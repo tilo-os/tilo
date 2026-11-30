@@ -1,11 +1,11 @@
 //! A sparse, variable-height list: only the rows near the viewport own widgets, and
 //! those survive a reorder while their key stays visible.
 
-use crate::time::Instant;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::hash::Hash;
 use std::ops::Range;
+use tilo_process_services::time::Instant;
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
 
 use taffy::style_helpers::percent;
@@ -1828,10 +1828,11 @@ impl VirtualRows {
     }
 
     fn type_ahead(&mut self, text: &str, current: Option<usize>) -> bool {
-        if text == " " && !self.typing.is_typing(crate::time::now()) {
+        if text == " " && !self.typing.is_typing(tilo_process_services::time::now()) {
             return false;
         }
-        self.typing.type_text(text, crate::time::now());
+        self.typing
+            .type_text(text, tilo_process_services::time::now());
         let model = &*self.model;
         let mut named = false;
         let target = self.typing.target_at(model.len(), current, |index| {
@@ -2024,7 +2025,7 @@ impl Widget for VirtualRows {
         let elapsed = self
             .last_tick
             .replace(now)
-            .map_or(crate::time::Duration::ZERO, |last| {
+            .map_or(tilo_process_services::time::Duration::ZERO, |last| {
                 now.saturating_duration_since(last)
             });
         let mut changed = self.take_model_changes();
@@ -2547,11 +2548,11 @@ impl Widget for VirtualRows {
                 self.jump_hovered = self.pill_target().is_some_and(|rect| rect.contains(point));
                 if self.reorder.is_tracking() {
                     self.scroll.momentum.stop();
-                    self.update_reorder_pointer(point, crate::time::now());
-                    self.last_tick = Some(crate::time::now());
+                    self.update_reorder_pointer(point, tilo_process_services::time::now());
+                    self.last_tick = Some(tilo_process_services::time::now());
                     *ctx.handled = self.reorder.is_active();
                 } else if self.drag_scroll.is_tracking() {
-                    let now = crate::time::now();
+                    let now = tilo_process_services::time::now();
                     let update = self.drag_scroll.update(point.y, now);
                     self.scroll.momentum.stop();
                     if let Some(update) = update {
@@ -2588,10 +2589,13 @@ impl Widget for VirtualRows {
                     && let Some((_, key)) = self.row_at_cursor()
                 {
                     self.reorder.begin(key, cursor);
-                    self.last_tick = Some(crate::time::now());
+                    self.last_tick = Some(tilo_process_services::time::now());
                 } else {
-                    self.drag_scroll
-                        .begin(cursor.y, self.viewport.offset(), crate::time::now());
+                    self.drag_scroll.begin(
+                        cursor.y,
+                        self.viewport.offset(),
+                        tilo_process_services::time::now(),
+                    );
                 }
                 self.scroll.momentum.stop();
                 *ctx.focus_target = Some(ctx.node_id);
@@ -2626,13 +2630,15 @@ impl Widget for VirtualRows {
                         self.press_row(key, *ctx.modifiers);
                     }
                     *ctx.handled = true;
-                } else if let Some(drag) = self.drag_scroll.finish(crate::time::now()) {
+                } else if let Some(drag) =
+                    self.drag_scroll.finish(tilo_process_services::time::now())
+                {
                     if drag.dragged {
                         if self.reduce_motion {
                             self.scroll.momentum.stop();
                         } else {
                             self.scroll.momentum.fling(drag.velocity);
-                            self.last_tick = Some(crate::time::now());
+                            self.last_tick = Some(tilo_process_services::time::now());
                         }
                     } else if let Some((_, key)) = self.row_at_cursor() {
                         self.press_row(key, *ctx.modifiers);
@@ -2676,7 +2682,7 @@ impl Widget for VirtualRows {
                     .is_some_and(|point| self.rect.contains(point))
                     && !tilo_ui_controls::content_zoom::is_zoom_scroll(event, ctx.modifiers) =>
             {
-                self.last_tick = Some(crate::time::now());
+                self.last_tick = Some(tilo_process_services::time::now());
                 *ctx.handled = match self
                     .scroll
                     .momentum
@@ -3079,7 +3085,7 @@ impl Widget for VirtualRows {
     }
 
     fn has_pending_visual_work(&self) -> bool {
-        self.arrivals.revealing(crate::time::now())
+        self.arrivals.revealing(tilo_process_services::time::now())
             || super::defaults::has_pending_visual_work(&|visit| {
                 tilo_ui_base::widget::Widget::for_each_child(self, visit);
             })
@@ -3259,8 +3265,6 @@ pub mod test_support {
     use std::sync::*;
     use std::time::*;
     use taffy::{AvailableSpace, Size};
-    use tilo_ui::kurbo::*;
-    use tilo_ui::vello::*;
     use tilo_ui::widget::*;
     use tilo_ui::*;
     use tilo_ui_base::a11y::*;
@@ -3274,6 +3278,8 @@ pub mod test_support {
     use tilo_ui_base::widget::*;
     use tilo_ui_base::*;
     use tilo_ui_controls::testing::Dispatch;
+    use vello::kurbo::*;
+    use vello::*;
     use winit::event::*;
     use winit::keyboard::*;
 

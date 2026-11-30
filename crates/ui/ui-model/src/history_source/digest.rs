@@ -7,8 +7,8 @@
 //! counts.
 
 use std::collections::HashSet;
+use tilo_process_services::time::SystemTime;
 use tilo_sort::CompactSort as _;
-use tilo_ui::time::SystemTime;
 use tilo_ui_base::{i18n::widget_format, i18n::widget_text};
 
 use crate::history_source::detail::{contains_opaque_id, human_label};
@@ -272,7 +272,7 @@ fn outcome_keys(families: &[OpFamily]) -> (&'static str, Option<&'static str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tilo_ui::time::Duration;
+    use tilo_process_services::time::Duration;
 
     use crate::widget::EntryKind;
     use collab_types::ArtifactKind;

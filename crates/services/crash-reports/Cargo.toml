@@ -7,6 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 # A report's file name starts with its local time, and a list sorts by it.
 jiff.workspace = true
 tilo-formats = { version = "0.1.0", path = "../../ui/tilo-formats" }

@@ -12,7 +12,7 @@ use std::sync::Arc;
 #[derive(Clone, Default)]
 pub struct Waker {
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
-    scope: Option<Rc<ui::WakeScope>>,
+    scope: Option<Rc<tilo_process_services::wake::WakeScope>>,
 }
 
 impl Waker {
@@ -28,8 +28,8 @@ impl Waker {
     /// starts inside [`Self::enter`].
     pub fn set(&mut self, wake: Arc<dyn Fn() + Send + Sync>) {
         let mut scope = {
-            let _outside = ui::WakeScope::enter_detached();
-            ui::WakeScope::new()
+            let _outside = tilo_process_services::wake::WakeScope::enter_detached();
+            tilo_process_services::wake::WakeScope::new()
         };
         let woken = Arc::clone(&wake);
         if scope.bind(move |_| woken()).is_ok() {
@@ -40,7 +40,7 @@ impl Waker {
 
     /// The shell's own wake scope while the guard lives: work started meanwhile asks for the
     /// shell's next pass when it is done.
-    pub fn enter(&self) -> Option<ui::WakeScopeGuard> {
+    pub fn enter(&self) -> Option<tilo_process_services::wake::WakeScopeGuard> {
         self.scope.as_ref().map(|scope| scope.enter())
     }
 }

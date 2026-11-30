@@ -2,14 +2,14 @@
 //! nobody could see it, and that notification's "Try again" coming back.
 //!
 //! The save status surface decides when (see
-//! [`ui_core::SaveStatusSurface::take_notice`]); this posts it through the
+//! [`ui_app::SaveStatusSurface::take_notice`]); this posts it through the
 //! host's notifications under a tag of this window's own, and routes the
 //! click back to the window that raised it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, Once};
-use ui_core::lock::MutexRecover as _;
+use ui_app::lock::MutexRecover as _;
 
 /// The activation URI scheme of framework windows' save notifications.
 const SCHEME: &str = "tilo-save";
@@ -19,7 +19,7 @@ const RETRY: &str = "tilo-save:retry/";
 /// Windows waiting for a "Try again", and those it reached.
 #[derive(Default)]
 struct Retries {
-    windows: HashMap<u64, ui_core::wake::WakeHandle>,
+    windows: HashMap<u64, ui_app::wake::WakeHandle>,
     asked: HashSet<u64>,
 }
 
@@ -50,18 +50,18 @@ fn activated(uri: &str) {
 /// One window's save notification.
 pub(crate) struct SaveNotices {
     id: u64,
-    notifier: Option<Arc<dyn ui_core::notify::Notifier>>,
+    notifier: Option<Arc<dyn ui_app::notify::Notifier>>,
 }
 
 impl SaveNotices {
     pub(crate) fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         static HANDLER: Once = Once::new();
-        HANDLER.call_once(|| ui_core::notify::set_activation_handler(SCHEME, activated));
+        HANDLER.call_once(|| ui_app::notify::set_activation_handler(SCHEME, activated));
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         retries()
             .windows
-            .insert(id, ui_core::wake::WakeHandle::new());
+            .insert(id, ui_app::wake::WakeHandle::new());
         Self { id, notifier: None }
     }
 
@@ -72,9 +72,9 @@ impl SaveNotices {
     }
 
     /// The host's notifications, resolved once.
-    fn notifier(&mut self) -> Arc<dyn ui_core::notify::Notifier> {
+    fn notifier(&mut self) -> Arc<dyn ui_app::notify::Notifier> {
         self.notifier
-            .get_or_insert_with(|| ui_core::process::current().notifications)
+            .get_or_insert_with(|| ui_app::process::current().notifications)
             .clone()
     }
 
@@ -84,10 +84,10 @@ impl SaveNotices {
     /// document's changes are submitted once more.
     pub(crate) fn deliver(
         &mut self,
-        surface: &mut ui_core::SaveStatusSurface,
+        surface: &mut ui_app::SaveStatusSurface,
         title: Option<&str>,
         app: &str,
-        now: ui_core::time::Instant,
+        now: ui_app::time::Instant,
     ) -> bool {
         let asked = retries().asked.remove(&self.id);
         if asked {
@@ -100,10 +100,10 @@ impl SaveNotices {
         }
         if let Some(notice) = surface.take_notice(now, title, app) {
             let notification =
-                ui_core::notify::Notification::new(self.tag(), notice.title, notice.body)
+                ui_app::notify::Notification::new(self.tag(), notice.title, notice.body)
                     .with_activation(format!("{RETRY}{}", self.id))
                     .with_action(notice.action)
-                    .with_severity(ui_core::notify::Severity::Warning);
+                    .with_severity(ui_app::notify::Severity::Warning);
             if let Err(error) = self.notifier().show(&notification) {
                 tracing::warn!(%error, "telling the person a note was not saved");
             }
@@ -113,7 +113,7 @@ impl SaveNotices {
 
     /// Use `notifier` instead of the host's.
     #[cfg(test)]
-    pub(crate) fn set_notifier(&mut self, notifier: Arc<dyn ui_core::notify::Notifier>) {
+    pub(crate) fn set_notifier(&mut self, notifier: Arc<dyn ui_app::notify::Notifier>) {
         self.notifier = Some(notifier);
     }
 

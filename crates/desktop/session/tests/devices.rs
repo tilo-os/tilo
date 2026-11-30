@@ -1037,7 +1037,7 @@ fn a_device_asking_for_this_sound_is_declined_from_its_row() {
         request_id: [0x11; 16],
         source: laptop(),
         target: DeviceId::new(hex::encode(harness.local)).expect("a device id"),
-        issued_unix_ms: ui::time::unix_now_ms(),
+        issued_unix_ms: tilo_process_services::time::unix_now_ms(),
         action: PersonalFabricAction::RemoteAudioOffer {
             session_id,
             protocol_version: REMOTE_AUDIO_PROTOCOL_VERSION,
@@ -1280,7 +1280,7 @@ fn handed_over(harness: &Harness) -> PersonalFabricActionEnvelope {
         request_id: [0x33; 16],
         source: laptop(),
         target: DeviceId::new(hex::encode(harness.local)).expect("a device id"),
-        issued_unix_ms: ui::time::unix_now_ms(),
+        issued_unix_ms: tilo_process_services::time::unix_now_ms(),
         action: PersonalFabricAction::ResumeMedia {
             session_id: "so.tilo.music:mpris:0123456789abcdef".into(),
             app_id: "so.tilo.music".into(),

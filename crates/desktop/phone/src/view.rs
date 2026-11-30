@@ -120,7 +120,10 @@ impl PhoneView {
             worker,
             to_open,
             storage,
-            joined: ui::process::environment().identity.workspace_id.clone(),
+            joined: tilo_process_services::process::environment()
+                .identity
+                .workspace_id
+                .clone(),
             rejoining: false,
             _woken: woken,
             laid_out: false,
@@ -307,11 +310,11 @@ impl ui::widget::Decorator for PhoneView {
         self.instance.pending() || self.inner().needs_idle_sync()
     }
 
-    fn next_wake_deadline(&self) -> Option<ui::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         let instance = self
             .instance
             .wakes_in()
-            .and_then(|wait| ui::time::now().checked_add(wait));
+            .and_then(|wait| tilo_process_services::time::now().checked_add(wait));
         match (instance, self.inner().next_wake_deadline()) {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),

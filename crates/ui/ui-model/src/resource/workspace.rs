@@ -238,7 +238,7 @@ mod tests {
             _: &str,
             _: Vec<u8>,
         ) -> crate::resource::Written {
-            Box::new(|_: tilo_ui::time::Duration| Some(Ok(())))
+            Box::new(|_: tilo_process_services::time::Duration| Some(Ok(())))
         }
     }
 

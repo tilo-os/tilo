@@ -128,7 +128,7 @@ impl EmojiSource for Source {
 }
 
 struct Window {
-    scope: crate::wake::WakeScope,
+    scope: tilo_process_services::wake::WakeScope,
     chosen: Rc<Cell<usize>>,
     added: Rc<RefCell<(u64, Option<Adding>)>>,
 }
@@ -142,7 +142,7 @@ impl Window {
 
 fn window(manage: bool) -> Window {
     emoji_catalogue::CATALOGUE.install(fake);
-    let scope = crate::wake::WakeScope::new();
+    let scope = tilo_process_services::wake::WakeScope::new();
     let chosen = Rc::new(Cell::new(0));
     let added = Rc::default();
     let emoji = WorkspaceEmoji::new(

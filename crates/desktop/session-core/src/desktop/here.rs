@@ -758,7 +758,7 @@ impl HereState {
     /// the waves at this person heard since the last call: each waver's face bounces, and the last
     /// of them is the bar's notice.
     pub fn show_waves(&mut self, presence: &mut PresenceCtx) {
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         for wave in self.take_waves() {
             if let Some(person) = self.user_of(&wave.id) {
                 presence.bounce(

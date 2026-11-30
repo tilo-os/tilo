@@ -2352,9 +2352,11 @@ fn open_instance(
     // handed none keeps the toolkit's refusal.
     #[cfg(feature = "app-launch")]
     if let Some(clipboard) = &kept.clipboard {
-        ui::process::install_default(ui::process::current().with_clipboard(Arc::new(
-            tilo_clipboard::service::ServiceClipboard::over(Arc::clone(clipboard)),
-        )));
+        tilo_process_services::process::install_default(
+            tilo_process_services::process::current().with_clipboard(Arc::new(
+                tilo_clipboard::service::ServiceClipboard::over(Arc::clone(clipboard)),
+            )),
+        );
     }
     let in_scope = scope.enter();
     let used = used_apps(spec, bundle, store);

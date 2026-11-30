@@ -66,10 +66,7 @@ pub use {
 };
 pub use {link::Link, link::LinkProps};
 pub use {money::Money, money::MoneyProps};
-pub use {
-    number_input::NumberInput, number_input::NumberInputProps, number_input::NumberStepperFace,
-    number_input::StepperPart,
-};
+pub use {number_input::NumberInput, number_input::NumberInputProps, number_input::StepperPart};
 pub use {person_field::PersonField, person_field::PersonFieldProps};
 pub use {
     picture_choice::ColourFilter, picture_choice::Picture, picture_choice::PictureChoice,

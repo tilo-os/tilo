@@ -10,6 +10,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
 # Kitty graphics transmissions carry base64-encoded payloads.
 base64.workspace = true
 serde = { workspace = true, features = ["derive"] }

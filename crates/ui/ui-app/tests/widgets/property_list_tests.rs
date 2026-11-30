@@ -68,10 +68,10 @@ tilo_test_env::scenario! {
 
     phase published_property_controls_invoke_real_clipboard_and_custom_actions;
     {
-        use tilo_ui_app::clipboard::{ClipboardBackend, ClipboardTarget, InProcessClipboard};
+        use tilo_process_services::clipboard::{ClipboardBackend, ClipboardTarget, InProcessClipboard};
         let clipboard = std::sync::Arc::new(InProcessClipboard::default());
-        let services = tilo_ui_app::process::ProcessServices::null().with_clipboard(clipboard.clone());
-        tilo_ui_app::process::scoped(&services, || {
+        let services = tilo_process_services::process::ProcessServices::null().with_clipboard(clipboard.clone());
+        tilo_process_services::process::scoped(&services, || {
             let activated = Rc::new(Cell::new(0));
             let signal = activated.clone();
             let mut driver = Driver::new(

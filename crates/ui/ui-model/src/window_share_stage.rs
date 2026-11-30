@@ -30,7 +30,7 @@ use tilo_ui::window_share::host::view_transform;
 
 use crate::widget::TileContent;
 use crate::widget::TileHost;
-use tilo_ui::time::Instant;
+use tilo_process_services::time::Instant;
 use tilo_ui::window_share::{EmbedState, ResourceView};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;

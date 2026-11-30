@@ -151,7 +151,7 @@ impl Scrollable {
         target: Vec2,
         velocity: Vec2,
         source: MotionSource,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
     ) {
         let drawn = Vec2::new(f64::from(self.offset_x), f64::from(self.offset_y));
         self.glide.stop();
@@ -179,7 +179,7 @@ impl Scrollable {
 /// leading edge: a row of windows settles on one window's edge, however deeply each frame nests
 /// in its row's cells.
 fn offered(
-    widget: &dyn crate::widget::Widget,
+    widget: &dyn tilo_ui_base::widget::Widget,
     axis: tilo_ui_base::widget::ScrollAxis,
     origin: f64,
     out: &mut Vec<f32>,

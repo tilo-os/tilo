@@ -1488,7 +1488,7 @@ impl DataTableCore {
     }
 
     /// Follow a reveal in progress to where it is drawn at `now`.
-    fn follow_scroll_to(&mut self, now: crate::time::Instant) {
+    fn follow_scroll_to(&mut self, now: tilo_process_services::time::Instant) {
         if let Some(at) = self.scroll.follow(now)
             && at.to_bits() != self.viewport.offset().to_bits()
         {
@@ -3028,7 +3028,7 @@ impl DataTableCore {
             return;
         }
         if self.drag_scroll.is_tracking() {
-            let now = crate::time::now();
+            let now = tilo_process_services::time::now();
             if let Some(update) = self.drag_scroll.update(pt.y, now) {
                 self.scroll.momentum.stop();
                 self.set_scroll_offset(update.target_offset);
@@ -3163,8 +3163,11 @@ impl DataTableCore {
             && pt.y >= self.rect.y0 + self.header_h
             && pt.y <= self.rect.y1;
         if self.internal_scroll() && in_body && self.drag_scroll_enabled() {
-            self.drag_scroll
-                .begin(pt.y, self.viewport.offset(), crate::time::now());
+            self.drag_scroll.begin(
+                pt.y,
+                self.viewport.offset(),
+                tilo_process_services::time::now(),
+            );
             *focus_target = Some(node_id);
             *handled = true;
             return;
@@ -3272,7 +3275,7 @@ impl DataTableCore {
         if self.hbar.release() {
             did = true;
         }
-        if let Some(drag) = self.drag_scroll.finish(crate::time::now()) {
+        if let Some(drag) = self.drag_scroll.finish(tilo_process_services::time::now()) {
             if drag.dragged {
                 if self.reduce_motion {
                     self.scroll.momentum.stop();
@@ -4306,9 +4309,9 @@ impl Widget for DataTableCore {
                 .any(|cell| cell.widget.needs_animation_frame())
     }
 
-    fn next_wake_deadline(&self) -> Option<crate::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         self.arrivals
-            .next_wake_deadline(crate::time::now())
+            .next_wake_deadline(tilo_process_services::time::now())
             .into_iter()
             .chain(tilo_ui_base::widget::defaults::next_wake_deadline(
                 &|visit| {
@@ -5144,14 +5147,6 @@ fn paint_header_label(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FaceColumn<'a> {
-    pub header: &'a str,
-    pub width: ColumnWidth,
-    /// [`TextKind::Numeric`] aligns the column to the trailing edge.
-    pub kind: TextKind,
-}
-
 impl<Row: 'static> DataTable<Row> {
     /// The row the semantic target `target` names, as the table's rows are indexed, or `None` when it
     /// names something else or a row it no longer holds.
@@ -5160,278 +5155,6 @@ impl<Row: 'static> DataTable<Row> {
     }
 }
 
-impl<'a> FaceColumn<'a> {
-    pub fn new(header: &'a str, width: ColumnWidth) -> Self {
-        Self {
-            header,
-            width,
-            kind: TextKind::Prose,
-        }
-    }
-
-    #[must_use]
-    pub fn with_kind(mut self, kind: TextKind) -> Self {
-        self.kind = kind;
-        self
-    }
-}
-
-/// An immediate-mode table for a painted host (a track list): the [`DataTable`]'s header, columns,
-/// row heights, zebra and lift, painted per frame.
-#[derive(Clone, Debug)]
-pub struct DataTableFace<'a> {
-    columns: &'a [FaceColumn<'a>],
-    rows: &'a [&'a [&'a str]],
-    /// The display index of `rows[0]`, so stripes keep their parity while a host scrolls.
-    first_row: usize,
-    selected: Option<usize>,
-    hovered: Option<usize>,
-    sort: Option<(usize, bool)>,
-    compact: bool,
-    two_line: bool,
-    header: bool,
-}
-
-impl<'a> DataTableFace<'a> {
-    pub fn new(columns: &'a [FaceColumn<'a>], rows: &'a [&'a [&'a str]]) -> Self {
-        Self {
-            columns,
-            rows,
-            first_row: 0,
-            selected: None,
-            hovered: None,
-            sort: None,
-            compact: false,
-            two_line: false,
-            header: true,
-        }
-    }
-
-    /// The display index of the first row given.
-    #[must_use]
-    pub fn first_row(mut self, index: usize) -> Self {
-        self.first_row = index;
-        self
-    }
-
-    #[must_use]
-    pub fn selected(mut self, row: Option<usize>) -> Self {
-        self.selected = row;
-        self
-    }
-
-    #[must_use]
-    pub fn hovered(mut self, row: Option<usize>) -> Self {
-        self.hovered = row;
-        self
-    }
-
-    #[must_use]
-    pub fn sorted_by(mut self, column: usize, ascending: bool) -> Self {
-        self.sort = Some((column, ascending));
-        self
-    }
-
-    /// Rows a small control tall.
-    #[must_use]
-    pub fn compact(mut self) -> Self {
-        self.compact = true;
-        self
-    }
-
-    /// Rows tall enough for a cell the host paints as a `Body` line over a `Caption` one (a song over
-    /// its artist, a file over its folder).
-    #[must_use]
-    pub fn two_line(mut self) -> Self {
-        self.two_line = true;
-        self
-    }
-
-    /// A table without its header band (a continuation of a list whose columns need no names): rows
-    /// start at the top of the rect.
-    #[must_use]
-    pub fn without_header(mut self) -> Self {
-        self.header = false;
-        self
-    }
-
-    /// The header band this face paints: [`Self::header_height`], or none.
-    fn header_band(&self, theme: &Theme) -> f64 {
-        if self.header {
-            Self::header_height(theme)
-        } else {
-            0.0
-        }
-    }
-
-    /// The header band's height.
-    pub fn header_height(theme: &Theme) -> f64 {
-        let tokens = &theme.tokens;
-        text_band(
-            f64::from(tokens.metrics.min_pointer_target),
-            type_line_height(&tokens.typography, TextRole::Caption),
-            f64::from(tokens.spacing.s3),
-        )
-    }
-
-    pub fn row_height(&self, theme: &Theme) -> f64 {
-        let tokens = &theme.tokens;
-        let floor = table_row_floor(theme, self.compact);
-        if self.two_line {
-            return text_band(
-                floor,
-                type_line_height(&tokens.typography, TextRole::Body)
-                    + type_line_height(&tokens.typography, TextRole::Caption),
-                2.0 * f64::from(tokens.spacing.s2),
-            )
-            .ceil();
-        }
-        text_band(
-            floor,
-            type_line_height(&tokens.typography, TextRole::Caption),
-            f64::from(tokens.spacing.s2),
-        )
-    }
-
-    /// The header and every row given.
-    pub fn height(&self, theme: &Theme) -> f64 {
-        self.header_band(theme) + self.row_height(theme) * self.rows.len() as f64
-    }
-
-    /// Each column's rect in `rect`, at the header's height: the band runs the bleed past the content
-    /// edges, `Auto` columns measured from their header and cells.
-    pub fn column_rects(&self, rect: Rect, text: &mut TextRenderer, theme: &Theme) -> Vec<Rect> {
-        let bleed = tilo_ui_base::chrome::row_bleed(theme);
-        let pad = 2.0 * f64::from(theme.tokens.spacing.s2);
-        let mut auto = HashMap::new();
-        let defs: Vec<ColumnDef<()>> = self
-            .columns
-            .iter()
-            .enumerate()
-            .map(|(i, c)| {
-                if c.width == ColumnWidth::Auto {
-                    let mut width =
-                        f64::from(text.measure_style(c.header, None, &header_style(theme)).0);
-                    let style = cell_style(theme, c.kind);
-                    for row in self.rows {
-                        if let Some(cell) = row.get(i) {
-                            width = width.max(f64::from(text.measure_style(cell, None, &style).0));
-                        }
-                    }
-                    auto.insert(i.to_string(), f32_of_f64((width + pad).ceil()));
-                }
-                ColumnDef::new(i.to_string(), c.header, c.width)
-            })
-            .collect();
-        let band = Rect::new(rect.x0 - bleed, rect.y0, rect.x1 + bleed, rect.y1);
-        let hidden = vec![false; defs.len()];
-        compute_column_rects(&defs, band, &HashMap::new(), &auto, &hidden)
-            .0
-            .into_iter()
-            .map(|r| Rect::new(r.x0, rect.y0, r.x1, rect.y0 + Self::header_height(theme)))
-            .collect()
-    }
-
-    /// Row `index`'s lift rect in a table painted into `rect`.
-    pub fn row_rect(&self, rect: Rect, index: usize, theme: &Theme) -> Rect {
-        let bleed = tilo_ui_base::chrome::row_bleed(theme);
-        let h = self.row_height(theme);
-        let y0 = rect.y0 + self.header_band(theme) + h * index as f64;
-        Rect::new(rect.x0 - bleed, y0, rect.x1 + bleed, y0 + h)
-    }
-
-    pub fn row_at(&self, rect: Rect, point: Point, theme: &Theme) -> Option<usize> {
-        let top = rect.y0 + self.header_band(theme);
-        if point.y < top || point.x < rect.x0 || point.x > rect.x1 {
-            return None;
-        }
-        let index = ((point.y - top) / self.row_height(theme)).floor();
-        (index >= 0.0 && (index as usize) < self.rows.len()).then_some(index as usize)
-    }
-
-    /// Paint the header and the rows into `rect`.
-    pub fn paint(&self, ctx: &mut tilo_ui_base::paint::PaintCtx<'_>, rect: Rect) {
-        let theme = ctx.theme;
-        let tokens = &theme.tokens;
-        let ground = tokens.colors.surfaces.content;
-        let columns = self.column_rects(rect, ctx.text, theme);
-        let header_h = Self::header_height(theme);
-        let bleed = tilo_ui_base::chrome::row_bleed(theme);
-        if self.header {
-            tilo_ui_base::surface::separator(
-                ctx.scene,
-                ctx.transform,
-                rect.x0 - bleed,
-                rect.x1 + bleed,
-                rect.y0 + header_h - 0.5,
-                0.0,
-                ground,
-            );
-        }
-        for (i, (column, cell)) in self
-            .columns
-            .iter()
-            .zip(&columns)
-            .enumerate()
-            .filter(|_| self.header)
-        {
-            let sorted = self
-                .sort
-                .filter(|(sorted, _)| *sorted == i)
-                .map(|(_, ascending)| ascending);
-            paint_header_label(
-                ctx,
-                *cell,
-                column.header,
-                CellAlign::for_kind(column.kind),
-                sorted,
-                false,
-            );
-        }
-        for (index, row) in self.rows.iter().enumerate() {
-            let band = self.row_rect(rect, index, theme);
-            if band.y0 >= rect.y1 {
-                break;
-            }
-            let selected = self.selected == Some(index);
-            let hovered = self.hovered == Some(index);
-            if selected || hovered {
-                tilo_ui_base::chrome::paint_row_selection(
-                    ctx.scene,
-                    ctx.transform,
-                    band,
-                    tilo_ui_base::chrome::SelectionState::new(selected, hovered, false),
-                    ground,
-                    theme,
-                );
-            } else if self.first_row.saturating_add(index) % 2 == 1 {
-                let radius = f64::from(tokens.radii.item).min(band.height() / 2.0);
-                ctx.scene.fill(
-                    vello::peniko::Fill::NonZero,
-                    ctx.transform,
-                    zebra_on(theme, ground),
-                    None,
-                    &RoundedRect::from_rect(band, radius),
-                );
-            }
-            for ((column, cell), value) in self.columns.iter().zip(&columns).zip(row.iter()) {
-                let def = ColumnDef::<()>::new("", "", column.width).with_kind(column.kind);
-                paint_cell_text(
-                    ctx.scene,
-                    ctx.transform,
-                    ctx.text,
-                    theme,
-                    Rect::new(cell.x0, band.y0, cell.x1, band.y1),
-                    &def,
-                    Some(value),
-                );
-            }
-        }
-    }
-}
-
-/// How much of the selection lift a zebra stripe takes: a quarter of the way from the ground to the
-/// selected row's fill.
 pub(crate) const ZEBRA_SHARE: f32 = 0.25;
 
 /// A zebra stripe on `ground`: [`ZEBRA_SHARE`] of the way to the selection lift.

@@ -490,16 +490,16 @@ fn clock_style(style: tilo_ui_base::clock::TimeStyle) {
 
 /// Hold this thread's clock at `hour`:`minute` on the capture's own day, so every picture shows
 /// one time and the widest a clock gets (`12:59 PM`, `23:59`).
-fn clock_at(hour: i8, minute: i8) -> ui::time::testing::SharedWall {
+fn clock_at(hour: i8, minute: i8) -> tilo_process_services::time::testing::SharedWall {
     let at = tilo_ui_base::format::DateTime::new(2026, 6, 30, hour, minute, 0, 0)
         .ok()
         .and_then(tilo_ui_base::clock::instant_of)
         .expect("the capture's day at a time in the device's zone");
-    let wall = ui::time::testing::SharedWall::default();
+    let wall = tilo_process_services::time::testing::SharedWall::default();
     wall.follow();
     wall.pin(
-        ui::time::UNIX_EPOCH
-            + ui::time::Duration::from_millis(
+        tilo_process_services::time::UNIX_EPOCH
+            + tilo_process_services::time::Duration::from_millis(
                 u64::try_from(at.as_millisecond()).expect("a time after the epoch"),
             ),
     );

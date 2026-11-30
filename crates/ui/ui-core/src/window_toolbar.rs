@@ -1508,7 +1508,7 @@ pub struct BarControl {
 impl BarControl {
     /// The control as one of `part`, at `rect`.
     #[must_use]
-    pub fn new(part: &'static str, id: impl Into<String>, rect: crate::kurbo::Rect) -> Self {
+    pub fn new(part: &'static str, id: impl Into<String>, rect: tilo_ui_base::kurbo::Rect) -> Self {
         Self {
             part,
             id: id.into(),
@@ -1588,7 +1588,11 @@ pub struct BarLabel {
 impl BarLabel {
     /// The words `widget` paints as `text`, at `rect`.
     #[must_use]
-    pub fn new(widget: &'static str, text: impl Into<String>, rect: crate::kurbo::Rect) -> Self {
+    pub fn new(
+        widget: &'static str,
+        text: impl Into<String>,
+        rect: tilo_ui_base::kurbo::Rect,
+    ) -> Self {
         Self {
             widget,
             text: text.into(),

@@ -208,10 +208,6 @@ mod control_touch_tests;
 mod disclosure_band_tests;
 #[path = "widgets/docked_tests.rs"]
 mod docked_tests;
-#[path = "widgets/document_viewport_copy_tests.rs"]
-mod document_viewport_copy_tests;
-#[path = "widgets/document_viewport_layers_tests.rs"]
-mod document_viewport_layers_tests;
 #[path = "widgets/drop_zone_tests.rs"]
 mod drop_zone_tests;
 #[path = "widgets/graph_canvas_tests.rs"]
@@ -271,8 +267,6 @@ mod pointer_replay;
 mod pointer_replay_carry;
 #[path = "presence_draft.rs"]
 mod presence_draft;
-#[path = "ui_graph.rs"]
-mod ui_graph;
 #[path = "view.rs"]
 mod view;
 
@@ -306,8 +300,6 @@ mod context_menu_nested_tests;
 mod data_table_checkbox_tests;
 #[path = "widgets/date_picker_tests.rs"]
 mod date_picker_tests;
-#[path = "widgets/document_viewport_tests.rs"]
-mod document_viewport_tests;
 #[path = "widgets/drag_run_tests.rs"]
 mod drag_run_tests;
 #[path = "widgets/dropdown_tests.rs"]

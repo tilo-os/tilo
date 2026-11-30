@@ -77,7 +77,7 @@ pub struct ModelView<K> {
     structure_dirty: bool,
     focus_reset: bool,
     autofocus: bool,
-    wake_deadline: Option<Box<dyn Fn() -> Option<crate::time::Instant>>>,
+    wake_deadline: Option<Box<dyn Fn() -> Option<tilo_process_services::time::Instant>>>,
 }
 
 impl<K> ModelView<K>
@@ -170,7 +170,7 @@ where
     #[must_use]
     pub fn with_wake_deadline(
         mut self,
-        deadline: impl Fn() -> Option<crate::time::Instant> + 'static,
+        deadline: impl Fn() -> Option<tilo_process_services::time::Instant> + 'static,
     ) -> Self {
         self.wake_deadline = Some(Box::new(deadline));
         self
@@ -352,7 +352,7 @@ where
         self.child.needs_idle_sync()
     }
 
-    fn next_wake_deadline(&self) -> Option<crate::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         self.wake_deadline
             .as_ref()
             .and_then(|deadline| deadline())

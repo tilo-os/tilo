@@ -15,11 +15,11 @@ use tilo_ui_base::{a11y::AccessNode, a11y::Role};
 use tilo_ui_base::Theme;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::{widget::Element, widget::TaffyTreeExt, widget::Widget, widget::draw_child};
-use ui_core::taffy;
-use ui_core::vello::kurbo::{Point, Rect};
-use ui_core::winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
-use ui_core::winit::keyboard::{Key, NamedKey};
-use ui_core::{widget::ContextMenu, widget::MenuItem};
+use ui_app::taffy;
+use ui_app::vello::kurbo::{Point, Rect};
+use ui_app::winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
+use ui_app::winit::keyboard::{Key, NamedKey};
+use ui_app::{widget::ContextMenu, widget::MenuItem};
 
 use super::dispatch::Dispatcher;
 use super::live::Live;
@@ -577,11 +577,11 @@ impl<R: Resource> Each<R> {
         // question typed into it is about, unless the right-click landed
         // inside what is selected in the list: then the selection is, as in
         // every context menu (`shared_selection::pointed_selection`).
-        let selected = ui_core::shared_selection::pointed_selection(
-            ui_core::shared_selection::subtree_selection(&*self),
+        let selected = ui_app::shared_selection::pointed_selection(
+            ui_app::shared_selection::subtree_selection(&*self),
             Some(at),
         );
-        let mut about = ui_core::shared_selection::SharedSelection::of_text(&resource.label)
+        let mut about = ui_app::shared_selection::SharedSelection::of_text(&resource.label)
             .at(tilo_actions::SelectionPlace::item(item.as_str()))
             .in_resource(tilo_actions::ActionResource {
                 id: resource.id.0.clone(),

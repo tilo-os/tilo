@@ -761,7 +761,7 @@ impl FloatingPanel {
     /// Whether the height the panel fits is on its way from one page's to another's: its
     /// window then stands at the taller of the two ([`Widget::preferred_window_size`]) and the
     /// card moves inside it ([`Self::card`]).
-    fn refitting(&self, now: crate::time::Instant) -> bool {
+    fn refitting(&self, now: tilo_process_services::time::Instant) -> bool {
         self.fit
             .as_ref()
             .is_some_and(|fit| fit.extent.is_moving(now) || self.body_growth().is_some())
@@ -770,7 +770,7 @@ impl FloatingPanel {
     /// The card as it is drawn this frame: the whole of the panel, but in a window that stands
     /// taller than the page it fits (while it refits, or until the window takes the page's
     /// height), the card's height on its motion.
-    fn card(&self, now: crate::time::Instant) -> Rect {
+    fn card(&self, now: tilo_process_services::time::Instant) -> Rect {
         match &self.fit {
             Some(fit)
                 if fit.extent.is_known() && fit.extent.get(now) < self.rect.height() - 0.5 =>
@@ -1654,7 +1654,7 @@ mod tests {
     /// would trail the card and cut off what it shows.
     #[test]
     fn a_shrinking_card_moves_inside_a_window_resized_once() {
-        let start = crate::time::now();
+        let start = tilo_process_services::time::now();
         let spare = Rect::new(0.0, 0.0, 380.0, 436.0);
         let mut panel =
             FloatingPanel::new(Box::new(tilo_ui_base::widget::Spacer::new())).fit_height();

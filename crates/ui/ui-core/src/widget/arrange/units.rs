@@ -279,9 +279,8 @@ impl Fit {
 
 /// The narrowest a pane in `class` stands at, in logical pixels: where the class starts. A pane
 /// below a column's width is a phone's screen of its own, so a sidebar does not stand beside it —
-/// it folds behind the bar's toggle instead ([`crate::widget::NavShell`],
-/// [`crate::widget::SidebarDrawer`]). `rem` is the theme's body size ([`rem_of`]), so enlarged
-/// text asks for a wider pane.
+/// it folds behind the bar's toggle instead ([`crate::widget::NavShell`]). `rem` is the theme's
+/// body size ([`rem_of`]), so enlarged text asks for a wider pane.
 #[must_use]
 pub fn class_min_width(class: WidthClass, rem: f32) -> f32 {
     class.band().0.max(0.0) * rem

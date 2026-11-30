@@ -2,9 +2,9 @@
 //! does, drawn frame by frame at a pinned clock.
 
 use super::*;
+use tilo_process_services::time::testing::with_monotonic_time as clock;
+use tilo_process_services::time::{Duration, Instant};
 use tilo_render_protocol::patch::local;
-use ui::time::testing::with_monotonic_time as clock;
-use ui::time::{Duration, Instant};
 
 /// A window showing a meter, a bar as wide as its reading, on a clock the test steps.
 struct Meter {
@@ -113,7 +113,10 @@ fn bar(level: f64) -> Value {
 
 #[test]
 fn a_reading_moves_from_where_it_is_drawn_and_rests_on_the_latest() {
-    let (frame, start) = (Duration::from_millis(16), ui::time::now());
+    let (frame, start) = (
+        Duration::from_millis(16),
+        tilo_process_services::time::now(),
+    );
     let mut meter = Meter::open(0.2, "standard", start);
 
     // The frame after a new reading draws the bar on its way.

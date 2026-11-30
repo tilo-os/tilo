@@ -236,7 +236,7 @@ tilo_test_env::scenario! {
         let offer = offer_at(&program, &mut service);
         assert_eq!(offer.name, "Loose");
         let artwork = offer.artwork.expect("the icon its window set");
-        let kept = ui::png::read_rgba8(&artwork).expect("a PNG");
+        let kept = tilo_ui_base::png::read_rgba8(&artwork).expect("a PNG");
         assert_eq!((kept.width, kept.height), (2, 2));
         assert_eq!(&kept.rgba[..4], &[255, 0, 0, 255]);
     }

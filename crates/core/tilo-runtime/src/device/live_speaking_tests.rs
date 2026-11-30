@@ -859,7 +859,10 @@ fn an_agent_session_no_shell_keeps_is_said_with_its_step() {
         .expect("the agent's session starts");
     assert_eq!(
         said(),
-        [("Reviewer".to_owned(), Some(ui::step::lines::waiting()))]
+        [(
+            "Reviewer".to_owned(),
+            Some(tilo_ui_base::step::lines::waiting())
+        )]
     );
     tilo_rt::app()
         .block_on(mcp.handle(

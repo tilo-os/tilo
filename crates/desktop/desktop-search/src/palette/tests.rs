@@ -1754,7 +1754,7 @@ impl ui::search::SearchProvider for Places {
 /// answered: a source answers on a worker and wakes the shell, so a test
 /// drives the frames those wakes ask for.
 pub(super) fn settled(search: &mut DesktopSearch) {
-    let now = ui::time::now();
+    let now = tilo_process_services::time::now();
     let deadline = now.checked_add(crate::tests::SETTLE).unwrap_or(now);
     loop {
         // The search is settled when no source owes an answer and a
@@ -1763,7 +1763,7 @@ pub(super) fn settled(search: &mut DesktopSearch) {
             return;
         }
         assert!(
-            ui::time::now() < deadline,
+            tilo_process_services::time::now() < deadline,
             "the search never settled for {:?}",
             search.query()
         );

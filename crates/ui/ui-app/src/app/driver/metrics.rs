@@ -209,7 +209,7 @@ impl Driver {
     /// What makes a frame owed ([`Self::frame_owed`]), by name: what an idle window would wake for.
     #[must_use]
     pub fn queued_work_sources(&self) -> Vec<&'static str> {
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         let due = self.app.surface_next_frame(now).is_some_and(|at| at <= now);
         [
             ("redraw requested", self.surface.redraw.get()),
@@ -235,7 +235,7 @@ impl Driver {
     /// app owns its motions: what keeps a window moving that no widget names.
     #[must_use]
     pub fn wanting_motions(&self) -> Vec<String> {
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         tilo_ui_base::motion::own(self.app.motion_owner(), || {
             tilo_ui_base::motion::frames_wanted_by(now)
         })

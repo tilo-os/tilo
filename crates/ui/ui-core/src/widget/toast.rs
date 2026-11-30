@@ -1,5 +1,5 @@
 //! Transient notices.
-use crate::time::Duration;
+use tilo_process_services::time::Duration;
 use tilo_ui_base::theme::Theme;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -16,8 +16,9 @@ pub enum ToastKind {
 /// capture clock (`--shots`) nothing expires, so a scenario that stages a
 /// toast keeps it in frame.
 #[must_use]
-pub fn transient_expired(shown: crate::time::Instant, ttl: Duration) -> bool {
-    !crate::time::wall_frozen() && crate::time::now().saturating_duration_since(shown) > ttl
+pub fn transient_expired(shown: tilo_process_services::time::Instant, ttl: Duration) -> bool {
+    !tilo_process_services::time::wall_frozen()
+        && tilo_process_services::time::now().saturating_duration_since(shown) > ttl
 }
 
 pub const NOTICE_LIFETIME: Duration = Duration::from_secs(4);
@@ -51,7 +52,7 @@ pub struct Transient<T> {
 #[derive(Clone, Debug)]
 struct Shown<T> {
     value: T,
-    since: crate::time::Instant,
+    since: tilo_process_services::time::Instant,
     lifetime: Duration,
     progress: bool,
     number: u64,
@@ -144,7 +145,7 @@ impl<T> Transient<T> {
         self.shown = self.shown.wrapping_add(1);
         self.current = Some(Shown {
             value,
-            since: crate::time::now(),
+            since: tilo_process_services::time::now(),
             lifetime,
             progress,
             number: self.shown,
@@ -160,7 +161,7 @@ impl<T> Transient<T> {
             return false;
         };
         if busy {
-            shown.since = crate::time::now();
+            shown.since = tilo_process_services::time::now();
             return false;
         }
         self.dismiss()
@@ -197,13 +198,18 @@ impl<T> Transient<T> {
     }
 
     #[must_use]
-    pub fn since(&self) -> Option<crate::time::Instant> {
+    pub fn since(&self) -> Option<tilo_process_services::time::Instant> {
         self.span().map(|(since, _)| since)
     }
 
     /// When the message showing came up and when it leaves.
     #[must_use]
-    pub fn span(&self) -> Option<(crate::time::Instant, crate::time::Instant)> {
+    pub fn span(
+        &self,
+    ) -> Option<(
+        tilo_process_services::time::Instant,
+        tilo_process_services::time::Instant,
+    )> {
         self.get()?;
         let shown = self.current.as_ref()?;
         Some((shown.since, shown.since + shown.lifetime))
@@ -220,8 +226,8 @@ impl<T> Transient<T> {
     /// its leaving there is none, so the widget is not woken over and over.
     /// Under the capture clock nothing leaves.
     #[must_use]
-    pub fn deadline(&self) -> Option<crate::time::Instant> {
-        if crate::time::wall_frozen() {
+    pub fn deadline(&self) -> Option<tilo_process_services::time::Instant> {
+        if tilo_process_services::time::wall_frozen() {
             return None;
         }
         let shown = self.current.as_ref()?;
@@ -242,8 +248,8 @@ impl<T> Transient<T> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Dwell {
     spent: Duration,
-    since: Option<crate::time::Instant>,
-    first_shown: Option<crate::time::Instant>,
+    since: Option<tilo_process_services::time::Instant>,
+    first_shown: Option<tilo_process_services::time::Instant>,
 }
 
 impl Dwell {
@@ -257,7 +263,7 @@ impl Dwell {
     }
 
     #[must_use]
-    pub fn spent(&self, now: crate::time::Instant) -> Duration {
+    pub fn spent(&self, now: tilo_process_services::time::Instant) -> Duration {
         self.since.map_or(self.spent, |since| {
             self.spent
                 .saturating_add(now.saturating_duration_since(since))
@@ -265,16 +271,21 @@ impl Dwell {
     }
 
     #[must_use]
-    pub fn left(&self, lifetime: Duration, now: crate::time::Instant) -> Duration {
+    pub fn left(&self, lifetime: Duration, now: tilo_process_services::time::Instant) -> Duration {
         lifetime.saturating_sub(self.spent(now))
     }
 
     #[must_use]
-    pub fn is_over(&self, lifetime: Duration, now: crate::time::Instant) -> bool {
+    pub fn is_over(&self, lifetime: Duration, now: tilo_process_services::time::Instant) -> bool {
         self.left(lifetime, now).is_zero()
     }
 
-    pub fn present(&mut self, now: crate::time::Instant, on_screen: bool, held: bool) {
+    pub fn present(
+        &mut self,
+        now: tilo_process_services::time::Instant,
+        on_screen: bool,
+        held: bool,
+    ) {
         if on_screen {
             self.first_shown.get_or_insert(now);
         }
@@ -295,7 +306,12 @@ impl Dwell {
     /// Leave at least `floor` of a `lifetime` at `now`: a card the person
     /// just let go of gets a moment before it starts to leave, instead of
     /// fading the instant the pointer moves off it.
-    pub fn grant(&mut self, lifetime: Duration, now: crate::time::Instant, floor: Duration) {
+    pub fn grant(
+        &mut self,
+        lifetime: Duration,
+        now: tilo_process_services::time::Instant,
+        floor: Duration,
+    ) {
         let cap = lifetime.saturating_sub(floor);
         if self.spent(now) > cap {
             self.spent = cap;
@@ -306,13 +322,13 @@ impl Dwell {
     }
 
     #[must_use]
-    pub fn ends_at(&self, lifetime: Duration) -> Option<crate::time::Instant> {
+    pub fn ends_at(&self, lifetime: Duration) -> Option<tilo_process_services::time::Instant> {
         let since = self.since?;
         since.checked_add(lifetime.saturating_sub(self.spent))
     }
 
     #[must_use]
-    pub fn first_shown(&self) -> Option<crate::time::Instant> {
+    pub fn first_shown(&self) -> Option<tilo_process_services::time::Instant> {
         self.first_shown
     }
 

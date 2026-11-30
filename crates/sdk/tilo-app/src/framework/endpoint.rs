@@ -15,8 +15,8 @@ use tilo_resource::Effect;
 use tilo_ui_base::host_operation::{ResourceOperation, ResourceOperationStart, ResourceOperations};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{widget::Edits, widget::TaffyTreeExt as _, widget::Widget};
-use ui_core::taffy::{NodeId, Style, TaffyTree};
-use ui_core::vello::kurbo::{Point, Rect};
+use ui_app::taffy::{NodeId, Style, TaffyTree};
+use ui_app::vello::kurbo::{Point, Rect};
 
 /// Who invoked an effect: the invocation, and the invoker the API admitted for it. `None` is the
 /// person at this window acting for themselves; an agent's task is its delegate with the person
@@ -62,7 +62,7 @@ impl<E: Effect> Widget for EffectEndpoint<E> {
     ) -> NodeId {
         taffy.widget_leaf(
             Style {
-                display: ui_core::taffy::Display::None,
+                display: ui_app::taffy::Display::None,
                 ..Style::default()
             },
             node_map,
@@ -100,7 +100,7 @@ impl<E: Effect> ResourceOperations for EffectEndpoint<E> {
         &mut self,
         op: &ResourceOperation<'_>,
         _doc: &mut Edits<'_>,
-        _path: &ui_core::automerge::ObjId,
+        _path: &ui_app::automerge::ObjId,
     ) -> Result<Option<ResourceOperationStart>, String> {
         let request = op.request();
         if request.type_id != E::OPERATION {
@@ -109,7 +109,7 @@ impl<E: Effect> ResourceOperations for EffectEndpoint<E> {
         let effect = E::from_payload(request.payload).map_err(|error| error.to_string())?;
         let caller = EffectCaller {
             invocation: request.invocation,
-            invoker: ui_core::invocation_scope::current_invoker(),
+            invoker: ui_app::invocation_scope::current_invoker(),
         };
         (self.handle)(effect, &caller).map(|output| Some(ResourceOperationStart::Completed(output)))
     }

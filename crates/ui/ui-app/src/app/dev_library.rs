@@ -87,7 +87,7 @@ pub(crate) fn reload_from_library(
     path: &Path,
     windows: &[DevWindowEntry],
 ) -> Result<DevReload, String> {
-    let started = crate::time::now();
+    let started = tilo_process_services::time::now();
     let bytes = path.as_os_str().as_encoded_bytes();
     let path =
         std::ffi::CString::new(bytes).map_err(|_| "library path contains a nul".to_owned())?;
@@ -456,7 +456,7 @@ pub extern "C" fn tilo_dev_publish_root() -> i32 {
     }
 
     unsafe extern "C" fn probe_publish() -> i32 {
-        let mut registry = crate::tilo_actions::ActionRegistry::new();
+        let mut registry = tilo_ui_base::tilo_actions::ActionRegistry::new();
         registry.register::<ReloadedEdit>("reloaded.edit");
         publish_dev_root(super::DevRoot {
             view: Box::new(ReloadedProbe),
@@ -468,11 +468,11 @@ pub extern "C" fn tilo_dev_publish_root() -> i32 {
     #[derive(Debug, serde::Serialize, serde::Deserialize)]
     struct ReloadedEdit;
 
-    impl crate::tilo_actions::Action for ReloadedEdit {
+    impl tilo_ui_base::tilo_actions::Action for ReloadedEdit {
         fn apply(
             &self,
-            _doc: &mut crate::tilo_actions::Doc,
-        ) -> Result<(), crate::tilo_actions::ActionError> {
+            _doc: &mut tilo_ui_base::tilo_actions::Doc,
+        ) -> Result<(), tilo_ui_base::tilo_actions::ActionError> {
             Ok(())
         }
     }
@@ -500,7 +500,7 @@ pub extern "C" fn tilo_dev_publish_root() -> i32 {
     #[cfg(feature = "model")]
     thread_local! {
         static SCHEMA_REVISION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-        static PUBLISHED_SCHEMA: std::cell::RefCell<Option<crate::tilo_actions::ResourceSpec>> = const { std::cell::RefCell::new(None) };
+        static PUBLISHED_SCHEMA: std::cell::RefCell<Option<tilo_ui_base::tilo_actions::ResourceSpec>> = const { std::cell::RefCell::new(None) };
     }
 
     #[cfg(feature = "model")]
@@ -510,11 +510,11 @@ pub extern "C" fn tilo_dev_publish_root() -> i32 {
     }
 
     #[cfg(feature = "model")]
-    impl crate::tilo_actions::Action for SchemaEdit {
+    impl tilo_ui_base::tilo_actions::Action for SchemaEdit {
         fn apply(
             &self,
-            _doc: &mut crate::tilo_actions::Doc,
-        ) -> Result<(), crate::tilo_actions::ActionError> {
+            _doc: &mut tilo_ui_base::tilo_actions::Doc,
+        ) -> Result<(), tilo_ui_base::tilo_actions::ActionError> {
             Ok(())
         }
     }
@@ -543,7 +543,7 @@ pub extern "C" fn tilo_dev_publish_root() -> i32 {
 
     #[cfg(feature = "model")]
     fn published_schema(
-        resource: &crate::tilo_actions::ResourceSpec,
+        resource: &tilo_ui_base::tilo_actions::ResourceSpec,
         action: &str,
     ) -> serde_json::Value {
         resource
@@ -564,7 +564,7 @@ pub extern "C" fn tilo_dev_publish_root() -> i32 {
     unsafe extern "C" fn publish_schema_revision() -> i32 {
         let resource = tilo_resource::publish::<SchemaReload>("schema", "Schema", &());
         PUBLISHED_SCHEMA.with(|slot| *slot.borrow_mut() = Some(resource));
-        let mut registry = crate::tilo_actions::ActionRegistry::new();
+        let mut registry = tilo_ui_base::tilo_actions::ActionRegistry::new();
         registry.register::<SchemaEdit>("test.schema-reload");
         publish_dev_root(super::DevRoot {
             view: Box::new(ReloadedProbe),

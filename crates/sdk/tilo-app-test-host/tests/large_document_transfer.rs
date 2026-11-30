@@ -50,9 +50,9 @@ fn connected_pair(broker: &TypedBroker) -> (CollaborationManager, CollaborationM
 #[test]
 fn a_late_joiner_onboards_a_document_larger_than_one_frame() {
     use automerge::transaction::Transactable;
-    use ui_core::app::App;
-    use ui_core::state::State;
-    use ui_core::widget::Container;
+    use ui_app::app::App;
+    use ui_app::state::State;
+    use ui_app::widget::Container;
 
     let body = payload(4 * MIB + 123, 77);
     let mut holder_state = State::new();

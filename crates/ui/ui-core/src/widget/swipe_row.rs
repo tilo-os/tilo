@@ -8,8 +8,8 @@ use winit::event::{TouchPhase, WindowEvent};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::{motion::Direction, motion::MotionValue, motion::Snap};
 
-use crate::time::Instant;
 use crate::widget::SwipeActionProps;
+use tilo_process_services::time::Instant;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;

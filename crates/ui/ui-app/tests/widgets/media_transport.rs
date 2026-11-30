@@ -748,12 +748,12 @@ fn a_playing_song_ticks_its_playhead_rather_than_animating() {
         !transport.needs_animation_frame(),
         "a playing playhead is no animation: a window showing it settles"
     );
-    let now = tilo_ui_app::time::now();
+    let now = tilo_process_services::time::now();
     let tick = transport
         .next_wake_deadline()
         .expect("a playing playhead ticks");
     assert!(
-        tick > now && tick <= now + tilo_ui_app::time::Duration::from_secs(1),
+        tick > now && tick <= now + tilo_process_services::time::Duration::from_secs(1),
         "the playhead comes back within a tick, not before or long after: {tick:?} at {now:?}"
     );
 

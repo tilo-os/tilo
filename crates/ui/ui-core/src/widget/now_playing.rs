@@ -4,9 +4,9 @@
 use vello::kurbo::{Point, Rect};
 use vello::peniko::{BlendMode, Fill};
 
-use crate::time::Instant;
 use crate::widget::media_card::{MediaArt, paint_art_tile};
 use crate::{widget::SliderFace, widget::TextStackFace, widget::TransportArt};
+use tilo_process_services::time::Instant;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::text_render::TextStyle;
 use tilo_ui_base::widget::Tone;
@@ -284,7 +284,7 @@ mod tests {
         phase the_first_song_lands_and_the_next_cross_fades;
         {
             let motion = Theme::dark().motion();
-            let now = crate::time::now();
+            let now = tilo_process_services::time::now();
             let mut face = SongFace::new();
             assert!(face.show(&song("One"), motion, now));
             assert!(!face.is_moving(now), "the first song is there at once");
@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn a_song_a_key_changed_lands_at_once() {
         let motion = Theme::dark().motion();
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         let mut face = SongFace::new();
         face.show(&song("One"), motion, now);
         tilo_ui_base::motion::note_source(MotionSource::Keyboard);

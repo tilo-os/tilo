@@ -1,8 +1,8 @@
 //! Content-free evidence from ordinary native platform input and drawn frames. A drawn frame is not
 //! display completion: only matching presentation feedback can close the timeline. Missing
 //! IDs/state/feedback never qualify a measurement.
-use crate::time::{Duration, Instant};
 use serde_json::Value;
+use tilo_process_services::time::{Duration, Instant};
 use winit::event::{ElementState, Ime, WindowEvent};
 
 #[derive(Default)]
@@ -30,7 +30,7 @@ impl Trace {
             || (self.redraws_remaining > 0
                 && self
                     .redraw_until
-                    .is_some_and(|until| crate::time::now() < until))
+                    .is_some_and(|until| tilo_process_services::time::now() < until))
     }
 
     pub fn begin(&mut self, event: &WindowEvent, snapshot: Option<Value>) -> Option<Value> {
@@ -93,7 +93,8 @@ impl Trace {
         if !self.pending.is_empty() {
             self.drawn_inputs = std::mem::take(&mut self.pending);
             self.redraws_remaining = 32;
-            self.redraw_until = crate::time::now().checked_add(Duration::from_secs(2));
+            self.redraw_until =
+                tilo_process_services::time::now().checked_add(Duration::from_secs(2));
         }
         if !self.has_pending() {
             return None;
@@ -241,7 +242,7 @@ mod tests {
             let row = trace.drawn(Some(34), Some(state)).unwrap();
             assert_eq!(row["input_ids"], serde_json::json!([2]));
             assert!(!input.to_string().contains("private input"));
-            trace.redraw_until = crate::time::now().checked_sub(Duration::from_secs(1));
+            trace.redraw_until = tilo_process_services::time::now().checked_sub(Duration::from_secs(1));
             assert!(trace.drawn(Some(35), None).is_none());
         }
 

@@ -1,5 +1,5 @@
 //! Answers to broker invocations held until what they caused in the app
-//! has landed ([`crate::wake::WakeHandle::owe`]): asked at the end of each
+//! has landed ([`tilo_process_services::wake::WakeHandle::owe`]): asked at the end of each
 //! sync, never waited for, so the person's own frames go on meanwhile.
 
 use crate::app::document_routes::Handoff;
@@ -10,10 +10,10 @@ use super::App;
 impl App {
     /// The wake scopes whose owed replies an answer waits for: the
     /// window's, and its component's.
-    pub(super) fn owing_scopes(&self) -> Vec<crate::wake::WakeHandle> {
+    pub(super) fn owing_scopes(&self) -> Vec<tilo_process_services::wake::WakeHandle> {
         self.wake_scope
             .as_ref()
-            .map(crate::wake::WakeScope::handle)
+            .map(tilo_process_services::wake::WakeScope::handle)
             .into_iter()
             .chain(
                 crate::bound_dispatch::callback_binding(&*self.root_widget)
@@ -32,7 +32,7 @@ impl App {
             && self
                 .owing_scopes()
                 .iter()
-                .all(crate::wake::WakeHandle::settled);
+                .all(tilo_process_services::wake::WakeHandle::settled);
         self.actions.held_answers.push((id, update));
         if settled {
             self.send_held_answers(false);
@@ -58,7 +58,9 @@ impl App {
     /// where the next begins, so [`Self::settle_reply`] can ask between them.
     pub(super) fn answer_held_invocations(&mut self) {
         let scopes = self.owing_scopes();
-        let settled = scopes.iter().all(crate::wake::WakeHandle::settled);
+        let settled = scopes
+            .iter()
+            .all(tilo_process_services::wake::WakeHandle::settled);
         for scope in &scopes {
             scope.begin_pass();
         }

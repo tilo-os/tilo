@@ -17,6 +17,7 @@ portal = ["tilo-ui/portal"]
 presentation-feedback = ["tilo-ui/presentation-feedback"]
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../crates/sdk/tilo-process-services", default-features = false }
 # Scenarios used to live as [[example]] targets of tilo-ui and therefore
 # inherited its dependency graph. Keep the same direct crates they `use`.
 automerge.workspace = true

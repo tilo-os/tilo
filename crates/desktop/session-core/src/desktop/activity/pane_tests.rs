@@ -1572,7 +1572,7 @@ mod tests {
             tree.adopt_ownerless_workspaces(&user);
             let workspace_id = tree.desktop.active;
 
-            let week_ago_secs = i64::try_from(ui::time::try_unix_now().unwrap() - 604_800).unwrap();
+            let week_ago_secs = i64::try_from(tilo_process_services::time::try_unix_now().unwrap() - 604_800).unwrap();
             tree.grant_uncommitted(
                 workspace_id,
                 &user,

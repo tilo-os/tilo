@@ -46,7 +46,7 @@ fn an_answer_is_a_live_view_over_other_apps_at_every_size_and_theme() {
                 ui::Theme::light()
             });
             app.harness()
-                .settle_for_capture(ui::time::Duration::from_millis(600));
+                .settle_for_capture(tilo_process_services::time::Duration::from_millis(600));
             app.harness().relayout();
             app.harness()
                 .render_png(&out.join(format!("views-answer-{size}-{theme}.png")));
@@ -71,7 +71,7 @@ fn a_written_view_is_html_on_the_page() {
     let mut app = TestApp::<TlApp>::capture_at(Some("a release answer"), (1280, 800))
         .expect("the scenario stages");
     app.harness()
-        .settle_for_capture(ui::time::Duration::from_millis(600));
+        .settle_for_capture(tilo_process_services::time::Duration::from_millis(600));
     app.harness().relayout();
     let composition = app.harness().composition();
     let mut page = ui::composition::page::Page::new();

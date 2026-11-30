@@ -12,8 +12,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::captures::presentation::Presentation;
-use tilo_ui_capture::CaptureMode;
-use tilo_ui_capture::{
+use tilo_ui_base::capture::CaptureMode;
+use tilo_ui_base::capture::{
     AudioCaptureMode, CaptureDestination, CapturePreview, CaptureTarget, RegionAnchor,
     ScreenshotKept, ScreenshotSendDevice, SourceMode,
 };

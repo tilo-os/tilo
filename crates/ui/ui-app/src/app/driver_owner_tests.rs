@@ -32,7 +32,7 @@ struct Seen {
     saved: Rc<Cell<bool>>,
     heard: Rc<RefCell<Vec<bool>>>,
     write_next: Rc<Cell<bool>>,
-    wake: Rc<RefCell<Option<crate::WakeHandle>>>,
+    wake: Rc<RefCell<Option<tilo_ui_base::WakeHandle>>>,
     panic: Rc<Cell<bool>>,
 }
 
@@ -294,7 +294,7 @@ fn close(driver: &mut Driver, expected: usize) {
 // until the store has called nothing more leaves a queue that is empty of store work rather than
 // one that merely looks empty.
 fn settle_first_writes(host: &ProbeHarness, driver: &mut Driver, seen: &[Seen]) {
-    let deadline = crate::time::now() + tilo_test_env::hang_bound();
+    let deadline = tilo_process_services::time::now() + tilo_test_env::hang_bound();
     loop {
         host.records.try_flush().unwrap();
         driver.service_pending_owner_models().unwrap();
@@ -302,7 +302,7 @@ fn settle_first_writes(host: &ProbeHarness, driver: &mut Driver, seen: &[Seen]) 
             return;
         }
         assert!(
-            crate::time::now() < deadline,
+            tilo_process_services::time::now() < deadline,
             "every owner hears its first write saved"
         );
     }
@@ -435,7 +435,7 @@ fn a_capture_of_a_still_window_runs_no_frame() {
     settle_first_writes(&host, &mut driver, std::slice::from_ref(&seen));
     driver.idle();
     let frames = driver.relayout_frames();
-    assert!(driver.settle_for_capture(crate::time::Duration::from_millis(50)));
+    assert!(driver.settle_for_capture(tilo_process_services::time::Duration::from_millis(50)));
     assert_eq!(
         driver.relayout_frames(),
         frames,

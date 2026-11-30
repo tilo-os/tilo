@@ -100,7 +100,7 @@ pub fn take_requests() -> Vec<TabRequest> {
 /// The record instance the shell launched this process for, which is how it finds this
 /// app's own tab.
 pub fn launch_instance() -> Option<u64> {
-    crate::process::environment()
+    tilo_process_services::process::environment()
         .identity
         .continuity_instance
         .as_deref()

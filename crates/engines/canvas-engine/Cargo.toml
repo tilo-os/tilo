@@ -7,6 +7,8 @@ license.workspace = true
 description = "Canvas's artwork engine: the mark and layer model, its actions, brush presets, grades, pictures, regions, SVG and the wet-media binding, with no window of its own."
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
+vello.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 # Ids derived from what a mark holds, so every replica names it alike.

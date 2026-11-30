@@ -4,7 +4,7 @@ use crate::widget::history_group::NamedRange;
 use collab_types::ArtifactKind;
 use std::cell::RefCell;
 use std::rc::Rc;
-use tilo_ui::time::Duration;
+use tilo_process_services::time::Duration;
 use tilo_ui_base::presence::PresenceCtx;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_controls::{testing::Dispatch, testing::dispatch};

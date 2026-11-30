@@ -7,6 +7,7 @@ license.workspace = true
 description = "The music catalogues of tilolang packages: keeps a package's music types in step with YouTube Music and lyrics, through the clients the platform ships."
 
 [dependencies]
+tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 tilolang-tilo = { path = "../../lang/tilolang-tilo" }
 tilolang-runtime = { path = "../../lang/tilolang-runtime" }
 # The action API an instance attaches to the connector over.

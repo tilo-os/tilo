@@ -280,14 +280,14 @@ impl super::Chains {
     /// `read` of every part the chains hold, each chain's oldest first.
     pub(crate) fn read_parts<T>(
         &self,
-        read: &dyn Fn(&ui_core::automerge::AutoCommit) -> T,
-    ) -> Vec<(ui_core::history_mode::HistoryPart, T)> {
+        read: &dyn Fn(&ui_app::automerge::AutoCommit) -> T,
+    ) -> Vec<(ui_app::history_mode::HistoryPart, T)> {
         let held: Vec<Rc<super::ChainState>> = self.held.borrow().values().cloned().collect();
         let mut read_parts = Vec::new();
         for chain in &held {
             let core = &chain.core;
             for index in core.parts.borrow().keys() {
-                let part = ui_core::history_mode::HistoryPart {
+                let part = ui_app::history_mode::HistoryPart {
                     chain: core.chain.as_str().to_owned(),
                     index: *index,
                 };
@@ -303,7 +303,7 @@ impl super::Chains {
     }
 
     /// The chain the part belongs to, while it is held.
-    fn holding(&self, part: &ui_core::history_mode::HistoryPart) -> Option<Rc<super::ChainState>> {
+    fn holding(&self, part: &ui_app::history_mode::HistoryPart) -> Option<Rc<super::ChainState>> {
         self.held
             .borrow()
             .values()
@@ -318,19 +318,19 @@ impl super::Chains {
     /// The part's chain is not held, or the part did not read at that version.
     pub(crate) fn past_part(
         &self,
-        version: &ui_core::history_mode::PartVersion<'_>,
+        version: &ui_app::history_mode::PartVersion<'_>,
     ) -> Result<PastPart, String> {
         let chain = self
             .holding(version.part)
             .ok_or("the part's chain is not open")?;
         let core = &chain.core;
-        let store = ui_core::resource::ResourceStore::in_memory();
+        let store = ui_app::resource::ResourceStore::in_memory();
         let mut changed = None;
         let indices: Vec<u64> = core.parts.borrow().keys().copied().collect();
         for index in indices {
             let Some(mut doc) = core.workspace.store.read(
                 &core.chain.part(index),
-                ui_core::automerge::AutoCommit::clone,
+                ui_app::automerge::AutoCommit::clone,
             ) else {
                 continue;
             };
@@ -359,8 +359,8 @@ impl super::Chains {
     /// The part's chain is not held, or the part refused.
     pub(crate) fn restore_part(
         &self,
-        part: &ui_core::history_mode::HistoryPart,
-        heads: &[ui_core::automerge::ChangeHash],
+        part: &ui_app::history_mode::HistoryPart,
+        heads: &[ui_app::automerge::ChangeHash],
         author: &tilo_resource::MemberId,
     ) -> Result<(), String> {
         let chain = self.holding(part).ok_or("the part's chain is not open")?;
@@ -385,7 +385,7 @@ impl super::Chains {
 
 /// A part's version beside the chain's other parts as they are now ([`super::Chains::past_part`]).
 pub(crate) struct PastPart {
-    pub(crate) store: ui_core::resource::ResourceStore,
+    pub(crate) store: ui_app::resource::ResourceStore,
     pub(crate) me: tilo_resource::MemberId,
     /// The address of the item the selected changes changed.
     pub(crate) changed: Option<String>,
@@ -394,11 +394,11 @@ pub(crate) struct PastPart {
 /// The address of the first item of `kind` the changes between `version.before` and
 /// `version.after` reach: a field of the part's root and the item's id under it.
 fn changed_item(
-    doc: &mut ui_core::automerge::AutoCommit,
-    version: &ui_core::history_mode::PartVersion<'_>,
+    doc: &mut ui_app::automerge::AutoCommit,
+    version: &ui_app::history_mode::PartVersion<'_>,
     kind: &str,
 ) -> Option<String> {
-    use ui_core::automerge::{PatchAction, Prop};
+    use ui_app::automerge::{PatchAction, Prop};
     doc.diff(version.before, version.after)
         .into_iter()
         .find_map(|patch| {

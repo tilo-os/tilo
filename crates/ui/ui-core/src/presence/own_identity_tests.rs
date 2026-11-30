@@ -1,5 +1,5 @@
-use crate::time::Duration;
 use ::collaboration::PresencePayload;
+use tilo_process_services::time::Duration;
 use tilo_ui_base::permissions::MemberId;
 use tilo_ui_base::presence::*;
 
@@ -211,7 +211,7 @@ tilo_test_env::scenario! {
     // Peers publish at ~30 Hz; a pointer painted raw steps on a faster
     // display. Each new sample is glided to over the gap since the last.
     {
-        let t0 = crate::time::now();
+        let t0 = tilo_process_services::time::now();
         let workspace = PresenceKey::Workspace { id: "r".into() };
         let peer = MemberId::person("peer@7");
         let gap = Duration::from_millis(33);
@@ -289,7 +289,7 @@ tilo_test_env::scenario! {
     // A pointer anchored to a tile is re-placed, under the instant it was
     // heard, every time that tile moves: it rides the tile, glide and all.
     {
-        let t0 = crate::time::now();
+        let t0 = tilo_process_services::time::now();
         let workspace = PresenceKey::Workspace { id: "r".into() };
         let peer = MemberId::person("peer@7");
         let gap = Duration::from_millis(40);
@@ -321,7 +321,7 @@ tilo_test_env::scenario! {
     // is heard again it appears where it is rather than gliding from where
     // it was last seen seconds ago.
     {
-        let t0 = crate::time::now();
+        let t0 = tilo_process_services::time::now();
         let workspace = PresenceKey::Workspace { id: "r".into() };
         let peer = MemberId::person("peer@7");
         let mut ctx = PresenceCtx::default();
@@ -360,7 +360,7 @@ tilo_test_env::scenario! {
 
     phase a_quiet_pointer_fades_out_just_before_it_is_retired;
     {
-        let t0 = crate::time::now();
+        let t0 = tilo_process_services::time::now();
         let workspace = PresenceKey::Workspace { id: "r".into() };
         let peer = MemberId::person("peer@7");
         let mut ctx = PresenceCtx::default();

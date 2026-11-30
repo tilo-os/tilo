@@ -22,8 +22,8 @@ use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, CatalogueRow, Pending,
     application_provider, application_provider_resource, provider_workspace,
 };
+use tilo_process_services::time::Instant;
 use ui::search::system::ResourceKind;
-use ui::time::Instant;
 
 use crate::model::{Hit, InvokeTarget, Source, Target};
 use crate::rank;
@@ -165,7 +165,7 @@ impl Source for HostActions {
         }
         *asked = Asked {
             needle: needle.to_owned(),
-            at: Some(ui::time::now()),
+            at: Some(tilo_process_services::time::now()),
             rows: None,
             fresh: false,
         };
@@ -207,9 +207,9 @@ impl Source for HostActions {
     fn waiting(&self) -> bool {
         let asked = self.asked();
         asked.rows.is_none()
-            && asked
-                .at
-                .is_some_and(|at| ui::time::now().saturating_duration_since(at) < PATIENCE)
+            && asked.at.is_some_and(|at| {
+                tilo_process_services::time::now().saturating_duration_since(at) < PATIENCE
+            })
     }
 }
 

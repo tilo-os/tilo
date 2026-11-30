@@ -192,7 +192,7 @@ fn an_agents_written_text_glows_on_exactly_those_characters() {
                 start: bytes.0,
                 end: bytes.1,
             },
-            tilo_ui::time::now(),
+            tilo_process_services::time::now(),
         );
         true
     });
@@ -204,8 +204,8 @@ fn an_agents_written_text_glows_on_exactly_those_characters() {
 
     let mut agent_frame = note_frame(text);
     let event = written_interaction(start, end);
-    let at = tilo_ui::time::now()
-        .checked_sub(tilo_ui::time::Duration::from_secs(1))
+    let at = tilo_process_services::time::now()
+        .checked_sub(tilo_process_services::time::Duration::from_secs(1))
         .expect("the clock is later than a second ago");
     let mut label = String::new();
     agent_frame.update_presence(|presence| {
@@ -259,8 +259,8 @@ fn an_agent_writing_wears_one_tag_at_its_caret() {
     let key = tilo_rich_edit::block_editor::block_presence_key("b1c2d3e4");
     let mut frame = note_frame(text);
     let event = written_interaction(4, 9);
-    let at = tilo_ui::time::now()
-        .checked_sub(tilo_ui::time::Duration::from_secs(1))
+    let at = tilo_process_services::time::now()
+        .checked_sub(tilo_process_services::time::Duration::from_secs(1))
         .expect("the clock is later than a second ago");
     frame.update_presence(|presence| {
         presence

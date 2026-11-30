@@ -28,7 +28,6 @@
 
 use super::*;
 use crate::app::{AppSurface, SurfaceDamage};
-use crate::time::testing::with_monotonic_time;
 use crate::widget::data_table::{ColumnDef, ColumnWidth, DataTable};
 use crate::widget::{
     CodeEditor, Column, ListRow, ScrollRegion, Scrollable, Text, TreeMarks, VecListModel,
@@ -36,6 +35,7 @@ use crate::widget::{
 };
 use std::collections::HashMap;
 use std::rc::Rc;
+use tilo_process_services::time::testing::with_monotonic_time;
 use vello::kurbo::Rect;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -340,7 +340,7 @@ fn a_glide_places_the_rows_it_copies() {
         out.1.expect("the column shows a row").0
     };
     let (mut app, mut scene, mut damage) = shown(column(2000));
-    let start = crate::time::now();
+    let start = tilo_process_services::time::now();
     let at = |frame: u64| start + std::time::Duration::from_nanos(frame * FRAME_NS);
     let mut tick = 0;
     for _ in 0..8 {

@@ -76,7 +76,7 @@ pub struct HeaderBar {
     pub menu_requested: Rc<RefCell<bool>>,
     pub viewport: Rect,
     pub rect: Rect,
-    pub last_press: Option<tilo_ui::time::Instant>,
+    pub last_press: Option<tilo_process_services::time::Instant>,
     pub swallow_release: bool,
 
     /// Input or a new document value changed what this widget paints: it repaints once, and rests after
@@ -268,7 +268,7 @@ impl HeaderBar {
     /// A press on the bar that no control took: a double press maximizes, a single one lets the
     /// compositor move the window.
     fn press_empty_area(&mut self) {
-        let now = tilo_ui::time::now();
+        let now = tilo_process_services::time::now();
         let double = self
             .last_press
             .is_some_and(|last| now.duration_since(last) <= DOUBLE_PRESS);

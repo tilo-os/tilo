@@ -12,10 +12,10 @@ use tilo_sort::CompactSort as _;
 use automerge::transaction::Transactable;
 use automerge::{AutoCommit, ChangeHash, ReadDoc as _};
 use collab_types::ArtifactKind;
+use tilo_process_services::time::SystemTime;
 use tilo_ui_base::widget::HistoryEntryId;
 use ui::history_source::{AuthorDirectory, HistoryLog, HistorySource};
 use ui::resource::ResourceType;
-use ui::time::SystemTime;
 use ui::widget::HistoryEntry;
 
 use super::ActivityTree;
@@ -700,9 +700,9 @@ fn made_at(entry: &HistoryEntry) -> SystemTime {
             .map(|since| since.as_secs())
             .ok()
     };
-    match at_ms
-        .and_then(|ms| SystemTime::UNIX_EPOCH.checked_add(ui::time::Duration::from_millis(ms)))
-    {
+    match at_ms.and_then(|ms| {
+        SystemTime::UNIX_EPOCH.checked_add(tilo_process_services::time::Duration::from_millis(ms))
+    }) {
         Some(at) if second(at) == second(entry.timestamp) => at.max(entry.timestamp),
         _ => entry.timestamp,
     }

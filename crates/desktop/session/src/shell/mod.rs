@@ -805,7 +805,7 @@ impl Shell {
 
     /// Wake every part at the instant the shell has something to draw of its own (the switcher's
     /// panel coming up while Alt is held), so nothing draws or polls in between.
-    pub(crate) fn follow_deadline(&self, also: Option<ui::time::Instant>) {
+    pub(crate) fn follow_deadline(&self, also: Option<tilo_process_services::time::Instant>) {
         let deadline = match (self.lists.next_deadline(), also) {
             (Some(listed), Some(also)) => Some(listed.min(also)),
             (listed, also) => listed.or(also),

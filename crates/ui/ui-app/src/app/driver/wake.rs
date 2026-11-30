@@ -15,7 +15,7 @@ pub enum OwedSettle {
 
 impl Driver {
     /// Run the frame an action asks for, then frames as an idle live window does until every
-    /// reply the app is owed ([`crate::wake::WakeHandle::owe`]) has landed and a frame took it
+    /// reply the app is owed ([`tilo_process_services::wake::WakeHandle::owe`]) has landed and a frame took it
     /// up: what the action caused off the UI thread (a worker's answer the app asked for in reply
     /// to it) is applied before the action answers, so its effects are the action's and not the
     /// next one's. Waits for wakes, never polls.
@@ -80,7 +80,7 @@ impl Driver {
             || schedule.needs_animation_frame
             || schedule
                 .next_wake_deadline
-                .is_some_and(|wake| wake <= crate::time::now())
+                .is_some_and(|wake| wake <= tilo_process_services::time::now())
     }
 }
 
@@ -159,7 +159,7 @@ mod tests {
             }
             let (release, check) = mpsc::channel::<()>();
             let (answer, landed) = mpsc::channel();
-            let wake = crate::wake::WakeHandle::new();
+            let wake = tilo_process_services::wake::WakeHandle::new();
             std::thread::spawn(move || {
                 let _ = check.recv();
                 let _ = answer.send(7);
@@ -281,8 +281,8 @@ mod tests {
                 return;
             }
             let (release, check) = mpsc::channel::<()>();
-            let (answer, landed) = crate::wake::waking_channel();
-            let owed = crate::wake::WakeHandle::new().owe();
+            let (answer, landed) = tilo_process_services::wake::waking_channel();
+            let owed = tilo_process_services::wake::WakeHandle::new().owe();
             std::thread::spawn(move || {
                 let _ = check.recv();
                 let _ = answer.send(7);

@@ -14,16 +14,16 @@ extern crate runtime_dylib;
 #[cfg(feature = "thin")]
 pub use tilo_highlight_grammars;
 
-/// The entry the toolkit opens (`tilo_highlight::ENGINE_ENTRY`): the grammar
-/// set, its type checked here against `tilo_highlight::GrammarsEntry`.
+/// The entry the toolkit opens (`tilo_highlight_grammars::ENGINE_ENTRY`): the grammar
+/// set, its type checked here against `tilo_highlight_grammars::GrammarsEntry`.
 #[cfg(feature = "thin")]
 #[unsafe(no_mangle)]
-pub fn tilo_highlight_engine_entry() -> &'static dyn tilo_highlight::Grammars {
+pub fn tilo_highlight_engine_entry() -> &'static dyn tilo_highlight_grammars::Grammars {
     tilo_highlight_grammars::grammars()
 }
 
 #[cfg(feature = "thin")]
-const _: tilo_highlight::GrammarsEntry = tilo_highlight_engine_entry;
+const _: tilo_highlight_grammars::GrammarsEntry = tilo_highlight_engine_entry;
 
 /// The engine's self-check ([`self_check`]) for its check binary, by the
 /// unmangled name the binary links: the toolkit opens this library rather than
@@ -51,7 +51,7 @@ pub extern "C-unwind" fn tilo_highlight_engine_check() -> bool {
 /// and runs against the runtime it ships with.
 #[cfg(feature = "thin")]
 fn self_check() -> Result<String, String> {
-    use tilo_highlight::TokenKind;
+    use tilo_highlight_grammars::TokenKind;
 
     let grammars = tilo_highlight_engine_entry();
     let rust = grammars

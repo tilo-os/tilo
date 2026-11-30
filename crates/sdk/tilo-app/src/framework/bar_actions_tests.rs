@@ -4,7 +4,7 @@
 
 use super::*;
 use tilo_resource::{Model, Resource, resource};
-use ui_core::window_toolbar::{ToolbarAction, ToolbarEvent};
+use ui_app::window_toolbar::{ToolbarAction, ToolbarEvent};
 
 #[derive(Model, Default, Debug, Clone)]
 pub struct Counter {

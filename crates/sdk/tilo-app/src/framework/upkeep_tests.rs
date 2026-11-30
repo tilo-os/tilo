@@ -6,13 +6,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use tilo_ui_base::{widget::capability::capability, widget::capability::capability_mut};
-use ui_core::automerge::{AutoCommit, ROOT};
+use ui_app::automerge::{AutoCommit, ROOT};
 
 use super::*;
 
 /// `upkeep` around a plain container, as a view returns it.
 fn kept(upkeep: Upkeep) -> Element {
-    super::upkeep(upkeep, Box::new(ui_core::widget::Container::new()))
+    super::upkeep(upkeep, Box::new(ui_app::widget::Container::new()))
 }
 
 tilo_test_env::scenario! {
@@ -23,7 +23,7 @@ tilo_test_env::scenario! {
         let synced = Rc::new(Cell::new(0));
         let busy = Rc::new(Cell::new(false));
         let presented = Rc::new(Cell::new(0));
-        let due = ui_core::time::now();
+        let due = ui_app::time::now();
         let (counted, working, waiting, drawn) = (
             Rc::clone(&synced),
             Rc::clone(&busy),

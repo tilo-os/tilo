@@ -56,8 +56,8 @@ tilo_test_env::scenario! {
             assert!(editor.needs_animation_frame());
             editor.copied_code_feedback = Some((
                 id,
-                ui::time::now()
-                    .checked_sub(ui::time::Duration::from_secs(3))
+                tilo_process_services::time::now()
+                    .checked_sub(tilo_process_services::time::Duration::from_secs(3))
                     .expect("three seconds is within Instant's representable past"),
             ));
             editor.draw(&mut tilo_ui_base::DrawCtx::new(&mut Scene::new(), Affine::IDENTITY, &mut text, &theme, PresenceCtx::empty().draw_env()));

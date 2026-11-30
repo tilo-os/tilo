@@ -451,7 +451,7 @@ fn pointer_moves(app: &mut tilo_app::App) -> (f64, usize) {
 }
 
 /// One host frame of an app shown in a region of the host's scene, as
-/// `ui_core::app::EmbeddedApp` runs it: up to three app frames until it is
+/// `ui_app::app::EmbeddedApp` runs it: up to three app frames until it is
 /// at rest, then the accessibility tree the host's walk reads.
 fn host_frame(app: &mut tilo_app::App) {
     for _ in 0..3 {

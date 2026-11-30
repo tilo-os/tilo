@@ -61,7 +61,7 @@ impl App {
             if targets.len() == MAX_TARGETS {
                 break;
             }
-            if described.role() == crate::accesskit::Role::Window || described.is_hidden() {
+            if described.role() == tilo_ui_base::accesskit::Role::Window || described.is_hidden() {
                 continue;
             }
             // A control is known by its name, or — where it invokes an app action or edits a
@@ -74,10 +74,10 @@ impl App {
             // region it names says what stands there (the map of the world, a board).
             let says = matches!(
                 described.role(),
-                crate::accesskit::Role::Label
-                    | crate::accesskit::Role::Paragraph
-                    | crate::accesskit::Role::Heading
-                    | crate::accesskit::Role::Group
+                tilo_ui_base::accesskit::Role::Label
+                    | tilo_ui_base::accesskit::Role::Paragraph
+                    | tilo_ui_base::accesskit::Role::Heading
+                    | tilo_ui_base::accesskit::Role::Group
             );
             let name = described
                 .label()
@@ -183,7 +183,10 @@ impl App {
                 // a list item's selected one: both mean the same to a caller, that this control
                 // is the chosen one.
                 selected: described.is_selected().unwrap_or(false)
-                    || matches!(described.toggled(), Some(crate::accesskit::Toggled::True)),
+                    || matches!(
+                        described.toggled(),
+                        Some(tilo_ui_base::accesskit::Toggled::True)
+                    ),
             });
         }
         for said in words {
@@ -231,7 +234,7 @@ impl App {
         // listed, so a description padded around its text still presses. What
         // it does names it on its own: the role is the caller's reading of it,
         // and a control that does one thing is the one control.
-        let shows = |described: &crate::accesskit::Node| {
+        let shows = |described: &tilo_ui_base::accesskit::Node| {
             let known = if let Some(identity) = identity {
                 described.author_id() == Some(identity)
             } else {
@@ -241,7 +244,8 @@ impl App {
                 // them is a press on the field itself.
                 let shows_words = matches!(
                     described.role(),
-                    crate::accesskit::Role::TextInput | crate::accesskit::Role::MultilineTextInput
+                    tilo_ui_base::accesskit::Role::TextInput
+                        | tilo_ui_base::accesskit::Role::MultilineTextInput
                 ) && [described.description(), described.value()]
                     .into_iter()
                     .flatten()
@@ -254,13 +258,16 @@ impl App {
         // action palette it lists but does not draw. The one a person sees is the
         // one drawn largest, as a menu item is read; a control drawn nowhere is
         // pressed only where it is the only one.
-        let nodes: Vec<(crate::accesskit::NodeId, crate::accesskit::Node)> = self
+        let nodes: Vec<(
+            tilo_ui_base::accesskit::NodeId,
+            tilo_ui_base::accesskit::Node,
+        )> = self
             .build_a11y_tree_update(1.0)
             .nodes
             .into_iter()
             .filter(|(_, described)| shows(described))
             .collect();
-        let area = |described: &crate::accesskit::Node| {
+        let area = |described: &tilo_ui_base::accesskit::Node| {
             described.bounds().map_or(0.0, |bounds| {
                 let drawn = bounds.x1 > bounds.x0 && bounds.y1 > bounds.y0;
                 if drawn {
@@ -270,7 +277,10 @@ impl App {
                 }
             })
         };
-        let largest = |candidates: &[(crate::accesskit::NodeId, crate::accesskit::Node)]| {
+        let largest = |candidates: &[(
+            tilo_ui_base::accesskit::NodeId,
+            tilo_ui_base::accesskit::Node,
+        )]| {
             candidates
                 .iter()
                 .max_by(|left, right| area(&left.1).total_cmp(&area(&right.1)))
@@ -280,10 +290,11 @@ impl App {
             // A field and the button that saves it share the identity of the action they serve:
             // the button runs it, and pressing what a control does is the button's, where the
             // field answers only where no other control does.
-            let editing = |described: &crate::accesskit::Node| {
+            let editing = |described: &tilo_ui_base::accesskit::Node| {
                 matches!(
                     described.role(),
-                    crate::accesskit::Role::TextInput | crate::accesskit::Role::MultilineTextInput
+                    tilo_ui_base::accesskit::Role::TextInput
+                        | tilo_ui_base::accesskit::Role::MultilineTextInput
                 )
             };
             let running: Vec<_> = nodes
@@ -508,7 +519,7 @@ impl App {
 /// press or a reader's point lands. `None` when the bounds are no rectangle, or no part of it is
 /// on the window at all.
 #[cfg(feature = "native")]
-fn pressed_area(bounds: crate::accesskit::Rect) -> Option<crate::accesskit::Rect> {
+fn pressed_area(bounds: tilo_ui_base::accesskit::Rect) -> Option<tilo_ui_base::accesskit::Rect> {
     if !(bounds.x0.is_finite()
         && bounds.y0.is_finite()
         && bounds.x1.is_finite()
@@ -518,7 +529,7 @@ fn pressed_area(bounds: crate::accesskit::Rect) -> Option<crate::accesskit::Rect
     {
         return None;
     }
-    let inside = crate::accesskit::Rect {
+    let inside = tilo_ui_base::accesskit::Rect {
         x0: bounds.x0.max(0.0),
         y0: bounds.y0.max(0.0),
         x1: bounds.x1,
@@ -535,7 +546,7 @@ mod pressed_area_tests {
     fn a_control_reaches_no_further_than_the_window_it_stands_on() {
         // A list row inset to its page's margin: its background starts eight points left of the
         // window, where the window's edge is what a press can reach.
-        let row = crate::accesskit::Rect {
+        let row = tilo_ui_base::accesskit::Rect {
             x0: -8.0,
             y0: 157.0,
             x1: 1288.0,
@@ -543,7 +554,7 @@ mod pressed_area_tests {
         };
         assert_eq!(
             pressed_area(row),
-            Some(crate::accesskit::Rect {
+            Some(tilo_ui_base::accesskit::Rect {
                 x0: 0.0,
                 y0: 157.0,
                 x1: 1288.0,
@@ -552,7 +563,7 @@ mod pressed_area_tests {
         );
         // A control fully past the window's edge, or none at all, is nothing to press.
         assert_eq!(
-            pressed_area(crate::accesskit::Rect {
+            pressed_area(tilo_ui_base::accesskit::Rect {
                 x0: -20.0,
                 y0: -10.0,
                 x1: -8.0,
@@ -561,7 +572,7 @@ mod pressed_area_tests {
             None
         );
         assert_eq!(
-            pressed_area(crate::accesskit::Rect {
+            pressed_area(tilo_ui_base::accesskit::Rect {
                 x0: 4.0,
                 y0: 6.0,
                 x1: 4.0,
@@ -570,7 +581,7 @@ mod pressed_area_tests {
             None
         );
         assert_eq!(
-            pressed_area(crate::accesskit::Rect {
+            pressed_area(tilo_ui_base::accesskit::Rect {
                 x0: f64::NAN,
                 y0: 0.0,
                 x1: 8.0,

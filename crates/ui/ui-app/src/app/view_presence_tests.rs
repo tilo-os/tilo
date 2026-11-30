@@ -519,9 +519,11 @@ fn someone_an_app_carries_in_types_by_their_name_in_a_rust_window() {
     let mut app = app_with_root(ViewRoot::new());
     let typing = |app: &App| {
         let presence = app.presence_ctx();
-        (presence.composing_at(&key, crate::time::now()).iter())
-            .map(|member| presence.display_name(member))
-            .collect::<Vec<_>>()
+        (presence
+            .composing_at(&key, tilo_process_services::time::now())
+            .iter())
+        .map(|member| presence.display_name(member))
+        .collect::<Vec<_>>()
     };
     tilo_test_env::wait_until("Dana typing in the window", || {
         for event in broker.poll() {

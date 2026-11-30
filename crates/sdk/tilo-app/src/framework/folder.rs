@@ -18,10 +18,10 @@ use fs_protocol::files::{FileDocumentId, TreeChunk};
 use fs_protocol::tree::{
     FILES_APP, FilesTree, Tree, TreeChunks, chunk_document_id, document_id, listed_chunks,
 };
-use ui_core::automerge::AutoCommit;
-use ui_core::history_mode::folder::{FolderHistorySource, FolderVersions};
-use ui_core::history_source::folder::{FolderChange, FolderChunks};
-use ui_core::history_source::verbs::HistoryEdit;
+use ui_app::automerge::AutoCommit;
+use ui_app::history_mode::folder::{FolderHistorySource, FolderVersions};
+use ui_app::history_source::folder::{FolderChange, FolderChunks};
+use ui_app::history_source::verbs::HistoryEdit;
 
 use super::People;
 use super::settings::ViewStorage;
@@ -55,7 +55,7 @@ impl WorkspaceFolder {
 impl FolderVersions for WorkspaceFolder {
     fn folder_changes(&self, file: Option<FileDocumentId>) -> Vec<FolderChange> {
         let authors = self.people.registry();
-        ui_core::history_source::folder::changes(self, &authors, file)
+        ui_app::history_source::folder::changes(self, &authors, file)
     }
 
     /// Decided as a call that may take back anything the tree takes: undo and restore write

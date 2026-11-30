@@ -1206,7 +1206,7 @@ pub fn search(
 mod tests {
     use super::*;
     use std::sync::Mutex;
-    use ui::time::Duration;
+    use tilo_process_services::time::Duration;
 
     /// A search that waits for its sources is the freeze the desktop had (2026-11-13): a source
     /// that reads a disk, a mailbox or a service can take seconds, and a pass that waits for one
@@ -2029,9 +2029,9 @@ mod tests {
 
     /// One frame of the stream, and how long it took.
     fn frame(stream: &mut SearchStream, all: &[&dyn Source], workers: &SearchWorkers) -> Duration {
-        let started = ui::time::now();
+        let started = tilo_process_services::time::now();
         stream.resume(all, workers, &|_| 0.0);
-        ui::time::now().saturating_duration_since(started)
+        tilo_process_services::time::now().saturating_duration_since(started)
     }
 
     /// "alacritty" into the search: a source that takes two seconds never
@@ -2072,7 +2072,7 @@ mod tests {
         // Every frame while it is still out returns at once, however long
         // the source takes.
         let mut frames = 0;
-        let typing = ui::time::now() + Duration::from_secs(15);
+        let typing = tilo_process_services::time::now() + Duration::from_secs(15);
         while !slow.answered() {
             let took = frame(&mut stream, &all, &workers);
             assert!(
@@ -2081,14 +2081,14 @@ mod tests {
             );
             frames += 1;
             assert!(
-                ui::time::now() < typing,
+                tilo_process_services::time::now() < typing,
                 "a frame never waits the source out"
             );
             std::thread::sleep(Duration::from_millis(5));
         }
         // Its rows join once it answered.
-        let deadline = ui::time::now() + Duration::from_secs(10);
-        while stream.pending() && ui::time::now() < deadline {
+        let deadline = tilo_process_services::time::now() + Duration::from_secs(10);
+        while stream.pending() && tilo_process_services::time::now() < deadline {
             frame(&mut stream, &all, &workers);
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -2123,8 +2123,8 @@ mod tests {
             "the first needle is still being worked out"
         );
         let mut newer = search_stream("alac", &all, 0, &workers, &|_| 0.0);
-        let deadline = ui::time::now() + Duration::from_secs(10);
-        while newer.pending() && ui::time::now() < deadline {
+        let deadline = tilo_process_services::time::now() + Duration::from_secs(10);
+        while newer.pending() && tilo_process_services::time::now() < deadline {
             frame(&mut newer, &all, &workers);
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -2232,9 +2232,9 @@ mod tests {
             // Every source is asked on a worker: the frame that types only
             // hands them over and collects what already arrived.
             let workers = SearchWorkers::default();
-            let started = ui::time::now();
+            let started = tilo_process_services::time::now();
             let _stream = search_stream(&needle, &refs, 12, &workers, &|_| 0.0);
-            let took = ui::time::now().saturating_duration_since(started);
+            let took = tilo_process_services::time::now().saturating_duration_since(started);
             // The frame that typed never holds the rows of the index: the
             // four sources are out on the workers, and the frame returns
             // with whatever had already arrived, usually nothing.
@@ -2290,8 +2290,8 @@ mod tests {
         let mut stream = search_stream("12*7", &sources, 0, &workers, &|_| 0.0);
         // The frames until both answered: an answer that comes back a frame
         // later is still in the frame that shows it, ahead of the web row.
-        let deadline = ui::time::now() + Duration::from_secs(10);
-        while stream.pending() && ui::time::now() < deadline {
+        let deadline = tilo_process_services::time::now() + Duration::from_secs(10);
+        while stream.pending() && tilo_process_services::time::now() < deadline {
             stream.resume(&sources, &workers, &|_| 0.0);
             std::thread::sleep(Duration::from_millis(1));
         }

@@ -6,7 +6,7 @@ tilo_test_env::scenario! {
     phase pointer_broadcast_throttle_checks_by_gap_and_resets_on_scope;
     {
         {
-            let now = crate::time::now();
+            let now = tilo_process_services::time::now();
             assert!(pointer_broadcast_allowed(
                 None,
                 now,
@@ -15,7 +15,7 @@ tilo_test_env::scenario! {
         }
 
         {
-            let t0 = crate::time::now();
+            let t0 = tilo_process_services::time::now();
             let t1 = t0 + Duration::from_millis(10);
             assert!(!pointer_broadcast_allowed(
                 Some(t0),
@@ -27,7 +27,7 @@ tilo_test_env::scenario! {
         {
             // Exactly at the gap boundary is allowed — strict `>` would
             // accumulate single-ms drift under a sawtooth wakeup schedule.
-            let t0 = crate::time::now();
+            let t0 = tilo_process_services::time::now();
             assert!(pointer_broadcast_allowed(
                 Some(t0),
                 t0 + Duration::from_millis(33),
@@ -44,7 +44,7 @@ tilo_test_env::scenario! {
             let state = State::new();
             let root = Box::new(crate::widget::Text::new("t"));
             let mut app = App::new(state, root);
-            app.presence.last_pointer_broadcast = Some(crate::time::now());
+            app.presence.last_pointer_broadcast = Some(tilo_process_services::time::now());
             app.set_presence_broadcast_scope(Some(PresenceKey::Workspace { id: "home".into() }));
             assert!(
                 app.presence.last_pointer_broadcast.is_none(),

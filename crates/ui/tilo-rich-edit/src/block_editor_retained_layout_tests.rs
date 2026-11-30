@@ -1080,9 +1080,9 @@ tilo_test_env::scenario! {
     // asks for no frame and sets no wake until something moves again.
     {
         use super::handle_reveal::HANDLE_HOLD;
-        use ui::time::testing::with_monotonic_time;
-        let t0 = ui::time::now();
-        let at = |ms: u64| t0 + ui::time::Duration::from_millis(ms);
+        use tilo_process_services::time::testing::with_monotonic_time;
+        let t0 = tilo_process_services::time::now();
+        let at = |ms: u64| t0 + tilo_process_services::time::Duration::from_millis(ms);
         let mut fixture = with_monotonic_time(at(0), || RetainedEditor::new(480.0, 1.0, false));
         let quiet = |fixture: &RetainedEditor| {
             !fixture.editor.needs_redraw()
@@ -1161,9 +1161,9 @@ tilo_test_env::scenario! {
     // for none once the fade is over, so it cannot keep the window spinning.
     {
         use super::handle_reveal::HANDLE_HOLD;
-        use ui::time::testing::with_monotonic_time;
-        let t0 = ui::time::now();
-        let at = |ms: u64| t0 + ui::time::Duration::from_millis(ms);
+        use tilo_process_services::time::testing::with_monotonic_time;
+        let t0 = tilo_process_services::time::now();
+        let at = |ms: u64| t0 + tilo_process_services::time::Duration::from_millis(ms);
         let mut fixture = with_monotonic_time(at(0), || RetainedEditor::new(480.0, 1.0, false));
         let over_text = fixture.editor.blocks[1].line.get_rect().center();
         with_monotonic_time(at(0), || {

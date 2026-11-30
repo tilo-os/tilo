@@ -4,7 +4,7 @@
 //! takes reactions to itself, and a framework window showing it offers them
 //! where the window's other system controls are: at the end of its bar, a
 //! pill per emoji and an add button that opens the shared emoji picker
-//! ([`ui_core::window_toolbar::show_reactions`]). No app wires it; holding
+//! ([`ui_app::window_toolbar::show_reactions`]). No app wires it; holding
 //! the field is the whole opt-in.
 //!
 //! The bar shows them while the record is shared with someone else, or
@@ -20,7 +20,7 @@
 
 use tilo_resource::Segment;
 use tilo_resource::reactions::record_reactions;
-use ui_core::window_toolbar::{ToolbarReaction, ToolbarReactions, show_reactions};
+use ui_app::window_toolbar::{ToolbarReaction, ToolbarReactions, show_reactions};
 
 use super::People;
 use super::dispatch::DispatchCore;
@@ -49,7 +49,7 @@ impl ReactionsIndicator {
     /// On every sync of the window: run the reactions pressed in the bar,
     /// then show the record's reactions as they stand.
     pub(crate) fn sync(&mut self, input: &ReactionsInput<'_>) {
-        let presses = ui_core::window_toolbar::take_reaction_presses();
+        let presses = ui_app::window_toolbar::take_reaction_presses();
         let Some((key, reactions)) = input
             .table
             .and_then(|table| record_reactions(table, input.state))
@@ -107,7 +107,7 @@ fn shown(
                 .filter(|reactor| {
                     reactor.persona.is_some() || me.is_none_or(|me| reactor.by != *me)
                 })
-                .take(ui_core::window_toolbar::MAX_REACTOR_NAMES)
+                .take(ui_app::window_toolbar::MAX_REACTOR_NAMES)
                 .map(|reactor| {
                     reactor
                         .name

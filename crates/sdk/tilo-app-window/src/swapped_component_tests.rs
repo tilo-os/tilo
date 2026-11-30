@@ -4,11 +4,11 @@
 //! person saw, never from a ghost behind it; reduced motion lands it on the next frame.
 
 use super::*;
+use tilo_process_services::time::testing::with_monotonic_time as clock;
+use tilo_process_services::time::{Duration, Instant};
 use tilo_render_protocol::patch::{Patch, local};
 use tilo_ui_base::tokens::MotionSource;
 use tilo_ui_window_widgets::Swapped;
-use ui::time::testing::with_monotonic_time as clock;
-use ui::time::{Duration, Instant};
 
 /// A view of a `ui.Swapped` that says it shows `shown` and holds a line of `words` in it, keyed by
 /// what it shows: the same nodes a view's two branches make.
@@ -235,7 +235,7 @@ fn well_place(widget: &dyn Widget) -> Option<String> {
 
 #[test]
 fn a_windows_well_is_kept_under_the_well_that_comes_and_then_let_go() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut shown = Shown::open_view(&well_view("p-1"), false, start);
     assert_eq!(
         well_place(shown.swapped().current()),
@@ -274,7 +274,7 @@ const FRAME: Duration = Duration::from_millis(16);
 
 #[test]
 fn a_change_of_what_the_view_shows_keeps_the_one_it_showed_under_the_new_one() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut shown = Shown::open("a", "first", false, start);
     shown.change(start, MotionSource::Pointer, swap("b", "second"));
     let midway = start + FRAME;
@@ -321,7 +321,7 @@ fn a_change_of_what_the_view_shows_keeps_the_one_it_showed_under_the_new_one() {
 
 #[test]
 fn a_second_change_mid_fade_goes_from_the_content_the_person_saw() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut shown = Shown::open("a", "first", false, start);
     shown.change(start, MotionSource::Pointer, swap("b", "second"));
     shown.frame(start + FRAME);
@@ -353,7 +353,7 @@ fn a_second_change_mid_fade_goes_from_the_content_the_person_saw() {
 
 #[test]
 fn reduced_motion_lands_the_swap_without_a_fade() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut shown = Shown::open("a", "first", true, start);
     shown.change(start, MotionSource::Pointer, swap("b", "second"));
     shown.frame(start + FRAME);
@@ -369,7 +369,7 @@ fn reduced_motion_lands_the_swap_without_a_fade() {
 /// inside the content in front does not fade the whole of it.
 #[test]
 fn naming_another_thing_with_the_same_content_swaps_nothing() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut shown = Shown::open("a", "first", false, start);
     shown.change(
         start,

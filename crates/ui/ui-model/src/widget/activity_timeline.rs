@@ -1,8 +1,8 @@
 //! `ActivityTimeline` — the history pane, grouped.
 
 use std::collections::{HashMap, HashSet};
+use tilo_process_services::time::SystemTime;
 use tilo_sort::CompactSort as _;
-use tilo_ui::time::SystemTime;
 use tilo_ui_base::num::f64_of_usize;
 use tilo_ui_base::{i18n::widget_format, i18n::widget_text};
 use tilo_ui_controls::widget::ChipLead;
@@ -21,7 +21,7 @@ use crate::widget::history_face::{EntryFace, HistoryEntryPresenter};
 use crate::widget::history_group::{
     GroupNameRequest, GroupingConfig, HistoryGroup, NamedRange, group_entries,
 };
-use tilo_ui::widget::name_field::{NameField, NameFieldOutcome, fit as fit_text};
+use tilo_ui::widget::editable_label::{NameField, NameFieldOutcome, fit as fit_text};
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
@@ -457,7 +457,7 @@ impl ActivityTimeline {
             on_undo_band: None,
             on_name_group: None,
             now_override: None,
-            read_at: tilo_ui::time::wall(),
+            read_at: tilo_process_services::time::wall(),
             times_change_at: None,
             newest_first: true,
             strip_chips: Vec::new(),
@@ -1592,7 +1592,7 @@ impl ActivityTimeline {
 
     /// Read the clock again when a time its rows say is due to read differently: whether it was.
     pub(super) fn follow_clock(&mut self) -> bool {
-        let now = tilo_ui::time::wall();
+        let now = tilo_process_services::time::wall();
         if self.now_override.is_some() || self.times_change_at.is_none_or(|due| due > now) {
             return false;
         }

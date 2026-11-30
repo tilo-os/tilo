@@ -575,7 +575,8 @@ impl ShellSurface for AppProcess {
         if self.wants || self.app.wake_pending() {
             return Some(std::time::Instant::now());
         }
-        self.app.surface_next_frame(ui::time::now())
+        self.app
+            .surface_next_frame(tilo_process_services::time::now())
     }
 
     fn phase(&self) -> &'static str {
@@ -586,7 +587,7 @@ impl ShellSurface for AppProcess {
         if self.api.has_queued() {
             self.serve_api();
         }
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         let due = self.app.surface_next_frame(now).is_some_and(|at| at <= now);
         if !(self.wants || self.surface.redraw.replace(false) || self.app.wake_pending() || due) {
             return false;

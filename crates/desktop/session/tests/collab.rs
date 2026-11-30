@@ -209,8 +209,8 @@ fn done_by(sync: &Client, tiles: &[tilo_live::presence::Tile]) -> Vec<(u64, f64,
         tiles,
         &mut chats,
         &presence,
-        ui::time::Instant::now(),
-        ui::time::unix_now_ms() as f64,
+        tilo_process_services::time::Instant::now(),
+        tilo_process_services::time::unix_now_ms() as f64,
         tilo_ui_base::tokens::EffectiveMotion::default(),
     );
     pointers

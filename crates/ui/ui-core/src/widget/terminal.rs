@@ -35,7 +35,8 @@ mod component;
 pub use component::TerminalProps;
 
 /// How long the bell's flash stays on screen.
-const BELL_FLASH: crate::time::Duration = crate::time::Duration::from_millis(140);
+const BELL_FLASH: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_millis(140);
 
 /// What a grid reports to the app that shows it, each as an event of the component.
 #[derive(Default)]
@@ -91,7 +92,7 @@ pub struct Terminal {
     /// Where the last press was, how many times in a row, and when: a double or triple press
     /// selects the word or the line.
     presses: u8,
-    pressed_at: Option<crate::time::Instant>,
+    pressed_at: Option<tilo_process_services::time::Instant>,
     pointer: Point,
     placement_images: Option<tilo_ui_base::image_store::ImageStore>,
     placements: Vec<Placement>,
@@ -101,7 +102,7 @@ pub struct Terminal {
     copy_on_select: bool,
     bell_flash: bool,
     allow_clipboard: bool,
-    bell_at: Option<crate::time::Instant>,
+    bell_at: Option<tilo_process_services::time::Instant>,
     reduce_motion: bool,
     event_cursor: u64,
     events: GridEvents,
@@ -329,7 +330,7 @@ impl Terminal {
                 }
                 SessionEvent::Bell => {
                     if self.bell_flash {
-                        self.bell_at = Some(crate::time::now());
+                        self.bell_at = Some(tilo_process_services::time::now());
                     }
                     self.fired(&self.events.rung, String::new());
                 }
@@ -356,8 +357,9 @@ impl Terminal {
     }
 
     fn bell_flashing(&self) -> bool {
-        self.bell_at
-            .is_some_and(|at| crate::time::now().saturating_duration_since(at) < BELL_FLASH)
+        self.bell_at.is_some_and(|at| {
+            tilo_process_services::time::now().saturating_duration_since(at) < BELL_FLASH
+        })
     }
 
     fn rows_fit(&self) -> usize {
@@ -540,9 +542,10 @@ impl Terminal {
                     *ctx.handled = true;
                     return;
                 }
-                let now = crate::time::now();
+                let now = tilo_process_services::time::now();
                 let quickly = self.pressed_at.is_some_and(|then| {
-                    now.saturating_duration_since(then) < crate::time::Duration::from_millis(400)
+                    now.saturating_duration_since(then)
+                        < tilo_process_services::time::Duration::from_millis(400)
                 });
                 self.presses = if quickly {
                     (self.presses + 1).min(3)
@@ -1232,7 +1235,7 @@ impl Widget for Terminal {
         }
     }
 
-    fn next_wake_deadline(&self) -> Option<crate::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         self.bell_at
             .map(|at| at + BELL_FLASH)
             .into_iter()

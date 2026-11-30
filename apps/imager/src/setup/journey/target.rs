@@ -5,10 +5,12 @@ use std::path::Path;
 use std::sync::mpsc::TryRecvError;
 
 use hardware_report::{MAX_REPORT_BYTES, ReportSource, SupportReport};
+use tilo_process_services::portal::{
+    FileFilter, OpenFileChannel, OpenFileOutcome, OpenedFile, PickRequest,
+};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::{tokens::Rhythm, tokens::TextRole};
 use tilo_ui_base::{widget::LabelPlacement, widget::Spacer, widget::Widget};
-use ui::portal::{FileFilter, OpenFileChannel, OpenFileOutcome, OpenedFile, PickRequest};
 use ui::{
     widget::Button, widget::ButtonRole, widget::Column, widget::Field, widget::ListRow,
     widget::Row, widget::Section, widget::SectionHeader, widget::Text, widget::TextInput,

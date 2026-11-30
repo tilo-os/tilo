@@ -17,10 +17,10 @@ use tilo_actions::remote::{
     RESOURCE_READ_REFUSED, RESOURCE_READS_UNAVAILABLE, ResourceAddress, ResourceCopy,
     ResourceReadRequest, WatchScope,
 };
+use tilo_process_services::time::Duration;
 use tilo_ui_base::Arrival;
 use ui::RemoteActions;
 use ui::automerge::transaction::Transactable as _;
-use ui::time::Duration;
 
 use super::{HOLD_MAX, HeldRecords, Openings, RecordAnswers};
 
@@ -170,7 +170,7 @@ pub fn a_window_reads_what_another_app_keeps_and_sees_it_change() {
     let (window, _openings, mut answers, woken) = desktop();
     let held = Held::default();
     held.write(TASKS, "Ship it");
-    let now = ui::time::now();
+    let now = tilo_process_services::time::now();
 
     assert!(!answers.has_work(), "nothing was asked");
     let followed = window.follow_resource(None, record_of(TASKS));
@@ -233,7 +233,7 @@ pub fn a_read_the_desktop_refuses_is_refused() {
     held.write(TASKS, "Ship it");
     held.write(MAIL, "Inbox");
     held.let_read(MAIL, false);
-    let now = ui::time::now();
+    let now = tilo_process_services::time::now();
 
     let once = window.read_resource(None, record_of(MAIL));
     let followed = window.follow_resource(None, record_of(MAIL));
@@ -327,7 +327,7 @@ pub fn a_read_that_waits_is_answered_when_its_wait_ends() {
     let (window, _openings, mut answers, _woken) = desktop();
     let held = Held::default();
     held.write(TASKS, "Ship it");
-    let now = ui::time::now();
+    let now = tilo_process_services::time::now();
 
     let first = window.read_resource(None, record_of(TASKS));
     assert_eq!(answers.answer(&held, now), None, "nothing waits");
@@ -375,7 +375,7 @@ pub fn a_read_that_waits_is_answered_when_its_wait_ends() {
 pub fn a_wait_for_a_change_ends_when_the_records_move_or_within_its_bound() {
     let (window, _openings, mut answers, woken) = desktop();
     let held = Held::default();
-    let now = ui::time::now();
+    let now = tilo_process_services::time::now();
 
     let moved = window.changed(WatchScope::Records);
     assert!(woken.swap(false, Ordering::SeqCst));

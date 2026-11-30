@@ -10,6 +10,7 @@ homepage.workspace = true
 description = "A tilolang app's window in the toolkit: the generic adapter, the shell composition and the toolkit's widgets, built from the component patches an app instance sends and reporting what the person did."
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../tilo-process-services", default-features = false }
 collaboration = { package = "tilo-collaboration", version = "0.1.0", path = "../../core/collaboration" }
 tilo-action-line = { version = "0.1.0", path = "../../core/action-line" }
 tilo-failure = { version = "0.1.0", path = "../../platform/tilo-failure" }
@@ -32,7 +33,6 @@ tilo-ui-assistant = { version = "0.1.0", path = "../../ui/ui-assistant" }
 tilo-ui-conversation = { version = "0.1.0", path = "../../ui/ui-conversation" }
 tilo-ui-keypad = { version = "0.1.0", path = "../../ui/ui-keypad" }
 tilo-ui-timeline = { version = "0.1.0", path = "../../ui/ui-timeline" }
-tilo-ui-capture = { version = "0.1.0", path = "../../ui/ui-capture" }
 tilo-ui-video = { version = "0.1.0", path = "../../ui/ui-video" }
 tilo-ui-secret = { version = "0.1.0", path = "../../ui/ui-secret" }
 tilo-ui-search = { version = "0.1.0", path = "../../ui/ui-search" }

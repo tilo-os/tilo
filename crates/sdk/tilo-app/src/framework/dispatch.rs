@@ -22,8 +22,8 @@ use tilo_ui_base::{
     permissions::ActionKind, permissions::LivePermissions, permissions::TreePath,
     permissions::policy,
 };
-use ui_core::automerge::ChangeHash;
-use ui_core::shown_actions::ShownAction;
+use ui_app::automerge::ChangeHash;
+use ui_app::shown_actions::ShownAction;
 
 /// What a view asks whether its member may do.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -283,7 +283,7 @@ pub(crate) struct DispatchState {
     /// Why the record does not read as the resource, while it does not:
     /// nothing is submitted against a state nobody can see.
     unreadable: Rc<RefCell<Option<String>>>,
-    host: Rc<RefCell<ui_core::local_dispatch::LocalDispatch>>,
+    host: Rc<RefCell<ui_app::local_dispatch::LocalDispatch>>,
     /// Counts the immediate actions of the resource and its children, so a
     /// dispatcher can tell that nothing came between its last action and
     /// its next.
@@ -352,7 +352,7 @@ impl Clone for DispatchCore {
 
 /// The published invocation a child's action is reported as.
 type ReportedAs<R> =
-    Rc<dyn Fn(&Invoke<R>) -> Option<ui_core::local_document_action::PublishedInvocation>>;
+    Rc<dyn Fn(&Invoke<R>) -> Option<ui_app::local_document_action::PublishedInvocation>>;
 
 /// What applying one action needs.
 type PermissionOf<R> = Rc<dyn Fn(&<R as Resource>::Action) -> ActionNeed>;
@@ -388,7 +388,7 @@ fn in_step<T>(step: Option<tilo_actions::ActionId>, write: impl FnOnce() -> T) -
 /// Applies a group of the resource's actions now, as one action.
 type GroupNow<R> = Rc<
     dyn Fn(
-        &mut ui_core::local_dispatch::LocalDispatch,
+        &mut ui_app::local_dispatch::LocalDispatch,
         &mut Edits<'_>,
         &tilo_resource::ActionGroup<<R as Resource>::Action>,
         ActionContext,
@@ -399,7 +399,7 @@ type GroupNow<R> = Rc<
 /// the host.
 type SubmitNow<R> = Rc<
     dyn Fn(
-        &mut ui_core::local_dispatch::LocalDispatch,
+        &mut ui_app::local_dispatch::LocalDispatch,
         &mut Edits<'_>,
         &<R as Resource>::Action,
         ActionContext,
@@ -798,7 +798,7 @@ impl DispatchCore {
 
     /// The workspace refused what `refusal` names after this device applied it;
     /// the record withdrew it.
-    pub(crate) fn refuse_by_workspace(&self, refusal: &ui_core::resource::ResourceRefusal) {
+    pub(crate) fn refuse_by_workspace(&self, refusal: &ui_app::resource::ResourceRefusal) {
         self.refused.set(Some(Refused {
             action: refusal.action.clone(),
             item: refusal.item.clone(),
@@ -873,7 +873,7 @@ impl DispatchCore {
         // agent at its own caret, a member a scenario stages), else
         // this window's person.
         let mut named = self.context();
-        if let Some(invoker) = ui_core::invocation_scope::current_invoker()
+        if let Some(invoker) = ui_app::invocation_scope::current_invoker()
             .or_else(|| self.me.clone().map(ActionInvoker::member))
         {
             named = named.with_invoker(invoker);
@@ -1003,7 +1003,7 @@ impl DispatchCore {
 /// The entry of the change `doc` committed since `before`, if it committed
 /// one.
 fn made_since(
-    doc: &ui_core::automerge::AutoCommit,
+    doc: &ui_app::automerge::AutoCommit,
     before: &[ChangeHash],
 ) -> Option<tilo_actions::ActionContext> {
     let heads = doc.committed_heads();
@@ -1338,7 +1338,7 @@ impl<R: Resource> Dispatcher<R> {
     fn gesture_is_own(&self) -> bool {
         !(self.core.past
             || super::effect::acting_for().is_some()
-            || ui_core::invocation_scope::current_invoker().is_some())
+            || ui_app::invocation_scope::current_invoker().is_some())
     }
 
     /// Invoke `effect` as the live row `row` offers it
@@ -1446,10 +1446,10 @@ impl<R: Resource> Dispatcher<R> {
     /// Open the platform search with `request`, narrowed to this app or one
     /// part of it (`SearchRequest::within`). Searching is a view, so a
     /// member who may only view can search too.
-    pub fn open_search(&self, request: &ui_core::widget::search_request::SearchRequest) {
+    pub fn open_search(&self, request: &ui_app::widget::search_request::SearchRequest) {
         self.core.queue.borrow_mut().push_back((
             (
-                ui_core::widget::search_request::open_search_invocation(request),
+                ui_app::widget::search_request::open_search_invocation(request),
                 super::effect::acting_for(),
             ),
             Origin::Person,
@@ -1521,7 +1521,7 @@ impl<R: Resource> Dispatcher<R> {
         &self,
         parent: Option<tilo_actions::InvocationId>,
         call: &super::Call,
-    ) -> Result<ui_core::InvocationCall, String> {
+    ) -> Result<ui_app::InvocationCall, String> {
         if self.core.past {
             return Err("a past version calls nothing".into());
         }
@@ -1536,7 +1536,7 @@ impl<R: Resource> Dispatcher<R> {
         parent: Option<tilo_actions::InvocationId>,
         address: tilo_actions::ActionAddress,
         arguments: serde_json::Map<String, serde_json::Value>,
-    ) -> Result<ui_core::InvocationCall, String> {
+    ) -> Result<ui_app::InvocationCall, String> {
         if self.core.past {
             return Err("a past version calls nothing".into());
         }
@@ -1549,7 +1549,7 @@ impl<R: Resource> Dispatcher<R> {
         &self,
         parent: Option<tilo_actions::InvocationId>,
         read: tilo_actions::remote::ResourceReadRequest,
-    ) -> Result<ui_core::remote_actions::ResourceReadCall, String> {
+    ) -> Result<ui_app::remote_actions::ResourceReadCall, String> {
         if self.core.past {
             return Err("a past version reads nothing".into());
         }
@@ -1703,7 +1703,7 @@ impl<R: Resource> Dispatcher<R> {
             .build(tilo_resource::origin_now_ms())
             .map_err(ActionError::Refused)?;
         // The person's press waits for their yes where a press of the action does.
-        if tilo_actions::press_confirms(&action).on_press(ui_core::widget::shift_held()) {
+        if tilo_actions::press_confirms(&action).on_press(ui_app::widget::shift_held()) {
             return self.ask_first(invoke, &action);
         }
         let applied = self.apply_now_as(edits, &action, self.core.context(), true);
@@ -1881,8 +1881,8 @@ impl<R: Resource> Dispatcher<R> {
         let opened = self.core.gesture.get();
         let before = edits.doc().committed_heads();
         let context = self.core.step_context(context, step, continues);
-        let fallback = if !ui_core::local_document_action::input_is_active()
-            || ui_core::local_document_action::has_invocation()
+        let fallback = if !ui_app::local_document_action::input_is_active()
+            || ui_app::local_document_action::has_invocation()
         {
             None
         } else {
@@ -1973,7 +1973,7 @@ impl<R: Resource> Dispatcher<R> {
                 // Typing is a run of its own: a correction made as a word
                 // ends is a step apart from the word.
                 let typing = C::continuable(action);
-                let input = ui_core::local_document_action::input_is_active();
+                let input = ui_app::local_document_action::input_is_active();
                 let step = context.gesture.map(|gesture| match stepped.get() {
                     Some(last) if last.gesture == gesture => last.step,
                     // Within one event the edits after the first join its
@@ -2094,14 +2094,14 @@ impl<R: Resource> Dispatcher<R> {
     fn capture_invocation(
         &self,
         invoke: &Invoke<R>,
-    ) -> Option<ui_core::local_document_action::InvocationScope> {
-        if !ui_core::local_document_action::input_is_active()
+    ) -> Option<ui_app::local_document_action::InvocationScope> {
+        if !ui_app::local_document_action::input_is_active()
             || super::effect::acting_for().is_some()
-            || ui_core::local_document_action::has_invocation()
+            || ui_app::local_document_action::has_invocation()
         {
             return None;
         }
-        Some(ui_core::local_document_action::with_invocation(
+        Some(ui_app::local_document_action::with_invocation(
             self.reported(invoke)?,
         ))
     }
@@ -2110,10 +2110,10 @@ impl<R: Resource> Dispatcher<R> {
     fn reported(
         &self,
         invoke: &Invoke<R>,
-    ) -> Option<ui_core::local_document_action::PublishedInvocation> {
+    ) -> Option<ui_app::local_document_action::PublishedInvocation> {
         match &self.reported_as {
             Some(reported_as) => reported_as(invoke),
-            None => Some(ui_core::local_document_action::PublishedInvocation {
+            None => Some(ui_app::local_document_action::PublishedInvocation {
                 resource: self.core.resource_id.to_string(),
                 action: invoke.id.to_owned(),
                 arguments: invoke.arguments.clone(),
@@ -2312,8 +2312,8 @@ impl<R: Resource> Drop for DispatchGroup<R> {
 
 /// A local document action suspended while an effect acts: what it changes
 /// is that effect's, not the person's gesture.
-fn capture_nonlocal() -> Option<ui_core::local_document_action::Scope> {
+fn capture_nonlocal() -> Option<ui_app::local_document_action::Scope> {
     super::effect::acting_for()
         .is_some()
-        .then(ui_core::local_document_action::suspend)
+        .then(ui_app::local_document_action::suspend)
 }

@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 
 use tilo_app::widget::Collaborative as _;
 use tilo_ui_base::arriving::Arrival;
-use ui_core::remote_actions::testing::{self, FOLLOW_INTERVAL, FOLLOW_WAIT_MS, OBSERVE_INTERVAL};
-use ui_core::remote_actions::{FollowedRead, InvocationProgress as _, RemoteActions};
-use ui_core::tilo_actions;
+use ui_app::remote_actions::testing::{self, FOLLOW_INTERVAL, FOLLOW_WAIT_MS, OBSERVE_INTERVAL};
+use ui_app::remote_actions::{FollowedRead, InvocationProgress as _, RemoteActions};
+use ui_app::tilo_actions;
 
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, CatalogueResource,

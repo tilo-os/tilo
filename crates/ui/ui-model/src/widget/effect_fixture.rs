@@ -31,7 +31,7 @@ struct BoundSends {
     /// The controls' ownership: the presses in this component are its own, partitioned to it
     /// rather than to the window's outer document.
     control_domain: tilo_ui_base::ControlDomain,
-    _scope: tilo_ui::WakeScope,
+    _scope: tilo_process_services::wake::WakeScope,
     _registry_owner: Rc<()>,
     _owners: crate::resource::ResourceOwners,
 }
@@ -92,7 +92,7 @@ pub fn sends_through<I: 'static>(
 fn mount() -> (
     crate::bound_dispatch::CallbackBinding,
     tilo_ui_base::ControlDomain,
-    tilo_ui::WakeScope,
+    tilo_process_services::wake::WakeScope,
     Rc<()>,
     crate::resource::ResourceOwners,
 ) {
@@ -109,7 +109,7 @@ fn mount() -> (
         .unwrap()
         .initialize(|_| Ok(()))
         .unwrap();
-    let scope = tilo_ui::WakeScope::new();
+    let scope = tilo_process_services::wake::WakeScope::new();
     let registry_owner = Rc::new(());
     let control_domain = tilo_ui_base::ControlDomain::new();
     let binding = crate::bound_dispatch::CallbackBinding {

@@ -42,7 +42,7 @@ impl FloatEditor {
             .iter()
             .any(|block| standalone_markdown_image(block.text()).is_some());
         editor.set_blocks(blocks);
-        let bytes = ui::png::encode_rgba8(200, 200, &vec![200; 200 * 200 * 4]).unwrap();
+        let bytes = tilo_ui_base::png::encode_rgba8(200, 200, &vec![200; 200 * 200 * 4]).unwrap();
         let fetch: tilo_ui_base::image_store::Fetcher =
             std::sync::Arc::new(move |_| Some(bytes.clone()));
         editor.set_image_store(Some(tilo_ui_base::ImageStore::new(&fetch)));

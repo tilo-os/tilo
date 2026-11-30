@@ -5,7 +5,7 @@ use std::cell::Cell;
 
 use jiff::civil::DateTime;
 
-use tilo_ui::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{component::Component, component::Described, component::Moment};
 use tilo_ui_base::{widget::AppModel, widget::Decorator, widget::ModelPath, widget::Widget};
@@ -172,7 +172,7 @@ impl RelativeTime {
             clock: false,
             changes_at: Cell::new(None),
         };
-        time.read_clock(tilo_ui::time::unix_now_i64());
+        time.read_clock(tilo_process_services::time::unix_now_i64());
         time
     }
 
@@ -208,7 +208,7 @@ impl RelativeTime {
 
     /// Read the clock again when what it says is due to change; otherwise nothing.
     fn follow_clock(&mut self) -> bool {
-        let now = tilo_ui::time::unix_now_i64();
+        let now = tilo_process_services::time::unix_now_i64();
         match self.changes_at.get() {
             Some(due) if due <= now => self.read_clock(now),
             _ => false,
@@ -245,9 +245,10 @@ impl Decorator for RelativeTime {
         let due = self.changes_at.get()?;
         let wait_ms = due
             .saturating_mul(1000)
-            .saturating_sub(tilo_ui::time::unix_now_ms_i64())
+            .saturating_sub(tilo_process_services::time::unix_now_ms_i64())
             .max(0);
-        tilo_ui::time::now().checked_add(Duration::from_millis(u64::try_from(wait_ms).ok()?))
+        tilo_process_services::time::now()
+            .checked_add(Duration::from_millis(u64::try_from(wait_ms).ok()?))
     }
 }
 
@@ -275,7 +276,7 @@ impl Described for RelativeTime {
             clock,
             changes_at: Cell::new(None),
         };
-        time.read_clock(tilo_ui::time::unix_now_i64());
+        time.read_clock(tilo_process_services::time::unix_now_i64());
         time
     }
 
@@ -290,7 +291,7 @@ impl Described for RelativeTime {
         }
         if props.at.0 != self.at {
             self.at = props.at.0;
-            self.read_clock(tilo_ui::time::unix_now_i64());
+            self.read_clock(tilo_process_services::time::unix_now_i64());
         }
         true
     }
@@ -299,8 +300,8 @@ impl Described for RelativeTime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tilo_ui::time::testing::with_wall;
-    use tilo_ui::time::{SystemTime, UNIX_EPOCH};
+    use tilo_process_services::time::testing::with_wall;
+    use tilo_process_services::time::{SystemTime, UNIX_EPOCH};
 
     /// The local wall clock at `hour:minute:second` on `day` of June 2026, as seconds since 1970.
     fn local_secs(day: i8, (hour, minute, second): (i8, i8, i8)) -> i64 {
@@ -342,7 +343,7 @@ mod tests {
     /// rounded: the monotonic clock moves on a little between reading the deadline and now.
     fn wait(time: &RelativeTime) -> Option<i64> {
         let deadline = Widget::next_wake_deadline(time)?;
-        let wait = deadline.saturating_duration_since(tilo_ui::time::now());
+        let wait = deadline.saturating_duration_since(tilo_process_services::time::now());
         i64::try_from(wait.as_millis().saturating_add(500) / 1000).ok()
     }
 

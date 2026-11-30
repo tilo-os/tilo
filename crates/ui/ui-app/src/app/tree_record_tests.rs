@@ -79,10 +79,10 @@ fn a_record_of_an_open_records_tree_syncs_on_its_own_route_from_a_snapshot() {
         .document_route_publishable(&route)
     {
         assert!(
-            crate::time::now() < deadline,
+            tilo_process_services::time::now() < deadline,
             "the part's route never opened"
         );
-        std::thread::sleep(crate::time::Duration::from_millis(5));
+        std::thread::sleep(tilo_process_services::time::Duration::from_millis(5));
     }
     // The pass the route's opening wakes publishes the part, and asks for
     // the sync that answers.
@@ -133,7 +133,7 @@ fn a_record_held_for_a_tree_never_holds_back_the_published_surface() {
     while !fixture.app.published_action_history_ready() {
         fixture.app.poll_and_apply_collab_events();
         assert!(
-            crate::time::now() < deadline,
+            tilo_process_services::time::now() < deadline,
             "the window's own routes never opened"
         );
         std::thread::yield_now();

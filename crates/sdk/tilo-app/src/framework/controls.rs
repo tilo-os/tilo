@@ -16,7 +16,7 @@ use std::cell::Cell;
 use tilo_actions::ActionBinding;
 use tilo_resource::{ActionKey, Binds, Edit, Effect, Invoke, Path, Resource, TryMapped};
 use tilo_ui_input_widgets::NumberInput;
-use ui_core::widget::{
+use ui_app::widget::{
     Button, Checkbox, Dropdown, EditableLabel, EmptyState, Slider, TextInput, Toggle,
 };
 
@@ -53,20 +53,20 @@ action_control! {
     Slider => f64, |control| control.with_enabled(false);
     NumberInput => f64, |control| control.with_enabled(false);
     Dropdown => String, |control| control.with_enabled(false);
-    ui_core::widget::ToggleGroup => usize, |control| control.with_enabled(false);
+    ui_app::widget::ToggleGroup => usize, |control| control.with_enabled(false);
     tilo_ui_input_widgets::PictureChoice => usize, |control| control.with_enabled(false);
     // Unavailable, a swatch grid is left unbound, which chooses nothing.
-    ui_core::widget::ColorSwatchPicker => usize, |control| control;
+    ui_app::widget::ColorSwatchPicker => usize, |control| control;
     tilo_ui_input_widgets::KeyboardMapSelection => String, |control| control.with_enabled(false);
     // Unavailable, a recorder records nothing it could commit.
     tilo_ui_input_widgets::ShortcutRecorder => String, |control| control;
     Button => (), |control| control.with_enabled(false);
     // Unavailable, a chip is left unbound, which makes it inert.
-    ui_core::widget::Chip => (), |control| control;
+    ui_app::widget::Chip => (), |control| control;
     // A row that does something when chosen (a service to link).
-    ui_core::widget::ListRow => (), |control| control.with_enabled(false);
+    ui_app::widget::ListRow => (), |control| control.with_enabled(false);
     // Unavailable, a card is left unbound, which makes it inert.
-    ui_core::widget::MediaCard => (), |control| control;
+    ui_app::widget::MediaCard => (), |control| control;
     EmptyState => (), |control| control.with_enabled(false);
     // Unavailable, an inline rename stays a label that is never committed.
     EditableLabel => String, |control| control;
@@ -168,7 +168,7 @@ pub(crate) fn setter_call(
     }
     let field = path.remove(0);
     let field = field.get("field")?.as_str()?;
-    let setter = ui_core::setting_verb(field);
+    let setter = ui_app::setting_verb(field);
     let whole =
         path.is_empty() && edit.get("op").and_then(serde_json::Value::as_str) == Some("set");
     let arguments = match edit.remove("value") {
@@ -461,7 +461,7 @@ impl ActionTable {
             ),
             Err(why) => {
                 let setter = field
-                    .map(|field| self.spec_of(&self.key(&ui_core::setting_verb(field)), T::APP_ID));
+                    .map(|field| self.spec_of(&self.key(&ui_app::setting_verb(field)), T::APP_ID));
                 let Some(Ok(spec)) = setter else {
                     unbound_of(self.kind, what, &why);
                     return None;

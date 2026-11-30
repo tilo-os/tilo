@@ -19,8 +19,8 @@
 //! record inside it.
 
 use tilo_automerge::ReadTyped as _;
+use tilo_process_services::time::{Duration, SystemTime, UNIX_EPOCH};
 use tilo_sort::CompactSort as _;
-use tilo_ui::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use automerge::transaction::Transactable;
 use automerge::{AutoCommit, ObjId, ObjType, ReadDoc, Value};
@@ -163,7 +163,7 @@ pub fn record_invocation_with_details(
         HistoryEntryId::hex(&first.range.start)
     );
     let label: String = label.trim().chars().take(MAX_LABEL_LEN).collect();
-    let at = i64::try_from(tilo_ui::time::unix_now_ms()).unwrap_or(i64::MAX);
+    let at = i64::try_from(tilo_process_services::time::unix_now_ms()).unwrap_or(i64::MAX);
 
     // Replacing the record wholesale keeps a re-record atomic: no peer ever
     // observes the new label against the old step list.

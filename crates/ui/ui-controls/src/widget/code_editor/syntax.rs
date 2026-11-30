@@ -1,10 +1,10 @@
-//! The toolkit's grammar-backed [`Highlighter`]: a [`tilo_highlight`] grammar set (syntect over
+//! The toolkit's grammar-backed [`Highlighter`]: a [`tilo_highlight_grammars`] grammar set (syntect over
 //! two-face's grammars), each span's scope mapped to one [`TokenKind`]; colours stay with the renderer
 //! and the OS [`Theme`], never with a syntect colour theme.
 
 use std::cell::RefCell;
 
-use tilo_highlight::{Grammar, Grammars, LineState};
+use tilo_highlight_grammars::{Grammar, Grammars, LineState};
 
 use super::{Highlighter, HlState, LineSpans, Span, TokenKind};
 
@@ -22,9 +22,9 @@ fn grammars() -> Option<&'static dyn Grammars> {
         // where it is defined (crates/engines/loadable/highlight), in the
         // same build.
         let entry = unsafe {
-            tilo_engine_loader::entry::<tilo_highlight::GrammarsEntry>(
-                tilo_highlight::ENGINE_LIBRARY,
-                tilo_highlight::ENGINE_ENTRY,
+            tilo_engine_loader::entry::<tilo_highlight_grammars::GrammarsEntry>(
+                tilo_highlight_grammars::ENGINE_LIBRARY,
+                tilo_highlight_grammars::ENGINE_ENTRY,
             )
         };
         match entry {

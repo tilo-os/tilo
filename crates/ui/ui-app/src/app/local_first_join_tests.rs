@@ -84,7 +84,10 @@ impl Joining {
         let deadline = tilo_test_env::hang_deadline();
         while !done(&mut self.app) {
             self.app.pump_collab_presence();
-            assert!(crate::time::now() < deadline, "never saw {what}");
+            assert!(
+                tilo_process_services::time::now() < deadline,
+                "never saw {what}"
+            );
             std::thread::yield_now();
         }
     }
@@ -143,7 +146,7 @@ tilo_test_env::scenario! {
         while probe.broker.changes_sent() == 0 {
             probe.app.pump_collab_presence();
             assert!(
-                crate::time::now() < deadline,
+                tilo_process_services::time::now() < deadline,
                 "never saw the edit made while joining sent"
             );
             std::thread::yield_now();

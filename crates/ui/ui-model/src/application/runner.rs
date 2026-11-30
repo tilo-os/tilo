@@ -143,7 +143,7 @@ impl NativeProcess {
     /// Opt in to a model capability owned by this process host. Opening a
     /// generic host must not also consume a legacy Agent client's descriptor.
     #[must_use]
-    pub fn with_models(mut self, models: tilo_ui::models::Models) -> Self {
+    pub fn with_models(mut self, models: tilo_process_services::models::Models) -> Self {
         self.host.models = models;
         self
     }
@@ -299,7 +299,7 @@ fn trimmed(value: Option<&String>) -> Option<String> {
 /// The workspace the launcher names this process's windows in now.
 fn launched_workspace() -> Option<String> {
     trimmed(
-        tilo_ui::process::environment()
+        tilo_process_services::process::environment()
             .identity
             .workspace_id
             .as_ref(),
@@ -663,7 +663,7 @@ pub struct ApplicationOwner {
     /// The launcher-bound package id of a native process; only that app's definition may open records
     /// through this host.
     package_id: Option<String>,
-    models: tilo_ui::models::Models,
+    models: tilo_process_services::models::Models,
     owners: ResourceOwners,
     views: Rc<InstanceViewStore>,
     device_id: String,
@@ -675,7 +675,7 @@ pub struct ApplicationOwner {
 impl ApplicationOwner {
     /// Use the model capability authorized for this host's authenticated session.
     #[must_use]
-    pub fn with_models(mut self, models: tilo_ui::models::Models) -> Self {
+    pub fn with_models(mut self, models: tilo_process_services::models::Models) -> Self {
         self.models = models;
         self
     }
@@ -791,7 +791,7 @@ impl ApplicationOwner {
         .on_device(&device_id);
         Ok(Self {
             package_id: None,
-            models: tilo_ui::models::Models::default(),
+            models: tilo_process_services::models::Models::default(),
             owners,
             views,
             device_id,
@@ -822,7 +822,7 @@ impl ApplicationOwner {
         );
         Ok(Self {
             package_id: None,
-            models: tilo_ui::models::Models::default(),
+            models: tilo_process_services::models::Models::default(),
             owners: ResourceOwners::without_workspace().on_device(&device_id),
             views,
             device_id,
@@ -1735,7 +1735,7 @@ mod native_process_tests {
             .unwrap()
         };
         let joining = || {
-            let scope = tilo_ui::wake::WakeScope::new();
+            let scope = tilo_process_services::wake::WakeScope::new();
             let (manager, broker) = {
                 let _entry = scope.enter();
                 ::collaboration::CollaborationManager::native_joining_fixture_for_test(
@@ -1871,10 +1871,10 @@ mod native_process_tests {
             "nothing waits for the workspace"
         );
         assert!(prepared.context.read_resource(note).is_err());
-        let window = tilo_ui::wake::WakeScope::new();
+        let window = tilo_process_services::wake::WakeScope::new();
         {
             let _entered = window.enter();
-            opening.wake_when_decoded(tilo_ui::wake::WakeHandle::new());
+            opening.wake_when_decoded(tilo_process_services::wake::WakeHandle::new());
         }
         let _ = window.take_unbound();
         assert!(!window.is_pending());

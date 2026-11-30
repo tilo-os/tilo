@@ -59,7 +59,7 @@ use std::rc::Rc;
 #[cfg(feature = "native")]
 use taffy::NodeId;
 use tilo_actions::verdicts::SharedPermissions;
-use tilo_ui::wake::{WakeHandle, WakeScopeGuard};
+use tilo_process_services::wake::{WakeHandle, WakeScopeGuard};
 use tilo_ui_base::permissions::MemberId;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::widget::bound_nodes::BoundNodeMap;

@@ -1026,7 +1026,7 @@ tilo_test_env::scenario! {
         // whole suite at once can spend that moment on the turn that pressed the key: the press and the
         // read of what it says happen at one reading of the clock, so what is read is the readout the
         // key raised.
-        ui::time::testing::with_monotonic_time(ui::time::now(), || {
+        tilo_process_services::time::testing::with_monotonic_time(tilo_process_services::time::now(), || {
             tap(&mut session, keys::F21);
             assert!(
                 !session.input_config().touchpad_enabled,

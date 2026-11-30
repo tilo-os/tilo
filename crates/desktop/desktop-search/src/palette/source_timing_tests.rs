@@ -14,8 +14,8 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use crate::model::{Held, Hit, Source, Target};
 use tilo_actions::ResourceSpec;
+use tilo_process_services::time::Duration;
 use ui::search::{SearchCursor, SearchPage, SearchProvider, SearchQuery, SearchResult};
-use ui::time::Duration;
 
 /// A workspace's content that answers only once the test lets it: a records index reading a
 /// slow store, a model asked a question.
@@ -181,12 +181,12 @@ fn titles(search: &DesktopSearch) -> Vec<String> {
 
 /// Draw frames, as the shell's wakes ask for them, until `done` holds; how many it took.
 fn frames_until(search: &mut DesktopSearch, done: impl Fn(&DesktopSearch) -> bool) -> usize {
-    let now = ui::time::now();
+    let now = tilo_process_services::time::now();
     let deadline = now.checked_add(Duration::from_secs(10)).unwrap_or(now);
     let mut frames = 0_usize;
     while !done(search) {
         assert!(
-            ui::time::now() < deadline,
+            tilo_process_services::time::now() < deadline,
             "never came: {:?}",
             titles(search)
         );

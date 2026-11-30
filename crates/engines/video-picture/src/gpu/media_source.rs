@@ -59,7 +59,7 @@ pub struct MediaFrameSource {
     failures: HashMap<MediaId, u32>,
     /// A missed responsive poll is not a failed seek: allow a whole decode window
     /// before counting a miss, whatever the repaint rate.
-    failure_started: HashMap<MediaId, ui::time::Instant>,
+    failure_started: HashMap<MediaId, tilo_process_services::time::Instant>,
     undecodable: HashSet<MediaId>,
     /// Only a test reads it: it is the difference between "gave up" and "still
     /// trying but quietly".
@@ -389,12 +389,12 @@ impl FrameSource for MediaFrameSource {
                         if self.rolling.insert(media) {
                             s.engine().play();
                         }
-                        let deadline = ui::time::now() + timeout;
+                        let deadline = tilo_process_services::time::now() + timeout;
                         loop {
                             if let Some(f) = s.cached_frame_at(target_ms) {
                                 break Some(f);
                             }
-                            if ui::time::now() >= deadline {
+                            if tilo_process_services::time::now() >= deadline {
                                 break None;
                             }
                             s.poll_into_cache();
@@ -433,7 +433,7 @@ impl FrameSource for MediaFrameSource {
             if painted.is_none() {
                 self.failure_started
                     .entry(media)
-                    .or_insert_with(ui::time::now);
+                    .or_insert_with(tilo_process_services::time::now);
             }
             self.served_real |= painted.is_some();
             if painted.is_none() {
@@ -449,7 +449,7 @@ impl FrameSource for MediaFrameSource {
             // fill between seeks. Stop asking once a source has answered nothing this
             // many times running: a file that answers nowhere is not media this editor
             // can play, and retrying costs a full timeout every frame forever.
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             let since = self.failure_started.entry(media).or_insert(now);
             if fetch == Fetch::Exact || now.duration_since(*since) >= timeout {
                 *since = now;

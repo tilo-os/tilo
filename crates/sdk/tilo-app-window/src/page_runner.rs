@@ -65,7 +65,7 @@ pub fn panel_engine(page: &Page) -> Option<SharedEngine> {
 /// window has no daemon to ask.
 #[cfg(not(target_arch = "wasm32"))]
 fn vault() -> std::rc::Rc<dyn tilo_page_engine::LoginVault> {
-    std::rc::Rc::new(crate::page_vault::NativeVault::new(ui::WakeHandle::new()))
+    std::rc::Rc::new(crate::page_vault::NativeVault::new(tilo_process_services::wake::WakeHandle::new()))
 }
 
 /// The file beside the Browser's profile that names the sign-ins it holds.
@@ -261,7 +261,7 @@ fn open_account(
     }
     let accounts = std::sync::Arc::clone(accounts.ok_or_else(|| NO_ACCOUNTS.to_owned())?);
     let (send, arriving) = std::sync::mpsc::channel();
-    let wake = ui::WakeHandle::new();
+    let wake = tilo_process_services::wake::WakeHandle::new();
     let vault = crate::page_vault::NativeVault::new(wake.clone());
     vault.website_account(account, move |session| {
         let opened = std::thread::Builder::new()
@@ -314,7 +314,7 @@ fn keep_listed_accounts(page: &Page, accounts: Option<&std::sync::Arc<dyn Accoun
     if page.borrow().as_ref().is_some_and(PageSession::is_private) {
         return;
     }
-    let vault = crate::page_vault::NativeVault::new(ui::WakeHandle::new());
+    let vault = crate::page_vault::NativeVault::new(tilo_process_services::wake::WakeHandle::new());
     vault.website_accounts(Box::new(move |listed| {
         let Ok(listed) = listed else {
             return;

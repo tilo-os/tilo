@@ -47,11 +47,11 @@ pub(crate) struct JobProgress {
 #[derive(Clone)]
 pub(crate) struct Progress {
     state: Arc<Mutex<JobProgress>>,
-    wake: ui::WakeHandle,
+    wake: tilo_process_services::wake::WakeHandle,
 }
 
 impl Progress {
-    pub(super) fn new(wake: ui::WakeHandle) -> Self {
+    pub(super) fn new(wake: tilo_process_services::wake::WakeHandle) -> Self {
         Self {
             state: Arc::default(),
             wake,
@@ -164,10 +164,10 @@ impl<'a, W: Window> EffectCx<'a, W> {
     /// app's sandbox cannot resolve.
     pub(crate) fn choose_handle(
         &mut self,
-        request: ui::portal::PickRequest,
+        request: tilo_process_services::portal::PickRequest,
         then: impl FnOnce(
             &mut W,
-            Option<ui::portal::ChosenHandle>,
+            Option<tilo_process_services::portal::ChosenHandle>,
             &mut EffectCx<'_, W>,
         ) -> EffectAnswer
         + Send
@@ -177,13 +177,15 @@ impl<'a, W: Window> EffectCx<'a, W> {
         self.thread(
             move |_| chosen.recv().ok(),
             move |window, outcome, cx| match outcome {
-                Some(ui::portal::OpenFileOutcome::Opened(opened)) => {
+                Some(tilo_process_services::portal::OpenFileOutcome::Opened(opened)) => {
                     let name = opened.display_name().to_owned();
                     let (file, reference) = opened.into_parts();
                     match reference {
                         Some(reference) => then(
                             window,
-                            Some(ui::portal::ChosenHandle::from_picked(file, reference, name)),
+                            Some(tilo_process_services::portal::ChosenHandle::from_picked(
+                                file, reference, name,
+                            )),
                             cx,
                         ),
                         None => {
@@ -191,8 +193,10 @@ impl<'a, W: Window> EffectCx<'a, W> {
                         }
                     }
                 }
-                Some(ui::portal::OpenFileOutcome::Cancelled) => then(window, None, cx),
-                Some(ui::portal::OpenFileOutcome::Failed(reason)) => Err(reason),
+                Some(tilo_process_services::portal::OpenFileOutcome::Cancelled) => {
+                    then(window, None, cx)
+                }
+                Some(tilo_process_services::portal::OpenFileOutcome::Failed(reason)) => Err(reason),
                 None => Err("The file chooser closed without an answer.".into()),
             },
         )

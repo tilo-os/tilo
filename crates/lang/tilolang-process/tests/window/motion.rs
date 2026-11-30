@@ -21,31 +21,31 @@ use crate::change_marks::Driven;
 use crate::change_marks::TestApp;
 use tilolang_process::window::app::TlApp;
 use ui::headless::InspectionNode;
-use ui::time::testing::with_monotonic_time;
+use tilo_process_services::time::testing::with_monotonic_time;
 
 const DESKTOP: (u32, u32) = (1280, 800);
 
 /// How far apart the test draws its frames: the pace a display presents them.
-const FRAME: ui::time::Duration = ui::time::Duration::from_millis(16);
+const FRAME: tilo_process_services::time::Duration = tilo_process_services::time::Duration::from_millis(16);
 
 thread_local! {
     /// Where the test's clock stands: what the last frame it drew was at, and where the input
     /// it sends stands. A press and the frames after it share one clock, as a person's do.
-    static AT: std::cell::RefCell<Option<ui::time::Instant>> =
+    static AT: std::cell::RefCell<Option<tilo_process_services::time::Instant>> =
         const { std::cell::RefCell::new(None) };
 }
 
 /// Set where the test's clock stands.
-fn set_at(at: ui::time::Instant) {
+fn set_at(at: tilo_process_services::time::Instant) {
     AT.with(|clock| *clock.borrow_mut() = Some(at));
 }
 
 /// The instant the test's clock stands at.
-fn at_now() -> ui::time::Instant {
+fn at_now() -> tilo_process_services::time::Instant {
     AT.with(|clock| {
         *clock
             .borrow_mut()
-            .get_or_insert_with(ui::time::Instant::now)
+            .get_or_insert_with(tilo_process_services::time::Instant::now)
     })
 }
 
@@ -54,14 +54,14 @@ fn at_now() -> ui::time::Instant {
 fn staged(scenario: &str) -> TestApp<TlApp> {
     crate::support::installed("tasks");
     let mut app = TestApp::<TlApp>::drive_at(scenario, DESKTOP).expect("the scenario stages");
-    set_at(ui::time::Instant::now());
+    set_at(tilo_process_services::time::Instant::now());
     settle(&mut app);
     app
 }
 
 /// How far ahead a settle follows a wake the window set for itself: a timer it wants a frame at.
 /// A wake further out leaves the window at rest now.
-const SETTLE_HORIZON: ui::time::Duration = ui::time::Duration::from_secs(1);
+const SETTLE_HORIZON: tilo_process_services::time::Duration = tilo_process_services::time::Duration::from_secs(1);
 
 /// Run the frames the window asks for until it asks for none, then the idle pass that finishes
 /// what they started: the scene at rest, as a person sees it a moment after it opened.
@@ -94,13 +94,13 @@ fn settle(app: &mut TestApp<TlApp>) {
 }
 
 /// Run the frame due at `at`: whether the window wanted one.
-fn draw(app: &mut TestApp<TlApp>, at: ui::time::Instant) -> bool {
+fn draw(app: &mut TestApp<TlApp>, at: tilo_process_services::time::Instant) -> bool {
     set_at(at);
     with_monotonic_time(at, || app.frame_if_owed())
 }
 
 /// Run the frame due at `at` and draw it: whether the window wanted a frame, and what it drew.
-fn frame_at(app: &mut TestApp<TlApp>, at: ui::time::Instant) -> (bool, Vec<u8>) {
+fn frame_at(app: &mut TestApp<TlApp>, at: tilo_process_services::time::Instant) -> (bool, Vec<u8>) {
     set_at(at);
     with_monotonic_time(at, || {
         let drew = app.frame_if_owed();
@@ -284,7 +284,7 @@ fn reach_delete(app: &mut TestApp<TlApp>, title: &str) -> Delete {
 }
 
 /// Press what `reach_delete` reached, at `at`.
-fn press_delete(app: &mut TestApp<TlApp>, remove: &Delete, at: ui::time::Instant) {
+fn press_delete(app: &mut TestApp<TlApp>, remove: &Delete, at: tilo_process_services::time::Instant) {
     let [x, y, w, h] = match remove {
         Delete::Button(rect) | Delete::Row(rect) => *rect,
     };
@@ -445,13 +445,13 @@ fn checking_a_task_off_fills_its_box_over_frames() {
     let (_, rest) = frame_at(&mut app, start);
     let before = pixels_in(&mut app, &rest, band);
 
-    let pressed = start + ui::time::Duration::from_millis(100);
+    let pressed = start + tilo_process_services::time::Duration::from_millis(100);
     let (x, y) = (band[0] + band[2] / 2.0, band[1] + band[3] / 2.0);
     with_monotonic_time(pressed, || app.harness().click_at(x, y));
 
     let mut series = Vec::new();
     for step in 1..=14 {
-        let at = pressed + ui::time::Duration::from_millis(16 * step);
+        let at = pressed + tilo_process_services::time::Duration::from_millis(16 * step);
         let (_, pixels) = frame_at(&mut app, at);
         series.push(difference(&mut app, &pixels, &before, band));
     }
@@ -501,7 +501,7 @@ fn a_task_a_person_adds_lands_in_the_list() {
     // typed names no day, so the row lands under the list's "No date" heading, below the rows
     // the band reaches.
     let [x, y, w, h] = field(&mut app, "New task");
-    let pressed = start + ui::time::Duration::from_millis(100);
+    let pressed = start + tilo_process_services::time::Duration::from_millis(100);
     with_monotonic_time(pressed, || {
         app.harness().click_at(x + w / 2.0, y + h / 2.0);
         app.harness().type_text("Water the plants");
@@ -511,7 +511,7 @@ fn a_task_a_person_adds_lands_in_the_list() {
     let mut series = Vec::new();
     let mut first = None;
     for step in 1..=14 {
-        let at = pressed + ui::time::Duration::from_millis(16 * step);
+        let at = pressed + tilo_process_services::time::Duration::from_millis(16 * step);
         let (_, pixels) = frame_at(&mut app, at);
         series.push(difference(&mut app, &pixels, &before, band));
         first.get_or_insert(pixels);
@@ -571,12 +571,12 @@ fn the_rows_a_person_removes_leave_the_list() {
     let start = at_now();
     let (_, rest) = frame_at(&mut app, start);
     let before = pixels_in(&mut app, &rest, band);
-    let pressed = start + ui::time::Duration::from_millis(100);
+    let pressed = start + tilo_process_services::time::Duration::from_millis(100);
     press_delete(&mut app, &remove, pressed);
 
     let mut frames = Vec::new();
     for step in 1..=14 {
-        let at = pressed + ui::time::Duration::from_millis(16 * step);
+        let at = pressed + tilo_process_services::time::Duration::from_millis(16 * step);
         set_at(at);
         with_monotonic_time(at, || app.idle());
         let (_, pixels) = frame_at(&mut app, at);
@@ -634,7 +634,7 @@ struct FrameWork {
 /// Run the frame due at `at` and draw it, timing the frame itself: what the instance answers
 /// before it is no work of the window's, and the rasterisation that follows is the harness
 /// drawing the window off screen, waits on the GPU, and is no work the window's frame does.
-fn frame_work(app: &mut impl Framed, at: ui::time::Instant) -> (FrameWork, Vec<u8>) {
+fn frame_work(app: &mut impl Framed, at: tilo_process_services::time::Instant) -> (FrameWork, Vec<u8>) {
     set_at(at);
     with_monotonic_time(at, || app.answer());
     let (nodes, rebuilt) = {
@@ -694,17 +694,17 @@ fn the_mark_box(app: &mut impl Driven) -> [f64; 4] {
 /// with other work takes to run them. It lays out nothing: no rebuild, no node built.
 fn still_frames(
     app: &mut impl Framed,
-    start: ui::time::Instant,
+    start: tilo_process_services::time::Instant,
 ) -> (Vec<std::time::Duration>, usize, Vec<u8>) {
     let mut still = Vec::new();
     let mut dirtied = 0;
     let mut rest = Vec::new();
     for step in 0..8 {
-        let at = start + ui::time::Duration::from_millis(16 * step);
+        let at = start + tilo_process_services::time::Duration::from_millis(16 * step);
         // A still frame is one the window draws with nothing of the app moving: a widget asks for
         // it, and the window paints what it already shows.
         with_monotonic_time(at, || {
-            ui::motion::want_frames_until(at + ui::time::Duration::from_millis(1));
+            ui::motion::want_frames_until(at + tilo_process_services::time::Duration::from_millis(1));
         });
         let (work, pixels) = frame_work(app, at);
         assert!(work.drew, "a still window draws the frame it is asked for");
@@ -729,7 +729,7 @@ pub(crate) fn a_mark_costs_a_still_frame(app: &mut impl Framed) {
 
     // Tick the opened task off: its box fills over the frames that follow.
     let (x, y) = (mark[0] + mark[2] / 2.0, mark[1] + mark[3] / 2.0);
-    let pressed = start + ui::time::Duration::from_millis(120);
+    let pressed = start + tilo_process_services::time::Duration::from_millis(120);
     with_monotonic_time(pressed, || app.harness().click_at(x, y));
     let mut works = Vec::new();
     let mut series = Vec::new();
@@ -740,7 +740,7 @@ pub(crate) fn a_mark_costs_a_still_frame(app: &mut impl Framed) {
     let mut rendered = with_monotonic_time(pressed, || app.renders());
     loop {
         step += 1;
-        let at = pressed + ui::time::Duration::from_millis(16 * step);
+        let at = pressed + tilo_process_services::time::Duration::from_millis(16 * step);
         let (work, pixels) = frame_work(app, at);
         series.push(difference(app, &pixels, &before, mark));
         playing.push(moving(app));
@@ -768,7 +768,7 @@ pub(crate) fn a_mark_costs_a_still_frame(app: &mut impl Framed) {
     // The mark's own frames, until it settles: they render none of the views again.
     while playing.last() == Some(&true) {
         step += 1;
-        let at = pressed + ui::time::Duration::from_millis(16 * step);
+        let at = pressed + tilo_process_services::time::Duration::from_millis(16 * step);
         let (work, pixels) = frame_work(app, at);
         series.push(difference(app, &pixels, &before, mark));
         playing.push(moving(app));
@@ -827,11 +827,11 @@ pub(crate) fn a_mark_costs_a_still_frame(app: &mut impl Framed) {
 
 /// Half a second of the window's idle ticks, as a live window runs them: how many frames it
 /// asked for, and the CPU they cost.
-fn idle_ticks(app: &mut TestApp<TlApp>, start: ui::time::Instant) -> (usize, std::time::Duration) {
+fn idle_ticks(app: &mut TestApp<TlApp>, start: tilo_process_services::time::Instant) -> (usize, std::time::Duration) {
     let mut produced = 0;
     let mut cpu = std::time::Duration::ZERO;
     for step in 0..30 {
-        let at = start + ui::time::Duration::from_millis(16 * step);
+        let at = start + tilo_process_services::time::Duration::from_millis(16 * step);
         let began = ui::rt::thread_cpu_time().expect("a thread's CPU clock");
         if draw(app, at) {
             produced += 1;
@@ -967,7 +967,7 @@ fn a_still_window_produces_no_frames() {
     // surface asked anything.
     let mark = the_mark_box(&mut app);
     let (x, y) = (mark[0] + mark[2] / 2.0, mark[1] + mark[3] / 2.0);
-    let pressed = start + ui::time::Duration::from_millis(200);
+    let pressed = start + tilo_process_services::time::Duration::from_millis(200);
     with_monotonic_time(pressed, || app.harness().click_at(x, y));
     let (samples, drew, layout, quiet) = {
         let mut step = 0;
@@ -978,7 +978,7 @@ fn a_still_window_produces_no_frames() {
                 "the mark settles: the window is asked for a frame by {:?}",
                 app.harness().frame_requesters()
             );
-            let at = pressed + ui::time::Duration::from_millis(16 * step);
+            let at = pressed + tilo_process_services::time::Duration::from_millis(16 * step);
             let quiet_before = app.harness().quiet_frames();
             let (drew, samples) = ui::tilo_resource::profiling::observe(|| draw(&mut app, at));
             let quiet = app.harness().quiet_frames() > quiet_before;

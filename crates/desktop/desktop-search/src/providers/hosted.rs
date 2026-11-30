@@ -15,9 +15,9 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tilo_actions::remote::Caller;
+use tilo_process_services::time::Instant;
 use tilo_workspace_records::search::{Answers, Found};
 use ui::search::system::{MAX_PROVIDER_SCORE, ResourceKind};
-use ui::time::Instant;
 
 use crate::model::{Hit, InvokeTarget, Source, Target};
 
@@ -133,7 +133,7 @@ impl Source for HostSearch {
         }
         *asked = Asked {
             needle: needle.to_owned(),
-            at: Some(ui::time::now()),
+            at: Some(tilo_process_services::time::now()),
             found: None,
             fresh: false,
         };
@@ -162,9 +162,9 @@ impl Source for HostSearch {
     fn waiting(&self) -> bool {
         let asked = self.asked();
         asked.found.is_none()
-            && asked
-                .at
-                .is_some_and(|at| ui::time::now().saturating_duration_since(at) < PATIENCE)
+            && asked.at.is_some_and(|at| {
+                tilo_process_services::time::now().saturating_duration_since(at) < PATIENCE
+            })
     }
 }
 

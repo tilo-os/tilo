@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 pub mod startup_cache_fixture;
 use startup_cache_fixture::{populate_seed, publish_cache};
-use tilo_ui::vello::{self, kurbo, peniko, wgpu};
+use vello::{self, kurbo, peniko, wgpu};
 
 const WIDTH: u32 = 664;
 const HEIGHT: u32 = 592;
@@ -95,7 +95,7 @@ fn phase<T>(
     name: &'static str,
     run: impl FnOnce() -> T,
 ) -> T {
-    let start = tilo_ui::time::now();
+    let start = tilo_process_services::time::now();
     let value = run();
     events.push((name, start.elapsed().as_secs_f64() * 1000.0));
     value

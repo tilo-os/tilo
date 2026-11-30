@@ -23,8 +23,8 @@ tilo_test_env::scenario! {
 
     phase fingers_past_the_top_pull_the_content_through_the_band_and_it_springs_back;
     {
-        use crate::time::testing::with_monotonic_time;
-        let start = crate::time::now();
+        use tilo_process_services::time::testing::with_monotonic_time;
+        let start = tilo_process_services::time::now();
         let mut s = vertical(1000.0);
         with_monotonic_time(start, || {
             assert!(s.pan(0.0, -60.0), "the give is a move");
@@ -50,10 +50,10 @@ tilo_test_env::scenario! {
 
     phase under_reduced_motion_fingers_stop_at_the_end;
     {
-        use crate::time::testing::with_monotonic_time;
+        use tilo_process_services::time::testing::with_monotonic_time;
         let mut s = vertical(1000.0);
         s.motion = tilo_ui_base::tokens::EffectiveMotion::new(tilo_ui_base::tokens::Motion::default(), true);
-        with_monotonic_time(crate::time::now(), || {
+        with_monotonic_time(tilo_process_services::time::now(), || {
             assert!(!s.pan(0.0, -60.0), "nothing moved: the wheel may bubble");
             assert_eq!(s.drawn_offset(), (0.0, 0.0));
         });
@@ -61,10 +61,10 @@ tilo_test_env::scenario! {
 
     phase a_browsers_swipe_past_the_top_springs_back_once_it_pauses;
     {
-        use crate::time::testing::with_monotonic_time;
+        use tilo_process_services::time::testing::with_monotonic_time;
         let mut s = vertical(1000.0);
         let mut wheel = tilo_ui_base::widget::PhaselessWheel::default();
-        let start = crate::time::now();
+        let start = tilo_process_services::time::now();
         let feed = |s: &mut Scrollable, event: &WindowEvent| {
             if let WindowEvent::MouseWheel { delta, phase, .. } = event {
                 s.on_wheel(delta, *phase, false, 1.0);
@@ -1049,13 +1049,13 @@ tilo_test_env::scenario! {
 
     phase an_overflowing_view_settles_without_a_thumb;
     {
-        use crate::time::testing::with_monotonic_time;
+        use tilo_process_services::time::testing::with_monotonic_time;
         use tilo_ui_controls::widget::scrollbar::BAR_HOLD_MS;
         // Content that really overflows, as a dock does on a phone: once the frame has settled
         // and nobody is scrolling or reaching for it, no bar shows.
         let mut s = both(1200.0, 300.0);
         assert!(s.horizontal_overflows(), "the content runs past the view");
-        let start = crate::time::now();
+        let start = tilo_process_services::time::now();
         with_monotonic_time(start, || {
             assert_eq!(
                 s.bar_opacity_at(start, false),

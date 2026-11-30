@@ -12,7 +12,7 @@ pub use tilo_runner_native::{run, run_or_exit};
 
 #[cfg(all(not(feature = "native"), not(target_family = "wasm")))]
 mod without_runner {
-    use ui_core::launch::{LaunchError, LaunchSpec};
+    use ui_app::launch::{LaunchError, LaunchSpec};
 
     /// Built without the `native` feature: there is no runner to start.
     pub fn run(spec: &LaunchSpec) -> Result<(), LaunchError> {
@@ -116,7 +116,7 @@ impl Presentation {
     pub(crate) fn start_operation(
         &mut self,
         op: &tilo_ui_base::host_operation::ResourceOperation<'_>,
-        doc: &ui_core::automerge::AutoCommit,
+        doc: &ui_app::automerge::AutoCommit,
         content: &mut dyn tilo_ui_base::widget::Widget,
     ) -> Result<Option<tilo_actions::ActionOutput>, String> {
         use collab_types::app_actions::AppOutline;

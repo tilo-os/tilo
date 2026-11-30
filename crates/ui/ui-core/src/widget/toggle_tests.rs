@@ -274,13 +274,13 @@ fn binding_a_switch_to_an_empty_document_path_is_rejected() {
 
 #[test]
 fn a_key_an_assistive_action_or_a_sync_lands_the_switch_at_once() {
-    use crate::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     use tilo_ui_base::tokens::MotionSource;
     let theme = Theme::dark();
     let state = tilo_ui_base::LocalState::new(false);
     let mut t = Toggle::from_state(&state);
     switch_at_origin(&mut t);
-    let t0 = crate::time::now();
+    let t0 = tilo_process_services::time::now();
     with_monotonic_time(t0, || present(&mut t, &theme));
     let mut doc = AutoCommit::new();
     for (source, on) in [
@@ -312,7 +312,7 @@ fn a_key_an_assistive_action_or_a_sync_lands_the_switch_at_once() {
 
 #[test]
 fn a_dragged_knob_follows_the_hand_one_to_one_and_settles_on_the_nearer_side() {
-    use crate::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     use tilo_ui_base::{
         synthetic_input::cursor_moved, synthetic_input::mouse_press, synthetic_input::mouse_release,
     };
@@ -320,7 +320,7 @@ fn a_dragged_knob_follows_the_hand_one_to_one_and_settles_on_the_nearer_side() {
     let theme = Theme::dark();
     let state = tilo_ui_base::LocalState::new(false);
     let (mut t, changes) = counted(&state);
-    let t0 = crate::time::now();
+    let t0 = tilo_process_services::time::now();
     with_monotonic_time(t0, || {
         present(&mut t, &theme);
         tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
@@ -386,7 +386,7 @@ fn a_dragged_knob_follows_the_hand_one_to_one_and_settles_on_the_nearer_side() {
 
 #[test]
 fn a_click_slides_the_knob_and_a_second_click_reverses_it_mid_flight() {
-    use crate::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     use tilo_ui_base::tokens::MotionSource;
     use tilo_ui_base::{
         synthetic_input::cursor_moved, synthetic_input::mouse_press, synthetic_input::mouse_release,
@@ -396,7 +396,7 @@ fn a_click_slides_the_knob_and_a_second_click_reverses_it_mid_flight() {
     let state = tilo_ui_base::LocalState::new(false);
     let mut t = Toggle::from_state(&state);
     switch_at_origin(&mut t);
-    let t0 = crate::time::now();
+    let t0 = tilo_process_services::time::now();
     with_monotonic_time(t0, || present(&mut t, &theme));
     assert!(!t.needs_animation_frame(), "the first paint rests");
     assert_eq!(t.switch.knob(t0), 0.0);
@@ -439,7 +439,7 @@ fn a_click_slides_the_knob_and_a_second_click_reverses_it_mid_flight() {
 
 #[test]
 fn reduced_motion_lands_the_knob_and_cross_fades_the_tint() {
-    use crate::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     use tilo_ui_base::{
         synthetic_input::cursor_moved, synthetic_input::mouse_press, synthetic_input::mouse_release,
     };
@@ -448,7 +448,7 @@ fn reduced_motion_lands_the_knob_and_cross_fades_the_tint() {
     let state = tilo_ui_base::LocalState::new(false);
     let mut t = Toggle::from_state(&state);
     switch_at_origin(&mut t);
-    let t0 = crate::time::now();
+    let t0 = tilo_process_services::time::now();
     with_monotonic_time(t0, || {
         present(&mut t, &theme);
         tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);

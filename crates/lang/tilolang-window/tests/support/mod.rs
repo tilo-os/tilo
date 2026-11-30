@@ -85,7 +85,7 @@ pub fn settle(window: &mut Window) {
 /// Let the window draw the frames its motion asks for, up to `bound`, and lay it out again: a
 /// pane sliding in from the list or a drawer opening has reached where a person sees it, which a
 /// read of the window at the frame the press arrived on would miss.
-pub fn settle_motion(window: &mut Window, bound: ui::time::Duration) {
+pub fn settle_motion(window: &mut Window, bound: tilo_process_services::time::Duration) {
     window.exchange();
     window.harness.settle_for_capture(bound);
     window.harness.relayout();

@@ -97,7 +97,7 @@ fn png() -> Vec<u8> {
     let rgba: Vec<u8> = std::iter::repeat_n([40u8, 120, 200, 255], 8 * 8)
         .flatten()
         .collect();
-    ui::png::encode_rgba8(8, 8, &rgba).expect("a png")
+    tilo_ui_base::png::encode_rgba8(8, 8, &rgba).expect("a png")
 }
 
 /// The recording as the client's page: its pictures fetched (answering a real PNG) and kept in

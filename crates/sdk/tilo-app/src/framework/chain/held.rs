@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use tilo_actions::ActionInvoker;
 use tilo_resource::{Refusal, Resource};
-use ui_core::resource::DocumentId;
+use ui_app::resource::DocumentId;
 
 use super::{ASKED, ChainState, Chained, ResourceApi, WorkspaceResources, api};
 
@@ -104,7 +104,7 @@ impl Chains {
         workspace: Option<&WorkspaceResources>,
         parent: impl Fn() -> Rc<<C::Parent as Resource>::State> + 'static,
     ) -> Option<Rc<super::super::children::ChildrenState<C>>> {
-        let key = ui_core::resource::children_resource_id(&C::parent_resource(), C::KIND);
+        let key = ui_app::resource::children_resource_id(&C::parent_resource(), C::KIND);
         if let Some(held) = self.children.borrow().get(&key) {
             return Rc::clone(held)
                 .downcast::<super::super::children::ChildrenState<C>>()
@@ -144,7 +144,7 @@ impl Chains {
             .find(|api| api.id() == request.record)
             .cloned()
             .ok_or_else(|| Refusal::new(format!("no chain `{}` is open here", request.record)))?;
-        let invoker = ui_core::invocation_scope::current_invoker()
+        let invoker = ui_app::invocation_scope::current_invoker()
             .or_else(|| me.cloned().map(ActionInvoker::member))
             .ok_or_else(|| Refusal::new("nobody changes a past version"))?;
         let asked = ASKED.with(|asked| asked.replace(request.answers.clone()));

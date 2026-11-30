@@ -4,7 +4,7 @@ use automerge::AutoCommit;
 use collab_types::ArtifactKind;
 use std::cell::RefCell;
 use std::rc::Rc;
-use tilo_ui::time::Duration;
+use tilo_process_services::time::Duration;
 use tilo_ui_base::presence::PresenceCtx;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{synthetic_input::cursor_moved, synthetic_input::mouse_press};
@@ -491,7 +491,7 @@ tilo_test_env::scenario! {
                 })
             }
         }
-        let _host = tilo_ui::process::enter(&tilo_ui::process::ProcessServices::null());
+        let _host = tilo_process_services::process::enter(&tilo_process_services::process::ProcessServices::null());
         let opened = Rc::new(RefCell::new(Vec::new()));
         let seen = Rc::clone(&opened);
         let presented = entry(EntryKind::Details, "Alice", 10, 1);

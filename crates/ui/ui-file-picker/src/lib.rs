@@ -544,7 +544,7 @@ pub struct FilePicker {
     metrics: PickerMetrics,
 
     last_cursor: Point,
-    last_click: Option<(usize, tilo_ui::time::Instant)>,
+    last_click: Option<(usize, tilo_process_services::time::Instant)>,
 
     hover_button: Option<u8>,
     hover_prompt: Option<PickerFocus>,
@@ -2483,7 +2483,7 @@ impl FilePicker {
             self.navigate_to(&entry.path);
             return;
         }
-        let now = tilo_ui::time::now();
+        let now = tilo_process_services::time::now();
         let is_double = matches!(
             self.last_click,
             Some((pi, t)) if pi == i && now.duration_since(t) < tilo_ui_base::gesture::multi_click_interval()

@@ -12,10 +12,10 @@
 use super::*;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use tilo_process_services::time::Duration;
 use ui::search::{
     PagePoll, PendingToken, SearchCursor, SearchPage, SearchProvider, SearchQuery, SearchResult,
 };
-use ui::time::Duration;
 
 /// An app whose content takes until `release` says so, as a window opened
 /// a moment ago does while its index is built.
@@ -129,9 +129,11 @@ fn titles(search: &DesktopSearch) -> Vec<String> {
 
 /// Frames until the shell shows `title`, or the deadline passes.
 fn frames_until(search: &mut DesktopSearch, title: &str) {
-    let now = ui::time::now();
+    let now = tilo_process_services::time::now();
     let deadline = now.checked_add(Duration::from_secs(10)).unwrap_or(now);
-    while !titles(search).iter().any(|shown| shown == title) && ui::time::now() < deadline {
+    while !titles(search).iter().any(|shown| shown == title)
+        && tilo_process_services::time::now() < deadline
+    {
         frame(search);
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -168,9 +170,9 @@ tilo_test_env::scenario! {
         // The desktop's own sources (the apps, the windows, the actions)
         // answer on workers in moments: the search is over once they are in,
         // with the content still out.
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         let deadline = now.checked_add(Duration::from_secs(10)).unwrap_or(now);
-        while !search.settled() && ui::time::now() < deadline {
+        while !search.settled() && tilo_process_services::time::now() < deadline {
             frame(&mut search);
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -198,11 +200,11 @@ tilo_test_env::scenario! {
         }
         // When it answers, its row joins.
         released.store(true, Ordering::SeqCst);
-        let deadline = ui::time::now() + Duration::from_secs(10);
+        let deadline = tilo_process_services::time::now() + Duration::from_secs(10);
         while !titles(&search)
             .iter()
             .any(|title| title.contains("this week"))
-            && ui::time::now() < deadline
+            && tilo_process_services::time::now() < deadline
         {
             frame(&mut search);
             std::thread::sleep(Duration::from_millis(2));
@@ -215,8 +217,8 @@ tilo_test_env::scenario! {
             titles(&search)
         );
         // Every source that owed a row has answered: the search is over.
-        let deadline = ui::time::now() + Duration::from_secs(10);
-        while search.answering() && ui::time::now() < deadline {
+        let deadline = tilo_process_services::time::now() + Duration::from_secs(10);
+        while search.answering() && tilo_process_services::time::now() < deadline {
             frame(&mut search);
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -238,8 +240,8 @@ tilo_test_env::scenario! {
         released.store(true, Ordering::SeqCst);
         search.set_query("cal");
         frames_until(&mut search, "Calendar");
-        let deadline = ui::time::now() + Duration::from_secs(10);
-        while !search.settled() && ui::time::now() < deadline {
+        let deadline = tilo_process_services::time::now() + Duration::from_secs(10);
+        while !search.settled() && tilo_process_services::time::now() < deadline {
             frame(&mut search);
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -252,8 +254,8 @@ tilo_test_env::scenario! {
             "the rows shown answer \"cal\", not \"cale\": {:?}",
             titles(&search)
         );
-        let deadline = ui::time::now() + Duration::from_secs(10);
-        while !search.settled() && ui::time::now() < deadline {
+        let deadline = tilo_process_services::time::now() + Duration::from_secs(10);
+        while !search.settled() && tilo_process_services::time::now() < deadline {
             frame(&mut search);
             std::thread::sleep(Duration::from_millis(1));
         }

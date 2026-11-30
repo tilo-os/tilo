@@ -587,7 +587,7 @@ pub(super) fn examples() -> Vec<Waiting> {
         "fedcba9876543210fedcba9876543210",
         plan::Token {
             nonce: "ffeeddccbbaa99887766554433221100".to_owned(),
-            expires_at_ns: ui::time::unix_now_ns() + 9 * 60 * 60 * 1_000_000_000,
+            expires_at_ns: tilo_process_services::time::unix_now_ns() + 9 * 60 * 60 * 1_000_000_000,
         },
     )
     .expect("the example plan is one a machine reads");
@@ -627,7 +627,7 @@ pub(super) fn examples() -> Vec<Waiting> {
 }
 
 fn example_plan(id: &str) -> Plan {
-    let expires_at_ns = ui::time::unix_now_ns() + 18 * 60 * 60 * 1_000_000_000;
+    let expires_at_ns = tilo_process_services::time::unix_now_ns() + 18 * 60 * 60 * 1_000_000_000;
     install_plan::Choices {
         destination: "tilo-server".to_owned(),
         name: Some("cupboard".to_owned()),
@@ -664,7 +664,7 @@ fn commands_for(plan: &Plan, token_file: &str) -> plan::Commands {
 
 /// Whole hours until `expires_at_ns`, from now.
 pub(super) fn hours_left(expires_at_ns: u64) -> Option<u64> {
-    let left = expires_at_ns.checked_sub(ui::time::unix_now_ns())?;
+    let left = expires_at_ns.checked_sub(tilo_process_services::time::unix_now_ns())?;
     Some(left / (60 * 60 * 1_000_000_000))
 }
 

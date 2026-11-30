@@ -120,7 +120,7 @@ impl AndroidClipboard {
             Ok(())
         });
         if let Err(error) = &result {
-            tracing::warn!(target: "tilo_ui::clipboard", %error, "android clipboard write failed");
+            tracing::warn!(target: "tilo_process_services::clipboard", %error, "android clipboard write failed");
         }
         result.is_ok()
     }
@@ -150,7 +150,7 @@ impl AndroidClipboard {
             Ok(())
         });
         if let Err(error) = &result {
-            tracing::warn!(target: "tilo_ui::clipboard", %error, "android clipboard write failed");
+            tracing::warn!(target: "tilo_process_services::clipboard", %error, "android clipboard write failed");
         }
         result.is_ok()
     }
@@ -194,7 +194,7 @@ impl AndroidClipboard {
         match result {
             Ok(html) => html.filter(|html| !html.is_empty()),
             Err(error) => {
-                tracing::warn!(target: "tilo_ui::clipboard", %error, "android clipboard read failed");
+                tracing::warn!(target: "tilo_process_services::clipboard", %error, "android clipboard read failed");
                 None
             }
         }
@@ -246,7 +246,7 @@ impl AndroidClipboard {
         match result {
             Ok(text) => text.filter(|text| !text.is_empty()),
             Err(error) => {
-                tracing::warn!(target: "tilo_ui::clipboard", %error, "android clipboard read failed");
+                tracing::warn!(target: "tilo_process_services::clipboard", %error, "android clipboard read failed");
                 None
             }
         }

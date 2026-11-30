@@ -31,9 +31,8 @@ into a menu and clutters small screens.
 selection at the trailing edge. Its sidebar lists destinations with a
 `ui::widget::NavList`. The shell owns the header row, the sidebar toggle,
 the widths, the breakpoints, the drawer, the push stack, the regions and the
-motion; the app passes none of them. A painted app that cannot host widgets
-uses the headless `ui::widget::SidebarDrawer` with the same metrics and
-paints its rows with `ui::widget::nav_list::nav_row::paint_nav_row`. No other sidebar, split or
+motion; the app passes none of them. The shell paints its rows with
+`ui::widget::nav_list::nav_row::paint_nav_row`. No other sidebar, split or
 row painter exists.
 
 **The header row.** Windows have no title bar. The shell draws one header
@@ -880,7 +879,7 @@ This generalises §3 (text editing) to **all** interactive primitives. Concretel
   making (each with a line of what it means) → `RadioGroup`; right-click →
   `ContextMenu`; hover help → `tooltip`; anchored transient → `Popover`.
 - Sidebar, master/detail, drawer, push screens, column headers → `NavShell`;
-  a list of destinations → `NavList` (a painted app: `SidebarDrawer` +
+  a list of destinations → `NavList` (the shell paints its rows with
   `widget::nav_list::nav_row::paint_nav_row` / `paint_nav_section`); a selected or hovered row →
   `chrome::paint_row_selection`. Never a private sidebar row painter,
   selection fill or collapse chip.
@@ -1494,22 +1493,15 @@ is a field of `theme.tokens.metrics` (`ui::tokens::Metrics`), scaled by
   Settings to 560, Mail to 720. The overview and detail stand side by side
   while `overview_width +` the minimum fits. The shell's buttons (sidebar toggle, Back,
   inspector toggle, the window's History control) are Plain icon buttons of
-  `min_pointer_target` in the `s3` inset. `content_min_width` (560) and
-  `detail_min_width` (360) remain for painted apps that split their own
-  window; a painted app's own content column states it with
-  `SidebarDrawer::content_is_column(min)`, and the panel keeps its own width
-  beside that column instead of shrinking so the column can become a phone.
-  A painted app's `SidebarDrawer` takes the same content kinds
-  (`.content_kind(..)`) and shrinks, docks and keeps hysteresis the same way.
-  Too narrow to dock, its list and its content take turns filling the
-  window (`SidebarDrawer::is_push`: the list on the sidebar region under the
-  header row, the toggle bringing the content back) — Music, Calendar, Chat,
-  and the video library beside a picture too narrow to keep it. Every other
-  panel floats as a drawer over the content: a `Document` kind's outline, an
-  inspector, and `SidebarDrawer::with_push()` for a panel that would cover
-  what the content is for (Video Player's library beside the picture).
+  `min_pointer_target` in the `s3` inset. Too narrow to dock, the shell's
+  list and its content take turns filling the window (the list on the
+  sidebar region under the header row, the toggle bringing the content
+  back) — Music, Calendar, Chat, and the video library beside a picture too
+  narrow to keep it. Every other panel floats as a drawer over the content:
+  an outline, an inspector, and a panel that would cover what the content
+  is for (Video Player's library beside the picture).
   Chat's channel list and conversation form a master/detail composition:
-  its conversation reserves a reading column, rather than the form-sheet
+  its conversation reserves a reading column rather than the form-sheet
   `content_min_width`: it is a `Reading` kind, and the panel docks down to
   560 (`sidebar_min_width` and the conversation).
   Adaptive sidebar resizing reserves the declared content minimum, so
@@ -1521,9 +1513,7 @@ is a field of `theme.tokens.metrics` (`ui::tokens::Metrics`), scaled by
   follows `ui_scale` alone. The header row and a one-line control (the
   filter field) grow by `widget::text_control_height(authored, theme)` — the
   authored height until the body line outgrows it — never by the whole
-  scale. A painted app's `SidebarDrawer` applies the same rule to the widths
-  it authors once the host calls `drawer.scale_for(theme)` from its
-  `build_layout`.
+  scale.
 - **The shell places its children through the host's layout pass.**
   `NavShell` is a manual layout policy (`MANUAL_LAYOUT.md`): every column,
   header action, the filter and the shell's buttons are children in the

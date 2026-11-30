@@ -3,7 +3,7 @@ use crate::widget::app_widget::AppWidget;
 use automerge::{AutoCommit, ObjId};
 use std::collections::{HashMap, VecDeque};
 use taffy::{Dimension, NodeId, Size, Style, TaffyTree};
-use tilo_ui::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::TaffyTreeExt;
@@ -709,11 +709,11 @@ impl TileHost {
             TileContent::App(app) => app.arrives_from(),
             _ => tilo_ui_base::arriving::Source::Local,
         };
-        let since = since.unwrap_or_else(tilo_ui::time::now);
+        let since = since.unwrap_or_else(tilo_process_services::time::now);
         let mut arrival =
             arrival::TileArrival::new(tilo_ui_base::arriving::ArrivalClock::new(since, from));
         if !pending {
-            arrival.arrive(tilo_ui::time::now());
+            arrival.arrive(tilo_process_services::time::now());
         }
         Some(arrival)
     }
@@ -731,7 +731,7 @@ impl TileHost {
             arrival.arrive(
                 self.content_presented_at
                     .get()
-                    .unwrap_or_else(tilo_ui::time::now),
+                    .unwrap_or_else(tilo_process_services::time::now),
             );
         }
         Some(arrival)
@@ -786,7 +786,8 @@ impl TileHost {
     /// shown: its placeholder (or the ground it reserves) is what is there.
     #[must_use]
     pub fn is_arriving(&self) -> bool {
-        self.arrival_step(tilo_ui::time::now()).is_some()
+        self.arrival_step(tilo_process_services::time::now())
+            .is_some()
     }
 
     #[must_use]
@@ -859,7 +860,7 @@ impl TileHost {
             arrival.arrive(
                 self.content_presented_at
                     .get()
-                    .unwrap_or_else(tilo_ui::time::now),
+                    .unwrap_or_else(tilo_process_services::time::now),
             );
         }
         self.arrival = Some(arrival);
@@ -1007,7 +1008,9 @@ impl TileHost {
 
     pub fn spawn_in_flight(&self) -> bool {
         match self.spawned_at {
-            Some(t) => tilo_ui::time::now().saturating_duration_since(t) < spawn_time(),
+            Some(t) => {
+                tilo_process_services::time::now().saturating_duration_since(t) < spawn_time()
+            }
             None => false,
         }
     }
@@ -1698,7 +1701,7 @@ impl Widget for TileHost {
         let (scene, transform, tr, theme, mut env) = ctx.parts();
         let _running = self.running();
         if let Some(t) = self.spawned_at
-            && tilo_ui::time::now().saturating_duration_since(t) >= spawn_time()
+            && tilo_process_services::time::now().saturating_duration_since(t) >= spawn_time()
         {
             self.spawned_at = None;
         }
@@ -1867,7 +1870,7 @@ impl Widget for TileHost {
                     .with_bounds(self.rect),
             );
         }
-        if let Some(step) = self.arrival_step(tilo_ui::time::now()) {
+        if let Some(step) = self.arrival_step(tilo_process_services::time::now()) {
             let face = tilo_ui_controls::widget::ArrivalFace::at_step(
                 tilo_ui::widget::SkeletonFace::silhouette(self.arrival_shape()),
                 step,
@@ -1908,7 +1911,8 @@ impl Widget for TileHost {
             };
             self.content_was_presented.set(now);
             if now {
-                self.content_presented_at.set(Some(tilo_ui::time::now()));
+                self.content_presented_at
+                    .set(Some(tilo_process_services::time::now()));
             }
             self.was_presented.set(self.was_presented.get() || now);
         }
@@ -1932,7 +1936,7 @@ impl Widget for TileHost {
             .max()
     }
     fn next_wake_deadline(&self) -> Option<Instant> {
-        let now = tilo_ui::time::now();
+        let now = tilo_process_services::time::now();
         let own = self
             .arrival_now()
             .and_then(|arrival| arrival.next_step_at(now));

@@ -1915,8 +1915,8 @@ tilo_test_env::scenario! {
             );
         }
         {
-            let (services, recorder) = ui::process::ProcessServices::recording();
-            let _host = ui::process::enter(&services);
+            let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+            let _host = tilo_process_services::process::enter(&services);
             let mut app = InstallerApp::with_disks(sample());
             app.step = Step::Install;
             app.install_state = InstallState::Running;
@@ -1964,9 +1964,9 @@ tilo_test_env::scenario! {
         }
         {
             // The live installer on its kiosk: no session or launcher handed it a clipboard.
-            let services = ui::process::ProcessServices::null()
-                .with_clipboard(ui::clipboard::unavailable());
-            let _host = ui::process::enter(&services);
+            let services = tilo_process_services::process::ProcessServices::null()
+                .with_clipboard(tilo_process_services::clipboard::unavailable());
+            let _host = tilo_process_services::process::enter(&services);
             let mut app = InstallerApp::with_disks(sample());
             app.step = Step::Install;
             app.install_state = InstallState::Running;

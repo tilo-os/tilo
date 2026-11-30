@@ -41,7 +41,7 @@ sync (`tilo-automerge`, `tilo-collaboration`, `tilo-runtime-collab`,
 
 Of this repository it builds Tilo's UI and platform crates: painting, layout,
 themes, fonts, text, highlighting, spellchecking and emoji (`tilo-ui-paint`,
-`tilo-ui-graph`, `tilo-theme-sdk`, `tilo-highlight`, `tilo-spellcheck`,
+`tilo-ui-graph`, `tilo-theme-sdk`, `tilo-spellcheck`,
 `tilo-emoji` and the rest), and files, paths, processes, the clipboard,
 notifications and the clock (`tilo-files`, `tilo-paths`, `tilo-process`,
 `tilo-clipboard`, `tilo-notify`, `tilo-clock` and the rest), with Tilo's forks

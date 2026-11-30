@@ -693,7 +693,7 @@ tilo_test_env::scenario! {
         assert_eq!(Widget::next_wake_deadline(&editor), None);
 
         // Far enough ahead that a slow test run never sees the deadline pass.
-        let now = ui::time::now() + ui::time::Duration::from_secs(3600);
+        let now = tilo_process_services::time::now() + tilo_process_services::time::Duration::from_secs(3600);
         let field = editor.blocks[0].line.inner_mut();
         Widget::set_focus(field, true);
         field.set_cursor_pos("so beautifull".len());
@@ -714,7 +714,7 @@ tilo_test_env::scenario! {
         let field = editor.blocks[0].line.inner_mut();
         Widget::set_focus(field, true);
         field.set_spell_language("en_US");
-        let now = ui::time::now() + ui::time::Duration::from_secs(3600);
+        let now = tilo_process_services::time::now() + tilo_process_services::time::Duration::from_secs(3600);
         editor.settle_caret_suggestion_at(now);
         editor.dirty = false;
 
@@ -1757,7 +1757,7 @@ tilo_test_env::scenario! {
 
     phase visual_formula_cut_waits_for_clipboard_acceptance;
     {
-        use ui::clipboard::{ClipboardBackend, ClipboardTarget, InProcessClipboard};
+        use tilo_process_services::clipboard::{ClipboardBackend, ClipboardTarget, InProcessClipboard};
         use std::sync::{
             Arc,
             atomic::{AtomicBool, Ordering},
@@ -1779,8 +1779,8 @@ tilo_test_env::scenario! {
             }
         }
         let clipboard = Arc::new(Clipboard::default());
-        let services = ui::process::ProcessServices::null().with_clipboard(clipboard.clone());
-        let _host = ui::process::enter(&services);
+        let services = tilo_process_services::process::ProcessServices::null().with_clipboard(clipboard.clone());
+        let _host = tilo_process_services::process::enter(&services);
         let mut editor = tilo_ui_math::edit::Editor::from_linear("x + y");
         editor.select_all();
         let before = editor.to_linear();
@@ -2489,7 +2489,7 @@ tilo_test_env::scenario! {
     phase image_attachments_size_reserve_and_guard_their_source;
     {
         fn image_attachment_sizes_to_available_width_without_layout_feedback() {
-            let bytes = ui::png::encode_rgba8(160, 100, &vec![255; 160 * 100 * 4]).unwrap();
+            let bytes = tilo_ui_base::png::encode_rgba8(160, 100, &vec![255; 160 * 100 * 4]).unwrap();
             let fetch: tilo_ui_base::image_store::Fetcher = std::sync::Arc::new(move |_| Some(bytes.clone()));
             let store = tilo_ui_base::ImageStore::new(&fetch);
             let mut editor = BlockEditor::new();
@@ -2538,7 +2538,7 @@ tilo_test_env::scenario! {
         }
 
         fn a_tall_image_takes_at_most_its_share_of_the_viewport_at_its_aspect() {
-            let bytes = ui::png::encode_rgba8(300, 1200, &vec![255; 300 * 1200 * 4]).unwrap();
+            let bytes = tilo_ui_base::png::encode_rgba8(300, 1200, &vec![255; 300 * 1200 * 4]).unwrap();
             let fetch: tilo_ui_base::image_store::Fetcher = std::sync::Arc::new(move |_| Some(bytes.clone()));
             let mut editor = BlockEditor::new();
             editor.set_blocks(vec![
@@ -2753,7 +2753,7 @@ tilo_test_env::scenario! {
             Some("![Scan|300](a.png)")
         );
 
-        let bytes = ui::png::encode_rgba8(160, 100, &vec![255; 160 * 100 * 4]).unwrap();
+        let bytes = tilo_ui_base::png::encode_rgba8(160, 100, &vec![255; 160 * 100 * 4]).unwrap();
         let fetch: tilo_ui_base::image_store::Fetcher = std::sync::Arc::new(move |_| Some(bytes.clone()));
         let mut editor = BlockEditor::new();
         editor.set_blocks(vec![
@@ -2814,7 +2814,7 @@ tilo_test_env::scenario! {
     // in block order: a route a person's assistive technology follows by index reaches the picture
     // it was walked to, not whichever picture the attachments happened to be stored under.
     {
-        let bytes = ui::png::encode_rgba8(4, 2, &[255; 4 * 2 * 4]).unwrap();
+        let bytes = tilo_ui_base::png::encode_rgba8(4, 2, &[255; 4 * 2 * 4]).unwrap();
         let fetch: tilo_ui_base::image_store::Fetcher = std::sync::Arc::new(move |_| Some(bytes.clone()));
         let mut editor = BlockEditor::new();
         editor.set_blocks(vec![

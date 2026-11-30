@@ -83,7 +83,7 @@ impl PtyRoot {
         }
         let child = command.spawn_locked().unwrap();
         let mut input = writer.try_clone().unwrap();
-        let wake = crate::WakeHandle::new();
+        let wake = tilo_ui_base::WakeHandle::new();
         let (sender, chunks) = mpsc::channel();
         let reader = std::thread::spawn(move || {
             let mut bytes = [0; 4096];
@@ -304,7 +304,7 @@ struct IdleCounts {
     updates: Rc<Cell<usize>>,
     syncs: Rc<Cell<usize>>,
     wake_during_update: Rc<Cell<bool>>,
-    wake: crate::WakeHandle,
+    wake: tilo_ui_base::WakeHandle,
 }
 impl Widget for IdleCounts {
     crate::testing::inert_widget_methods!(unregistered_leaf_layout, name = "idle-counts");
@@ -330,7 +330,7 @@ fn native_idle_services_only_unconsumed_own_model_wakes() {
             updates: updates.clone(),
             syncs: syncs.clone(),
             wake_during_update: wake_during_update.clone(),
-            wake: crate::WakeHandle::new(),
+            wake: tilo_ui_base::WakeHandle::new(),
         })
     });
     let (tx, rx) = mpsc::channel();
@@ -379,7 +379,7 @@ fn native_idle_services_only_unconsumed_own_model_wakes() {
     assert_eq!((updates.get(), syncs.get()), serviced);
 
     let (other_tx, other_rx) = mpsc::channel();
-    let mut other = crate::WakeScope::new();
+    let mut other = tilo_ui_base::WakeScope::new();
     other
         .bind(move |event| {
             other_tx.send(event).unwrap();

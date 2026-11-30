@@ -13,7 +13,7 @@ use std::time::Duration;
 
 // The page runs this too, where std's clock does not exist: time is read
 // through the toolkit's.
-use ui::time::Instant;
+use tilo_process_services::time::Instant;
 
 use serde_json::Value;
 use tilo_desktop_model::{Layout, Workspace, WorkspaceId};
@@ -174,8 +174,8 @@ const VIEW_PACKAGE: &str = "so.tilo.session.activity";
 /// Seconds since the epoch, as a change of the session names its time.
 #[cfg(target_os = "linux")]
 pub(crate) fn now_seconds() -> i64 {
-    ui::time::wall()
-        .duration_since(ui::time::UNIX_EPOCH)
+    tilo_process_services::time::wall()
+        .duration_since(tilo_process_services::time::UNIX_EPOCH)
         .map_or(0, |since| {
             i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
         })
@@ -728,11 +728,15 @@ impl Activity {
             }
         }
         let Some((workspace_id, job)) = asked else {
-            self.0.looked_for_model.set(Some(ui::time::now()));
+            self.0
+                .looked_for_model
+                .set(Some(tilo_process_services::time::now()));
             return wrote;
         };
         drop(describer);
-        self.0.looked_for_model.set(Some(ui::time::now()));
+        self.0
+            .looked_for_model
+            .set(Some(tilo_process_services::time::now()));
         self.0.describing.store(true, Ordering::Release);
         let answers = Arc::clone(&self.0.described);
         let describing = Arc::clone(&self.0.describing);

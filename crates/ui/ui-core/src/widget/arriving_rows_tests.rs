@@ -1,5 +1,5 @@
 use super::*;
-use crate::time::Duration;
+use tilo_process_services::time::Duration;
 use tilo_ui_base::{arriving::GRACE, arriving::MIN_SHOWN, arriving::Source};
 
 fn ms(base: Instant, ms: u64) -> Instant {
@@ -29,7 +29,7 @@ fn step(rows: &ArrivingRows<u32>, key: u32, now: Instant) -> Option<Step> {
 
 #[test]
 fn arriving_rows_step_through_their_placeholder() {
-    let t0 = crate::time::now();
+    let t0 = tilo_process_services::time::now();
 
     // A row there from the start shows at once, with no motion, and keeps no timing.
     let mut rows = ArrivingRows::new();

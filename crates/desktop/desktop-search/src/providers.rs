@@ -43,7 +43,8 @@ use ui::search::system::{MAX_PROVIDER_SCORE, ResourceKind};
 /// answer as coming: an answer that never arrives holds nothing back, as [`Source::waiting`]
 /// promises. The rows answered in time are the search's answer, and later ones join when they
 /// come; a search never ends saying it is still searching for an answer nothing will bring.
-pub const ANSWER_PATIENCE: ui::time::Duration = ui::time::Duration::from_secs(2);
+pub const ANSWER_PATIENCE: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_secs(2);
 
 /// An application the desktop can open. A desktop lists only the apps it
 /// can run ([`crate::availability::runs_on`]).
@@ -812,7 +813,7 @@ pub struct Content {
     /// answer still out after [`ANSWER_PATIENCE`] no longer holds the
     /// search. Held behind a lock so the source is `Send + Sync` however a
     /// frame and a worker share one.
-    pending: Mutex<Vec<(usize, PendingToken, ui::time::Instant)>>,
+    pending: Mutex<Vec<(usize, PendingToken, tilo_process_services::time::Instant)>>,
 }
 
 impl Content {
@@ -854,7 +855,7 @@ impl Content {
         let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
         let waiting = std::mem::take(&mut *pending);
         drop(pending);
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         let mut arrived = false;
         let mut still = Vec::new();
         for (at, token, asked) in waiting {
@@ -876,7 +877,7 @@ impl Content {
     /// Whether an answer is still coming: one asked less than
     /// [`ANSWER_PATIENCE`] ago. An answer nothing brings holds nothing back.
     pub fn waiting(&self) -> bool {
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         self.pending
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -904,7 +905,7 @@ impl Source for Content {
         if let Some(scope) = &self.scope {
             query = query.within(scope.clone());
         }
-        let asked = ui::time::now();
+        let asked = tilo_process_services::time::now();
         // A provider still answering keeps the moment it was first asked: a query that asks it
         // again (a frame that asks the source again) does not start its patience over, so an
         // answer nothing brings still stops being waited for.

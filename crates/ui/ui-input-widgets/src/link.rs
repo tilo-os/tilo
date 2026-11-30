@@ -676,11 +676,11 @@ mod tests {
             }
 
             fn the_copy_puts_the_address_on_the_clipboard_and_opens_nothing() {
-                use tilo_ui::clipboard::{ClipboardBackend, ClipboardTarget, InProcessClipboard};
+                use tilo_process_services::clipboard::{ClipboardBackend, ClipboardTarget, InProcessClipboard};
                 let clipboard = std::sync::Arc::new(InProcessClipboard::default());
                 let services =
-                    tilo_ui::process::ProcessServices::null().with_clipboard(clipboard.clone());
-                tilo_ui::process::scoped(&services, || {
+                    tilo_process_services::process::ProcessServices::null().with_clipboard(clipboard.clone());
+                tilo_process_services::process::scoped(&services, || {
                     let mut doc = AutoCommit::new();
                     let mut link = Link::new("https://example.org/page").with_label("The page");
                     assert!(link.perform_action(

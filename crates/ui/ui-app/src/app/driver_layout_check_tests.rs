@@ -280,7 +280,7 @@ fn a_control_shown_in_a_state_comes_to_rest() {
     let sample = crate::widget::InState::new(crate::widget::shown::State::Pressed, button);
     let mut driver = Driver::new(crate::State::new(), Box::new(sample), (240, 120));
     driver.relayout();
-    let settled = driver.settle_for_capture(crate::time::Duration::from_secs(5));
+    let settled = driver.settle_for_capture(tilo_process_services::time::Duration::from_secs(5));
     assert!(
         settled,
         "the window comes to rest; it asks for {:?}",

@@ -283,7 +283,7 @@ mod tests {
     /// window syncs again, and the sidebar shows the count.
     #[test]
     fn a_pass_whose_list_read_the_feed_syncs_again_once_the_app_shows_a_new_count() {
-        let scope = crate::wake::WakeScope::new();
+        let scope = tilo_process_services::wake::WakeScope::new();
         let window = scope.handle();
         let feed = NavFeed::new();
         feed.show(conversations(2), None);

@@ -82,7 +82,7 @@ pub use workers::SearchWorkers;
 /// answer is in the frame that asked.
 #[cfg(test)]
 pub(crate) mod tests {
-    use ui::time::Duration;
+    use tilo_process_services::time::Duration;
 
     pub(crate) const SETTLE: Duration = Duration::from_secs(20);
 }

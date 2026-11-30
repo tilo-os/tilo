@@ -105,6 +105,9 @@ pub use tilo_actions::remote::native_media;
 pub use tilo_actions::shown as shown_actions;
 pub mod collection_transition;
 pub use {tilo_ui_paint::color, tilo_ui_paint::color_compat};
+/// The capture studio's value types: what a screenshot or a recording is of, where it goes, and
+/// what a view of the studio reads of it.
+pub mod capture;
 pub mod carry_out;
 pub mod component;
 pub mod component_inputs;

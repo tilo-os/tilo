@@ -135,7 +135,7 @@ tilo_test_env::scenario! {
         assert!(!targets.contains_key(&format!("shown-page-{first_id}")));
         // Exact Widget metadata links this freshly published item address to
         // its control. Presence painting is narration, not another invocation.
-        let interaction = ui_core::headless::agent_acting(second.id.as_str(), "open");
+        let interaction = ui_app::headless::agent_acting(second.id.as_str(), "open");
         let locus = app.harness().targets()["show-page"];
         assert_eq!(app.harness().semantic_locus(&interaction), Some(locus));
         app.harness()

@@ -13,7 +13,8 @@ pub(crate) type Started = Result<ResourceOperationStart, ApiError>;
 
 /// How long a press of the person's waits for what it changes to arrive from the workspace
 /// before the window says it has not: what a just-opened window shows arrives in a round trip.
-const ARRIVAL_WAIT: crate::time::Duration = crate::time::Duration::from_secs(30);
+const ARRIVAL_WAIT: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_secs(30);
 
 /// A press of the person's whose API answered that what it changes has not arrived from the
 /// workspace yet ([`tilo_actions::api::NOT_READY`]: nothing was made, ask again). The window
@@ -25,7 +26,7 @@ pub(crate) struct WaitingControl {
     target: Option<BoundActionTarget>,
     intent: ControlInvocation,
     origin: Origin,
-    until: crate::time::Instant,
+    until: tilo_process_services::time::Instant,
 }
 
 /// Whether `result` says what the press changes has not arrived yet, or the device has not yet
@@ -39,8 +40,10 @@ fn waits_for_arrival(result: &Started) -> bool {
 }
 
 /// When a press first refused at `first` (now, when `None`) stops waiting, or `None` once it has.
-fn still_waiting(first: Option<crate::time::Instant>) -> Option<crate::time::Instant> {
-    let now = crate::time::now();
+fn still_waiting(
+    first: Option<tilo_process_services::time::Instant>,
+) -> Option<tilo_process_services::time::Instant> {
+    let now = tilo_process_services::time::now();
     let until = first.unwrap_or_else(|| now.checked_add(ARRIVAL_WAIT).unwrap_or(now));
     (now < until).then_some(until)
 }
@@ -379,7 +382,7 @@ impl crate::app::App {
         intent: ControlInvocation,
         on_behalf_of: Option<InvocationId>,
         origin: Origin,
-        waited: Option<crate::time::Instant>,
+        waited: Option<tilo_process_services::time::Instant>,
     ) -> bool {
         // Only what the person asked for is refused over the window; the
         // app hears of its own invocation's refusal through the feedback.
@@ -516,7 +519,7 @@ impl crate::app::App {
         intent: &ControlInvocation,
         on_behalf_of: Option<InvocationId>,
         origin: Origin,
-        waited: Option<crate::time::Instant>,
+        waited: Option<tilo_process_services::time::Instant>,
     ) -> bool {
         let argument = json_argument(&intent.arguments);
         let acting = on_behalf_of.and_then(|id| self.acting_for_mut().get(&id).cloned());
@@ -576,7 +579,7 @@ impl crate::app::App {
         if origin.is_persons() {
             let address = &target.address.address;
             crate::pick::note_invocation(crate::pick::RecentInvocation {
-                at: i64::try_from(crate::time::unix_now_ms()).unwrap_or(i64::MAX),
+                at: i64::try_from(tilo_process_services::time::unix_now_ms()).unwrap_or(i64::MAX),
                 instance: target.address.instance_id,
                 resource: address.resource.clone(),
                 action: address.action.clone(),

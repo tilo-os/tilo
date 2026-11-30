@@ -1,4 +1,6 @@
-//! Window and overlay widgets: floating windows, stages and page transitions, sidebars and document viewports, docks, chrome bodies, boards, and the cards other people's windows show as. A window builds these beside the toolkit's components, and codes that arrange windows reach them here rather than through `tilo-ui`.
+//! Window and overlay widgets: stages and page transitions, sidebars, docks, chrome bodies, boards,
+//! and the cards other people's windows show as. A window builds these beside the toolkit's
+//! components, and codes that arrange windows reach them here rather than through `tilo-ui`.
 
 #![allow(
     clippy::arithmetic_side_effects,
@@ -35,9 +37,7 @@ pub mod columns;
 mod decorator;
 pub mod disclosure_band;
 pub mod docked;
-pub mod document_viewport;
 pub mod embedded;
-pub mod floating_window;
 pub mod follow_frame;
 pub mod fullscreen_view;
 pub mod magnify;
@@ -67,17 +67,6 @@ pub use {
 };
 pub use {disclosure_band::DisclosureBand, disclosure_band::DisclosureBandProps};
 pub use {docked::Docked, docked::DockedProps};
-pub use {
-    document_viewport::ContentDraw, document_viewport::DEFAULT_MAX_ZOOM,
-    document_viewport::DEFAULT_MIN_ZOOM, document_viewport::DEFAULT_PADDING,
-    document_viewport::DEFAULT_PAN_STEP, document_viewport::DocumentViewport,
-    document_viewport::PAN_SLOP, document_viewport::SmallContentAlign,
-    document_viewport::ViewportState, document_viewport::ViewportZoom,
-};
-pub use {
-    floating_window::FloatingWindow, floating_window::MIN_HEIGHT, floating_window::MIN_WIDTH,
-    floating_window::TITLE_BAR_HEIGHT,
-};
 pub use {fullscreen_view::Fullscreen, fullscreen_view::FullscreenProps, fullscreen_view::Screen};
 pub use {magnify::Magnify, magnify::MagnifyProps};
 pub use {page_preview::PagePreview, page_preview::PagePreviewProps};

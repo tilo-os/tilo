@@ -5,7 +5,7 @@
 //! their hands and comes to the window once they pause ([`INPUT_QUIET`]).
 
 use tilo_desktop_model::TabId;
-use ui::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 use ui::winit::event::{ElementState, MouseButton, WindowEvent};
 
 use super::{DesktopHandle, navigation, route_of};

@@ -5,8 +5,8 @@ use vello::kurbo::Point;
 use winit::event::TouchPhase;
 
 use super::*;
-use crate::time::testing::with_monotonic_time;
-use crate::time::{Duration, Instant, now};
+use tilo_process_services::time::testing::with_monotonic_time;
+use tilo_process_services::time::{Duration, Instant, now};
 use tilo_ui_base::{component::Event, component::Fired, component::Intent};
 
 const WIDTH: f32 = 400.0;

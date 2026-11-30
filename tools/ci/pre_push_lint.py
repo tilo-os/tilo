@@ -925,7 +925,6 @@ CATALOGUE_INPUTS = (
     "crates/ui/ui-conversation/src/",
     "crates/ui/ui-keypad/src/",
     "crates/ui/ui-timeline/src/",
-    "crates/ui/ui-capture/src/",
     "crates/ui/ui-video/src/",
     "crates/ui/ui-secret/src/",
     "crates/ui/ui-search/src/",

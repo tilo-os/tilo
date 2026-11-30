@@ -17,7 +17,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::model::Hit;
 
 /// How long a source may take, from being asked to answering, before it is named in the log.
-const SLOW_SOURCE: ui::time::Duration = ui::time::Duration::from_millis(500);
+const SLOW_SOURCE: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_millis(500);
 
 /// What a worker sends back: one source's answer to one search.
 #[derive(Debug)]
@@ -45,12 +46,12 @@ struct Job {
     /// What wakes the shell that asked when the answer is in: the shell draws
     /// no frame for a search while a source works, so the answer is what asks
     /// for the frame that shows it.
-    wake: ui::wake::WakeHandle,
+    wake: tilo_process_services::wake::WakeHandle,
 }
 
 /// What wakes a host's own loop when an answer is in: the loop that asked
 /// from off the toolkit's frames (the session's, which owns its search), where
-/// no frame's [`ui::wake::WakeHandle`] reaches. `None` where the frame's wake
+/// no frame's [`tilo_process_services::wake::WakeHandle`] reaches. `None` where the frame's wake
 /// is the host's.
 pub type LoopWake = Arc<dyn Fn() + Send + Sync>;
 
@@ -73,7 +74,7 @@ pub struct SearchWorkers {
     state: Arc<Mutex<State>>,
     /// How the host runs work: a thread of its own for each query natively, the
     /// page's own queue in a browser.
-    background: ui::background::Background,
+    background: tilo_process_services::background::Background,
     /// What asks the host's own loop for its next pass as a search off the frames
     /// answers, where the frames' wake reaches nothing.
     loop_wake: Option<LoopWake>,
@@ -103,7 +104,7 @@ impl SearchWorkers {
     pub fn new() -> Self {
         Self {
             state: Arc::new(Mutex::new(State::default())),
-            background: ui::background::Background::for_waiting(),
+            background: tilo_process_services::background::Background::for_waiting(),
             loop_wake: None,
         }
     }
@@ -115,7 +116,7 @@ impl SearchWorkers {
     pub fn waking(wake: LoopWake) -> Self {
         Self {
             state: Arc::new(Mutex::new(State::default())),
-            background: ui::background::Background::for_waiting(),
+            background: tilo_process_services::background::Background::for_waiting(),
             loop_wake: Some(wake),
         }
     }
@@ -175,7 +176,7 @@ impl SearchWorkers {
             source,
             query,
             answer,
-            wake: ui::wake::WakeHandle::new(),
+            wake: tilo_process_services::wake::WakeHandle::new(),
         };
         {
             let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -236,18 +237,18 @@ impl SearchWorkers {
             wake,
             ..
         } = job;
-        let asked_at = ui::time::now();
+        let asked_at = tilo_process_services::time::now();
         let named = key.clone();
         let unanswered = answer.clone();
         let asker = wake.clone();
         let asked_loop = loop_wake.cloned();
         let spawned = self.background.spawn("tilo-search", move || {
-            let began = ui::time::now();
+            let began = tilo_process_services::time::now();
             // A source that panics answers nothing rather than taking the
             // worker down with it.
             let hits =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(query)).unwrap_or_default();
-            let ended = ui::time::now();
+            let ended = tilo_process_services::time::now();
             let waited = began.saturating_duration_since(asked_at);
             let took = ended.saturating_duration_since(began);
             // A source slow to start or to answer is what keeps a search saying it is

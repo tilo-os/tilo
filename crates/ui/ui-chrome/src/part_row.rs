@@ -15,10 +15,7 @@ use crate::widget::window_controls::{
 use crate::widget::window_toolbar_row::ToolbarRow;
 use crate::{widget::WindowSearch, widget::WindowSearchRequest};
 use tilo_ui::{history_api::HistoryControl, widget::InPlace};
-use tilo_ui::{
-    window_toolbar::SearchOpening, window_toolbar::ToolbarAction, window_toolbar::ToolbarEvent,
-    window_toolbar::WindowToolbar,
-};
+use tilo_ui::{window_toolbar::SearchOpening, window_toolbar::ToolbarAction, window_toolbar::ToolbarEvent, window_toolbar::WindowToolbar};
 use tilo_ui_base::tokens::MotionSource;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::Widget;

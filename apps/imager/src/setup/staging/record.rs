@@ -77,8 +77,8 @@ pub enum RecordStatus {
 }
 
 fn now() -> u64 {
-    ui::time::wall()
-        .duration_since(ui::time::UNIX_EPOCH)
+    tilo_process_services::time::wall()
+        .duration_since(tilo_process_services::time::UNIX_EPOCH)
         .map_or(0, |duration| duration.as_secs())
 }
 
@@ -264,7 +264,7 @@ impl Record {
         state: StepState,
         detail: serde_json::Map<String, serde_json::Value>,
     ) {
-        let at = ui::time::unix_now();
+        let at = tilo_process_services::time::unix_now();
         if let Some(existing) = self.steps.iter_mut().find(|s| s.step == step) {
             existing.state = state;
             existing.at = at;

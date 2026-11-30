@@ -628,8 +628,6 @@ pub mod test_support {
     use std::sync::*;
     use std::time::*;
     use taffy::{AvailableSpace, Size};
-    use tilo_ui::kurbo::*;
-    use tilo_ui::vello::*;
     use tilo_ui::widget::*;
     use tilo_ui::*;
     use tilo_ui_base::a11y::*;
@@ -643,6 +641,8 @@ pub mod test_support {
     use tilo_ui_base::widget::*;
     use tilo_ui_base::*;
     use tilo_ui_controls::testing::Dispatch;
+    use vello::kurbo::*;
+    use vello::*;
     use winit::event::*;
     use winit::keyboard::*;
     pub fn recorder(value: &str, default: &str) -> ShortcutRecorder {

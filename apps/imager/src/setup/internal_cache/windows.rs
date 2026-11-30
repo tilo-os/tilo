@@ -1062,7 +1062,7 @@ mod native {
     }
     fn generated() -> Result<String> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
-        let ticks = ui::time::try_unix_now_ns()
+        let ticks = tilo_process_services::time::try_unix_now_ns()
             .ok_or_else(|| "system time is before the Unix epoch".to_string())?;
         let mut h = Sha256::new();
         h.update(ticks.to_le_bytes());

@@ -14,8 +14,8 @@ use tilo_resource::{Effect, NoEffect, Resource, SearchEntry};
 use tilo_ui_base::host_operation::{ResourceOperation, ResourceOperationStart, ResourceOperations};
 use tilo_ui_base::presence::PresenceKey;
 use tilo_ui_base::{widget::Decorator, widget::Widget};
-use ui_core::automerge::transaction::Transactable as _;
-use ui_core::automerge::{AutoCommit, ObjId};
+use ui_app::automerge::transaction::Transactable as _;
+use ui_app::automerge::{AutoCommit, ObjId};
 
 use super::controls::Actions;
 use super::dispatch::Dispatcher;
@@ -201,7 +201,7 @@ pub trait ResourceSurface<R: Resource, E: Effect = NoEffect>: Widget {
     /// Answer a private owner operation from the authenticated hosting shell.
     fn device_shell_operation(
         &mut self,
-        _operation: &ui_core::floating_surface::DeviceShellOperation,
+        _operation: &ui_app::floating_surface::DeviceShellOperation,
     ) -> Result<serde_json::Value, String> {
         Err("This surface has no device shell".into())
     }
@@ -213,7 +213,7 @@ pub trait ResourceSurface<R: Resource, E: Effect = NoEffect>: Widget {
 
     /// A pending device-local request for the hosting shell, consumed once.
     /// The host answers it through its permission flow; this callback lends no document.
-    fn take_process_intent(&mut self) -> Option<ui_core::widget::AppProcessIntent> {
+    fn take_process_intent(&mut self) -> Option<ui_app::widget::AppProcessIntent> {
         None
     }
 
@@ -407,7 +407,7 @@ pub(crate) trait SurfacePublication {
     }
     fn device_shell_operation(
         &mut self,
-        _operation: &ui_core::floating_surface::DeviceShellOperation,
+        _operation: &ui_app::floating_surface::DeviceShellOperation,
     ) -> Result<serde_json::Value, String> {
         Err("this view has no device shell".into())
     }
@@ -418,7 +418,7 @@ pub(crate) trait SurfacePublication {
     fn search_queries(&self) -> Option<super::publishing::SearchQueries> {
         None
     }
-    fn take_process_intent(&mut self) -> Option<ui_core::widget::AppProcessIntent>;
+    fn take_process_intent(&mut self) -> Option<ui_app::widget::AppProcessIntent>;
 }
 
 /// What a surface receives when attached.
@@ -524,12 +524,12 @@ impl<R: Resource> SurfaceCx<R> {
 
     /// The app's secrets. A secret of one document item (a profile's
     /// password) is `cx.secrets().item(purpose, id)`.
-    pub fn secrets(&self) -> ui_core::secrets::SecretStore {
+    pub fn secrets(&self) -> ui_app::secrets::SecretStore {
         self.storage.storage().secrets()
     }
 
     /// The app's private file areas.
-    pub fn files(&self) -> ui_core::storage::AppFiles {
+    pub fn files(&self) -> ui_app::storage::AppFiles {
         self.storage.storage().files()
     }
 }
@@ -693,7 +693,7 @@ pub(crate) trait SurfaceDriver: SurfacePublication {
     fn surface_any_mut(&mut self) -> &mut dyn std::any::Any;
     /// Whether `event` only scrolls the view, with nothing for the host to
     /// present first.
-    fn view_only_scroll(&self, event: &ui_core::winit::event::WindowEvent) -> bool;
+    fn view_only_scroll(&self, event: &ui_app::winit::event::WindowEvent) -> bool;
     /// Whether the record the surface shows moved since the surface showed
     /// it: the next sync presents it, and what the window reads of the
     /// record changes then.
@@ -733,7 +733,7 @@ impl<R: Resource, S: ResourceSurface<R, E> + 'static, E: Effect> SurfaceDriver
         &mut self.surface
     }
 
-    fn view_only_scroll(&self, event: &ui_core::winit::event::WindowEvent) -> bool {
+    fn view_only_scroll(&self, event: &ui_app::winit::event::WindowEvent) -> bool {
         !self.owes_presentation()
             && self.staging.borrow().is_none()
             && self.dispatch.read_only() == self.read_only
@@ -829,8 +829,8 @@ impl Decorator for HostedSurface {
             request.provide::<dyn SurfacePublication>(self);
             return;
         }
-        if request.wants::<dyn ui_core::widget::resources::PublishesResources>() {
-            request.provide::<dyn ui_core::widget::resources::PublishesResources>(self);
+        if request.wants::<dyn ui_app::widget::resources::PublishesResources>() {
+            request.provide::<dyn ui_app::widget::resources::PublishesResources>(self);
             return;
         }
         if request.wants::<dyn ResourceOperations>() {
@@ -848,8 +848,8 @@ impl Decorator for HostedSurface {
             request.provide::<dyn SurfacePublication>(self);
             return;
         }
-        if request.wants::<dyn ui_core::widget::resources::PublishesResources>() {
-            request.provide::<dyn ui_core::widget::resources::PublishesResources>(self);
+        if request.wants::<dyn ui_app::widget::resources::PublishesResources>() {
+            request.provide::<dyn ui_app::widget::resources::PublishesResources>(self);
             return;
         }
         if request.wants::<dyn ResourceOperations>() {
@@ -869,7 +869,7 @@ impl Decorator for HostedSurface {
         self.driver.surface_mut()
     }
 
-    fn view_only_scroll(&self, event: &ui_core::winit::event::WindowEvent) -> bool {
+    fn view_only_scroll(&self, event: &ui_app::winit::event::WindowEvent) -> bool {
         self.driver.view_only_scroll(event)
     }
 
@@ -910,7 +910,7 @@ impl Decorator for HostedSurface {
 
     fn handle_event(
         &mut self,
-        event: &ui_core::winit::event::WindowEvent,
+        event: &ui_app::winit::event::WindowEvent,
         ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
     ) {
         let before = ctx.state.pending_ops();
@@ -1037,14 +1037,14 @@ impl SurfacePublication for HostedSurface {
     }
     fn device_shell_operation(
         &mut self,
-        operation: &ui_core::floating_surface::DeviceShellOperation,
+        operation: &ui_app::floating_surface::DeviceShellOperation,
     ) -> Result<serde_json::Value, String> {
         self.driver.device_shell_operation(operation)
     }
     fn request_device_shell(&mut self) -> bool {
         self.driver.request_device_shell()
     }
-    fn take_process_intent(&mut self) -> Option<ui_core::widget::AppProcessIntent> {
+    fn take_process_intent(&mut self) -> Option<ui_app::widget::AppProcessIntent> {
         self.driver.take_process_intent()
     }
 }
@@ -1061,7 +1061,7 @@ impl<R: Resource, S: ResourceSurface<R, E> + 'static, E: Effect> SurfacePublicat
     }
     fn device_shell_operation(
         &mut self,
-        operation: &ui_core::floating_surface::DeviceShellOperation,
+        operation: &ui_app::floating_surface::DeviceShellOperation,
     ) -> Result<serde_json::Value, String> {
         self.surface.device_shell_operation(operation)
     }
@@ -1069,7 +1069,7 @@ impl<R: Resource, S: ResourceSurface<R, E> + 'static, E: Effect> SurfacePublicat
         self.surface.request_device_shell()
     }
 
-    fn take_process_intent(&mut self) -> Option<ui_core::widget::AppProcessIntent> {
+    fn take_process_intent(&mut self) -> Option<ui_app::widget::AppProcessIntent> {
         self.surface.take_process_intent()
     }
 
@@ -1084,16 +1084,16 @@ impl<R: Resource, S: ResourceSurface<R, E> + 'static, E: Effect> SurfacePublicat
 
 // What the surface publishes as a widget passes through here, without
 // document actions: those are the resource's, through its dispatcher.
-impl ui_core::widget::resources::PublishesResources for HostedSurface {
+impl ui_app::widget::resources::PublishesResources for HostedSurface {
     fn resources(&self, doc: &AutoCommit) -> Vec<tilo_actions::ResourceSpec> {
-        ui_core::widget::resources::resources(self.driver.surface(), doc)
+        ui_app::widget::resources::resources(self.driver.surface(), doc)
             .into_iter()
             .map(outside_document)
             .collect()
     }
 
     fn caller_view_resources(&self, doc: &AutoCommit) -> Vec<tilo_actions::ResourceSpec> {
-        ui_core::widget::resources::caller_view_resources(self.driver.surface(), doc)
+        ui_app::widget::resources::caller_view_resources(self.driver.surface(), doc)
             .into_iter()
             .map(outside_document)
             .collect()
@@ -1104,8 +1104,8 @@ impl ui_core::widget::resources::PublishesResources for HostedSurface {
         doc: &AutoCommit,
         cursor: &[u8],
         max_results: usize,
-    ) -> Option<ui_core::widget::ActionDirectoryResourcePage> {
-        let mut page = ui_core::widget::resources::action_directory_resource_page(
+    ) -> Option<ui_app::widget::ActionDirectoryResourcePage> {
+        let mut page = ui_app::widget::resources::action_directory_resource_page(
             self.driver.surface(),
             doc,
             cursor,
@@ -1116,18 +1116,18 @@ impl ui_core::widget::resources::PublishesResources for HostedSurface {
     }
 
     fn action_directory_revision(&self, doc: &AutoCommit) -> Option<String> {
-        ui_core::widget::resources::action_directory_revision(self.driver.surface(), doc)
+        ui_app::widget::resources::action_directory_revision(self.driver.surface(), doc)
     }
 
     fn action_directory_invocation_domain(
         &self,
         doc: &AutoCommit,
     ) -> tilo_ui_base::widget::ActionDirectoryInvocationDomain {
-        ui_core::widget::resources::action_directory_invocation_domain(self.driver.surface(), doc)
+        ui_app::widget::resources::action_directory_invocation_domain(self.driver.surface(), doc)
     }
 
     fn resource(&self, doc: &AutoCommit, id: &str) -> Option<tilo_actions::ResourceSpec> {
-        ui_core::widget::resources::resource(self.driver.surface(), doc, id)
+        ui_app::widget::resources::resource(self.driver.surface(), doc, id)
             .map(resolved_outside_document)
     }
 
@@ -1136,7 +1136,7 @@ impl ui_core::widget::resources::PublishesResources for HostedSurface {
         presence: Option<&tilo_actions::PresenceId>,
         doc: &AutoCommit,
     ) -> Vec<tilo_actions::ResourceSpec> {
-        ui_core::widget::resources::resources_for(self.driver.surface(), presence, doc)
+        ui_app::widget::resources::resources_for(self.driver.surface(), presence, doc)
             .into_iter()
             .map(outside_document)
             .collect()
@@ -1148,7 +1148,7 @@ impl ui_core::widget::resources::PublishesResources for HostedSurface {
         doc: &AutoCommit,
         id: &str,
     ) -> Option<tilo_actions::ResourceSpec> {
-        ui_core::widget::resources::resource_for(self.driver.surface(), presence, doc, id)
+        ui_app::widget::resources::resource_for(self.driver.surface(), presence, doc, id)
             .map(resolved_outside_document)
     }
 
@@ -1157,7 +1157,7 @@ impl ui_core::widget::resources::PublishesResources for HostedSurface {
         id: &str,
         spec: tilo_actions::ActionSpec,
     ) -> tilo_actions::ActionSpec {
-        ui_core::widget::resources::published_action(self.driver.surface(), id, spec)
+        ui_app::widget::resources::published_action(self.driver.surface(), id, spec)
     }
 
     fn action_directory_visibility(
@@ -1165,7 +1165,7 @@ impl ui_core::widget::resources::PublishesResources for HostedSurface {
         doc: &AutoCommit,
         resource_id: &str,
     ) -> Option<tilo_actions::ActionAddress> {
-        ui_core::widget::resources::action_directory_visibility(
+        ui_app::widget::resources::action_directory_visibility(
             self.driver.surface(),
             doc,
             resource_id,
@@ -1176,9 +1176,9 @@ impl ui_core::widget::resources::PublishesResources for HostedSurface {
         &self,
         doc: &AutoCommit,
         address: &tilo_actions::ActionAddress,
-        changes: &[ui_core::automerge::Patch],
+        changes: &[ui_app::automerge::Patch],
     ) -> Option<serde_json::Value> {
-        ui_core::widget::resources::document_action_result(
+        ui_app::widget::resources::document_action_result(
             self.driver.surface(),
             doc,
             address,
@@ -1190,8 +1190,8 @@ impl ui_core::widget::resources::PublishesResources for HostedSurface {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ui_core::automerge::ROOT;
-    use ui_core::automerge::transaction::Transactable;
+    use ui_app::automerge::ROOT;
+    use ui_app::automerge::transaction::Transactable;
 
     #[test]
     fn what_a_surface_applied_through_actions_stays() {

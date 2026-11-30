@@ -87,7 +87,10 @@ impl Scrollable {
                             vertical: true,
                             dir,
                             anchor: cur,
-                            next_at: deadline_after(crate::time::now(), HOLD_INITIAL_MS),
+                            next_at: deadline_after(
+                                tilo_process_services::time::now(),
+                                HOLD_INITIAL_MS,
+                            ),
                         });
                     }
                     return true;
@@ -110,7 +113,10 @@ impl Scrollable {
                             vertical: false,
                             dir,
                             anchor: cur,
-                            next_at: deadline_after(crate::time::now(), HOLD_INITIAL_MS),
+                            next_at: deadline_after(
+                                tilo_process_services::time::now(),
+                                HOLD_INITIAL_MS,
+                            ),
                         });
                     }
                     return true;
@@ -174,7 +180,7 @@ impl Scrollable {
         if pixel {
             match phase {
                 TouchPhase::Ended => {
-                    let release = self.kinetic.release(crate::time::now());
+                    let release = self.kinetic.release(tilo_process_services::time::now());
                     let now = tilo_ui_base::motion::frame_now();
                     if self.band.is_stretched(now) {
                         let (vx, vy) = release.unwrap_or_default();
@@ -253,8 +259,11 @@ impl Scrollable {
         if self.bound.is_some() {
             // The host owns the offset: the fingers ask for the travel, and the offset it presents
             // draws the view where they went.
-            self.kinetic
-                .record(f64::from(dx), f64::from(dy), crate::time::now());
+            self.kinetic.record(
+                f64::from(dx),
+                f64::from(dy),
+                tilo_process_services::time::now(),
+            );
             let along = if self.axis_has_horizontal() { dx } else { dy };
             self.ask_hand(along);
             return true;
@@ -300,7 +309,8 @@ impl Scrollable {
             self.kinetic.reset();
             return false;
         }
-        self.kinetic.record(hand.x, hand.y, crate::time::now());
+        self.kinetic
+            .record(hand.x, hand.y, tilo_process_services::time::now());
         true
     }
 
@@ -318,7 +328,7 @@ impl Scrollable {
         if pixel {
             match phase {
                 TouchPhase::Ended => {
-                    let release = self.kinetic.release(crate::time::now());
+                    let release = self.kinetic.release(tilo_process_services::time::now());
                     self.kinetic.reset();
                     let Some((vx, vy)) = release else {
                         return false;

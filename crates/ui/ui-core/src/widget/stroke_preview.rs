@@ -108,7 +108,7 @@ pub const PREFERRED_HEIGHT: f64 = 40.0;
 
 /// How far the sample keeps from the preview's own edge, so a wide brush stays inside it.
 const MARGIN: f64 = 7.0;
-/// The widest a brush is drawn: a share of the preview's height, clamped in [`StrokePreviewFace`].
+/// The widest a brush is drawn: a share of the preview's height, clamped in [`drawn_width`].
 const WIDEST_SHARE: f64 = 0.62;
 /// The width a brush paints at when it names no size.
 const DEFAULT_SIZE: f64 = 6.0;
@@ -269,306 +269,286 @@ fn between(samples: &[Sample], from: f64, to: f64) -> Vec<Sample> {
         .collect()
 }
 
-/// The sample stroke as it is painted into a rect: what the brush, its size and the pigment make of
-/// it, `reveal` of the way drawn in.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StrokePreviewFace {
+/// The width a brush of `size` artwork units is drawn at in a preview `height` tall: its own size,
+/// clamped so a wide brush stays a sample rather than a slab.
+#[must_use]
+fn drawn_width(size: f64, height: f64) -> f64 {
+    let size = if size.is_finite() && size > 0.0 {
+        size
+    } else {
+        DEFAULT_SIZE
+    };
+    size.clamp(0.75, (height * WIDEST_SHARE).max(0.75))
+}
+
+/// Paint a sample of `brush` at `size` artwork units in `colour` into `rect` on the paper-like
+/// surface, its stroke in the brush's character and its pigment chip at the stroke's end; `reveal`
+/// of the way drawn in.
+fn paint_sample(
+    scene: &mut Scene,
+    transform: Affine,
+    theme: &Theme,
+    rect: Rect,
     brush: BrushCharacter,
     size: f64,
     colour: Color,
     reveal: f64,
+) {
+    if rect.width() <= 1.0 || rect.height() <= 1.0 {
+        return;
+    }
+    let radius = f64::from(theme.tokens.radii.control);
+    tilo_ui_base::surface::card(
+        scene,
+        transform,
+        rect,
+        radius,
+        theme.tokens.colors.surfaces.raised,
+    );
+    let area = rect.inset(MARGIN);
+    if area.width() <= 1.0 || area.height() <= 1.0 {
+        return;
+    }
+    let width = drawn_width(size, rect.height());
+    let curve = curve_in(area);
+    let samples = samples_of(curve, reveal.clamp(0.0, 1.0));
+    tilo_ui_base::surface::push_card_clip(scene, transform, rect, radius);
+    paint_mark(scene, transform, theme, brush, colour, &samples, width);
+    paint_chip(scene, transform, colour, curve.eval(1.0), width);
+    scene.pop_layer();
 }
 
-impl StrokePreviewFace {
-    /// `brush` at `size` artwork units in `colour`.
-    #[must_use]
-    pub const fn new(brush: BrushCharacter, size: f64, colour: Color) -> Self {
-        Self {
-            brush,
-            size,
-            colour,
-            reveal: 1.0,
-        }
+/// The stroke itself, in the brush's character.
+fn paint_mark(
+    scene: &mut Scene,
+    transform: Affine,
+    theme: &Theme,
+    brush: BrushCharacter,
+    colour: Color,
+    samples: &[Sample],
+    width: f64,
+) {
+    if samples.len() < 2 {
+        return;
     }
-
-    /// How much of the stroke is drawn in, `0..=1`.
-    #[must_use]
-    pub fn revealed(mut self, reveal: f64) -> Self {
-        self.reveal = reveal.clamp(0.0, 1.0);
-        self
-    }
-
-    /// The width the brush is drawn at in a preview `height` tall: its own size in artwork units,
-    /// clamped so a wide brush stays a sample rather than a slab.
-    #[must_use]
-    pub fn drawn_width(&self, height: f64) -> f64 {
-        let size = if self.size.is_finite() && self.size > 0.0 {
-            self.size
-        } else {
-            DEFAULT_SIZE
-        };
-        size.clamp(0.75, (height * WIDEST_SHARE).max(0.75))
-    }
-
-    /// Paint the preview into `rect` on the paper-like surface, its stroke in the brush's character
-    /// and its pigment chip at the stroke's end.
-    pub fn paint(&self, scene: &mut Scene, transform: Affine, theme: &Theme, rect: Rect) {
-        if rect.width() <= 1.0 || rect.height() <= 1.0 {
-            return;
+    match brush {
+        BrushCharacter::Round => {
+            let stroke = Stroke::new(width)
+                .with_caps(Cap::Round)
+                .with_join(Join::Round);
+            scene.stroke(&stroke, transform, colour, None, &path_of(samples));
         }
-        let radius = f64::from(theme.tokens.radii.control);
-        tilo_ui_base::surface::card(
-            scene,
-            transform,
-            rect,
-            radius,
-            theme.tokens.colors.surfaces.raised,
-        );
-        let area = rect.inset(MARGIN);
-        if area.width() <= 1.0 || area.height() <= 1.0 {
-            return;
+        BrushCharacter::Pen => {
+            // Ink from a nib: full in the middle of the stroke and thinning to both ends.
+            let pressure = |sample: &Sample| {
+                let swell = (std::f64::consts::PI * sample.along).sin();
+                width * (0.35 + 0.65 * swell)
+            };
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                colour,
+                None,
+                &ribbon(samples, &pressure),
+            );
         }
-        let width = self.drawn_width(rect.height());
-        let curve = curve_in(area);
-        let samples = samples_of(curve, self.reveal);
-        tilo_ui_base::surface::push_card_clip(scene, transform, rect, radius);
-        self.paint_mark(scene, transform, theme, &samples, width);
-        self.paint_chip(scene, transform, curve.eval(1.0), width);
-        scene.pop_layer();
-    }
-
-    /// The stroke itself, in the brush's character.
-    fn paint_mark(
-        &self,
-        scene: &mut Scene,
-        transform: Affine,
-        theme: &Theme,
-        samples: &[Sample],
-        width: f64,
-    ) {
-        if samples.len() < 2 {
-            return;
-        }
-        let colour = self.colour;
-        match self.brush {
-            BrushCharacter::Round => {
-                let stroke = Stroke::new(width)
-                    .with_caps(Cap::Round)
-                    .with_join(Join::Round);
-                scene.stroke(&stroke, transform, colour, None, &path_of(samples));
-            }
-            BrushCharacter::Pen => {
-                // Ink from a nib: full in the middle of the stroke and thinning to both ends.
-                let pressure = |sample: &Sample| {
-                    let swell = (std::f64::consts::PI * sample.along).sin();
-                    width * (0.35 + 0.65 * swell)
-                };
-                scene.fill(
-                    Fill::NonZero,
-                    transform,
-                    colour,
-                    None,
-                    &ribbon(samples, &pressure),
-                );
-            }
-            BrushCharacter::Pencil => {
-                // Graphite: a few thin strands catching the paper's tooth unevenly.
-                let thin = Stroke::new((width * 0.42).max(0.6))
-                    .with_caps(Cap::Round)
-                    .with_join(Join::Round);
-                let ink = colour.with_alpha_factor(0.62);
-                for (strand, offset) in [-0.22, 0.0, 0.18].into_iter().enumerate() {
-                    #[allow(clippy::cast_possible_truncation, reason = "one of three strands")]
-                    let seed = strand as u32 * 41 + 7;
-                    for run in grainy_runs(samples, width * offset, seed) {
-                        scene.stroke(&thin, transform, ink, None, &path_of(&run));
-                    }
+        BrushCharacter::Pencil => {
+            // Graphite: a few thin strands catching the paper's tooth unevenly.
+            let thin = Stroke::new((width * 0.42).max(0.6))
+                .with_caps(Cap::Round)
+                .with_join(Join::Round);
+            let ink = colour.with_alpha_factor(0.62);
+            for (strand, offset) in [-0.22, 0.0, 0.18].into_iter().enumerate() {
+                #[allow(clippy::cast_possible_truncation, reason = "one of three strands")]
+                let seed = strand as u32 * 41 + 7;
+                for run in grainy_runs(samples, width * offset, seed) {
+                    scene.stroke(&thin, transform, ink, None, &path_of(&run));
                 }
             }
-            BrushCharacter::Marker => {
-                // Felt: flat ends, see-through, and darker where the stroke crosses itself.
-                let felt = Stroke::new(width)
-                    .with_caps(Cap::Butt)
-                    .with_join(Join::Round);
-                let ink = colour.with_alpha_factor(0.52);
-                scene.stroke(&felt, transform, ink, None, &path_of(samples));
-                let retraced = between(samples, 0.30, 0.70);
-                if retraced.len() >= 2 {
-                    scene.stroke(&felt, transform, ink, None, &path_of(&retraced));
-                }
+        }
+        BrushCharacter::Marker => {
+            // Felt: flat ends, see-through, and darker where the stroke crosses itself.
+            let felt = Stroke::new(width)
+                .with_caps(Cap::Butt)
+                .with_join(Join::Round);
+            let ink = colour.with_alpha_factor(0.52);
+            scene.stroke(&felt, transform, ink, None, &path_of(samples));
+            let retraced = between(samples, 0.30, 0.70);
+            if retraced.len() >= 2 {
+                scene.stroke(&felt, transform, ink, None, &path_of(&retraced));
             }
-            BrushCharacter::Airbrush => {
-                // Spray: widening, fading bands, so the edge of the mark is soft.
-                for (share, alpha) in [
-                    (0.28, 0.18),
-                    (0.52, 0.15),
-                    (0.76, 0.12),
-                    (1.0, 0.10),
-                    (1.3, 0.07),
-                ] {
-                    let stroke = Stroke::new(width * share)
-                        .with_caps(Cap::Round)
-                        .with_join(Join::Round);
-                    scene.stroke(
-                        &stroke,
-                        transform,
-                        colour.with_alpha_factor(alpha),
-                        None,
-                        &path_of(samples),
-                    );
-                }
-            }
-            BrushCharacter::Charcoal => {
-                // Dry and ragged: a rough body with strands breaking off its edge.
-                let body = Stroke::new(width * 0.5)
+        }
+        BrushCharacter::Airbrush => {
+            // Spray: widening, fading bands, so the edge of the mark is soft.
+            for (share, alpha) in [
+                (0.28, 0.18),
+                (0.52, 0.15),
+                (0.76, 0.12),
+                (1.0, 0.10),
+                (1.3, 0.07),
+            ] {
+                let stroke = Stroke::new(width * share)
                     .with_caps(Cap::Round)
                     .with_join(Join::Round);
                 scene.stroke(
-                    &body,
+                    &stroke,
                     transform,
-                    colour.with_alpha_factor(0.22),
+                    colour.with_alpha_factor(alpha),
                     None,
                     &path_of(samples),
                 );
-                let strand = Stroke::new((width * 0.4).max(0.6))
-                    .with_caps(Cap::Round)
-                    .with_join(Join::Round);
-                for (edge, offset) in [-0.46, -0.12, 0.16, 0.44].into_iter().enumerate() {
-                    #[allow(clippy::cast_possible_truncation, reason = "one of four strands")]
-                    let seed = edge as u32 * 97 + 13;
-                    let ink = colour.with_alpha_factor(0.42);
-                    for run in grainy_runs(samples, width * offset, seed) {
-                        scene.stroke(&strand, transform, ink, None, &path_of(&run));
-                    }
+            }
+        }
+        BrushCharacter::Charcoal => {
+            // Dry and ragged: a rough body with strands breaking off its edge.
+            let body = Stroke::new(width * 0.5)
+                .with_caps(Cap::Round)
+                .with_join(Join::Round);
+            scene.stroke(
+                &body,
+                transform,
+                colour.with_alpha_factor(0.22),
+                None,
+                &path_of(samples),
+            );
+            let strand = Stroke::new((width * 0.4).max(0.6))
+                .with_caps(Cap::Round)
+                .with_join(Join::Round);
+            for (edge, offset) in [-0.46, -0.12, 0.16, 0.44].into_iter().enumerate() {
+                #[allow(clippy::cast_possible_truncation, reason = "one of four strands")]
+                let seed = edge as u32 * 97 + 13;
+                let ink = colour.with_alpha_factor(0.42);
+                for run in grainy_runs(samples, width * offset, seed) {
+                    scene.stroke(&strand, transform, ink, None, &path_of(&run));
                 }
             }
-            BrushCharacter::Calligraphy => {
-                // A flat nib at 45°: thick where the stroke runs across it, thin along it.
-                let nib = |sample: &Sample| {
-                    let angle = sample.tangent.y.atan2(sample.tangent.x);
-                    let across = (angle - NIB_ANGLE).sin().abs();
-                    width * (0.14 + 0.86 * across)
-                };
+        }
+        BrushCharacter::Calligraphy => {
+            // A flat nib at 45°: thick where the stroke runs across it, thin along it.
+            let nib = |sample: &Sample| {
+                let angle = sample.tangent.y.atan2(sample.tangent.x);
+                let across = (angle - NIB_ANGLE).sin().abs();
+                width * (0.14 + 0.86 * across)
+            };
+            scene.fill(
+                Fill::NonZero,
+                transform,
+                colour,
+                None,
+                &ribbon(samples, &nib),
+            );
+        }
+        BrushCharacter::Eraser | BrushCharacter::PixelEraser => {
+            let cells = if brush == BrushCharacter::PixelEraser {
+                1.6
+            } else {
+                0.95
+            };
+            paint_erased(scene, transform, theme, colour, samples, width, cells);
+        }
+        BrushCharacter::Pixel => {
+            // Whole square cells: the mark steps rather than curves.
+            let cell = width.max(2.0);
+            let step = (samples.len() / 26).max(1);
+            for sample in samples.iter().step_by(step) {
+                let snapped = Point::new(
+                    cell * (sample.point.x / cell).round(),
+                    cell * (sample.point.y / cell).round(),
+                );
                 scene.fill(
                     Fill::NonZero,
                     transform,
                     colour,
                     None,
-                    &ribbon(samples, &nib),
+                    &Rect::from_center_size(snapped, (cell, cell)),
                 );
             }
-            BrushCharacter::Eraser | BrushCharacter::PixelEraser => {
-                let cells = if self.brush == BrushCharacter::PixelEraser {
-                    1.6
-                } else {
-                    0.95
-                };
-                self.paint_erased(scene, transform, theme, samples, width, cells);
-            }
-            BrushCharacter::Pixel => {
-                // Whole square cells: the mark steps rather than curves.
-                let cell = width.max(2.0);
-                let step = (samples.len() / 26).max(1);
-                for sample in samples.iter().step_by(step) {
-                    let snapped = Point::new(
-                        cell * (sample.point.x / cell).round(),
-                        cell * (sample.point.y / cell).round(),
-                    );
-                    scene.fill(
-                        Fill::NonZero,
-                        transform,
-                        colour,
-                        None,
-                        &Rect::from_center_size(snapped, (cell, cell)),
-                    );
-                }
-            }
         }
     }
+}
 
-    /// What an eraser leaves: the paint it rubs out, faint, under the checker of the paper showing
-    /// through, in cells of `cell_scale` brush widths.
-    fn paint_erased(
-        &self,
-        scene: &mut Scene,
-        transform: Affine,
-        theme: &Theme,
-        samples: &[Sample],
-        width: f64,
-        cell_scale: f64,
-    ) {
-        let under = Stroke::new(width * 0.9).with_caps(Cap::Round);
-        scene.stroke(
-            &under,
-            transform,
-            self.colour.with_alpha_factor(0.20),
-            None,
-            &path_of(samples),
-        );
-        let cell = (width * cell_scale).max(3.0);
-        // The paper the eraser uncovers, and a wash of its own ink: the checker a person reads as
-        // "nothing here", whichever side of the light/dark line the theme falls on.
-        let light = theme.tokens.colors.surfaces.raised;
-        let dark = tilo_ui_base::tokens::colors::Colors::hairline_on(light, CELL_WASH_ALPHA);
-        let reach = width * 0.55;
-        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
-        for sample in samples {
-            x0 = x0.min(sample.point.x);
-            y0 = y0.min(sample.point.y);
-            x1 = x1.max(sample.point.x);
-            y1 = y1.max(sample.point.y);
-        }
-        if x0 > x1 || y0 > y1 {
-            return;
-        }
-        let first_column = ((x0 - reach) / cell).floor() as i64;
-        let last_column = ((x1 + reach) / cell).ceil() as i64;
-        let first_row = ((y0 - reach) / cell).floor() as i64;
-        let last_row = ((y1 + reach) / cell).ceil() as i64;
-        for row in first_row..=last_row {
-            for column in first_column..=last_column {
-                let centre = Point::new((column as f64 + 0.5) * cell, (row as f64 + 0.5) * cell);
-                let near = samples
-                    .iter()
-                    .step_by(3)
-                    .any(|sample| (sample.point - centre).hypot() <= reach);
-                if near {
-                    let checker = (column + row) % 2 == 0;
-                    scene.fill(
-                        Fill::NonZero,
-                        transform,
-                        if checker { light } else { dark },
-                        None,
-                        &Rect::from_center_size(centre, (cell, cell)),
-                    );
-                }
+/// What an eraser leaves: the paint it rubs out, faint, under the checker of the paper showing
+/// through, in cells of `cell_scale` brush widths.
+fn paint_erased(
+    scene: &mut Scene,
+    transform: Affine,
+    theme: &Theme,
+    colour: Color,
+    samples: &[Sample],
+    width: f64,
+    cell_scale: f64,
+) {
+    let under = Stroke::new(width * 0.9).with_caps(Cap::Round);
+    scene.stroke(
+        &under,
+        transform,
+        colour.with_alpha_factor(0.20),
+        None,
+        &path_of(samples),
+    );
+    let cell = (width * cell_scale).max(3.0);
+    // The paper the eraser uncovers, and a wash of its own ink: the checker a person reads as
+    // "nothing here", whichever side of the light/dark line the theme falls on.
+    let light = theme.tokens.colors.surfaces.raised;
+    let dark = tilo_ui_base::tokens::colors::Colors::hairline_on(light, CELL_WASH_ALPHA);
+    let reach = width * 0.55;
+    let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+    for sample in samples {
+        x0 = x0.min(sample.point.x);
+        y0 = y0.min(sample.point.y);
+        x1 = x1.max(sample.point.x);
+        y1 = y1.max(sample.point.y);
+    }
+    if x0 > x1 || y0 > y1 {
+        return;
+    }
+    let first_column = ((x0 - reach) / cell).floor() as i64;
+    let last_column = ((x1 + reach) / cell).ceil() as i64;
+    let first_row = ((y0 - reach) / cell).floor() as i64;
+    let last_row = ((y1 + reach) / cell).ceil() as i64;
+    for row in first_row..=last_row {
+        for column in first_column..=last_column {
+            let centre = Point::new((column as f64 + 0.5) * cell, (row as f64 + 0.5) * cell);
+            let near = samples
+                .iter()
+                .step_by(3)
+                .any(|sample| (sample.point - centre).hypot() <= reach);
+            if near {
+                let checker = (column + row) % 2 == 0;
+                scene.fill(
+                    Fill::NonZero,
+                    transform,
+                    if checker { light } else { dark },
+                    None,
+                    &Rect::from_center_size(centre, (cell, cell)),
+                );
             }
         }
     }
+}
 
-    /// The pigment at the stroke's end, as a wet blob with a catchlight.
-    fn paint_chip(&self, scene: &mut Scene, transform: Affine, end: Point, width: f64) {
-        let radius = (width * 0.6).clamp(2.5, 6.0);
-        let chip = Circle::new(end, radius);
-        scene.fill(Fill::NonZero, transform, self.colour, None, &chip);
-        scene.stroke(
-            &Stroke::new(1.0),
-            transform,
-            tilo_ui_base::surface::edge_on(self.colour),
-            None,
-            &chip,
-        );
-        scene.fill(
-            Fill::NonZero,
-            transform,
-            Color::WHITE.with_alpha_factor(0.45),
-            None,
-            &Circle::new(
-                end + Vec2::new(-radius * 0.34, -radius * 0.34),
-                radius * 0.3,
-            ),
-        );
-    }
+/// The pigment at the stroke's end, as a wet blob with a catchlight.
+fn paint_chip(scene: &mut Scene, transform: Affine, colour: Color, end: Point, width: f64) {
+    let radius = (width * 0.6).clamp(2.5, 6.0);
+    let chip = Circle::new(end, radius);
+    scene.fill(Fill::NonZero, transform, colour, None, &chip);
+    scene.stroke(
+        &Stroke::new(1.0),
+        transform,
+        tilo_ui_base::surface::edge_on(colour),
+        None,
+        &chip,
+    );
+    scene.fill(
+        Fill::NonZero,
+        transform,
+        Color::WHITE.with_alpha_factor(0.45),
+        None,
+        &Circle::new(
+            end + Vec2::new(-radius * 0.34, -radius * 0.34),
+            radius * 0.3,
+        ),
+    );
 }
 
 /// The mark a brush, its size and a pigment will paint, drawn as a sample stroke: what a canvas's
@@ -660,7 +640,7 @@ impl StrokePreview {
 
     /// How far the sample stroke is drawn in at `now`, `0..=1`.
     #[must_use]
-    pub fn reveal_at(&self, now: crate::time::Instant) -> f64 {
+    pub fn reveal_at(&self, now: tilo_process_services::time::Instant) -> f64 {
         self.reveal.get(now).clamp(0.0, 1.0)
     }
 }
@@ -702,9 +682,16 @@ impl Widget for StrokePreview {
         let (scene, transform, _text_renderer, theme, mut env) = ctx.parts();
         self.motion = Some(theme.motion());
         let reveal = self.reveal_at(tilo_ui_base::motion::frame_now());
-        StrokePreviewFace::new(self.brush, self.size, self.colour)
-            .revealed(reveal)
-            .paint(scene, transform, theme, self.rect);
+        paint_sample(
+            scene,
+            transform,
+            theme,
+            self.rect,
+            self.brush,
+            self.size,
+            self.colour,
+            reveal,
+        );
     }
 
     fn needs_redraw(&self) -> bool {
@@ -824,12 +811,9 @@ mod tests {
 
     #[test]
     fn a_wide_brush_is_drawn_no_wider_than_the_preview_holds() {
-        let face = StrokePreviewFace::new(BrushCharacter::Round, 90.0, Color::BLACK);
-        assert!((face.drawn_width(40.0) - 40.0 * WIDEST_SHARE).abs() < 1e-9);
-        let thin = StrokePreviewFace::new(BrushCharacter::Pencil, 0.02, Color::BLACK);
-        assert!(thin.drawn_width(40.0) >= 0.75);
-        let unnamed = StrokePreviewFace::new(BrushCharacter::Round, 0.0, Color::BLACK);
-        assert!((unnamed.drawn_width(80.0) - DEFAULT_SIZE).abs() < 1e-9);
+        assert!((drawn_width(90.0, 40.0) - 40.0 * WIDEST_SHARE).abs() < 1e-9);
+        assert!(drawn_width(0.02, 40.0) >= 0.75);
+        assert!((drawn_width(0.0, 80.0) - DEFAULT_SIZE).abs() < 1e-9);
     }
 
     #[test]
@@ -838,16 +822,27 @@ mod tests {
         let theme = Theme::dark();
         for character in BrushCharacter::ALL {
             let mut whole = Scene::new();
-            StrokePreviewFace::new(character, 8.0, Color::from_rgb8(0xc8, 0x32, 0x1e)).paint(
+            paint_sample(
                 &mut whole,
                 Affine::IDENTITY,
                 &theme,
                 rect,
+                character,
+                8.0,
+                Color::from_rgb8(0xc8, 0x32, 0x1e),
+                1.0,
             );
             let mut start = Scene::new();
-            StrokePreviewFace::new(character, 8.0, Color::from_rgb8(0xc8, 0x32, 0x1e))
-                .revealed(0.0)
-                .paint(&mut start, Affine::IDENTITY, &theme, rect);
+            paint_sample(
+                &mut start,
+                Affine::IDENTITY,
+                &theme,
+                rect,
+                character,
+                8.0,
+                Color::from_rgb8(0xc8, 0x32, 0x1e),
+                0.0,
+            );
             let drawn = |scene: &Scene| {
                 scene
                     .encoding()

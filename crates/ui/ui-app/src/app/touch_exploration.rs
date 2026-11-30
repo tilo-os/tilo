@@ -46,10 +46,12 @@ impl App {
         }
         let _entry = self.enter_wake_scope();
         let at = vello::kurbo::Point::new(touch.location.x / scale, touch.location.y / scale);
-        let gestures =
-            self.accessibility
-                .touch_explorer
-                .touch(touch.id, touch.phase, at, crate::time::now());
+        let gestures = self.accessibility.touch_explorer.touch(
+            touch.id,
+            touch.phase,
+            at,
+            tilo_process_services::time::now(),
+        );
         for gesture in gestures {
             self.apply_explore_gesture(gesture);
         }
@@ -58,7 +60,7 @@ impl App {
 
     /// Read what a finger's timing completed by `now`: a resting finger
     /// begins to explore, a lone tap is read. `true` when something was.
-    fn tick_touch_exploration(&mut self, now: crate::time::Instant) -> bool {
+    fn tick_touch_exploration(&mut self, now: tilo_process_services::time::Instant) -> bool {
         if self.accessibility.screen_reader.is_none() {
             return false;
         }

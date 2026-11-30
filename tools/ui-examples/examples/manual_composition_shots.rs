@@ -2,10 +2,7 @@
 //! `cargo run -p ui-examples --example manual-composition-shots -- /tmp/manual-composition`
 use std::path::PathBuf;
 use taffy::Size;
-use tilo_ui::{
-    widget::Actions, widget::Field, widget::Form, widget::FormPage, widget::FormSection,
-    widget::Scrollable,
-};
+use tilo_ui::{widget::Actions, widget::Field, widget::Form, widget::FormPage, widget::FormSection, widget::Scrollable};
 use tilo_ui_app::headless::Driver;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::{

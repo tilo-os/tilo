@@ -18,8 +18,8 @@ use tilo_actions::remote::{CatalogueQuery, InvokeArgument, RemoteActionTarget, V
 use tilo_reference::link::share;
 use tilo_resource::share::ShareRequest;
 use tilo_ui_base::Arrival;
-use ui_core::time::{Duration, Instant};
-use ui_core::{CatalogueCall, InvocationCall, RemoteActions};
+use ui_app::time::{Duration, Instant};
+use ui_app::{CatalogueCall, InvocationCall, RemoteActions};
 
 /// How long a minting waits for the host's locator.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -61,10 +61,10 @@ struct Pending {
     started: Instant,
     /// A person asked through a view: the URL goes to the clipboard their
     /// click claimed.
-    copy: Option<ui_core::clipboard::ReservedCopy>,
+    copy: Option<ui_app::clipboard::ReservedCopy>,
     /// The minted URL, once its copy is under way: the answer waits for the
     /// clipboard's outcome, which settles without blocking the app.
-    copying: Option<(String, ui_core::clipboard::ClipboardCopy)>,
+    copying: Option<(String, ui_app::clipboard::ClipboardCopy)>,
 }
 
 /// The root's minting of links: its own client for the session's action
@@ -73,12 +73,12 @@ pub(crate) struct ShareLinks {
     remote: RemoteActions,
     /// Keeps `remote` the client every part of the window asks over, while the root lives: the app
     /// carries the one connection, and a part that asks later is heard on it too.
-    _carried: ui_core::remote_actions::CarriedGuard,
+    _carried: ui_app::remote_actions::CarriedGuard,
     pending: Vec<Pending>,
     /// Resources a view asked to copy a link to, in the order asked, each
     /// with the clipboard its click claimed: a browser copies only inside
     /// the click, and the host answers after it.
-    copy_requested: Vec<(String, ui_core::clipboard::ReservedCopy)>,
+    copy_requested: Vec<(String, ui_app::clipboard::ReservedCopy)>,
 }
 
 impl Default for ShareLinks {
@@ -163,7 +163,7 @@ impl ShareLinks {
         let mut pending = Pending {
             invocation,
             call,
-            started: ui_core::time::now(),
+            started: ui_app::time::now(),
             copy,
             copying: None,
         };
@@ -206,7 +206,7 @@ impl ShareLinks {
         }
         if pending.copying.is_none() {
             let result = settled(pending).or_else(|| {
-                (ui_core::time::now().saturating_duration_since(pending.started) >= LOOKUP_TIMEOUT)
+                (ui_app::time::now().saturating_duration_since(pending.started) >= LOOKUP_TIMEOUT)
                     .then(|| Err("The workspace's host did not answer".to_owned()))
             })?;
             match result {
@@ -534,7 +534,7 @@ mod tests {
     /// A host answering with what the shell's `issue-invitation` answers; a client's calls to it
     /// are answered as the runner answers them.
     fn shell(value: serde_json::Value) -> std::sync::Arc<tilo_actions::remote::TestProvider> {
-        ui_core::remote_actions::install_serve(tilo_action_calls::serve);
+        ui_app::remote_actions::install_serve(tilo_action_calls::serve);
         std::sync::Arc::new(
             tilo_actions::remote::TestProvider::new().completing(move |_| {
                 tilo_actions::ActionOutput {

@@ -2,7 +2,7 @@
 //! no drawing and no clock of it.
 
 use super::{Cue, HintSpec, Learned, Quiet};
-use crate::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 
 /// How long an unanswered hint stays before it goes on its.
 pub const IGNORED_AFTER: Duration = Duration::from_secs(9);

@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use tilo_ui_base::{i18n::widget_format, i18n::widget_text};
 
-use tilo_ui::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui::widget::toast::{ToastKind, Transient};
 use tilo_ui::window_toolbar::{ToolbarAction, ToolbarNotice};
 

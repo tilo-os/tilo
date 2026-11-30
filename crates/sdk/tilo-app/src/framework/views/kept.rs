@@ -40,7 +40,7 @@ impl KeptViews {
         if let Some(kept) = self.kept_views.iter().find(|kept| kept.query.key() == key) {
             return kept.id.clone();
         }
-        let mut stamp = ui_core::time::unix_now_ms();
+        let mut stamp = ui_app::time::unix_now_ms();
         let mut id = format!("kept-{stamp}");
         while self.get(&id).is_some() {
             stamp = stamp.wrapping_add(1);

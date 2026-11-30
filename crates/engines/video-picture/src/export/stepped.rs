@@ -47,7 +47,7 @@ pub(super) struct SteppedRender {
     next: u64,
     pending: Option<PendingFrame>,
     /// Since when the next frame has been waiting for its sources.
-    waiting_since: Option<ui::time::Instant>,
+    waiting_since: Option<tilo_process_services::time::Instant>,
     patience: std::time::Duration,
 }
 
@@ -189,7 +189,9 @@ impl SteppedRender {
         if let Some(&(media, source_time)) = self.sources.missing_pictures().first() {
             // Not every source holds this frame's picture yet: ask again on
             // the next step, when the seekers have moved.
-            let since = *self.waiting_since.get_or_insert_with(ui::time::now);
+            let since = *self
+                .waiting_since
+                .get_or_insert_with(tilo_process_services::time::now);
             if since.elapsed() > self.patience {
                 return Err(failed(super::no_picture_reason(
                     &self.project,

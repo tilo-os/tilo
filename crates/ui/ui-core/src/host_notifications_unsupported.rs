@@ -1,7 +1,7 @@
 //! Native notification scheduling where this build has none. Windows builds with the `notifications`
 //! feature deliver and schedule toasts through the operating system.
 
-use crate::time::SystemTime;
+use tilo_process_services::time::SystemTime;
 
 /// Whether this build delivers and schedules native notifications.
 pub const SUPPORTED: bool = false;

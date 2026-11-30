@@ -91,7 +91,7 @@ pub(super) fn was_handed() -> bool {
 fn join_in_scope(
     join: impl FnOnce() -> Result<::collaboration::CollaborationManager, LaunchError>,
 ) -> Joining {
-    let scope = crate::wake::WakeScope::new();
+    let scope = tilo_process_services::wake::WakeScope::new();
     let manager = {
         let _entered = scope.enter();
         join()
@@ -101,7 +101,7 @@ fn join_in_scope(
 
 /// A started join and the wake scope it runs in.
 pub(super) struct Joining {
-    scope: crate::wake::WakeScope,
+    scope: tilo_process_services::wake::WakeScope,
     manager: Result<::collaboration::CollaborationManager, LaunchError>,
 }
 
@@ -175,7 +175,7 @@ pub(super) fn wait_in_window(
     window.stand_in_for_arriving_app();
     {
         let _entry = window.enter_wake_scope();
-        let wake = crate::wake::WakeHandle::new();
+        let wake = tilo_process_services::wake::WakeHandle::new();
         arriving.join.when_done(move || {
             WINDOW_GIVES_PLACE.store(true, std::sync::atomic::Ordering::Release);
             wake.wake();
@@ -276,7 +276,7 @@ pub(super) enum Unbuilt {
     /// is over.
     NotHere {
         manager: ::collaboration::CollaborationManager,
-        scope: crate::wake::WakeScope,
+        scope: tilo_process_services::wake::WakeScope,
     },
 }
 
@@ -300,7 +300,7 @@ impl Unbuilt {
 pub(super) fn dispatch_definition_in(
     spec: &LaunchSpec,
     args: &LaunchArgs,
-    scope: Option<crate::wake::WakeScope>,
+    scope: Option<tilo_process_services::wake::WakeScope>,
     manager: impl FnOnce() -> Result<::collaboration::CollaborationManager, LaunchError>,
 ) -> Result<DefinitionDispatch, Unbuilt> {
     super::dispatch_definition_with(spec, args, construct_native, scope, manager)
@@ -387,7 +387,7 @@ mod tests {
         let deadline = tilo_test_env::hang_deadline();
         while !joining.scope.is_pending() {
             assert!(
-                crate::time::now() < deadline,
+                tilo_process_services::time::now() < deadline,
                 "the join's answer never woke the app's scope"
             );
             std::thread::yield_now();

@@ -22,7 +22,7 @@ use tilo_actions::remote::{
     RemoteActionTarget, VAULT_ITEM_KIND, VAULT_LIST, VAULT_PROVIDER, VAULT_RESOURCE, pending,
 };
 use tilo_actions::{ActionAddress, InvocationId, InvocationUpdate};
-use ui::time::Duration;
+use tilo_process_services::time::Duration;
 
 /// How long the list's invocation is followed before it is taken as unfinished.
 const LIST_WAIT: Duration = Duration::from_secs(2);
@@ -179,7 +179,7 @@ impl ResourceSource for ResourceLists {
                 match receipt {
                     Some(Ok(receipt)) => match receipt.status {
                         ReceiptStatus::Accepted => {
-                            let now = ui::time::now();
+                            let now = tilo_process_services::time::now();
                             let until = now.checked_add(LIST_WAIT).unwrap_or(now);
                             settle_with(&provider, &caller, receipt.invocation, None, until).then(
                                 move |state| {

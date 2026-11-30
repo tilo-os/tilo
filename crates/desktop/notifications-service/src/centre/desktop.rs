@@ -8,7 +8,7 @@
 use std::cell::{Cell, Ref, RefCell};
 use std::rc::Rc;
 
-use ui::time::Instant;
+use tilo_process_services::time::Instant;
 
 use super::{ContinuityNotificationId, HistoryActivation, Notification, NotificationLog};
 
@@ -360,7 +360,10 @@ impl DesktopNotifications {
     /// The centre's history as a host keeps it between sessions: each row's words, sender and age,
     /// and whether the person has seen it. What a row could act on, and a row that is only an
     /// offer of this host's, do not outlive the session.
-    pub fn kept(&self, wall_now: ui::time::SystemTime) -> Result<Vec<u8>, serde_json::Error> {
+    pub fn kept(
+        &self,
+        wall_now: tilo_process_services::time::SystemTime,
+    ) -> Result<Vec<u8>, serde_json::Error> {
         let history: Vec<Notification> = self
             .log
             .log
@@ -370,7 +373,12 @@ impl DesktopNotifications {
             .filter(|notification| !super::is_host_offer(notification))
             .cloned()
             .collect();
-        super::encode_history(&history, |id| self.is_unread(id), wall_now, ui::time::now())
+        super::encode_history(
+            &history,
+            |id| self.is_unread(id),
+            wall_now,
+            tilo_process_services::time::now(),
+        )
     }
 
     /// Replace the centre's history with the one [`Self::kept`] wrote elsewhere, as Settings or an
@@ -378,9 +386,9 @@ impl DesktopNotifications {
     pub fn replace_kept(
         &self,
         bytes: &[u8],
-        wall_now: ui::time::SystemTime,
+        wall_now: tilo_process_services::time::SystemTime,
     ) -> Result<(), serde_json::Error> {
-        let kept = super::decode_history(bytes, wall_now, ui::time::now())?;
+        let kept = super::decode_history(bytes, wall_now, tilo_process_services::time::now())?;
         let mut history = Vec::with_capacity(kept.len());
         {
             let mut unread = self.log.unread.borrow_mut();
@@ -405,9 +413,9 @@ impl DesktopNotifications {
     pub fn restore_kept(
         &self,
         bytes: &[u8],
-        wall_now: ui::time::SystemTime,
+        wall_now: tilo_process_services::time::SystemTime,
     ) -> Result<(), serde_json::Error> {
-        let kept = super::decode_history(bytes, wall_now, ui::time::now())?;
+        let kept = super::decode_history(bytes, wall_now, tilo_process_services::time::now())?;
         if kept.is_empty() {
             return Ok(());
         }
@@ -569,7 +577,12 @@ impl DesktopNotifications {
 
     /// Clear the centre, keeping the clear undoable for a while.
     pub fn clear_history(&self) {
-        if self.log.log.borrow_mut().clear_history(ui::time::now()) {
+        if self
+            .log
+            .log
+            .borrow_mut()
+            .clear_history(tilo_process_services::time::now())
+        {
             self.log.touch();
         }
     }
@@ -631,7 +644,7 @@ mod unread_tests {
     /// at is unread in the next session, and one they read stays read.
     #[test]
     fn unread_notices_stay_unread_across_a_restart() {
-        let wall = ui::time::SystemTime::now();
+        let wall = tilo_process_services::time::SystemTime::now();
         let before = DesktopNotifications::default();
         before.post_quiet(Notification::new("Seen", ""));
         let _ = before.take_history_dirty();

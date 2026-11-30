@@ -18,13 +18,8 @@ use tilo_ui_base::{motion::Disclose, motion::Presence};
 
 use options::{Choice, OptionsPanel};
 use tilo_ui::window_toolbar::SearchOpening;
-use tilo_ui::{
-    widget::find_bar::FindAbilities, widget::find_bar::FindOptions, widget::find_bar::FindSession,
-    widget::find_bar::Findable, widget::find_bar::with_findable,
-};
-use tilo_ui::{
-    widget::in_place::InPlace, widget::in_place::Queryable, widget::in_place::with_queryable,
-};
+use tilo_ui::{widget::find_bar::FindAbilities, widget::find_bar::FindOptions, widget::find_bar::FindSession, widget::find_bar::Findable, widget::find_bar::with_findable};
+use tilo_ui::{widget::in_place::InPlace, widget::in_place::Queryable, widget::in_place::with_queryable};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;

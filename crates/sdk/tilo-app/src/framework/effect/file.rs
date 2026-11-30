@@ -5,7 +5,7 @@
 use std::sync::mpsc::TryRecvError;
 
 use tilo_resource::Resource;
-use ui_core::portal::{
+use ui_app::portal::{
     ChosenHandle, DestinationOutcome, MultiOutcome, OpenFileChannel, OpenFileOutcome, OpenedFile,
     PickRequest, SaveChannel, SaveDestination, SaveOutcome,
 };
@@ -271,7 +271,7 @@ impl<R: Resource, H: 'static> EffectCx<R, H> {
             self.env
                 .opens
                 .iter()
-                .any(|open| *open == ui_core::application::ANY_MEDIA_TYPE || *open == media_type)
+                .any(|open| *open == ui_app::application::ANY_MEDIA_TYPE || *open == media_type)
         });
         if opens {
             self.show_file(path);
@@ -304,7 +304,7 @@ fn picked_handles(request: PickRequest) -> Box<PickedHandles> {
                         return Ok(Ok(Vec::new()));
                     }
                     for path in paths {
-                        opening.push(ui_core::portal::reopen(&path, false));
+                        opening.push(ui_app::portal::reopen(&path, false));
                     }
                 }
                 Ok(MultiOutcome::Cancelled) => {
@@ -362,7 +362,7 @@ fn read_chosen(handle: ChosenHandle, limit: Option<usize>) -> Result<ChosenFile,
         ));
     }
     Ok(ChosenFile {
-        identity: Some(ui_core::resource::DocumentId::identify_file(&reference)),
+        identity: Some(ui_app::resource::DocumentId::identify_file(&reference)),
         name,
         media_type: tilo_ui_base::dnd::mime_for_path(&reference).map(str::to_owned),
         bytes,
@@ -400,9 +400,9 @@ fn saving_copy(
 /// Tell the person on the window's bar why the chooser or its write failed: the host words the
 /// reason for them (the workspace is not on screen, the disk is full). The effect fails with it too.
 fn told(reason: String) -> String {
-    ui_core::window_toolbar::notify(Some(ui_core::window_toolbar::ToolbarNotice::new(
+    ui_app::window_toolbar::notify(Some(ui_app::window_toolbar::ToolbarNotice::new(
         reason.clone(),
-        ui_core::widget::toast::ToastKind::Error,
+        ui_app::widget::toast::ToastKind::Error,
     )));
     reason
 }
@@ -414,7 +414,7 @@ mod tests {
     fn a_failed_chooser_says_why_on_the_bar() {
         let reason = super::told("the disk is full".to_owned());
         assert_eq!(reason, "the disk is full");
-        let notice = ui_core::window_toolbar::notice().expect("the bar says why");
+        let notice = ui_app::window_toolbar::notice().expect("the bar says why");
         assert_eq!(notice.text, "the disk is full");
     }
 }

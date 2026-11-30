@@ -6,7 +6,7 @@ use vello::kurbo::{Affine, BezPath, Point, Rect, Shape, Size};
 use vello::peniko::Color;
 use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
 
-use crate::time::Duration;
+use tilo_process_services::time::Duration;
 use tilo_ui_base::part_paint::*;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
@@ -217,7 +217,7 @@ tilo_test_env::scenario! {
     phase the_toolkit_runs_the_painters_transition_on_its_clock;
     {
         let (set, _) = Triangles::set();
-        let start = crate::time::now();
+        let start = tilo_process_services::time::now();
         let mut motion = PartMotion::new(States::REST);
         motion.go(
             States::PRESSED,

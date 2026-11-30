@@ -372,7 +372,7 @@ fn device_store() -> Option<crate::content::ContentStore> {
 
 /// The picture the file at `path` holds, kept and answered as [`keep_picture`] does: a picture file
 /// dropped on a window. A picture larger than a document keeps is made smaller first, as a paste
-/// is; one past [`crate::clipboard::MAX_PASTED_IMAGE_BYTES`] is not read at all.
+/// is; one past [`tilo_process_services::clipboard::MAX_PASTED_IMAGE_BYTES`] is not read at all.
 ///
 /// # Errors
 ///
@@ -388,7 +388,7 @@ pub fn dropped_picture(path: &std::path::Path) -> Result<KeptPicture, PictureRef
     let bytes = tilo_files::blocking::read_bounded(
         &dir,
         &file,
-        crate::clipboard::MAX_PASTED_IMAGE_BYTES.saturating_add(1),
+        tilo_process_services::clipboard::MAX_PASTED_IMAGE_BYTES.saturating_add(1),
     )
     .map_err(|error| match error {
         tilo_files::FsError::FileTooLarge => PictureRefusal::TooLarge,

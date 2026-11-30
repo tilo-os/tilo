@@ -63,7 +63,7 @@ fn a_surface_that_hears_no_frame_callback_answers_an_invoked_action() {
         app.needs_sync,
         "the invocation asks for the passes a frame runs"
     );
-    let now = crate::time::now();
+    let now = tilo_process_services::time::now();
     assert!(
         !ticks.due(false, app.needs_sync, now),
         "a frame that comes in time runs them"

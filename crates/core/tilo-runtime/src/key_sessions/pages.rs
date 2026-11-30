@@ -195,7 +195,7 @@ struct CallRoute {
     signs: Vec<OwnRecordAsk>,
     /// When the view last said which call pictures it shows: the tiles it draws just changed, so
     /// the page follows its window closely for a while instead of every couple of seconds.
-    tiles_at: Option<ui::time::Instant>,
+    tiles_at: Option<tilo_process_services::time::Instant>,
 }
 
 enum Held {
@@ -906,7 +906,7 @@ impl Inner {
         );
         if let Some(route) = calls.routes.get_mut(&page) {
             if tiles {
-                route.tiles_at = Some(ui::time::now());
+                route.tiles_at = Some(tilo_process_services::time::now());
             }
             route.steps.push((request_id, request));
         }
@@ -948,8 +948,9 @@ impl Inner {
             .routes
             .get(&page)
             .and_then(|route| route.tiles_at);
-        let showing =
-            asked_at.is_some_and(|at| ui::time::now().saturating_duration_since(at) < TILES_SETTLE);
+        let showing = asked_at.is_some_and(|at| {
+            tilo_process_services::time::now().saturating_duration_since(at) < TILES_SETTLE
+        });
         if showing {
             LIVE_FOLLOW_EVERY
         } else {
@@ -1346,7 +1347,8 @@ fn waited<T>(answer: Pending<T>) -> Result<T, PageRefusal> {
 /// The stylesheet every page of the device's own starts from: the theme's and the shared page
 /// rules.
 fn page_css() -> String {
-    ui::composition::page::theme_css(&ui::Theme::default()) + ui::composition::page::PAGE_CSS
+    ui::composition::page::theme_css(&tilo_ui_base::Theme::default())
+        + ui::composition::page::PAGE_CSS
 }
 
 /// An app's page name: the last part of its id (`notes` for `so.tilo.notes`).

@@ -16,8 +16,8 @@ use tilo_actions::remote::{Admitted, Caller, InvokeRequest, Outcome, Pending, pe
 use tilo_agent_session::transform::{self, Interaction, TransformModel};
 use tilo_lock::MutexRecover as _;
 use tilo_member_types::Actor;
+use tilo_process_services::time::Duration;
 use tilo_server_protocol::WorkspaceId;
-use ui::time::Duration;
 
 use super::{assistant_of, person_of};
 use tilo_person_services::model_answers::Spender;

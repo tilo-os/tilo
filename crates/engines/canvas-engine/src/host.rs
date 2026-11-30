@@ -977,15 +977,15 @@ pub fn wand(picture: &[u8], request: &str) -> Result<String, String> {
         height: image.height as usize,
         cells: &field,
     }
-    .traced(tilo_ui::kurbo::Affine::IDENTITY);
+    .traced(vello::kurbo::Affine::IDENTITY);
     let mut path = region.to_path();
     if let Some([x, y, width, height]) = find.frame {
-        let scale = tilo_ui::kurbo::Affine::scale_non_uniform(
+        let scale = vello::kurbo::Affine::scale_non_uniform(
             width / f64::from(image.width.max(1)),
             height / f64::from(image.height.max(1)),
         );
         path.apply_affine(scale);
-        path.apply_affine(tilo_ui::kurbo::Affine::translate((x, y)));
+        path.apply_affine(vello::kurbo::Affine::translate((x, y)));
     }
     Ok(path.to_svg())
 }
@@ -1033,7 +1033,7 @@ pub fn sample(
             &mut renderer,
             &mut text,
             art,
-            tilo_ui::vello::kurbo::Point::new(request.at[0], request.at[1]),
+            vello::kurbo::Point::new(request.at[0], request.at[1]),
         )?;
         let rgba = colour.to_rgba8();
         Ok(format!("#{:02x}{:02x}{:02x}", rgba.r, rgba.g, rgba.b))

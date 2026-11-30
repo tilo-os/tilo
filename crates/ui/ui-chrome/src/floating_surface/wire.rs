@@ -700,3 +700,13 @@ pub struct PaintedActionMarker {
     pub locus: [f64; 4],
     pub protected: [f64; 4],
 }
+
+impl From<CaptureStudioProtocolMode> for tilo_ui_base::capture::CaptureMode {
+    fn from(mode: CaptureStudioProtocolMode) -> Self {
+        match mode {
+            CaptureStudioProtocolMode::Screenshot => Self::Screenshot,
+            CaptureStudioProtocolMode::Recording => Self::Recording,
+            CaptureStudioProtocolMode::PictureInPicture => Self::Pip,
+        }
+    }
+}

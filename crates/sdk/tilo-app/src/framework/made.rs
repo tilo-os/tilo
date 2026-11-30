@@ -16,7 +16,7 @@ pub(super) fn answering(
     let minted: Vec<String> = made.iter().map(|(id, _)| id.clone()).collect();
     let resources = made.iter().map(|(_, address)| address.clone()).collect();
     tilo_actions::ActionOutput {
-        value: ui_core::bound_dispatch::with_made(value, &minted, made),
+        value: ui_app::bound_dispatch::with_made(value, &minted, made),
         resources,
     }
 }

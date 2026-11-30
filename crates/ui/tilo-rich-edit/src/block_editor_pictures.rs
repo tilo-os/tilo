@@ -15,7 +15,7 @@ impl BlockEditor {
     /// the host keeps no pictures, which takes the paste as a request instead.
     pub(crate) fn keep_pasted_picture(
         &mut self,
-        image: &ui::clipboard::ClipboardImage,
+        image: &tilo_process_services::clipboard::ClipboardImage,
     ) -> Option<Result<ui::pictures::KeptPicture, ui::pictures::PictureRefusal>> {
         let name = pasted_picture_name(image.mime);
         let inserter = self.image_inserter.as_mut()?;

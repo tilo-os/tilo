@@ -8,7 +8,7 @@ impl ResourceRoot {
     /// location anchor, `<kind>/<field>/<item>`) though not the record: an
     /// item shared with them to edit.
     pub(super) fn may_change_shown_item(&self, permissions: &LivePermissions) -> bool {
-        let Some(anchor) = ui_core::window_toolbar::declared()
+        let Some(anchor) = ui_app::window_toolbar::declared()
             .and_then(|toolbar| toolbar.location)
             .and_then(|location| location.anchor)
         else {
@@ -26,7 +26,7 @@ impl ResourceRoot {
             .record
             .as_ref()
             .map_or("", |record| record.route());
-        permissions.permits(&ui_core::shown_actions::ShownAction::at(
+        permissions.permits(&ui_app::shown_actions::ShownAction::at(
             tilo_ui_base::permissions::TreePath::root()
                 .app(self.dispatch.app_id())
                 .kind(kind)

@@ -187,7 +187,7 @@ impl Probe {
                 panic!("the host refused the probe's own action: {reason}");
             }
             assert!(
-                crate::time::now() < deadline,
+                tilo_process_services::time::now() < deadline,
                 "the host never answered the probe's own action"
             );
             std::thread::yield_now();
@@ -272,9 +272,9 @@ tilo_test_env::scenario! {
     // refused, nothing of it goes out, and the person is told why.
     {
         crate::window_toolbar::notify(None);
-        let pressed = crate::time::now();
+        let pressed = tilo_process_services::time::now();
         let mut probe = probe_whose_route_never_opens();
-        crate::time::testing::with_monotonic_time(pressed, || {
+        tilo_process_services::time::testing::with_monotonic_time(pressed, || {
             probe.invoke_effect();
             probe.app.pump_collab_presence();
         });
@@ -286,7 +286,7 @@ tilo_test_env::scenario! {
             !probe.app.published_action_history_ready(),
             "the route that offers the action never opens"
         );
-        crate::time::testing::with_monotonic_time(pressed + App::HELD_OWN_INVOCATION_WAIT, || {
+        tilo_process_services::time::testing::with_monotonic_time(pressed + App::HELD_OWN_INVOCATION_WAIT, || {
             probe.app.pump_collab_presence();
         });
         assert!(

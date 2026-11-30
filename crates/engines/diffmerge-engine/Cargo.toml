@@ -7,6 +7,7 @@ license.workspace = true
 description = "Diff & Merge's device work: two texts aligned line by line, a three-way merge hunked and composed, two folders compared, and the files a person names read and written"
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
 # A file a chooser hands over is kept where every device of the workspace reads it, by address.
 tilo-resource = { path = "../../core/tilo-resource" }
 serde.workspace = true

@@ -193,9 +193,9 @@ pub(crate) fn shown(scene: &Scene, presentation: &Presentation, choice: &Choice)
             None => String::new(),
         },
         opens_on: match scene.opens_on {
-            Some(tilo_ui_capture::CaptureMode::Screenshot) => "screenshot".to_owned(),
-            Some(tilo_ui_capture::CaptureMode::Recording) => "recording".to_owned(),
-            Some(tilo_ui_capture::CaptureMode::Pip) => "picture_in_picture".to_owned(),
+            Some(tilo_ui_base::capture::CaptureMode::Screenshot) => "screenshot".to_owned(),
+            Some(tilo_ui_base::capture::CaptureMode::Recording) => "recording".to_owned(),
+            Some(tilo_ui_base::capture::CaptureMode::Pip) => "picture_in_picture".to_owned(),
             None => String::new(),
         },
         scope: scene.scope.iter().flatten().copied().collect(),
@@ -387,8 +387,8 @@ fn failed_shown(failure: &Failure) -> FailedShown {
 }
 
 /// Which sound a capture takes, as the reading names it.
-fn audio_word(audio: tilo_ui_capture::AudioCaptureMode) -> String {
-    use tilo_ui_capture::AudioCaptureMode as Mode;
+fn audio_word(audio: tilo_ui_base::capture::AudioCaptureMode) -> String {
+    use tilo_ui_base::capture::AudioCaptureMode as Mode;
     let word = match audio {
         Mode::None => "none",
         Mode::System => "system",
@@ -402,7 +402,7 @@ fn audio_word(audio: tilo_ui_capture::AudioCaptureMode) -> String {
 mod tests {
     use std::path::PathBuf;
 
-    use tilo_ui_capture::{CapturePreview, ScreenshotKept};
+    use tilo_ui_base::capture::{CapturePreview, ScreenshotKept};
 
     use super::*;
     use crate::captures::link::{Failed, Finished, Recording, Scene, Sent, Studio};
@@ -446,7 +446,7 @@ mod tests {
             sent: Some(Sent::saved("one.png".into())),
             devices: Vec::new(),
             replay: Some(21),
-            replay_audio: tilo_ui_capture::AudioCaptureMode::System,
+            replay_audio: tilo_ui_base::capture::AudioCaptureMode::System,
             ..Scene::default()
         });
         assert!(read.open, "the bar is up");

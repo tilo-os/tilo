@@ -31,7 +31,7 @@ use crate::desktop::i18n::{t, t_args};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
-use ui::time::{Duration, SystemTime};
+use tilo_process_services::time::{Duration, SystemTime};
 
 use automerge::transaction::Transactable;
 use automerge::{ChangeHash, Prop, ReadDoc, ScalarValue, Value};

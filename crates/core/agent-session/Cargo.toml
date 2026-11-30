@@ -11,6 +11,7 @@ name = "tilo_agent_session"
 path = "src/lib.rs"
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
 tilo-action-services = { version = "0.1.0", path = "../action-services" }
 tilo-peer-state = { path = "../tilo-peer-state" }
 # Each record is a framework member of its app's resource kind; the

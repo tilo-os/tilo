@@ -1,5 +1,5 @@
-use crate::time::Duration;
 use ::collaboration::PresencePayload;
+use tilo_process_services::time::Duration;
 use tilo_ui_base::permissions::MemberId;
 use tilo_ui_base::presence::COMPOSING_LINGER;
 use tilo_ui_base::presence::PresenceKey;
@@ -16,7 +16,7 @@ fn channel() -> PresenceKey {
 fn read_by_bo(
     mut draft: impl FnMut(Duration) -> Option<(PresenceKey, u64)>,
 ) -> (Vec<(Duration, bool)>, usize) {
-    let start = crate::time::now();
+    let start = tilo_process_services::time::now();
     let ada = MemberId::person("ada");
     let mut bo = PresenceCtx::default();
     let mut said = DraftSaid::default();

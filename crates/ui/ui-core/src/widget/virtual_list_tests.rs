@@ -1,9 +1,9 @@
 use super::test_support::*;
 use super::*;
-use crate::time::Duration;
 use automerge::AutoCommit;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use tilo_process_services::time::Duration;
 use tilo_ui_base::collection_transition::ListModelChange;
 
 use tilo_ui_controls::testing::Dispatch;
@@ -292,7 +292,7 @@ tilo_test_env::scenario! {
             assert_eq!(list.scroll_offset(), 60.0);
             assert!(!list.scroll.momentum.is_active());
 
-            let now = crate::time::now();
+            let now = tilo_process_services::time::now();
             let started = now.checked_sub(Duration::from_millis(20)).unwrap_or(now);
             let moved = now.checked_sub(Duration::from_millis(5)).unwrap_or(now);
             let offset = list.scroll_offset();
@@ -888,9 +888,9 @@ fn a_frame_places_each_row_under_the_box_it_measured() {
 
 #[test]
 fn a_reveal_a_click_asked_for_glides_and_the_wheel_takes_over() {
-    use crate::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     use tilo_ui_base::tokens::MotionSource;
-    let start = crate::time::now();
+    let start = tilo_process_services::time::now();
     let at = |ms: u64| start + Duration::from_millis(ms);
     let doc = AutoCommit::new();
     // Rows of about 40 px in a view 200 px tall: row 12 ends some 320
@@ -1461,7 +1461,7 @@ fn rows_the_person_moves_glide_and_a_sync_lands_at_once() {
     );
     let _ = lay_out(&mut list, 300.0);
     list.start_row_motion(motion);
-    let now = crate::time::now();
+    let now = tilo_process_services::time::now();
     let first = list
         .row_motion
         .get(&ListKey::new(1u64))

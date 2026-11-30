@@ -35,9 +35,9 @@ use tilo_color_pipeline::hdr_display::DisplayCapabilities;
 use tilo_color_pipeline::hdr_tonemap::{HdrTonemapConfig, tonemap_p010_to_rgba8};
 use tilo_desktop_model::{Layout, Tab, TabId, TileContent as ModelTile, Workspace};
 use tilo_live::share::Control;
+use tilo_process_services::time::{Duration, Instant};
 use tilo_session_core::desktop::state::{DesktopHandle, Shared, route_of};
 use tilo_ui_webview::paint::stream::wire::{CODEC, Payload, Receiver};
-use ui::time::{Duration, Instant};
 
 use super::elsewhere::Elsewhere;
 
@@ -400,7 +400,7 @@ impl PeerSurface {
         let decoded = self.decoder.decode(unit);
         let pending = self.decoder.picture_pending();
         self.late_until = if pending {
-            ui::time::now().checked_add(LATE_PICTURE_WINDOW)
+            tilo_process_services::time::now().checked_add(LATE_PICTURE_WINDOW)
         } else {
             None
         };
@@ -518,7 +518,7 @@ impl PeerSurface {
         if !due {
             return;
         }
-        self.keyframe_asked = Some(ui::time::now());
+        self.keyframe_asked = Some(tilo_process_services::time::now());
         self.awaiting_keyframe = true;
         self.revision = self.revision.wrapping_add(1);
         self.outgoing.push(Control::Keyframe {

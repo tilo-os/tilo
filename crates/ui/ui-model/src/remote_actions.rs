@@ -878,7 +878,7 @@ impl RemoteActions {
 
     /// Ask after invocations a provider that does not wait is still running, once each is due.
     pub fn poll(&self) {
-        let now = tilo_ui::background::Background::current().now();
+        let now = tilo_process_services::background::Background::current().now();
         let (due, reads, asks): (
             Vec<InvocationId>,
             Vec<RemoteActionMessage>,
@@ -1122,7 +1122,7 @@ fn next_shown_ask(inner: &mut Inner, shown: u64, wait: bool) -> Option<RemoteAct
     let follow = inner.shown.get_mut(&shown)?;
     let wait = wait && follow.revision.is_some();
     follow.ask_at = None;
-    follow.waiting = wait.then(|| tilo_ui::background::Background::current().now());
+    follow.waiting = wait.then(|| tilo_process_services::background::Background::current().now());
     let correlation = inner.next_correlation;
     inner.next_correlation = inner.next_correlation.wrapping_add(1);
     inner.shown_asks.insert(correlation, shown);
@@ -1142,7 +1142,7 @@ fn shown_answered(
     shown: u64,
     result: Result<Vec<ActionDecision>, ActionCallError>,
 ) -> Option<RemoteActionMessage> {
-    let background = tilo_ui::background::Background::current();
+    let background = tilo_process_services::background::Background::current();
     let now = background.now();
     let again = |inner: &mut Inner, after: Duration| {
         if let Some(follow) = inner.shown.get_mut(&shown) {

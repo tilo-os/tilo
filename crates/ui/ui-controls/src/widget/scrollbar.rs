@@ -1,6 +1,6 @@
 //! Shared scrollbar interaction model — the single source of truth for thumb geometry, thumb
 //! dragging, and track paging used by every scroll-capable widget in the toolkit
-//! ([`Scrollable`], [`DataTable`], [`DocumentViewport`]).
+//! ([`Scrollable`], [`DataTable`]).
 
 use vello::kurbo::{Point, Rect};
 use vello::peniko::Color;

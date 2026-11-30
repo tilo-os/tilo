@@ -106,7 +106,9 @@ fn owner_execution_scope_spans_probes_and_closed_or_cross_record_policies_never_
     let captured = handles.clone();
     let manual = Manual::new(move |ctx| {
         observed.set(observed.get() + 1);
-        captured.borrow_mut().push(tilo_ui::wake::WakeHandle::new());
+        captured
+            .borrow_mut()
+            .push(tilo_process_services::wake::WakeHandle::new());
         let measured = ctx.measure(
             0,
             Size {
@@ -114,7 +116,9 @@ fn owner_execution_scope_spans_probes_and_closed_or_cross_record_policies_never_
                 height: MeasureConstraint::Intrinsic,
             },
         )?;
-        captured.borrow_mut().push(tilo_ui::wake::WakeHandle::new());
+        captured
+            .borrow_mut()
+            .push(tilo_process_services::wake::WakeHandle::new());
         ctx.place(
             0,
             Rect::new(0.0, 0.0, 180.0, f64::from(measured.size.height)),
@@ -163,7 +167,7 @@ fn owner_execution_scope_spans_probes_and_closed_or_cross_record_policies_never_
         handles
             .borrow()
             .iter()
-            .all(tilo_ui::wake::WakeHandle::is_active)
+            .all(tilo_process_services::wake::WakeHandle::is_active)
     );
     drop(context);
     assert!(

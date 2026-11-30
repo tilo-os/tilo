@@ -12,8 +12,8 @@ use tilo_ui_base::motion::CrossFade;
 use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::{arriving::Arrival, arriving::ArrivalClock, arriving::Source, arriving::Step};
 
-use crate::time::Instant;
 use crate::{widget::Showing, widget::SkeletonFace};
+use tilo_process_services::time::Instant;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::EffectiveMotion;
 use tilo_ui_base::{widget::Element, widget::SkeletonShape, widget::TaffyTreeExt, widget::Widget};

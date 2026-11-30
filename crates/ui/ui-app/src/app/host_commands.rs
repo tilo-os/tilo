@@ -261,7 +261,7 @@ impl App {
             &resources,
             &recent,
             self.input.platform,
-            crate::time::wall(),
+            tilo_process_services::time::wall(),
         )
     }
 
@@ -291,7 +291,7 @@ impl App {
                 self.actions.resource_generation.get(),
                 self.actions.permission_generation.get(),
             ),
-            minute: crate::time::unix_now() / 60,
+            minute: tilo_process_services::time::unix_now() / 60,
         }
     }
 

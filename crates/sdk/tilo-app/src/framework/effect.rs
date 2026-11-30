@@ -34,14 +34,14 @@ mod window;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
-use ui_core::automerge::transaction::Transactable;
+use ui_app::automerge::transaction::Transactable;
 
 use tilo_actions::{
     ActionFailure, ActionOutput, ActionSpec, Availability, InvocationId, InvocationUpdate,
 };
 use tilo_resource::{Effect, Id, Outbox, Path, Resource, Settled};
 use tilo_ui_base::host_operation::{ResourceOperation, ResourceOperationStart};
-use ui_core::WakeHandle;
+use ui_app::WakeHandle;
 
 use super::dispatch::Dispatcher;
 use super::live::Live;
@@ -59,7 +59,7 @@ pub struct ChosenFile {
     /// file it can name: the same file chosen again, even renamed or moved,
     /// has the same identity, so an import can tell it already came in.
     /// `None` where files have no paths (a browser page).
-    pub identity: Option<ui_core::resource::DocumentId>,
+    pub identity: Option<ui_app::resource::DocumentId>,
 }
 
 /// Why a file chooser answered nothing.
@@ -411,7 +411,7 @@ pub(crate) struct EffectEnv<R: Resource> {
     pub(crate) wake: WakeHandle,
     /// Where the window says which file it shows, when it has one: a document saved
     /// somewhere new says so here.
-    pub(crate) shows: Option<ui_core::application_view::WindowShows>,
+    pub(crate) shows: Option<ui_app::application_view::WindowShows>,
     /// The media types of the files the app opens: a save to a file it would open is
     /// its document, one to any other file is a copy.
     pub(crate) opens: &'static [&'static str],
@@ -484,13 +484,13 @@ struct Answering {
     /// invocation, lent to it for reading.
     document: Option<Rc<RefCell<tilo_resource::Doc>>>,
     /// The lent document's heads, taken when it was lent.
-    heads: Vec<ui_core::automerge::ChangeHash>,
+    heads: Vec<ui_app::automerge::ChangeHash>,
     /// The invocation the host delivered for someone that this answers:
     /// what another resource's action this effect calls continues
     /// ([`EffectCx::call`]). `None` for the person at this device acting
     /// here, and for a view's own job.
     delivered: Option<InvocationId>,
-    target: Option<ui_core::operation_target::OperationTarget>,
+    target: Option<ui_app::operation_target::OperationTarget>,
     /// Where the invoker asked the effect to act (`#[param(place)]`).
     place: Option<tilo_resource::Place>,
     /// The caller's cancellation signal, which a job this effect leaves to
@@ -544,7 +544,7 @@ fn shown_elsewhere(
     if !decl.tags.contains(&tilo_actions::SCREEN_PLACE_TAG) {
         return None;
     }
-    let invoker = ui_core::invocation_scope::current_invoker()?;
+    let invoker = ui_app::invocation_scope::current_invoker()?;
     if invoker.acting.by.member_id() == me {
         return None;
     }
@@ -576,7 +576,7 @@ fn place_from(value: serde_json::Value) -> Option<tilo_resource::Place> {
 /// back ([`EffectCx::version`]).
 pub struct DocumentVersion {
     pub doc: tilo_resource::Doc,
-    pub heads: Vec<ui_core::automerge::ChangeHash>,
+    pub heads: Vec<ui_app::automerge::ChangeHash>,
     pub name: String,
 }
 
@@ -589,8 +589,8 @@ type BoxedWork = Box<dyn FnOnce(Progress) -> Box<dyn Any + Send> + Send>;
 /// Run an effect's future on the app runtime, stopped once cancelled, and
 /// deliver what it finished with. Every effect's future runs through this
 /// one function and task type.
-fn spawn_future(progress: Progress, future: BoxedFuture) -> ui_core::rt::JoinHandle<()> {
-    ui_core::rt::app().spawn(async move {
+fn spawn_future(progress: Progress, future: BoxedFuture) -> ui_app::rt::JoinHandle<()> {
+    ui_app::rt::app().spawn(async move {
         let mut future = future;
         let value = std::future::poll_fn(|cx| {
             match progress.with_effect(|| Ok(future.as_mut().poll(cx))) {
@@ -609,8 +609,8 @@ fn spawn_future(progress: Progress, future: BoxedFuture) -> ui_core::rt::JoinHan
 
 /// Run an effect's blocking work on the app runtime's blocking threads,
 /// unless cancelled, and deliver what it finished with ([`spawn_future`]).
-fn spawn_work(progress: Progress, work: BoxedWork) -> ui_core::rt::JoinHandle<()> {
-    ui_core::rt::app().spawn_blocking(move || {
+fn spawn_work(progress: Progress, work: BoxedWork) -> ui_app::rt::JoinHandle<()> {
+    ui_app::rt::app().spawn_blocking(move || {
         match progress.with_effect(|| Ok(work(progress.clone()))) {
             Ok(value) => progress.finish(value),
             Err(error) => progress.fail(error),
@@ -660,7 +660,7 @@ impl<R: Resource, H: 'static> EffectCx<R, H> {
     }
 
     /// The heads of the document as it is now; empty without one.
-    pub fn heads(&self) -> Vec<ui_core::automerge::ChangeHash> {
+    pub fn heads(&self) -> Vec<ui_app::automerge::ChangeHash> {
         self.inv.heads.clone()
     }
 
@@ -675,7 +675,7 @@ impl<R: Resource, H: 'static> EffectCx<R, H> {
         let mut doc = document
             .try_borrow_mut()
             .map_err(|_| "read a past version before borrowing the document".to_owned())?;
-        let heads = ui_core::history_source::steps::resolve(&doc, version)?;
+        let heads = ui_app::history_source::steps::resolve(&doc, version)?;
         let past = doc
             .fork_at(&heads)
             .map_err(|error| format!("version {version:?} is not in this document: {error}"))?;
@@ -698,7 +698,7 @@ impl<R: Resource, H: 'static> EffectCx<R, H> {
     /// effect that answers or changes what is someone's own ("my link") reads whose it is here,
     /// never from the view.
     pub fn person(&self) -> Option<String> {
-        match ui_core::invocation_scope::current_invoker() {
+        match ui_app::invocation_scope::current_invoker() {
             Some(invoker) => invoker
                 .acting
                 .acted_for_person()
@@ -724,7 +724,7 @@ impl<R: Resource, H: 'static> EffectCx<R, H> {
     /// window when it is not that person: what a change it makes elsewhere names as its author.
     /// `None` for work no invocation started.
     pub fn invoker(&self) -> Option<tilo_actions::ActionInvoker> {
-        let invoker = ui_core::invocation_scope::current_invoker()?;
+        let invoker = ui_app::invocation_scope::current_invoker()?;
         if invoker.acting.is_person() || !invoker.acting.acted_for.is_empty() {
             return Some(invoker);
         }
@@ -743,7 +743,7 @@ impl<R: Resource, H: 'static> EffectCx<R, H> {
     /// the call this effect refused for want of their yes
     /// ([`tilo_actions::ActionFailure::asks`]), and then it runs.
     pub fn approval(&self) -> Option<tilo_actions::remote::asked::Approval> {
-        ui_core::invocation_scope::delivered_approval()
+        ui_app::invocation_scope::delivered_approval()
     }
 
     /// Submit one typed action, as [`Dispatcher::apply`].
@@ -814,7 +814,7 @@ impl<R: Resource, H: 'static> EffectCx<R, H> {
     pub fn external_moderation(
         &self,
         operation: registry_types::ExternalModerationOperation,
-    ) -> Result<ui_core::operation_target::ExternalModerationFuture, String> {
+    ) -> Result<ui_app::operation_target::ExternalModerationFuture, String> {
         let target = self
             .inv
             .target
@@ -1035,7 +1035,7 @@ impl<R: Resource, H: 'static> EffectCx<R, H> {
         then: impl FnOnce(&mut H, Result<(), String>, &mut Self) -> EffectAnswer + 'static,
     ) -> Effected {
         /// Withdraws the request when the job stops unanswered.
-        struct Asked(ui_core::application::ReplacementOutcome);
+        struct Asked(ui_app::application::ReplacementOutcome);
         impl Drop for Asked {
             fn drop(&mut self) {
                 self.0.withdraw();
@@ -1637,7 +1637,7 @@ fn lend(
     doc: Option<&tilo_resource::Doc>,
 ) -> (
     Option<Rc<RefCell<tilo_resource::Doc>>>,
-    Vec<ui_core::automerge::ChangeHash>,
+    Vec<ui_app::automerge::ChangeHash>,
 ) {
     match doc {
         Some(doc) => (Some(Rc::new(RefCell::new(doc.clone()))), doc.base_heads()),
@@ -1700,7 +1700,7 @@ fn settle_start(
         }
     };
     // A presence told where to act is there now.
-    if let Some(presence) = ui_core::invocation_scope::current_presence() {
+    if let Some(presence) = ui_app::invocation_scope::current_presence() {
         land(presence);
     }
     match (answer, started, job) {
@@ -1747,7 +1747,7 @@ fn invocation_parts(
     place: Option<tilo_resource::Place>,
 ) -> Answering {
     let request = op.request();
-    let delivered = ui_core::invocation_scope::delivered_invocation()
+    let delivered = ui_app::invocation_scope::delivered_invocation()
         .filter(|delivered| *delivered == request.invocation);
     // Keep an immutable snapshot for this effect invocation, including any
     // pending edits. The effect may also read a historical version; neither
@@ -1760,7 +1760,7 @@ fn invocation_parts(
         heads,
         delivered,
         target: op
-            .target::<ui_core::operation_target::OperationTarget>()
+            .target::<ui_app::operation_target::OperationTarget>()
             .cloned(),
         place,
         cancel_by: None,
@@ -2266,7 +2266,7 @@ impl<R: Resource> Effects<R> {
     pub(crate) fn live(
         dispatch: Dispatcher<R>,
         live: Live<R>,
-        shows: Option<ui_core::application_view::WindowShows>,
+        shows: Option<ui_app::application_view::WindowShows>,
         opens: &'static [&'static str],
     ) -> Self {
         let inner = new_inner();
@@ -2295,7 +2295,7 @@ impl<R: Resource> Effects<R> {
     pub(crate) fn invoked(
         dispatch: Dispatcher<R>,
         live: Live<R>,
-        shows: Option<ui_core::application_view::WindowShows>,
+        shows: Option<ui_app::application_view::WindowShows>,
         opens: &'static [&'static str],
     ) -> Self {
         let inner = new_inner();

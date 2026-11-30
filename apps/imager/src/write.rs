@@ -548,18 +548,23 @@ fn reviewed_source(
 ) -> io::Result<crate::backend::write::helper::ReviewedSource> {
     let file = match &req.source_file {
         Some(file) => file.try_clone()?,
-        None if ui::portal::is_document_reference(Path::new(&req.source.path)) => {
-            match ui::portal::reopen(Path::new(&req.source.path), false)
+        None if tilo_process_services::portal::is_document_reference(Path::new(
+            &req.source.path,
+        )) =>
+        {
+            match tilo_process_services::portal::reopen(Path::new(&req.source.path), false)
                 .recv()
                 .map_err(|_| io::Error::other("the file chooser closed before the image opened"))
             {
-                Ok(ui::portal::OpenFileOutcome::Opened(opened)) => opened.into_file().into_std(),
-                Ok(ui::portal::OpenFileOutcome::Cancelled) => {
+                Ok(tilo_process_services::portal::OpenFileOutcome::Opened(opened)) => {
+                    opened.into_file().into_std()
+                }
+                Ok(tilo_process_services::portal::OpenFileOutcome::Cancelled) => {
                     return Err(io::Error::other(
                         "the image this window showed is no longer available",
                     ));
                 }
-                Ok(ui::portal::OpenFileOutcome::Failed(reason)) => {
+                Ok(tilo_process_services::portal::OpenFileOutcome::Failed(reason)) => {
                     return Err(io::Error::other(reason));
                 }
                 Err(error) => return Err(error),
@@ -1070,7 +1075,7 @@ mod tests {
             let bound = tilo_test_env::hang_bound();
             let mut command = Command::new("sh");
             command.args(["-c", &format!("sleep {}", bound.as_secs() * 2)]);
-            let started = ui::time::now();
+            let started = tilo_process_services::time::now();
             let error = run_finite_status(command, Duration::from_millis(20)).unwrap_err();
 
             assert_eq!(error.kind(), io::ErrorKind::TimedOut);

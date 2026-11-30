@@ -1,6 +1,6 @@
 use super::*;
 use crate::shot_frame::ShotFrame;
-use crate::time::{Duration, testing::with_monotonic_time};
+use tilo_process_services::time::{Duration, testing::with_monotonic_time};
 use tilo_ui_base::widget::Spacer;
 use tilo_ui_base::{arriving::GRACE, arriving::MIN_SHOWN, arriving::frame_budget};
 
@@ -54,7 +54,7 @@ fn walk(widget: &dyn Widget, found: &mut Vec<(String, Option<String>)>) {
 #[test]
 fn remote_data_shows_ground_then_a_skeleton_that_stands_its_minimum_then_cross_fades_in_without_moving()
  {
-    let t0 = crate::time::now();
+    let t0 = tilo_process_services::time::now();
     let mut frame = ShotFrame::new((400, 300), Theme::dark());
     let height = content_height(&mut frame);
     let (arriving, mut view) = with_monotonic_time(t0, || {
@@ -129,7 +129,7 @@ fn remote_data_shows_ground_then_a_skeleton_that_stands_its_minimum_then_cross_f
 
 #[test]
 fn a_failure_shows_the_error_with_a_retry_that_asks_again_or_alone_when_there_is_none() {
-    let t0 = crate::time::now();
+    let t0 = tilo_process_services::time::now();
     let mut frame = ShotFrame::new((400, 300), Theme::dark());
     let (arriving, mut view) = with_monotonic_time(t0, || {
         let arriving: Arriving<f32> =
@@ -184,7 +184,7 @@ tilo_test_env::scenario! {
 
     phase local_data_inside_the_budget_paints_on_frame_one_without_a_placeholder;
     {
-        let t0 = crate::time::now();
+        let t0 = tilo_process_services::time::now();
         let mut frame = ShotFrame::new((400, 300), Theme::dark());
         let height = content_height(&mut frame);
         let (arriving, mut view) = with_monotonic_time(t0, || {
@@ -216,7 +216,7 @@ tilo_test_env::scenario! {
 
     phase a_local_read_past_its_budget_releases_the_frame_and_wakes_it;
     {
-        let t0 = crate::time::now();
+        let t0 = tilo_process_services::time::now();
         let mut frame = ShotFrame::new((400, 300), Theme::dark());
         let mut view = with_monotonic_time(t0, || {
             let arriving: Arriving<f32> = Arriving::pending(Source::Local);
@@ -236,7 +236,7 @@ tilo_test_env::scenario! {
 
     phase a_pending_view_draws_no_frames_between_its_timed_steps;
     {
-        let t0 = crate::time::now();
+        let t0 = tilo_process_services::time::now();
         let mut frame = ShotFrame::new((400, 300), Theme::dark());
         let mut view = with_monotonic_time(t0, || {
             let arriving: Arriving<f32> = Arriving::pending(Source::Remote);
@@ -282,7 +282,7 @@ tilo_test_env::scenario! {
 
     phase a_refreshed_answer_replaces_the_shown_one_without_a_placeholder;
     {
-        let t0 = crate::time::now();
+        let t0 = tilo_process_services::time::now();
         let mut frame = ShotFrame::new((400, 300), Theme::dark());
         let (arriving, mut view) = with_monotonic_time(t0, || {
             let arriving: Arriving<f32> = Arriving::ready(10.0);
@@ -309,7 +309,7 @@ tilo_test_env::scenario! {
 
     phase a_placeholder_keeps_its_timing_however_often_its_view_is_built;
     {
-        let t0 = crate::time::now();
+        let t0 = tilo_process_services::time::now();
         let mut frame = ShotFrame::new((400, 300), Theme::dark());
         let skeleton = t0 + GRACE;
         let mut view = with_monotonic_time(ms(t0, 120), || {
@@ -343,7 +343,7 @@ tilo_test_env::scenario! {
     // lists, walks and hands out to change at the same time: an action a route addresses by index
     // reaches the view the walk found, or nothing, never the view that moved away.
     {
-        let t0 = crate::time::now();
+        let t0 = tilo_process_services::time::now();
         let mut view = with_monotonic_time(t0, || {
             let arriving: Arriving<f32> = Arriving::pending(Source::Local);
             arriving

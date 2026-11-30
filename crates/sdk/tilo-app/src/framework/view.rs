@@ -14,9 +14,9 @@ use tilo_ui_base::arriving::Arriving;
 use tilo_ui_base::i18n::LabelKey;
 use tilo_ui_base::widget::Element;
 use tilo_ui_base::widget::SkeletonShape;
-use ui_core::resource::ResourceSaveStatus;
-use ui_core::widget::ArrivingView;
-use ui_core::{widget::Button, widget::Checkbox, widget::Text, widget::TextInput};
+use ui_app::resource::ResourceSaveStatus;
+use ui_app::widget::ArrivingView;
+use ui_app::{widget::Button, widget::Checkbox, widget::Text, widget::TextInput};
 
 use super::controls::{ActionControl, Actions};
 use super::dispatch::{Dispatcher, Submit};
@@ -433,24 +433,24 @@ impl<R: Resource, T: 'static> ViewCx<R, T> {
         app: &str,
         record: Option<&str>,
         reference: &tilo_reference::ResourceRef,
-    ) -> ui_core::widget::Chip {
+    ) -> ui_app::widget::Chip {
         let dispatch = self.dispatch.clone();
         let (app, record, target) = (app.to_owned(), record.map(str::to_owned), reference.clone());
-        ui_core::widget::Chip::reference(reference.label.clone(), &reference.id)
+        ui_app::widget::Chip::reference(reference.label.clone(), &reference.id)
             .on_open(move || dispatch.open_reference(&app, record.as_deref(), &target))
     }
 
     /// Open the platform search with `request`, narrowed to this app or one
     /// part of it. Usually a control does this ([`Self::search_button`]); a
     /// custom handler calls [`Dispatcher::open_search`] on its dispatcher.
-    pub fn open_search(&self, request: &ui_core::widget::search_request::SearchRequest) {
+    pub fn open_search(&self, request: &ui_app::widget::search_request::SearchRequest) {
         self.dispatch.open_search(request);
     }
 
     /// The search launcher for this view's chrome: an icon button that opens
     /// the platform search with `request`. Apps never draw a search field.
-    pub fn search_button(&self, request: ui_core::widget::search_request::SearchRequest) -> Button {
-        ui_core::widget::search_request::search_button(request)
+    pub fn search_button(&self, request: ui_app::widget::search_request::SearchRequest) -> Button {
+        ui_app::widget::search_request::search_button(request)
     }
 
     /// Stage view state for a screenshot scenario: `stage` runs with the
@@ -1169,30 +1169,6 @@ where
         let initial = self.follow_path(path, move |value| sink.set(value));
         state.set(initial);
         state
-    }
-
-    /// Route a serialized screen's text inputs over `ui_path` to the text
-    /// field at `path` ([`UiValues::route`](ui_core::UiValues::route)): they
-    /// show it and each edit replaces it.
-    pub fn route_graph_text(
-        &self,
-        values: &ui_core::UiValues,
-        ui_path: &str,
-        path: Path<R, String>,
-    ) {
-        let shown = self.value_at(&path);
-        if let Some(binding) = self.actions().edit_binding(path, Path::replace) {
-            values.route(ui_path, shown, binding);
-        }
-    }
-
-    /// Route a serialized screen's checked controls over `ui_path` to the
-    /// flag at `path`: they show it and each toggle sets it.
-    pub fn route_graph_bool(&self, values: &ui_core::UiValues, ui_path: &str, path: Path<R, bool>) {
-        let shown = self.value_at(&path);
-        if let Some(binding) = self.actions().edit_binding(path, Path::set) {
-            values.route_bool(ui_path, shown, binding);
-        }
     }
 
     /// A toolkit control whose value is not the field's own type: a slider

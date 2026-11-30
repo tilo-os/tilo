@@ -108,7 +108,7 @@ pub mod resource;
 pub mod state;
 
 // The clock, wake routing and host inputs, under the paths the toolkit
-// names them by (`ui::time`, `ui::wake`, `ui::process`), without the toolkit's
+// names them by (`tilo_process_services::time`, `tilo_process_services::wake`, `tilo_process_services::process`), without the toolkit's
 // host services.
 pub(crate) mod time {
     pub use tilo_clock::now;

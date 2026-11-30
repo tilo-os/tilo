@@ -2,7 +2,7 @@
 use automerge::{AutoCommit, ObjId, ROOT, ReadDoc, transaction::Transactable};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use tilo_ui::wake::WakeHandle;
+use tilo_process_services::wake::WakeHandle;
 use tilo_ui_base::TextRole;
 use tilo_ui_base::local_state::LocalState;
 use tilo_ui_base::{permissions::MemberId, permissions::Role, permissions::SharedPermissions};

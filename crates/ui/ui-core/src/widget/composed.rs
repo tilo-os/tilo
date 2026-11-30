@@ -191,7 +191,7 @@ macro_rules! forward_to_composed {
             &mut self,
             taffy: &$crate::taffy::TaffyTree<()>,
             node: $crate::taffy::NodeId,
-            origin: $crate::kurbo::Point,
+            origin: $tilo_ui_base::kurbo::Point,
         ) {
             self.$field.apply_layout(taffy, node, origin);
         }
@@ -202,7 +202,7 @@ macro_rules! forward_to_composed {
 
         fn handle_event(
             &mut self,
-            event: &$crate::winit::event::WindowEvent,
+            event: &$tilo_ui_base::winit::event::WindowEvent,
             ctx: &mut ::tilo_ui_base::widget::EventCtx<'_>,
         ) {
             self.$field.handle_event(event, ctx);
@@ -216,7 +216,7 @@ macro_rules! forward_to_composed {
             self.$field.children_mut()
         }
 
-        fn get_rect(&self) -> $crate::kurbo::Rect {
+        fn get_rect(&self) -> $tilo_ui_base::kurbo::Rect {
             self.$field.rect()
         }
 

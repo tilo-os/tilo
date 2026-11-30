@@ -35,7 +35,8 @@ const SCOPE: &str = "signal:11111111-1111-4111-8111-111111111111";
 /// confirming the contact, which on a saturated nextest shard has taken longer
 /// than five seconds. The bound only has to stop a hung exchange, not measure
 /// the broker.
-const DAEMON_READ_DEADLINE: ui::time::Duration = ui::time::Duration::from_secs(30);
+const DAEMON_READ_DEADLINE: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_secs(30);
 fn revision() -> String {
     format!("signal-identity:05{}", "42".repeat(32))
 }
@@ -250,7 +251,7 @@ async fn wait_for_page(client: &MessagingClient, wanted: usize) -> Vec<tilo_mess
         if page.messages.len() >= wanted || std::time::Instant::now() > deadline {
             return page.messages;
         }
-        std::thread::park_timeout(ui::time::Duration::from_millis(1));
+        std::thread::park_timeout(tilo_process_services::time::Duration::from_millis(1));
     }
 }
 
@@ -454,7 +455,7 @@ fn idle_inbound_arrival_persists_and_wakes_the_selected_conversation() {
         .checked_add(tilo_test_env::hang_bound())
         .expect("bounded wait");
     while !woke.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
-        std::thread::park_timeout(ui::time::Duration::from_millis(1));
+        std::thread::park_timeout(tilo_process_services::time::Duration::from_millis(1));
     }
     assert!(
         woke.load(Ordering::SeqCst),
@@ -537,7 +538,7 @@ fn signal_ready_publication_already_owns_receiver_and_observes_its_failure() {
         while supervisor.client().account_state(&account) != AccountState::Failed
             && std::time::Instant::now() < deadline
         {
-            std::thread::park_timeout(ui::time::Duration::from_millis(1));
+            std::thread::park_timeout(tilo_process_services::time::Duration::from_millis(1));
         }
         result
             .send(supervisor.client().account_state(&account))
@@ -690,7 +691,7 @@ async fn unknown_signal_timestamp_or_foreign_sender_never_promotes_recipient_del
                 .iter()
                 .find(|m| m.text.as_str() == "private outgoing")
                 .and_then(|m| m.delivery);
-            std::thread::park_timeout(ui::time::Duration::from_millis(1));
+            std::thread::park_timeout(tilo_process_services::time::Duration::from_millis(1));
         }
         assert_eq!(
             delivery,
@@ -752,7 +753,7 @@ async fn idle_signal_receipt_wakes_the_selected_private_conversation() {
         .checked_add(tilo_test_env::hang_bound())
         .expect("bounded wait");
     while !woke.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
-        std::thread::park_timeout(ui::time::Duration::from_millis(1));
+        std::thread::park_timeout(tilo_process_services::time::Duration::from_millis(1));
     }
     assert!(
         woke.load(Ordering::SeqCst),
@@ -768,7 +769,7 @@ async fn idle_signal_receipt_wakes_the_selected_private_conversation() {
             .iter()
             .find(|m| m.text.as_str() == "private outgoing")
             .and_then(|m| m.delivery);
-        std::thread::park_timeout(ui::time::Duration::from_millis(1));
+        std::thread::park_timeout(tilo_process_services::time::Duration::from_millis(1));
     }
     assert_eq!(delivery, Some(Delivery::RecipientRead));
     assert!(!guard.stopped());

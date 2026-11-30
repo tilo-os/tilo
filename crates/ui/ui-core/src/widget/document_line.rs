@@ -7,7 +7,7 @@ use automerge::AutoCommit;
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect};
 
-use crate::time::Instant;
+use tilo_process_services::time::Instant;
 use tilo_ui_base::richtext::RichSpan;
 use tilo_ui_base::text_selection::TextPosition;
 use tilo_ui_base::theme::Theme;

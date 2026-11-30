@@ -157,7 +157,7 @@ fn a_capture_bound_includes_the_initial_frame_pipeline() {
         (200, 100),
     );
     draws.set(0);
-    assert!(!driver.settle_for_capture(crate::time::Duration::ZERO));
+    assert!(!driver.settle_for_capture(tilo_process_services::time::Duration::ZERO));
     assert_eq!(
         draws.get(),
         2,
@@ -466,8 +466,8 @@ fn a_widget_trees_input_reveals_the_tip_under_a_resting_pointer() {
     driver.relayout();
     let resting = Point::new(120.0, 80.0);
     let scale = driver.input_scale();
-    let settled = crate::time::Instant::now();
-    crate::time::testing::with_monotonic_time(settled, || {
+    let settled = tilo_process_services::time::Instant::now();
+    tilo_process_services::time::testing::with_monotonic_time(settled, || {
         driver.send(&WindowEvent::CursorMoved {
             device_id: winit::event::DeviceId::dummy(),
             position: winit::dpi::PhysicalPosition::new(resting.x * scale, resting.y * scale),
@@ -478,8 +478,8 @@ fn a_widget_trees_input_reveals_the_tip_under_a_resting_pointer() {
         "the pointer has just arrived: nothing is named yet"
     );
     for millis in [700, 1100] {
-        crate::time::testing::with_monotonic_time(
-            settled + crate::time::Duration::from_millis(millis),
+        tilo_process_services::time::testing::with_monotonic_time(
+            settled + tilo_process_services::time::Duration::from_millis(millis),
             || {
                 driver.poll_frame().expect("a frame after the dwell");
             },

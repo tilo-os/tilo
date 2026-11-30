@@ -66,9 +66,9 @@ use std::rc::Rc;
 use tilo_actions::{ActionContext, ActionError, ActionInvoker};
 use tilo_resource::{Invoke, Refusal, Resource};
 use tilo_ui_base::{permissions::LivePermissions, permissions::TreePath};
-use ui_core::automerge::transaction::Transactable as _;
-use ui_core::automerge::{ChangeHash, ObjType, ROOT, ReadDoc as _, Value};
-use ui_core::resource::{
+use ui_app::automerge::transaction::Transactable as _;
+use ui_app::automerge::{ChangeHash, ObjType, ROOT, ReadDoc as _, Value};
+use ui_app::resource::{
     DocumentCheckout, DocumentId, ResourceOpenError, ResourceStore, ResourceType,
 };
 
@@ -409,7 +409,7 @@ pub(crate) struct WorkspaceResources {
     pub(crate) permissions: Option<LivePermissions>,
     pub(crate) app_id: &'static str,
     pub(crate) app_title: &'static str,
-    pub(crate) device_queue: Option<ui_core::storage::Settings<waiting::QueuedWrites>>,
+    pub(crate) device_queue: Option<ui_app::storage::Settings<waiting::QueuedWrites>>,
 }
 
 /// The parts a window holds, oldest first, by their numbers.
@@ -426,7 +426,7 @@ struct PartKept {
     at: Option<((u64, u64), u64)>,
     published: Option<Rc<PartPublished>>,
     /// The part's kept children ([`tilo_resource::items::ChildrenParts::kept`]), as carried.
-    kept: Option<(KeptChildren, Vec<ui_core::published::SharedResource>)>,
+    kept: Option<(KeptChildren, Vec<ui_app::published::SharedResource>)>,
     /// Its items, as carried.
     items: Option<super::root::ItemChildren>,
 }
@@ -439,14 +439,14 @@ type KeptChildren = Rc<[Rc<tilo_actions::ResourceSpec>]>;
 /// from one version of the chain's publication to the next while the part is unchanged.
 struct PartPublished {
     head: tilo_actions::ResourceSpec,
-    items: Vec<ui_core::published::SharedResource>,
+    items: Vec<ui_app::published::SharedResource>,
 }
 
 /// The items of every part before the newest, newest first, each id once: gathered again only
 /// when one of those parts changed, not when the newest one takes another item.
 struct EarlierItems {
     parts: Vec<Rc<PartPublished>>,
-    items: Vec<ui_core::published::SharedResource>,
+    items: Vec<ui_app::published::SharedResource>,
     ids: std::collections::HashSet<String>,
 }
 
@@ -491,7 +491,7 @@ pub(crate) struct ChainState {
     /// What a part holds before anything was written to it: what the chain
     /// publishes before it has a head.
     empty: Rc<dyn Any>,
-    published: RefCell<Option<((u64, u64), ui_core::published::SharedResource)>>,
+    published: RefCell<Option<((u64, u64), ui_app::published::SharedResource)>>,
     /// The parts held, as view state that follows every change
     /// ([`Chain::state`]), and the revision it was last written at.
     view: Box<dyn Any>,
@@ -571,7 +571,7 @@ pub(crate) type Later = Box<dyn FnOnce(Result<u64, ActionError>)>;
 
 /// What the actions waiting for their part write, read as a part, at the
 /// heads of the record that keeps them.
-type QueueRevision = (Vec<ChangeHash>, Option<ui_core::storage::SettingsRevision>);
+type QueueRevision = (Vec<ChangeHash>, Option<ui_app::storage::SettingsRevision>);
 type Unwritten = (QueueRevision, Option<Rc<dyn Any>>);
 
 /// The kind of the record of a person's actions waiting for their part.
@@ -604,7 +604,7 @@ impl ChainCore {
     /// the waiting actions write.
     fn show_unsent(
         &self,
-        doc: &mut ui_core::automerge::AutoCommit,
+        doc: &mut ui_app::automerge::AutoCommit,
         action: &dyn tilo_actions::Action,
         encoded: tilo_actions::EncodedAction,
         invoker: &ActionInvoker,
@@ -612,7 +612,7 @@ impl ChainCore {
         let context = ActionContext::for_resource(&self.id, self.part.kind, self.part.label)
             .with_app(self.workspace.app_id, self.workspace.app_title)
             .with_invoker(invoker.clone());
-        let writer = ui_core::bound_dispatch::document_writer(&invoker.acting.by, doc);
+        let writer = ui_app::bound_dispatch::document_writer(&invoker.acting.by, doc);
         if let Err(error) =
             tilo_actions::apply_local_with_context(doc, action, encoded, Some(&writer), context)
         {
@@ -648,16 +648,16 @@ impl ChainCore {
         let table = self.part.table;
         let parts = children();
         let carry = |child: tilo_actions::ResourceSpec| {
-            ui_core::published::SharedResource::from_resource(
+            ui_app::published::SharedResource::from_resource(
                 self.carried_item(route_at(child, &self.id, true), table),
             )
         };
-        let mut items: Vec<ui_core::published::SharedResource> =
+        let mut items: Vec<ui_app::published::SharedResource> =
             parts.others.into_iter().map(&carry).collect();
-        let carried: Vec<ui_core::published::SharedResource> = {
+        let carried: Vec<ui_app::published::SharedResource> = {
             let before: HashMap<
                 *const tilo_actions::ResourceSpec,
-                &ui_core::published::SharedResource,
+                &ui_app::published::SharedResource,
             > = kept
                 .kept
                 .as_ref()
@@ -789,7 +789,7 @@ impl ChainCore {
                 .field(need.field.as_deref().unwrap_or_default())
                 .action(tilo_resource::FIELD_EDIT)
         };
-        if !permissions.permits(&ui_core::shown_actions::ShownAction::at(node, need.kind)) {
+        if !permissions.permits(&ui_app::shown_actions::ShownAction::at(node, need.kind)) {
             return Err(ActionError::Refused(permissions.refused(format!(
                 "you may not do this to these {}",
                 self.part.label.to_lowercase()
@@ -813,7 +813,7 @@ impl ChainCore {
         tree: &[(tilo_resource::Id, Option<tilo_resource::Id>)],
         hidden: &std::collections::HashSet<String>,
         table: Option<&'static tilo_resource::table::ModelTable>,
-    ) -> ui_core::published::SharedResource {
+    ) -> ui_app::published::SharedResource {
         let _profile = tilo_resource::profiling::Phase::start("framework.chain_publish");
         let mut kept = self.earlier.borrow_mut();
         if !kept.as_ref().is_some_and(|kept| kept.holds(&earlier)) {
@@ -852,7 +852,7 @@ impl ChainCore {
                 continue;
             }
             own.insert(id.to_owned());
-            items.push(ui_core::published::SharedResource::from_resource(
+            items.push(ui_app::published::SharedResource::from_resource(
                 self.carried_item(route_at(place, &self.id, true), table),
             ));
         }
@@ -862,9 +862,9 @@ impl ChainCore {
             items.retain(|item| !hidden.contains(item.id()));
         }
         let items = nest(items, tree);
-        ui_core::published::SharedResource::new(
+        ui_app::published::SharedResource::new(
             published,
-            ui_core::published::SharedChildren::new(items),
+            ui_app::published::SharedChildren::new(items),
         )
     }
 
@@ -988,7 +988,7 @@ impl ChainCore {
         invoker: &ActionInvoker,
     ) -> Result<serde_json::Value, ActionError> {
         if let Some(permissions) = &self.workspace.permissions
-            && !permissions.permits(&ui_core::shown_actions::ShownAction::at(
+            && !permissions.permits(&ui_app::shown_actions::ShownAction::at(
                 tilo_actions::action_node(
                     &TreePath::root(),
                     self.workspace.app_id,
@@ -1057,7 +1057,7 @@ impl ChainCore {
                 let before = doc.get_heads();
                 // Nothing minted by whatever ran before belongs to this write.
                 drop(tilo_resource::take_minted());
-                let writer = ui_core::bound_dispatch::document_writer(&invoker.acting.by, doc);
+                let writer = ui_app::bound_dispatch::document_writer(&invoker.acting.by, doc);
                 let applied = tilo_actions::apply_local_with_context(
                     doc,
                     action,
@@ -1071,7 +1071,7 @@ impl ChainCore {
                     // from the same list.
                     let minted = tilo_resource::take_minted();
                     written(doc, &before, &minted);
-                    let items = ui_core::bound_dispatch::minted_items(
+                    let items = ui_app::bound_dispatch::minted_items(
                         doc,
                         self.part.kind,
                         &minted,
@@ -1096,7 +1096,7 @@ impl ChainCore {
 
     fn new(workspace: WorkspaceResources, part: &'static PartType, chain: DocumentId) -> Self {
         Self {
-            id: ui_core::resource::chain_resource_id(&chain),
+            id: ui_app::resource::chain_resource_id(&chain),
             kind: ResourceType::new(part.kind),
             part,
             chain,
@@ -1517,7 +1517,7 @@ impl ChainCore {
     fn create(
         &self,
         checkout: &DocumentCheckout,
-        initialize: impl Fn(&mut ui_core::automerge::AutoCommit) -> Result<(), String>,
+        initialize: impl Fn(&mut ui_app::automerge::AutoCommit) -> Result<(), String>,
     ) -> Result<(), String> {
         self.workspace
             .store
@@ -1617,7 +1617,7 @@ impl ChainCore {
     /// the device queue, after what the queue holds, each entry once. That
     /// record is a per-member one, which every replica only reads now: the
     /// queue remembers which of its entries it took, and nothing edits it.
-    fn take_legacy_unsent(&self, settings: &ui_core::storage::Settings<QueuedWrites>) {
+    fn take_legacy_unsent(&self, settings: &ui_app::storage::Settings<QueuedWrites>) {
         let recorded = self.legacy_unsent();
         if recorded.is_empty() {
             return;
@@ -1735,8 +1735,8 @@ impl ChainCore {
     fn edit_unsent<T>(
         &self,
         edit: impl FnOnce(
-            &mut ui_core::automerge::AutoCommit,
-        ) -> Result<T, ui_core::automerge::AutomergeError>,
+            &mut ui_app::automerge::AutoCommit,
+        ) -> Result<T, ui_app::automerge::AutomergeError>,
     ) -> Result<T, String> {
         let id = &self.waiting_resource.id;
         let acting = tilo_actions::Acting::member(self.workspace.me.clone());
@@ -1747,7 +1747,7 @@ impl ChainCore {
                 let edited = edit(doc).map_err(|error| error.to_string())?;
                 let message = tilo_actions::ActionContext::whole_edit_by(&acting, &*doc);
                 doc.commit_with(
-                    ui_core::automerge::transaction::CommitOptions::default().with_message(message),
+                    ui_app::automerge::transaction::CommitOptions::default().with_message(message),
                 );
                 history.rebase(doc);
                 Ok::<_, String>(edited)
@@ -1787,7 +1787,7 @@ impl ChainState {
         base: Base,
         chain: DocumentId,
     ) -> Option<Self> {
-        let mut doc = ui_core::automerge::AutoCommit::new();
+        let mut doc = ui_app::automerge::AutoCommit::new();
         (part.initialize)(&mut doc)
             .map_err(|error| tracing::warn!(kind = part.kind, %error, "chain part has no genesis"))
             .ok()?;
@@ -1936,7 +1936,7 @@ impl ChainState {
             .then(|| {
                 self.core.workspace.store.read(
                     &self.core.waiting_resource.id,
-                    ui_core::automerge::AutoCommit::base_heads,
+                    ui_app::automerge::AutoCommit::base_heads,
                 )
             })
             .flatten()
@@ -1947,7 +1947,7 @@ impl ChainState {
                 .workspace
                 .device_queue
                 .as_ref()
-                .map(ui_core::storage::Settings::revision),
+                .map(ui_app::storage::Settings::revision),
         );
         if self.unwritten.borrow().0 == revision {
             return false;
@@ -2273,7 +2273,7 @@ impl ChainState {
     }
 
     /// [`Self::publish`] as a shared tree ([`ChainCore::publish`]).
-    pub(crate) fn publish_shared(&self) -> ui_core::published::SharedResource {
+    pub(crate) fn publish_shared(&self) -> ui_app::published::SharedResource {
         let revision = (self.revision(), tilo_ui_base::i18n::I18nManager::revision());
         if let Some((at, published)) = self.published.borrow().as_ref()
             && *at == revision
@@ -2482,7 +2482,7 @@ impl<P: Chained> Chain<P> {
     pub fn read_part<T>(
         &self,
         index: u64,
-        read: impl FnOnce(&ui_core::automerge::AutoCommit) -> T,
+        read: impl FnOnce(&ui_app::automerge::AutoCommit) -> T,
     ) -> Option<T> {
         if !self.state.core.parts.borrow().contains_key(&index) {
             return None;
@@ -2728,7 +2728,7 @@ impl<P: Chained> Chain<P> {
             .workspace
             .store
             .with_history(&id, |doc, history| {
-                let root = ui_core::automerge::ROOT;
+                let root = ui_app::automerge::ROOT;
                 let written = <P::State as tilo_resource::Fields>::read_fields(doc, &root)
                     .and_then(|before| {
                         state.write_changed_fields(
@@ -2740,7 +2740,7 @@ impl<P: Chained> Chain<P> {
                     })
                     .map_err(|error| error.to_string());
                 doc.commit_with(
-                    ui_core::automerge::transaction::CommitOptions::default()
+                    ui_app::automerge::transaction::CommitOptions::default()
                         .with_message(tilo_actions::FrameworkChange::Genesis.change_message()),
                 );
                 history.rebase(doc);

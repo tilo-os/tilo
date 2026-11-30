@@ -16,7 +16,7 @@
 use std::io::{Read as _, Write as _};
 
 use tilo_resource::{Doc, Kinds};
-use ui_core::search::index_publication::IndexEntry;
+use ui_app::search::index_publication::IndexEntry;
 
 use super::app::ResourceApp;
 use super::kinds::resource_kind;
@@ -98,7 +98,7 @@ fn entries_of(kinds: &Kinds, app_id: &str, doc: &Doc) -> Vec<IndexEntry> {
     }
     // One entry per key, found by what every entry of it says (a note by its
     // title and its paragraphs), then bounded as the index keeps it.
-    ui_core::search::index_publication::merged_by_key(found)
+    ui_app::search::index_publication::merged_by_key(found)
         .into_iter()
         .filter_map(IndexEntry::bounded)
         .collect()

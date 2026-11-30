@@ -142,7 +142,7 @@ pub struct WebView {
     pip_media_next: std::cell::Cell<u64>,
     /// When the view next asks the page what video it shows while it floats: scrolling and a
     /// resize move the picture, and the surface follows it.
-    pip_media_at: std::cell::Cell<Option<tilo_ui::time::Instant>>,
+    pip_media_at: std::cell::Cell<Option<tilo_process_services::time::Instant>>,
 }
 
 #[derive(Clone)]
@@ -331,7 +331,7 @@ impl WebView {
     /// Ask the page what video it shows while the picture floats, now and then: a page that
     /// scrolled, or a window that resized, moved the picture, and the surface follows it.
     fn recheck_page_video(&self) {
-        let now = tilo_ui::time::now();
+        let now = tilo_process_services::time::now();
         if self.pip_media_at.get().is_some_and(|at| now < at) {
             return;
         }
@@ -1229,7 +1229,7 @@ impl Widget for WebView {
         }))
     }
 
-    fn next_wake_deadline(&self) -> Option<tilo_ui::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         // A watched page's engine has work it wakes nobody for: the loop comes back then,
         // takes its events and its stream, and draws nothing unless the page did.
         ((self.focused || self.text_input.has_work()) && self.engine.supports_text_input())

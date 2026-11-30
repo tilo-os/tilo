@@ -11,14 +11,22 @@ pub(super) struct IdleModelProgress {
 /// commits (`store::side_log`).
 fn host_perf_baseline() -> bool {
     static BASELINE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *BASELINE.get_or_init(|| crate::process::environment().diagnostics.host_perf_baseline)
+    *BASELINE.get_or_init(|| {
+        tilo_process_services::process::environment()
+            .diagnostics
+            .host_perf_baseline
+    })
 }
 
 /// `TILO_HOSTED_PUMP_TIMING=1` prints one payload-free line per hosted pump.
 #[cfg(feature = "model")]
 fn hosted_pump_timing() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| crate::process::environment().diagnostics.hosted_pump_timing)
+    *ENABLED.get_or_init(|| {
+        tilo_process_services::process::environment()
+            .diagnostics
+            .hosted_pump_timing
+    })
 }
 
 #[cfg(feature = "model")]
@@ -82,7 +90,7 @@ impl super::App {
     }
 
     /// One wake of an app the session runs with no window
-    /// ([`crate::process::NO_WINDOW_ENV`]): the passes a frame runs before it
+    /// ([`tilo_process_services::process::NO_WINDOW_ENV`]): the passes a frame runs before it
     /// paints, so it takes its actions and publishes. Answers when it wakes
     /// next.
     ///
@@ -94,7 +102,7 @@ impl super::App {
     /// Only a native launch runs an app with no window; the portable
     /// toolkit's host always draws one, and the tests wake one here.
     #[cfg(any(feature = "native", test))]
-    pub(crate) fn wake_unshown(&mut self) -> Option<crate::time::Instant> {
+    pub(crate) fn wake_unshown(&mut self) -> Option<tilo_process_services::time::Instant> {
         #[cfg(feature = "native")]
         {
             if self.pump_floating_surface_service() {
@@ -136,7 +144,7 @@ impl super::App {
             self.actions.hosted.calls += 1;
         }
         #[cfg(feature = "model")]
-        let started = hosted_pump_timing().then(crate::time::now);
+        let started = hosted_pump_timing().then(tilo_process_services::time::now);
         let _entry = self.enter_wake_scope();
         #[cfg(test)]
         let probe = crate::frame_probe::span("pump.inputs");
@@ -162,7 +170,8 @@ impl super::App {
             || !self.actions.local_invocations.is_empty()
             || !self.actions.pending_application_launches.is_empty();
         let next_deadline = self.root_widget.next_wake_deadline();
-        let deadline_due = next_deadline.is_some_and(|deadline| deadline <= crate::time::now());
+        let deadline_due =
+            next_deadline.is_some_and(|deadline| deadline <= tilo_process_services::time::now());
         #[cfg(test)]
         drop(probe);
         let mut force_sync = always_refresh
@@ -191,7 +200,7 @@ impl super::App {
             // caret that repeats, a save gone quiet — is due now, so it is served here, as a
             // window's own loop serves it. A pump that only woke for the deadline would sync a
             // tree whose widget never heard of it, and the deadline would come due again.
-            let now = crate::time::now();
+            let now = tilo_process_services::time::now();
             let served = self
                 .root_widget
                 .next_wake_deadline()
@@ -255,7 +264,7 @@ impl super::App {
             tilo_ui_base::diag!(
                 "[hosted-pump] app={} late_us={:?} us={} updated={} synced={} published={} inbound={inbound} wakes={wakes:?} authority={authority_changed} in_flight={in_flight} deadline={deadline_due} invocations={invocations}",
                 self.publication_app_id(),
-                next_deadline.map(|deadline| crate::time::now()
+                next_deadline.map(|deadline| tilo_process_services::time::now()
                     .saturating_duration_since(deadline)
                     .as_micros()),
                 started.elapsed().as_micros(),
@@ -270,7 +279,7 @@ impl super::App {
     fn take_hosted_wakes(&self) -> Option<(bool, bool)> {
         self.wake_scope
             .as_ref()
-            .and_then(crate::wake::WakeScope::take_pending)
+            .and_then(tilo_process_services::wake::WakeScope::take_pending)
     }
 
     /// Whether a wake raised during the pump asks for a model pass, asked
@@ -278,7 +287,7 @@ impl super::App {
     fn hosted_wake_sync_pending(&self) -> bool {
         self.wake_scope
             .as_ref()
-            .and_then(crate::wake::WakeScope::sync_pending)
+            .and_then(tilo_process_services::wake::WakeScope::sync_pending)
             .is_none_or(|sync| sync)
     }
 
@@ -541,7 +550,7 @@ impl super::App {
         // reaches it through the loop's deadline; one that is never drawn
         // reaches it here, and a deadline left to wait for a frame is a
         // request that answered nobody.
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         let deadline_due = self
             .root_widget
             .next_wake_deadline()

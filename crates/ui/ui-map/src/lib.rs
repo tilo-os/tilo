@@ -131,7 +131,8 @@ const ZOOM_PER_DETENT: f64 = 1.1;
 
 /// How long the camera must stand still before a move of the person's is over: the notches of one
 /// wheel turn, a zoom's last frame and a drag's last pixels arrive together.
-const REST_AFTER: tilo_ui::time::Duration = tilo_ui::time::Duration::from_millis(150);
+const REST_AFTER: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_millis(150);
 
 /// A basemap tile's side, in pixels of the tile server's own imagery: the size a tile is at when
 /// the camera takes a tile's pixel for a screen pixel.
@@ -872,7 +873,7 @@ pub struct Map {
     /// What the camera reports when the person's own move ends.
     rest: Event,
     /// When the camera is to be called at rest, once it has stood still that long.
-    rest_due: Option<tilo_ui::time::Instant>,
+    rest_due: Option<tilo_process_services::time::Instant>,
     /// What the imagery the map shows failing to load reports: the tiles failed of those shown.
     fault: Event,
     /// The failure the map last reported (`fault`): the tiles failed and shown it said, so the
@@ -890,7 +891,7 @@ pub struct Map {
     edge_drag: Option<EdgeDrag>,
     /// The place edge the pointer rests on, and since when: its outline lights once it rested
     /// there (`docs/design-language.md`, "Window edge resize").
-    edge_hover: Option<(String, bool, bool, tilo_ui::time::Instant)>,
+    edge_hover: Option<(String, bool, bool, tilo_process_services::time::Instant)>,
     /// The rectangle the view points at, in canvas pixels, drawn as a light outline.
     outline: Option<Rect>,
     /// The key the map is known by on the drag bus, namespaced from the view that built it: a
@@ -1556,7 +1557,7 @@ impl Map {
 
     /// Bring the camera's glide up to `now`: where the region lays the places out this frame.
     /// Whether the camera moved.
-    fn step_camera(&mut self, now: tilo_ui::time::Instant) -> bool {
+    fn step_camera(&mut self, now: tilo_process_services::time::Instant) -> bool {
         let Some(glide) = &mut self.glide else {
             return false;
         };
@@ -2442,7 +2443,7 @@ impl Map {
         // Resting on a place's edge lights it, quietly, for as long as the pointer stays.
         if let Some((key, trailing, bottom, since)) = &self.edge_hover {
             let fade = theme.motion().fast();
-            let rested = tilo_ui::time::now().saturating_duration_since(*since);
+            let rested = tilo_process_services::time::now().saturating_duration_since(*since);
             if rested >= tilo_ui::widget::EDGE_DWELL {
                 let alpha = if fade.is_zero() {
                     1.0
@@ -2947,7 +2948,7 @@ impl Map {
     }
 
     /// Whether any pin's motion is still moving at `now`: what asks for frames while it does.
-    fn pins_moving(&self, now: tilo_ui::time::Instant) -> bool {
+    fn pins_moving(&self, now: tilo_process_services::time::Instant) -> bool {
         self.placed
             .borrow()
             .values()
@@ -3050,7 +3051,7 @@ impl Map {
                 let hovered = self
                     .edge_at(self.cursor - self.rect.origin().to_vec2())
                     .map(|(key, _, trailing, bottom)| {
-                        (key, trailing, bottom, tilo_ui::time::now())
+                        (key, trailing, bottom, tilo_process_services::time::now())
                     });
                 if hovered
                     .as_ref()
@@ -3905,7 +3906,7 @@ mod mercator_tests {
     #[test]
     fn a_centred_map_stands_its_place_at_the_middle() {
         use super::MapCamera;
-        use tilo_ui::kurbo::Rect;
+        use vello::kurbo::Rect;
         let rect = Rect::new(0.0, 0.0, 800.0, 600.0);
         let zoom = 2.0;
         let centre = mercator_project(52.52, 13.405);
@@ -3948,8 +3949,6 @@ pub mod test_support {
     use std::sync::*;
     use std::time::*;
     use taffy::{AvailableSpace, Size};
-    use tilo_ui::kurbo::*;
-    use tilo_ui::vello::*;
     use tilo_ui::widget::*;
     use tilo_ui::*;
     use tilo_ui_base::a11y::*;
@@ -3967,6 +3966,8 @@ pub mod test_support {
     use tilo_ui_controls::testing::Dispatch;
     use tilo_ui_controls::widget::*;
     use tilo_ui_controls::*;
+    use vello::kurbo::*;
+    use vello::*;
     use winit::event::*;
     use winit::keyboard::*;
     pub fn theme() -> Theme {
@@ -4230,7 +4231,7 @@ impl Map {
 
     /// Whether any pin is still moving at `now`.
     #[must_use]
-    pub fn test_pins_moving(&self, now: tilo_ui::time::Instant) -> bool {
+    pub fn test_pins_moving(&self, now: tilo_process_services::time::Instant) -> bool {
         self.pins_moving(now)
     }
 

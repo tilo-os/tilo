@@ -83,7 +83,11 @@
 )]
 
 extern crate self as tilo_ui_app;
+/// The toolkit's own surface services, which differ from the base's by name.
+pub use tilo_ui::surface_services;
 pub use tilo_ui::*;
+/// The base every widget is built on, named through the runner for its consumers.
+pub use tilo_ui_base::*;
 pub use tilo_ui_chrome::*;
 pub use tilo_ui_controls::*;
 #[cfg(feature = "model")]

@@ -188,7 +188,6 @@ pub struct ProcessEnvironment {
     pub desktop: Option<String>,
     pub diagnostics: RunnerDiagnostics,
     pub dev_session: Option<PathBuf>,
-    pub ui_graph_dir: Option<PathBuf>,
     pub reveal: Option<String>,
     pub windowless: bool,
     /// How long a process with no window runs on with no call before it ends

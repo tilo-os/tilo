@@ -30,7 +30,8 @@ const SEEK_TOLERANCE_MS: f64 = 250.0;
 /// reads changes within this, and the scrubber's thumb moves under a pixel between ticks on a song
 /// of usual length: a tick, never an animation, so a window showing a playing song settles while a
 /// live one keeps time.
-const PLAYHEAD_TICK: crate::time::Duration = crate::time::Duration::from_millis(250);
+const PLAYHEAD_TICK: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_millis(250);
 
 /// What is playing and the controls that steer it, as one band: the art and the song, like
 /// and lyrics, shuffle, previous, play/pause, next and repeat over the scrubber, the queue
@@ -498,7 +499,7 @@ impl tilo_ui_base::widget::Widget for DeclaredTransport {
         &mut self,
         taffy: &taffy::TaffyTree<()>,
         node: taffy::NodeId,
-        origin: crate::kurbo::Point,
+        origin: tilo_ui_base::kurbo::Point,
     ) {
         self.band.apply_layout(taffy, node, origin);
     }
@@ -577,12 +578,12 @@ impl tilo_ui_base::widget::Widget for DeclaredTransport {
 
     /// While the engine plays, the playhead moves what the band shows — the elapsed second and the
     /// scrubber — so the window comes back for it at the next tick.
-    fn next_wake_deadline(&self) -> Option<crate::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         let tick = self
             .engine
             .as_ref()
             .is_some_and(media::MediaEngine::is_playing)
-            .then(|| crate::time::now().checked_add(PLAYHEAD_TICK))
+            .then(|| tilo_process_services::time::now().checked_add(PLAYHEAD_TICK))
             .flatten();
         [tick, self.band.next_wake_deadline()]
             .into_iter()
@@ -599,7 +600,7 @@ impl tilo_ui_base::widget::Widget for DeclaredTransport {
         self.band.mark_drawn();
     }
 
-    fn get_rect(&self) -> crate::kurbo::Rect {
+    fn get_rect(&self) -> tilo_ui_base::kurbo::Rect {
         self.band.get_rect()
     }
 

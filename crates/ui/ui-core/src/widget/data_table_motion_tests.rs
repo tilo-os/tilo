@@ -3,7 +3,7 @@
 //! their slot, and a key, reduced motion and a settled table land and ask for nothing.
 
 use super::*;
-use crate::time::Duration;
+use tilo_process_services::time::Duration;
 use tilo_ui_base::tokens::MotionSource;
 
 #[derive(Clone)]

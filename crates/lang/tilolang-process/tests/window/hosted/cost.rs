@@ -80,7 +80,7 @@ const REFERENCE: Held = Held {
 fn reference() -> u64 {
     const ITEMS: u64 = 20_000;
     let start = ui::rt::thread_cpu_time();
-    let wall = ui::time::Instant::now();
+    let wall = tilo_process_services::time::Instant::now();
     let mut by_name = std::collections::HashMap::new();
     let mut ordered = BTreeMap::new();
     for i in 0..ITEMS {
@@ -265,7 +265,10 @@ fn quantile(mut samples: Vec<u64>, q: f64) -> u64 {
 
 /// The UI thread's CPU time since `start`, in microseconds: the wall time where the platform
 /// keeps no CPU clock.
-fn since(start: Option<ui::time::Duration>, wall: ui::time::Duration) -> u64 {
+fn since(
+    start: Option<tilo_process_services::time::Duration>,
+    wall: tilo_process_services::time::Duration,
+) -> u64 {
     start
         .zip(ui::rt::thread_cpu_time())
         .map_or(wall.as_micros(), |(start, now)| {
@@ -347,7 +350,7 @@ fn at_rest(session: &mut Session, drawn_before: u64) -> Rest {
     let mut quiet = 0_u32;
     while quiet < 3 {
         let start = ui::rt::thread_cpu_time();
-        let wall = ui::time::Instant::now();
+        let wall = tilo_process_services::time::Instant::now();
         let changed = session.host.turn();
         rest.instance_us += since(start, wall.elapsed());
         // What the tree itself owes a frame: the work of the step, or of the turn just taken. A
@@ -357,7 +360,7 @@ fn at_rest(session: &mut Session, drawn_before: u64) -> Rest {
         let step_frame = changed || session.window.harness().frame_schedule().queued_work;
         let drawn_round = session.window.harness().drawn_commands();
         let start = ui::rt::thread_cpu_time();
-        let wall = ui::time::Instant::now();
+        let wall = tilo_process_services::time::Instant::now();
         let framed = frame_if_asked(session, changed);
         rest.window_us += since(start, wall.elapsed());
         if framed {
@@ -441,7 +444,7 @@ fn cost(session: &mut Session, label: &'static str, input: impl FnOnce(&mut Sess
     session.window.harness().begin_profiling();
     let drawn = session.window.harness().drawn_commands();
     let start = ui::rt::thread_cpu_time();
-    let wall = ui::time::Instant::now();
+    let wall = tilo_process_services::time::Instant::now();
     input(session);
     // The frames the input itself ran are the window's too.
     let input_us = since(start, wall.elapsed());
@@ -734,7 +737,7 @@ fn what_the_interactions_a_person_feels_cost() {
         }
         let before = reference();
         let start = ui::rt::thread_cpu_time();
-        let wall = ui::time::Instant::now();
+        let wall = tilo_process_services::time::Instant::now();
         let mut opened = on_the_frame_clock(launched_in(&bus, &route));
         opened_at_rest(&mut opened);
         let wall_us = wall.elapsed().as_micros() as u64;
@@ -1037,8 +1040,8 @@ fn scrolling_asks_the_app_for_rows_ahead_not_once_a_row(
 /// answering each frame before the next: where the list stands after a notch is what the notch
 /// did, not how far the frames the step measured got before the window was looked at, which is
 /// as far as the machine's speed let them.
-fn glide_out(session: &mut Session, mut at: ui::time::Instant) {
-    use ui::time::testing::with_monotonic_time;
+fn glide_out(session: &mut Session, mut at: tilo_process_services::time::Instant) {
+    use tilo_process_services::time::testing::with_monotonic_time;
     for _ in 0..400 {
         with_monotonic_time(at, || {
             session.settle_host();
@@ -1052,7 +1055,7 @@ fn glide_out(session: &mut Session, mut at: ui::time::Instant) {
         {
             return;
         }
-        at += ui::time::Duration::from_millis(16);
+        at += tilo_process_services::time::Duration::from_millis(16);
     }
     panic!("the list's glide never came to rest");
 }
@@ -1069,7 +1072,7 @@ fn scroll_the_list(session: &mut Session, costs: &mut Costs) {
         costs.add(cost(session, "scroll", |session| {
             session.window.scroll(0.0, if down { -3.0 } else { 3.0 });
         }));
-        glide_out(session, ui::time::Instant::now());
+        glide_out(session, tilo_process_services::time::Instant::now());
         session.settle();
         let now = top_shown(session);
         assert_ne!(now, top, "the list scrolled");
@@ -1416,7 +1419,7 @@ fn a_cold_window_over_ten_thousand_tasks_draws_its_first_frame_within_a_second()
     let _motion = ui::motion::testing::settled();
     let bus = seeded_tasks(SEEDED);
     let route = RouteSpec::app(TASKS, uuid::Uuid::new_v4());
-    let started = ui::time::Instant::now();
+    let started = tilo_process_services::time::Instant::now();
     let mut session = on_the_frame_clock(launched_in(&bus, &route));
     let mut rounds = 0_u32;
     while session.hosted().view().is_none() || session.titles().is_empty() {

@@ -252,7 +252,7 @@ struct Window {
     /// Where its row stood: kept when the row goes with its last window.
     row_index: usize,
     /// When the window was first read: what tells a window arriving from one a rebuild shows again.
-    since: ui::time::Instant,
+    since: tilo_process_services::time::Instant,
     /// The control the person pressed for it: where its frame comes out of and, long after it
     /// opened, where its departure goes back into.
     control: Vec<i64>,
@@ -264,20 +264,20 @@ struct Window {
 /// A window that closed, and when it did.
 #[derive(Clone, Debug)]
 struct Left {
-    since: ui::time::Instant,
+    since: tilo_process_services::time::Instant,
     was: Window,
 }
 
 /// How long after it opened a window is read as coming out of its control: long enough for the
 /// shell to build its frame, short enough that a view rebuilt later (a style switched) does not
 /// replay the flight.
-fn arrival() -> ui::time::Duration {
-    ui::time::Duration::from_millis(750)
+fn arrival() -> tilo_process_services::time::Duration {
+    tilo_process_services::time::Duration::from_millis(750)
 }
 
 /// How long a closed window's frame keeps its place in the reading: the window motion's exit, the
 /// time the shell takes to draw it back into its control.
-fn departure() -> ui::time::Duration {
+fn departure() -> tilo_process_services::time::Duration {
     tilo_ui_base::motion::WindowMotion::OPEN.settle_time(
         tilo_ui_base::motion::Direction::Exit,
         tilo_ui_base::tokens::EffectiveMotion::default(),
@@ -303,7 +303,7 @@ impl Departures {
     pub(crate) fn keep(
         &mut self,
         reading: &mut Reading,
-        now: ui::time::Instant,
+        now: tilo_process_services::time::Instant,
         control: Option<ui::kurbo::Point>,
     ) {
         let present: std::collections::BTreeSet<String> = reading
@@ -458,7 +458,7 @@ mod tests {
 
         phase a_window_the_person_opens_takes_the_control_they_pressed;
         {
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             let mut departures = Departures::default();
             let mut reading = read(vec![strip("s1")], vec![place("s1")], vec![row()]);
             departures.keep(&mut reading, now, Some(CONTROL));
@@ -472,7 +472,7 @@ mod tests {
 
         phase a_window_that_closes_stays_where_it_stood_marked_leaving;
         {
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             let mut departures = Departures::default();
             let mut open = read(
                 vec![strip("s1"), strip("s2")],
@@ -507,7 +507,7 @@ mod tests {
 
         phase a_rows_last_window_takes_its_row_with_it_while_it_leaves;
         {
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             let mut departures = Departures::default();
             let mut open = read(vec![strip("s1")], vec![place("s1")], vec![row()]);
             departures.keep(&mut open, now, Some(CONTROL));
@@ -523,7 +523,7 @@ mod tests {
 
         phase a_departed_window_is_let_go_when_its_frame_is_gone;
         {
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             let mut departures = Departures::default();
             let mut open = read(vec![strip("s1")], vec![place("s1")], vec![row()]);
             departures.keep(&mut open, now, Some(CONTROL));
@@ -540,7 +540,7 @@ mod tests {
 
         phase a_window_that_comes_back_reads_live;
         {
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             let mut departures = Departures::default();
             let mut open = read(vec![strip("s1")], vec![place("s1")], vec![row()]);
             departures.keep(&mut open, now, Some(CONTROL));

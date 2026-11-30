@@ -15,8 +15,8 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
+use tilo_ui_base::kurbo::Rect;
 use tilo_ui_chrome::floating_surface::FLOATING_SURFACE_APP_ID_PREFIX;
-use ui::kurbo::Rect;
 
 /// One authorised card: where the floating layer puts it, and the size its
 /// app asked for.

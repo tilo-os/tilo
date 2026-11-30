@@ -15,8 +15,8 @@ use settings_store::display_identify::{
 };
 use settings_store::hardware::DisplayHardwareSnapshot;
 use tilo_compositor::OutputInfo;
+use tilo_process_services::time::{Duration, Instant};
 use tilo_session_core::desktop::host::chrome::{Ask, Label};
-use ui::time::{Duration, Instant};
 
 /// The Identify answers this session has given, and the shell's end of them: what the shell reads
 /// each pass.
@@ -60,7 +60,8 @@ impl Numbers {
             id: request.requested_unix_ms,
             labels,
         });
-        self.until = ui::time::now().checked_add(Duration::from_millis(IDENTIFY_MS));
+        self.until =
+            tilo_process_services::time::now().checked_add(Duration::from_millis(IDENTIFY_MS));
     }
 
     /// What each display says while it says it: its number and the name Settings gives it, by the
@@ -80,7 +81,7 @@ impl Numbers {
     /// takes it away.
     pub(crate) fn deadline(&self) -> Option<Instant> {
         let until = self.until?;
-        (ui::time::now() < until).then_some(until)
+        (tilo_process_services::time::now() < until).then_some(until)
     }
 
     /// Whether it is the moment the person asked which screen is which.

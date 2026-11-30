@@ -16,19 +16,24 @@ use winit::event::{ElementState, WindowEvent};
 
 use super::{App, AppSurface, SurfaceDamage};
 
+#[cfg(any(test, feature = "test-support"))]
 mod apps_a;
 mod capture;
 mod cards;
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod chrome;
 pub(crate) mod controls;
 pub(crate) mod drive;
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) mod fixtures;
 pub(crate) mod frame;
 mod jobs;
 #[cfg(not(target_arch = "wasm32"))]
 mod launch;
+#[cfg(any(test, feature = "test-support"))]
 mod layout_check;
 pub(crate) mod metrics;
+#[cfg(all(feature = "model", any(test, feature = "test-support")))]
 mod palette;
 #[cfg(feature = "model")]
 mod peer;
@@ -39,6 +44,7 @@ pub mod test_support;
 mod uicore;
 mod wake;
 mod widget;
+#[cfg(any(test, feature = "test-support"))]
 mod window_bar;
 #[cfg(feature = "model")]
 mod workspace_side;
@@ -47,8 +53,9 @@ use crate::headless::{
     SemanticExpectation,
 };
 use crate::state::State;
+#[cfg(any(test, feature = "test-support"))]
 pub use apps_a::{WindowBarNotice, WindowBarNoticeButton};
-#[cfg(feature = "model")]
+#[cfg(all(feature = "model", any(test, feature = "test-support")))]
 pub use palette::FollowedView;
 use tilo_ui_base::a11y::AccessNode;
 use tilo_ui_base::presence::PresenceCtx;
@@ -297,7 +304,8 @@ const PRESS_FRAMES: usize = 8;
 /// for an app that runs the call off this window's thread. A hosted app answers in a frame or two;
 /// one that never answers fails the step, naming the action, rather than holding the drive.
 #[cfg(feature = "model")]
-const ANSWER_WAIT: crate::time::Duration = crate::time::Duration::from_secs(30);
+const ANSWER_WAIT: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_secs(30);
 
 impl Driver {
     /// The driver over `app`, a window the launch built
@@ -779,7 +787,10 @@ impl Driver {
     /// keeps moving on its behalf — a member's typing going quiet, the fade of what they wrote.
     /// The live host reads the presence deadlines beside the tree's, as a window's frame clock
     /// does; a driver that read only the tree would never wake to clear them.
-    fn next_frame_deadline(&self, now: crate::time::Instant) -> Option<crate::time::Instant> {
+    fn next_frame_deadline(
+        &self,
+        now: tilo_process_services::time::Instant,
+    ) -> Option<tilo_process_services::time::Instant> {
         self.next_frame_deadline_moving(now, self.app.surface_moving(now))
     }
 
@@ -788,9 +799,9 @@ impl Driver {
     /// walking the tree for it again.
     fn next_frame_deadline_moving(
         &self,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
         moving: bool,
-    ) -> Option<crate::time::Instant> {
+    ) -> Option<tilo_process_services::time::Instant> {
         [
             self.app.surface_next_frame_moving(now, moving),
             self.app.presence_ctx.interaction_next_wake_deadline(now),
@@ -805,7 +816,7 @@ impl Driver {
     /// composer gone quiet drops out of "… is typing", and the step that came due paints once.
     /// The live host's idle tick does the same before it asks whether to draw
     /// ([`crate::app::App::service_native_idle_model`]'s presence pass).
-    fn presence_tick(&mut self, now: crate::time::Instant) {
+    fn presence_tick(&mut self, now: tilo_process_services::time::Instant) {
         let step_due = self
             .app
             .presence_ctx
@@ -827,7 +838,7 @@ impl Driver {
     /// set is due, or a worker woke one of its components' owner models for an idle pass to serve.
     #[must_use]
     pub fn frame_owed(&self) -> bool {
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         let moving = self.app.surface_moving(now);
         self.frame_owed_by(now, moving, || self.next_frame_deadline_moving(now, moving))
     }
@@ -838,9 +849,9 @@ impl Driver {
     /// the caller found it: a tree that moves owes the frame, so the redraw walk is skipped.
     fn frame_owed_by(
         &self,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
         moving: bool,
-        deadline: impl FnOnce() -> Option<crate::time::Instant>,
+        deadline: impl FnOnce() -> Option<tilo_process_services::time::Instant>,
     ) -> bool {
         self.has_pending_owner_models()
             || self.surface.redraw.get()
@@ -868,7 +879,7 @@ impl Driver {
     /// Run the frame a deadline made due, if one is: a window's loop draws it before the next
     /// event, so input reaches what the clock places rather than the frame its deadline left.
     fn serve_due_frame(&mut self) {
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         if self.next_frame_deadline(now).is_some_and(|at| at <= now) {
             let _ = self.poll_frame();
         }
@@ -881,7 +892,7 @@ impl Driver {
     /// # Errors
     /// As [`Self::relayout_at`].
     pub fn poll_frame(&mut self) -> Result<bool, tilo_ui_base::widget::WidgetLayoutError> {
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         self.presence_tick(now);
         if let Some((device, events)) = self.touch.poll(now) {
             for event in events {
@@ -934,11 +945,11 @@ impl Driver {
         clippy::expect_used,
         reason = "every driven app is built with a wake scope of its own (`App::displayless`)"
     )]
-    pub fn wake_handle(&self) -> crate::wake::WakeHandle {
+    pub fn wake_handle(&self) -> tilo_process_services::wake::WakeHandle {
         self.app
             .wake_scope
             .as_ref()
-            .map(crate::wake::WakeScope::handle)
+            .map(tilo_process_services::wake::WakeScope::handle)
             .expect("a driven app has a wake scope of its own")
     }
 
@@ -997,12 +1008,13 @@ impl Driver {
 
     /// When the app next wants a frame with no input to bring one.
     #[must_use]
-    pub fn next_frame(&self) -> Option<crate::time::Instant> {
-        self.app.surface_next_frame(crate::time::now())
+    pub fn next_frame(&self) -> Option<tilo_process_services::time::Instant> {
+        self.app
+            .surface_next_frame(tilo_process_services::time::now())
     }
 
     /// Run frames until `condition` holds or `timeout` passes on the current
-    /// [`crate::background::Background`]'s clock, parking between them as an idle window does: a
+    /// [`tilo_process_services::background::Background`]'s clock, parking between them as an idle window does: a
     /// pumped executor runs its queue and advances its virtual clock instead of waiting in real
     /// time. Whether the condition held.
     ///
@@ -1012,10 +1024,10 @@ impl Driver {
     /// again around the model it took up; the passes after it wait for the app's own work.
     pub fn wait_until(
         &mut self,
-        timeout: crate::time::Duration,
+        timeout: tilo_process_services::time::Duration,
         mut condition: impl FnMut(&Self) -> bool,
     ) -> bool {
-        let background = crate::background::Background::current();
+        let background = tilo_process_services::background::Background::current();
         self.idle_pass(true);
         if condition(self) {
             return true;
@@ -1029,7 +1041,7 @@ impl Driver {
                 return false;
             }
             let slice = now
-                .checked_add(crate::time::Duration::from_millis(1))
+                .checked_add(tilo_process_services::time::Duration::from_millis(1))
                 .unwrap_or(deadline);
             background.park(slice.min(deadline));
             self.idle_pass(false);
@@ -1056,15 +1068,15 @@ impl Driver {
     }
 
     /// Park until the app's background work wakes it or `deadline` passes. Whether it woke.
-    pub fn park_until(&self, deadline: crate::time::Instant) -> bool {
-        let background = crate::background::Background::current();
+    pub fn park_until(&self, deadline: tilo_process_services::time::Instant) -> bool {
+        let background = tilo_process_services::background::Background::current();
         while !self.app.wake_pending() {
             if background.now() >= deadline {
                 return false;
             }
             let slice = background
                 .now()
-                .checked_add(crate::time::Duration::from_millis(1))
+                .checked_add(tilo_process_services::time::Duration::from_millis(1))
                 .unwrap_or(deadline);
             background.park(slice.min(deadline));
         }
@@ -1078,7 +1090,7 @@ impl Driver {
     pub fn wait_for_named(
         &mut self,
         name: &str,
-        timeout: crate::time::Duration,
+        timeout: tilo_process_services::time::Duration,
     ) -> Result<(), String> {
         if self.wait_until(timeout, |driver| driver.targets().contains_key(name)) {
             Ok(())
@@ -1096,7 +1108,7 @@ impl Driver {
     ///
     /// A frame runs only when the window asks for one, as a live window draws none between two
     /// interactions: a window already at rest costs no frame.
-    pub fn settle_for_capture(&mut self, bound: crate::time::Duration) -> bool {
+    pub fn settle_for_capture(&mut self, bound: tilo_process_services::time::Duration) -> bool {
         let mut frames = crate::headless::capture_frames(bound);
         loop {
             if self.frame_owed() {
@@ -1114,7 +1126,7 @@ impl Driver {
                 return false;
             }
             frames = frames.saturating_sub(1);
-            let background = crate::background::Background::current();
+            let background = tilo_process_services::background::Background::current();
             let now = background.now();
             background.park(
                 now.checked_add(crate::headless::CAPTURE_FRAME_INTERVAL)
@@ -1124,7 +1136,7 @@ impl Driver {
     }
 
     fn capture_is_ready(&self) -> bool {
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         let shown = self.shown_rect();
         if self.any_within(shown, |widget| {
             widget.holds_frame_until(now).is_some() || widget.has_pending_visual_work()
@@ -1153,7 +1165,7 @@ impl Driver {
     /// gives, for the failure that names a shell which keeps painting.
     #[must_use]
     pub fn capture_blockers(&self) -> Vec<String> {
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         let shown = self.shown_rect();
         let mut out = Vec::new();
         if let Some(at) = self.app.root_widget.holds_frame_until(now) {
@@ -1276,8 +1288,11 @@ impl Driver {
     ///
     /// # Errors
     /// When it is not within `timeout`.
-    pub fn wait_for_visuals(&mut self, timeout: crate::time::Duration) -> Result<(), String> {
-        let background = crate::background::Background::current();
+    pub fn wait_for_visuals(
+        &mut self,
+        timeout: tilo_process_services::time::Duration,
+    ) -> Result<(), String> {
+        let background = tilo_process_services::background::Background::current();
         let Some(deadline) = background.now().checked_add(timeout) else {
             return Err("Timed out waiting for visual work to finish".into());
         };
@@ -1291,7 +1306,7 @@ impl Driver {
                 return Err("Timed out waiting for visual work to finish".into());
             }
             background.park(
-                now.checked_add(crate::time::Duration::from_millis(1))
+                now.checked_add(tilo_process_services::time::Duration::from_millis(1))
                     .unwrap_or(deadline),
             );
         }
@@ -1530,7 +1545,7 @@ impl Driver {
     /// the presses take.
     pub fn double_click_at(&mut self, x: f64, y: f64) {
         tilo_ui_base::gesture::with_capture_multi_click_interval(
-            crate::time::Duration::from_secs(3600),
+            tilo_process_services::time::Duration::from_secs(3600),
             || {
                 self.click_at(x, y);
                 self.click_at(x, y);
@@ -1541,7 +1556,7 @@ impl Driver {
     /// Three left clicks at logical `(x, y)` that count as one triple-click.
     pub fn triple_click_at(&mut self, x: f64, y: f64) {
         tilo_ui_base::gesture::with_capture_multi_click_interval(
-            crate::time::Duration::from_secs(3600),
+            tilo_process_services::time::Duration::from_secs(3600),
             || {
                 for _ in 0..3 {
                     self.click_at(x, y);
@@ -1606,7 +1621,7 @@ impl Driver {
     /// Two taps at logical `(x, y)` that count as one double tap.
     pub fn double_tap_at(&mut self, x: f64, y: f64) {
         tilo_ui_base::gesture::with_capture_multi_click_interval(
-            crate::time::Duration::from_secs(3600),
+            tilo_process_services::time::Duration::from_secs(3600),
             || {
                 for id in [u64::MAX - 1, u64::MAX] {
                     self.touch(id, winit::event::TouchPhase::Started, x, y);
@@ -2117,7 +2132,10 @@ impl Driver {
     /// # Errors
     /// Every mismatched field in one diagnostic, or a missing target.
     pub fn expect(&mut self, expected: &SemanticExpectation) -> Result<(), String> {
-        let Some(timeout) = expected.timeout_ms.map(crate::time::Duration::from_millis) else {
+        let Some(timeout) = expected
+            .timeout_ms
+            .map(tilo_process_services::time::Duration::from_millis)
+        else {
             return self.expect_now(expected);
         };
         let mut last = Err(String::new());
@@ -3556,7 +3574,7 @@ impl Driver {
     /// What the app asks of the next frame, without running one.
     #[must_use]
     pub fn frame_schedule(&self) -> crate::headless::FrameSchedule {
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         let queued_work =
             self.app.wake_pending() || self.app.unsettled() || self.has_pending_owner_models();
         // Each of these walks the whole tree, so each is asked once and the answers shared: a tree
@@ -3578,7 +3596,7 @@ impl Driver {
     pub fn frame_requesters(&self) -> Vec<(String, crate::headless::FrameDemand)> {
         fn visit(
             widget: &dyn Widget,
-            now: crate::time::Instant,
+            now: tilo_process_services::time::Instant,
             path: &mut Vec<String>,
             out: &mut Vec<(String, crate::headless::FrameDemand)>,
         ) -> (bool, bool) {
@@ -3617,7 +3635,7 @@ impl Driver {
             path.pop();
             (animating, due)
         }
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         let mut out = Vec::new();
         for root in self.app.presentation_roots() {
             visit(root, now, &mut Vec::new(), &mut out);
@@ -3746,9 +3764,10 @@ impl Driver {
                 self.set_modifiers(names);
                 Ok(())
             }
-            Action::WaitForNamed { target, timeout_ms } => {
-                self.wait_for_named(target, crate::time::Duration::from_millis(*timeout_ms))
-            }
+            Action::WaitForNamed { target, timeout_ms } => self.wait_for_named(
+                target,
+                tilo_process_services::time::Duration::from_millis(*timeout_ms),
+            ),
             Action::Expect(expectation) => self.expect(expectation),
             Action::Perform {
                 target,

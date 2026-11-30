@@ -158,7 +158,10 @@ fn a_phone_folds_the_sidebar_into_a_drawer() {
     );
 
     press_place(&mut window, "Sound");
-    settle_motion(&mut window, ui::time::Duration::from_secs(1));
+    settle_motion(
+        &mut window,
+        tilo_process_services::time::Duration::from_secs(1),
+    );
     assert!(
         shows(&window, "Output"),
         "choosing Sound shows the Sound pane: {:?}",
@@ -171,7 +174,10 @@ fn a_phone_folds_the_sidebar_into_a_drawer() {
     );
 
     press_window_control(&mut window, tilo_ui_nav::WINDOW_BACK);
-    settle_motion(&mut window, ui::time::Duration::from_secs(1));
+    settle_motion(
+        &mut window,
+        tilo_process_services::time::Duration::from_secs(1),
+    );
     assert!(
         !places_in_front(&window, PHONE).is_empty(),
         "the window's way back brings the list in front again: {:?}",

@@ -7,9 +7,7 @@ use vello::kurbo::{Affine, Point, Rect, Vec2};
 use tilo_ui_base::motion::Appearing;
 
 use tilo_ui::{widget::SegmentedFace, widget::ToggleGroup};
-use tilo_ui::{
-    widget::find_bar::FindAbilities, widget::find_bar::FindMode, widget::find_bar::FindOptions,
-};
+use tilo_ui::{widget::find_bar::FindAbilities, widget::find_bar::FindMode, widget::find_bar::FindOptions};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;

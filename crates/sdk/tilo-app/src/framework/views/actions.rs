@@ -15,7 +15,7 @@ use tilo_resource::Resource;
 use tilo_search::{FieldWeight, ListIndex};
 use tilo_ui_base::icons::Icon;
 use tilo_ui_base::widget::Element;
-use ui_core::{
+use ui_app::{
     widget::Button, widget::ButtonRole, widget::Column, widget::ControlSize, widget::Row,
     widget::Text, widget::Toggle,
 };
@@ -203,7 +203,7 @@ pub fn action_control<R: Resource>(actions: &Actions<R>, hit: &ActionHit) -> Ele
             Box::new(
                 Row::new()
                     .with_gap(8.0)
-                    .with_align_items(ui_core::taffy::AlignItems::Center)
+                    .with_align_items(ui_app::taffy::AlignItems::Center)
                     .push(control)
                     .push(Box::new(Text::new(label))),
             )
@@ -229,7 +229,7 @@ pub fn actions_group<R: Resource>(
     for hit in hits {
         let mut row = Row::new()
             .with_gap(8.0)
-            .with_align_items(ui_core::taffy::AlignItems::Center)
+            .with_align_items(ui_app::taffy::AlignItems::Center)
             .push(action_control(actions, hit));
         if let Some(home) = hit.control.home.clone() {
             let show = Rc::clone(show);

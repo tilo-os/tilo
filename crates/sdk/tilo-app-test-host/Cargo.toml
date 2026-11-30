@@ -8,6 +8,8 @@ publish.workspace = true
 description = "Headless test host for Tilo apps: a window opened as the workspace broker hosts it, deciding the actions of records another workspace holds."
 
 [dependencies]
+winit.workspace = true
+tilo-permissions.workspace = true
 tilo-app = { path = "../tilo-app", default-features = false, features = ["test-support"] }
 # What the workspace broker says of an action a window shows, in the workspace holding its record.
 tilo-broker-core = { path = "../../core/broker-core" }
@@ -38,7 +40,7 @@ tilo-history = { path = "../tilo-history" }
 tilo-reference = { path = "../../core/reference" }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 # The toolkit's collaboration over a real socket, which the collaboration tests drive.
-ui-core = { package = "tilo-ui-app", path = "../../ui/ui-app", default-features = false, features = ["broker-transport", "model"] }
+ui-app = { package = "tilo-ui-app", path = "../../ui/ui-app", default-features = false, features = ["broker-transport", "model"] }
 # The collaboration host the real-socket tests stand up: it speaks the collaboration wire and keeps
 # each channel's record as the device's store does, answering the store's record commands.
 runtime-collab = { package = "tilo-runtime-collab", path = "../../core/runtime-collab" }

@@ -3,7 +3,7 @@
 
 /// Write the frame as `$TILO_UI_SCREENSHOT_DIR/<name>.png`, when the run asked for the pictures.
 pub fn write_png(name: &str, w: u32, h: u32, rgba: &[u8]) {
-    let Ok(dir) = tilo_ui_app::env::var("TILO_UI_SCREENSHOT_DIR") else {
+    let Ok(dir) = tilo_process_services::env::var("TILO_UI_SCREENSHOT_DIR") else {
         return;
     };
     let path = std::path::Path::new(&dir).join(format!("{name}.png"));

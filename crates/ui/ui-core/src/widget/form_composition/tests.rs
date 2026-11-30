@@ -48,7 +48,7 @@ fn solve(widget: &mut dyn Widget, width: f32, theme: &Theme) {
     // SAFETY: exact live, exclusively owned widget tree and matching maps.
     unsafe {
         bindings.rebuild(widget, &tree, node, &nodes);
-        super::super::compute_widget_layout(
+        tilo_ui_base::widget::compute_widget_layout(
             &mut tree,
             node,
             Size {

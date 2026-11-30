@@ -10,7 +10,7 @@ pub fn draw_action_presence(
     text_loci: &[(tilo_actions::InvocationId, vello::kurbo::Rect)],
     viewport: vello::kurbo::Rect,
     (surface, label_of): (&str, &dyn Fn(&str) -> Option<String>),
-    now: tilo_ui::time::Instant,
+    now: tilo_process_services::time::Instant,
 ) -> Vec<tilo_ui_chrome::floating_surface::PaintedActionMarker> {
     let mut painted = Vec::new();
     let occupied = occupied(tree, viewport);

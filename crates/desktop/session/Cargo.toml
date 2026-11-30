@@ -70,6 +70,7 @@ dev-overrides = ["tilo-identity/throwaway-test-identity"]
 test-support = ["tilo-runtime/test-support", "dep:tilo-test-env"]
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
 tilo-local-time = { version = "0.1.0", path = "../../platform/local-time" }
 tilo-capabilities.workspace = true
 tilo-action-types.workspace = true
@@ -396,7 +397,6 @@ tilo-cli-kit = { path = "../../sdk/cli" }
 # The capture studio the session shows over the desktop, and the recorder
 # that feeds it the compositor's frames.
 tilo-captures = { path = "../../engines/captures" }
-tilo-ui-capture = { path = "../../ui/ui-capture" }
 # The wireless display sheet speaks the projector service's control socket; the
 # sender stacks themselves (Miracast, GStreamer) stay in the service.
 tilo-projector = { path = "../../services/projector", default-features = false }

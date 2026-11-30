@@ -1014,7 +1014,7 @@ impl DescribedList {
 /// than the keyboard or an assistive technology.
 pub(crate) fn by_hand() -> bool {
     matches!(
-        tilo_ui_base::motion::recent_input(crate::time::now()),
+        tilo_ui_base::motion::recent_input(tilo_process_services::time::now()),
         Some(
             tilo_ui_base::tokens::MotionSource::Pointer
                 | tilo_ui_base::tokens::MotionSource::Gesture

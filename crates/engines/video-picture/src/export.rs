@@ -183,7 +183,7 @@ impl ExportSettings {
             let megabytes = self.estimated_mb(project.export_duration(), with_audio);
             return format!(
                 "≈ {}",
-                ui::format::size((megabytes.max(0.0) * 1_000_000.0).round() as u64)
+                tilo_ui_base::format::size((megabytes.max(0.0) * 1_000_000.0).round() as u64)
             );
         }
         let audio = if with_audio {
@@ -327,19 +327,19 @@ pub fn audio_branch_desc(container: Container, muxer_name: &str) -> Option<Strin
 #[derive(Debug)]
 struct FlushWatch {
     last_len: u64,
-    last_progress: ui::time::Instant,
+    last_progress: tilo_process_services::time::Instant,
 }
 
 #[cfg(any(feature = "gst", test))]
 impl FlushWatch {
-    fn new(len: u64, now: ui::time::Instant) -> Self {
+    fn new(len: u64, now: tilo_process_services::time::Instant) -> Self {
         Self {
             last_len: len,
             last_progress: now,
         }
     }
 
-    fn observe_len(&mut self, len: u64, now: ui::time::Instant) -> bool {
+    fn observe_len(&mut self, len: u64, now: tilo_process_services::time::Instant) -> bool {
         if len == self.last_len {
             return false;
         }
@@ -348,11 +348,15 @@ impl FlushWatch {
         true
     }
 
-    fn observe_activity(&mut self, now: ui::time::Instant) {
+    fn observe_activity(&mut self, now: tilo_process_services::time::Instant) {
         self.last_progress = now;
     }
 
-    fn stalled(&self, now: ui::time::Instant, limit: std::time::Duration) -> bool {
+    fn stalled(
+        &self,
+        now: tilo_process_services::time::Instant,
+        limit: std::time::Duration,
+    ) -> bool {
         now.duration_since(self.last_progress) >= limit
     }
 }
@@ -1074,7 +1078,7 @@ mod gst_pipeline {
         let frame_bytes = (w * h * 4) as usize;
         for i in 0..total {
             let t = plan.time_of(i);
-            let asked = ui::time::now();
+            let asked = tilo_process_services::time::now();
             let rgba = loop {
                 // Cancellation is checked between attempts: the encode of one
                 // frame is short, and stopping mid-buffer would leave the
@@ -1086,7 +1090,9 @@ mod gst_pipeline {
                 let Some(&(media, source_time)) = sources.missing_pictures().first() else {
                     break rgba;
                 };
-                if ui::time::now().saturating_duration_since(asked) >= state.frame_patience {
+                if tilo_process_services::time::now().saturating_duration_since(asked)
+                    >= state.frame_patience
+                {
                     return Err(super::no_picture_reason(
                         project,
                         media,
@@ -1106,9 +1112,9 @@ mod gst_pipeline {
         }
 
         // Wait for the muxer to flush a complete file.
-        let mut watch = FlushWatch::new(out.len().unwrap_or(0), ui::time::now());
+        let mut watch = FlushWatch::new(out.len().unwrap_or(0), tilo_process_services::time::now());
         graph.finish(|activity| {
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             if state.cancel.load(Ordering::Relaxed) {
                 return Err(super::CANCELLED.to_string());
             }
@@ -1515,7 +1521,7 @@ mod tests {
             let mut seen_rendering = false;
             let mut last = 0.0;
             let deadline = tilo_test_env::hang_deadline();
-            while job.is_running() && ui::time::now() < deadline {
+            while job.is_running() && tilo_process_services::time::now() < deadline {
                 if let ExportStatus::Rendering { progress } = job.status() {
                     seen_rendering = true;
                     assert!(
@@ -2458,7 +2464,7 @@ mod tests {
         let mut frames = 0_usize;
         loop {
             assert!(
-                ui::time::now() < deadline,
+                tilo_process_services::time::now() < deadline,
                 "video decode stalled: {}",
                 path.display()
             );

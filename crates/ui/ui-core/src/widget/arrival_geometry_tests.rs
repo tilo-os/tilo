@@ -4,8 +4,8 @@
 
 use super::*;
 use crate::shot_frame::ShotFrame;
-use crate::time::{Duration, testing::with_monotonic_time};
 use crate::{widget::ListRow, widget::MediaCard, widget::MediaGrid, widget::MediaSource};
+use tilo_process_services::time::{Duration, testing::with_monotonic_time};
 use tilo_ui_base::arriving::GRACE;
 use tilo_ui_base::widget::RowShape;
 use tilo_ui_controls::widget::{ButtonRole, Column, Interaction, Text, face_colors};
@@ -104,7 +104,7 @@ fn collect_showing(widget: &dyn Widget, found: &mut Vec<Step>, at: Instant) {
 
 /// A remotely-read page whose body `build` makes from the pending read.
 fn remote(build: impl FnOnce(&Arriving<()>) -> Element) -> (Arriving<()>, Column, Instant) {
-    let t0 = crate::time::now();
+    let t0 = tilo_process_services::time::now();
     let (arriving, view) = with_monotonic_time(t0, || {
         let arriving: Arriving<()> = Arriving::pending(Source::Remote);
         let body = build(&arriving);
@@ -214,7 +214,7 @@ fn rows_of(reads: &[Arriving<()>], order: &[usize]) -> Column {
 
 #[test]
 fn a_reads_failure_shows_once_however_its_rows_share_it() {
-    let t0 = crate::time::now();
+    let t0 = tilo_process_services::time::now();
     let mut shot = ShotFrame::new((720, 600), Theme::light());
     let (reads, mut view) = with_monotonic_time(t0, || {
         let reads: Vec<Arriving<()>> = vec![
@@ -241,7 +241,7 @@ fn a_reads_failure_shows_once_however_its_rows_share_it() {
 
     // Rows built after their read failed show its failure once, and moving the
     // failure moves no box.
-    let t0 = crate::time::now();
+    let t0 = tilo_process_services::time::now();
     let mut shot = ShotFrame::new((720, 600), Theme::light());
     let (_reads, mut view) = with_monotonic_time(t0, || {
         let read: Arriving<()> = Arriving::pending(Source::Remote);
@@ -302,7 +302,7 @@ fn off_blend(pixel: [u8; 4], ground: [u8; 4], fill: [u8; 4]) -> f64 {
 #[test]
 fn a_failed_rows_try_again_shows_nothing_under_its_rounded_corners() {
     for (name, theme) in [("light", Theme::light()), ("dark", Theme::dark())] {
-        let t0 = crate::time::now();
+        let t0 = tilo_process_services::time::now();
         let (width, height) = (720_u32, 560_u32);
         let mut shot = ShotFrame::new((width, height), theme.clone());
         let (_read, mut view) = with_monotonic_time(t0, || {

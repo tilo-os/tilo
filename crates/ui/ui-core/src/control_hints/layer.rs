@@ -4,7 +4,7 @@
 use super::card::{self, Contents, Frame, Look};
 use super::coach::{Coach, Phase, Timing};
 use super::{HintSpec, Learned, Quiet};
-use crate::time::Instant;
+use tilo_process_services::time::Instant;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::EffectiveMotion;
@@ -140,7 +140,7 @@ impl<S: Copy + PartialEq + 'static> HintLayer<S> {
     #[must_use]
     pub fn needs_frame(&self, now: Instant, motion: EffectiveMotion) -> bool {
         self.next_wake(now, motion)
-            .is_some_and(|at| at <= now + crate::time::Duration::from_millis(17))
+            .is_some_and(|at| at <= now + tilo_process_services::time::Duration::from_millis(17))
     }
 
     /// When the layer next needs a frame: soon while a hint moves, at the
@@ -958,7 +958,7 @@ mod place_tests {
             windows.clone(),
         );
         let mut hints = HintLayer::new(RESIZE, Learned::default());
-        let at = crate::time::now();
+        let at = tilo_process_services::time::now();
         let draw = |hints: &mut HintLayer<()>, at| {
             hints.draw(
                 &mut Scene::new(),

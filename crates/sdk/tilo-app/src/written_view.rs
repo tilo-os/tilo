@@ -22,8 +22,8 @@ use std::rc::Rc;
 
 use tilo_actions::{Actor, PersonId};
 use tilo_ui_base::widget::Element;
-use ui_core::deferred::Deferred;
-use ui_core::remote_actions::RemoteActions;
+use ui_app::deferred::Deferred;
+use ui_app::remote_actions::RemoteActions;
 
 /// A written view, as the app that shows it names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,7 +154,7 @@ mod tests {
 
     fn make(_: &WrittenView, _: &RemoteActions) -> Shown {
         Shown {
-            widget: Box::new(ui_core::widget::EmptyState::new(String::new())),
+            widget: Box::new(ui_app::widget::EmptyState::new(String::new())),
             state: Rc::new(Nothing),
         }
     }

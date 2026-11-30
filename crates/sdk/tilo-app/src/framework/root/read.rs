@@ -5,7 +5,7 @@
 //! record's model tables, and disclosed by that read.
 
 use tilo_actions::ResourceSpec;
-use ui_core::automerge::AutoCommit;
+use ui_app::automerge::AutoCommit;
 
 use super::typed::{ResourceType, TypedRoot};
 
@@ -118,7 +118,7 @@ pub(crate) fn answer(
     let item = args.get("item").and_then(serde_json::Value::as_str);
     match args.get("version").and_then(serde_json::Value::as_str) {
         Some(version) => {
-            let heads = ui_core::history_source::steps::resolve(doc, version)?;
+            let heads = ui_app::history_source::steps::resolve(doc, version)?;
             let frozen = doc
                 .clone()
                 .fork_at(&heads)

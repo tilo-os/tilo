@@ -275,7 +275,7 @@ impl VirtualRows {
         &self,
         transform: vello::kurbo::Affine,
         opacity: f32,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
     ) -> Option<tilo_ui_base::draw_cull::Keep> {
         let keep = self
             .shown

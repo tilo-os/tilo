@@ -130,10 +130,10 @@ tilo_test_env::scenario! {
                     break;
                 }
                 assert!(
-                    crate::time::now() < deadline,
+                    tilo_process_services::time::now() < deadline,
                     "reconnected route did not become publishable"
                 );
-                std::thread::sleep(crate::time::Duration::from_millis(10));
+                std::thread::sleep(tilo_process_services::time::Duration::from_millis(10));
             }
             let (_, request) = fixture
                 .app
@@ -366,10 +366,10 @@ tilo_test_env::scenario! {
         while sent(&fixture).is_empty() {
             fixture.app.publish_owned_documents();
             assert!(
-                crate::time::now() < deadline,
+                tilo_process_services::time::now() < deadline,
                 "route never became publishable"
             );
-            std::thread::sleep(crate::time::Duration::from_millis(5));
+            std::thread::sleep(tilo_process_services::time::Duration::from_millis(5));
         }
         assert_eq!(sent(&fixture).len(), 1, "initial snapshot");
         fixture.app.document_routes.sent.clear();
@@ -449,8 +449,8 @@ tilo_test_env::scenario! {
             if fixture.app.document_routes.owners.iter().all(|owner| !owner.needs_snapshot) {
                 break;
             }
-            assert!(crate::time::now() < deadline, "the route never opened");
-            std::thread::sleep(crate::time::Duration::from_millis(5));
+            assert!(tilo_process_services::time::now() < deadline, "the route never opened");
+            std::thread::sleep(tilo_process_services::time::Duration::from_millis(5));
         }
         fixture.app.broadcast_doc_delta();
         fixture.app.document_routes.sent.clear();

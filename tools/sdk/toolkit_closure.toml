@@ -36,7 +36,6 @@ allowed = [
     "tilo-formats",
     "tilo-fs-content",
     "tilo-headless-schema",
-    "tilo-highlight",
     "tilo-highlight-grammars",
     "tilo-history",
     "tilo-image-codec",

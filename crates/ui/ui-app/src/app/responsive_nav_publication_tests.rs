@@ -112,7 +112,7 @@ fn responsive_nav_publication_tracks_layout_model_and_revocation() {
     while !app.published_action_history_ready() {
         app.poll_and_apply_collab_events();
         assert!(
-            crate::time::now() < deadline,
+            tilo_process_services::time::now() < deadline,
             "actual bound history never applied"
         );
         std::thread::yield_now();

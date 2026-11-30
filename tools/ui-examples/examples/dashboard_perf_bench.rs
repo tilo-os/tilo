@@ -55,7 +55,7 @@ fn idx_f64(i: usize) -> f64 {
 }
 
 fn env_u32(name: &str, fallback: u32) -> u32 {
-    tilo_ui::env::var(name)
+    tilo_process_services::env::var(name)
         .ok()
         .and_then(|value| value.parse().ok())
         .filter(|value| *value > 0)
@@ -63,7 +63,7 @@ fn env_u32(name: &str, fallback: u32) -> u32 {
 }
 
 fn env_enabled_by_default(name: &str) -> bool {
-    !matches!(tilo_ui::env::var(name).as_deref(), Ok("0"))
+    !matches!(tilo_process_services::env::var(name).as_deref(), Ok("0"))
 }
 
 #[allow(
@@ -74,7 +74,7 @@ fn verification_frame_count() -> usize {
     const DEFAULT: usize = 40;
     const MIN: usize = 20;
     const MAX: usize = 100;
-    let Ok(raw) = tilo_ui::env::var("TILO_UI_DASH_VERIFY_FRAMES") else {
+    let Ok(raw) = tilo_process_services::env::var("TILO_UI_DASH_VERIFY_FRAMES") else {
         return DEFAULT;
     };
     if let Ok(value @ MIN..=MAX) = raw.parse::<usize>() {
@@ -124,7 +124,7 @@ fn reject_budgets_in_diagnostic_mode(mode: &str, reject_profile_flags: bool) {
     let supplied = names
         .iter()
         .copied()
-        .filter(|name| tilo_ui::env::var_os(name).is_some())
+        .filter(|name| tilo_process_services::env::var_os(name).is_some())
         .collect::<Vec<_>>();
     if !supplied.is_empty() {
         eprintln!(
@@ -838,7 +838,8 @@ struct BenchState<'a> {
 /// Time between two benchmark events on the tree's clock: a 1 kHz pointer,
 /// so 200 events span 0.2 s and the 30 Hz indicators step six times beside
 /// the redraws the events themselves cause.
-const EVENT_INTERVAL: tilo_ui::time::Duration = tilo_ui::time::Duration::from_millis(1);
+const EVENT_INTERVAL: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_millis(1);
 
 /// Events of the unmeasured pass before the measured loop: the event mix
 /// repeats every 40 events (`dispatch_bench_event`), so this is each of its
@@ -853,19 +854,19 @@ const WARM_EVENTS: usize = 40;
 /// benchmark's own timings stay on the wall clock.
 #[derive(Clone, Copy)]
 struct FrameClock {
-    at: tilo_ui::time::Instant,
-    interval: tilo_ui::time::Duration,
+    at: tilo_process_services::time::Instant,
+    interval: tilo_process_services::time::Duration,
 }
 
 impl FrameClock {
-    fn new(interval: tilo_ui::time::Duration) -> Self {
+    fn new(interval: tilo_process_services::time::Duration) -> Self {
         Self {
-            at: tilo_ui::time::now(),
+            at: tilo_process_services::time::now(),
             interval,
         }
     }
 
-    fn advance(&mut self, by: tilo_ui::time::Duration) {
+    fn advance(&mut self, by: tilo_process_services::time::Duration) {
         self.at = self.at.checked_add(by).unwrap_or(self.at);
     }
 
@@ -892,7 +893,7 @@ struct PeerBench {
 
 impl PeerBench {
     fn from_env() -> Option<Self> {
-        let mode = tilo_ui::env::var("TILO_UI_DASH_PEER").ok()?;
+        let mode = tilo_process_services::env::var("TILO_UI_DASH_PEER").ok()?;
         let full_repaint = match mode.as_str() {
             "1" => false,
             "full" => true,
@@ -974,7 +975,7 @@ fn full_draw(
     let allocation_before_layout = allocation_breakdown
         .as_ref()
         .map(|_| crate::allocation_profile_snapshot());
-    let t_layout = tilo_ui::time::now();
+    let t_layout = tilo_process_services::time::now();
     let clock = state.clock;
     let layout_dirty = state.root.is_layout_dirty();
     if layout_dirty {
@@ -1023,7 +1024,7 @@ fn full_draw(
     let allocation_before_draw = allocation_breakdown
         .as_ref()
         .map(|_| crate::allocation_profile_snapshot());
-    let t_draw = tilo_ui::time::now();
+    let t_draw = tilo_process_services::time::now();
     state.scene.reset();
     // Wire the spatial-culling viewport just like the live App
     // does. Without this the bench's `draw` walks
@@ -1060,7 +1061,7 @@ fn full_draw(
         );
     }
 
-    let t_render = tilo_ui::time::now();
+    let t_render = tilo_process_services::time::now();
     let allocation_before_damage = allocation_breakdown
         .as_ref()
         .map(|_| crate::allocation_profile_snapshot());
@@ -1087,7 +1088,7 @@ fn full_draw(
             state.damage_regions.push(vp);
         }
     }
-    if tilo_ui::env::var_os("TILO_UI_DASH_DAMAGE").is_some() {
+    if tilo_process_services::env::var_os("TILO_UI_DASH_DAMAGE").is_some() {
         println!("damage regions: {:?}", state.damage_regions);
         if layout_dirty {
             let mut culprits = Vec::new();
@@ -1496,14 +1497,14 @@ fn run_bench_loop(
         .then(AllocationBreakdown::default);
 
     for (i, sample) in (0..iters).zip(&mut histo) {
-        let t_total = tilo_ui::time::now();
+        let t_total = tilo_process_services::time::now();
         let mut phase = Phase::default();
 
         let allocation_before_handle = allocation_breakdown
             .as_ref()
             .map(|_| crate::allocation_profile_snapshot());
         state.clock.tick();
-        let t_handle = tilo_ui::time::now();
+        let t_handle = tilo_process_services::time::now();
         dispatch_bench_event(
             state,
             doc,
@@ -2526,7 +2527,7 @@ fn enforce_resource_budgets(
     before: ResourceSnapshot,
     after: ResourceSnapshot,
 ) {
-    if let Ok(raw) = tilo_ui::env::var("TILO_UI_DASH_RSS_BUDGET_KIB")
+    if let Ok(raw) = tilo_process_services::env::var("TILO_UI_DASH_RSS_BUDGET_KIB")
         && let Ok(budget) = raw.parse::<u64>()
         && budget > 0
     {
@@ -2541,7 +2542,7 @@ fn enforce_resource_budgets(
             std::process::exit(2);
         }
     }
-    if let Ok(raw) = tilo_ui::env::var("TILO_UI_DASH_GPU_BUDGET_BYTES")
+    if let Ok(raw) = tilo_process_services::env::var("TILO_UI_DASH_GPU_BUDGET_BYTES")
         && let Ok(budget) = raw.parse::<u64>()
         && budget > 0
     {
@@ -2556,7 +2557,7 @@ fn enforce_resource_budgets(
             std::process::exit(2);
         }
     }
-    if let Ok(raw) = tilo_ui::env::var("TILO_UI_DASH_RSS_GROWTH_BUDGET_KIB")
+    if let Ok(raw) = tilo_process_services::env::var("TILO_UI_DASH_RSS_GROWTH_BUDGET_KIB")
         && let Ok(budget) = raw.parse::<u64>()
     {
         let observed = match (before.rss_kib, after.rss_kib) {
@@ -2573,7 +2574,7 @@ fn enforce_resource_budgets(
             std::process::exit(2);
         }
     }
-    if let Ok(raw) = tilo_ui::env::var("TILO_UI_DASH_GPU_GROWTH_BUDGET_BYTES")
+    if let Ok(raw) = tilo_process_services::env::var("TILO_UI_DASH_GPU_GROWTH_BUDGET_BYTES")
         && let Ok(budget) = raw.parse::<u64>()
     {
         let observed = after.known_gpu_bytes.saturating_sub(before.known_gpu_bytes);
@@ -2733,7 +2734,8 @@ fn traffic_byte_redraw_budget_passes(
 pub fn run(_args: &[String]) {
     init_i18n_resources();
 
-    let verify_damage = tilo_ui::env::var("TILO_UI_DASH_VERIFY").is_ok_and(|value| value == "1");
+    let verify_damage =
+        tilo_process_services::env::var("TILO_UI_DASH_VERIFY").is_ok_and(|value| value == "1");
     let gpu_timestamp_profile =
         std::env::var("VELLO_GPU_TIMESTAMPS").is_ok_and(|value| value == "1");
     let gpu_dispatch_timestamp_profile =
@@ -2787,13 +2789,14 @@ pub fn run(_args: &[String]) {
         reject_budgets_in_diagnostic_mode("gpu-timestamp-profile", false);
     }
     let profile_render_timing = gpu_timestamp_profile
-        || tilo_ui::env::var_os("TILO_UI_DASH_RENDER_PROFILE").is_some_and(|raw| !raw.is_empty());
+        || tilo_process_services::env::var_os("TILO_UI_DASH_RENDER_PROFILE")
+            .is_some_and(|raw| !raw.is_empty());
 
-    let iters: usize = tilo_ui::env::var("TILO_UI_DASH_ITERS")
+    let iters: usize = tilo_process_services::env::var("TILO_UI_DASH_ITERS")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(500);
-    let static_mode = tilo_ui::env::var("TILO_UI_DASH_STATIC").is_ok();
+    let static_mode = tilo_process_services::env::var("TILO_UI_DASH_STATIC").is_ok();
     let include_animated = !static_mode;
     let canvas_w = env_u32("TILO_UI_DASH_WIDTH", 1800);
     let canvas_h = env_u32("TILO_UI_DASH_HEIGHT", 1200);
@@ -2990,31 +2993,33 @@ pub fn run(_args: &[String]) {
     // SCROLL — fire a wheel event every iteration; exercises the
     // translation-invariant cache + Scrollable's scroll-dirty
     // signal, which must keep scrolling smooth.
-    let frozen = tilo_ui::env::var("TILO_UI_DASH_FROZEN").is_ok();
-    let scroll_mode = tilo_ui::env::var("TILO_UI_DASH_SCROLL").is_ok();
+    let frozen = tilo_process_services::env::var("TILO_UI_DASH_FROZEN").is_ok();
+    let scroll_mode = tilo_process_services::env::var("TILO_UI_DASH_SCROLL").is_ok();
     if frozen {
         prime_frozen_cursor(&mut state, &mut doc);
     }
 
-    let allocation_budget = tilo_ui::env::var("TILO_UI_DASH_ALLOC_BUDGET_PER_1000")
+    let allocation_budget = tilo_process_services::env::var("TILO_UI_DASH_ALLOC_BUDGET_PER_1000")
         .ok()
         .and_then(|raw| raw.parse::<u64>().ok());
     let allocation_call_redraw_budget =
-        tilo_ui::env::var("TILO_UI_DASH_ALLOC_CALL_BUDGET_PER_REDRAW")
+        tilo_process_services::env::var("TILO_UI_DASH_ALLOC_CALL_BUDGET_PER_REDRAW")
             .ok()
             .and_then(|raw| raw.parse::<u64>().ok());
     let allocation_byte_redraw_budget =
-        tilo_ui::env::var("TILO_UI_DASH_ALLOC_BYTE_BUDGET_PER_REDRAW")
+        tilo_process_services::env::var("TILO_UI_DASH_ALLOC_BYTE_BUDGET_PER_REDRAW")
             .ok()
             .and_then(|raw| raw.parse::<u64>().ok());
     let profile_allocation_breakdown = allocation_call_redraw_budget.is_some()
         || allocation_byte_redraw_budget.is_some()
-        || tilo_ui::env::var_os("TILO_UI_DASH_ALLOC_BREAKDOWN").is_some_and(|raw| !raw.is_empty());
+        || tilo_process_services::env::var_os("TILO_UI_DASH_ALLOC_BREAKDOWN")
+            .is_some_and(|raw| !raw.is_empty());
     let profile_allocations = allocation_budget.is_some()
         || profile_allocation_breakdown
-        || tilo_ui::env::var_os("TILO_UI_DASH_ALLOC_PROFILE").is_some_and(|raw| !raw.is_empty());
-    let frame_breakdown =
-        tilo_ui::env::var_os("TILO_UI_DASH_FRAME_BREAKDOWN").is_some_and(|raw| !raw.is_empty());
+        || tilo_process_services::env::var_os("TILO_UI_DASH_ALLOC_PROFILE")
+            .is_some_and(|raw| !raw.is_empty());
+    let frame_breakdown = tilo_process_services::env::var_os("TILO_UI_DASH_FRAME_BREAKDOWN")
+        .is_some_and(|raw| !raw.is_empty());
     // One pass of the event mix, unmeasured: every state it reaches (each
     // segment chosen, the thumb on its way, a bar wrapping around) has been
     // drawn and rendered once, so the measured loop counts what each redraw
@@ -3138,7 +3143,9 @@ pub fn run(_args: &[String]) {
             state.renderer.vello().gpu_dispatch_timestamp_buffer_bytes(),
         );
     }
-    if let Some(path) = tilo_ui::env::var_os("TILO_UI_DASH_SAMPLES").filter(|raw| !raw.is_empty()) {
+    if let Some(path) =
+        tilo_process_services::env::var_os("TILO_UI_DASH_SAMPLES").filter(|raw| !raw.is_empty())
+    {
         write_frame_samples(&run.histo, std::path::Path::new(&path));
     }
     if let Some(snapshot) = run.allocations {
@@ -3153,19 +3160,20 @@ pub fn run(_args: &[String]) {
         );
     }
 
-    if let Ok(raw_budget) = tilo_ui::env::var("TILO_UI_DASH_FRAME_BUDGET_US")
+    if let Ok(raw_budget) = tilo_process_services::env::var("TILO_UI_DASH_FRAME_BUDGET_US")
         && let Ok(budget_us) = raw_budget.parse::<u128>()
         && budget_us > 0
     {
         enforce_frame_budget(&run.histo, budget_us);
     }
-    let mean_frame_budget = match tilo_ui::env::var_os("TILO_UI_DASH_MEAN_FRAME_BUDGET_US") {
-        None => Ok(None),
-        Some(raw) => match raw.to_str() {
-            Some(raw) => parse_mean_frame_budget(Some(raw)),
-            None => Err("must be valid Unicode"),
-        },
-    };
+    let mean_frame_budget =
+        match tilo_process_services::env::var_os("TILO_UI_DASH_MEAN_FRAME_BUDGET_US") {
+            None => Ok(None),
+            Some(raw) => match raw.to_str() {
+                Some(raw) => parse_mean_frame_budget(Some(raw)),
+                None => Err("must be valid Unicode"),
+            },
+        };
     match mean_frame_budget {
         Ok(Some(budget_us)) => enforce_mean_frame_budget(&run.histo, budget_us),
         Ok(None) => {}
@@ -3174,13 +3182,13 @@ pub fn run(_args: &[String]) {
             std::process::exit(2);
         }
     }
-    if let Ok(raw_budget) = tilo_ui::env::var("TILO_UI_DASH_EVENT_BUDGET_US")
+    if let Ok(raw_budget) = tilo_process_services::env::var("TILO_UI_DASH_EVENT_BUDGET_US")
         && let Ok(budget_us) = raw_budget.parse::<u128>()
         && budget_us > 0
     {
         enforce_event_budget(&run.histo, budget_us);
     }
-    if let Ok(raw_budget) = tilo_ui::env::var("TILO_UI_DASH_RASTER_PIXEL_BUDGET")
+    if let Ok(raw_budget) = tilo_process_services::env::var("TILO_UI_DASH_RASTER_PIXEL_BUDGET")
         && let Ok(budget) = raw_budget.parse::<u128>()
         && budget > 0
     {

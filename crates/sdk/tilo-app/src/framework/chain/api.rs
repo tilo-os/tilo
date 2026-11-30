@@ -31,7 +31,7 @@ impl ResourceApi for ChainState {
         ChainState::publish_head(self)
     }
 
-    fn publish_shared(&self) -> ui_core::published::SharedResource {
+    fn publish_shared(&self) -> ui_app::published::SharedResource {
         ChainState::publish_shared(self)
     }
 
@@ -200,7 +200,7 @@ impl ChainState {
     }
 
     /// Ask the store's workspace for the chain's newest part, by the name
-    /// that stands for it ([`ui_core::resource::DocumentId::chain_head`]): the
+    /// that stands for it ([`ui_app::resource::DocumentId::chain_head`]): the
     /// devices serving the workspace answer with the part, which the chain
     /// holds once it arrives.
     fn want_head(&self) {

@@ -43,7 +43,7 @@ pub struct ZoomableImage {
     /// The zoom the view last set, so a person's scroll and drag inside the picture are not
     /// undone by the next update carrying the same value: only a changed value is applied.
     zoom: Option<f64>,
-    rect: tilo_ui::kurbo::Rect,
+    rect: vello::kurbo::Rect,
 }
 
 impl ZoomableImage {
@@ -57,7 +57,7 @@ impl ZoomableImage {
             viewer: None,
             aspect: None,
             zoom: None,
-            rect: tilo_ui::kurbo::Rect::ZERO,
+            rect: vello::kurbo::Rect::ZERO,
         }
     }
 
@@ -142,7 +142,7 @@ impl Widget for ZoomableImage {
 
     /// One box at the aspect it was built at: placed once, it asks for no layout.
     fn is_layout_dirty(&self) -> bool {
-        self.rect == tilo_ui::kurbo::Rect::ZERO
+        self.rect == vello::kurbo::Rect::ZERO
     }
 
     fn build_layout(
@@ -179,7 +179,7 @@ impl Widget for ZoomableImage {
         &mut self,
         taffy: &taffy::TaffyTree<()>,
         node: taffy::NodeId,
-        origin: tilo_ui::kurbo::Point,
+        origin: vello::kurbo::Point,
     ) {
         self.rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
         if let Some(viewer) = &mut self.viewer {
@@ -209,7 +209,7 @@ impl Widget for ZoomableImage {
         }
     }
 
-    fn get_rect(&self) -> tilo_ui::kurbo::Rect {
+    fn get_rect(&self) -> vello::kurbo::Rect {
         self.viewer.as_ref().map_or(self.rect, Widget::get_rect)
     }
 
@@ -276,8 +276,8 @@ mod tests {
     #[test]
     fn a_view_opens_the_picture_at_the_zoom_it_set() {
         use base64::Engine as _;
-        let png =
-            tilo_ui::png::encode_rgba8(4, 4, &[40, 80, 160, 255].repeat(16)).expect("a picture");
+        let png = tilo_ui_base::png::encode_rgba8(4, 4, &[40, 80, 160, 255].repeat(16))
+            .expect("a picture");
         // The picture travels in its own address, so the viewer has it on the first frame the
         // view draws, as a view that keeps a zoom shows it from the first frame.
         let src = format!(

@@ -23,8 +23,8 @@
 use tilolang_runtime::{ResourceRef, Value};
 use tilolang_tilo::host::Host;
 
+use tilo_process_services::time::{Duration, Instant};
 use ui::inspection::InspectionNode;
-use ui::time::{Duration, Instant};
 use ui::vello::kurbo::Rect;
 
 use crate::shell_staged::{SHELL, StagedWindow, ada};
@@ -83,7 +83,7 @@ fn pixel(frame: &[u8], x: u32, y: u32) -> [u8; 4] {
 
 /// How far the bar's one row motion has come at `at`, as the strip itself says.
 fn row_progress(window: &StagedWindow, at: Instant) -> Option<f64> {
-    ui::time::testing::with_monotonic_time(at, || {
+    tilo_process_services::time::testing::with_monotonic_time(at, || {
         with_strip(window, ui::widget::tabs::TabBar::layout_progress).flatten()
     })
 }
@@ -234,8 +234,12 @@ fn bodies_by_frame(node: &InspectionNode, out: &mut Vec<Rect>) {
 /// What the window's view says its swap stands at now, as the two pages' shares: the view's own
 /// reading, for the test to hold the frames it samples to the fade it plays.
 fn fade_of(window: &StagedWindow, at: Instant, body: Rect) -> Option<(f32, f32)> {
-    ui::time::testing::with_monotonic_time(at, || {
-        fade_at(window.harness.root_widget(), body, ui::time::now())
+    tilo_process_services::time::testing::with_monotonic_time(at, || {
+        fade_at(
+            window.harness.root_widget(),
+            body,
+            tilo_process_services::time::now(),
+        )
     })
 }
 
@@ -391,7 +395,7 @@ fn show_place(window: &StagedWindow, place: &str) {
 /// The person chooses the tab at `at`: they press the pill, which a change of the layout follows.
 /// The write reaches the shell's views over the frames after it, as the session's does.
 fn choose(window: &mut StagedWindow, at: Instant, place: &str) {
-    ui::time::testing::with_monotonic_time(at, || {
+    tilo_process_services::time::testing::with_monotonic_time(at, || {
         tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
         show_place(window, place);
     });
@@ -430,7 +434,7 @@ fn come_to_rest(window: &mut StagedWindow) {
                 return;
             }
         }
-        window.frame_at(ui::time::now());
+        window.frame_at(tilo_process_services::time::now());
     }
     panic!("the window comes to rest");
 }
@@ -463,7 +467,7 @@ fn sampled(window: &mut StagedWindow, start: Instant) -> Vec<(Instant, Vec<u8>)>
 
 #[test]
 fn choosing_another_tab_draws_the_content_it_showed_out_over_the_motion() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut window = staged(false);
     let mut canvas = frames();
     come_to_rest(&mut window);
@@ -531,7 +535,7 @@ fn choosing_another_tab_draws_the_content_it_showed_out_over_the_motion() {
 
 #[test]
 fn a_second_choice_mid_fade_goes_from_the_content_the_person_saw() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut window = staged(false);
     let mut canvas = frames();
     come_to_rest(&mut window);
@@ -713,7 +717,7 @@ fn mix_of(frame: &[u8], before: &[u8], after: &[u8], content: &[usize], body: Re
 /// bare window surface.
 #[test]
 fn choosing_a_tab_paints_the_content_it_chose() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut window = staged(false);
     let mut canvas = frames();
     come_to_rest(&mut window);
@@ -760,7 +764,7 @@ fn choosing_a_tab_paints_the_content_it_chose() {
 
 #[test]
 fn the_midpoint_of_a_tab_swap_in_both_themes() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let out = captures();
     std::fs::create_dir_all(&out).expect("the captures' directory");
     for (name, theme) in [
@@ -814,8 +818,8 @@ fn the_midpoint_of_a_tab_swap_in_both_themes() {
         // fade has the content the window showed drawn about half as strongly as it stood, under
         // the one that comes, and that frame is the capture. The choice runs one frame only, so
         // the frames that follow are the fade and not a motion spent before they begin.
-        let back = ui::time::now();
-        ui::time::testing::with_monotonic_time(back, || {
+        let back = tilo_process_services::time::now();
+        tilo_process_services::time::testing::with_monotonic_time(back, || {
             tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
             show_place(&window, "p-0");
         });
@@ -1120,7 +1124,7 @@ fn captures() -> std::path::PathBuf {
 
 #[test]
 fn reduced_motion_swaps_the_tabs_in_one_frame() {
-    let start = ui::time::now();
+    let start = tilo_process_services::time::now();
     let mut window = staged(true);
     let mut canvas = frames();
     come_to_rest(&mut window);

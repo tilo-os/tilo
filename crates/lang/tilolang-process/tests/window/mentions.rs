@@ -61,7 +61,7 @@ fn references_and_times_read_for_the_reader_at_every_size_and_theme() {
                 ui::Theme::light()
             });
             app.harness()
-                .settle_for_capture(ui::time::Duration::from_millis(600));
+                .settle_for_capture(tilo_process_services::time::Duration::from_millis(600));
             app.harness().relayout();
             app.harness()
                 .render_png(&out.join(format!("mentions-{size}-{theme}.png")));

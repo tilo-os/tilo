@@ -46,7 +46,7 @@ pub(super) struct SignIn {
     /// The name a new identity goes by, as workspaces show it.
     pub name: String,
     signing_in: Option<Receiver<Result<(), String>>>,
-    opening: Option<ui::portal::LaunchChannel>,
+    opening: Option<tilo_process_services::portal::LaunchChannel>,
     signed_in: bool,
     /// What the last sign-in or opening answered, shown on the page.
     status: Option<String>,
@@ -144,7 +144,7 @@ impl SignIn {
         if self.opening.is_some() {
             return Err("installer-migrate-busy");
         }
-        self.opening = Some(ui::portal::send_open_uri(MIGRATIONS));
+        self.opening = Some(tilo_process_services::portal::send_open_uri(MIGRATIONS));
         Ok(())
     }
 
@@ -188,13 +188,13 @@ impl SignIn {
             let outcome = match opening.try_recv() {
                 Ok(outcome) => Some(outcome),
                 Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => {
-                    Some(ui::portal::LaunchOutcome::Failed(String::new()))
-                }
+                Err(TryRecvError::Disconnected) => Some(
+                    tilo_process_services::portal::LaunchOutcome::Failed(String::new()),
+                ),
             };
             if let Some(outcome) = outcome {
                 self.opening = None;
-                if let ui::portal::LaunchOutcome::Failed(_) = outcome {
+                if let tilo_process_services::portal::LaunchOutcome::Failed(_) = outcome {
                     self.status = Some(t("installer-migrate-open-failed"));
                     self.status_is_error = true;
                 }

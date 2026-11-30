@@ -2,8 +2,8 @@
 //! content-free `TILO_PROFILE_PRESENTATION=1` diagnostics). Each `tilo-resource-stage ` stderr line
 //! contains one JSON object.
 
-use crate::time::Instant;
 use std::sync::OnceLock;
+use tilo_process_services::time::Instant;
 
 use serde::Serialize;
 
@@ -77,7 +77,7 @@ impl Span {
         enabled: bool,
     ) -> Self {
         Self {
-            start: enabled.then(crate::time::now),
+            start: enabled.then(tilo_process_services::time::now),
             stage,
             generation,
             permission_generation,

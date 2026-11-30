@@ -23,8 +23,8 @@ use vello::peniko::Fill;
 
 use tilo_ui_base::i18n::widget_text;
 
-use tilo_ui::time::{Instant, now};
-use tilo_ui::wake::WakeHandle;
+use tilo_process_services::time::{Instant, now};
+use tilo_process_services::wake::WakeHandle;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
 

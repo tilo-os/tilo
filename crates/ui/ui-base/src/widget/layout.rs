@@ -21,9 +21,8 @@ pub enum ExtentSizing {
     Icon,
 }
 
-/// A breakpoint or pane width **authored at 1×** for a painted app's
-/// [`crate::widget::SidebarDrawer`], resolved against the theme once when the tree is
-/// built.
+/// A breakpoint or pane width **authored at 1×**, resolved against the theme once when the
+/// tree is built.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AuthoredExtent {
     px: f64,
@@ -73,7 +72,7 @@ impl AuthoredExtent {
     }
 
     /// [`Self::resolve`] from the two factors, for a helper that caches them instead of
-    /// holding a theme (`SidebarDrawer`).
+    /// holding a theme.
     #[must_use]
     pub fn resolve_with(&self, responsive_scale: f64, ui_scale: f64) -> f64 {
         self.px

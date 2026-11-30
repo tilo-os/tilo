@@ -1661,7 +1661,7 @@ fn a_section_action_is_pressed_at_the_input_s_target() {
 /// A pointer's hover tints the row over the theme's motion, then rests.
 #[test]
 fn a_hover_comes_in_over_the_theme_motion_and_then_rests() {
-    use tilo_ui_app::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     let items = (0..6)
         .map(|row| NavItem::new(format!("row-{row}"), format!("Row {row}")))
         .collect();
@@ -1672,7 +1672,7 @@ fn a_hover_comes_in_over_the_theme_motion_and_then_rests() {
         .row_rect("row-2")
         .expect("row 2 shown")
         .center();
-    let t0 = tilo_ui_app::time::now();
+    let t0 = tilo_process_services::time::now();
     with_monotonic_time(t0, || {
         tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
         h.dispatch_to_root(&tilo_ui_base::synthetic_input::cursor_moved(at.x, at.y));
@@ -1682,7 +1682,7 @@ fn a_hover_comes_in_over_the_theme_motion_and_then_rests() {
             "the tint is part way in: the row asks the host for the next frame"
         );
     });
-    let settled = t0 + tilo_ui_app::time::Duration::from_millis(1_000);
+    let settled = t0 + tilo_process_services::time::Duration::from_millis(1_000);
     with_monotonic_time(settled, || {
         h.poll_frame().expect("the frame paints");
         assert!(

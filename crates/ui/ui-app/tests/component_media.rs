@@ -22,7 +22,7 @@ use tilo_ui_base::{component::Component, component::Described, component::PropTy
 use tilo_ui_window_widgets::{PagePreview, PagePreviewProps};
 
 fn picture(src: &str) -> Value {
-    Value::Picture(tilo_ui_app::tilo_ui_graph::component::Picture {
+    Value::Picture(tilo_ui_graph::component::Picture {
         src: src.to_owned(),
     })
 }

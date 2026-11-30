@@ -102,11 +102,11 @@ pub fn build_first<T>(build: impl FnOnce() -> T) -> T {
 /// The variable a launch names the item its window opens on in, for a process the shell
 /// starts for that window rather than one it asks for it: a window link request cannot
 /// reach a window that is already being built.
-pub const REVEAL_ENV: &str = crate::process::REVEAL_ENV;
+pub const REVEAL_ENV: &str = tilo_process_services::process::REVEAL_ENV;
 
 /// The variable the session sets on a launch it makes with no window: the app answers its
 /// actions and serves no window link, and its first window is the first one the shell asks for here.
-pub const NO_WINDOW_ENV: &str = crate::process::NO_WINDOW_ENV;
+pub const NO_WINDOW_ENV: &str = tilo_process_services::process::NO_WINDOW_ENV;
 
 /// The item the window being built opens on: what the shell's request named for a window
 /// of a process already running, or, for the process's first window, the item its launch
@@ -118,7 +118,7 @@ pub fn requested_reveal() -> Option<String> {
         if transport::is_building() {
             return transport::requested_reveal();
         }
-        let environment = crate::process::environment();
+        let environment = tilo_process_services::process::environment();
         environment
             .reveal
             .as_deref()
@@ -153,7 +153,7 @@ pub fn requested_visitor() -> bool {
 /// thread, and the wake scope the app built after it takes, which the join's manager wakes.
 pub struct Arriving {
     pub join: ::collaboration::NativeJoin,
-    pub scope: crate::wake::WakeScope,
+    pub scope: tilo_process_services::wake::WakeScope,
 }
 
 #[cfg(all(feature = "native", feature = "model", feature = "broker-transport"))]
@@ -250,7 +250,7 @@ mod transport {
     #[derive(Default)]
     struct Patches {
         arrived: std::collections::HashMap<u64, Arrived>,
-        waiting: std::collections::HashMap<u64, crate::WakeHandle>,
+        waiting: std::collections::HashMap<u64, tilo_ui_base::WakeHandle>,
     }
 
     static PATCHES: Mutex<Option<Patches>> = Mutex::new(None);
@@ -265,7 +265,7 @@ mod transport {
     /// The patch connection of the window `instance`, with the connection its device signs its
     /// person's presses on, once the shell sent it; until then, `wake` is woken when it arrives.
     #[must_use]
-    pub fn take_patch(instance: u64, wake: crate::WakeHandle) -> Option<Arrived> {
+    pub fn take_patch(instance: u64, wake: tilo_ui_base::WakeHandle) -> Option<Arrived> {
         patches(|patches| {
             let patch = patches.arrived.remove(&instance);
             if patch.is_none() {

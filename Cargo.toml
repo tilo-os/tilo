@@ -139,7 +139,6 @@ members = [
     "crates/ui/ui-conversation",
     "crates/ui/ui-keypad",
     "crates/ui/ui-timeline",
-    "crates/ui/ui-capture",
     "crates/ui/ui-video",
     "crates/ui/ui-secret",
     "crates/ui/ui-search",
@@ -552,7 +551,6 @@ members = [
 
     # Text
     "crates/ui/emoji",
-    "crates/ui/highlight",
     "crates/ui/highlight-grammars",
     "crates/engines/pim-lines",
     "crates/ui/spellcheck",
@@ -1088,11 +1086,6 @@ debug-assertions = true
 overflow-checks = true
 strip = "symbols"
 [profile.test.package.tilo-ui-video]
-opt-level = 2
-debug-assertions = true
-overflow-checks = true
-strip = "symbols"
-[profile.test.package.tilo-ui-capture]
 opt-level = 2
 debug-assertions = true
 overflow-checks = true

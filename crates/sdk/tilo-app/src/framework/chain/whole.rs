@@ -19,8 +19,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use ui_core::resource::ResourceOpenError;
-use ui_core::wake::WakeHandle;
+use ui_app::resource::ResourceOpenError;
+use ui_app::wake::WakeHandle;
 
 use super::{ChainCore, PartArrival};
 
@@ -78,7 +78,7 @@ impl Turns {
         };
         // Where nothing works in the background, the next turn comes with
         // the window's next frame.
-        if ui_core::background::Background::current()
+        if ui_app::background::Background::current()
             .spawn("chain-turn", next)
             .is_err()
         {

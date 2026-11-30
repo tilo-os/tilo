@@ -269,7 +269,7 @@ pub fn install_default(services: ProcessServices) {
     install_resolvers();
     if let Ok(mut slot) = DEFAULT.write() {
         tracing::debug!(
-            target: "tilo_ui::process",
+            target: "tilo_process_services::process",
             clipboard = services.clipboard.name(),
             "process services installed"
         );

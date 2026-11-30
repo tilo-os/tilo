@@ -1,5 +1,5 @@
 //! The records every app of the window's workspace opens beside its own
-//! ([`ui_core::resource::workspace`]): the workspace's emoji among them,
+//! ([`ui_app::resource::workspace`]): the workspace's emoji among them,
 //! which any view of any app draws for `:name:`, and a conversation, which
 //! the two people it is between open from either side.
 //!
@@ -20,10 +20,10 @@ use tilo_ui_base::LocalState;
 use tilo_ui_base::workspace_sync::RecordNotHere;
 use tilo_ui_base::{arriving::Arriving, arriving::Source};
 use tilo_ui_base::{permissions::LivePermissions, permissions::TreePath};
-use ui_core::history_mode::HistoryOwner;
-use ui_core::resource::StoredResource;
-use ui_core::resource::workspace::WorkspaceResources;
-use ui_core::wake::WakeHandle;
+use ui_app::history_mode::HistoryOwner;
+use ui_app::resource::StoredResource;
+use ui_app::resource::workspace::WorkspaceResources;
+use ui_app::wake::WakeHandle;
 
 use super::live::Live;
 use super::resources::{Held, ResourceApi};
@@ -105,7 +105,7 @@ struct Core {
     /// What the state shown was read with while edits waited: the record's
     /// heads and how many waited. The state then holds them, so what is read
     /// after an edit holds it although the store has not taken it yet.
-    ahead: RefCell<Option<(Vec<ui_core::automerge::ChangeHash>, usize)>>,
+    ahead: RefCell<Option<(Vec<ui_app::automerge::ChangeHash>, usize)>>,
 }
 
 /// One typed record's [`Core`] and its state, followed change by change.
@@ -166,7 +166,7 @@ impl Core {
     /// never holds a document, so a document's teardown is compiled once
     /// rather than in every app. Whether there was one.
     #[inline(never)]
-    fn read_with_waiting(&self, read: &mut dyn FnMut(&ui_core::automerge::AutoCommit)) -> bool {
+    fn read_with_waiting(&self, read: &mut dyn FnMut(&ui_app::automerge::AutoCommit)) -> bool {
         let waiting = self.waiting.borrow();
         let Some(mut doc) = self.record.read(Clone::clone) else {
             return false;
@@ -244,7 +244,7 @@ impl Core {
     /// [`ActionCx::author`](tilo_resource::action) answers inside the action.
     fn apply_as(&self, action: &Pending, invoker: &ActionInvoker) -> Applied {
         let undoable = action.action.change_kind() == ChangeKind::Content;
-        let edit = |doc: &mut ui_core::automerge::AutoCommit| self.apply_to(doc, action, invoker);
+        let edit = |doc: &mut ui_app::automerge::AutoCommit| self.apply_to(doc, action, invoker);
         // The step is whoever made it: an agent's is its own to take back, never set down as
         // its person's.
         let edited = match invoker.acting.by.member_id() {
@@ -263,7 +263,7 @@ impl Core {
     /// holds meanwhile.
     fn apply_to(
         &self,
-        doc: &mut ui_core::automerge::AutoCommit,
+        doc: &mut ui_app::automerge::AutoCommit,
         action: &Pending,
         invoker: &ActionInvoker,
     ) -> Result<(), String> {
@@ -284,7 +284,7 @@ impl Core {
             .with_app(self.owner, self.app_title)
             .with_invoker(invoker)
             .with_change(change);
-        let writer = ui_core::history_source::authors::device_actor(&actor, doc.get_actor());
+        let writer = ui_app::history_source::authors::device_actor(&actor, doc.get_actor());
         tilo_actions::apply_local_with_context(
             doc,
             &*action.action,
@@ -297,7 +297,7 @@ impl Core {
     }
 
     /// The record's id, which names it in the workspace.
-    fn id(&self) -> &ui_core::resource::DocumentId {
+    fn id(&self) -> &ui_app::resource::DocumentId {
         &self.record.checkout().id
     }
 
@@ -317,7 +317,7 @@ impl Core {
         kind: tilo_actions::ActionKind,
     ) -> tilo_actions::policy::Answer {
         use tilo_actions::policy::Answer;
-        let invoker = ui_core::invocation_scope::current_invoker();
+        let invoker = ui_app::invocation_scope::current_invoker();
         let Some(permissions) = &self.permissions else {
             return if invoker.is_none() {
                 Answer::Allow
@@ -330,7 +330,7 @@ impl Core {
         let _ = invoker;
         permissions
             .current()
-            .answer(&ui_core::shown_actions::ShownAction::at(node.clone(), kind))
+            .answer(&ui_app::shown_actions::ShownAction::at(node.clone(), kind))
     }
 
     fn independently_sealed(&self) -> bool {
@@ -366,10 +366,7 @@ impl Core {
             return self.answer(&node, declared.kind) == tilo_actions::policy::Answer::Allow;
         }
         self.permissions.as_ref().is_none_or(|permissions| {
-            permissions.permits(&ui_core::shown_actions::ShownAction::at(
-                node,
-                declared.kind,
-            ))
+            permissions.permits(&ui_app::shown_actions::ShownAction::at(node, declared.kind))
         })
     }
 
@@ -411,7 +408,7 @@ impl Core {
             self.answer(&node, need.kind) == tilo_actions::policy::Answer::Allow
         } else {
             self.permissions.as_ref().is_none_or(|permissions| {
-                permissions.permits(&ui_core::shown_actions::ShownAction::at(node, need.kind))
+                permissions.permits(&ui_app::shown_actions::ShownAction::at(node, need.kind))
             })
         };
         if allowed { Ok(()) } else { Err(self.refused()) }
@@ -463,7 +460,7 @@ impl Core {
             label: item.to_owned(),
         });
         let edited = self.record.try_edit(true, |doc| {
-            let writer = ui_core::history_source::authors::device_actor(&actor, doc.get_actor());
+            let writer = ui_app::history_source::authors::device_actor(&actor, doc.get_actor());
             tilo_actions::apply_local_with_context(doc, action, encoded, Some(&writer), context)
                 .map(|_| ())
                 .map_err(|error| error.to_string())
@@ -630,7 +627,7 @@ impl<P: Resource> WorkspaceResource<P> {
     /// brought to the resource's version, read, and followed change by
     /// change.
     fn hold(
-        opened: Result<StoredResource, ui_core::resource::ResourceOpenError>,
+        opened: Result<StoredResource, ui_app::resource::ResourceOpenError>,
         owner: &'static str,
         app: (&'static str, &'static str),
         permissions: Option<LivePermissions>,
@@ -684,7 +681,7 @@ impl<P: Resource> WorkspaceResource<P> {
 
     /// The record's id, which names it in the workspace.
     #[must_use]
-    pub fn id(&self) -> &ui_core::resource::DocumentId {
+    pub fn id(&self) -> &ui_app::resource::DocumentId {
         self.shared.core.id()
     }
 
@@ -713,7 +710,7 @@ impl<P: Resource> WorkspaceResource<P> {
     /// Read the record's document as it is now: what a reader needs beyond
     /// the resource's state, such as a text document's file, which a
     /// workspace's tree holds as a document of its own.
-    pub fn read<T>(&self, read: impl FnOnce(&ui_core::automerge::AutoCommit) -> T) -> Option<T> {
+    pub fn read<T>(&self, read: impl FnOnce(&ui_app::automerge::AutoCommit) -> T) -> Option<T> {
         self.shared.core.record.read(read)
     }
 
@@ -722,7 +719,7 @@ impl<P: Resource> WorkspaceResource<P> {
     /// yet.
     pub(crate) fn read_with_waiting<T>(
         &self,
-        read: impl FnOnce(&ui_core::automerge::AutoCommit) -> T,
+        read: impl FnOnce(&ui_app::automerge::AutoCommit) -> T,
     ) -> Option<T> {
         let mut read = Some(read);
         let mut answer = None;
@@ -805,7 +802,7 @@ impl<P: Resource> WorkspaceResource<P> {
             .shared
             .core
             .independently_sealed()
-            .then(|| ui_core::invocation_scope::InvokerScope::enter(invoker.clone()));
+            .then(|| ui_app::invocation_scope::InvokerScope::enter(invoker.clone()));
         let action = self.admit(invoke)?;
         drop(scope);
         self.applied(Pending::of::<P>(action), invoker)
@@ -830,7 +827,7 @@ impl<P: Resource> WorkspaceResource<P> {
             .shared
             .core
             .independently_sealed()
-            .then(|| ui_core::invocation_scope::InvokerScope::enter(invoker.clone()));
+            .then(|| ui_app::invocation_scope::InvokerScope::enter(invoker.clone()));
         self.admitted(action)?;
         drop(scope);
         self.applied(Pending::of::<P>(action.clone()), invoker)
@@ -933,7 +930,7 @@ impl<P: Resource> WorkspaceResource<P> {
 /// resource of `kind`'s stored version: what every kind does before it reads what it holds, so
 /// it is compiled once rather than once per kind.
 fn opened_at_version(
-    opened: Result<StoredResource, ui_core::resource::ResourceOpenError>,
+    opened: Result<StoredResource, ui_app::resource::ResourceOpenError>,
     (records, owner): (&WorkspaceResources, &str),
     kind: &'static str,
     needs_migrate: fn(&tilo_resource::Doc) -> bool,
@@ -942,9 +939,9 @@ fn opened_at_version(
     let stored = match opened {
         Ok(stored) => stored,
         // Nothing is wrong: the store wakes the window once it is here.
-        Err(ui_core::resource::ResourceOpenError::Arriving) => return Err(Unopened::Arriving),
+        Err(ui_app::resource::ResourceOpenError::Arriving) => return Err(Unopened::Arriving),
         // Nor here: whatever has the store now lets go of it.
-        Err(ui_core::resource::ResourceOpenError::Busy) => return Err(Unopened::InUse),
+        Err(ui_app::resource::ResourceOpenError::Busy) => return Err(Unopened::InUse),
         Err(error) => {
             tracing::warn!(kind, %error, "the workspace's resource is unavailable");
             return Err(Unopened::Failed);
@@ -1088,13 +1085,13 @@ pub(crate) struct WorkspaceState {
     awaited: RefCell<Vec<Awaited>>,
     /// Since when each record asked for has not opened, why not the last time it was asked
     /// for, and whether that was said ([`Self::waiting_since`]).
-    waiting: RefCell<HashMap<OpenKey, (ui_core::time::Instant, Unopened, bool)>>,
+    waiting: RefCell<HashMap<OpenKey, (ui_app::time::Instant, Unopened, bool)>>,
 }
 
 /// How long a record a window asked for goes unopened before the log says so, and a window
 /// that waits for it, the workspace's holdings settled, says it has not arrived
 /// ([`WorkspaceState::end_unanswered`]).
-const LONG_WAIT: ui_core::time::Duration = ui_core::time::Duration::from_secs(15);
+const LONG_WAIT: ui_app::time::Duration = ui_app::time::Duration::from_secs(15);
 
 /// What a window's view waits for before it is built ([`WorkspaceState::declared_arriving`]).
 struct Awaited {
@@ -1103,7 +1100,7 @@ struct Awaited {
     /// What the view shows meanwhile: answered once they all opened.
     arriving: Arriving<(), RecordNotHere>,
     /// Since when it waits with the workspace's holdings settled.
-    since: ui_core::time::Instant,
+    since: ui_app::time::Instant,
     /// Whether it ended unanswered: the person's retry asks again from when it is pending
     /// once more.
     ended: bool,
@@ -1202,7 +1199,7 @@ impl WorkspaceState {
         self.awaited.borrow_mut().push(Awaited {
             keys,
             arriving: arriving.clone(),
-            since: ui_core::time::now(),
+            since: ui_app::time::now(),
             ended: false,
             asked_again: false,
         });
@@ -1211,7 +1208,7 @@ impl WorkspaceState {
 
     /// When a declared wait ends unanswered unless what it waits for opens first
     /// ([`Self::end_unanswered`]): what wakes a window that nothing else wakes meanwhile.
-    pub(crate) fn gives_up_at(&self) -> Option<ui_core::time::Instant> {
+    pub(crate) fn gives_up_at(&self) -> Option<ui_app::time::Instant> {
         self.awaited
             .borrow()
             .iter()
@@ -1232,7 +1229,7 @@ impl WorkspaceState {
         if self.awaited.borrow().is_empty() {
             return;
         }
-        let now = ui_core::time::now();
+        let now = ui_app::time::now();
         let holdings = Holdings::now();
         let mut asked_again = Vec::new();
         let mut ended = Vec::new();
@@ -1299,7 +1296,7 @@ impl WorkspaceState {
             keeper: if owner == self.app_id {
                 Some(self.app_title.to_owned())
             } else {
-                ui_core::history_source::installed_app_name(owner)
+                ui_app::history_source::installed_app_name(owner)
             },
         }
     }
@@ -1315,7 +1312,7 @@ impl WorkspaceState {
 
     /// `key` did not open, for `why`.
     fn waiting_since(&self, key: &OpenKey, why: Unopened) {
-        let now = ui_core::time::now();
+        let now = ui_app::time::now();
         let mut waiting = self.waiting.borrow_mut();
         let (_, last, _) = waiting.entry(key.clone()).or_insert((now, why, false));
         *last = why;
@@ -1324,7 +1321,7 @@ impl WorkspaceState {
     /// Say, once each, which records asked for have not opened for [`LONG_WAIT`], and why: a
     /// window that waits for one shows its arriving page all that time.
     fn say_long_waits(&self) {
-        let now = ui_core::time::now();
+        let now = ui_app::time::now();
         for (key, (since, why, said)) in self.waiting.borrow_mut().iter_mut() {
             if !*said && now.saturating_duration_since(*since) >= LONG_WAIT {
                 *said = true;
@@ -1439,7 +1436,7 @@ impl WorkspaceState {
     /// The record `P` that `owner` keeps in the workspace, opened on first use
     /// and created with the resource's genesis where it does not exist yet.
     pub(crate) fn open<P: Resource>(&self, owner: &'static str) -> Option<WorkspaceResource<P>> {
-        let id = ui_core::resource::workspace::document_id(P::KIND);
+        let id = ui_app::resource::workspace::document_id(P::KIND);
         self.open_with::<P>(owner, &id, |records| {
             WorkspaceResource::try_open(
                 records,
@@ -1579,7 +1576,7 @@ impl WorkspaceState {
     fn asking_again<P: Resource>(owner: &'static str, id: &str) -> AskAgain {
         let id = id.to_owned();
         Rc::new(move |state: &Self| {
-            if id == ui_core::resource::workspace::document_id(P::KIND) {
+            if id == ui_app::resource::workspace::document_id(P::KIND) {
                 state.open::<P>(owner).is_some()
             } else {
                 state.open_at::<P>(owner, &id).is_some()
@@ -1621,7 +1618,7 @@ impl WorkspaceState {
 
     /// What arrived so far in the stores a document of `owner` opens in, the owner's and this
     /// app's: it moves whenever the workspace delivers a record to either, or answers that it
-    /// holds none of one asked for ([`ui_core::resource::ResourceStore::kept_revision`]).
+    /// holds none of one asked for ([`ui_app::resource::ResourceStore::kept_revision`]).
     fn arrivals(&self, owner: &str) -> u64 {
         // A store that does not open yet counts as nothing arrived, so that its opening is
         // an arrival too.

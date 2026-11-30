@@ -4,8 +4,8 @@ use crate::prelude::*;
 use serde_json::{Map, Value, json};
 use tilo_resource::{Doc, ModelError};
 use tilo_ui_base::widget::Element;
-use ui_core::automerge::{ROOT, ReadDoc, transaction::Transactable};
-use ui_core::{headless::Action, headless::Invocation};
+use ui_app::automerge::{ROOT, ReadDoc, transaction::Transactable};
+use ui_app::{headless::Action, headless::Invocation};
 
 struct Document;
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -126,11 +126,11 @@ tilo_test_env::scenario! {
             app.harness().root_widget().needs_redraw(),
             "the platform can observe the pending activation while the view is otherwise idle"
         );
-        assert!(ui_core::component_lifecycle::take_window_activation_intent(
+        assert!(ui_app::component_lifecycle::take_window_activation_intent(
             app.harness().root_widget()
         ));
         assert!(
-            !ui_core::component_lifecycle::take_window_activation_intent(app.harness().root_widget())
+            !ui_app::component_lifecycle::take_window_activation_intent(app.harness().root_widget())
         );
         assert_eq!(app.record(), &record);
         assert_eq!(app.state(), "visible evidence");

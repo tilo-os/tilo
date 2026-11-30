@@ -645,7 +645,7 @@ impl Touchscreen {
     fn finger(
         &self,
         app: &mut App,
-        zero: crate::time::Instant,
+        zero: tilo_process_services::time::Instant,
         (id, phase): (u64, winit::event::TouchPhase),
         (x, y): (f64, f64),
         t: u64,
@@ -658,7 +658,7 @@ impl Touchscreen {
             id,
         };
         let at = zero + Duration::from_millis(t);
-        crate::time::testing::with_monotonic_time(at, || {
+        tilo_process_services::time::testing::with_monotonic_time(at, || {
             app.surface_touch(self, touch, &mut self.emulator.borrow_mut())
         })
     }
@@ -672,7 +672,7 @@ fn touch_explores_keys_without_pressing_them_and_a_double_tap_presses_the_one_re
     let screen = Touchscreen::default();
     screen.frame(&mut app);
     let finger = |app: &mut App, zero, contact, at, t| screen.finger(app, zero, contact, at, t);
-    let zero = crate::time::now();
+    let zero = tilo_process_services::time::now();
     let tick = |app: &mut App, t: u64| app.tick_screen_reader(zero + Duration::from_millis(t));
     app.refresh_semantic_tree();
     let key = |app: &App, name: &str| {

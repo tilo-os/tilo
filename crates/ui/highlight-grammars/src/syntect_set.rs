@@ -3,8 +3,8 @@
 use std::any::Any;
 use std::sync::OnceLock;
 
+use crate::{Grammar, Grammars, LineState, Span, TokenKind};
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
-use tilo_highlight::{Grammar, Grammars, LineState, Span, TokenKind};
 
 /// Grammars match lines without their trailing `\n`, which is how every
 /// caller already splits its text.

@@ -107,8 +107,10 @@ fn started(profile: &Path) {
             if listed(&mut app) {
                 return true;
             }
-            app.harness()
-                .wait_until(ui::time::Duration::from_millis(50), |_| false);
+            app.harness().wait_until(
+                tilo_process_services::time::Duration::from_millis(50),
+                |_| false,
+            );
         }
         false
     });

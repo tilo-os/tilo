@@ -12,15 +12,15 @@ use tilo_ui_base::{widget::capability::Request, widget::capability::RequestMut};
 use tilo_ui_base::{
     widget::controls::ActionControls, widget::controls::AttributedControlInvocation,
 };
-use ui_core::application_view::{ApplicationFocusRestore, ApplicationLocalView};
-use ui_core::automerge::AutoCommit;
-use ui_core::bound_dispatch::BoundWidget;
-use ui_core::resource::ResourceSaveStatus;
-use ui_core::search::capability::SearchSource;
-use ui_core::view::ThawError;
-use ui_core::widget::empty_state::PaintedEmptyStates;
-use ui_core::widget::resources::PublishesResources;
-use ui_core::{widget::AppKind, widget::AppWidget, widget::IconDescriptor};
+use ui_app::application_view::{ApplicationFocusRestore, ApplicationLocalView};
+use ui_app::automerge::AutoCommit;
+use ui_app::bound_dispatch::BoundWidget;
+use ui_app::resource::ResourceSaveStatus;
+use ui_app::search::capability::SearchSource;
+use ui_app::view::ThawError;
+use ui_app::widget::empty_state::PaintedEmptyStates;
+use ui_app::widget::resources::PublishesResources;
+use ui_app::{widget::AppKind, widget::AppWidget, widget::IconDescriptor};
 
 /// What the root widget asks of the root of one resource type: the view it
 /// shows, the widget methods the root answers itself, and the capabilities it
@@ -42,13 +42,13 @@ pub(crate) trait RootModel:
     fn provide_mut<'a>(&'a mut self, request: &mut RequestMut<'a, '_>);
     fn take_structure_dirty(&mut self) -> bool;
     fn take_structure_change(&mut self) -> tilo_ui_base::widget::StructureChange;
-    fn view_only_scroll(&self, event: &ui_core::winit::event::WindowEvent) -> bool;
-    fn resource_owners(&self) -> Vec<ui_core::history_mode::HistoryOwner>;
+    fn view_only_scroll(&self, event: &ui_app::winit::event::WindowEvent) -> bool;
+    fn resource_owners(&self) -> Vec<ui_app::history_mode::HistoryOwner>;
     fn sync(&mut self, state: &AppModel, path: &ModelPath);
     fn settle(
         &mut self,
         edits: &mut tilo_ui_base::widget::Edits<'_>,
-        path: &ui_core::automerge::ObjId,
+        path: &ui_app::automerge::ObjId,
     );
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>);
     fn needs_redraw(&self) -> bool;
@@ -56,7 +56,7 @@ pub(crate) trait RootModel:
     fn save_indicator(&self) -> &crate::framework::saves::SaveIndicator;
     /// When the window stops waiting for the documents its app declared, unless they open
     /// first: nothing else wakes a window whose workspace sends nothing meanwhile.
-    fn gives_up_at(&self) -> Option<ui_core::time::Instant>;
+    fn gives_up_at(&self) -> Option<ui_app::time::Instant>;
     /// The save status, for a test to move its clock.
     #[cfg(test)]
     fn save_indicator_mut(&mut self) -> &mut crate::framework::saves::SaveIndicator;
@@ -66,13 +66,13 @@ pub(crate) trait RootModel:
         invocation: tilo_actions::InvocationId,
         cancellation_requested: bool,
         doc: &AutoCommit,
-        path: &ui_core::automerge::ObjId,
+        path: &ui_app::automerge::ObjId,
     ) -> Option<tilo_actions::InvocationUpdate>;
     fn start_operation(
         &mut self,
         op: &tilo_ui_base::host_operation::ResourceOperation<'_>,
         doc: &mut tilo_ui_base::widget::Edits<'_>,
-        path: &ui_core::automerge::ObjId,
+        path: &ui_app::automerge::ObjId,
     ) -> Result<Option<tilo_ui_base::host_operation::ResourceOperationStart>, String>;
 
     /// [`Self::start_operation`], keeping the refusal the app gave: an
@@ -83,7 +83,7 @@ pub(crate) trait RootModel:
         &mut self,
         op: &ResourceOperation<'_>,
         doc: &mut tilo_ui_base::widget::Edits<'_>,
-        path: &ui_core::automerge::ObjId,
+        path: &ui_app::automerge::ObjId,
     ) -> Result<Option<ResourceOperationStart>, tilo_resource::Refusal>;
 }
 
@@ -94,13 +94,13 @@ pub(crate) trait RootApp {
     fn app_icon(&self) -> IconDescriptor;
     fn device_shell_operation(
         &mut self,
-        operation: &ui_core::floating_surface::DeviceShellOperation,
+        operation: &ui_app::floating_surface::DeviceShellOperation,
     ) -> Result<serde_json::Value, String>;
     fn request_device_shell(&mut self) -> bool;
-    fn take_process_intent(&mut self) -> Option<ui_core::widget::AppProcessIntent>;
+    fn take_process_intent(&mut self) -> Option<ui_app::widget::AppProcessIntent>;
     fn take_save_retry(&mut self) -> bool;
     fn resource_save_status(&mut self, status: ResourceSaveStatus) -> bool;
-    fn record_refused(&mut self, refusal: &ui_core::resource::ResourceRefusal);
+    fn record_refused(&mut self, refusal: &ui_app::resource::ResourceRefusal);
     fn take_notices(&mut self) -> Vec<String>;
     fn record_said(&mut self, text: &str);
     fn capture_application_view(&self) -> Result<Option<ApplicationLocalView>, ThawError>;
@@ -119,7 +119,7 @@ pub(crate) trait RootPublishes {
         &self,
         presence: Option<&tilo_actions::PresenceId>,
         doc: &AutoCommit,
-    ) -> Option<Vec<ui_core::published::SharedResource>>;
+    ) -> Option<Vec<ui_app::published::SharedResource>>;
     fn resources_for(
         &self,
         presence: Option<&tilo_actions::PresenceId>,
@@ -164,7 +164,7 @@ pub(crate) trait RootPublishes {
         id: &str,
     ) -> Option<tilo_actions::ResourceSpec>;
     /// An action of the resource `id` as this root publishes it now
-    /// ([`ui_core::widget::resources::PublishesResources::published_action`]), built from the surfaces' own
+    /// ([`ui_app::widget::resources::PublishesResources::published_action`]), built from the surfaces' own
     /// statuses rather than a publication.
     fn published_action(
         &self,
@@ -175,18 +175,18 @@ pub(crate) trait RootPublishes {
         &self,
         doc: &AutoCommit,
         address: &tilo_actions::ActionAddress,
-        changes: &[ui_core::automerge::Patch],
+        changes: &[ui_app::automerge::Patch],
     ) -> Option<serde_json::Value>;
 }
 
 /// The [`SearchSource`] part of a root.
 pub(crate) trait RootSearch {
-    fn search_providers(&self) -> Vec<Box<dyn ui_core::search::SearchProvider>>;
+    fn search_providers(&self) -> Vec<Box<dyn ui_app::search::SearchProvider>>;
     fn search_provider_descriptors(
         &self,
-    ) -> Vec<ui_core::search::capability::SearchProviderDescriptor>;
-    fn search_index_state(&self) -> Option<ui_core::search::index_publication::IndexState>;
-    fn search_index_entries(&self) -> Vec<ui_core::search::index_publication::IndexEntry>;
+    ) -> Vec<ui_app::search::capability::SearchProviderDescriptor>;
+    fn search_index_state(&self) -> Option<ui_app::search::index_publication::IndexState>;
+    fn search_index_entries(&self) -> Vec<ui_app::search::index_publication::IndexEntry>;
     fn activate_search_result(
         &mut self,
         action_id: &str,
@@ -241,7 +241,7 @@ impl tilo_ui_base::widget::component_walk::ComponentBoundary for RootWidget {
 }
 
 impl BoundWidget for RootWidget {
-    fn resource_owners(&self) -> Vec<ui_core::history_mode::HistoryOwner> {
+    fn resource_owners(&self) -> Vec<ui_app::history_mode::HistoryOwner> {
         self.0.resource_owners()
     }
 }
@@ -308,7 +308,7 @@ impl Decorator for RootWidget {
         self.0.take_structure_change()
     }
 
-    fn view_only_scroll(&self, event: &ui_core::winit::event::WindowEvent) -> bool {
+    fn view_only_scroll(&self, event: &ui_app::winit::event::WindowEvent) -> bool {
         self.0.view_only_scroll(event)
     }
 
@@ -319,7 +319,7 @@ impl Decorator for RootWidget {
     fn settle(
         &mut self,
         edits: &mut tilo_ui_base::widget::Edits<'_>,
-        path: &ui_core::automerge::ObjId,
+        path: &ui_app::automerge::ObjId,
     ) {
         self.0.settle(edits, path);
     }
@@ -343,7 +343,7 @@ impl Decorator for RootWidget {
         self.0.needs_redraw()
     }
 
-    fn collect_damage(&self, regions: &mut Vec<ui_core::vello::kurbo::Rect>) {
+    fn collect_damage(&self, regions: &mut Vec<ui_app::vello::kurbo::Rect>) {
         self.0.view().collect_damage(regions);
     }
 
@@ -357,7 +357,7 @@ impl Decorator for RootWidget {
 
     // The save status's deadline is the sync's, and so is the end of the window's wait for
     // its declared documents; the view serves its own.
-    fn serve_deadline(&mut self, now: ui_core::time::Instant) -> bool {
+    fn serve_deadline(&mut self, now: ui_app::time::Instant) -> bool {
         // The window's own deadlines are served by the sync this frame runs; the view's are served
         // by serving it, whatever the window owes beside them.
         let own = self
@@ -371,7 +371,7 @@ impl Decorator for RootWidget {
         own || view
     }
 
-    fn next_wake_deadline(&self) -> Option<ui_core::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<ui_app::time::Instant> {
         self.0
             .view()
             .next_wake_deadline()
@@ -383,7 +383,7 @@ impl Decorator for RootWidget {
 
     fn handle_event(
         &mut self,
-        event: &ui_core::winit::event::WindowEvent,
+        event: &ui_app::winit::event::WindowEvent,
         ctx: &mut tilo_ui_base::widget::EventCtx<'_>,
     ) {
         self.0.view_mut().handle_event(event, ctx);
@@ -398,7 +398,7 @@ impl Decorator for RootWidget {
         self.1.describe(view.accessibility(), view)
     }
 
-    fn synthetic_accessibility_rect(&self, path: &[usize]) -> Option<ui_core::vello::kurbo::Rect> {
+    fn synthetic_accessibility_rect(&self, path: &[usize]) -> Option<ui_app::vello::kurbo::Rect> {
         // Asked once per node without bounds of its own while the tree is
         // built, so describing the whole view here would make a build
         // quadratic in its nodes. With no empty state painted there is
@@ -444,7 +444,7 @@ impl ResourceOperations for RootWidget {
         invocation: tilo_actions::InvocationId,
         cancellation_requested: bool,
         doc: &AutoCommit,
-        path: &ui_core::automerge::ObjId,
+        path: &ui_app::automerge::ObjId,
     ) -> Option<tilo_actions::InvocationUpdate> {
         self.0
             .poll_resource_operation(invocation, cancellation_requested, doc, path)
@@ -454,7 +454,7 @@ impl ResourceOperations for RootWidget {
         &mut self,
         op: &tilo_ui_base::host_operation::ResourceOperation<'_>,
         doc: &mut tilo_ui_base::widget::Edits<'_>,
-        path: &ui_core::automerge::ObjId,
+        path: &ui_app::automerge::ObjId,
     ) -> Result<Option<tilo_ui_base::host_operation::ResourceOperationStart>, String> {
         self.0.start_operation(op, doc, path)
     }
@@ -463,7 +463,7 @@ impl ResourceOperations for RootWidget {
         &mut self,
         op: &ResourceOperation<'_>,
         doc: &mut tilo_ui_base::widget::Edits<'_>,
-        path: &ui_core::automerge::ObjId,
+        path: &ui_app::automerge::ObjId,
     ) -> Result<Option<ResourceOperationStart>, tilo_resource::Refusal> {
         self.0.start_operation_refused(op, doc, path)
     }
@@ -484,7 +484,7 @@ impl AppWidget for RootWidget {
 
     fn device_shell_operation(
         &mut self,
-        operation: &ui_core::floating_surface::DeviceShellOperation,
+        operation: &ui_app::floating_surface::DeviceShellOperation,
     ) -> Result<serde_json::Value, String> {
         self.0.device_shell_operation(operation)
     }
@@ -493,7 +493,7 @@ impl AppWidget for RootWidget {
         self.0.request_device_shell()
     }
 
-    fn take_process_intent(&mut self) -> Option<ui_core::widget::AppProcessIntent> {
+    fn take_process_intent(&mut self) -> Option<ui_app::widget::AppProcessIntent> {
         self.0.take_process_intent()
     }
 
@@ -518,7 +518,7 @@ impl AppWidget for RootWidget {
         self.0.resource_save_status(status)
     }
 
-    fn record_refused(&mut self, refusal: &ui_core::resource::ResourceRefusal) {
+    fn record_refused(&mut self, refusal: &ui_app::resource::ResourceRefusal) {
         self.0.record_refused(refusal);
     }
 
@@ -556,7 +556,7 @@ impl PublishesResources for RootWidget {
         &self,
         presence: Option<&tilo_actions::PresenceId>,
         doc: &AutoCommit,
-    ) -> Option<Vec<ui_core::published::SharedResource>> {
+    ) -> Option<Vec<ui_app::published::SharedResource>> {
         self.0.shared_resources_for(presence, doc)
     }
 
@@ -618,28 +618,28 @@ impl PublishesResources for RootWidget {
         &self,
         doc: &AutoCommit,
         address: &tilo_actions::ActionAddress,
-        changes: &[ui_core::automerge::Patch],
+        changes: &[ui_app::automerge::Patch],
     ) -> Option<serde_json::Value> {
         self.0.document_action_result(doc, address, changes)
     }
 }
 
 impl SearchSource for RootWidget {
-    fn search_providers(&self) -> Vec<Box<dyn ui_core::search::SearchProvider>> {
+    fn search_providers(&self) -> Vec<Box<dyn ui_app::search::SearchProvider>> {
         self.0.search_providers()
     }
 
     fn search_provider_descriptors(
         &self,
-    ) -> Vec<ui_core::search::capability::SearchProviderDescriptor> {
+    ) -> Vec<ui_app::search::capability::SearchProviderDescriptor> {
         self.0.search_provider_descriptors()
     }
 
-    fn search_index_state(&self) -> Option<ui_core::search::index_publication::IndexState> {
+    fn search_index_state(&self) -> Option<ui_app::search::index_publication::IndexState> {
         self.0.search_index_state()
     }
 
-    fn search_index_entries(&self) -> Vec<ui_core::search::index_publication::IndexEntry> {
+    fn search_index_entries(&self) -> Vec<ui_app::search::index_publication::IndexEntry> {
         self.0.search_index_entries()
     }
 

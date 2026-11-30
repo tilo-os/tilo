@@ -36,8 +36,8 @@ fn agent_acting(
 ) -> tilo_actions::SemanticInteraction {
     let mut event = crate::headless::agent_acting(resource, action);
     event.actor = tilo_actions::Acting::agent("scribe", "someone-else");
-    let at = crate::time::now()
-        .checked_sub(crate::time::Duration::from_secs(1))
+    let at = tilo_process_services::time::now()
+        .checked_sub(tilo_process_services::time::Duration::from_secs(1))
         .expect("the clock is later than a second ago");
     driver.update_presence(|presence| presence.apply_interaction_at(event.clone(), at).is_ok());
     event

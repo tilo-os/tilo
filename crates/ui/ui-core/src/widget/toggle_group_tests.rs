@@ -23,7 +23,7 @@ fn a_disabled_strip_takes_no_input() {
 
 #[test]
 fn the_thumb_slides_to_a_clicked_segment_and_lands_on_a_key() {
-    use crate::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     use tilo_ui_base::tokens::MotionSource;
     let theme = Theme::dark();
     let mut g = ToggleGroup::new(
@@ -61,8 +61,8 @@ fn the_thumb_slides_to_a_clicked_segment_and_lands_on_a_key() {
             presence.draw_env(),
         ));
     };
-    let t0 = crate::time::now();
-    let at = |ms: u64| t0 + crate::time::Duration::from_millis(ms);
+    let t0 = tilo_process_services::time::now();
+    let at = |ms: u64| t0 + tilo_process_services::time::Duration::from_millis(ms);
     with_monotonic_time(t0, || paint(&mut g));
     assert!(!g.needs_animation_frame(), "the first paint rests");
     let (first, last) = (g.segment_rects[0], g.segment_rects[2]);
@@ -89,7 +89,7 @@ fn the_thumb_slides_to_a_clicked_segment_and_lands_on_a_key() {
         assert!(
             drawn.x0 > first.x0 && drawn.x0 < last.x0,
             "between the segments: {drawn:?}, first {first:?}, last {last:?}, value now {:?}, target {:?}",
-            g.thumb.get(crate::time::now()),
+            g.thumb.get(tilo_process_services::time::now()),
             g.thumb.target()
         );
     });

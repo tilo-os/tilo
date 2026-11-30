@@ -4,7 +4,7 @@
 //! history, later a signed-op stream) is external, so the widgets can be unit-tested
 //! without touching automerge, Iroh, or the broker.
 
-use tilo_ui::time::SystemTime;
+use tilo_process_services::time::SystemTime;
 
 use collab_types::ArtifactKind;
 use tilo_actions::{ActionContext, ActionFacet};
@@ -421,7 +421,7 @@ pub fn relative_time_changes_at(ts: SystemTime, now: SystemTime) -> Option<Syste
             DAY..172_800 => 172_800,
             _ => (ago / DAY + 1) * DAY,
         };
-        let at = ts.checked_add(tilo_ui::time::Duration::from_secs(ago))?;
+        let at = ts.checked_add(tilo_process_services::time::Duration::from_secs(ago))?;
         if format_relative_time(ts, at) != shown {
             return Some(at);
         }
@@ -432,7 +432,7 @@ pub fn relative_time_changes_at(ts: SystemTime, now: SystemTime) -> Option<Syste
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tilo_ui::time::Duration;
+    use tilo_process_services::time::Duration;
 
     fn entry(op: EntryKind, author: &str, ts_offset_secs: u64) -> HistoryEntry {
         HistoryEntry {
@@ -674,7 +674,7 @@ pub fn author_face(
         _ => [0; 3],
     };
     if [red, green, blue] != [0; 3] {
-        row = row.avatar_colour(tilo_ui::peniko::Color::from_rgb8(red, green, blue));
+        row = row.avatar_colour(vello::peniko::Color::from_rgb8(red, green, blue));
     } else if author.relation == wire::Relation::Software {
         row = row.avatar_hue(tilo_ui_base::tokens::colors::PresenceHue::of_agent(
             &author.name,

@@ -62,7 +62,9 @@ impl LegacyAppearance {
         let text = serde_json::Value::Object(settings_store::load()).to_string();
         Self::from_settings_text(
             &text,
-            ui::process::environment().accessibility.reduce_motion,
+            tilo_process_services::process::environment()
+                .accessibility
+                .reduce_motion,
         )
     }
 

@@ -78,7 +78,7 @@ it as a window, a web page or in a session.
 
 ```rust
 use tilo_ui_charts::*;
-# use tilo_ui::vello::peniko::Color;
+# use vello::peniko::Color;
 # let accent = Color::from_rgb8(0x3B, 0x82, 0xF6);
 # let warning = Color::from_rgb8(0x3B, 0x82, 0xF6);
 
@@ -265,7 +265,7 @@ the chart.
 
 ```rust
 # use tilo_ui_charts::*;
-# use tilo_ui::vello::peniko::Color;
+# use vello::peniko::Color;
 # let blue = Color::from_rgb8(0x3B, 0x82, 0xF6);
 # let amber = Color::from_rgb8(0x3B, 0x82, 0xF6);
 # let gray = Color::from_rgb8(0x3B, 0x82, 0xF6);
@@ -294,7 +294,7 @@ Callers do not need to calculate bins, quartiles, outliers or density curves:
 
 ```rust
 # use tilo_ui_charts::*;
-# use tilo_ui::vello::peniko::Color;
+# use vello::peniko::Color;
 # let accent = Color::from_rgb8(0x3B, 0x82, 0xF6);
 # let blue = Color::from_rgb8(0x3B, 0x82, 0xF6);
 # let green = Color::from_rgb8(0x3B, 0x82, 0xF6);

@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use winit::event::{MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::window::WindowId;
 
-use crate::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 
 /// How many refreshes without a frame before input goes on without one.
 const REFRESHES_WITHOUT_A_FRAME: u32 = 4;
@@ -191,19 +191,24 @@ mod tests {
     /// Everything that may go now, in order, as wheel distances (`None`: not a wheel).
     fn routed(backlog: &mut InputBacklog, wake_ends: bool) -> Vec<Option<f64>> {
         let mut out = Vec::new();
-        backlog.route(Duration::MAX, wake_ends, crate::time::now, |_, event, _| {
-            out.push(match event {
-                WindowEvent::MouseWheel {
-                    delta: MouseScrollDelta::PixelDelta(at),
-                    ..
-                } => Some(at.y),
-                WindowEvent::MouseWheel {
-                    delta: MouseScrollDelta::LineDelta(_, y),
-                    ..
-                } => Some(f64::from(y)),
-                _ => None,
-            });
-        });
+        backlog.route(
+            Duration::MAX,
+            wake_ends,
+            tilo_process_services::time::now,
+            |_, event, _| {
+                out.push(match event {
+                    WindowEvent::MouseWheel {
+                        delta: MouseScrollDelta::PixelDelta(at),
+                        ..
+                    } => Some(at.y),
+                    WindowEvent::MouseWheel {
+                        delta: MouseScrollDelta::LineDelta(_, y),
+                        ..
+                    } => Some(f64::from(y)),
+                    _ => None,
+                });
+            },
+        );
         out
     }
 
@@ -253,7 +258,7 @@ mod tests {
         // a display that does not send that frame's callback robs them of
         // the answer, so the host may paint it without one.
         {
-            let start = crate::time::now();
+            let start = tilo_process_services::time::now();
             let clock = Cell::new(start);
             let mut backlog = InputBacklog::default();
             assert!(!backlog.answered_since_frame(), "nothing typed yet");
@@ -290,7 +295,7 @@ mod tests {
             // Each key costs the app a millisecond: the platform delivers them faster than that.
             let per_event = Duration::from_millis(1);
             let budget = Duration::from_millis(16);
-            let start = crate::time::now();
+            let start = tilo_process_services::time::now();
             let clock = Cell::new(start);
             let now = || clock.get();
             let frame = RefCell::new(Driver::for_root(

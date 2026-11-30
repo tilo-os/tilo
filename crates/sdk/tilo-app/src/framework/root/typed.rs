@@ -16,7 +16,7 @@ use std::rc::Rc;
 use tilo_resource::items::{ChildrenParts, ItemAction, ItemChildVisitor, ItemCollection};
 use tilo_resource::{ActionDecl, ModelError, Resource, ScopeDecl, SearchEntry};
 use tilo_ui_base::host_operation::{ResourceOperation, ResourceOperationStart};
-use ui_core::automerge::AutoCommit;
+use ui_app::automerge::AutoCommit;
 
 use super::super::dispatch::Dispatcher;
 use super::super::effect::Effects;
@@ -202,14 +202,14 @@ pub(crate) trait TypedRoot {
     /// ([`historical_content`](super::super::preview::historical_content)).
     ///
     /// # Errors
-    /// The [`HistoricalGap`](ui_core::history_mode::HistoricalGap) to show:
+    /// The [`HistoricalGap`](ui_app::history_mode::HistoricalGap) to show:
     /// the version does not read as the type, or the type has nothing to
     /// show.
     fn historical_content(
         &self,
         frozen: &AutoCommit,
         item: Option<&str>,
-    ) -> Result<serde_json::Value, ui_core::history_mode::HistoricalGap>;
+    ) -> Result<serde_json::Value, ui_app::history_mode::HistoricalGap>;
 
     /// [`tilo_resource::child_by_id`] of `state`.
     fn child(
@@ -224,7 +224,7 @@ pub(crate) trait TypedRoot {
         &self,
         doc: &AutoCommit,
         action: &str,
-        changes: &[ui_core::automerge::Patch],
+        changes: &[ui_app::automerge::Patch],
     ) -> Option<serde_json::Value>;
 
     /// [`Resource::search`] of `state`.
@@ -575,7 +575,7 @@ impl<R: Resource> TypedRoot for Typed<R> {
         &self,
         frozen: &AutoCommit,
         item: Option<&str>,
-    ) -> Result<serde_json::Value, ui_core::history_mode::HistoricalGap> {
+    ) -> Result<serde_json::Value, ui_app::history_mode::HistoricalGap> {
         super::super::preview::historical_content::<R>(frozen, item)
     }
 
@@ -592,7 +592,7 @@ impl<R: Resource> TypedRoot for Typed<R> {
         &self,
         doc: &AutoCommit,
         action: &str,
-        changes: &[ui_core::automerge::Patch],
+        changes: &[ui_app::automerge::Patch],
     ) -> Option<serde_json::Value> {
         R::answer(doc, action, changes)
     }

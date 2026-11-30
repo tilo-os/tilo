@@ -32,7 +32,6 @@ fn widget_crate_srcs() -> [PathBuf; 21] {
         ui.join("ui-conversation/src"),
         ui.join("ui-keypad/src"),
         ui.join("ui-timeline/src"),
-        ui.join("ui-capture/src"),
         ui.join("ui-video/src"),
         ui.join("ui-secret/src"),
         ui.join("ui-search/src"),
@@ -119,7 +118,7 @@ tilo_test_env::scenario! {
             "{} public app-facing widget(s) are neither reachable from tilolang as `ui.<Name>` nor \
          listed with a reason in crates/ui/ui-core/src/component/not_yet_described.txt: {}. \
          Describe each widget (`#[derive(Component)]` props and `impl Described`, see \
-         `tilo_ui::component`) so every app can place it from a view, or say where it is \
+         `tilo_ui_base::component`) so every app can place it from a view, or say where it is \
          declared why a view never places it (`#[not_a_component(kind, \"why\")]`).",
             unaccounted.len(),
             unaccounted.join(", ")

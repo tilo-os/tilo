@@ -706,32 +706,43 @@ fn labelled<'a>(node: &'a UiNode, label: &str) -> Vec<&'a UiNode> {
 
 /// The wall clock at `hour:minute:second` on `day` of 2026, in the zone this process reads as
 /// the person's.
-fn local(month: i8, day: i8, (hour, minute, second): (i8, i8, i8)) -> ui::time::SystemTime {
+fn local(
+    month: i8,
+    day: i8,
+    (hour, minute, second): (i8, i8, i8),
+) -> tilo_process_services::time::SystemTime {
     let at = ui::clock::instant_of(jiff::civil::date(2026, month, day).at(hour, minute, second, 0))
         .expect("the time exists where the person is");
     let ms = u64::try_from(at.as_millisecond()).expect("after 1970");
-    ui::time::UNIX_EPOCH
-        .checked_add(ui::time::Duration::from_millis(ms))
+    tilo_process_services::time::UNIX_EPOCH
+        .checked_add(tilo_process_services::time::Duration::from_millis(ms))
         .expect("the clock reaches it")
 }
 
 /// The wall clock at `hour:minute:second` on `day` of 2026, in UTC: what a document names, such as
 /// the moment a conversation is snoozed until.
-fn utc(month: i8, day: i8, (hour, minute, second): (i8, i8, i8)) -> ui::time::SystemTime {
+fn utc(
+    month: i8,
+    day: i8,
+    (hour, minute, second): (i8, i8, i8),
+) -> tilo_process_services::time::SystemTime {
     let at = jiff::civil::date(2026, month, day)
         .at(hour, minute, second, 0)
         .to_zoned(jiff::tz::TimeZone::UTC)
         .expect("the time exists")
         .timestamp();
     let ms = u64::try_from(at.as_millisecond()).expect("after 1970");
-    ui::time::UNIX_EPOCH
-        .checked_add(ui::time::Duration::from_millis(ms))
+    tilo_process_services::time::UNIX_EPOCH
+        .checked_add(tilo_process_services::time::Duration::from_millis(ms))
         .expect("the clock reaches it")
 }
 
 /// A Mail window pinned to a fixed wall clock, synced, as a test reads a snooze's moment.
-fn window_at(at: ui::time::SystemTime, servers: &Servers) -> (MailConnector, Session) {
-    ui::time::testing::with_wall(at, || {
+fn window_at(
+    at: tilo_process_services::time::SystemTime,
+    servers: &Servers,
+) -> (MailConnector, Session) {
+    tilo_process_services::time::testing::with_wall(at, || {
         let (connector, mut session) = window_of(account(servers));
         synced(&mut session);
         (connector, session)
@@ -2227,7 +2238,7 @@ fn all_inboxes_lists_every_accounts_inbox_in_one_list() {
 // comes back then with no window open.
 #[test]
 fn snoozing_takes_a_conversation_out_of_the_inbox_until_its_moment() {
-    use ui::time::testing::with_wall;
+    use tilo_process_services::time::testing::with_wall;
     let _settled = ui::motion::testing::settled();
     let servers = servers();
     let (_connector, mut session) = window_at(local(6, 30, (10, 0, 0)), &servers);
@@ -2387,7 +2398,7 @@ fn marking_all_read_reads_every_conversation_and_reaches_the_server() {
 // and until it goes it can be cancelled and is a draft again.
 #[test]
 fn a_message_sent_later_waits_for_its_moment_and_is_cancelled_before_it() {
-    use ui::time::testing::with_wall;
+    use tilo_process_services::time::testing::with_wall;
     let _settled = ui::motion::testing::settled();
     let servers = servers();
     let (_connector, mut session) = window_at(local(6, 30, (10, 0, 0)), &servers);

@@ -1,11 +1,8 @@
 //! The toolkit's widgets above its base: each one's module, and what it exports.
 
-#[allow(
-    unused_imports,
-    clippy::wildcard_imports,
-    reason = "the base's widget contract, for the widgets declared here"
-)]
-pub use tilo_ui_base::widget::*;
+/// The widget defaults a submodule reaches as `super::defaults`.
+pub(crate) use tilo_ui_base::widget::defaults;
+
 #[cfg(feature = "model")]
 pub mod collaborative;
 #[cfg(feature = "model")]
@@ -77,7 +74,7 @@ pub use {
     slider::Slider, slider::SliderFace, slider::SliderProps, slider::SliderTouch,
     slider::SliderTouchStep, slider::paint_held_readout,
 };
-mod editable_label;
+pub mod editable_label;
 pub use {
     editable_label::EditOutcome, editable_label::EditableLabel, editable_label::EditableLabelProps,
 };
@@ -152,8 +149,6 @@ pub use {
     attached::HoverToolbarProps, attached::MenuPart, attached::MenuSeparatorProps,
     attached::SwipeProps, attached::menu_items,
 };
-mod pacer;
-pub use pacer::Pacer;
 pub mod data_table;
 pub mod sheet;
 pub(crate) mod sheet_component;
@@ -243,7 +238,7 @@ pub use {
 pub mod stroke_preview;
 pub use {
     stroke_preview::BrushCharacter, stroke_preview::StrokePreview,
-    stroke_preview::StrokePreviewFace, stroke_preview::StrokePreviewProps,
+    stroke_preview::StrokePreviewProps,
 };
 pub mod paint_surface;
 pub use {paint_surface::PaintSurface, paint_surface::PaintSurfaceProps};
@@ -383,12 +378,6 @@ pub use {
     section::SectionHeaderFace, section::SectionProps, section::StatusLine,
     section::StatusLineProps, section::band_height, section::heading_count,
 };
-pub mod selection_handles;
-pub use {
-    selection_handles::Handle as SelectionHandle, selection_handles::SelectionHandles,
-    selection_handles::TextGrip, selection_handles::TextGrips,
-};
-pub mod name_field;
 pub mod qr;
 mod qr_component;
 pub use qr::QrWidget;

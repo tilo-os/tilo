@@ -292,17 +292,17 @@ tilo_test_env::scenario! {
     // A handler reads the document it answers about, now and at a past
     // version, and the document is back with its owner once it answered.
     {
-        use ui_core::automerge::{ReadDoc, transaction::Transactable};
+        use ui_app::automerge::{ReadDoc, transaction::Transactable};
         let mut runner = runner();
         let mut doc = tilo_resource::Doc::new();
-        doc.put(ui_core::automerge::ROOT, "count", 1_i64).unwrap();
+        doc.put(ui_app::automerge::ROOT, "count", 1_i64).unwrap();
         let first = tilo_resource::history::commit_stamped(&mut doc).unwrap();
-        doc.put(ui_core::automerge::ROOT, "count", 2_i64).unwrap();
+        doc.put(ui_app::automerge::ROOT, "count", 2_i64).unwrap();
         tilo_resource::history::commit_stamped(&mut doc);
         let payload = payload(&Work::Ping);
         let op = effect_op(InvocationId::new(), &payload);
         let count = |doc: &tilo_resource::Doc| {
-            doc.get(ui_core::automerge::ROOT, "count")
+            doc.get(ui_app::automerge::ROOT, "count")
                 .unwrap()
                 .and_then(|(value, _)| value.as_i64())
         };
@@ -434,12 +434,12 @@ fn payload(effect: &Work) -> Vec<u8> {
 /// and the requests it made.
 fn opener() -> (
     super::super::OpenHere,
-    Rc<RefCell<Vec<ui_core::application::ReplacementOutcome>>>,
+    Rc<RefCell<Vec<ui_app::application::ReplacementOutcome>>>,
 ) {
     let asked = Rc::new(RefCell::new(Vec::new()));
     let requests = Rc::clone(&asked);
     let opener = super::super::OpenHere::new(move |_| {
-        let outcome = ui_core::application::ReplacementOutcome::default();
+        let outcome = ui_app::application::ReplacementOutcome::default();
         requests.borrow_mut().push(outcome.clone());
         outcome
     });

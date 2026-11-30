@@ -36,7 +36,7 @@ pub fn framed(window: &mut Driver) -> bool {
         return false;
     }
     if let Some(due) = schedule.next_wake_deadline {
-        std::thread::sleep(due.saturating_duration_since(ui::time::now()));
+        std::thread::sleep(due.saturating_duration_since(tilo_process_services::time::now()));
     }
     true
 }

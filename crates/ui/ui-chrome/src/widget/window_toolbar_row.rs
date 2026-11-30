@@ -43,11 +43,7 @@ use paint::shows_on;
 #[cfg(test)]
 use tilo_ui::widget::location_label::edited_word;
 use tilo_ui::{widget::location_label::LocationLabel, widget::location_label::trailing_word};
-use tilo_ui::{
-    widget::picker_face::LOCATION_ICON_PX, widget::picker_face::LocationLift,
-    widget::picker_face::PickerText, widget::picker_face::paint_picker,
-    widget::picker_face::picker_width,
-};
+use tilo_ui::{widget::picker_face::LOCATION_ICON_PX, widget::picker_face::LocationLift, widget::picker_face::PickerText, widget::picker_face::paint_picker, widget::picker_face::picker_width};
 
 pub const SIDEBAR_TARGET: &str = "window-toolbar-sidebar";
 pub const BACK_TARGET: &str = "window-toolbar-back";

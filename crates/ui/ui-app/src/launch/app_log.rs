@@ -10,7 +10,7 @@
 /// The launch-latency line a window on a desktop that is not Tilo's says of its own first frame
 /// (`tilo_startup_metrics::own_first_present`) is kept as well.
 pub(super) fn init_app_log() {
-    let environment = crate::process::environment();
+    let environment = tilo_process_services::process::environment();
     let prefix = app_log_prefix(
         environment
             .identity

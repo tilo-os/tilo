@@ -67,7 +67,7 @@ tilo_test_env::scenario! {
             author: crate::widget::HistoryAuthor::new("Device", 0.0, "cd34"),
             entry_kind: crate::widget::EntryKind::Text,
             artifact_kind: collab_types::ArtifactKind::File,
-            timestamp: tilo_ui::time::SystemTime::UNIX_EPOCH,
+            timestamp: tilo_process_services::time::SystemTime::UNIX_EPOCH,
             summary: summary.into(),
             text_delta: None,
             diff_payload: None,

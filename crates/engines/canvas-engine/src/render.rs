@@ -13,17 +13,17 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tilo_ui_base::num::f32_of_f64;
 
-use tilo_ui::vello::Scene;
-use tilo_ui::vello::kurbo::{Affine, BezPath, Cap, Join, PathEl, Point, Rect, Shape as _, Stroke};
-use tilo_ui::vello::peniko::{
-    BlendMode, Color, ColorStop, Compose, Extend, Fill, Gradient as PenikoGradient, ImageBrush,
-    ImageData, Mix,
-};
 use tilo_ui_base::TextRenderer;
 use tilo_wet_media::{
     Blend, Canvas, ColourField, Engines, FieldKind, Fill as WetFill, Heightfield, LayerPainter,
     Mark as WetMark, Painted, Pigment, Settings, Stroke as WetStroke, StrokePoint as WetPoint,
     Texture,
+};
+use vello::Scene;
+use vello::kurbo::{Affine, BezPath, Cap, Join, PathEl, Point, Rect, Shape as _, Stroke};
+use vello::peniko::{
+    BlendMode, Color, ColorStop, Compose, Extend, Fill, Gradient as PenikoGradient, ImageBrush,
+    ImageData, Mix,
 };
 
 use crate::adjust::Grade;
@@ -1207,7 +1207,7 @@ fn draw_picture(
     };
     let mut brush = ImageBrush::new(image).with_alpha(f32_of_f64(mark.style.opacity()));
     if mark.style.pixelated {
-        brush = brush.with_quality(tilo_ui::vello::peniko::ImageQuality::Low);
+        brush = brush.with_quality(vello::peniko::ImageQuality::Low);
     }
     let to_frame = placement.picture_to_local(size) * Affine::scale(step);
     let vignetted = mark
@@ -1291,7 +1291,7 @@ pub fn selection_outline(scene: &mut Scene, path: &BezPath, width: f64, phase: f
 
 fn contours(path: &BezPath, to_cells: Affine) -> Vec<Vec<(f32, f32)>> {
     let mut contours: Vec<Vec<(f32, f32)>> = Vec::new();
-    tilo_ui::vello::kurbo::flatten(to_cells * path.clone(), 0.25, |element| match element {
+    vello::kurbo::flatten(to_cells * path.clone(), 0.25, |element| match element {
         PathEl::MoveTo(at) => contours.push(vec![(f32_of_f64(at.x), f32_of_f64(at.y))]),
         PathEl::LineTo(at) => {
             if let Some(contour) = contours.last_mut() {
@@ -2055,7 +2055,7 @@ fn draw_feathered(
     let style = &mark.style;
     let closed = mark.shape.closed() || matches!(mark.shape, Shape::Stroke { .. });
     let named = |value: Option<&str>| value.and_then(|value| colour(value, palette));
-    let brush: Option<tilo_ui::vello::peniko::Brush> = if closed {
+    let brush: Option<vello::peniko::Brush> = if closed {
         style
             .gradient
             .as_ref()
@@ -2109,7 +2109,7 @@ fn draw_inner_shadow(
     // silhouette cut out of it, offset; its soft edge reaches inward.
     let margin = shadow.blur + dx.abs() + dy.abs() + 4.0;
     let around = {
-        use tilo_ui::vello::kurbo::Shape as _;
+        use vello::kurbo::Shape as _;
         let mut around = path.bounding_box().inflate(margin, margin).to_path(0.1);
         around.extend(path.iter());
         around
@@ -2149,7 +2149,7 @@ const SHADOW_RINGS: u16 = 10;
 fn soft_paint(
     scene: &mut Scene,
     at: Affine,
-    brush: &tilo_ui::vello::peniko::Brush,
+    brush: &vello::peniko::Brush,
     path: &BezPath,
     (filled, line): (bool, f64),
     soft: f64,
@@ -2175,7 +2175,7 @@ fn soft_paint(
         return;
     }
     let outside = {
-        use tilo_ui::vello::kurbo::Shape as _;
+        use vello::kurbo::Shape as _;
         let mut outside = path
             .bounding_box()
             .inflate(soft + 4.0, soft + 4.0)
@@ -2382,7 +2382,7 @@ fn on_path<'a>(
     align: Option<&str>,
 ) -> Vec<(BezPath, &'a tilo_ui_base::GlyphOutline)> {
     let mut points: Vec<Point> = Vec::new();
-    tilo_ui::vello::kurbo::flatten(path.iter(), 0.1, |element| match element {
+    vello::kurbo::flatten(path.iter(), 0.1, |element| match element {
         PathEl::MoveTo(at) if points.is_empty() => points.push(at),
         PathEl::MoveTo(at) | PathEl::LineTo(at) => points.push(at),
         _ => {}
@@ -2623,7 +2623,7 @@ fn draw_grid(
             transform,
             line,
             None,
-            &tilo_ui::vello::kurbo::Line::new((at, view.y0), (at, view.y1)),
+            &vello::kurbo::Line::new((at, view.y0), (at, view.y1)),
         );
         tag(scene, text, at + pixel * 2.0, view.y0 + pixel, at);
     }
@@ -2633,7 +2633,7 @@ fn draw_grid(
             transform,
             line,
             None,
-            &tilo_ui::vello::kurbo::Line::new((view.x0, at), (view.x1, at)),
+            &vello::kurbo::Line::new((view.x0, at), (view.x1, at)),
         );
         if at > view.y0 + pixel * 16.0 {
             tag(scene, text, view.x0 + pixel * 2.0, at + pixel, at);

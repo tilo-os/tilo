@@ -18,9 +18,9 @@
 mod support;
 
 use support::{invoke, open_with, settle};
+use tilo_process_services::time::Instant;
 use tilolang_tilo::runtime::Value;
 use ui::rt::thread_cpu_time;
-use ui::time::Instant;
 
 /// The person's window: their screen's own size, as Settings opens on a laptop.
 const WINDOW: (u32, u32) = (1472, 920);

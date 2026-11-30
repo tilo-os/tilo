@@ -656,18 +656,18 @@ impl Drawing {
     }
 
     /// Whether a number is still on its way to the latest reading.
-    fn is_moving(&self, now: tilo_ui::time::Instant) -> bool {
+    fn is_moving(&self, now: tilo_process_services::time::Instant) -> bool {
         self.moving.iter().any(|number| number.is_moving(now))
     }
 
     /// The shapes as drawn at `now`: on their way while a reading moves, else as they are.
     #[doc(hidden)]
     #[must_use]
-    pub fn drawn_at(&self, now: tilo_ui::time::Instant) -> Vec<Shape> {
+    pub fn drawn_at(&self, now: tilo_process_services::time::Instant) -> Vec<Shape> {
         self.shapes_at(now).unwrap_or_else(|| self.shapes.clone())
     }
 
-    fn shapes_at(&self, now: tilo_ui::time::Instant) -> Option<Vec<Shape>> {
+    fn shapes_at(&self, now: tilo_process_services::time::Instant) -> Option<Vec<Shape>> {
         if !self.is_moving(now) {
             return None;
         }

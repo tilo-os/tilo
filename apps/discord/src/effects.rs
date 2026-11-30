@@ -363,7 +363,7 @@ pub fn answer(effect: DiscordEffect, cx: &mut EffectCx<Guild>) -> EffectAnswer {
 }
 
 fn set_bot_token(token: &str) -> EffectAnswer {
-    let store = ui::secrets::SecretStore::for_app(crate::APP_ID);
+    let store = tilo_process_services::secrets::SecretStore::for_app(crate::APP_ID);
     crate::token::store_token(&store, token).map_err(|error| error.to_string())?;
     Ok(Effected::done())
 }

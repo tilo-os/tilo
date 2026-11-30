@@ -304,7 +304,7 @@ impl Shared {
         self.target.set(f64::from(environment.minimum_target()));
     }
 
-    fn follow_song(&self, theme: &Theme, now: crate::time::Instant) {
+    fn follow_song(&self, theme: &Theme, now: tilo_process_services::time::Instant) {
         let song = song_of(&self.state.borrow());
         self.song.borrow_mut().show(&song, theme.motion(), now);
     }

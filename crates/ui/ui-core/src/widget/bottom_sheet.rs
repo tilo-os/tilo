@@ -1,7 +1,7 @@
 //! A sheet up from the foot of a narrow window: where an inspector stands when the window is too small
 //! for it beside the content.
 
-use crate::time::Instant;
+use tilo_process_services::time::Instant;
 
 use vello::Scene;
 use vello::kurbo::{Affine, Point, Rect, RoundedRect};
@@ -428,7 +428,7 @@ impl BottomSheet {
         self.pos.snap(self.drawn);
         self.focused = touch.is_none();
         let mut path = super::finger_path::FingerPath::default();
-        path.push(crate::time::now(), 0.0);
+        path.push(tilo_process_services::time::now(), 0.0);
         self.drag = Some(Drag {
             from_y: y,
             from_height,
@@ -442,7 +442,8 @@ impl BottomSheet {
         let Some(drag) = self.drag.as_mut() else {
             return SheetInput::Ignored;
         };
-        drag.path.push(crate::time::now(), drag.from_y - y);
+        drag.path
+            .push(tilo_process_services::time::now(), drag.from_y - y);
         let slop = f64::from(tilo_ui_base::tokens::Metrics::BASE.click_slop);
         drag.moved |= (y - drag.from_y).abs() > slop;
         if !drag.moved {
@@ -465,7 +466,9 @@ impl BottomSheet {
             return SheetInput::Taken { moved };
         }
         let height = self.frame.height_at(self.drawn);
-        let speed = drag.path.release_velocity(crate::time::now());
+        let speed = drag
+            .path
+            .release_velocity(tilo_process_services::time::now());
         let rest = Snap::rest_for(height, speed, motion);
         let heights = self.frame.heights();
         let landed = Snap::nearest(heights, rest).unwrap_or(height);

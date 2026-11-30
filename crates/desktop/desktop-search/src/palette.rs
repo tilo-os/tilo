@@ -257,7 +257,8 @@ impl Sources {
 /// [`DesktopSearch::refresh`] until it does. A host that draws only what asks
 /// for a frame schedules one at this pace for as long as
 /// [`DesktopSearch::waiting`] holds.
-pub const ANSWER_POLL: ui::time::Duration = ui::time::Duration::from_millis(50);
+pub const ANSWER_POLL: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_millis(50);
 
 pub struct DesktopSearch {
     palette: ActionPalette,

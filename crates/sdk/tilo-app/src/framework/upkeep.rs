@@ -10,7 +10,7 @@
 
 use ::collaboration::CollabEvent;
 use ::collaboration::CollabRequest;
-use ui_core::application_view::{
+use ui_app::application_view::{
     ApplicationFocusRestore, ApplicationLocalView, ApplicationViewState,
 };
 
@@ -19,9 +19,9 @@ use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{
     widget::AppModel, widget::Decorator, widget::Element, widget::ModelPath, widget::Widget,
 };
-use ui_core::time::Instant;
-use ui_core::view::ThawError;
-use ui_core::widget::Collaborative;
+use ui_app::time::Instant;
+use ui_app::view::ThawError;
+use ui_app::widget::Collaborative;
 
 type Hook = Box<dyn FnMut()>;
 type Ask = Box<dyn Fn() -> bool>;
@@ -306,7 +306,7 @@ impl ApplicationViewState for Kept {
     fn restore_application_view(
         &mut self,
         local: &ApplicationLocalView,
-        _doc: &ui_core::automerge::AutoCommit,
+        _doc: &ui_app::automerge::AutoCommit,
     ) -> Result<ApplicationFocusRestore, ThawError> {
         let view = self
             .upkeep

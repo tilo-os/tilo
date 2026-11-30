@@ -3166,7 +3166,7 @@ mod tests {
     /// every run.
     fn at_capture_day<T>(test: impl FnOnce() -> T) -> T {
         let at = tilo_ui_base::clock::capture_wall().expect("the capture day exists");
-        ui::time::testing::with_wall(at, test)
+        tilo_process_services::time::testing::with_wall(at, test)
     }
 
     /// What a view's patches changed is drawn again where it stands, and the tree drawn so is the

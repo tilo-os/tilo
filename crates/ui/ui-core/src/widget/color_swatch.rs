@@ -1083,9 +1083,9 @@ mod tests {
                 Rect::new(40.0, 0.0, 72.0, 32.0),
             );
             picker.swatch_rects = vec![first, second];
-            use crate::time::testing::with_monotonic_time;
-            let t0 = crate::time::now();
-            let at = |ms: u64| t0 + crate::time::Duration::from_millis(ms);
+            use tilo_process_services::time::testing::with_monotonic_time;
+            let t0 = tilo_process_services::time::now();
+            let at = |ms: u64| t0 + tilo_process_services::time::Duration::from_millis(ms);
             with_monotonic_time(t0, || {
                 assert_eq!(picker.follow_ring(motion), None, "the first ring is placed, not slid");
                 tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);

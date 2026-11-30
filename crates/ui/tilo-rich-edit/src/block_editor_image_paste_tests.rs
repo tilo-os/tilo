@@ -25,12 +25,12 @@ fn ctrl_v(editor: &mut BlockEditor, doc: &mut AutoCommit) -> bool {
     handled
 }
 
-fn screenshot() -> ui::clipboard::ClipboardImage {
+fn screenshot() -> tilo_process_services::clipboard::ClipboardImage {
     let mut bytes = std::io::Cursor::new(Vec::new());
     image::RgbaImage::from_pixel(3, 2, image::Rgba([10, 20, 30, 255]))
         .write_to(&mut bytes, image::ImageFormat::Png)
         .unwrap();
-    ui::clipboard::ClipboardImage {
+    tilo_process_services::clipboard::ClipboardImage {
         mime: "image/png",
         bytes: bytes.into_inner(),
     }
@@ -39,8 +39,8 @@ fn screenshot() -> ui::clipboard::ClipboardImage {
 #[test]
 fn ctrl_v_hands_a_copied_image_to_the_host() {
     fn in_prose_the_image_goes_to_the_host_and_the_text_stays() {
-        let (services, recorder) = ui::process::ProcessServices::recording();
-        let _host = ui::process::enter(&services);
+        let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+        let _host = tilo_process_services::process::enter(&services);
         recorder.copy_image_elsewhere(screenshot());
         let mut editor = BlockEditor::new();
         editor.set_blocks(vec![Block::paragraph("caption")]);
@@ -53,8 +53,8 @@ fn ctrl_v_hands_a_copied_image_to_the_host() {
     }
 
     fn a_semantic_paste_does_the_same() {
-        let (services, recorder) = ui::process::ProcessServices::recording();
-        let _host = ui::process::enter(&services);
+        let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+        let _host = tilo_process_services::process::enter(&services);
         recorder.copy_image_elsewhere(screenshot());
         let mut editor = BlockEditor::new();
         editor.set_blocks(vec![Block::paragraph("caption")]);
@@ -64,8 +64,8 @@ fn ctrl_v_hands_a_copied_image_to_the_host() {
     }
 
     fn code_takes_text_not_images() {
-        let (services, recorder) = ui::process::ProcessServices::recording();
-        let _host = ui::process::enter(&services);
+        let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+        let _host = tilo_process_services::process::enter(&services);
         recorder.copy_image_elsewhere(screenshot());
         let mut editor = BlockEditor::new();
         editor.set_blocks(vec![Block::code_block(None, "x = 1")]);
@@ -76,8 +76,8 @@ fn ctrl_v_hands_a_copied_image_to_the_host() {
     }
 
     fn copied_text_pastes_as_text() {
-        let (services, recorder) = ui::process::ProcessServices::recording();
-        let _host = ui::process::enter(&services);
+        let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+        let _host = tilo_process_services::process::enter(&services);
         recorder.copy_image_elsewhere(screenshot());
         tilo_ui_base::clipboard_copy(" more");
         let mut editor = BlockEditor::new();
@@ -116,8 +116,8 @@ fn a_host_that_keeps_pictures_gets_the_picture_at_the_caret() {
     }
 
     fn the_picture_goes_in_at_the_caret_as_one_edit() {
-        let (services, recorder) = ui::process::ProcessServices::recording();
-        let _host = ui::process::enter(&services);
+        let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+        let _host = tilo_process_services::process::enter(&services);
         recorder.copy_image_elsewhere(screenshot());
         let picture = screenshot();
         let mut editor = BlockEditor::new();
@@ -150,8 +150,8 @@ fn a_host_that_keeps_pictures_gets_the_picture_at_the_caret() {
     }
 
     fn a_picture_dropped_on_the_editor_goes_in_the_same_way() {
-        let (services, _recorder) = ui::process::ProcessServices::recording();
-        let _host = ui::process::enter(&services);
+        let (services, _recorder) = tilo_process_services::process::ProcessServices::recording();
+        let _host = tilo_process_services::process::enter(&services);
         let mut editor = BlockEditor::new();
         editor.set_blocks(vec![Block::paragraph("caption")]);
         editor.focus_block(0, CursorPlacement::End);
@@ -191,8 +191,8 @@ fn a_pasted_picture_names_itself_as_one_gesture_with_its_edit() {
             address: "tilo-blob://pixels".to_owned(),
         })
     }
-    let (services, recorder) = ui::process::ProcessServices::recording();
-    let _host = ui::process::enter(&services);
+    let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+    let _host = tilo_process_services::process::enter(&services);
     recorder.copy_image_elsewhere(screenshot());
     let queue = tilo_ui_base::Intents::<tilo_ui_base::component::Fired>::default();
     let mut editor = BlockEditor::from_props(
@@ -249,8 +249,8 @@ fn a_picture_the_editor_refuses_is_said_why() {
         Err(ui::pictures::PictureRefusal::TooLarge)
     }
 
-    let (services, recorder) = ui::process::ProcessServices::recording();
-    let _host = ui::process::enter(&services);
+    let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+    let _host = tilo_process_services::process::enter(&services);
     recorder.copy_image_elsewhere(screenshot());
     let mut editor = BlockEditor::new();
     editor.set_blocks(vec![Block::paragraph("caption")]);

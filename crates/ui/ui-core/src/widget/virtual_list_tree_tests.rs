@@ -220,7 +220,7 @@ tilo_test_env::scenario! {
         let _ = super::test_support::lay_out(&mut list, 300.0);
         list.reorder = tilo_ui_base::reorder::ReorderController::new()
             .with_drag_threshold(0.0)
-            .with_hover_expand_delay(crate::time::Duration::ZERO);
+            .with_hover_expand_delay(tilo_process_services::time::Duration::ZERO);
 
         send(
             &mut list,

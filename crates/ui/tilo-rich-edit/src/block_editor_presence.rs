@@ -26,7 +26,7 @@ impl BlockEditor {
         let line = &b.line;
         let brect = line.get_rect();
         let text_right = brect.x1 - line.text_inset(ctx.theme);
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         for (user, range, alpha) in ctx.presence.typing_marks_for_key(&key, now) {
             if self.local_author.as_ref() == Some(&user) {
                 continue;

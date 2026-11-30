@@ -109,17 +109,17 @@ fn a_pin_moved_by_the_person_glides_to_its_new_place_and_then_rests() {
     );
     let start = map.test_placed().borrow().get("one").map(|p| {
         p.movement()
-            .sampled_after(tilo_ui_app::time::Duration::ZERO)
+            .sampled_after(tilo_process_services::time::Duration::ZERO)
             .0
     });
     let mid = map.test_placed().borrow().get("one").map(|p| {
         p.movement()
-            .sampled_after(tilo_ui_app::time::Duration::from_millis(80))
+            .sampled_after(tilo_process_services::time::Duration::from_millis(80))
             .0
     });
     let arrived = map.test_placed().borrow().get("one").map(|p| {
         p.movement()
-            .sampled_after(tilo_ui_app::time::Duration::from_secs(3))
+            .sampled_after(tilo_process_services::time::Duration::from_secs(3))
             .0
     });
     assert!(
@@ -135,7 +135,7 @@ fn a_pin_moved_by_the_person_glides_to_its_new_place_and_then_rests() {
         "it arrives: {arrived:?}"
     );
     assert!(
-        !map.test_pins_moving(now + tilo_ui_app::time::Duration::from_secs(3)),
+        !map.test_pins_moving(now + tilo_process_services::time::Duration::from_secs(3)),
         "and then asks for no frames"
     );
 }
@@ -194,7 +194,7 @@ fn a_place_arriving_in_view_leaves_the_camera_where_the_person_left_it() {
 
 #[test]
 fn the_camera_glides_to_a_place_arriving_past_the_edge_laying_every_place_out_on_its_way() {
-    let start = tilo_ui_app::time::now();
+    let start = tilo_process_services::time::now();
     let viewport = Rect::new(0.0, 0.0, 1200.0, 600.0);
     let (old, mut map) = {
         let _frame = tilo_ui_base::motion::pin_frame_at(start);
@@ -213,7 +213,7 @@ fn the_camera_glides_to_a_place_arriving_past_the_edge_laying_every_place_out_on
     let mut along = Vec::new();
     let mut frame = start;
     for _ in 0..120 {
-        frame += tilo_ui_app::time::Duration::from_nanos(16_666_667);
+        frame += tilo_process_services::time::Duration::from_nanos(16_666_667);
         let _frame = tilo_ui_base::motion::pin_frame_at(frame);
         if !Widget::needs_animation_frame(&map) {
             break;

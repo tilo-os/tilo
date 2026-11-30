@@ -370,7 +370,7 @@ tilo_test_env::scenario! {
             tilo_ui_base::tokens::EffectiveMotion::default(),
         );
         assert!(fade_from < until, "the fade starts before the controls go");
-        tilo_ui::time::testing::with_monotonic_time(fade_from, || {
+        tilo_process_services::time::testing::with_monotonic_time(fade_from, || {
             assert!(vp.needs_animation_frame(), "their fade is motion");
             assert_eq!(
                 vp.next_wake_deadline(),
@@ -382,7 +382,7 @@ tilo_test_env::scenario! {
         // Reduced motion snaps them gone instead: no fade to animate, and the picture's beat is
         // all there is to wait for.
         vp.set_motion_reduced(true);
-        tilo_ui::time::testing::with_monotonic_time(until, || {
+        tilo_process_services::time::testing::with_monotonic_time(until, || {
             assert!(
                 !vp.needs_animation_frame(),
                 "reduced motion has no fade, so no frames for it"
@@ -414,7 +414,7 @@ tilo_test_env::scenario! {
         );
 
         vp.show_controls();
-        vp.controls_visible_until = Some(tilo_ui::time::now());
+        vp.controls_visible_until = Some(tilo_process_services::time::now());
         draw_once(&mut vp);
         assert!(
             vp.scrub_track_rect.width() > 0.0

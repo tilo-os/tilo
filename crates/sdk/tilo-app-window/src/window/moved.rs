@@ -4,7 +4,7 @@
 //! one table the person keeps, so a command moved once is moved in every window of its app.
 
 use std::cell::RefCell;
-use ui::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 
 /// How long a reading of the person's table is answered before it is read again: a move in
 /// Settings reaches a window that is open within this.
@@ -105,7 +105,7 @@ impl MovedCommands {
         if app.is_empty() {
             return Vec::new();
         }
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         let mut read = self.read.borrow_mut();
         if let Some((at, read_for, moved)) = read.as_ref()
             && read_for == app

@@ -11,7 +11,7 @@ use std::path::Path;
 /// `$TILO_UI_SCREENSHOT_DIR/<name>.png` when that variable is set.
 /// `name` may contain `/` to group a suite's frames in a subdirectory.
 pub fn save_png(name: &str, width: u32, height: u32, rgba: &[u8]) {
-    let Some(dir) = tilo_ui_app::env::var_os("TILO_UI_SCREENSHOT_DIR") else {
+    let Some(dir) = tilo_process_services::env::var_os("TILO_UI_SCREENSHOT_DIR") else {
         return;
     };
     let path = Path::new(&dir).join(format!("{name}.png"));

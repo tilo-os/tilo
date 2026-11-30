@@ -17,7 +17,7 @@ use super::coach::{MAX_SHOWINGS, Phase};
 use super::performed::{self, Performed};
 use super::shell::{HINTS, Signal};
 use super::{Gesture, HintLayer, HintLook, HintPlace, HintSpec, Learned, Quiet};
-use crate::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::EffectiveMotion;
 use tilo_ui_base::{

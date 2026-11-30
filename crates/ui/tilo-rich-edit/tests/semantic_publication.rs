@@ -34,7 +34,7 @@ impl AppSurface for Region {
 /// wake pending synchronizes nothing.
 fn long_document_app() -> (App, Region) {
     tilo_ui_base::i18n::I18nManager::init("en-US");
-    let scope = tilo_ui::wake::WakeScope::new();
+    let scope = tilo_process_services::wake::WakeScope::new();
     let _entry = scope.enter();
     let body = (0..48)
         .map(|index| {

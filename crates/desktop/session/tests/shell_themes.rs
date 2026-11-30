@@ -476,7 +476,7 @@ fn switching_the_theme_changes_how_the_shell_looks_not_its_layout() {
     // The bar draws the time, and a minute turning over is a change, not idle work: the test holds
     // the clock at the minute it runs in, as a capture does, so what it watches at rest is the
     // shell and nothing else.
-    let at = ui::time::wall()
+    let at = tilo_process_services::time::wall()
         .checked_sub(Duration::from_secs(
             u64::try_from(
                 tilo_ui_base::clock::local_now()
@@ -487,7 +487,7 @@ fn switching_the_theme_changes_how_the_shell_looks_not_its_layout() {
             .expect("a second of the minute"),
         ))
         .expect("the minute the test runs in");
-    ui::time::testing::with_wall(at, || {
+    tilo_process_services::time::testing::with_wall(at, || {
         let mut session = own_session();
         let read: Vec<(Theme, Vec<Node>, Screenshot)> = Theme::ALL
             .into_iter()
@@ -823,7 +823,7 @@ fn light_session() -> Session {
 fn the_bars_labels_and_glyphs_follow_a_live_switch_to_dark() {
     let _home = tilo_test_env::TestHome::new().expect("a home of its own");
     let _settled = tilo_ui_base::motion::testing::settled();
-    let at = ui::time::wall()
+    let at = tilo_process_services::time::wall()
         .checked_sub(Duration::from_secs(
             u64::try_from(
                 tilo_ui_base::clock::local_now()
@@ -834,7 +834,7 @@ fn the_bars_labels_and_glyphs_follow_a_live_switch_to_dark() {
             .expect("a second of the minute"),
         ))
         .expect("the minute the test runs in");
-    ui::time::testing::with_wall(at, || {
+    tilo_process_services::time::testing::with_wall(at, || {
         // The session starts in a light theme, the way a person who chose one starts it: its
         // presentation theme is the light one, as a real session reads the person's settings for
         // it, and the settings document says the same, so no pass turns it back.

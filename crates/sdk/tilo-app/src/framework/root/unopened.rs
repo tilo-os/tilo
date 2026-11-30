@@ -3,8 +3,8 @@
 
 use tilo_actions::ResourceSpec;
 use tilo_ui_base::widget::Decorator;
-use ui_core::automerge::AutoCommit;
-use ui_core::{widget::AppKind, widget::AppWidget, widget::IconDescriptor};
+use ui_app::automerge::AutoCommit;
+use ui_app::{widget::AppKind, widget::AppWidget, widget::IconDescriptor};
 
 use super::unreadable_state;
 
@@ -17,7 +17,7 @@ pub(crate) struct Unopened {
     /// What it publishes: the resource's declared actions, every document
     /// one unavailable for the reason.
     resource: ResourceSpec,
-    shown: ui_core::widget::EmptyState,
+    shown: ui_app::widget::EmptyState,
 }
 
 impl Unopened {
@@ -57,20 +57,20 @@ impl Unopened {
 }
 
 impl Decorator for Unopened {
-    tilo_ui_base::provides!(dyn ui_core::widget::resources::PublishesResources);
+    tilo_ui_base::provides!(dyn ui_app::widget::resources::PublishesResources);
 
-    type Inner = ui_core::widget::EmptyState;
+    type Inner = ui_app::widget::EmptyState;
 
-    fn inner(&self) -> &ui_core::widget::EmptyState {
+    fn inner(&self) -> &ui_app::widget::EmptyState {
         &self.shown
     }
 
-    fn inner_mut(&mut self) -> &mut ui_core::widget::EmptyState {
+    fn inner_mut(&mut self) -> &mut ui_app::widget::EmptyState {
         &mut self.shown
     }
 }
 
-impl ui_core::widget::resources::PublishesResources for Unopened {
+impl ui_app::widget::resources::PublishesResources for Unopened {
     fn resources(&self, _doc: &AutoCommit) -> Vec<ResourceSpec> {
         vec![self.resource.clone()]
     }

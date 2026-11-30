@@ -166,8 +166,8 @@ impl PartViews for Scrollable {
 #[cfg(test)]
 mod tests {
     use super::{ScrollProps, Scrollable};
-    use crate::widget::Widget;
     use tilo_ui_base::component::Described;
+    use tilo_ui_base::widget::Widget;
 
     fn name(scroll: &Scrollable) -> Option<String> {
         Widget::accessibility(scroll).and_then(|node| node.name)

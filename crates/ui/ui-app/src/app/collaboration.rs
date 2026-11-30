@@ -122,7 +122,7 @@ impl App {
         use crate::launch::{LaunchError, LaunchRecovery};
         use ::collaboration::native_initial;
         use ::collaboration::native_initial::NativeConstruction;
-        let scope = crate::wake::WakeScope::new();
+        let scope = tilo_process_services::wake::WakeScope::new();
         let _entry = scope.enter();
         let construction = NativeConstruction::enter_component(collaboration, scope)
             .map_err(LaunchError::Operation)?;
@@ -504,7 +504,11 @@ impl App {
         let draft = focused.or_else(|| {
             tilo_ui_base::presence::capability::composing_draft(self.root_widget.as_ref())
         });
-        if let Some((key, payload)) = self.presence.composing.look(draft, crate::time::now()) {
+        if let Some((key, payload)) = self
+            .presence
+            .composing
+            .look(draft, tilo_process_services::time::now())
+        {
             self.broadcast_presence(key, payload);
         }
     }
@@ -734,7 +738,7 @@ impl App {
         }
         // Before-action diagnostics use the existing launcher-owned startup
         // checkpoint, never a published resource or a document mutation.
-        let diagnostics = &crate::process::environment().diagnostics;
+        let diagnostics = &tilo_process_services::process::environment().diagnostics;
         // Ordinary launched workers have no synthetic native scenario. Their
         // explicit timing flag must still export the before-action checkpoint.
         if diagnostics.presentation_timing || diagnostics.presentation_profile {
@@ -875,7 +879,7 @@ impl App {
         for (route, link) in links {
             {
                 let _entry = self.enter_wake_scope();
-                link.attach(crate::WakeHandle::new());
+                link.attach(tilo_ui_base::WakeHandle::new());
             }
             self.send_link_requests(route.as_ref(), &link);
         }

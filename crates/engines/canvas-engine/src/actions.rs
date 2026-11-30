@@ -16,7 +16,7 @@ use tilo_ui_base::num::f64_of_usize;
 use serde::{Deserialize, Serialize};
 use tilo_resource::Refusal;
 use tilo_resource::{self, JsonSchema, order};
-use tilo_ui::vello::kurbo::BezPath;
+use vello::kurbo::BezPath;
 
 use crate::media::{self, MediumSpec};
 use crate::model::{
@@ -650,7 +650,7 @@ fn check_style(art: &Artwork, layer: &str, style: &Style) -> Result<(), Refusal>
 /// A transform must be finite and keep some area, so the mark can be found
 /// and turned back.
 fn check_transform(transform: [f64; 6]) -> Result<(), Refusal> {
-    let affine = tilo_ui::vello::kurbo::Affine::new(transform);
+    let affine = vello::kurbo::Affine::new(transform);
     if transform
         .iter()
         .all(|value| value.is_finite() && value.abs() <= MAX_SIDE * 4.0)
@@ -701,7 +701,7 @@ pub(crate) fn units<'a>(art: &'a Artwork, ids: &[String]) -> Result<Vec<Vec<&'a 
 }
 
 /// The extent of a unit of marks: what of them can show.
-fn extent(art: &Artwork, unit: &[&Mark]) -> tilo_ui::vello::kurbo::Rect {
+fn extent(art: &Artwork, unit: &[&Mark]) -> vello::kurbo::Rect {
     unit.iter()
         .map(|mark| art.visible_bounds(mark))
         .reduce(|a, b| a.union(b))
@@ -1118,12 +1118,8 @@ impl Paint {
 /// the layer's content, as a picture's cut-out goes with the picture. A
 /// mask whose own marks were edited too, or whose layer's marks moved
 /// apart or only in part, stays where it is.
-fn carry_masks(
-    doc: &mut Artwork,
-    art: &Artwork,
-    travels: &[(&Mark, tilo_ui::vello::kurbo::Affine)],
-) {
-    let same = |a: tilo_ui::vello::kurbo::Affine, b: tilo_ui::vello::kurbo::Affine| {
+fn carry_masks(doc: &mut Artwork, art: &Artwork, travels: &[(&Mark, vello::kurbo::Affine)]) {
+    let same = |a: vello::kurbo::Affine, b: vello::kurbo::Affine| {
         a.as_coeffs()
             .iter()
             .zip(b.as_coeffs())
@@ -1141,14 +1137,13 @@ fn carry_masks(
         let together = layer_travels.all(|&(_, other)| same(went, other));
         let whole = count == art.marks_of(&layer.id).count();
         let mask_edited = travels.iter().any(|(mark, _)| mark.layer == mask.id);
-        if !together || !whole || mask_edited || same(went, tilo_ui::vello::kurbo::Affine::IDENTITY)
-        {
+        if !together || !whole || mask_edited || same(went, vello::kurbo::Affine::IDENTITY) {
             continue;
         }
         let [a, b, c, d, dx, dy] = went.as_coeffs();
         let shift = same(
-            tilo_ui::vello::kurbo::Affine::new([a, b, c, d, 0.0, 0.0]),
-            tilo_ui::vello::kurbo::Affine::IDENTITY,
+            vello::kurbo::Affine::new([a, b, c, d, 0.0, 0.0]),
+            vello::kurbo::Affine::IDENTITY,
         );
         for mark in art.marks_of(&mask.id) {
             let mut carried = mark.clone();
@@ -1247,14 +1242,14 @@ impl EditMarks {
         let (mirror, crop) = self.picture_edits()?;
         let turns = self.scale.is_some() || self.rotate.is_some() || self.flip.is_some();
         // Where each mark went, for the masks that go with their layer.
-        let mut travels: Vec<(&Mark, tilo_ui::vello::kurbo::Affine)> = Vec::new();
+        let mut travels: Vec<(&Mark, vello::kurbo::Affine)> = Vec::new();
         for unit in units {
-            let centre = extent(art, &unit).center() + tilo_ui::vello::kurbo::Vec2::new(dx, dy);
-            let about = tilo_ui::vello::kurbo::Affine::translate(centre.to_vec2())
-                * tilo_ui::vello::kurbo::Affine::rotate(rotate.to_radians())
-                * tilo_ui::vello::kurbo::Affine::scale(scale)
+            let centre = extent(art, &unit).center() + vello::kurbo::Vec2::new(dx, dy);
+            let about = vello::kurbo::Affine::translate(centre.to_vec2())
+                * vello::kurbo::Affine::rotate(rotate.to_radians())
+                * vello::kurbo::Affine::scale(scale)
                 * mirror
-                * tilo_ui::vello::kurbo::Affine::translate(-centre.to_vec2());
+                * vello::kurbo::Affine::translate(-centre.to_vec2());
             let went = self.travel(turns.then_some(about), (dx, dy));
             for original in unit {
                 if destination
@@ -1288,7 +1283,7 @@ impl EditMarks {
                     mark.transform = Some((about * mark.affine()).as_coeffs());
                 }
                 if let Some(transform) = self.transform {
-                    mark = mark.transformed(tilo_ui::vello::kurbo::Affine::new(transform));
+                    mark = mark.transformed(vello::kurbo::Affine::new(transform));
                 }
                 // Cut last: the area is where it is now, wherever the mark moved.
                 self.recut(art, &mut mark)?;
@@ -1321,25 +1316,20 @@ impl EditMarks {
 
     /// Where a unit goes: moved by `by`, turned `about` its centre when it
     /// turns, then the edit's own transform.
-    fn travel(
-        &self,
-        about: Option<tilo_ui::vello::kurbo::Affine>,
-        by: (f64, f64),
-    ) -> tilo_ui::vello::kurbo::Affine {
-        self.transform.map_or(
-            tilo_ui::vello::kurbo::Affine::IDENTITY,
-            tilo_ui::vello::kurbo::Affine::new,
-        ) * about.unwrap_or(tilo_ui::vello::kurbo::Affine::IDENTITY)
-            * tilo_ui::vello::kurbo::Affine::translate(by)
+    fn travel(&self, about: Option<vello::kurbo::Affine>, by: (f64, f64)) -> vello::kurbo::Affine {
+        self.transform
+            .map_or(vello::kurbo::Affine::IDENTITY, vello::kurbo::Affine::new)
+            * about.unwrap_or(vello::kurbo::Affine::IDENTITY)
+            * vello::kurbo::Affine::translate(by)
     }
 
     /// The flip as an affine about the origin, and the crop asked for,
     /// refusing what cannot be.
-    fn picture_edits(&self) -> Result<(tilo_ui::vello::kurbo::Affine, Option<[f64; 4]>), Refusal> {
+    fn picture_edits(&self) -> Result<(vello::kurbo::Affine, Option<[f64; 4]>), Refusal> {
         let mirror = match self.flip.as_deref() {
-            None => tilo_ui::vello::kurbo::Affine::IDENTITY,
-            Some("horizontal") => tilo_ui::vello::kurbo::Affine::FLIP_X,
-            Some("vertical") => tilo_ui::vello::kurbo::Affine::FLIP_Y,
+            None => vello::kurbo::Affine::IDENTITY,
+            Some("horizontal") => vello::kurbo::Affine::FLIP_X,
+            Some("vertical") => vello::kurbo::Affine::FLIP_Y,
             Some(other) => {
                 return Err(refuse(format!(
                     "flip {other:?} must be horizontal or vertical"
@@ -1742,17 +1732,14 @@ pub(crate) fn set_artwork(
 ) -> Result<(), Refusal> {
     let crop = match (&set.crop, &set.fit) {
         (Some(_), Some(_)) => return Err(refuse("give crop or fit, not both")),
-        (Some([x, y, width, height]), None) => Some(tilo_ui::vello::kurbo::Rect::new(
-            *x,
-            *y,
-            x + width,
-            y + height,
-        )),
+        (Some([x, y, width, height]), None) => {
+            Some(vello::kurbo::Rect::new(*x, *y, x + width, y + height))
+        }
         // Whole units inside what the mark shows, so no sliver of ground
         // is left along an edge.
         (None, Some(id)) => {
             let shown = extent(art, &units_of(art, id)?);
-            Some(tilo_ui::vello::kurbo::Rect::new(
+            Some(vello::kurbo::Rect::new(
                 (shown.x0 - 1e-6).ceil(),
                 (shown.y0 - 1e-6).ceil(),
                 (shown.x1 + 1e-6).floor(),
@@ -2007,11 +1994,7 @@ pub(crate) fn replace(
 
 /// The artwork cut down to `area`: its corner becomes the origin, every
 /// mark and the reference moving with it.
-fn crop_artwork(
-    doc: &mut Artwork,
-    art: &Artwork,
-    area: tilo_ui::vello::kurbo::Rect,
-) -> Result<(), Refusal> {
+fn crop_artwork(doc: &mut Artwork, art: &Artwork, area: vello::kurbo::Rect) -> Result<(), Refusal> {
     // Whole units, so the picture an export makes is exactly the area.
     let (x0, y0) = (area.x0.round(), area.y0.round());
     let (width, height) = ((area.x1.round() - x0), (area.y1.round() - y0));
@@ -2034,7 +2017,7 @@ fn crop_artwork(
         if let Some(selection) = &art.selection {
             let mut moved = selection.clone();
             let mut path = BezPath::from_svg(&selection.d).unwrap_or_default();
-            path.apply_affine(tilo_ui::vello::kurbo::Affine::translate((-x0, -y0)));
+            path.apply_affine(vello::kurbo::Affine::translate((-x0, -y0)));
             moved.d = crate::model::path_data(&path);
             if let Some(matte) = &mut moved.matte {
                 matte.rect[0] -= x0;
@@ -2282,7 +2265,7 @@ pub(crate) fn edit_layer(
 
 impl Align {
     pub(crate) fn apply(&self, doc: &mut Artwork, art: &Artwork) -> Result<(), Refusal> {
-        use tilo_ui::vello::kurbo::Rect;
+        use vello::kurbo::Rect;
         let units = units(art, &self.ids)?;
         if self.edge.is_none() && self.distribute.is_none() {
             return Err(refuse(
@@ -2455,7 +2438,7 @@ mod crop_tests {
     use crate::model::Matte;
     use crate::selection::{Select, UseSelection};
     use tilo_resource::Replica;
-    use tilo_ui::vello::kurbo::Rect;
+    use vello::kurbo::Rect;
 
     #[test]
     fn cropping_moves_the_active_selection_and_its_soft_edge() {

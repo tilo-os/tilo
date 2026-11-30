@@ -342,7 +342,7 @@ fn offline_view() -> Column {
 
 #[test]
 fn a_banner_its_view_stops_building_collapses_and_what_follows_moves_up() {
-    use tilo_ui_app::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     let start = std::time::Instant::now();
     let mut d = with_monotonic_time(start, || rooted(offline_view()));
     let shown_y = d.targets()["below"].y0;
@@ -393,7 +393,7 @@ fn a_banner_its_view_stops_building_collapses_and_what_follows_moves_up() {
 
 #[test]
 fn nothing_leaves_when_the_whole_view_is_replaced() {
-    use tilo_ui_app::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     let start = std::time::Instant::now();
     let mut d = with_monotonic_time(start, || rooted(offline_view()));
     with_monotonic_time(start, || {
@@ -656,7 +656,7 @@ fn under_reduced_motion_a_banner_lands_and_its_contents_fade_in() {
 
 #[test]
 fn a_banner_leaving_lands_by_key_and_fades_under_reduced_motion() {
-    use tilo_ui_app::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     let start = std::time::Instant::now();
     let mut d = with_monotonic_time(start, || rooted(offline_view()));
     with_monotonic_time(start, || {
@@ -692,7 +692,7 @@ fn offset_of(d: &Driver, index: usize) -> f64 {
 
 #[test]
 fn a_banner_dropped_while_opening_leaves_from_where_it_is_drawn() {
-    use tilo_ui_app::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     let start = std::time::Instant::now();
     let mut d = with_monotonic_time(start, || rooted(Column::new()));
     with_monotonic_time(start, || rebuild(&mut d, None));

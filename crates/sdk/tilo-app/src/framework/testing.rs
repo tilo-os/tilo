@@ -11,9 +11,9 @@
 
 use tilo_action_policy::Role;
 use tilo_ui_base::permissions::MemberId;
-use ui_core::application::{ApplicationOwner, ComponentRunnerInputs};
-use ui_core::headless::Driver;
-use ui_core::launch::LaunchError;
+use ui_app::application::{ApplicationOwner, ComponentRunnerInputs};
+use ui_app::headless::Driver;
+use ui_app::launch::LaunchError;
 
 use tilo_resource::Resource;
 
@@ -29,7 +29,7 @@ pub use super::headless::{
 /// toolkit's `test-support` so an app's tests reach them through `ui`
 /// rather than depending on the test environment's own crate.
 #[cfg(feature = "test-support")]
-pub use ui_core::testing::{hang_bound, hang_deadline, wait_for, wait_until};
+pub use ui_app::testing::{hang_bound, hang_deadline, wait_for, wait_until};
 
 /// What interactions cost an app on the UI thread, phase by phase.
 #[cfg(feature = "test-support")]
@@ -76,7 +76,7 @@ fn check_sidebar_flips(driver: &mut Driver) -> Result<(), String> {
     // Each reading is of the window at rest, as a person sees it once the sidebar's motion
     // landed.
     let rest =
-        |driver: &mut Driver| driver.settle_for_capture(ui_core::time::Duration::from_secs(2));
+        |driver: &mut Driver| driver.settle_for_capture(ui_app::time::Duration::from_secs(2));
     let mut expected = None;
     for press in 0..=3 {
         rest(driver);
@@ -113,7 +113,7 @@ fn takes_the_bars_way_back(driver: &mut Driver) -> bool {
         .and_then(|toolbar| toolbar.navigation)
         .is_some_and(|navigation| navigation.back);
     if back {
-        driver.press_window_part(ui_core::window_toolbar::ToolbarEvent::Back);
+        driver.press_window_part(ui_app::window_toolbar::ToolbarEvent::Back);
     }
     back
 }
@@ -162,22 +162,22 @@ pub fn detached_live<R: Resource>(
 }
 
 /// Inspect the window `A`'s live launch opens: the same definition and
-/// component, mounted in a native [`ui_core::App`] on a fresh private
+/// component, mounted in a native [`ui_app::App`] on a fresh private
 /// profile, without running its event loop. For what the window itself
 /// declares, such as capture protection.
 pub fn inspect_live_window<A: ResourceApp, T>(
-    inspect: impl FnOnce(&ui_core::App) -> T,
+    inspect: impl FnOnce(&ui_app::App) -> T,
 ) -> Result<T, LaunchError> {
     drive_live_window::<A, T>(|app| inspect(app))
 }
 
 /// Drive the window `A`'s live launch opens, mounted as
-/// [`inspect_live_window`] mounts it: the real [`ui_core::App`], which a
-/// test or benchmark feeds input through [`ui_core::App::surface_input`].
+/// [`inspect_live_window`] mounts it: the real [`ui_app::App`], which a
+/// test or benchmark feeds input through [`ui_app::App::surface_input`].
 /// Its records are kept in the workspace of a fresh private profile, which
 /// takes each write as the window sends it.
 pub fn drive_live_window<A: ResourceApp, T>(
-    drive: impl FnOnce(&mut ui_core::App) -> T,
+    drive: impl FnOnce(&mut ui_app::App) -> T,
 ) -> Result<T, LaunchError> {
     drive_window_on::<A, T>(&Kept::fresh()?, drive)
 }
@@ -188,14 +188,14 @@ pub fn drive_live_window<A: ResourceApp, T>(
 /// costs is then the same whether or not an answer came in during it. The workspace catches up
 /// once `drive` is done, and the window closes as it would.
 pub fn drive_live_window_answered_late<A: ResourceApp, T>(
-    drive: impl FnOnce(&mut ui_core::App) -> T,
+    drive: impl FnOnce(&mut ui_app::App) -> T,
 ) -> Result<T, LaunchError> {
     drive_window_on::<A, T>(&Kept::slow()?, drive)
 }
 
 fn drive_window_on<A: ResourceApp, T>(
     profile: &std::rc::Rc<Kept>,
-    drive: impl FnOnce(&mut ui_core::App) -> T,
+    drive: impl FnOnce(&mut ui_app::App) -> T,
 ) -> Result<T, LaunchError> {
     let host = private_host::<A>(profile, TEST_WORKSPACE)?;
     let mut app = live_window::<A>(host, profile.path())?;
@@ -230,9 +230,9 @@ fn private_host<A: ResourceApp>(
 fn live_window<A: ResourceApp>(
     mut host: ApplicationOwner,
     directory: &std::path::Path,
-) -> Result<ui_core::App, LaunchError> {
+) -> Result<ui_app::App, LaunchError> {
     let (component, _, inputs) = live_window_component::<A>(&mut host, directory, TEST_WORKSPACE)?;
-    ui_core::App::from_component(component, inputs)
+    ui_app::App::from_component(component, inputs)
 }
 
 /// [`live_window`] as the parts a test reads what a window publishes and
@@ -244,7 +244,7 @@ fn live_window_component<A: ResourceApp>(
     workspace: &str,
 ) -> Result<
     (
-        ui_core::application::AppComponent,
+        ui_app::application::AppComponent,
         tilo_content::ContentStore,
         ComponentRunnerInputs,
     ),
@@ -290,17 +290,17 @@ pub fn live_window_in_workspace<A: ResourceApp>(
 
 /// [`drive_live_window`] with the window shown in a region of a host's
 /// scene, as the shell shows an in-process app: the real app in a
-/// [`ui_core::app::EmbeddedApp`], which the drive lays out, draws into its
+/// [`ui_app::app::EmbeddedApp`], which the drive lays out, draws into its
 /// own scene and feeds input through
-/// `ui_core::app::EmbeddedApp::send_input`.
+/// `ui_app::app::EmbeddedApp::send_input`.
 #[cfg(feature = "native")]
 pub fn drive_live_embedded<A: ResourceApp, T>(
-    drive: impl FnOnce(&mut ui_core::app::EmbeddedApp) -> T,
+    drive: impl FnOnce(&mut ui_app::app::EmbeddedApp) -> T,
 ) -> Result<T, LaunchError> {
     let profile = Kept::fresh()?;
     let host = private_host::<A>(&profile, TEST_WORKSPACE)?;
     let app = live_window::<A>(host, profile.path())?;
-    let mut tile = ui_core::app::EmbeddedApp::new(app, |_| {})?;
+    let mut tile = ui_app::app::EmbeddedApp::new(app, |_| {})?;
     let seen = drive(&mut tile);
     tile.app_mut().close_components();
     Ok(seen)
@@ -379,7 +379,7 @@ pub fn resolve<R: Resource>(
 /// how their hits read without a window.
 pub fn search_source<R: Resource>(
     entries: Vec<tilo_resource::SearchEntry>,
-) -> impl ui_core::search::SearchProvider {
+) -> impl ui_app::search::SearchProvider {
     super::root::ResourceSearch::new(
         R::LABEL,
         R::APP_ID,

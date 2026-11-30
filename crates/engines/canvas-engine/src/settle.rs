@@ -11,8 +11,8 @@
 
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
-use tilo_ui::vello::peniko::ImageData;
 use tilo_wet_media::{LayerPainter, Painted};
+use vello::peniko::ImageData;
 
 use crate::picture::image_of;
 use tilo_ui::lock::MutexRecover as _;

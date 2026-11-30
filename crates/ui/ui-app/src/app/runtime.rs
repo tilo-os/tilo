@@ -10,13 +10,13 @@ use super::{ActionDirectoryCursor, PresenceBroadcastSink};
 #[cfg(feature = "model")]
 use super::{DirectedInvocation, LocalResourceCache, OpenResourceSearchCache, ResourceCache};
 #[cfg(feature = "model")]
-use crate::time::Instant;
-#[cfg(feature = "model")]
 use ::collaboration::CollaborationManager;
 use std::cell::Cell;
 #[cfg(feature = "model")]
 use std::cell::RefCell;
 use taffy::{NodeId, TaffyTree};
+#[cfg(feature = "model")]
+use tilo_process_services::time::Instant;
 #[cfg(feature = "model")]
 use tilo_ui_base::presence::PresenceKey;
 use tilo_ui_base::theme::Theme;
@@ -584,7 +584,7 @@ pub(super) struct ActionRuntime {
     #[cfg(feature = "model")]
     pub(super) awaited_resolutions: Vec<super::AwaitedResolution>,
     /// Answers to broker invocations held, by wire id, until what they
-    /// caused in the app has landed ([`crate::wake::WakeHandle::owe`]).
+    /// caused in the app has landed ([`tilo_process_services::wake::WakeHandle::owe`]).
     #[cfg(feature = "model")]
     pub(super) held_answers: Vec<(u64, tilo_actions::InvocationUpdate)>,
     /// The held answers wait for a record's route still joining: the pass
@@ -645,7 +645,7 @@ pub(super) enum BrokerReply {
 #[cfg(feature = "model")]
 pub(super) struct HeldOwnInvocation {
     pub(super) request: tilo_actions::remote::InvokeRequest,
-    pub(super) since: crate::time::Instant,
+    pub(super) since: tilo_process_services::time::Instant,
     /// The input serial of the press the invocation followed, if it followed one: kept from the
     /// moment it was made, not from the pass that finally sends it.
     pub(super) press: Option<u32>,

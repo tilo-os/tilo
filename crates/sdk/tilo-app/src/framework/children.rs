@@ -11,7 +11,7 @@
 //!   ([`Children::children`]), synced on its own route like every record of
 //!   the app.
 //! - **One API.** The container is published beside the app's resource
-//!   ([`ui_core::resource::children_resource_id`]): every listed child with
+//!   ([`ui_app::resource::children_resource_id`]): every listed child with
 //!   its own actions, carried out on its record, checked against the
 //!   member's roles in the workspace as the app's own actions are,
 //!   attributed to whoever invokes them and written into the child's
@@ -41,7 +41,7 @@ use tilo_resource::{Atom, Edit, EditOp, Id, Reader, Resource, Segment};
 use tilo_ui_base::permissions::TreePath;
 use tilo_ui_base::widget::Edits;
 use tilo_ui_base::{arriving::Arrival, arriving::Arriving, arriving::Source};
-use ui_core::resource::{DocumentCheckout, DocumentId, ResourceOpenError, ResourceType};
+use ui_app::resource::{DocumentCheckout, DocumentId, ResourceOpenError, ResourceType};
 
 use super::chain::{CHAIN_ACTION_TYPE, WorkspaceResources};
 use super::live::Live;
@@ -267,7 +267,7 @@ impl<C: ChildResource> ChildrenState<C> {
         let state = Self {
             workspace,
             parent,
-            id: ui_core::resource::children_resource_id(&C::parent_resource(), C::KIND),
+            id: ui_app::resource::children_resource_id(&C::parent_resource(), C::KIND),
             kind: ResourceType::new(C::KIND),
             held: RefCell::default(),
             arrivals: RefCell::default(),
@@ -488,7 +488,7 @@ impl<C: ChildResource> ChildrenState<C> {
     fn start(&self, id: &Id) -> Result<(), String> {
         let checkout = DocumentCheckout::new(Self::record(id)?, self.kind.clone());
         if !self.workspace.store.is_ready(&checkout.id) {
-            let initialize = |doc: &mut ui_core::automerge::AutoCommit| {
+            let initialize = |doc: &mut ui_app::automerge::AutoCommit| {
                 C::initialize(doc).map_err(|error| error.to_string())
             };
             self.workspace.store.declare_type(C::KIND, C::surface);
@@ -525,7 +525,7 @@ impl<C: ChildResource> ChildrenState<C> {
             .permissions
             .as_ref()
             .is_none_or(|permissions| {
-                permissions.permits(&ui_core::shown_actions::ShownAction::at(
+                permissions.permits(&ui_app::shown_actions::ShownAction::at(
                     tilo_actions::action_node(
                         &TreePath::root(),
                         self.workspace.app_id,
@@ -570,7 +570,7 @@ impl<C: ChildResource> ChildrenState<C> {
             self.workspace
                 .store
                 .with_history(&record, |doc, history| {
-                    let writer = ui_core::bound_dispatch::document_writer(&invoker.acting.by, doc);
+                    let writer = ui_app::bound_dispatch::document_writer(&invoker.acting.by, doc);
                     let applied = tilo_actions::apply_local_with_context(
                         doc,
                         &action,
@@ -822,7 +822,7 @@ impl<C: ChildResource> ChildrenState<C> {
                 .kind(C::KIND)
                 .resource(self.id.clone())
                 .field(need.field.as_deref().unwrap_or_default());
-            if !permissions.permits(&ui_core::shown_actions::ShownAction::at(node, need.kind)) {
+            if !permissions.permits(&ui_app::shown_actions::ShownAction::at(node, need.kind)) {
                 return Err(ActionError::Refused(permissions.refused(format!(
                     "you may not do this to these {}",
                     C::LABEL.to_lowercase()
@@ -854,7 +854,7 @@ impl<C: ChildResource> ChildrenState<C> {
             .workspace
             .store
             .with_history(&record, |doc, history| {
-                let writer = ui_core::bound_dispatch::document_writer(&invoker.acting.by, doc);
+                let writer = ui_app::bound_dispatch::document_writer(&invoker.acting.by, doc);
                 let applied = tilo_actions::apply_local_with_context(
                     doc,
                     action,
@@ -862,7 +862,7 @@ impl<C: ChildResource> ChildrenState<C> {
                     Some(&writer),
                     context,
                 )
-                .map(|envelope| ui_core::bound_dispatch::minted_items(doc, C::KIND, &[], &envelope))
+                .map(|envelope| ui_app::bound_dispatch::minted_items(doc, C::KIND, &[], &envelope))
                 .map_err(|error| ActionError::Refused(error.to_string()));
                 history.rebase(doc);
                 applied
@@ -1379,7 +1379,7 @@ impl<C: ChildResource> Children<C> {
     /// read as a child.
     #[must_use]
     pub fn detached_in(
-        store: ui_core::resource::ResourceStore,
+        store: ui_app::resource::ResourceStore,
         app_id: &'static str,
         me: &tilo_resource::MemberId,
         parent: impl Fn() -> Rc<<C::Parent as Resource>::State> + 'static,
@@ -1408,7 +1408,7 @@ mod tests {
 
     use super::*;
     use tilo_resource::{Model, resource};
-    use ui_core::resource::ResourceStore;
+    use ui_app::resource::ResourceStore;
 
     #[derive(Model, Default, Debug, Clone, PartialEq)]
     pub struct Workspace {
@@ -1726,7 +1726,7 @@ mod tests {
         to.create_resource(&DocumentCheckout::new(id.clone(), ResourceType::new(kind)))
             .unwrap();
         to.with(id, |doc| {
-            *doc = ui_core::automerge::AutoCommit::load(&saved).unwrap();
+            *doc = ui_app::automerge::AutoCommit::load(&saved).unwrap();
         })
         .unwrap();
     }

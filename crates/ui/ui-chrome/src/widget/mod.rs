@@ -1,11 +1,8 @@
 //! The window chrome's widgets: each one's module, and what it exports.
 
 mod decorator;
-pub mod sidebar;
-pub use {
-    sidebar::DEFAULT_DRAWER_BREAKPOINT, sidebar::DEFAULT_DRAWER_DOCKED_WIDTH,
-    sidebar::DEFAULT_DRAWER_WIDTH, sidebar::SidebarDrawer, sidebar::SidebarSide,
-};
+pub mod floating_drawer;
+pub use {floating_drawer::SidebarSide, floating_drawer::paint_floating_drawer_on};
 pub mod window_controls;
 pub mod window_header;
 pub mod window_toolbar_row;

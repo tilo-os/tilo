@@ -5,7 +5,7 @@
 //!
 //! Runs against the production typed protocol: two real
 //! `CollaborationManager`s over collaboration-wire Unix sockets, real `automerge` documents, and the real
-//! `ui_core::widget::TextInput` render pass — no mocks of the thing under test.
+//! `ui_app::widget::TextInput` render pass — no mocks of the thing under test.
 //!
 //! Three proofs: converged co-edit renders identically on both peers
 //! (`peer_edit_converges_...`), a caret round-trips through the real
@@ -28,16 +28,16 @@ use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{presence::PathSegment, presence::PresenceCtx, presence::PresenceKey};
 use tilo_ui_base::{widget::DrawChild as _, widget::Widget};
-use ui_core::widget::TextInput;
+use ui_app::widget::TextInput;
 
 use crate::support_collab::TypedBroker;
-use ui_core::vello::Scene;
-use ui_core::vello::kurbo::{Affine, Point};
-use ui_core::vello::peniko::Color;
+use ui_app::vello::Scene;
+use ui_app::vello::kurbo::{Affine, Point};
+use ui_app::vello::peniko::Color;
 
 use std::collections::HashMap;
-use ui_core::taffy;
-use ui_core::taffy::prelude::*;
+use ui_app::taffy;
+use ui_app::taffy::prelude::*;
 
 const W: u32 = 480;
 const H: u32 = 120;

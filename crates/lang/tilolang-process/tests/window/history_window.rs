@@ -61,14 +61,17 @@ pub(crate) fn press_history(app: &mut impl Driven) -> bool {
 }
 
 /// How long the window sleeps before something it shows is due to change, if it waits for one.
-pub(crate) fn sleeps_for(app: &mut impl Driven) -> Option<ui::time::Duration> {
+pub(crate) fn sleeps_for(app: &mut impl Driven) -> Option<tilo_process_services::time::Duration> {
     let deadline = app.harness().frame_schedule().next_wake_deadline?;
-    Some(deadline.saturating_duration_since(ui::time::now()))
+    Some(deadline.saturating_duration_since(tilo_process_services::time::now()))
 }
 
 /// The wall clock `secs` after `at`.
-pub(crate) fn after(at: ui::time::SystemTime, secs: u64) -> ui::time::SystemTime {
-    at.checked_add(ui::time::Duration::from_secs(secs))
+pub(crate) fn after(
+    at: tilo_process_services::time::SystemTime,
+    secs: u64,
+) -> tilo_process_services::time::SystemTime {
+    at.checked_add(tilo_process_services::time::Duration::from_secs(secs))
         .expect("the clock reaches it")
 }
 

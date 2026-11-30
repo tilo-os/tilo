@@ -2,7 +2,7 @@
 //! The beat is the refresh interval of the output the window is on
 //! ([`AnimationSchedule::set_refresh_millihertz`]), read again whenever an animation starts, so a 90 Hz
 //! panel animates at 90 Hz and a window moved to a 60 Hz monitor follows it.
-use crate::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 
 /// Only when the output reports no refresh rate (some X11 and headless
 /// hosts): the common display rate, until the output says otherwise.

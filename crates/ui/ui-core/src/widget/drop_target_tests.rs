@@ -5,11 +5,11 @@
 use std::collections::HashMap;
 
 use super::*;
-use crate::time::Duration;
-use crate::time::Instant;
 use crate::widget::arrange::{Row, Stack};
 use crate::widget::drag_bus;
 use taffy::{AvailableSpace, TaffyTree};
+use tilo_process_services::time::Duration;
+use tilo_process_services::time::Instant;
 use tilo_ui_base::Theme;
 use tilo_ui_base::component::Event;
 use tilo_ui_base::component::{Fired, Intent};

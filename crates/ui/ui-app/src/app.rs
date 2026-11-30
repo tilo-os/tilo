@@ -190,7 +190,7 @@ pub(crate) fn local_person() -> tilo_actions::MemberId {
     let person = ::collaboration::local_user_id();
     #[cfg(not(feature = "model"))]
     let person = tilo_actions::MemberId::Person(tilo_actions::PersonId::from(
-        crate::process::environment()
+        tilo_process_services::process::environment()
             .identity
             .account_name
             .clone()
@@ -230,7 +230,7 @@ pub enum UserEvent {
     /// Text typed into the host's title-bar search field; search continues in the palette.
     HostSearch(String),
     /// Synchronize and redraw after typed state was changed by a worker.
-    Wake(crate::wake::WakeEvent),
+    Wake(tilo_process_services::wake::WakeEvent),
     /// `tilolang dev` is replacing this process. Flush the document and write
     /// the route and caret, then leave the event loop so the next process can
     /// read them.
@@ -265,8 +265,6 @@ impl From<accesskit_winit::Event> for UserEvent {
 }
 use crate::focus_navigation::Direction;
 use crate::state::State;
-use crate::time::Duration;
-use crate::time::Instant;
 #[cfg(feature = "model")]
 use ::collaboration::ActionDirectoryRequest;
 #[cfg(feature = "model")]
@@ -278,6 +276,8 @@ use ::collaboration::CollaborationManager;
 #[cfg(feature = "model")]
 use ::collaboration::PresencePayload;
 use taffy::{NodeId, TaffyTree};
+use tilo_process_services::time::Duration;
+use tilo_process_services::time::Instant;
 use tilo_ui_base::ime::ImeWindowState;
 use tilo_ui_base::presence::PresenceCtx;
 #[cfg(feature = "model")]
@@ -287,13 +287,17 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Widget;
 use vello::kurbo::Rect as KurboRect;
 
-/// Cached [`crate::process::RunnerDiagnostics::perf_log`] check
+/// Cached [`tilo_process_services::process::RunnerDiagnostics::perf_log`] check
 /// (`TILO_UI_PERF=1` natively), so the per-frame read is cheap.
 #[cfg(feature = "native")]
 fn perf_enabled() -> bool {
     use std::sync::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
-    *FLAG.get_or_init(|| crate::process::environment().diagnostics.perf_log)
+    *FLAG.get_or_init(|| {
+        tilo_process_services::process::environment()
+            .diagnostics
+            .perf_log
+    })
 }
 
 /// `TILO_UI_NO_SCROLL_OPT=1` disables the scroll-reposition fast path,
@@ -304,7 +308,7 @@ fn scroll_opt_disabled() -> bool {
     use std::sync::OnceLock;
     static FLAG: OnceLock<bool> = OnceLock::new();
     *FLAG.get_or_init(|| {
-        crate::process::environment()
+        tilo_process_services::process::environment()
             .diagnostics
             .disable_scroll_fast_path
     })
@@ -540,7 +544,7 @@ pub struct App {
     #[cfg(all(any(windows, target_os = "linux"), feature = "host"))]
     startup_renderer: Option<native_runner::startup::RendererPreparation>,
     control_domain: tilo_ui_base::ControlDomain,
-    wake_scope: Option<crate::wake::WakeScope>,
+    wake_scope: Option<tilo_process_services::wake::WakeScope>,
     state: Box<State>,
     root_widget: Box<dyn Widget>,
     #[cfg(feature = "model")]
@@ -812,7 +816,7 @@ impl AppConstructionInputs {
         // The screen reader below speaks through the host's services, so a
         // process that never installed any gets the native platform's.
         #[cfg(feature = "native")]
-        crate::process::native::install_default_if_unset(None);
+        tilo_process_services::process::native::install_default_if_unset(None);
         #[cfg(feature = "native")]
         tilo_ui_base::emoji_catalogue::keep_uses_on_the_device();
         Self {
@@ -831,7 +835,10 @@ impl AppConstructionInputs {
             },
             watch_system_settings: true,
             debug_mode: || {
-                cfg!(debug_assertions) && crate::process::environment().diagnostics.debug_overlay
+                cfg!(debug_assertions)
+                    && tilo_process_services::process::environment()
+                        .diagnostics
+                        .debug_overlay
             },
             theme_store_stamp: tilo_ui_base::settings_source::stamp,
             local_author: ConstructionValue::Lazy(local_person),
@@ -840,7 +847,9 @@ impl AppConstructionInputs {
             #[cfg(not(feature = "model"))]
             presence_ctx: ConstructionValue::Lazy(PresenceCtx::empty),
             screen_reader: || {
-                if crate::process::environment().accessibility.screen_reader
+                if tilo_process_services::process::environment()
+                    .accessibility
+                    .screen_reader
                     || tilo_ui_base::screen_reader::settings().enabled
                 {
                     Some(App::configured_screen_reader())
@@ -853,16 +862,24 @@ impl AppConstructionInputs {
             your_colour: ::collaboration::local_identity::own_colour,
             #[cfg(not(feature = "model"))]
             your_colour: || None,
-            high_contrast: || crate::process::environment().accessibility.high_contrast,
-            reduce_motion: || crate::process::environment().accessibility.reduce_motion,
+            high_contrast: || {
+                tilo_process_services::process::environment()
+                    .accessibility
+                    .high_contrast
+            },
+            reduce_motion: || {
+                tilo_process_services::process::environment()
+                    .accessibility
+                    .reduce_motion
+            },
             text_scale: || {
-                crate::process::environment()
+                tilo_process_services::process::environment()
                     .accessibility
                     .text_scale
                     .unwrap_or(1.0)
             },
             ui_scale: || {
-                crate::process::environment()
+                tilo_process_services::process::environment()
                     .accessibility
                     .ui_scale
                     .unwrap_or(1.0)
@@ -1206,7 +1223,7 @@ impl App {
         root: crate::history_mode::ManagedRoot,
     ) -> Result<Self, crate::history_mode::HistoryRegistrationError> {
         Self::from_managed_root_with_constructor(state, root, |state, widget| {
-            let _entry = crate::wake::WakeScope::enter_detached();
+            let _entry = tilo_process_services::wake::WakeScope::enter_detached();
             *Self::with_parts(None, state, widget, AppConstructionInputs::controlled())
         })
     }
@@ -1262,7 +1279,7 @@ impl App {
 
     /// Construct an explicitly detached app for headless or test execution.
     pub fn new(state: State, root_widget: Box<dyn Widget>) -> Self {
-        let _entry = crate::wake::WakeScope::enter_detached();
+        let _entry = tilo_process_services::wake::WakeScope::enter_detached();
         *Self::with_parts(None, state, root_widget, AppConstructionInputs::workspace())
     }
 
@@ -1299,7 +1316,7 @@ impl App {
         factory: impl FnOnce() -> Box<dyn Widget>,
         inputs: impl FnOnce() -> AppConstructionInputs,
     ) -> Self {
-        let scope = crate::wake::WakeScope::new();
+        let scope = tilo_process_services::wake::WakeScope::new();
         let _entry = scope.enter();
         let domain = tilo_ui_base::control_domain::ControlDomain::outer();
         let root = factory();
@@ -1323,7 +1340,7 @@ impl App {
         state: State,
         factory: impl FnOnce() -> Result<Box<dyn Widget>, E>,
     ) -> Result<Self, E> {
-        let scope = crate::wake::WakeScope::new();
+        let scope = tilo_process_services::wake::WakeScope::new();
         let _entry = scope.enter();
         let domain = tilo_ui_base::control_domain::ControlDomain::outer();
         let root = factory()?;
@@ -1333,7 +1350,7 @@ impl App {
     }
 
     pub(crate) fn from_scoped_parts_with_ownership(
-        scope: crate::WakeScope,
+        scope: tilo_ui_base::WakeScope,
         state: State,
         root: Box<dyn Widget>,
         domain: tilo_ui_base::ControlDomain,
@@ -1350,7 +1367,7 @@ impl App {
 
     #[cfg(test)]
     pub(crate) fn from_scoped_parts_with_controlled_ownership(
-        scope: crate::WakeScope,
+        scope: tilo_ui_base::WakeScope,
         state: State,
         root: Box<dyn Widget>,
         domain: tilo_ui_base::ControlDomain,
@@ -1366,7 +1383,7 @@ impl App {
     /// models, and widgets passed here. The owner is bound once at native
     /// startup; detached or foreign captures cannot be adopted retroactively.
     pub fn from_scoped_parts(
-        wake_scope: crate::wake::WakeScope,
+        wake_scope: tilo_process_services::wake::WakeScope,
         state: State,
         root_widget: Box<dyn Widget>,
     ) -> Self {
@@ -1379,7 +1396,7 @@ impl App {
     }
 
     fn from_scoped_parts_with_inputs(
-        wake_scope: crate::wake::WakeScope,
+        wake_scope: tilo_process_services::wake::WakeScope,
         state: State,
         root_widget: Box<dyn Widget>,
         inputs: impl FnOnce() -> AppConstructionInputs,
@@ -1392,7 +1409,7 @@ impl App {
     /// with the clock, fonts and settings a test controls.
     #[cfg(any(test, all(feature = "native", feature = "test-support")))]
     pub fn from_scoped_parts_with_controlled_inputs(
-        wake_scope: crate::wake::WakeScope,
+        wake_scope: tilo_process_services::wake::WakeScope,
         state: State,
         root_widget: Box<dyn Widget>,
     ) -> Self {
@@ -1408,7 +1425,7 @@ impl App {
     /// controls.
     #[cfg(any(test, all(feature = "native", feature = "test-support")))]
     pub fn new_with_controlled_inputs(state: State, root_widget: Box<dyn Widget>) -> Self {
-        let _entry = crate::wake::WakeScope::enter_detached();
+        let _entry = tilo_process_services::wake::WakeScope::enter_detached();
         *Self::with_parts(
             None,
             state,
@@ -1441,8 +1458,8 @@ impl App {
         // it that a host hands the app's wake ([`driver::Driver::wake_handle`]), wakes it, and the
         // frame that wake brings takes the change up.
         let scope = {
-            let _outside = crate::wake::WakeScope::enter_detached();
-            crate::wake::WakeScope::new()
+            let _outside = tilo_process_services::wake::WakeScope::enter_detached();
+            tilo_process_services::wake::WakeScope::new()
         };
         let _entry = scope.enter();
         // The window's controls, as a window of its own attaches them: what they bind is what
@@ -1510,7 +1527,7 @@ impl App {
         not(feature = "native"),
         allow(dead_code, reason = "read by the native event loop")
     )]
-    pub(crate) fn model_deadline(&self) -> Option<crate::time::Instant> {
+    pub(crate) fn model_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         #[cfg(feature = "model")]
         let at = self.local_input_capture_deadline();
         #[cfg(not(feature = "model"))]
@@ -1565,10 +1582,10 @@ impl App {
         self.layout.drawn = (self.layout.rebuilds, self.layout.remounts);
     }
 
-    pub fn enter_wake_scope(&self) -> crate::wake::WakeScopeGuard {
+    pub fn enter_wake_scope(&self) -> tilo_process_services::wake::WakeScopeGuard {
         self.wake_scope.as_ref().map_or_else(
-            crate::wake::WakeScope::enter_detached,
-            crate::wake::WakeScope::enter,
+            tilo_process_services::wake::WakeScope::enter_detached,
+            tilo_process_services::wake::WakeScope::enter,
         )
     }
 
@@ -1594,7 +1611,7 @@ impl App {
     }
 
     #[cfg(feature = "native")]
-    fn accept_wake(&mut self, event: &crate::wake::WakeEvent) -> bool {
+    fn accept_wake(&mut self, event: &tilo_process_services::wake::WakeEvent) -> bool {
         if !self
             .wake_scope
             .as_ref()
@@ -1611,7 +1628,7 @@ impl App {
         reason = "construction explicitly initializes all retained application state before applying startup projections"
     )]
     fn with_parts(
-        wake_scope: Option<crate::wake::WakeScope>,
+        wake_scope: Option<tilo_process_services::wake::WakeScope>,
         state: State,
         root_widget: Box<dyn Widget>,
         inputs: AppConstructionInputs,
@@ -2167,7 +2184,7 @@ impl App {
 
     #[cfg(feature = "native")]
     fn reconcile_configured_theme(&mut self) -> bool {
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         if self.watch_system_settings
             && now.saturating_duration_since(self.last_theme_store_check)
                 >= Duration::from_millis(750)
@@ -2193,7 +2210,7 @@ impl App {
             self.last_theme_store_check = due;
         }
         self.reconcile_configured_theme_with(
-            crate::time::now(),
+            tilo_process_services::time::now(),
             tilo_ui_base::settings_source::stamp,
             Self::apply_configured_theme,
         )
@@ -2258,7 +2275,10 @@ impl App {
             );
         let settings = tilo_ui_base::screen_reader::settings();
         self.set_screen_reader_enabled(
-            settings.enabled || crate::process::environment().accessibility.screen_reader,
+            settings.enabled
+                || tilo_process_services::process::environment()
+                    .accessibility
+                    .screen_reader,
         );
         if let Some(reader) = self.accessibility.screen_reader.as_mut() {
             reader.configure(&settings);
@@ -2298,8 +2318,8 @@ impl App {
 /// settled.
 #[cfg(feature = "model")]
 pub(crate) fn forward_component_wake(
-    handle: &crate::wake::WakeHandle,
-    event: &crate::wake::WakeEvent,
+    handle: &tilo_process_services::wake::WakeHandle,
+    event: &tilo_process_services::wake::WakeEvent,
 ) {
     if event.requires_sync() {
         handle.wake();
@@ -2938,7 +2958,7 @@ mod occlusion_probe_event_tests {
             "ordinary pointer motion adds no redraw"
         );
         retry.admitted();
-        retry.observe(FrameOutcome::Occluded, crate::time::now());
+        retry.observe(FrameOutcome::Occluded, tilo_process_services::time::now());
         assert!(
             retry.request_probe(),
             "pointer interaction wakes a blocked surface"
@@ -2984,7 +3004,7 @@ fn render_probe_event(event: &WindowEvent) -> bool {
 #[cfg(feature = "native")]
 fn auxiliary_redraw_allowed(render: Option<&RenderThreadHandle>) -> bool {
     render.is_none_or(|render| {
-        !render.buffers.redraw_deferred() && render.retry.allows(crate::time::now())
+        !render.buffers.redraw_deferred() && render.retry.allows(tilo_process_services::time::now())
     })
 }
 
@@ -3056,7 +3076,7 @@ mod generic_floating_activity_tests {
 
 #[cfg(feature = "native")]
 fn resolve_window_title(explicit: Option<&str>) -> String {
-    let environment = crate::process::environment();
+    let environment = tilo_process_services::process::environment();
     // A spare window process bound to its app after it started carries the process's own name:
     // its windows are called by the app's.
     let app_name = bound_app_title()
@@ -3186,7 +3206,7 @@ mod render_retry_tests {
     use super::*;
     #[test]
     fn unavailable_surface_retries_wait_one_frame_instead_of_spinning() {
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         for outcome in [FrameOutcome::Skipped, FrameOutcome::Reconfigured] {
             let deadline = render_retry_deadline(outcome, now).unwrap();
             assert_eq!(

@@ -3,8 +3,8 @@
 //! the view's; the advance is a frame's, never a change to the workspace.
 
 use crate::image_viewer_component::{ImageViewerProps, ZoomableImage};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui::pictures::Pictures;
-use tilo_ui::time::{Duration, Instant};
 use tilo_ui::widget::PictureSource;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{component::Component, component::Described, component::Event};
@@ -118,7 +118,7 @@ impl Widget for Slideshow {
         &mut self,
         taffy: &taffy::TaffyTree<()>,
         node: taffy::NodeId,
-        origin: tilo_ui::kurbo::Point,
+        origin: vello::kurbo::Point,
     ) {
         self.image.apply_layout(taffy, node, origin);
     }
@@ -158,7 +158,7 @@ impl Widget for Slideshow {
         self.image.layout_needs_measure()
     }
 
-    fn get_rect(&self) -> tilo_ui::kurbo::Rect {
+    fn get_rect(&self) -> vello::kurbo::Rect {
         self.image.get_rect()
     }
 

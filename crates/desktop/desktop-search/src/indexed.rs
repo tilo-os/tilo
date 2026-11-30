@@ -36,7 +36,7 @@ const MAX_RECIPIENTS: usize = 500;
 struct Asked {
     needle: String,
     /// When it was asked.
-    at: Option<ui::time::Instant>,
+    at: Option<tilo_process_services::time::Instant>,
     found: Option<Vec<Found>>,
     fresh: bool,
 }
@@ -47,12 +47,13 @@ struct Listed {
     recipients: Vec<ui::floating_surface::Recipient>,
     generation: u64,
     /// When the listing on its way, or the last one, was asked.
-    asked: Option<ui::time::Instant>,
+    asked: Option<tilo_process_services::time::Instant>,
     asking: bool,
 }
 
 /// How long a listing of recipients is read before it is asked again.
-const LISTED_FOR: ui::time::Duration = ui::time::Duration::from_secs(2);
+const LISTED_FOR: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_secs(2);
 
 /// What apps hold, from the device's search index.
 pub struct IndexedContent {
@@ -344,7 +345,7 @@ impl IndexedContent {
     fn ask_recipients(&self) {
         {
             let mut listed = self.listed();
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             let recent = listed
                 .asked
                 .is_some_and(|at| now.saturating_duration_since(at) < LISTED_FOR);
@@ -533,7 +534,7 @@ impl Source for IndexedContent {
             }
             *asked = Asked {
                 needle: needle.to_owned(),
-                at: Some(ui::time::now()),
+                at: Some(tilo_process_services::time::now()),
                 found: None,
                 fresh: false,
             };
@@ -570,7 +571,8 @@ impl Source for IndexedContent {
         let asked = self.asked();
         asked.found.is_none()
             && asked.at.is_some_and(|at| {
-                ui::time::now().saturating_duration_since(at) < crate::providers::ANSWER_PATIENCE
+                tilo_process_services::time::now().saturating_duration_since(at)
+                    < crate::providers::ANSWER_PATIENCE
             })
     }
 }

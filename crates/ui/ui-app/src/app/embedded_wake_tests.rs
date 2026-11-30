@@ -30,7 +30,7 @@ impl PeerTransport for QueuedTransport {
 
 struct Fixture {
     tile: EmbeddedApp,
-    wake: crate::wake::WakeHandle,
+    wake: tilo_process_services::wake::WakeHandle,
     label: Rc<RefCell<String>>,
     wake_during_sync: Rc<Cell<bool>>,
     theme: Theme,
@@ -39,7 +39,7 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
-        let scope = crate::wake::WakeScope::new();
+        let scope = tilo_process_services::wake::WakeScope::new();
         let wake = scope.handle();
         let label = Rc::new(RefCell::new("Before".to_owned()));
         let wake_during_sync = Rc::new(Cell::new(false));

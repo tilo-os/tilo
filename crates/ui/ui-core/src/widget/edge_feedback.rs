@@ -19,8 +19,8 @@ use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 
-use crate::time::{Duration, Instant};
 use crate::widget::primitives::{SurfaceLevel, TextLineFace};
+use tilo_process_services::time::{Duration, Instant};
 
 /// Which edge of a window a pointer is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -182,7 +182,7 @@ impl tilo_ui_base::widget::Widget for DeclaredLine {
         &mut self,
         taffy: &taffy::TaffyTree<()>,
         node: taffy::NodeId,
-        origin: ui::kurbo::Point,
+        origin: tilo_ui_base::kurbo::Point,
     ) {
         self.line.apply_layout(taffy, node, origin);
     }
@@ -205,7 +205,7 @@ impl tilo_ui_base::widget::Widget for DeclaredLine {
         self.line.handle_event(event, ctx);
     }
 
-    fn get_rect(&self) -> ui::kurbo::Rect {
+    fn get_rect(&self) -> tilo_ui_base::kurbo::Rect {
         self.line.get_rect()
     }
 

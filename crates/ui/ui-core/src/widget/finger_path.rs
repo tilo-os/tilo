@@ -1,8 +1,8 @@
 //! The path a direct-manipulation gesture's fingers took along one axis: what a sheet dragged by
 //! the fingers reads its throw from when they lift.
 
-use crate::time::{Duration, Instant};
 use std::collections::VecDeque;
+use tilo_process_services::time::{Duration, Instant};
 
 /// Shortest time a report is taken to span when reading a release velocity:
 /// a burst of reports drained together must not read as an instant throw.

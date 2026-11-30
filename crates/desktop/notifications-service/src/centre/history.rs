@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use ui::time::Instant;
+use tilo_process_services::time::Instant;
 
 use super::model::{Notification, NotificationSeverity};
 use super::words::{t, t_args};

@@ -33,7 +33,7 @@ pub(crate) struct AssetResponseKey {
 pub struct HistoricalAssetResponse {
     key: AssetResponseKey,
     sender: mpsc::Sender<(AssetResponseKey, Result<FrozenPreviewAssets, String>)>,
-    wake: tilo_ui::wake::WakeHandle,
+    wake: tilo_process_services::wake::WakeHandle,
 }
 impl HistoricalAssetResponse {
     pub(crate) fn new(
@@ -43,7 +43,7 @@ impl HistoricalAssetResponse {
         Self {
             key,
             sender,
-            wake: tilo_ui::wake::WakeHandle::new(),
+            wake: tilo_process_services::wake::WakeHandle::new(),
         }
     }
     /// Keys are SHA-256 (bare hex or `sha256:`), or explicit `asset:blake3:` content identities. Bare

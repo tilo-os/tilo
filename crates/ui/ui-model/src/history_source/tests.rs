@@ -5,7 +5,7 @@
 //! the real `State::restore_to_heads`. Nothing is stubbed — a bug in any of
 //! those links fails a test here.
 
-use tilo_ui::time::{Duration, SystemTime, UNIX_EPOCH};
+use tilo_process_services::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::widget::EntryKind;
 use automerge::transaction::{CommitOptions, Transactable};
@@ -653,7 +653,7 @@ tilo_test_env::scenario! {
 
         let entries = HistorySource::new().entries(&mut state.doc);
         assert_eq!(entries.len(), 1);
-        let age = tilo_ui::time::wall()
+        let age = tilo_process_services::time::wall()
             .duration_since(entries[0].timestamp)
             .expect("timestamp is in the past, not 1970-adjacent nonsense");
         assert!(

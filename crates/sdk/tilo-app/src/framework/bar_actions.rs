@@ -2,7 +2,7 @@
 //! bar.
 //!
 //! An app puts one of its record's verbs, field edits or effects in its
-//! window's bar ([`ui_core::window_toolbar`]) by naming it, the way a bound
+//! window's bar ([`ui_app::window_toolbar`]) by naming it, the way a bound
 //! button names it (`bar.action(Snippets::DELETE.with(id))`,
 //! `bar.effect(&View::ZoomIn)`): the entry takes its name, icon and
 //! destructive role from the declaration, and is disabled where the
@@ -25,7 +25,7 @@ use std::collections::HashMap;
 
 use tilo_actions::{ActionNeed, RiskLevel};
 use tilo_resource::{Effect, Invoke, Resource};
-use ui_core::window_toolbar::{ToolbarAction, ToolbarEvent};
+use ui_app::window_toolbar::{ToolbarAction, ToolbarEvent};
 
 use super::{Dispatcher, Submit};
 

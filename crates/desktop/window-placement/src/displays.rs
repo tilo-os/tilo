@@ -7,7 +7,7 @@
 //! display of its own: the first output of a mirror set stands for it.
 
 use tilo_desktop_model::Display;
-use ui::kurbo::Rect;
+use tilo_ui_base::kurbo::Rect;
 
 /// One output as the host knows it: who it is (the monitor's identity,
 /// stable across restarts and port swaps when the host can name it), where

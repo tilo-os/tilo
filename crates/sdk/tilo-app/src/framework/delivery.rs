@@ -6,7 +6,7 @@
 
 use tilo_ui_base::host_operation::{ResourceOperation, ResourceOperationStart};
 use tilo_ui_base::widget::Widget;
-use ui_core::automerge::{AutoCommit, ObjId};
+use ui_app::automerge::{AutoCommit, ObjId};
 
 use super::Effected;
 

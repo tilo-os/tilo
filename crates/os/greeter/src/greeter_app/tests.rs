@@ -1791,13 +1791,16 @@ fn the_screen_is_still_and_the_clock_turns_once_a_minute() {
             "{scenario:?} must not animate"
         );
         // The same screen an hour on: nothing in it may follow the clock.
-        let at = ui::time::Instant::now();
-        let first = ui::time::testing::with_monotonic_time(at, || scene_bytes(&mut screen.app));
+        let at = tilo_process_services::time::Instant::now();
+        let first = tilo_process_services::time::testing::with_monotonic_time(at, || {
+            scene_bytes(&mut screen.app)
+        });
         let hour_on = at
             .checked_add(Duration::from_secs(3600))
             .expect("an hour on");
-        let later =
-            ui::time::testing::with_monotonic_time(hour_on, || scene_bytes(&mut screen.app));
+        let later = tilo_process_services::time::testing::with_monotonic_time(hour_on, || {
+            scene_bytes(&mut screen.app)
+        });
         assert!(
             first == later,
             "{scenario:?} painted a different frame later"
@@ -1835,12 +1838,17 @@ fn the_screen_is_still_and_the_clock_turns_once_a_minute() {
 
 /// Run `operation` with the monotonic clock `t` ms after `zero` and the
 /// wall clock `t` ms after `wall_ms`.
-fn in_time<T>(zero: ui::time::Instant, wall_ms: u64, t: u64, operation: impl FnOnce() -> T) -> T {
-    let wall = ui::time::UNIX_EPOCH
+fn in_time<T>(
+    zero: tilo_process_services::time::Instant,
+    wall_ms: u64,
+    t: u64,
+    operation: impl FnOnce() -> T,
+) -> T {
+    let wall = tilo_process_services::time::UNIX_EPOCH
         .checked_add(Duration::from_millis(wall_ms.saturating_add(t)))
         .expect("a wall time");
-    ui::time::testing::with_monotonic_time(after(zero, t), || {
-        ui::time::testing::with_wall(wall, operation)
+    tilo_process_services::time::testing::with_monotonic_time(after(zero, t), || {
+        tilo_process_services::time::testing::with_wall(wall, operation)
     })
 }
 
@@ -1853,7 +1861,7 @@ fn at_rest_on_the_kms_host_the_clock_turns_each_minute_with_one_wake() {
     let started = tilo_ui_base::clock::instant_of(jiff::civil::date(2026, 6, 30).at(10, 41, 20, 0))
         .expect("a local time");
     let wall_ms = u64::try_from(started.as_millisecond()).expect("after the epoch");
-    let zero = ui::time::now();
+    let zero = tilo_process_services::time::now();
     let shown = |app: &mut ui::App, t: u64| {
         let time = in_time(zero, wall_ms, t, || {
             tilo_ui_base::clock::time_of_day(tilo_ui_base::clock::local_now())
@@ -1882,7 +1890,7 @@ fn at_rest_on_the_kms_host_the_clock_turns_each_minute_with_one_wake() {
     let mut last = None;
     while t < 600_000 {
         let next = in_time(zero, wall_ms, t, || {
-            if wants || ui_kms::due(&app, ui::time::now()) {
+            if wants || ui_kms::due(&app, tilo_process_services::time::now()) {
                 scene.reset();
                 wants = app.surface_frame(&screen, &mut scene);
             }
@@ -2040,7 +2048,7 @@ fn the_on_screen_keyboard_suits_the_secret_and_types_into_the_passcode() {
         ));
         let touchscreen = Touchscreen::default();
         touchscreen.frame(&mut app);
-        let zero = ui::time::now();
+        let zero = tilo_process_services::time::now();
         let anywhere = vello::kurbo::Point::new(640.0, 120.0);
 
         for (index, digit) in ["2", "5", "8", "0"].into_iter().enumerate() {
@@ -2198,7 +2206,7 @@ impl Touchscreen {
     fn finger(
         &self,
         app: &mut ui::App,
-        zero: ui::time::Instant,
+        zero: tilo_process_services::time::Instant,
         (id, phase): (u64, winit::event::TouchPhase),
         at: vello::kurbo::Point,
         t: u64,
@@ -2211,14 +2219,17 @@ impl Touchscreen {
             id,
         };
         let now = after(zero, t);
-        ui::time::testing::with_monotonic_time(now, || {
+        tilo_process_services::time::testing::with_monotonic_time(now, || {
             app.surface_touch(self, touch, &mut self.emulator.borrow_mut())
         });
     }
 }
 
 /// `t` ms after `zero`.
-fn after(zero: ui::time::Instant, t: u64) -> ui::time::Instant {
+fn after(
+    zero: tilo_process_services::time::Instant,
+    t: u64,
+) -> tilo_process_services::time::Instant {
     zero.checked_add(std::time::Duration::from_millis(t))
         .expect("a test's instant")
 }

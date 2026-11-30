@@ -35,7 +35,7 @@ pub(crate) struct Gateway;
 
 #[cfg(target_os = "linux")]
 impl Models for Gateway {
-    fn models(&self) -> Option<ui::models::Models> {
+    fn models(&self) -> Option<tilo_process_services::models::Models> {
         models()
     }
 }
@@ -43,7 +43,7 @@ impl Models for Gateway {
 /// The model Activity asks, as a capability of this session; `None` while settings choose none or
 /// no gateway runs in this session.
 #[cfg(target_os = "linux")]
-pub(crate) fn models() -> Option<ui::models::Models> {
+pub(crate) fn models() -> Option<tilo_process_services::models::Models> {
     let config = agent_provider_config::ProviderConfig::load();
     let (profile_id, model_id) = config
         .selection_for(crate::search_ask::PACKAGE)
@@ -54,7 +54,7 @@ pub(crate) fn models() -> Option<ui::models::Models> {
         profile_id,
         model_id,
     ) {
-        Ok(backend) => Some(ui::models::Models::new(backend)),
+        Ok(backend) => Some(tilo_process_services::models::Models::new(backend)),
         Err(error) => {
             tracing::warn!(%error, "the history is described without a model");
             None

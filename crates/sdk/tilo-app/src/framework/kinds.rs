@@ -64,9 +64,9 @@ fn host(app: &super::app::AppHooks, kind: ResourceKind, chains: Vec<ResourceKind
     hosted.0.insert(kind);
     // Every kind the app declares is the app's, so a host opening one of its records — a part
     // of a chain, a document every app of the workspace opens — reads it as the app does.
-    ui_core::app_surface::register_kind(resource, app.id());
+    ui_app::app_surface::register_kind(resource, app.id());
     for chain in chains {
-        ui_core::app_surface::register_kind(chain.kind(), app.id());
+        ui_app::app_surface::register_kind(chain.kind(), app.id());
         hosted.0.insert(chain.hosted_by(app.id(), app.title()));
     }
     hosted.1.retain(|(known, _)| *known != resource);

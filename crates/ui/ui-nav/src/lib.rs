@@ -78,8 +78,8 @@ use vello::kurbo::{Affine, Point, Rect, Vec2};
 use winit::event::{ElementState, KeyEvent, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
 
+use tilo_process_services::time::Instant;
 use tilo_ui::history_api::HistoryControl;
-use tilo_ui::time::Instant;
 use tilo_ui::widget::flap::{FlapState, SplitLayout};
 use tilo_ui::{widget::DescribedList, widget::NavList};
 use tilo_ui_base::LocalState;
@@ -1954,7 +1954,7 @@ impl NavShell {
     /// Bring `pane` to the front of a narrow window's push stack. In a wide window every pane
     /// is already showing; this records which one a later collapse keeps in front.
     pub fn show(&mut self, pane: NavPane) {
-        let source = tilo_ui_base::motion::recent_input(tilo_ui::time::now())
+        let source = tilo_ui_base::motion::recent_input(tilo_process_services::time::now())
             .unwrap_or(tilo_ui_base::tokens::MotionSource::Action);
         self.show_from(pane, source);
     }
@@ -4513,13 +4513,13 @@ impl NavShell {
 
     /// Whether the content's change is still fading.
     #[must_use]
-    pub fn test_content_fade_moving(&self, now: tilo_ui::time::Instant) -> bool {
+    pub fn test_content_fade_moving(&self, now: tilo_process_services::time::Instant) -> bool {
         self.content_fade.is_moving(now)
     }
 
     /// How far the content's change has faded, from 0 to 1.
     #[must_use]
-    pub fn test_content_fade_progress(&self, now: tilo_ui::time::Instant) -> f64 {
+    pub fn test_content_fade_progress(&self, now: tilo_process_services::time::Instant) -> f64 {
         self.content_fade.progress(now)
     }
 
@@ -4531,7 +4531,7 @@ impl NavShell {
 
     /// How far the column switch has faded, from 0 to 1.
     #[must_use]
-    pub fn test_switch_fade_progress(&self, now: tilo_ui::time::Instant) -> f64 {
+    pub fn test_switch_fade_progress(&self, now: tilo_process_services::time::Instant) -> f64 {
         self.switch_fade.progress(now)
     }
 
@@ -4561,7 +4561,7 @@ impl NavShell {
 
     /// Whether the incoming page is still sliding in.
     #[must_use]
-    pub fn test_push_moving(&self, now: tilo_ui::time::Instant) -> bool {
+    pub fn test_push_moving(&self, now: tilo_process_services::time::Instant) -> bool {
         self.inputs.borrow().push.is_moving(now)
     }
 

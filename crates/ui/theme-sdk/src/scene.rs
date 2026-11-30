@@ -120,7 +120,7 @@ pub enum Brush {
         glaze: Vec<Op>,
     },
     /// The part painted by `source`, a theme's own surface shader over the
-    /// fixed input set (`tilo_ui::tokens::shader`) whose `backdrop` input is
+    /// fixed input set (`tilo_ui_base::tokens::shader`) whose `backdrop` input is
     /// what lies below the part. Where nothing can evaluate a shader, or
     /// where nothing may be translucent, the toolkit paints `fallback`
     /// instead, so the part is never blank. The toolkit evaluates a settled

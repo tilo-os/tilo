@@ -435,7 +435,7 @@ pub struct LspClient {
 
 /// A `file://` URI for a local path, percent-encoding what has to be encoded.
 ///
-/// This is the inverse of `ui::portal::to_local_path`, and it has to be exact:
+/// This is the inverse of `tilo_process_services::portal::to_local_path`, and it has to be exact:
 /// a server told `file:///home/me/my project` (unencoded space) resolves a
 /// different directory than the one we opened, and then reports diagnostics for
 /// files we never show.

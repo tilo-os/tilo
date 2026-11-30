@@ -163,13 +163,15 @@ fn spawn(
         if let Ok(socket) = wayland_socket() {
             command.arg("--wayland-socket").arg(socket);
         }
-        command.env(ui::process::NO_WINDOW_ENV, "1").env(
-            ui::process::NO_WINDOW_IDLE_ENV,
-            crate::IDLE.as_secs().to_string(),
-        );
+        command
+            .env(tilo_process_services::process::NO_WINDOW_ENV, "1")
+            .env(
+                tilo_process_services::process::NO_WINDOW_IDLE_ENV,
+                crate::IDLE.as_secs().to_string(),
+            );
     } else if shows == super::Shows::Connection {
         // No display and no idle end: it keeps the app's connection until the device stops it.
-        command.env(ui::process::NO_WINDOW_ENV, "1");
+        command.env(tilo_process_services::process::NO_WINDOW_ENV, "1");
     } else {
         command.arg("--wayland-socket").arg(wayland_socket()?);
     }

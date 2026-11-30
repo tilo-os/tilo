@@ -35,18 +35,24 @@ pub(crate) const RESOURCE: &str = "session:people";
 pub(crate) const SELF: &str = "self";
 
 /// How long the bar says who waved at the person: the waver's face bounces meanwhile.
-pub(crate) const WAVE_SHOWN: ui::time::Duration =
-    ui::time::Duration::from_millis(tilo_session_core::desktop::here::WAVE_SHOWN_MS);
+pub(crate) const WAVE_SHOWN: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_millis(
+        tilo_session_core::desktop::here::WAVE_SHOWN_MS,
+    );
 /// How long the wave this person sent shows as sent on the row it went to.
-pub(crate) const WAVE_SENT_SHOWN: ui::time::Duration = ui::time::Duration::from_millis(2400);
+pub(crate) const WAVE_SENT_SHOWN: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_millis(2400);
 /// How long the bar says who arrived where the person is.
-pub(crate) const ARRIVAL_SHOWN: ui::time::Duration = ui::time::Duration::from_secs(4);
+pub(crate) const ARRIVAL_SHOWN: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_secs(4);
 /// How long the bar says "Stopped following" after the person's own input ended the following.
-pub(crate) const STOPPED_SHOWN: ui::time::Duration = ui::time::Duration::from_secs(1);
+pub(crate) const STOPPED_SHOWN: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_secs(1);
 
 /// How long after the last keystroke the person's own card keeps what was typed: the pause a
 /// person takes when they have finished writing a name or a status, without reaching for Enter.
-pub(crate) const TYPING_SETTLE: ui::time::Duration = ui::time::Duration::from_millis(700);
+pub(crate) const TYPING_SETTLE: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_millis(700);
 
 /// The settings page that opens everything that acts as the person, and taking any of it back.
 const DEVICES_ACCESS: &str = "devices-access";
@@ -71,7 +77,8 @@ fn own_settings_link(id: &str) -> Option<&'static str> {
 
 /// How long after the person pressed elsewhere a press on the faces does not reopen the roster:
 /// their press closed it.
-pub(crate) const DISMISS_GRACE: ui::time::Duration = ui::time::Duration::from_millis(250);
+pub(crate) const DISMISS_GRACE: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_millis(250);
 
 /// The people resource, as the session's catalogue holds it.
 #[derive(tilo_resource::Row)]
@@ -109,7 +116,7 @@ pub(crate) struct PeopleDevice {
     person: String,
     /// Whom the wave this person sent just now went to, and when: their row says it went for a
     /// moment.
-    waved_to: RefCell<Option<(String, ui::time::Instant)>>,
+    waved_to: RefCell<Option<(String, tilo_process_services::time::Instant)>>,
     /// Whether this device has the app that holds a person's conversations, which is what a card
     /// needs to offer one.
     chat: Rc<dyn Fn() -> bool>,
@@ -134,16 +141,16 @@ pub(crate) struct PeopleDevice {
     /// still here ended by the person's own input, and the bar says so a moment.
     followed: RefCell<String>,
     /// Whose view the person's own input stopped, and when, while the bar still says so.
-    stopped: RefCell<Option<(String, ui::time::Instant)>>,
+    stopped: RefCell<Option<(String, tilo_process_services::time::Instant)>>,
     /// When the panel last closed: the press that closed it does not open it again.
-    closed: RefCell<Option<ui::time::Instant>>,
+    closed: RefCell<Option<tilo_process_services::time::Instant>>,
 }
 
 /// What the person has typed into their own card and nothing has kept yet.
 #[derive(Default)]
 struct Drafts {
-    name: Option<(String, ui::time::Instant)>,
-    doing: Option<(String, ui::time::Instant)>,
+    name: Option<(String, tilo_process_services::time::Instant)>,
+    doing: Option<(String, tilo_process_services::time::Instant)>,
 }
 
 /// What the person's own card offers and wears, as one value the pass compares: the host's
@@ -234,7 +241,8 @@ impl PeopleDevice {
             .borrow()
             .as_ref()
             .map_or_else(String::new, |(who, at)| {
-                if ui::time::now().saturating_duration_since(*at) < STOPPED_SHOWN {
+                if tilo_process_services::time::now().saturating_duration_since(*at) < STOPPED_SHOWN
+                {
                     who.clone()
                 } else {
                     String::new()
@@ -788,7 +796,7 @@ impl PeopleDevice {
         // The waves heard since the last look, which this shell says itself: the same queue the
         // desktop's own bar reads.
         sync.show_waves();
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         let waved = sync
             .wave_notice()
             .filter(|notice| now.saturating_duration_since(notice.at) < WAVE_SHOWN);
@@ -814,7 +822,9 @@ impl PeopleDevice {
         self.waved_to
             .borrow()
             .as_ref()
-            .filter(|(_, at)| ui::time::now().saturating_duration_since(*at) < WAVE_SENT_SHOWN)
+            .filter(|(_, at)| {
+                tilo_process_services::time::now().saturating_duration_since(*at) < WAVE_SENT_SHOWN
+            })
             .map(|(key, _)| key.clone())
             .unwrap_or_default()
     }
@@ -822,8 +832,9 @@ impl PeopleDevice {
     /// How long until a wave or an arrival stops showing, so the pass that clears it wakes then:
     /// whichever still has time to run, ending soonest.
     fn noticed_in(&self) -> Option<std::time::Duration> {
-        let now = ui::time::now();
-        let remaining = |shown: ui::time::Duration, at: ui::time::Instant| {
+        let now = tilo_process_services::time::now();
+        let remaining = |shown: tilo_process_services::time::Duration,
+                         at: tilo_process_services::time::Instant| {
             (now.saturating_duration_since(at) < shown)
                 .then(|| shown.saturating_sub(now.saturating_duration_since(at)))
         };
@@ -863,7 +874,7 @@ impl PeopleDevice {
         // — a press on Stop, or their card's Stop following — and the bar says so a moment. One
         // that ends because they left says nothing: they are gone from the roster.
         let was = self.followed.replace(following.clone());
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         let mut stopped = self.stopped.borrow_mut();
         if !following.is_empty() {
             *stopped = None;
@@ -914,7 +925,7 @@ impl PeopleDevice {
                 // Closing the card keeps what was typed and not yet kept, as a field that loses
                 // focus keeps it: there is no Save button, so nothing typed is lost.
                 self.keep_typed(true);
-                *self.closed.borrow_mut() = Some(ui::time::now());
+                *self.closed.borrow_mut() = Some(tilo_process_services::time::now());
                 self.surfaces.person.borrow_mut().clear();
                 self.surfaces.close("people");
             }
@@ -939,7 +950,8 @@ impl PeopleDevice {
             }
             PeopleEffect::Wave { person } => {
                 let who = person.trim().to_owned();
-                self.waved_to.replace(Some((who.clone(), ui::time::now())));
+                self.waved_to
+                    .replace(Some((who.clone(), tilo_process_services::time::now())));
                 self.asks
                     .borrow_mut()
                     .push(crate::people::PeopleAsk::Wave { who });
@@ -1224,7 +1236,7 @@ impl PeopleDevice {
     /// Hold what the person just typed into their card: the pause it starts is what keeps it, as
     /// Enter and closing the card are.
     fn note_draft(&self, field: &str, text: &str) {
-        let typed = Some((text.to_owned(), ui::time::now()));
+        let typed = Some((text.to_owned(), tilo_process_services::time::now()));
         match field {
             "name" => self.drafts.borrow_mut().name = typed,
             _ => self.drafts.borrow_mut().doing = typed,
@@ -1269,8 +1281,8 @@ impl PeopleDevice {
     /// pauses. An empty field is no answer, never a way to lose the name they have, and the words
     /// that stand in for a name nobody gave are what the field says, never a name to keep.
     fn keep_typed(&self, all: bool) {
-        let now = ui::time::now();
-        let ripe = |slot: &Option<(String, ui::time::Instant)>| {
+        let now = tilo_process_services::time::now();
+        let ripe = |slot: &Option<(String, tilo_process_services::time::Instant)>| {
             all || slot
                 .as_ref()
                 .is_some_and(|(_, typed)| now.saturating_duration_since(*typed) >= TYPING_SETTLE)
@@ -1315,9 +1327,9 @@ impl PeopleDevice {
     /// How long until a pause in typing keeps what was typed, so the pass that keeps it wakes then:
     /// whichever field's pause ends soonest.
     fn typed_due(&self) -> Option<std::time::Duration> {
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         let drafts = self.drafts.borrow();
-        let left = |slot: &Option<(String, ui::time::Instant)>| {
+        let left = |slot: &Option<(String, tilo_process_services::time::Instant)>| {
             slot.as_ref().map(|(_, typed)| {
                 TYPING_SETTLE.saturating_sub(now.saturating_duration_since(*typed))
             })

@@ -262,8 +262,9 @@ pub fn run(args: &[String]) {
     } else {
         args.to_vec()
     };
-    let out = tilo_ui::env::var("TILO_UI_SNAPSHOT_OUT").unwrap_or_else(|_| ".".into());
-    let frames: usize = tilo_ui::env::var("TILO_UI_MATERIAL_FRAMES")
+    let out =
+        tilo_process_services::env::var("TILO_UI_SNAPSHOT_OUT").unwrap_or_else(|_| ".".into());
+    let frames: usize = tilo_process_services::env::var("TILO_UI_MATERIAL_FRAMES")
         .ok()
         .and_then(|raw| raw.parse().ok())
         .unwrap_or(120);

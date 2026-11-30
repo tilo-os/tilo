@@ -4,9 +4,9 @@ use std::time::Duration;
 use crate::support_collab::TypedBroker;
 use collab_types::presence::PresencePayload;
 use tilo_ui_base::presence::PresenceKey;
-use ui_core::app::App;
-use ui_core::state::State;
-use ui_core::widget::Container;
+use ui_app::app::App;
+use ui_app::state::State;
+use ui_app::widget::Container;
 
 #[test]
 #[expect(

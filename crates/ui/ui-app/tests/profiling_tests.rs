@@ -92,7 +92,7 @@ fn profiler_records_passes_commits_and_over_budget_frames() {
 
     {
         let mut profiler = FrameProfiler::for_capture();
-        let started = tilo_ui_app::time::now();
+        let started = tilo_process_services::time::now();
         let phases = |dispatch, commit| InputPhases {
             dispatch: Duration::from_micros(dispatch),
             hit_test: Duration::from_micros(3),
@@ -102,7 +102,7 @@ fn profiler_records_passes_commits_and_over_budget_frames() {
         };
         profiler.record_input(started, Duration::from_micros(120), phases(100, 4));
         profiler.record_input(
-            tilo_ui_app::time::now(),
+            tilo_process_services::time::now(),
             Duration::from_micros(40),
             phases(20, 9),
         );

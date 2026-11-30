@@ -29,9 +29,9 @@ use tilo_resource::SearchBody;
 pub use tilo_search::excerpt;
 use tilo_search::{Document, FieldWeight, Matching, Page, SearchIndex};
 use tilo_ui_base::{arriving::Arrival, arriving::ArrivalClock, arriving::Source, arriving::Step};
-use ui_core::WakeHandle;
-use ui_core::background::Background;
-use ui_core::time::{Duration, Instant};
+use ui_app::WakeHandle;
+use ui_app::background::Background;
+use ui_app::time::{Duration, Instant};
 
 use super::super::root::{BodyText, field_weight};
 use super::kind::{FieldRole, Form, Item, KindDecl};
@@ -144,7 +144,7 @@ pub struct RemoteSection {
     /// query is not one it answers.
     pub state: Option<Arrival<(), RemoteError>>,
     /// The timing of its answer, for its placeholder
-    /// ([`ui_core::widget::ArrivalFace`]): set when it was asked.
+    /// ([`ui_app::widget::ArrivalFace`]): set when it was asked.
     pub clock: Option<ArrivalClock>,
     /// Its rows, as groups in the order they are shown.
     pub groups: Vec<ResultGroup>,
@@ -182,7 +182,7 @@ impl RemoteSection {
 
     /// The timing of the placeholder that stands where its rows will be:
     /// while its answer is on the way and no row has come yet. A painter
-    /// paints [`ui_core::widget::ArrivalFace`] from it in the space of a row.
+    /// paints [`ui_app::widget::ArrivalFace`] from it in the space of a row.
     #[must_use]
     pub fn placeholder(&self) -> Option<&ArrivalClock> {
         if self.is_waiting() && self.groups.is_empty() {
@@ -947,9 +947,9 @@ impl QueryEngine {
         while let Ok(prose) = self.prose_built.try_recv() {
             self.local.land_prose(prose);
         }
-        let measure = ui_core::time::now();
+        let measure = ui_app::time::now();
         self.answer_locally();
-        self.timings.local = Some(ui_core::time::now().saturating_duration_since(measure));
+        self.timings.local = Some(ui_app::time::now().saturating_duration_since(measure));
         let mut sections = Vec::with_capacity(self.remotes.len());
         for at in 0..self.remotes.len() {
             sections.push(self.start_remote(at, now));

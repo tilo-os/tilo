@@ -8,7 +8,7 @@ use crate::widget::ActivityTimeline;
 use crate::widget::history::{
     AuthorRelation, EntryKind, HistoryAuthor, HistoryEntry, HistoryEntryId,
 };
-use tilo_ui::time::{Duration, UNIX_EPOCH};
+use tilo_process_services::time::{Duration, UNIX_EPOCH};
 use tilo_ui_base::{
     component::Component, component::Described, component::Event, component::Moment,
     component::Person, component::ResourceId, component::Value,

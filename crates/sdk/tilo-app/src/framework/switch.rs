@@ -9,9 +9,9 @@ use taffy::{NodeId, TaffyTree};
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{LocalState, Theme};
 use tilo_ui_base::{widget::Element, widget::Widget};
-use ui_core::taffy;
-use ui_core::vello::kurbo::{Point, Rect};
-use ui_core::winit::event::WindowEvent;
+use ui_app::taffy;
+use ui_app::vello::kurbo::{Point, Rect};
+use ui_app::winit::event::WindowEvent;
 
 type BuildPart<K> = Box<dyn Fn(&K, &Rc<()>) -> Element>;
 

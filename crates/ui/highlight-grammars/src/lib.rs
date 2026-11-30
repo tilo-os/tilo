@@ -10,11 +10,15 @@
 //! Without `syntax-definitions` (the browser toolkit core) no grammars run: syntect
 //! and its regex engines are not linked, and every language is plain text.
 //!
-//! The toolkit reaches it as a [`tilo_highlight::Grammars`] through [`grammars`].
+//! The toolkit reaches it as a [`Grammars`] through [`grammars`].
 //!
-//! [`TokenKind`]: tilo_highlight::TokenKind
+//! [`TokenKind`]: crate::TokenKind
 
-use tilo_highlight::Grammars;
+pub use vocabulary::{
+    ENGINE_ENTRY, ENGINE_LIBRARY, Grammar, Grammars, GrammarsEntry, LineState, Span, TokenKind,
+};
+
+mod vocabulary;
 
 #[cfg(feature = "syntax-definitions")]
 mod syntect_set;
@@ -31,7 +35,7 @@ pub fn grammars() -> &'static dyn Grammars {
 mod plain {
     use std::any::Any;
 
-    use tilo_highlight::{Grammar, Grammars, LineState, Span, TokenKind};
+    use crate::{Grammar, Grammars, LineState, Span, TokenKind};
 
     pub(crate) struct PlainText;
 

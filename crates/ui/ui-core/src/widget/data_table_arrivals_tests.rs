@@ -10,8 +10,8 @@ use super::*;
 
 #[test]
 fn a_paged_model_requests_only_the_window_and_wakes_on_loaded_rows() {
-    let asked = crate::time::now();
-    crate::time::testing::with_monotonic_time(asked, || {
+    let asked = tilo_process_services::time::now();
+    tilo_process_services::time::testing::with_monotonic_time(asked, || {
         let loaded = Rc::new(Cell::new(false));
         let changed = Rc::new(Cell::new(false));
         let requested = Rc::new(RefCell::new(Vec::new()));

@@ -1700,7 +1700,7 @@ impl Widget for RichTextLine {
 
     /// The inner field's timers (a settling squiggle, a suggestion for the
     /// word under the caret) must wake the host; the field is not a child.
-    fn next_wake_deadline(&self) -> Option<ui::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         self.inner.next_wake_deadline()
     }
 
@@ -2596,7 +2596,7 @@ mod tests {
             "outside a window the name is text"
         );
 
-        let scope = ui::wake::WakeScope::new();
+        let scope = tilo_process_services::wake::WakeScope::new();
         let _entry = scope.enter();
         let source = std::rc::Rc::new(Fixed::new(workspace()));
         tilo_ui_base::workspace_emoji::register(&scope.handle(), source.clone());

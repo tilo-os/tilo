@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, HashSet};
 
 use tilo_actions::{ActionError, ActionInvoker, ActionNeed, EncodedAction};
 use tilo_resource::{Reader, Refusal, Resource};
-use ui_core::automerge::{AutoCommit, ChangeHash};
-use ui_core::resource::{DocumentId, ResourceStore};
+use ui_app::automerge::{AutoCommit, ChangeHash};
+use ui_app::resource::{DocumentId, ResourceStore};
 
 use super::super::history::PartEdit;
 use super::super::live::Live;
@@ -43,7 +43,7 @@ type PartsTree = fn(&dyn Any) -> Vec<(tilo_resource::Id, Option<tilo_resource::I
 
 /// Told of a write as it lands, with the version it was made on and the ids it minted.
 pub(super) type OnWritten<'a> = dyn FnMut(&mut AutoCommit, &[ChangeHash], &[String]) + 'a;
-type Answer = fn(&AutoCommit, &str, &[ui_core::automerge::Patch]) -> Option<serde_json::Value>;
+type Answer = fn(&AutoCommit, &str, &[ui_app::automerge::Patch]) -> Option<serde_json::Value>;
 type Spread = fn(&dyn Any, u64, &dyn Any) -> Vec<(u64, Action)>;
 type Shares = Result<Option<Vec<(u64, Action)>>, String>;
 type Content = fn(&dyn Any, &AutoCommit, Option<&str>) -> Result<serde_json::Value, String>;
@@ -678,5 +678,5 @@ pub(super) fn by_part(indices: &[u64]) -> Vec<(u64, Vec<usize>)> {
 /// every part type.
 #[inline(never)]
 pub(super) fn part_edit(payload: &[u8]) -> Result<PartEdit, String> {
-    ui_core::history_source::verbs::part_from_payload(payload)
+    ui_app::history_source::verbs::part_from_payload(payload)
 }

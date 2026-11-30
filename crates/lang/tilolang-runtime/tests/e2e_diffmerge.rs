@@ -291,8 +291,8 @@ mod cases {
         {
             let s = Desk::new();
             let d = s.compare(
-                "use ui::time::Instant;\n\nstruct Limit {\n    tokens: u32,\n}\n",
-                "use ui::time::Instant;\n\nstruct Limit {\n    tokens: f64,\n}\n\nfn refill() {}\n",
+                "use tilo_process_services::time::Instant;\n\nstruct Limit {\n    tokens: u32,\n}\n",
+                "use tilo_process_services::time::Instant;\n\nstruct Limit {\n    tokens: f64,\n}\n\nfn refill() {}\n",
             );
             assert!(s.flag(&d, "compared"));
             assert_eq!(s.number(&d, "modified"), 1);

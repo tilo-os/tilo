@@ -364,7 +364,7 @@ struct PendingFind {
     /// Where the answer goes, and the pass it must be answered by: the caller has its own
     /// deadline, and a source that never answers is cut off with what is in.
     answer: Option<FindAnswer>,
-    due: ui::time::Instant,
+    due: tilo_process_services::time::Instant,
     /// Whether a source answered the stream at once while its own answer was still coming from
     /// elsewhere (the device's index, asked over the daemon's link): the stream is asked again
     /// once that answer is in, so the find reads it rather than the empty rows it gave first.
@@ -712,7 +712,7 @@ impl SessionSearch {
         if let Scope::InApp(app) = scope {
             return self.window_sources(workspace, app);
         }
-        let now = ui::time::unix_now();
+        let now = tilo_process_services::time::unix_now();
         let ForWorkspace {
             settings,
             catalogue,
@@ -910,7 +910,7 @@ impl SessionSearch {
         // the web for. The one ranking, with what the person chose before: a tool that places text
         // on the canvas and the palette lead with the same documents, apps and actions in the same
         // order.
-        let now = ui::time::unix_now();
+        let now = tilo_process_services::time::unix_now();
         let usage = self.usage.borrow();
         let groups = tilo_desktop_search::search(needle, &refs, 0, &|hit| match usage.as_ref() {
             Some(usage) => usage.strength(needle, hit, now),
@@ -977,7 +977,7 @@ impl SessionSearch {
             published,
         )));
         let refs: Vec<&dyn Source> = sources.iter().map(|source| source as &dyn Source).collect();
-        let now = ui::time::unix_now();
+        let now = tilo_process_services::time::unix_now();
         let usage = self.usage.borrow().clone();
         // The find's own pool, so a find asked while this one is in flight does not retire it: a
         // palette's newer query replaces the older, but two finds of a host's are each answered.
@@ -1002,9 +1002,9 @@ impl SessionSearch {
             needle: typed,
             workspace: workspace.map(str::to_owned),
             answer: Some(answer),
-            due: ui::time::now()
+            due: tilo_process_services::time::now()
                 .checked_add(within)
-                .unwrap_or_else(ui::time::now),
+                .unwrap_or_else(tilo_process_services::time::now),
             awaited: false,
         };
         if find.stream.pending() || find.source_waits() {
@@ -1034,7 +1034,7 @@ impl SessionSearch {
                 .collect();
             let _ = find.stream.resume(&refs, &find.workers, &*find.used);
             drop(refs);
-            let overdue = ui::time::now() >= find.due;
+            let overdue = tilo_process_services::time::now() >= find.due;
             if !overdue && find.source_waits() {
                 find.awaited = true;
                 kept.push(find);
@@ -1746,7 +1746,7 @@ fn feed(search: &SessionSearch, workspace: &str, scope: &Scope) -> SearchHostFee
         sources,
         resource_options,
         preferences: search.preferences.borrow().clone(),
-        now: ui::time::unix_now(),
+        now: tilo_process_services::time::unix_now(),
         usage: search.usage.borrow().clone(),
     }
 }

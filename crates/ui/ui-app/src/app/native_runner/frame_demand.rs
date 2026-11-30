@@ -10,7 +10,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
-use crate::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 
 const TARGET: &str = "tilo::frame_demand";
 const EVERY: Duration = Duration::from_secs(1);
@@ -44,7 +44,7 @@ pub(super) fn asked(askers: Vec<String>) {
     if askers.is_empty() {
         return;
     }
-    let now = crate::time::now();
+    let now = tilo_process_services::time::now();
     WINDOW.with(|window| {
         let mut window = window.borrow_mut();
         let since = *window.since.get_or_insert(now);

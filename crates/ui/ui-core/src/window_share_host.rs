@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use vello::kurbo::{Affine, Rect, Vec2};
 
 use super::{Embed, EmbedState, OpenWindow, ResourceView, SharedWindow};
-use crate::time::{Duration, Instant};
 use crate::window_toolbar::ToolbarAction;
+use tilo_process_services::time::{Duration, Instant};
 
 /// The size an embedded view is laid out at before it is scaled into its place: about a
 /// window's, so the app lays it out as its sharer sees it.
@@ -266,7 +266,7 @@ mod tests {
         phase a_view_starts_once_is_retried_while_it_cannot_show_and_ends_when_unwanted;
         {
             let mut views: Views<Fake> = Views::default();
-            let start = crate::time::now();
+            let start = tilo_process_services::time::now();
             let mut started = 0;
             let followed = views.follow([&view("plan")], start, |_| {
                 started += 1;
@@ -310,7 +310,7 @@ mod tests {
         phase a_view_that_cannot_start_says_why;
         {
             let mut views: Views<Fake> = Views::default();
-            let _ = views.follow([&view("gone")], crate::time::now(), |_| {
+            let _ = views.follow([&view("gone")], tilo_process_services::time::now(), |_| {
                 Err("It shows once it reaches you".into())
             });
             assert_eq!(

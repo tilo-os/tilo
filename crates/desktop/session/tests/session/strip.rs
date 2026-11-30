@@ -13,12 +13,12 @@ fn two_windows(session: &mut Session) -> (TestClient, TestClient, [Placed; 2]) {
     let mut terminal = mapped(session, "org.example.Terminal");
     let files = mapped(session, "so.tilo.file-explorer");
     // The window that opened second takes half the strip from the first, on the width's own clock.
-    let mut at = ui::time::now();
+    let mut at = tilo_process_services::time::now();
     for _ in 0..40 {
         at = at
             .checked_add(Duration::from_millis(16))
             .expect("a frame further");
-        ui::time::testing::with_monotonic_time(at, || {
+        tilo_process_services::time::testing::with_monotonic_time(at, || {
             session.step(Duration::from_millis(1)).expect("step");
         });
     }

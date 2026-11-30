@@ -391,7 +391,7 @@ fn press(shell: &mut UnixStream, name: &str, role: &str, action: TargetAction) {
 /// the window as its own assistive client's action does.
 #[test]
 fn a_window_sends_its_tree_and_acts_on_what_a_client_of_the_export_asks() {
-    use crate::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
+    use tilo_ui_base::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
 
     let (mut app, mut shell, pressed) = window();
     app.window.shown_title = Some("Tasks".to_owned());
@@ -811,7 +811,7 @@ impl AppSurface for Window {
 /// The frames that draw what the window holds: the box a pass was asked for opens on the first.
 fn drawn(app: &mut App) {
     for _ in 0..4 {
-        let mut scene = crate::vello::Scene::new();
+        let mut scene = tilo_ui_base::vello::Scene::new();
         if !app.surface_frame(&Window, &mut scene) || !app.unsettled() {
             break;
         }
@@ -1083,7 +1083,7 @@ fn a_header_actions_place_is_where_the_row_draws_it() {
         .content(crate::testing::TestLeaf::fill("content").boxed().0)
         .content_header(
             "Overview",
-            vec![Box::new(identified) as crate::widget::Element],
+            vec![Box::new(identified) as tilo_ui_base::widget::Element],
         );
     let mut app = app_with_root(crate::State::new(), Box::new(shell));
     layout(&mut app);

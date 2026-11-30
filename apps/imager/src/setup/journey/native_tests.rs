@@ -13,11 +13,11 @@ use std::sync::{
 };
 
 use tilo_actions::ApiError;
+use tilo_process_services::time::Duration;
 use tilo_resource::Effect;
 use tilo_ui_base::a11y::Action;
 use tilo_ui_base::widget::Widget;
 use ui::headless::{Driver, SemanticExpectation};
-use ui::time::Duration;
 
 use super::super::{Commands, Destination, InstallerPreview, Page};
 use super::*;
@@ -452,7 +452,10 @@ fn wait_download_phase(setup: &mut NativeSetup, phase: InternalPhase, what: &str
         {
             break;
         }
-        assert!(ui::time::now() < deadline, "{what} timed out");
+        assert!(
+            tilo_process_services::time::now() < deadline,
+            "{what} timed out"
+        );
         std::thread::sleep(Duration::from_millis(2));
     }
 }
@@ -806,7 +809,10 @@ fn native_full_os_review_keeps_probe_refusal_and_verified_consumption() {
     assert!(!with_setup(&mut window, |setup| setup.navigation_allowed()));
     let deadline = tilo_test_env::hang_deadline();
     while with_setup(&mut window, |setup| setup.internal_install.is_running()) {
-        assert!(ui::time::now() < deadline, "native staging must complete");
+        assert!(
+            tilo_process_services::time::now() < deadline,
+            "native staging must complete"
+        );
     }
     with_setup(&mut window, |setup| {
         assert!(matches!(

@@ -248,7 +248,7 @@ impl App {
                     modifiers: ChordModifiers::from_winit(self.input.modifiers.state()),
                     pressed: key.state == winit::event::ElementState::Pressed,
                     repeat: key.repeat,
-                    at: crate::time::now(),
+                    at: tilo_process_services::time::now(),
                 });
                 if toggled {
                     self.toggle_screen_reader_by_chord();
@@ -263,7 +263,7 @@ impl App {
     /// bring it: the volume-key hold toggles it if both keys stay down, or
     /// a finger resting on the screen is read (`App::explore_by_touch`).
     /// The runner wakes then and calls [`Self::tick_screen_reader`].
-    pub fn screen_reader_deadline(&self) -> Option<crate::time::Instant> {
+    pub fn screen_reader_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         let touch = self
             .accessibility
             .screen_reader
@@ -280,7 +280,7 @@ impl App {
     /// Toggle the screen reader when the volume-key hold is due, and read
     /// what a finger's timing completed by `now`. `true` when either
     /// happened.
-    pub fn tick_screen_reader(&mut self, now: crate::time::Instant) -> bool {
+    pub fn tick_screen_reader(&mut self, now: tilo_process_services::time::Instant) -> bool {
         let toggled = self.accessibility.screen_reader_chord.tick(now);
         if toggled {
             self.toggle_screen_reader_by_chord();
@@ -1347,7 +1347,7 @@ impl App {
     ) -> Option<(String, vello::kurbo::Rect)> {
         let mut found: Option<(String, vello::kurbo::Rect, f64)> = None;
         for (_, described) in self.build_a11y_tree_update(1.0).nodes {
-            if described.role() == crate::accesskit::Role::Window || described.is_hidden() {
+            if described.role() == tilo_ui_base::accesskit::Role::Window || described.is_hidden() {
                 continue;
             }
             let Some(identity) = described

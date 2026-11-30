@@ -108,7 +108,10 @@ impl Driver {
     #[cfg(feature = "model")]
     fn drive_spec_steps(&mut self, spec: &Spec) -> Option<String> {
         tilo_startup_metrics::mark("headless-actions-start");
-        if !self.wait_until(crate::time::Duration::from_secs(10), Self::controls_settled) {
+        if !self.wait_until(
+            tilo_process_services::time::Duration::from_secs(10),
+            Self::controls_settled,
+        ) {
             return Some("startup control invocation did not become ready".into());
         }
         if let Some(error) = self.control_failures().first() {

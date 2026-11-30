@@ -58,7 +58,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use cosmic_text::{FontSystem, fontdb};
-use tilo_ui::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::Widget;
 use tilo_ui_base::presence::PresenceCtx;
 use tilo_ui_base::text_render::TextRenderer;
@@ -170,7 +170,7 @@ impl Counted {
         let Some(waker) = self.waker.lock().expect("the waker").clone() else {
             return;
         };
-        let wait = due.saturating_duration_since(tilo_ui::time::now());
+        let wait = due.saturating_duration_since(tilo_process_services::time::now());
         std::thread::spawn(move || {
             std::thread::sleep(wait);
             waker();
@@ -191,7 +191,9 @@ impl tilo_webview::WebViewEngine for Counted {
             match &command {
                 WebViewCommand::PaintCapture { request_id } => {
                     counts.asked = counts.asked.saturating_add(1);
-                    counts.asked_at.insert(*request_id, tilo_ui::time::now());
+                    counts
+                        .asked_at
+                        .insert(*request_id, tilo_process_services::time::now());
                 }
                 WebViewCommand::PaintShown { .. } => {
                     counts.asks = counts.asks.saturating_add(1);
@@ -214,7 +216,7 @@ impl tilo_webview::WebViewEngine for Counted {
         self.native.frames()
     }
     fn drain_events(&self) -> Vec<WebViewEvent> {
-        let now = tilo_ui::time::now();
+        let now = tilo_process_services::time::now();
         let mut out = Vec::new();
         let mut wake = None;
         let mut counts = self.counts();
@@ -543,14 +545,14 @@ impl Window {
     fn wake_due(&self) -> bool {
         self.view
             .next_wake_deadline()
-            .is_some_and(|due| due <= tilo_ui::time::now())
+            .is_some_and(|due| due <= tilo_process_services::time::now())
     }
 }
 
 /// Load the page, drawing the view as a window with a loading page does.
 fn load(window: &mut Window, engine: &SharedEngine, url: &str, handed: &mut Handed) {
     engine.send(WebViewCommand::Navigate(url.to_owned()));
-    let deadline = tilo_ui::time::now()
+    let deadline = tilo_process_services::time::now()
         .checked_add(Duration::from_secs(30))
         .expect("a bounded load");
     loop {
@@ -565,7 +567,10 @@ fn load(window: &mut Window, engine: &SharedEngine, url: &str, handed: &mut Hand
         if loaded {
             return;
         }
-        assert!(tilo_ui::time::now() < deadline, "the page did not load");
+        assert!(
+            tilo_process_services::time::now() < deadline,
+            "the page did not load"
+        );
         pause();
     }
 }
@@ -575,11 +580,11 @@ fn load(window: &mut Window, engine: &SharedEngine, url: &str, handed: &mut Hand
 /// from there the loop turns as the runner turns it. Returns after how many milliseconds the
 /// page was whole, and how many frames were drawn.
 fn watch(turning: &mut Loop<'_>, asked: &Asked) -> (Option<u128>, u32) {
-    let since = tilo_ui::time::now();
+    let since = tilo_process_services::time::now();
     turning.window.draw();
     let mut frames = 1_u32;
     loop {
-        let waited = tilo_ui::time::now().saturating_duration_since(since);
+        let waited = tilo_process_services::time::now().saturating_duration_since(since);
         turning.handed.take();
         if turning.handed.receiver.frame().is_some()
             && turning.handed.missing(&asked.expected).is_empty()
@@ -665,12 +670,12 @@ impl Loop<'_> {
 
     /// Turn for `time`, counting what it cost.
     fn run(&mut self, time: Duration) -> Cost {
-        let since = tilo_ui::time::now();
+        let since = tilo_process_services::time::now();
         let wakes = self.wakes.load(Ordering::Relaxed);
         let payloads = self.handed.payloads;
         let mut picture = self.picture();
         let mut cost = Cost::default();
-        while tilo_ui::time::now().saturating_duration_since(since) < time {
+        while tilo_process_services::time::now().saturating_duration_since(since) < time {
             cost.view_asks = cost.view_asks.saturating_add(u32::from(self.window.due()));
             cost.frames = cost.frames.saturating_add(u32::from(self.turn()));
             cost.turns = cost.turns.saturating_add(1);
@@ -704,10 +709,12 @@ impl Loop<'_> {
         reason = "the page stamps its changes with the wall clock, which is the only clock it shares with the probe"
     )]
     fn changes(&mut self, count: usize, limit: Duration) -> Vec<u64> {
-        let since = tilo_ui::time::now();
+        let since = tilo_process_services::time::now();
         let mut seen: Vec<u64> = Vec::new();
         let mut took = Vec::new();
-        while took.len() < count && tilo_ui::time::now().saturating_duration_since(since) < limit {
+        while took.len() < count
+            && tilo_process_services::time::now().saturating_duration_since(since) < limit
+        {
             self.turn();
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -840,7 +847,7 @@ fn items(handed: &Handed) -> Vec<serde_json::Value> {
 fn order(native: &SharedEngine) -> serde_json::Value {
     const CAPTURE: u32 = 0x7fff_ffe0;
     const SMALL: u32 = 0x7fff_ffe1;
-    let since = tilo_ui::time::now();
+    let since = tilo_process_services::time::now();
     native.send(WebViewCommand::PaintCapture {
         request_id: CAPTURE,
     });
@@ -853,9 +860,11 @@ fn order(native: &SharedEngine) -> serde_json::Value {
         .checked_add(Duration::from_secs(60))
         .expect("a bounded wait");
     let (mut capture_ms, mut small_ms, mut first) = (None, None, None);
-    while (capture_ms.is_none() || small_ms.is_none()) && tilo_ui::time::now() < deadline {
+    while (capture_ms.is_none() || small_ms.is_none())
+        && tilo_process_services::time::now() < deadline
+    {
         for event in native.drain_events() {
-            let waited = tilo_ui::time::now()
+            let waited = tilo_process_services::time::now()
                 .saturating_duration_since(since)
                 .as_millis();
             match event {
@@ -891,10 +900,10 @@ fn snapshot(native: &SharedEngine) -> Option<String> {
     native.send(WebViewCommand::PaintCapture {
         request_id: REQUEST,
     });
-    let deadline = tilo_ui::time::now()
+    let deadline = tilo_process_services::time::now()
         .checked_add(Duration::from_secs(10))
         .expect("a bounded wait");
-    while tilo_ui::time::now() < deadline {
+    while tilo_process_services::time::now() < deadline {
         for event in native.drain_events() {
             if let WebViewEvent::PaintSnapshot {
                 request_id: REQUEST,

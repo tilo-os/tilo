@@ -7,11 +7,11 @@
 )]
 
 use serde_json::{Value, json};
-use tilo_ui::vello::Scene;
-use tilo_ui::vello::kurbo::{Affine, Point, Rect, Shape as _};
-use tilo_ui::vello::peniko::Color;
 use tilo_ui_base::TextRenderer;
 use tilo_ui_base::num::f64_of_usize;
+use vello::Scene;
+use vello::kurbo::{Affine, Point, Rect, Shape as _};
+use vello::peniko::Color;
 
 use crate::media;
 use crate::model::{Artwork, Layer, Shape};
@@ -161,7 +161,7 @@ pub fn encode_jpeg_at(
     height: u32,
     quality: u8,
 ) -> Result<Vec<u8>, String> {
-    tilo_ui::jpeg::encode_rgba8_opaque(width, height, rgba, quality)
+    tilo_ui_base::jpeg::encode_rgba8_opaque(width, height, rgba, quality)
         .map_err(|error| error.to_string())
 }
 
@@ -519,8 +519,7 @@ fn flatten(reference: &[u8], width: u32, inside: Rect, ground: [u8; 3]) -> Vec<u
     for (index, pixel) in reference.chunks_exact(4).enumerate() {
         let x = index % width;
         let y = index / width;
-        let centre =
-            tilo_ui::vello::kurbo::Point::new(f64_of_usize(x) + 0.5, f64_of_usize(y) + 0.5);
+        let centre = vello::kurbo::Point::new(f64_of_usize(x) + 0.5, f64_of_usize(y) + 0.5);
         if !inside.contains(centre) {
             out.extend_from_slice(&[0, 0, 0, 0]);
             continue;
@@ -795,7 +794,7 @@ pub fn measure(
                 crate::render::letters(&mark.shape, text)
                     .into_iter()
                     .map(|letter| {
-                        use tilo_ui::vello::kurbo::Shape as _;
+                        use vello::kurbo::Shape as _;
                         (mark.affine() * letter.path).bounding_box()
                     })
                     .fold(estimated, |all, letter| all.union(letter))
@@ -824,7 +823,7 @@ pub fn measure(
                 .filter(|letter| !letter.path.elements().is_empty())
                 .take(MEASURED_LETTERS)
                 .map(|letter| {
-                    use tilo_ui::vello::kurbo::Shape as _;
+                    use vello::kurbo::Shape as _;
                     let b = (mark.affine() * letter.path).bounding_box();
                     json!({"t": letter.text, "box": [round(b.x0), round(b.y0), round(b.width()), round(b.height())]})
                 })
@@ -985,7 +984,7 @@ fn selection_bounds(art: &Artwork) -> Result<Rect, String> {
         .selection
         .as_ref()
         .ok_or("there is no selection to export")?;
-    let path = tilo_ui::vello::kurbo::BezPath::from_svg(&selection.d)
+    let path = vello::kurbo::BezPath::from_svg(&selection.d)
         .map_err(|error| format!("the selection's outline cannot be read: {error}"))?;
     let bounds = path.bounding_box().intersect(art.bounds());
     if bounds.width() <= 0.0 || bounds.height() <= 0.0 {
@@ -1124,7 +1123,7 @@ fn mark_entry(art: &Artwork, mark: &Mark, named_layer: bool, full: bool) -> Valu
         if let Some(area) = mark.area() {
             // Kept inside an area (the selection it was laid in): its box,
             // and with `full` its outline.
-            let inside = tilo_ui::vello::kurbo::Shape::bounding_box(&area);
+            let inside = vello::kurbo::Shape::bounding_box(&area);
             fields.insert(
                 "inside".into(),
                 json!([

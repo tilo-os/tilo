@@ -416,8 +416,8 @@ fn an_agents_mark_rests_on_the_control_it_acts_on() {
         anchor: tilo_actions::InteractionAnchor::Resource,
         group: None,
     };
-    let at = crate::time::now()
-        .checked_sub(crate::time::Duration::from_secs(1))
+    let at = tilo_process_services::time::now()
+        .checked_sub(tilo_process_services::time::Duration::from_secs(1))
         .unwrap();
     driver.update_presence(|presence| presence.apply_interaction_at(event, at).unwrap());
     assert!(driver.poll_frame().unwrap(), "the agent's step is drawn");

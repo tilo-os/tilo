@@ -20,7 +20,7 @@
 //!         .stoppable(|| worker.cancel()),
 //! );
 //! let worker_job = job.clone();
-//! ui::background::Background::current().spawn("install", move || {
+//! tilo_process_services::background::Background::current().spawn("install", move || {
 //!     for chunk in download() {
 //!         if worker_job.is_stopped() { return worker_job.stopped(); }
 //!         worker_job.progress(chunk.seen, 480_000_000);
@@ -44,7 +44,7 @@ pub use record::{
 };
 pub use surface::{Band, Press, Presses, apply, band, pane};
 
-use crate::wake::WakeHandle;
+use tilo_process_services::wake::WakeHandle;
 
 /// The chord that opens the Jobs surface, wherever the person is.
 pub const CHORD: &str = "ctrl+shift+j";

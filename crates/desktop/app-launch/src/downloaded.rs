@@ -135,7 +135,9 @@ fn window_icon(artwork: Option<&WindowArtwork>) -> Option<downloaded::Icon> {
             rgba,
         } => {
             let straight = straight_alpha(rgba);
-            downloaded::Icon::sniff(ui::png::encode_rgba8(*width, *height, &straight).ok()?)
+            downloaded::Icon::sniff(
+                tilo_ui_base::png::encode_rgba8(*width, *height, &straight).ok()?,
+            )
         }
     }
 }

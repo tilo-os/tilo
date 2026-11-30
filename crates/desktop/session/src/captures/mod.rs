@@ -53,7 +53,7 @@ use tilo_compositor::{Compositor, Screenshot};
 
 use tilo_portal::CaptureError;
 use tilo_session_core::surfaces::Surfaces;
-use tilo_ui_capture::{
+use tilo_ui_base::capture::{
     AudioCaptureMode, CaptureDestination, CapturePreview, CaptureTarget, ScreenshotKept,
     ScreenshotSendDevice, SourceMode,
 };
@@ -348,7 +348,7 @@ impl CaptureStudio {
 
     /// Open the studio on what an app asked for, as the person's own shortcut opens it: the bar
     /// comes up choosing that kind of capture.
-    pub(crate) fn open_asked(&self, mode: tilo_ui_capture::CaptureMode) {
+    pub(crate) fn open_asked(&self, mode: tilo_ui_base::capture::CaptureMode) {
         self.state.link().open_on(mode);
         self.presentation().open(false);
     }

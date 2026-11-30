@@ -1,8 +1,5 @@
 use super::*;
-use tilo_ui::{
-    window_toolbar::ToolbarAction, window_toolbar::ToolbarLocation,
-    window_toolbar::ToolbarNavigation,
-};
+use tilo_ui::{window_toolbar::ToolbarAction, window_toolbar::ToolbarLocation, window_toolbar::ToolbarNavigation};
 use tilo_ui_base::{a11y::AccessNode, a11y::Role};
 
 fn browser() -> WindowToolbar {

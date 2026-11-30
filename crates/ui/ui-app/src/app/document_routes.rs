@@ -311,7 +311,7 @@ impl App {
             .iter()
             .map(|entry| entry.owners.len())
             .sum();
-        let continuity = crate::process::environment()
+        let continuity = tilo_process_services::process::environment()
             .identity
             .continuity_instance
             .as_deref()

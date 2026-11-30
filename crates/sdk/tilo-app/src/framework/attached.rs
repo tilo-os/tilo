@@ -28,13 +28,13 @@ use ::collaboration::DocumentMutation;
 use tilo_actions::api::{ActionAddress, ActionDescriptor, ApiError};
 use tilo_actions::{ActionEnvelope, ActionOutput, ActionTransport};
 use tilo_ui_base::{permissions::MemberId, permissions::Role, permissions::SharedPermissions};
-use ui_core::application::{
+use ui_app::application::{
     ApplicationDefinition, ComponentRunnerInputs, LaunchTarget, ProcessContextInputs, RestoreInput,
 };
-use ui_core::application_view::InstanceViewStore;
-use ui_core::headless::Driver;
+use ui_app::application_view::InstanceViewStore;
+use ui_app::headless::Driver;
 
-use ui_core::resource::{
+use ui_app::resource::{
     DocumentCheckout, DocumentPort, DocumentSync, MemoryWorkspace, ResourceOwners, ResourceStore,
 };
 
@@ -63,7 +63,7 @@ impl ActionTransport for Landed {
 /// is made a resource only when a page reaches it
 /// ([`AttachedView::chain_level_item`]).
 #[derive(Clone)]
-pub struct ChainLevel(ui_core::published::SharedResource);
+pub struct ChainLevel(ui_app::published::SharedResource);
 
 impl ChainLevel {
     /// How many items the level holds.
@@ -79,7 +79,7 @@ impl ChainLevel {
             .children()
             .as_slice()
             .get(at)
-            .map(ui_core::published::SharedResource::id)
+            .map(ui_app::published::SharedResource::id)
     }
 
     /// Whether the level holds no item.
@@ -116,7 +116,7 @@ struct Published {
 #[derive(PartialEq, Eq)]
 struct TreeInputs {
     moves: u64,
-    heads: Vec<ui_core::automerge::ChangeHash>,
+    heads: Vec<ui_app::automerge::ChangeHash>,
     input: u64,
     frames: u64,
     permissions: u64,
@@ -125,7 +125,7 @@ struct TreeInputs {
 /// What a view hands over of one record it holds beside its own.
 pub struct BesideChange {
     /// The record that changed.
-    pub document: ui_core::resource::DocumentId,
+    pub document: ui_app::resource::DocumentId,
     /// This member's changes since the last take.
     pub changes: DocumentMutation,
     /// The record whole, when this member started it here: what a peer that
@@ -186,7 +186,7 @@ pub struct AttachedView {
     sync: DocumentSync,
     /// Each document the view holds beside its own (the parts of a chain), by
     /// id: what was taken or merged of it so far.
-    beside: std::collections::HashMap<ui_core::resource::DocumentId, DocumentSync>,
+    beside: std::collections::HashMap<ui_app::resource::DocumentId, DocumentSync>,
     /// The documents the view was handed, which its store reads, and the
     /// workspace: what a record beside its own that a peer started is kept in
     /// before it opens. A view that asks its workspace reads what it was not
@@ -205,7 +205,7 @@ pub struct AttachedView {
 }
 
 /// What an app keeps for its whole workspace that its view was not told of yet, by id.
-type Awaited = Rc<RefCell<std::collections::BTreeSet<ui_core::resource::DocumentId>>>;
+type Awaited = Rc<RefCell<std::collections::BTreeSet<ui_app::resource::DocumentId>>>;
 
 /// An [`AttachedView`] about to open ([`AttachedView::opening`]): whom it
 /// is for, what they may do, and what the host lends the view.
@@ -355,7 +355,7 @@ impl AttachedView {
     /// awaited, and whether the app keeps any. Another app's are not handed to this view at
     /// all.
     fn lent(
-        context: &mut ui_core::application::ProcessContext,
+        context: &mut ui_app::application::ProcessContext,
         lends: Option<tilo_content::ContentStore>,
         definition: &'static ApplicationDefinition,
         store: &ResourceStore,
@@ -370,7 +370,7 @@ impl AttachedView {
                 .iter()
                 .filter(|kept| kept.app == definition.app_id())
                 .filter_map(|kept| {
-                    ui_core::resource::DocumentId::parse(&collab_types::workspace_document_id(
+                    ui_app::resource::DocumentId::parse(&collab_types::workspace_document_id(
                         kept.kind,
                     ))
                 })
@@ -383,11 +383,11 @@ impl AttachedView {
         if keeps || asks_workspace {
             let (asks, own, store) = (Rc::clone(&awaited), definition.app_id(), store.clone());
             context.provide_workspace_resources(
-                ui_core::resource::workspace::WorkspaceResources::new(me.clone(), move |owner| {
+                ui_app::resource::workspace::WorkspaceResources::new(me.clone(), move |owner| {
                     if owner == own {
                         Ok(store.clone())
                     } else {
-                        Err(ui_core::resource::ResourceOpenError::Arriving)
+                        Err(ui_app::resource::ResourceOpenError::Arriving)
                     }
                 })
                 .awaiting(move |owner, id| {
@@ -449,7 +449,7 @@ impl AttachedView {
             checkout: checkout.clone(),
             reveal: None,
         };
-        let mut context = ui_core::application::ProcessContext::prepare(
+        let mut context = ui_app::application::ProcessContext::prepare(
             definition,
             ProcessContextInputs {
                 records: records.clone(),
@@ -516,7 +516,7 @@ impl AttachedView {
         // workspace and its other holders take it rather than diverge.
         let started = joined_at.or_else(|| {
             records
-                .with(&checkout.id, ui_core::automerge::AutoCommit::get_heads)
+                .with(&checkout.id, ui_app::automerge::AutoCommit::get_heads)
                 .filter(|_| !created)
         });
         let sync = started.map_or_else(DocumentSync::new, DocumentSync::delivered);
@@ -624,7 +624,7 @@ impl AttachedView {
             moves: self.moves.get(),
             heads: self
                 .records
-                .with(&self.checkout.id, ui_core::automerge::AutoCommit::get_heads)
+                .with(&self.checkout.id, ui_app::automerge::AutoCommit::get_heads)
                 .unwrap_or_default(),
             input: tilo_ui_base::input_generation::generation(),
             frames: self.frame_as_is().frames(),
@@ -1141,7 +1141,7 @@ impl AttachedView {
         address: &ActionAddress,
         arguments: &serde_json::Map<String, serde_json::Value>,
         approval: Option<&tilo_actions::remote::asked::Approval>,
-        within: ui_core::time::Duration,
+        within: ui_app::time::Duration,
     ) -> Result<ActionOutput, ApiError> {
         let (invocation, started) = self.start_as(invoker, address, arguments, approval)?;
         if let Some(output) = started.completed() {
@@ -1219,7 +1219,7 @@ impl AttachedView {
         frame.start_bound_job_within(
             Some(invoker),
             Some(&ambient),
-            &ui_core::bound_dispatch::BoundActionAddress {
+            &ui_app::bound_dispatch::BoundActionAddress {
                 instance_id: INSTANCE,
                 address: address.clone(),
             },
@@ -1289,12 +1289,12 @@ impl AttachedView {
         label: &str,
         issued_by: Option<&str>,
         decision: Option<&str>,
-        steps: &[ui_core::InvocationStep],
+        steps: &[ui_app::InvocationStep],
     ) -> bool {
         self.records
             .with(&self.checkout.id, |doc| {
                 let by = doc.get_actor().to_hex_string();
-                let recorded = ui_core::record_invocation_with_details(
+                let recorded = ui_app::record_invocation_with_details(
                     doc,
                     label,
                     Some(&by),
@@ -1323,7 +1323,7 @@ impl AttachedView {
 
     /// Read the record's document, as it is: reading the record lays out
     /// nothing of the view.
-    pub fn read<R>(&self, read: impl FnOnce(&ui_core::automerge::AutoCommit) -> R) -> Option<R> {
+    pub fn read<R>(&self, read: impl FnOnce(&ui_app::automerge::AutoCommit) -> R) -> Option<R> {
         self.records.read(&self.checkout.id, read)
     }
 
@@ -1406,14 +1406,14 @@ impl AttachedView {
     /// the view waits for what its app declared of it, so a host that answers what the view
     /// wants answers that as well.
     #[must_use]
-    pub fn wanted_resources(&self) -> Vec<ui_core::resource::DocumentId> {
+    pub fn wanted_resources(&self) -> Vec<ui_app::resource::DocumentId> {
         // What reached the view from elsewhere asks for what a frame of it
         // asks for (a chain a merged change starts); what the view's own
         // actions did asks for nothing a frame would add.
         if self.merged.get() {
             drop(self.frame());
         }
-        let chains: std::collections::BTreeSet<ui_core::resource::DocumentId> = self
+        let chains: std::collections::BTreeSet<ui_app::resource::DocumentId> = self
             .records
             .open_resources()
             .into_iter()
@@ -1438,14 +1438,14 @@ impl AttachedView {
     /// next frame.
     pub fn workspace_answered(
         &mut self,
-        record: ui_core::resource::DocumentId,
-        answer: ui_core::resource::WorkspaceAnswer,
+        record: ui_app::resource::DocumentId,
+        answer: ui_app::resource::WorkspaceAnswer,
     ) {
         self.awaited.borrow_mut().remove(&record);
         // Read as absent from now on, which the store takes up again after anything arrives
         // ([`ResourceStore::note_kept`]); another person's own record stays on its way and is
         // never started here in its place.
-        if answer == ui_core::resource::WorkspaceAnswer::HoldsNone {
+        if answer == ui_app::resource::WorkspaceAnswer::HoldsNone {
             self.handed.hosts_hold_none(record.route());
         }
         self.records.note_workspace_answer(record, answer);
@@ -1465,7 +1465,7 @@ impl AttachedView {
                 let chain = super::chain_of_resource_id(resource.id.as_str())?;
                 Some(DocumentCheckout::new(
                     chain,
-                    ui_core::resource::ResourceType::new(resource.kind.clone()),
+                    ui_app::resource::ResourceType::new(resource.kind.clone()),
                 ))
             })
             .collect()
@@ -1476,7 +1476,7 @@ impl AttachedView {
     /// keeps for its whole workspace ([`Self::kept_for_workspace`]). `None`
     /// for any other document.
     #[must_use]
-    pub fn beside(&self, record: &ui_core::resource::DocumentId) -> Option<DocumentCheckout> {
+    pub fn beside(&self, record: &ui_app::resource::DocumentId) -> Option<DocumentCheckout> {
         if let Some(kept) = self.kept_for_workspace(record) {
             return Some(kept);
         }
@@ -1489,22 +1489,22 @@ impl AttachedView {
     /// by the chain's own resource, without the rest of the tree.
     fn chain_kind(
         &self,
-        chain: &ui_core::resource::DocumentId,
-    ) -> Option<ui_core::resource::ResourceType> {
+        chain: &ui_app::resource::DocumentId,
+    ) -> Option<ui_app::resource::ResourceType> {
         let id = super::chain_resource_id(chain);
         self.found(|frame| frame.resource(&id))
-            .map(|resource| ui_core::resource::ResourceType::new(resource.kind))
+            .map(|resource| ui_app::resource::ResourceType::new(resource.kind))
     }
 
     /// `id` as what the app keeps for its whole workspace beside its own document
     /// ([`collab_types::WORKSPACE_DOCUMENTS`]), of that document's kind, when it is one of
     /// those: held here like a chain's parts, on a route of its own.
-    fn kept_for_workspace(&self, id: &ui_core::resource::DocumentId) -> Option<DocumentCheckout> {
+    fn kept_for_workspace(&self, id: &ui_app::resource::DocumentId) -> Option<DocumentCheckout> {
         if !self.keeps_for_workspace {
             return None;
         }
         collab_types::workspace_document(self.definition.app_id(), id.as_str()).map(|kept| {
-            DocumentCheckout::new(id.clone(), ui_core::resource::ResourceType::new(kept.kind))
+            DocumentCheckout::new(id.clone(), ui_app::resource::ResourceType::new(kept.kind))
         })
     }
 
@@ -1573,8 +1573,8 @@ impl AttachedView {
 
     pub fn read_resource<R>(
         &self,
-        record: &ui_core::resource::DocumentId,
-        read: impl FnOnce(&ui_core::automerge::AutoCommit) -> R,
+        record: &ui_app::resource::DocumentId,
+        read: impl FnOnce(&ui_app::automerge::AutoCommit) -> R,
     ) -> Option<R> {
         self.beside(record)?;
         self.records.read(record, read)
@@ -1589,7 +1589,7 @@ impl AttachedView {
     /// As [`Self::take_changes`].
     pub fn take_resource_changes(
         &mut self,
-        record: &ui_core::resource::DocumentId,
+        record: &ui_app::resource::DocumentId,
     ) -> Result<Option<BesideChange>, String> {
         let sync = self.beside.entry(record.clone()).or_default();
         publish_beside(sync, &self.records, record)
@@ -1627,7 +1627,7 @@ impl AttachedView {
     /// now holds or was opened as. `None` for anything else, which no document here may take.
     fn opened_from_workspace(
         &self,
-        document: &ui_core::resource::DocumentId,
+        document: &ui_app::resource::DocumentId,
     ) -> Option<DocumentCheckout> {
         if let Some(opened) = self
             .records
@@ -1648,7 +1648,7 @@ impl AttachedView {
     /// holds are left alone: `Ok(false)`. Whether it changed.
     pub fn merge_resource(
         &mut self,
-        document: &ui_core::resource::DocumentId,
+        document: &ui_app::resource::DocumentId,
         mutation: &DocumentMutation,
     ) -> Result<bool, String> {
         let held = self.beside(document);
@@ -1696,7 +1696,7 @@ impl AttachedView {
         // publish whole: it starts from what the record already holds.
         let heads = self
             .records
-            .with(document, ui_core::automerge::AutoCommit::get_heads)
+            .with(document, ui_app::automerge::AutoCommit::get_heads)
             .unwrap_or_default();
         let delivered_now = !self.beside.contains_key(document);
         let sync = self
@@ -1782,7 +1782,7 @@ fn lay_out(frame: &mut Driver, permissions: &SharedPermissions) {
 fn publish(
     sync: &mut DocumentSync,
     records: &ResourceStore,
-    id: &ui_core::resource::DocumentId,
+    id: &ui_app::resource::DocumentId,
 ) -> Result<Option<DocumentMutation>, String> {
     let failed = |error: String| {
         format!(
@@ -1810,7 +1810,7 @@ fn publish(
 /// As [`publish`].
 /// Whether `change` is a step of a record's version chain, which every holder derives alike
 /// from the record alone, so it is nobody's change to send.
-fn derived_step(change: &ui_core::automerge::Change) -> bool {
+fn derived_step(change: &ui_app::automerge::Change) -> bool {
     tilo_actions::stamp::Stamp::of(change)
         .and_then(|stamp| stamp.migration())
         .is_some_and(|(_, rewrite)| !rewrite)
@@ -1819,7 +1819,7 @@ fn derived_step(change: &ui_core::automerge::Change) -> bool {
 fn publish_beside(
     sync: &mut DocumentSync,
     records: &ResourceStore,
-    id: &ui_core::resource::DocumentId,
+    id: &ui_app::resource::DocumentId,
 ) -> Result<Option<BesideChange>, String> {
     let failed = |error: String| {
         format!(
@@ -1850,7 +1850,7 @@ fn publish_beside(
 /// Why a peer's change to `record` was not merged: this member's own
 /// changes to it could not be set aside first, so the record is left as it
 /// was, its own changes still to go out, rather than merged around them.
-fn set_aside_failed(record: &ui_core::resource::DocumentId, error: &str) -> String {
+fn set_aside_failed(record: &ui_app::resource::DocumentId, error: &str) -> String {
     format!(
         "a peer's change to {} was not merged: this member's own changes to it \
          could not be set aside first ({error})",
@@ -1860,7 +1860,7 @@ fn set_aside_failed(record: &ui_core::resource::DocumentId, error: &str) -> Stri
 
 /// The storage keys `changes` write, top down to what each put or deleted
 /// (each object's keys once per change), read from where their operations write
-/// ([`ui_core::automerge::Automerge::change_touches`]): an object they make is
+/// ([`ui_app::automerge::Automerge::change_touches`]): an object they make is
 /// placed where they make it, any other where `doc` holds it. Nothing of `doc`
 /// is copied or applied to and no value is decoded, so the answer costs the
 /// changes, not the document: the replica that admitted them names what they
@@ -1868,11 +1868,11 @@ fn set_aside_failed(record: &ui_core::resource::DocumentId, error: &str) -> Stri
 /// changes hold.
 #[must_use]
 pub fn keys_written<'a>(
-    doc: &ui_core::automerge::AutoCommit,
-    changes: impl IntoIterator<Item = &'a ui_core::automerge::Change>,
+    doc: &ui_app::automerge::AutoCommit,
+    changes: impl IntoIterator<Item = &'a ui_app::automerge::Change>,
 ) -> Option<Vec<Vec<String>>> {
     use std::collections::HashMap;
-    use ui_core::automerge::{ObjId, Prop, ReadDoc};
+    use ui_app::automerge::{ObjId, Prop, ReadDoc};
     let held = doc.committed_document();
     // Each object the changes make, by its id: where it is made.
     let mut made: HashMap<ObjId, (ObjId, Option<String>)> = HashMap::new();
@@ -1892,7 +1892,7 @@ pub fn keys_written<'a>(
         let mut above: Vec<Option<String>> = Vec::new();
         let mut at = obj.clone();
         let base = loop {
-            if at == ui_core::automerge::ROOT {
+            if at == ui_app::automerge::ROOT {
                 break Vec::new();
             }
             if let Some(known) = paths.get(&at) {
@@ -1944,8 +1944,8 @@ fn member_of(invoker: &tilo_actions::ActionInvoker) -> Result<&MemberId, String>
 /// The heads of the record `document` holds: what a member joining it
 /// was given, past which anything its view writes while it opens is refused
 /// ([`refuse_written_on_open`]).
-fn heads_of(document: &[u8]) -> Result<Vec<ui_core::automerge::ChangeHash>, String> {
-    ui_core::automerge::AutoCommit::load(document)
+fn heads_of(document: &[u8]) -> Result<Vec<ui_app::automerge::ChangeHash>, String> {
+    ui_app::automerge::AutoCommit::load(document)
         .map(|mut doc| doc.get_heads())
         .map_err(|error| error.to_string())
 }
@@ -1956,7 +1956,7 @@ fn refuse_written_on_open(
     definition: &ApplicationDefinition,
     records: &ResourceStore,
     checkout: &DocumentCheckout,
-    joined_at: &[ui_core::automerge::ChangeHash],
+    joined_at: &[ui_app::automerge::ChangeHash],
 ) -> Result<(), String> {
     match records.with(&checkout.id, |doc| written_on_open(doc, joined_at)) {
         Some(Some(wrote)) => Err(format!(
@@ -1980,8 +1980,8 @@ fn refuse_written_on_open(
 /// had made it, which no member did. Deferring it until
 /// the record's content arrives would only move that fork later.
 fn written_on_open(
-    doc: &mut ui_core::automerge::AutoCommit,
-    joined_at: &[ui_core::automerge::ChangeHash],
+    doc: &mut ui_app::automerge::AutoCommit,
+    joined_at: &[ui_app::automerge::ChangeHash],
 ) -> Option<String> {
     use tilo_actions::{ActionContext, Did, FrameworkChange, HistoryOp};
     let wrote: Vec<String> = doc

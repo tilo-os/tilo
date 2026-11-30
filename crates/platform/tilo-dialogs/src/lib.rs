@@ -13,7 +13,7 @@
 //! Apps build a [`portal::PickRequest`] or [`portal::LaunchRequest`] and `send`
 //! it, or call [`portal::open_uri`]; the outcome arrives over a channel the UI
 //! thread drains. [`FilePicker`] and [`UriOpener`] are the boundaries a host fills
-//! (`ui::process::ProcessServices` holds one of each per app): an app process inside Tilo
+//! (`tilo_process_services::process::ProcessServices` holds one of each per app): an app process inside Tilo
 //! reaches the session's chooser and opener over the sockets it was handed ([`shell`]), and a
 //! runner hosting an app on a foreign desktop fills them from the desktop's portals
 //! (`portal-client`). [`system_picker`] and [`system_opener`] are this target's backends.

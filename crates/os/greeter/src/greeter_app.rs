@@ -984,7 +984,10 @@ impl GreeterApp {
             screen_reader: false,
             sign_in_comforts: None,
             clock: ClockFace::now(),
-            clock_turns: minute_ends(&tilo_ui_base::clock::local_now(), ui::time::now()),
+            clock_turns: minute_ends(
+                &tilo_ui_base::clock::local_now(),
+                tilo_process_services::time::now(),
+            ),
             clock_pinned: false,
             device: DeviceStatus::default(),
             direction: Direction::Column,
@@ -2265,7 +2268,10 @@ impl Widget for GreeterApp {
         // The minute turned over (the wake deadline brought us here), or the
         // machine's state changed: rebuild once to show it.
         if !self.clock_pinned {
-            let (wall, now) = (tilo_ui_base::clock::local_now(), ui::time::now());
+            let (wall, now) = (
+                tilo_ui_base::clock::local_now(),
+                tilo_process_services::time::now(),
+            );
             let clock = ClockFace::of(&wall);
             let turned = clock != self.clock;
             if turned {

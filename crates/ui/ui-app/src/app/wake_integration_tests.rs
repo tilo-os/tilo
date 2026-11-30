@@ -1,9 +1,9 @@
 use super::*;
 use crate::view::{FreezeThaw, ViewContribution};
-use crate::wake::{WakeEvent, WakeHandle, WakeScope};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
+use tilo_process_services::wake::{WakeEvent, WakeHandle, WakeScope};
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::{LatestRequest, LocalState};
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};

@@ -70,7 +70,7 @@ fn an_exported_node_is_named_by_the_label_that_names_its_control() {
     let named = driver.a11y_nodes_named("Display name");
     assert_eq!(named.len(), 1, "the label names the field once: {named:?}");
     let node = driver.a11y_node(named[0]).expect("the exported node");
-    assert_eq!(node.role(), crate::accesskit::Role::TextInput);
+    assert_eq!(node.role(), tilo_ui_base::accesskit::Role::TextInput);
 }
 
 #[test]
@@ -154,7 +154,7 @@ fn a_name_said_beside_a_control_is_the_control() {
         .collect();
     assert_eq!(
         roles.first(),
-        Some(&crate::accesskit::Role::Button),
+        Some(&tilo_ui_base::accesskit::Role::Button),
         "the answer comes first: {roles:?}"
     );
     assert!(

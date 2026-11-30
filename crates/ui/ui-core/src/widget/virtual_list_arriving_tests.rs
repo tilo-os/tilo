@@ -55,8 +55,8 @@ tilo_test_env::scenario! {
     phase a_pending_row_keeps_its_slot_and_the_list_paints_its_placeholder;
     {
         use tilo_ui_base::{arriving::GRACE, arriving::MIN_SHOWN, arriving::Step};
-        use crate::time::testing::with_monotonic_time;
-        let t0 = crate::time::now();
+        use tilo_process_services::time::testing::with_monotonic_time;
+        let t0 = tilo_process_services::time::now();
         let ready = Rc::new(Cell::new(false));
         let retried = Rc::new(Cell::new(None));
         let builds = Rc::new(Cell::new(0_usize));
@@ -123,7 +123,7 @@ tilo_test_env::scenario! {
         assert_eq!(retried.get(), Some(1));
 
         ready.set(true);
-        let landed = skeleton + crate::time::Duration::from_millis(10);
+        let landed = skeleton + tilo_process_services::time::Duration::from_millis(10);
         with_monotonic_time(landed, || {
             list.sync(&doc, &automerge::ROOT);
             let _ = lay_out(&mut list, 300.0);
@@ -149,7 +149,7 @@ tilo_test_env::scenario! {
 
     phase a_paged_list_requests_its_window_and_keeps_each_row_while_it_arrives;
     {
-        crate::time::testing::with_monotonic_time(crate::time::now(), || {
+        tilo_process_services::time::testing::with_monotonic_time(tilo_process_services::time::now(), || {
             let states = Rc::new(RefCell::new(HashMap::new()));
             let requests = Rc::new(RefCell::new(Vec::new()));
             let changed = Rc::new(Cell::new(false));

@@ -10,17 +10,17 @@
 use std::any::TypeId;
 
 use tilo_resource::{Reader, Resource};
-use ui_core::automerge::AutoCommit;
-use ui_core::history_mode::{
+use ui_app::automerge::AutoCommit;
+use ui_app::history_mode::{
     FrozenRootPreview, HistoricalGap, HistoricalSupport, HistoryDefinition, HistoryPresentation,
     HistoryPreview, HistoryScopeDefinition, PartVersion, PreviewInput, PreviewView,
 };
-use ui_core::vello::kurbo::Rect;
+use ui_app::vello::kurbo::Rect;
 
 use super::app::{Editing, ResourceApp, build_root, leaked};
 use super::live::Live;
 use super::root::ResourceRoot;
-use ui_core::storage::AppStorage;
+use ui_app::storage::AppStorage;
 
 struct HistoryKey<A>(std::marker::PhantomData<A>);
 
@@ -80,7 +80,7 @@ pub(crate) fn history_definition<A: ResourceApp>() -> &'static HistoryDefinition
 fn history_definition_of(
     app_id: &'static str,
     folder: Option<super::app::FolderHistory>,
-    (label, create): (&'static str, ui_core::history_mode::PreviewFactory),
+    (label, create): (&'static str, ui_app::history_mode::PreviewFactory),
 ) -> HistoryDefinition {
     // A window that shows the workspace's folder: its History lists the folder's changes,
     // or the shown file's; History moves to it when the app opens a file's.
@@ -207,7 +207,7 @@ fn past_root<A: ResourceApp>(doc: &AutoCommit) -> Result<ResourceRoot, String> {
 /// What draws a part's version in a window of its app ([`part_preview`]).
 pub(crate) type PartPreview = fn(
     super::chain::PastPart,
-    Option<ui_core::resource::DocumentId>,
+    Option<ui_app::resource::DocumentId>,
     PartVersion<'_>,
 ) -> Result<Box<dyn HistoryPreview>, String>;
 
@@ -216,7 +216,7 @@ pub(crate) type PartPreview = fn(
 /// window's record, beside which the chain may be kept.
 pub(crate) fn part_preview<A: ResourceApp>(
     past: super::chain::PastPart,
-    record: Option<ui_core::resource::DocumentId>,
+    record: Option<ui_app::resource::DocumentId>,
     version: PartVersion<'_>,
 ) -> Result<Box<dyn HistoryPreview>, String> {
     let reader = Reader::<A::Resource>::read(version.own).map_err(|error| error.to_string())?;
@@ -286,10 +286,10 @@ pub(crate) fn render_past<A: ResourceApp>(
     let mut text = tilo_ui_base::text_render::TextRenderer::new();
     let bounds = Rect::new(0.0, 0.0, f64::from(size.0), f64::from(size.1));
     preview.layout(bounds, &mut text, &theme)?;
-    let mut scene = ui_core::vello::Scene::new();
+    let mut scene = ui_app::vello::Scene::new();
     preview.draw(
         &mut scene,
-        ui_core::vello::kurbo::Affine::IDENTITY,
+        ui_app::vello::kurbo::Affine::IDENTITY,
         &mut text,
         &theme,
     );
@@ -306,8 +306,8 @@ type RootBuilder<'a> = dyn Fn(&AutoCommit) -> Result<ResourceRoot, String> + 'a;
 pub(crate) fn draw_past<A: ResourceApp>(
     doc: AutoCommit,
     bounds: Rect,
-    scene: &mut ui_core::vello::Scene,
-    transform: ui_core::vello::kurbo::Affine,
+    scene: &mut ui_app::vello::Scene,
+    transform: ui_app::vello::kurbo::Affine,
     theme: &tilo_ui_base::Theme,
 ) -> Result<(), String> {
     draw_over(
@@ -330,8 +330,8 @@ fn draw_over(
     doc: AutoCommit,
     (label, root): (&'static str, &RootBuilder<'_>),
     bounds: Rect,
-    scene: &mut ui_core::vello::Scene,
-    transform: ui_core::vello::kurbo::Affine,
+    scene: &mut ui_app::vello::Scene,
+    transform: ui_app::vello::kurbo::Affine,
     theme: &tilo_ui_base::Theme,
 ) -> Result<(), String> {
     let root = root(&doc)?;
@@ -349,8 +349,8 @@ mod tests {
     use tilo_resource::AppNamed;
     use tilo_ui_base::Theme;
     use tilo_ui_base::text_render::TextRenderer;
-    use ui_core::vello::Scene;
-    use ui_core::vello::kurbo::Affine;
+    use ui_app::vello::Scene;
+    use ui_app::vello::kurbo::Affine;
 
     #[derive(Model, Default)]
     pub struct Page {
@@ -432,7 +432,7 @@ mod tests {
     /// `Shelf`'s history decodes it.
     fn restore(
         replica: &mut Replica<Shelf, AppNamed>,
-        target: &[ui_core::automerge::ChangeHash],
+        target: &[ui_app::automerge::ChangeHash],
     ) -> Result<(), tilo_actions::ActionError> {
         use super::super::history::{HistoryEdit, ResourceHistoryEdit, version_name};
         let edit = HistoryEdit::Restore {
@@ -489,7 +489,7 @@ mod tests {
 
         phase a_version_comes_back_only_as_the_app_reads_it;
         {
-            use ui_core::automerge::transaction::Transactable as _;
+            use ui_app::automerge::transaction::Transactable as _;
             // A record stored at a version this app does not read is not restored.
             let mut shelf = Replica::<Shelf>::new().in_app("so.tilo.model", "Model");
             shelf.apply(Shelf::RENAME.with("Reading")).unwrap();
@@ -506,11 +506,11 @@ mod tests {
             let mut shelf = Replica::<Shelf>::new().in_app("so.tilo.model", "Model");
             shelf.apply(Shelf::RENAME.with("Reading")).unwrap();
             let mut doc = shelf.doc().clone();
-            doc.put_object(ui_core::automerge::ROOT, "title", ui_core::automerge::ObjType::List)
+            doc.put_object(ui_app::automerge::ROOT, "title", ui_app::automerge::ObjType::List)
                 .unwrap();
             doc.commit();
             let unreadable = doc.get_heads();
-            doc.put(ui_core::automerge::ROOT, "title", "Fixed").unwrap();
+            doc.put(ui_app::automerge::ROOT, "title", "Fixed").unwrap();
             doc.commit();
             let mut shelf = Replica::<Shelf>::from_doc(doc).in_app("so.tilo.model", "Model");
             let refused = restore(&mut shelf, &unreadable).unwrap_err().to_string();

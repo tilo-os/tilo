@@ -127,7 +127,7 @@ tilo_test_env::scenario! {
                 Ok(())
             })
             .unwrap();
-        let mut window = tilo_ui::WakeScope::new();
+        let mut window = tilo_process_services::wake::WakeScope::new();
         let woken = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&woken);
         window
@@ -218,7 +218,7 @@ tilo_test_env::scenario! {
                 Ok(())
             })
             .unwrap();
-        let mut window = tilo_ui::WakeScope::new();
+        let mut window = tilo_process_services::wake::WakeScope::new();
         let woken = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&woken);
         window

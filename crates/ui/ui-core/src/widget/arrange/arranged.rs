@@ -357,7 +357,7 @@ impl<L: Layout> Arranged<L> {
     /// Where each part is drawn at `now` and how opaque, in order, then the parts that left and are
     /// fading out where they stood: what a person sees of a change while it moves.
     #[must_use]
-    pub fn drawn(&self, now: crate::time::Instant) -> Vec<DrawnPart> {
+    pub fn drawn(&self, now: tilo_process_services::time::Instant) -> Vec<DrawnPart> {
         let mut drawn: Vec<DrawnPart> = self
             .parts
             .iter()

@@ -22,7 +22,7 @@ use vello::kurbo::{Affine, BezPath, Rect, RoundedRect, Stroke};
 use vello::peniko::{BlendMode, Color, Fill, ImageBrush, ImageData};
 
 use tilo_lock::MutexRecover as _;
-use tilo_ui::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::{
     text_render::FontChoice, text_render::TextRenderer, text_render::TextStyle,
     text_render::TextWeight,
@@ -466,7 +466,7 @@ impl PaintSource {
                 if *settled {
                     self.faces_recheck = None;
                 } else if self.faces_recheck.is_none() && !request.families.is_empty() {
-                    self.faces_recheck = tilo_ui::time::now()
+                    self.faces_recheck = tilo_process_services::time::now()
                         .checked_add(FACES_RECHECK)
                         .map(|at| (at, FACES_RECHECKS));
                 }
@@ -986,7 +986,7 @@ impl PaintEngine {
             state.last_pixels = pixels;
             state.source.invalidate();
         }
-        let (commands, update) = state.source.poll(tilo_ui::time::now());
+        let (commands, update) = state.source.poll(tilo_process_services::time::now());
         if let Some(update) = update {
             Self::absorb(state, update);
         }
@@ -1005,7 +1005,7 @@ impl PaintEngine {
     }
 
     fn update_visibility(&self, state: &mut PaintState) {
-        let now = tilo_ui::time::now();
+        let now = tilo_process_services::time::now();
         if self.current_pixels() == state.presented_pixels {
             state.undrawn_since = None;
         } else if state.undrawn_since.is_none() {
@@ -1098,7 +1098,7 @@ impl WebViewEngine for PaintEngine {
         }
         state
             .source
-            .due(tilo_ui::time::now())
+            .due(tilo_process_services::time::now())
             .into_iter()
             .chain(state.images_due)
             .min()
@@ -1188,7 +1188,8 @@ impl WebViewEngine for PaintEngine {
             }
             if taken.saturating_add(bytes.len()) > room {
                 // The rest waits with the engine until the app has sent what it holds.
-                state.images_due = tilo_ui::time::now().checked_add(SHARE_IMAGES_RETRY);
+                state.images_due =
+                    tilo_process_services::time::now().checked_add(SHARE_IMAGES_RETRY);
                 break;
             }
             taken = taken.saturating_add(bytes.len());
@@ -1769,12 +1770,12 @@ mod tests {
     #[test]
     #[serial_test::serial(paint_share)]
     fn a_page_no_view_draws_stops_painting_until_one_does() {
-        use tilo_ui::time::testing::with_monotonic_time;
+        use tilo_process_services::time::testing::with_monotonic_time;
         let test = TestEngine::new();
         let engine = PaintEngine::streaming(test.clone());
         engine.lock().hide_after = Duration::from_millis(30);
         set_share_watched(false);
-        let start = tilo_ui::time::now();
+        let start = tilo_process_services::time::now();
         let at = |ms| start + Duration::from_millis(ms);
         with_monotonic_time(at(0), || {
             engine.presented();
@@ -1853,13 +1854,13 @@ mod tests {
     #[test]
     #[serial_test::serial(paint_share)]
     fn each_window_of_a_process_shares_its_own_page_and_no_other() {
+        use tilo_process_services::time::testing::with_monotonic_time;
         use tilo_ui::hosted_window::HostedWindow;
-        use tilo_ui::time::testing::with_monotonic_time;
         let (one, other) = (HostedWindow::new(), HostedWindow::new());
         let (first_test, first) = streaming_engine(TOP);
         let (second_test, second) = streaming_engine(SCROLLED);
         set_share_watched(false);
-        let start = tilo_ui::time::now();
+        let start = tilo_process_services::time::now();
         let at = |ms| start + Duration::from_millis(ms);
 
         // The session asks the first window for its page.
@@ -1942,10 +1943,10 @@ mod tests {
     #[test]
     #[serial_test::serial(paint_share)]
     fn a_watched_page_says_when_it_has_work_and_a_still_one_has_none() {
-        use tilo_ui::time::testing::with_monotonic_time;
+        use tilo_process_services::time::testing::with_monotonic_time;
         let (test, engine) = streaming_engine(TOP);
         set_share_watched(false);
-        let start = tilo_ui::time::now();
+        let start = tilo_process_services::time::now();
         let at = |ms| start + Duration::from_millis(ms);
         with_monotonic_time(at(0), || {
             assert_eq!(engine.paint_due(), None, "nobody watches: nothing is due");
@@ -2386,11 +2387,11 @@ mod tests {
         // something small behind it, ever more seldom, and what it answers the capture with,
         // when it does, is the page.
         {
-            use tilo_ui::time::testing::with_monotonic_time;
+            use tilo_process_services::time::testing::with_monotonic_time;
             let (test, engine) = controls_engine();
             test.set_paint_classes([("\"Times New Roman\"", "sans-serif")]);
             test.hold_paint();
-            let start = tilo_ui::time::now();
+            let start = tilo_process_services::time::now();
             let at = |seconds| start + Duration::from_secs(seconds);
             for seconds in [0, 1, 4, 10, 30, 60, 200, 201] {
                 with_monotonic_time(at(seconds), || {
@@ -2435,11 +2436,11 @@ mod tests {
         // An engine that lost a capture never answers it. It says so by answering what it is
         // asked behind the capture: the capture is asked for again at once, and not before.
         {
-            use tilo_ui::time::testing::with_monotonic_time;
+            use tilo_process_services::time::testing::with_monotonic_time;
             let (test, engine) = controls_engine();
             test.set_paint_classes([("\"Times New Roman\"", "sans-serif")]);
             test.lose_paint_captures(1);
-            let start = tilo_ui::time::now();
+            let start = tilo_process_services::time::now();
             let at = |seconds| start + Duration::from_secs(seconds);
             for seconds in [0, 2] {
                 with_monotonic_time(at(seconds), || {
@@ -2476,10 +2477,10 @@ mod tests {
         // An engine that predates the ask reads what it is asked behind a capture as a capture:
         // where it lost the first, what it answers is the page.
         {
-            use tilo_ui::time::testing::with_monotonic_time;
+            use tilo_process_services::time::testing::with_monotonic_time;
             let (test, engine) = controls_engine();
             test.lose_paint_captures(1);
-            let start = tilo_ui::time::now();
+            let start = tilo_process_services::time::now();
             let at = |seconds| start + Duration::from_secs(seconds);
             with_monotonic_time(at(0), || {
                 drop(settle(&engine));
@@ -2511,11 +2512,11 @@ mod tests {
         // once it is given up, the page is published from the capture it gave, its text in the
         // class of face its lists ask for, and the engine is not asked again.
         {
-            use tilo_ui::time::testing::with_monotonic_time;
+            use tilo_process_services::time::testing::with_monotonic_time;
             let (test, engine) = controls_engine();
             test.set_paint_classes([("\"Times New Roman\"", "sans-serif")]);
             test.lose_paint_asks();
-            let start = tilo_ui::time::now();
+            let start = tilo_process_services::time::now();
             let at = |seconds| start + Duration::from_secs(seconds);
             with_monotonic_time(at(0), || {
                 drop(settle(&engine));
@@ -2544,11 +2545,11 @@ mod tests {
         // engine that does not answer that in time has not said its text is set differently:
         // the page stays in the class the engine said, and is not captured for it.
         {
-            use tilo_ui::time::testing::with_monotonic_time;
+            use tilo_process_services::time::testing::with_monotonic_time;
             let (test, engine) = controls_engine();
             test.set_paint_classes([("\"Times New Roman\"", "sans-serif")]);
             test.set_paint_faces_loading();
-            let start = tilo_ui::time::now();
+            let start = tilo_process_services::time::now();
             let at = |seconds| start + Duration::from_secs(seconds);
             with_monotonic_time(at(0), || {
                 drop(settle(&engine));

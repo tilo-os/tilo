@@ -41,7 +41,7 @@ impl TooltipLayer {
     /// Run the layer's clock up to now: a pending tooltip's dwell runs out and the chip it was showing
     /// arrives.
     pub(crate) fn tick(&mut self) {
-        self.host.tick(crate::time::now());
+        self.host.tick(tilo_process_services::time::now());
     }
 
     /// Paint the shown tooltip into the frame's scene, read again from the widget under it (`current`,
@@ -84,7 +84,7 @@ impl TooltipLayer {
         self.redraw || self.host.needs_frame()
     }
 
-    pub(crate) fn reveal_at(&self) -> Option<crate::time::Instant> {
+    pub(crate) fn reveal_at(&self) -> Option<tilo_process_services::time::Instant> {
         self.host.reveal_at()
     }
 
@@ -99,7 +99,7 @@ impl TooltipLayer {
     pub(crate) fn on_pointer(
         &mut self,
         target: Option<(Rect, String)>,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
     ) -> bool {
         let changed = self.host.on_pointer(target, now);
         self.redraw |= changed;

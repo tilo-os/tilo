@@ -2,7 +2,7 @@
 //! never in the resource (bots.md §6). The token is set on the host through
 //! the `set-bot-token` effect; the worker asks the host for it.
 
-use ui::secrets::SecretStore;
+use tilo_process_services::secrets::SecretStore;
 
 pub const TOKEN_PURPOSE: &str = "bot-token";
 pub const TOKEN_ITEM: &str = "default";

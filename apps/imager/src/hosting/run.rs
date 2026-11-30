@@ -91,7 +91,7 @@ pub(crate) fn scenarios() -> Vec<&'static str> {
 pub(crate) fn window(
     flow: Flow,
     store: &Store,
-    wake: &ui::WakeHandle,
+    wake: &tilo_process_services::wake::WakeHandle,
     opened: Opened<'_>,
 ) -> Box<dyn Widget> {
     match flow {
@@ -174,7 +174,7 @@ fn shot(launch: &LaunchArgs, out: &std::path::Path) -> Result<(), String> {
     let root = window(
         Flow::of_scenario(scenario),
         &store,
-        &ui::WakeHandle::new(),
+        &tilo_process_services::wake::WakeHandle::new(),
         Opened::Shot(scenario),
     );
     let mut frame = ui::headless::Driver::new_with_theme(
@@ -191,7 +191,7 @@ fn shot(launch: &LaunchArgs, out: &std::path::Path) -> Result<(), String> {
 
 /// Open `flow`'s window on this computer and run it until it closes.
 pub(crate) fn live(flow: Flow, opened: Opened<'_>) {
-    let wake_scope = ui::WakeScope::new();
+    let wake_scope = tilo_process_services::wake::WakeScope::new();
     let _entered = wake_scope.enter();
     let wake = wake_scope.handle();
     let store = Store::open();

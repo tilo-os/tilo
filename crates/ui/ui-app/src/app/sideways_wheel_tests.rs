@@ -109,7 +109,7 @@ fn left_to_the_strip(app: &mut App, shell: &mut UnixStream) -> f64 {
 /// A view three windows wide that scrolls sideways with the wheel, as a table
 /// of many columns or an open page does.
 struct Wide {
-    rect: crate::kurbo::Rect,
+    rect: tilo_ui_base::kurbo::Rect,
     offset: Rc<Cell<f64>>,
 }
 
@@ -120,15 +120,15 @@ impl Wide {
 impl tilo_ui_base::widget::Widget for Wide {
     fn build_layout(
         &mut self,
-        taffy: &mut crate::taffy::TaffyTree<()>,
+        taffy: &mut tilo_ui_base::taffy::TaffyTree<()>,
         _: &tilo_ui_base::Theme,
         _: &mut std::collections::HashMap<
-            crate::taffy::NodeId,
+            tilo_ui_base::taffy::NodeId,
             *mut dyn tilo_ui_base::widget::Widget,
         >,
-    ) -> crate::taffy::NodeId {
+    ) -> tilo_ui_base::taffy::NodeId {
         taffy
-            .new_leaf(crate::taffy::Style {
+            .new_leaf(tilo_ui_base::taffy::Style {
                 flex_grow: 1.0,
                 ..Default::default()
             })
@@ -137,9 +137,9 @@ impl tilo_ui_base::widget::Widget for Wide {
 
     fn apply_layout(
         &mut self,
-        taffy: &crate::taffy::TaffyTree<()>,
-        node: crate::taffy::NodeId,
-        origin: crate::kurbo::Point,
+        taffy: &tilo_ui_base::taffy::TaffyTree<()>,
+        node: tilo_ui_base::taffy::NodeId,
+        origin: tilo_ui_base::kurbo::Point,
     ) {
         self.rect = tilo_ui_base::widget::layout_rect(taffy, node, origin);
     }
@@ -170,7 +170,7 @@ impl tilo_ui_base::widget::Widget for Wide {
 fn wide() -> (App, UnixStream, Rc<Cell<f64>>) {
     let offset = Rc::new(Cell::new(0.0));
     let view = Wide {
-        rect: crate::kurbo::Rect::ZERO,
+        rect: tilo_ui_base::kurbo::Rect::ZERO,
         offset: Rc::clone(&offset),
     };
     let (app, shell) = window(Box::new(view));

@@ -1,5 +1,5 @@
 use super::*;
-use ui_core::search::{DEFAULT_SEARCH_RESULT_LIMIT, SearchQuery};
+use ui_app::search::{DEFAULT_SEARCH_RESULT_LIMIT, SearchQuery};
 
 #[test]
 fn child_document_reads_are_bound_to_their_own_resource() {

@@ -19,12 +19,12 @@ pub use crate::app::driver::drive::{
     Bindings, Outcome, Step, StepEntry, StepStatus, drive, resource_json, steps_of,
 };
 
-pub use crate::app::driver::fixtures::FIXTURE_PICTURE;
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::app::driver::fixtures::MOUNT_VIEWPORT;
 #[cfg(any(test, feature = "test-support"))]
 #[cfg(feature = "model")]
 pub use crate::app::driver::fixtures::fixture_runner_inputs;
+pub use crate::pictures::FIXTURE_PICTURE;
 
 pub use crate::app::driver::frame::{
     CAPTURE_FRAME_INTERVAL, FrameDemand, FrameOutput, FrameRenderInput, FrameSchedule,
@@ -34,15 +34,17 @@ pub use crate::app::driver::frame::{
 pub use crate::app::driver::metrics::RelayoutStats;
 pub use crate::app::driver::viewport;
 
-#[cfg(feature = "model")]
+#[cfg(all(feature = "model", any(test, feature = "test-support")))]
 pub use crate::app::driver::FollowedView;
 pub use crate::app::driver::{
-    Driver, DriverInputs, FrameOptions, Framed, OwedSettle, Painted, WINDOW_PARTS, WindowBarNotice,
-    WindowBarNoticeButton,
+    Driver, DriverInputs, FrameOptions, Framed, OwedSettle, Painted, WINDOW_PARTS,
 };
 #[cfg(feature = "model")]
 pub use crate::app::driver::{ShownDevice, ShownHost};
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::app::driver::{WindowBarNotice, WindowBarNoticeButton};
 
+#[cfg(any(test, feature = "test-support"))]
 pub use crate::app::driver::chrome::SidebarShown;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -72,7 +74,7 @@ pub use tilo_headless_schema::{
 /// The widget at a desktop-sized window, laid out in the light theme: a described component's
 /// instance as the component tests read it.
 #[cfg(any(test, feature = "test-support"))]
-pub fn harness<W: crate::widget::Widget + 'static>(root: W) -> Driver {
+pub fn harness<W: tilo_ui_base::widget::Widget + 'static>(root: W) -> Driver {
     Driver::for_root(
         crate::State::new(),
         root,

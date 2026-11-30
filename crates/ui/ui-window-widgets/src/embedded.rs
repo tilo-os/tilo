@@ -366,7 +366,7 @@ impl<W: Widget + 'static> Embedded<W> {
 
     /// When the child next needs a sync with no input ([`Widget::next_wake_deadline`]): a
     /// spelling squiggle settling, the suggestion for the word under the caret.
-    pub fn next_wake_deadline(&self) -> Option<tilo_ui::time::Instant> {
+    pub fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         self.widget.next_wake_deadline()
     }
 

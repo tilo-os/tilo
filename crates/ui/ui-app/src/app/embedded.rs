@@ -82,7 +82,7 @@ pub struct EmbeddedApp {
     woken: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The app's next wake deadline as it stood after it last ran
     /// ([`Self::wake_deadline`]), while `deadline_known`.
-    deadline: Cell<Option<crate::time::Instant>>,
+    deadline: Cell<Option<tilo_process_services::time::Instant>>,
     /// The app has not run since `deadline` was asked for.
     deadline_known: Cell<bool>,
     /// The app ran since its host last found it with no intent for the host
@@ -135,7 +135,7 @@ impl EmbeddedApp {
     /// app's background work wants it to run again.
     pub fn new(
         mut app: App,
-        wake: impl Fn(crate::wake::WakeEvent) + Send + Sync + 'static,
+        wake: impl Fn(tilo_process_services::wake::WakeEvent) + Send + Sync + 'static,
     ) -> Result<Self, crate::launch_error::LaunchError> {
         app.set_tab_order_continues_in_host(true);
         // The host has the one search; the tile opens none of its own.
@@ -154,7 +154,9 @@ impl EmbeddedApp {
             // As in a window of its own: a change of an outside authority
             // the app's permissions follow wakes it to show it.
             let _entry = app.enter_wake_scope();
-            tilo_ui_base::permissions::wake_loop_on_outside_change(crate::wake::WakeHandle::new());
+            tilo_ui_base::permissions::wake_loop_on_outside_change(
+                tilo_process_services::wake::WakeHandle::new(),
+            );
         }
         Ok(Self {
             app: Box::new(app),
@@ -232,7 +234,7 @@ impl EmbeddedApp {
     /// change their deadlines only as the app runs (a pump, a frame, an
     /// input), so the tree is asked once after each run, not on every
     /// pump and frame of its host.
-    fn wake_deadline(&self) -> Option<crate::time::Instant> {
+    fn wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         if self.deadline_known.get() {
             return self.deadline.get();
         }
@@ -491,7 +493,7 @@ impl Widget for EmbeddedApp {
         let mut painted_parts = self.painted_parts.borrow_mut();
         let due = self
             .wake_deadline()
-            .is_some_and(|deadline| deadline <= crate::time::now());
+            .is_some_and(|deadline| deadline <= tilo_process_services::time::now());
         let woken = self.woken.swap(false, std::sync::atomic::Ordering::AcqRel);
         // Drawn for a host that copies, the app hands out copies from now
         // on (a capture drawing it later repaints where they land).
@@ -571,7 +573,7 @@ impl Widget for EmbeddedApp {
             // what the app says it shows is never a pose it left.
             let next = again
                 || self.region.redraw.replace(false)
-                || self.app.surface_moving(crate::time::now());
+                || self.app.surface_moving(tilo_process_services::time::now());
             self.wants_frame.set(next);
             self.moving.set(next);
             self.painted_focus = self.focused;
@@ -637,7 +639,7 @@ impl Widget for EmbeddedApp {
     ) -> bool {
         let due = self
             .wake_deadline()
-            .is_some_and(|deadline| deadline <= crate::time::now());
+            .is_some_and(|deadline| deadline <= tilo_process_services::time::now());
         // A wake the app raised from another thread (a question put to its
         // action directory, an invocation, a member's edit) is serviced
         // here too, not only by the next frame: the host may park without
@@ -665,7 +667,7 @@ impl Widget for EmbeddedApp {
                     || self.app.root_widget.needs_animation_frame()
                     || (woken && self.app.permissions_moved())))
             || self.app.permissions_walk_due()
-            || tilo_ui_base::motion::frames_wanted(crate::time::now());
+            || tilo_ui_base::motion::frames_wanted(tilo_process_services::time::now());
         if visible {
             self.wants_frame.set(true);
         }
@@ -951,7 +953,7 @@ impl Widget for EmbeddedApp {
         self.perform_hosted(&id, action)
     }
 
-    fn next_wake_deadline(&self) -> Option<crate::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         self.wake_deadline()
     }
 }
@@ -1454,12 +1456,12 @@ mod theme_repaint_tests {
                 "the button's tooltip is pending over {button:?}"
             );
             // It rests: the tooltip shows, and only it changes.
-            let rested = crate::time::now()
+            let rested = tilo_process_services::time::now()
                 + crate::widget::tooltip::HOVER_DWELL
-                + crate::time::Duration::from_millis(50);
+                + tilo_process_services::time::Duration::from_millis(50);
             tile.wants_frame.set(true);
             let shown =
-                crate::time::testing::with_monotonic_time(rested, || paint_tracked(&mut tile, &theme));
+                tilo_process_services::time::testing::with_monotonic_time(rested, || paint_tracked(&mut tile, &theme));
             assert!(
                 tile.app.input.tooltips.visible().is_some(),
                 "the tooltip shows"
@@ -1497,11 +1499,11 @@ mod theme_repaint_tests {
                 let at = tile.app.root_widget.get_rect().center();
                 let moved = tilo_ui_base::synthetic_input::cursor_moved(at.x, at.y);
                 tile.app.surface_input(&tile.region, moved, false);
-                let rested = crate::time::now()
+                let rested = tilo_process_services::time::now()
                     + crate::widget::tooltip::HOVER_DWELL
-                    + crate::time::Duration::from_millis(50);
+                    + tilo_process_services::time::Duration::from_millis(50);
                 tile.wants_frame.set(true);
-                crate::time::testing::with_monotonic_time(rested, || {
+                tilo_process_services::time::testing::with_monotonic_time(rested, || {
                     let _ = paint_tracked(&mut tile, &theme);
                     assert!(
                         tile.app.input.tooltips.visible().is_some(),
@@ -1812,7 +1814,7 @@ mod wake_deadline_tests {
     /// A leaf counting how often its deadline is asked for.
     struct Asked {
         asks: Rc<Cell<usize>>,
-        deadline: crate::time::Instant,
+        deadline: tilo_process_services::time::Instant,
         rect: KurboRect,
     }
 
@@ -1837,7 +1839,7 @@ mod wake_deadline_tests {
         fn name(&self) -> &'static str {
             "Asked"
         }
-        fn next_wake_deadline(&self) -> Option<crate::time::Instant> {
+        fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
             self.asks.set(self.asks.get() + 1);
             Some(self.deadline)
         }
@@ -1889,7 +1891,7 @@ mod wake_deadline_tests {
         // running moves it.
         {
             let asks = Rc::new(Cell::new(0));
-            let deadline = crate::time::now() + crate::time::Duration::from_secs(3600);
+            let deadline = tilo_process_services::time::now() + tilo_process_services::time::Duration::from_secs(3600);
             let app = App::new_with_controlled_inputs(
                 crate::state::State::new(),
                 Box::new(Asked {

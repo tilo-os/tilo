@@ -28,7 +28,10 @@ impl App {
     /// Ctrl+0 do where no widget zooms its own content. Returns whether
     /// the factor changed; the indicator shows either way.
     pub fn zoom_window_content(&mut self, step: ZoomStep) -> bool {
-        let changed = self.accessibility.zoom.step(step, crate::time::now());
+        let changed = self
+            .accessibility
+            .zoom
+            .step(step, tilo_process_services::time::now());
         if changed {
             self.content_zoom_changed();
         }
@@ -60,7 +63,10 @@ impl App {
             None
         };
         match offered {
-            Some(factor) => self.accessibility.zoom.indicate(factor, crate::time::now()),
+            Some(factor) => self
+                .accessibility
+                .zoom
+                .indicate(factor, tilo_process_services::time::now()),
             None => {
                 self.zoom_window_content(step);
             }
@@ -96,7 +102,10 @@ impl App {
             return true;
         };
         match crate::content_zoom::offer(self.root_widget.as_mut(), step) {
-            Some(factor) => self.accessibility.zoom.indicate(factor, crate::time::now()),
+            Some(factor) => self
+                .accessibility
+                .zoom
+                .indicate(factor, tilo_process_services::time::now()),
             // It has no zoom to offer now (a settings page over the web
             // page): the window zooms.
             None => {

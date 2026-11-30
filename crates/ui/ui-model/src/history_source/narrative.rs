@@ -110,7 +110,7 @@ mod tests {
     use super::*;
     use crate::history_source::digest::{ActivityBrief, ActivityDigest};
     use crate::widget::history::HistoryAuthor;
-    use tilo_ui::time::SystemTime;
+    use tilo_process_services::time::SystemTime;
 
     fn brief(id: u8, title: &str) -> ActivityBrief {
         ActivityBrief {

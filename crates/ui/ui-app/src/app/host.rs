@@ -26,7 +26,7 @@ fn draw_frame_content(
     width: u32,
     height: u32,
     scale_factor: f32,
-    t_draw_start: Option<crate::time::Instant>,
+    t_draw_start: Option<tilo_process_services::time::Instant>,
 ) -> DrawnFrame {
     draw_frame_content_with(
         app,
@@ -49,7 +49,7 @@ fn draw_frame_content_with(
     scene: &mut Scene,
     size: (u32, u32),
     scale_factor: f32,
-    t_draw_start: Option<crate::time::Instant>,
+    t_draw_start: Option<tilo_process_services::time::Instant>,
     culled: Option<&mut tilo_ui_base::draw_cull::Scenes>,
 ) -> DrawnFrame {
     // The motions and the wishes for frames this pass makes are this app's:
@@ -75,7 +75,7 @@ fn draw_frame_content_owning(
     scene: &mut Scene,
     (width, height): (u32, u32),
     scale_factor: f32,
-    t_draw_start: Option<crate::time::Instant>,
+    t_draw_start: Option<tilo_process_services::time::Instant>,
     mut culled: Option<&mut tilo_ui_base::draw_cull::Scenes>,
 ) -> DrawnFrame {
     // What the tree holds was drawn from the permissions of that frame. A
@@ -91,7 +91,10 @@ fn draw_frame_content_owning(
     // Every motion this frame reads is read at this instant or later.
     let motions_at = tilo_ui_base::motion::frame_now();
     app.restore_physical_configuration();
-    let __prof_resources = app.profiler.as_ref().map(|_| crate::time::now());
+    let __prof_resources = app
+        .profiler
+        .as_ref()
+        .map(|_| tilo_process_services::time::now());
     #[cfg(test)]
     let availability_probe = crate::frame_probe::span("draw.availability");
     app.refresh_control_action_availability();
@@ -116,7 +119,10 @@ fn draw_frame_content_owning(
     // No GPU damage clip: vello allocates a fresh `target_texture` per
     // frame, so clipping out a static region would just paint background
     // instead of preserving the last frame.
-    let __prof_draw = app.profiler.as_ref().map(|_| crate::time::now());
+    let __prof_draw = app
+        .profiler
+        .as_ref()
+        .map(|_| tilo_process_services::time::now());
     let secrets = tilo_ui_base::secret_paint::SecretPaint::begin();
     // A host that splits this scene into damage parts (an app in a tile)
     // compares what is painted around the widgets itself: the window's
@@ -488,7 +494,7 @@ fn draw_presence_layer(
     layer: &mut tilo_ui_base::presence::PresenceLayer,
     transform: Affine,
     window_rect: KurboRect,
-    now: crate::time::Instant,
+    now: tilo_process_services::time::Instant,
 ) -> Option<Vec<KurboRect>> {
     use tilo_ui_base::{scene_parts::PartKey, scene_parts::part_drawn};
     // The presence the widgets were just drawn from.
@@ -924,7 +930,7 @@ fn lay_out_window(
             #[cfg(test)]
             let _compute = crate::frame_probe::span("layout.compute");
             let _phase = tilo_actions::profiling::Phase::start("ui.solve");
-            let start = crate::time::now();
+            let start = tilo_process_services::time::now();
             // The app's root is laid out in a host node the window's size, as a window gives its
             // app the size it shows: a root that sizes itself to its content grows past the
             // window (a board's long lists, a page's rows) instead of scrolling or clipping inside
@@ -1005,7 +1011,7 @@ fn lay_out_window(
             }
             t_compute_us = t_compute_us.saturating_add(start.elapsed().as_micros());
         }
-        let start = crate::time::now();
+        let start = tilo_process_services::time::now();
         #[cfg(test)]
         let place_probe = crate::frame_probe::span("layout.place");
         // Nothing was solved, built or remounted since the widgets were
@@ -1204,7 +1210,9 @@ fn lay_out_window(
         ] {
             profiler.record(
                 pass,
-                crate::time::Duration::from_micros(u64::try_from(micros).unwrap_or(u64::MAX)),
+                tilo_process_services::time::Duration::from_micros(
+                    u64::try_from(micros).unwrap_or(u64::MAX),
+                ),
             );
         }
     }

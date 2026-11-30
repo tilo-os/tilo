@@ -277,8 +277,8 @@ impl Driver {
             .iter()
             .filter(|(_, node)| node.label() == Some(name))
             .map(|(id, node)| {
-                let answers_a_press = node.supports_action(crate::accesskit::Action::Click)
-                    || node.supports_action(crate::accesskit::Action::Focus);
+                let answers_a_press = node.supports_action(tilo_ui_base::accesskit::Action::Click)
+                    || node.supports_action(tilo_ui_base::accesskit::Action::Focus);
                 (!answers_a_press, *id)
             })
             .collect();

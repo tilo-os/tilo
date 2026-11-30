@@ -432,7 +432,7 @@ impl NativeFileClipboard {
             &files,
             &folder,
             conflict,
-            ui::time::unix_now_ms(),
+            tilo_process_services::time::unix_now_ms(),
             &self.wake,
         ) else {
             return Err("another paste of files is still running".into());

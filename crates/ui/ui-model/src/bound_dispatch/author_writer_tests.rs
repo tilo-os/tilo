@@ -277,8 +277,12 @@ pub(super) fn mount(
     author: &str,
     instance: u64,
     writes_as_author: bool,
-) -> (CallbackBinding, tilo_ui::WakeScope, Rc<()>) {
-    let scope = tilo_ui::WakeScope::new();
+) -> (
+    CallbackBinding,
+    tilo_process_services::wake::WakeScope,
+    Rc<()>,
+) {
+    let scope = tilo_process_services::wake::WakeScope::new();
     let owner = Rc::new(());
     let binding = CallbackBinding {
         lifetime: scope.handle(),

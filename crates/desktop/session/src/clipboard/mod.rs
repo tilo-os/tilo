@@ -252,7 +252,7 @@ impl Clipboard {
 
     /// The text on the clipboard now, as the history last read it.
     pub(crate) fn text(&self) -> Option<String> {
-        use ui::clipboard::{ClipboardBackend as _, ClipboardTarget};
+        use tilo_process_services::clipboard::{ClipboardBackend as _, ClipboardTarget};
         self.shell.text(ClipboardTarget::Clipboard)
     }
 
@@ -294,7 +294,7 @@ impl Clipboard {
         };
         self.seen.set(change);
         self.shell.read(change, text_of(&mime, &bytes));
-        let now = ui::time::unix_now_ms();
+        let now = tilo_process_services::time::unix_now_ms();
         let files = tilo_ui_base::dnd::is_file_mime(&mime)
             .then(|| tilo_ui_base::dnd::copied_files(&mime, &String::from_utf8_lossy(&bytes)))
             .filter(|files| !files.paths.is_empty());
@@ -403,7 +403,7 @@ impl Clipboard {
             &files,
             destination,
             conflict,
-            ui::time::unix_now_ms(),
+            tilo_process_services::time::unix_now_ms(),
             &self.wake,
         );
         if let Some(paste) = paste {

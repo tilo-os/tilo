@@ -685,7 +685,7 @@ fn save_and_close_failures_retain_owners_and_retry_persistence() {
         assert!(
             captured_handles()
                 .iter()
-                .all(tilo_ui_app::WakeHandle::is_active)
+                .all(tilo_process_services::wake::WakeHandle::is_active)
         );
         assert!(local_state().try_set("editing after close refusal".into()));
         host.records
@@ -720,7 +720,7 @@ fn save_and_close_failures_retain_owners_and_retry_persistence() {
         assert!(
             captured_handles()
                 .iter()
-                .all(tilo_ui_app::WakeHandle::is_active)
+                .all(tilo_process_services::wake::WakeHandle::is_active)
         );
         app.close_components();
         assert!(captured_handles().iter().all(|handle| !handle.is_active()));

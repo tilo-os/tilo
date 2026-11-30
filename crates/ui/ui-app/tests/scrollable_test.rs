@@ -48,9 +48,9 @@ tilo_test_env::scenario! {
         let mut s = Scrollable::new_vertical();
         s.set_content_size(200.0, 10_000.0);
         s.set_viewport_size(200.0, 500.0);
-        let start = tilo_ui_app::time::now();
-        tilo_ui_app::time::testing::with_monotonic_time(start, || s.fling(50.0, 1500.0));
-        let at = |micros: u64| start + tilo_ui_app::time::Duration::from_micros(micros);
+        let start = tilo_process_services::time::now();
+        tilo_process_services::time::testing::with_monotonic_time(start, || s.fling(50.0, 1500.0));
+        let at = |micros: u64| start + tilo_process_services::time::Duration::from_micros(micros);
         // A frame, then one a tenth of a millisecond after it.
         s.advance_momentum(at(10_400));
         s.advance_momentum(at(10_500));
@@ -379,10 +379,10 @@ fn touchpad_flick_keeps_gliding_after_release_then_settles() {
         "pixel deltas move the content at least as far as the fingers: {start} -> {released}"
     );
     // The glide is time-based: frames 1/60 s apart on the clock it reads.
-    let mut clock = tilo_ui_app::time::now();
+    let mut clock = tilo_process_services::time::now();
     let mut frame = |driver: &mut Driver| {
-        clock += tilo_ui_app::time::Duration::from_nanos(16_666_667);
-        tilo_ui_app::time::testing::with_monotonic_time(clock, || driver.relayout());
+        clock += tilo_process_services::time::Duration::from_nanos(16_666_667);
+        tilo_process_services::time::testing::with_monotonic_time(clock, || driver.relayout());
     };
     frame(&mut driver);
     frame(&mut driver);

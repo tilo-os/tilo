@@ -22,9 +22,9 @@
 //! many times): what inside a phase took the time. Outside a slow event the
 //! cost is two clock reads per event and per marked phase or scope.
 
-use crate::time::{Duration, Instant};
 use std::cell::RefCell;
 use std::sync::OnceLock;
+use tilo_process_services::time::{Duration, Instant};
 
 const DEFAULT_THRESHOLD_MS: u64 = 100;
 
@@ -115,7 +115,7 @@ impl Span {
         Self {
             kind,
             name,
-            start: crate::time::now(),
+            start: tilo_process_services::time::now(),
             owner,
             scopes,
             solved: tilo_ui_base::widget::counts::read(),
@@ -190,7 +190,7 @@ pub(crate) struct Phase {
 pub(crate) fn phase(name: &'static str) -> Phase {
     Phase {
         name,
-        start: crate::time::now(),
+        start: tilo_process_services::time::now(),
     }
 }
 

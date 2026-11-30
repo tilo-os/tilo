@@ -96,7 +96,7 @@ const TELLING_REQUEST_WAIT_MS: u64 = 5_000;
 /// its actions and the session's routes are gone with it.
 pub(crate) fn save_history(notices: &DesktopNotifications, kept: &DeviceRecord) {
     let encoded = match notices
-        .kept(ui::time::wall())
+        .kept(tilo_process_services::time::wall())
         .and_then(|encoded| serde_json::from_slice::<serde_json::Value>(&encoded))
     {
         Ok(encoded) => encoded,
@@ -130,7 +130,7 @@ impl KeptCentre {
         .map_err(|error| error.to_string())
         .and_then(|bytes| {
             desktop
-                .replace_kept(&bytes, ui::time::wall())
+                .replace_kept(&bytes, tilo_process_services::time::wall())
                 .map_err(|error| error.to_string())
         });
         if let Err(error) = replaced {
@@ -153,7 +153,7 @@ pub(crate) fn restore_history(
                 .map_err(|error| error.to_string())
                 .and_then(|bytes| {
                     notices
-                        .restore_kept(&bytes, ui::time::wall())
+                        .restore_kept(&bytes, tilo_process_services::time::wall())
                         .map_err(|error| error.to_string())
                 });
             if let Err(error) = restored {
@@ -1110,7 +1110,7 @@ impl SessionNotifications {
         // banner counts as on screen, so one goes a few seconds after it arrived, with nothing
         // over it holding it.
         if self.shell_banners.get() {
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             let on_screen: Vec<u32> = self
                 .desktop
                 .log()
@@ -1129,7 +1129,7 @@ impl SessionNotifications {
         // would take the choice with it — the app would hear only that its notification expired.
         self.answer_chosen(token);
         // Banners whose time on screen ran out leave next.
-        self.desktop.expire(ui::time::now());
+        self.desktop.expire(tilo_process_services::time::now());
         self.settle(CloseReason::Expired);
         // Whether fresh banners are held, for the bar's bell and the centre header, before they are
         // published.

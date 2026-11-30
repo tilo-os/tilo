@@ -21,6 +21,8 @@ files = ["tilo-workspace-service/files", "dep:fs-protocol", "dep:ui"]
 fixture-servers = ["tilo-web-search?/fixture-servers"]
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
+tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 tilo-local-time = { version = "0.1.0", path = "../../platform/local-time", optional = true }
 tilo-capabilities.workspace = true
 tilo-action-types.workspace = true

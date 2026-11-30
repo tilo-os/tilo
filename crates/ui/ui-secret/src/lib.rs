@@ -1969,7 +1969,7 @@ impl SecretPrompt {
         transform: Affine,
         text: &mut TextRenderer,
         theme: &Theme,
-        now: tilo_ui::time::Instant,
+        now: tilo_process_services::time::Instant,
     ) {
         self.answer.observe(self.notice_line(), now, theme.motion());
         if let Some(until) = self.answer.deadline() {

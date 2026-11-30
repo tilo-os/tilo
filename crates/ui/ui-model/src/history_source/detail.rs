@@ -151,7 +151,7 @@ impl HistorySelectionDetail {
 
 #[cfg(test)]
 mod tests {
-    use tilo_ui::time::SystemTime;
+    use tilo_process_services::time::SystemTime;
 
     use crate::widget::EntryKind;
     use collab_types::ArtifactKind;

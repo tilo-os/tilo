@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tilo_resource::{ScopeDecl, SearchEntry};
 use tilo_search::{Document, FieldWeight, Matching, Page, SearchIndex};
-use ui_core::search::{
+use ui_app::search::{
     DEFAULT_SEARCH_CANDIDATE_LIMIT, DEFAULT_SEARCH_RESULT_LIMIT, PagePoll, PendingToken,
     SearchCursor, SearchPage, SearchProvider, SearchQuery, SearchResult,
 };
@@ -112,13 +112,13 @@ impl IndexedEntries {
     }
 
     /// The facets the entries offer.
-    pub(crate) fn facets(&self) -> Vec<ui_core::search::Facet> {
+    pub(crate) fn facets(&self) -> Vec<ui_app::search::Facet> {
         self.content()
             .facets
             .iter()
             .map(|(key, (label, values))| {
                 values.keys().fold(
-                    ui_core::search::Facet::new(key.clone(), label.clone()),
+                    ui_app::search::Facet::new(key.clone(), label.clone()),
                     |facet, value| facet.value(value.clone(), value.clone()),
                 )
             })
@@ -330,7 +330,7 @@ pub(crate) fn index_entry(
     entry: &SearchEntry,
     opens: &str,
     is_item: &dyn Fn(&str) -> bool,
-) -> Option<ui_core::search::index_publication::IndexEntry> {
+) -> Option<ui_app::search::index_publication::IndexEntry> {
     tilo_resource::search_index::index_entry(entry, opens, is_item)
 }
 
@@ -378,7 +378,7 @@ pub(crate) struct LiveSearch {
 /// `result` read as the entry's row: its subtitle, its icon and its shape.
 fn with_row(mut result: SearchResult, title: &str, row: &tilo_resource::SearchRow) -> SearchResult {
     use tilo_resource::SearchRowShape;
-    use ui_core::search::SearchRow;
+    use ui_app::search::SearchRow;
     if let Some(subtitle) = &row.subtitle {
         result = result.with_subtitle(subtitle.clone());
     }
@@ -600,7 +600,7 @@ impl SearchProvider for ResourceSearch {
         ))
     }
 
-    fn facets(&self) -> Vec<ui_core::search::Facet> {
+    fn facets(&self) -> Vec<ui_app::search::Facet> {
         if !self.readable {
             return Vec::new();
         }
@@ -680,7 +680,7 @@ impl ResourceSearch {
                     result = result.with_icon(icon);
                 }
                 result = match &entry.preview {
-                    Some(preview) => result.with_preview(ui_core::search::SearchPreview {
+                    Some(preview) => result.with_preview(ui_app::search::SearchPreview {
                         title: preview.title.clone(),
                         facts: preview.facts.clone(),
                         lines: preview.lines.clone(),
@@ -712,13 +712,13 @@ impl ResourceSearch {
     /// `entry` as the reference the app draws, for an entry that is an item
     /// of this resource and invokes no action of its own: `None` for a hit
     /// that is not one (a video from a service, a row of the window's own).
-    fn item_row(&self, entry: &SearchEntry) -> Option<ui_core::search::SearchRow> {
+    fn item_row(&self, entry: &SearchEntry) -> Option<ui_app::search::SearchRow> {
         if entry.action.is_some() {
             return None;
         }
         let anchor = entry.anchor.as_deref()?;
         let kind = tilo_resource::items::item_kind(anchor)?;
         let id = anchor.rsplit('/').next()?;
-        Some(ui_core::search::SearchRow::item(self.app, kind, id))
+        Some(ui_app::search::SearchRow::item(self.app, kind, id))
     }
 }

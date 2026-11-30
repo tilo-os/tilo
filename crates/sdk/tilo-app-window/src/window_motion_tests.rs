@@ -4,9 +4,9 @@
 //! once.
 
 use super::*;
+use tilo_process_services::time::{Duration, Instant};
 use tilo_render_protocol::patch::{Patch, local};
 use tilo_ui_base::tokens::MotionSource;
-use ui::time::{Duration, Instant};
 use ui::widget::arrange::{Arranged, DrawnPart, FlexLayout};
 
 fn text(key: &str) -> UiNode {
@@ -131,7 +131,7 @@ fn reorder() -> Vec<Patch> {
 #[test]
 fn a_change_by_hand_slides_what_stays_fades_in_what_arrives_and_fades_out_what_leaves() {
     let (mut app, mut harness) = shown(&page(&["a", "b", "c"], None));
-    let now = ui::time::now();
+    let now = tilo_process_services::time::now();
     let before = drawn(&harness, now);
     assert!(
         at_rest(&before),

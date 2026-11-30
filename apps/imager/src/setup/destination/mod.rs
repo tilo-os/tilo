@@ -91,7 +91,7 @@ pub(crate) const SCENARIOS: &[&str] = &[
 
 /// The installer's window: live on the medium, woken through `wake`, or a scenario's shot.
 pub(crate) fn window(
-    wake: &ui::WakeHandle,
+    wake: &tilo_process_services::wake::WakeHandle,
     opened: crate::hosting::Opened<'_>,
 ) -> tilo_ui_base::widget::Element {
     #[cfg(test)]

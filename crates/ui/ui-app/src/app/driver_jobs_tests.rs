@@ -290,12 +290,15 @@ fn a_job_started_for_the_person_reports_its_progress_and_then_its_result() {
         "the job runs on: {started:?}"
     );
     assert!(
-        driver.wait_until(crate::time::Duration::from_secs(5), |driver| {
-            driver
-                .job_updates(invocation)
-                .iter()
-                .any(InvocationUpdate::is_terminal)
-        }),
+        driver.wait_until(
+            tilo_process_services::time::Duration::from_secs(5),
+            |driver| {
+                driver
+                    .job_updates(invocation)
+                    .iter()
+                    .any(InvocationUpdate::is_terminal)
+            }
+        ),
         "the job finishes: {:?}",
         driver.job_updates(invocation)
     );
@@ -423,12 +426,15 @@ fn the_requests_the_app_made_of_its_peer_are_taken_once() {
     let (invocation, _) = driver
         .start_bound_job_for(None, &address("count"), &no_arguments(), None)
         .unwrap();
-    driver.wait_until(crate::time::Duration::from_secs(5), |driver| {
-        driver
-            .job_updates(invocation)
-            .iter()
-            .any(InvocationUpdate::is_terminal)
-    });
+    driver.wait_until(
+        tilo_process_services::time::Duration::from_secs(5),
+        |driver| {
+            driver
+                .job_updates(invocation)
+                .iter()
+                .any(InvocationUpdate::is_terminal)
+        },
+    );
     let taken = driver.take_collaboration_requests();
     let answers = taken
         .iter()
@@ -790,7 +796,10 @@ fn a_job_started_within_a_run_keeps_the_run_s_invocation_and_is_awaited_to_its_e
         )
         .expect("the broker admits the agent's call");
     assert_eq!(invocation, run, "the job runs under the run's invocation");
-    let ended = driver.await_job(invocation, crate::time::Duration::from_secs(5));
+    let ended = driver.await_job(
+        invocation,
+        tilo_process_services::time::Duration::from_secs(5),
+    );
     assert!(
         matches!(ended, Some(InvocationUpdate::Succeeded { .. })),
         "the job ends: {ended:?}"
@@ -1186,7 +1195,7 @@ fn visual_wait_submits_and_samples_a_save_before_its_first_readiness_check() {
     fixture.host.accept_writes();
     fixture
         .frame
-        .wait_for_visuals(crate::time::Duration::ZERO)
+        .wait_for_visuals(tilo_process_services::time::Duration::ZERO)
         .unwrap();
     assert_eq!(fixture.status(), ResourceSaveStatus::Saved);
     assert!(!fixture.frame.root_widget().has_pending_visual_work());
@@ -1199,7 +1208,7 @@ fn visual_wait_does_not_confuse_writer_submission_with_acknowledgement() {
     assert!(
         fixture
             .frame
-            .wait_for_visuals(crate::time::Duration::ZERO)
+            .wait_for_visuals(tilo_process_services::time::Duration::ZERO)
             .is_err()
     );
     assert_eq!(fixture.status(), ResourceSaveStatus::Saving);

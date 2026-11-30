@@ -126,7 +126,7 @@ fn new_job(prefix: &str) -> String {
 /// The secret the app kept under `key`, read from the store this process keeps the app's
 /// secrets in: the workspace's vault, for the app's own process.
 fn kept(key: &str) -> Result<Option<String>, String> {
-    let secret = ui::process::current()
+    let secret = tilo_process_services::process::current()
         .secrets
         .store(APP)
         .get_blocking(key)
@@ -136,7 +136,7 @@ fn kept(key: &str) -> Result<Option<String>, String> {
 
 /// Keep `secret` under `key` in the store this process keeps the app's secrets in.
 fn keep(ask: &KeepAsk) -> Result<(), String> {
-    ui::process::current()
+    tilo_process_services::process::current()
         .secrets
         .store(APP)
         .put_blocking(&ask.key, ask.secret.as_bytes(), Default::default())

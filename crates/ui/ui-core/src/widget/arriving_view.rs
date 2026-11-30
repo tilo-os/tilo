@@ -14,8 +14,8 @@ use tilo_ui_base::{
     arriving::Arrival, arriving::ArrivalClock, arriving::Arriving, arriving::Source, arriving::Step,
 };
 
-use crate::time::Instant;
 use crate::{widget::ModelView, widget::SkeletonFace};
+use tilo_process_services::time::Instant;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::DrawChild;
@@ -492,7 +492,7 @@ impl ArrivingView {
     /// view rebuilt from a snapshot that knows the data is pending but holds no read of its own.
     #[must_use]
     pub fn placeholder(from: Source, shape: SkeletonShape) -> Element {
-        Self::placeholder_since(from, crate::time::now(), shape)
+        Self::placeholder_since(from, tilo_process_services::time::now(), shape)
     }
 
     /// [`Self::placeholder`] for data asked for at `since`: its steps keep their timing however often
@@ -943,7 +943,7 @@ impl Widget for ArrivingView {
     }
 
     fn next_wake_deadline(&self) -> Option<Instant> {
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         if self.unobserved() {
             return Some(now);
         }
@@ -994,7 +994,7 @@ impl Widget for ArrivingView {
         if self.showing() != Showing::Placeholder {
             return None;
         }
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         let name = ArrivalFace::at_step(SkeletonFace::silhouette(self.shape.get()), self.step(now))
             .description();
         Some(

@@ -345,13 +345,13 @@ impl Driver {
     }
 
     /// Run frames as an idle window does until the job `invocation` ended or `timeout` passed on
-    /// the current [`crate::background::Background`]'s clock: what it ended as, `None` while it
+    /// the current [`tilo_process_services::background::Background`]'s clock: what it ended as, `None` while it
     /// still runs.
     #[cfg(feature = "model")]
     pub fn await_job(
         &mut self,
         invocation: InvocationId,
-        timeout: crate::time::Duration,
+        timeout: tilo_process_services::time::Duration,
     ) -> Option<InvocationUpdate> {
         self.wait_until(timeout, |driver| driver.job_end(invocation).is_some());
         self.job_end(invocation)

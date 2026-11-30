@@ -126,7 +126,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<(), Box<dyn std::error:
         }
     }
 
-    let mut wake_scope = ui::wake::WakeScope::new();
+    let mut wake_scope = tilo_process_services::wake::WakeScope::new();
     let waker = host.proxy();
     wake_scope.bind(move |_| waker.wake())?;
     let mut app = ui::App::from_scoped_parts(wake_scope, ui::State::new(), Box::new(widget))

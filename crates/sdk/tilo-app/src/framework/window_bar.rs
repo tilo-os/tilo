@@ -1,6 +1,6 @@
 //! An app's window bar, declared as bindings.
 //!
-//! The bar is the window's own row (`ui_core::window_toolbar`): the app says
+//! The bar is the window's own row (`ui_app::window_toolbar`): the app says
 //! what its parts are, the desktop draws them and the app hears what the
 //! person did in them. This module is that declaration in the framework's
 //! terms: an app builds one [`WindowBar`] out of what the window shows and
@@ -75,7 +75,7 @@
 
 use crate::nav_shell::{NavShell, WindowBarLink};
 use tilo_resource::{Effect, Path, Resource};
-use ui_core::window_toolbar::{
+use ui_app::window_toolbar::{
     ToolbarAction, ToolbarEvent, ToolbarLocation, ToolbarView, ToolbarViews, WindowToolbar,
 };
 
@@ -355,7 +355,7 @@ impl<R: Resource> WindowBar<R> {
     }
 
     /// The entry declared last is the app's one main action for what the window shows
-    /// ([`ui_core::window_toolbar::ToolbarAction::primary`]): it leads the actions and stands
+    /// ([`ui_app::window_toolbar::ToolbarAction::primary`]): it leads the actions and stands
     /// in the row at every width where any action stands.
     #[must_use]
     pub fn primary(mut self) -> Self {
@@ -407,7 +407,7 @@ impl<R: Resource> WindowBar<R> {
 
     /// Declare these parts as the window's.
     pub fn declare(&self) {
-        ui_core::window_toolbar::declare(Some(self.chrome.parts()));
+        ui_app::window_toolbar::declare(Some(self.chrome.parts()));
     }
 
     /// Submit what the person pressed in the window's bar since the last
@@ -415,7 +415,7 @@ impl<R: Resource> WindowBar<R> {
     /// actions and effects. Returns whether anything was asked.
     pub fn take_events(&self) -> bool {
         let mut asked = false;
-        for event in ui_core::window_toolbar::take_events() {
+        for event in ui_app::window_toolbar::take_events() {
             asked = true;
             self.press(&event);
         }

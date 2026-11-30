@@ -1,5 +1,5 @@
 //! An attached view shown as a web page: what a person's browser renders of it
-//! ([`ui_core::composition::page`]).
+//! ([`ui_app::composition::page`]).
 
 use super::AttachedView;
 
@@ -14,7 +14,7 @@ impl AttachedView {
     /// opened) laid out as a window lays them out while it is looked at, and
     /// a picture of each part a page shows as one (a chart's marks).
     #[must_use]
-    pub fn composition(&self) -> ui_core::composition::Composition {
+    pub fn composition(&self) -> ui_app::composition::Composition {
         drop(self.frame());
         let _still = tilo_ui_base::arriving::still_frames();
         let mut frame = self.frame.borrow_mut();

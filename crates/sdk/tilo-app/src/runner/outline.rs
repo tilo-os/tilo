@@ -1,6 +1,6 @@
 //! `outline`: what an app's window shows now, as the lines an agent reads.
 //!
-//! The lines are the view's own semantic tree ([`ui_core::semantic_outline`]), read from the
+//! The lines are the view's own semantic tree ([`ui_app::semantic_outline`]), read from the
 //! widgets the window shows now, so a change the person makes — or an agent's own action —
 //! shows in the next outline. Every host answers it: an app running in a page shows its
 //! lines as one running on a computer does. A picture of the view is drawn where the host
@@ -9,8 +9,8 @@
 
 use tilo_actions::ActionOutput;
 use tilo_ui_base::widget::Widget;
-use ui_core::automerge::AutoCommit;
-use ui_core::automerge::transaction::Transactable as _;
+use ui_app::automerge::AutoCommit;
+use ui_app::automerge::transaction::Transactable as _;
 
 /// What `content` shows now, as the operation answers it, with no picture of it.
 pub(crate) fn answer(
@@ -18,7 +18,7 @@ pub(crate) fn answer(
     doc: &AutoCommit,
     theme: &tilo_ui_base::Theme,
 ) -> ActionOutput {
-    let outline = ui_core::semantic_outline::outline(content);
+    let outline = ui_app::semantic_outline::outline(content);
     let rect = content.get_rect();
     let value = serde_json::json!({
         "outline": outline.text,

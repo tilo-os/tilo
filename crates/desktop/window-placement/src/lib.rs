@@ -26,8 +26,8 @@ use tilo_session_core::desktop::navigation::{ChromeEffect, LayoutEffect, RouteId
 use tilo_session_core::desktop::outcome::{Closed, Outcome};
 use tilo_session_core::desktop::seed_tree;
 use tilo_session_core::desktop::state::{DesktopHandle, DesktopPass, TileSource};
+use tilo_ui_base::kurbo::Rect;
 use tilo_ui_model::widget::TileHost;
-use ui::kurbo::Rect;
 
 /// The launch id a window's tab is opened under.
 const LAUNCH_PREFIX: &str = "window:";

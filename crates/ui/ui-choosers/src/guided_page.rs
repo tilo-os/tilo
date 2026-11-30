@@ -29,9 +29,10 @@ use tilo_ui_base::widget::composition_parts::Parts;
 use tilo_ui_base::widget::layout::insets_all;
 use tilo_ui_base::widget::{Effective, Element, LayoutInfo, LayoutOrigin, PageLayout, Widget};
 
+use tilo_ui::widget::Scrollable;
 use tilo_ui::widget::column_style;
 use tilo_ui::widget::stepper::Stepper;
-use tilo_ui::widget::{Scrollable, Spacer};
+use tilo_ui_base::widget::Spacer;
 use tilo_ui_controls::{widget::Column, widget::ProgressBar, widget::Row, widget::Text};
 
 /// Where a person is in a short sequence, the page that step shows, and the ways forward under

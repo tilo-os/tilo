@@ -301,7 +301,7 @@ pub(super) struct References {
     painted_for: Option<u64>,
     owner_paint: Option<MentionPaint>,
     shown: Option<RichText>,
-    wake_at: Option<ui::time::Instant>,
+    wake_at: Option<tilo_process_services::time::Instant>,
     /// Where each reference was painted in the last draw.
     hits: Vec<(Rect, String)>,
     pub(super) on_open: Option<Box<dyn FnMut(&str)>>,
@@ -379,13 +379,13 @@ impl BlockEditor {
         };
         let reading = crate::rich_doc::reading_here();
         let changed = self.present_blocks(&crate::rich_doc::blocks_at(&rich, &reading));
-        self.references.wake_at =
-            crate::rich_doc::changes_in(&rich, reading.now).map(|soon| ui::time::now() + soon);
+        self.references.wake_at = crate::rich_doc::changes_in(&rich, reading.now)
+            .map(|soon| tilo_process_services::time::now() + soon);
         self.references.shown = Some(rich);
         changed
     }
 
-    pub(super) fn references_wake(&self) -> Option<ui::time::Instant> {
+    pub(super) fn references_wake(&self) -> Option<tilo_process_services::time::Instant> {
         self.references.wake_at
     }
 
@@ -453,7 +453,7 @@ impl BlockEditor {
         if self
             .references
             .wake_at
-            .is_some_and(|wake| wake <= ui::time::now())
+            .is_some_and(|wake| wake <= tilo_process_services::time::now())
         {
             self.present_shown();
         }

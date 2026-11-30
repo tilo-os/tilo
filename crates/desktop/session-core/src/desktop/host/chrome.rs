@@ -127,7 +127,7 @@ pub struct WaveNotice {
     /// Who waved, by their name here.
     pub from: String,
     /// When the wave came.
-    pub at: ui::time::Instant,
+    pub at: tilo_process_services::time::Instant,
 }
 
 /// The person at this desktop arrived where others are (joined the workspace, or came back to it
@@ -143,7 +143,7 @@ pub struct ArrivalNotice {
     /// Pressing the status opens the person's own menu, where they choose otherwise.
     pub seen: Option<String>,
     /// When the person arrived.
-    pub at: ui::time::Instant,
+    pub at: tilo_process_services::time::Instant,
 }
 
 impl ArrivalNotice {

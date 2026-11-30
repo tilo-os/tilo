@@ -64,7 +64,7 @@ pub(crate) fn answer(
     };
     let value = match args.get("version").and_then(serde_json::Value::as_str) {
         Some(version) => {
-            let heads = ui_core::history_source::steps::resolve(doc, version)?;
+            let heads = ui_app::history_source::steps::resolve(doc, version)?;
             let frozen = doc
                 .clone()
                 .fork_at(&heads)

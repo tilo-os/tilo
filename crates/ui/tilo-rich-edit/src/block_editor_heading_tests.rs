@@ -94,8 +94,8 @@ tilo_test_env::scenario! {
 
     phase the_format_menu_makes_a_line_a_heading_and_body_text_again;
     {
-        let (services, _recorder) = ui::process::ProcessServices::recording();
-        let _host = ui::process::enter(&services);
+        let (services, _recorder) = tilo_process_services::process::ProcessServices::recording();
+        let _host = tilo_process_services::process::enter(&services);
         let mut doc = AutoCommit::new();
         let mut editor = editing(&["Plan"]);
         editor.blocks[0]

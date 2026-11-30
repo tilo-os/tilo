@@ -687,7 +687,8 @@ impl App {
     /// path: this file's parent brings the short name in for native and test
     /// builds alone.
     #[cfg(feature = "model")]
-    const HELD_OWN_INVOCATION_WAIT: crate::time::Duration = crate::time::Duration::from_secs(20);
+    const HELD_OWN_INVOCATION_WAIT: tilo_process_services::time::Duration =
+        tilo_process_services::time::Duration::from_secs(20);
 
     /// Send an invocation of this app's own action to the session action
     /// host, on the route, after the surface that offers it. It waits here,
@@ -699,7 +700,7 @@ impl App {
             .held_own_invocations
             .push_back(HeldOwnInvocation {
                 request,
-                since: crate::time::now(),
+                since: tilo_process_services::time::now(),
                 press: tilo_ui_base::press::current(),
             });
         self.publish_action_surface();
@@ -708,7 +709,7 @@ impl App {
         if self.actions.held_own_invocations.len() == 1
             && let Some(scope) = &self.wake_scope
         {
-            crate::background::Background::current()
+            tilo_process_services::background::Background::current()
                 .wake_after(Self::HELD_OWN_INVOCATION_WAIT, scope.handle());
         }
     }
@@ -777,11 +778,10 @@ impl App {
                 .manager
                 .route_join_failure(accepted.route())
         });
-        let waited = self
-            .actions
-            .held_own_invocations
-            .front()
-            .map(|held| crate::time::now().saturating_duration_since(held.since));
+        let waited =
+            self.actions.held_own_invocations.front().map(|held| {
+                tilo_process_services::time::now().saturating_duration_since(held.since)
+            });
         let why = match (failed, waited) {
             (Some(failure), _) => failure,
             (None, Some(waited)) if waited >= Self::HELD_OWN_INVOCATION_WAIT => {

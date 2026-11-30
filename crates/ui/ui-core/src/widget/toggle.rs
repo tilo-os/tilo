@@ -51,11 +51,12 @@ struct KnobHold {
     start_x: f64,
     from: f64,
     dragged: bool,
-    last: Option<(crate::time::Instant, f64)>,
-    previous: Option<(crate::time::Instant, f64)>,
+    last: Option<(tilo_process_services::time::Instant, f64)>,
+    previous: Option<(tilo_process_services::time::Instant, f64)>,
 }
 
-const STILL_AFTER: crate::time::Duration = crate::time::Duration::from_millis(80);
+const STILL_AFTER: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_millis(80);
 
 impl KnobHold {
     fn new(x: f64, from: f64, on_knob: bool) -> Self {
@@ -69,11 +70,11 @@ impl KnobHold {
         }
     }
 
-    fn sample(&mut self, at: crate::time::Instant, position: f64) {
+    fn sample(&mut self, at: tilo_process_services::time::Instant, position: f64) {
         self.previous = self.last.replace((at, position));
     }
 
-    fn velocity(&self, now: crate::time::Instant) -> f64 {
+    fn velocity(&self, now: tilo_process_services::time::Instant) -> f64 {
         match (self.previous, self.last) {
             (Some((t0, p0)), Some((t1, p1)))
                 if now.saturating_duration_since(t1) <= STILL_AFTER =>
@@ -197,7 +198,7 @@ impl Toggle {
             hold.dragged = true;
         }
         let position = (hold.from + (x - hold.start_x) / travel).clamp(0.0, 1.0);
-        hold.sample(crate::time::now(), position);
+        hold.sample(tilo_process_services::time::now(), position);
         self.switch.hold(position);
     }
 
@@ -218,7 +219,7 @@ impl Toggle {
         }
         let motion = self.effective_motion();
         let now = tilo_ui_base::motion::frame_now();
-        let velocity = hold.velocity(crate::time::now());
+        let velocity = hold.velocity(tilo_process_services::time::now());
         let position = self.switch.knob(now);
         let side = tilo_ui_base::motion::Snap::rest_for(position, velocity, motion) >= 0.5;
         if side != self.control.is_checked {
@@ -358,7 +359,7 @@ impl SwitchMotion {
         on: bool,
         motion: tilo_ui_base::tokens::EffectiveMotion,
         source: tilo_ui_base::tokens::MotionSource,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
     ) {
         match self.shown {
             Some(shown) if shown == on => {}
@@ -376,7 +377,7 @@ impl SwitchMotion {
         &mut self,
         on: bool,
         motion: tilo_ui_base::tokens::EffectiveMotion,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
     ) {
         let source = tilo_ui_base::motion::recent_input(now)
             .unwrap_or(tilo_ui_base::tokens::MotionSource::Action);
@@ -399,7 +400,7 @@ impl SwitchMotion {
         on: bool,
         velocity: f64,
         motion: tilo_ui_base::tokens::EffectiveMotion,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
     ) {
         self.shown = Some(on);
         self.knob.release(knob_end(on), velocity, motion, now);
@@ -408,12 +409,12 @@ impl SwitchMotion {
     }
 
     #[track_caller]
-    pub fn knob(&self, now: crate::time::Instant) -> f64 {
+    pub fn knob(&self, now: tilo_process_services::time::Instant) -> f64 {
         self.knob.get(now)
     }
 
     #[track_caller]
-    fn drawn(&self, now: crate::time::Instant) -> (f64, f32) {
+    fn drawn(&self, now: tilo_process_services::time::Instant) -> (f64, f32) {
         (self.knob.get(now), self.tint.level(now))
     }
 
@@ -422,7 +423,7 @@ impl SwitchMotion {
     pub fn pose(
         &self,
         motion: tilo_ui_base::tokens::EffectiveMotion,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
     ) -> SwitchPose {
         let knob = self.knob.get(now);
         let tint = if motion.reduced() {
@@ -434,7 +435,7 @@ impl SwitchMotion {
     }
 
     #[track_caller]
-    pub fn is_moving(&self, now: crate::time::Instant) -> bool {
+    pub fn is_moving(&self, now: tilo_process_services::time::Instant) -> bool {
         self.knob.is_moving(now) || self.tint.is_moving(now)
     }
 }
@@ -1018,8 +1019,6 @@ pub mod test_support {
     use std::sync::*;
     use std::time::*;
     use taffy::{AvailableSpace, Size};
-    use tilo_ui::kurbo::*;
-    use tilo_ui::vello::*;
     use tilo_ui::widget::*;
     use tilo_ui::*;
     use tilo_ui_base::a11y::*;
@@ -1033,6 +1032,8 @@ pub mod test_support {
     use tilo_ui_base::widget::*;
     use tilo_ui_base::*;
     use tilo_ui_controls::testing::Dispatch;
+    use vello::kurbo::*;
+    use vello::*;
     use winit::event::*;
     use winit::keyboard::*;
     /// A switch laid out at the origin: a 44×24 pill in a 44×32 target,
@@ -1057,8 +1058,11 @@ pub mod test_support {
         ));
         t.mark_drawn();
     }
-    pub fn ms(t0: crate::time::Instant, ms: u64) -> crate::time::Instant {
-        t0 + crate::time::Duration::from_millis(ms)
+    pub fn ms(
+        t0: tilo_process_services::time::Instant,
+        ms: u64,
+    ) -> tilo_process_services::time::Instant {
+        t0 + tilo_process_services::time::Duration::from_millis(ms)
     }
     pub fn counted(
         state: &tilo_ui_base::LocalState<bool>,

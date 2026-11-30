@@ -129,7 +129,7 @@ fn scrollbar_paints_along_right_edge() {
          (with={with_px}, without={without_px})",
     );
 
-    if let Ok(dir) = tilo_ui_app::env::var("TILO_UI_SCREENSHOT_DIR") {
+    if let Ok(dir) = tilo_process_services::env::var("TILO_UI_SCREENSHOT_DIR") {
         let _ = std::fs::create_dir_all(&dir);
         for (name, buf) in [
             ("scrollbar_on", &rgba_with),

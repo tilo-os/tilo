@@ -304,7 +304,7 @@ impl<F: FnMut(Progress)> Events<F> {
                 received: self.received,
                 verified,
             });
-            self.last = Some(ui::time::now());
+            self.last = Some(tilo_process_services::time::now());
         }
     }
     fn report(&mut self, update: fetch::Progress) {

@@ -12,7 +12,7 @@ use tilo_ui_model::State;
 use super::dashboard_scene;
 
 pub fn run(_args: &[String]) {
-    let wake_scope = tilo_ui::wake::WakeScope::new();
+    let wake_scope = tilo_process_services::wake::WakeScope::new();
     let _wake_entry = wake_scope.enter();
     I18nManager::init("en-US");
     let app = App::from_scoped_parts(wake_scope, State::new(), dashboard_scene::build());

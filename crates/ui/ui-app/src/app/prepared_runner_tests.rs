@@ -139,7 +139,9 @@ fn a_settings_write_rethemes_an_open_app_over_an_unset_host_scheme() {
     let dark_name = app.theme.name.clone();
 
     write("light");
-    if let Some(due) = crate::time::now().checked_sub(std::time::Duration::from_millis(750)) {
+    if let Some(due) =
+        tilo_process_services::time::now().checked_sub(std::time::Duration::from_millis(750))
+    {
         app.last_theme_store_check = due;
     }
     assert!(
@@ -508,7 +510,7 @@ impl Runner {
                 App::from_component(component, runner_inputs()).unwrap(),
             )),
             1 => {
-                let scope = crate::WakeScope::new();
+                let scope = tilo_ui_base::WakeScope::new();
                 let handle = scope.handle();
                 component.mount(move |_| handle.wake()).unwrap();
                 let author = component.callback_binding().author;
@@ -1108,7 +1110,7 @@ fn a_running_app_takes_contrast_text_size_and_preset_on_the_tick_they_change() {
     let tick = |app: &mut App| {
         // The app looked a moment ago: the change must not wait out the
         // file debounce or a later input.
-        app.last_theme_store_check = crate::time::now();
+        app.last_theme_store_check = tilo_process_services::time::now();
         app.layout.layout_dirty = false;
         app.reconcile_configured_theme()
     };
@@ -1239,7 +1241,7 @@ fn a_successor_window_asks_for_its_pictures_on_its_own_content_requests() {
     component.close();
     drop(component);
 
-    let png = crate::png::encode_rgba8(8, 8, &[220, 60, 60, 255].repeat(64)).unwrap();
+    let png = tilo_ui_base::png::encode_rgba8(8, 8, &[220, 60, 60, 255].repeat(64)).unwrap();
     let hash = tilo_content::ContentStore::memory().put(&png).unwrap();
     let url = format!("tilo-blob://{hash}");
     let unused: tilo_ui_base::image_store::Fetcher =

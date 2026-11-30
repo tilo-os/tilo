@@ -17,6 +17,7 @@ test-support = ["tilo-ui/test-support"]
 ignored = ["tilo-component-scan"]
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../sdk/tilo-process-services", default-features = false }
 tilo-ui-base = { version = "0.1.0", path = "../ui-base", default-features = false }
 tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false }
 tilo-ui-controls = { version = "0.1.0", path = "../ui-controls", default-features = false }

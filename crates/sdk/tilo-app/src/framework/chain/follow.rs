@@ -3,7 +3,7 @@
 //! no write, so what a pass follows in that case is the parts' own versions.
 
 use super::ChainCore;
-use ui_core::resource::{DocumentId, WorkspaceAnswer};
+use ui_app::resource::{DocumentId, WorkspaceAnswer};
 
 impl ChainCore {
     /// Follow every held part that changed, and take up a newer head that

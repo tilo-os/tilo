@@ -34,7 +34,7 @@ pub(crate) trait Driven {
 pub(crate) fn captured(app: &mut impl Driven, rounds: usize) {
     for _ in 0..rounds {
         app.harness()
-            .settle_for_capture(ui::time::Duration::from_millis(300));
+            .settle_for_capture(tilo_process_services::time::Duration::from_millis(300));
         app.harness().relayout();
     }
 }

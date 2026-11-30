@@ -271,7 +271,7 @@ tilo_test_env::scenario! {
         );
         session.notifications().post(
             Notification::new("Build finished", "All 524 tests passed")
-                .with_shown_at(ui::time::now())
+                .with_shown_at(tilo_process_services::time::now())
                 .with_dismiss_after(Duration::from_secs(60)),
         );
         crate::common::wait_for(

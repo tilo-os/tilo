@@ -33,8 +33,8 @@ use tilo_session_core::surface::{
     SurfaceOutput, SurfaceTextInput,
 };
 use tilo_session_core::surfaces::{Look, Published};
+use tilo_ui_base::capture::{AudioCaptureMode, CaptureDestination, SourceMode};
 use tilo_ui_base::host_operation::ResourceOperationStart;
-use tilo_ui_capture::{AudioCaptureMode, CaptureDestination, SourceMode};
 use ui::tilo_actions::{ActionAddress, ApiError, ResourceSpec};
 use ui::vello::kurbo::{Point, Rect};
 
@@ -651,7 +651,7 @@ impl Layer {
                 } else if scene.recording.is_none() {
                     self.state
                         .link()
-                        .open_on(tilo_ui_capture::CaptureMode::Recording);
+                        .open_on(tilo_ui_base::capture::CaptureMode::Recording);
                     self.state.presentation().open(false);
                 }
             }
@@ -724,7 +724,7 @@ impl Layer {
     fn choose_a_window(&self) {
         self.state
             .link()
-            .open_on(tilo_ui_capture::CaptureMode::Screenshot);
+            .open_on(tilo_ui_base::capture::CaptureMode::Screenshot);
         self.state.presentation().open(false);
     }
 

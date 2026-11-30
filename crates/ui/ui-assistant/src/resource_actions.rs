@@ -4,7 +4,6 @@ use std::collections::HashMap;
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
 
 use tilo_ui::automerge::{AutoCommit, ObjId};
-use tilo_ui::kurbo::Rect;
 use tilo_ui::taffy::{NodeId, TaffyTree};
 use tilo_ui::tilo_actions::{
     ActionBinding, ActionBindingError, ActionContract, ActionOutput, ActionParam, ActionSpec,
@@ -13,6 +12,7 @@ use tilo_ui::tilo_actions::{
 use tilo_ui_base::{
     widget::ResourceOperation, widget::ResourceOperationStart, widget::TaffyTreeExt, widget::Widget,
 };
+use vello::kurbo::Rect;
 
 pub const OPERATION_TYPE: &str = "tilo.app.operation";
 
@@ -415,7 +415,7 @@ impl Widget for ResourceActionHost {
         self.root.needs_animation_frame()
     }
 
-    fn next_wake_deadline(&self) -> Option<tilo_ui::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         self.root.next_wake_deadline()
     }
 

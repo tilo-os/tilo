@@ -23,12 +23,12 @@
 //! [`ChainPager`] is the mechanism, for a view that paints its own rows;
 //! [`ChainList`] is the same as a [`ListModel`] for a [`VirtualList`].
 //! Nothing here polls: the chain's [`Chain::revision`] moves, and the
-//! store wakes the window ([`ui_core::resource::ResourceStore::wake_on_arrival`]),
+//! store wakes the window ([`ui_app::resource::ResourceStore::wake_on_arrival`]),
 //! when a part's history arrives or the workspace says it has none of it, and
 //! opening a part waits for a pass where the app's records take writes
 //! ([`ChainPager::settle`]).
 //!
-//! [`VirtualList`]: ui_core::widget::virtual_list::VirtualList
+//! [`VirtualList`]: ui_app::widget::virtual_list::VirtualList
 
 use std::collections::HashMap;
 use std::hash::Hash;
@@ -38,7 +38,7 @@ use std::rc::Rc;
 use tilo_resource::Resource;
 use tilo_ui_base::collection_transition::ListModelChange;
 use tilo_ui_base::{arriving::Arrival, arriving::ArrivalClock, arriving::Source};
-use ui_core::widget::virtual_list::ListModel;
+use ui_app::widget::virtual_list::ListModel;
 
 use super::chain::{Chain, Chained, PartArrival};
 
@@ -144,7 +144,7 @@ impl<P: Chained> ChainPager<P> {
 
     /// When the part on its way was asked for, and from where: what a
     /// view's placeholder for it steps through
-    /// ([`ui_core::widget::ArrivalFace`]). `None` while nothing is on its
+    /// ([`ui_app::widget::ArrivalFace`]). `None` while nothing is on its
     /// way.
     #[must_use]
     pub fn asked(&self) -> Option<&ArrivalClock> {
@@ -219,7 +219,7 @@ impl<P: Chained> ChainPager<P> {
         match self.chain.hold(earlier) {
             Ok(()) => {
                 if self.chain.waiting(earlier).is_some() {
-                    self.asked = Some(ArrivalClock::new(ui_core::time::now(), Source::Remote));
+                    self.asked = Some(ArrivalClock::new(ui_app::time::now(), Source::Remote));
                 }
                 Paged::Opened(earlier)
             }
@@ -248,7 +248,7 @@ type Rows<P, K, T> = Box<dyn Fn(&[(u64, Rc<<P as Resource>::State>)]) -> Vec<(K,
 /// ([`ChainRow::Earlier`], pending while one is on its way, failed with
 /// why when the workspace's hosts have none of it). Showing that
 /// row opens the part before ([`ChainPager::reached_top`]); a
-/// [`VirtualList`](ui_core::widget::virtual_list::VirtualList) keeps the
+/// [`VirtualList`](ui_app::widget::virtual_list::VirtualList) keeps the
 /// row the reader looks at in place as items come in above it.
 pub struct ChainList<P: Chained, K, T> {
     pager: ChainPager<P>,

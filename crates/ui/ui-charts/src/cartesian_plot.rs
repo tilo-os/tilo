@@ -6,8 +6,8 @@
 )]
 
 use std::cell::RefCell;
+use tilo_process_services::time::Instant;
 use tilo_sort::CompactSort as _;
-use tilo_ui::time::Instant;
 
 use vello::Scene;
 use vello::kurbo::{Affine, BezPath, Circle, Line, Point, Rect, RoundedRect, Stroke};
@@ -724,7 +724,7 @@ impl CartesianPlot {
             brushed: None,
             pan_last: None,
             transition_from: None,
-            transition_started: tilo_ui::time::now(),
+            transition_started: tilo_process_services::time::now(),
             reduce_motion: false,
             domain_cache: RefCell::new(None),
             bands: Bands::default(),
@@ -765,7 +765,7 @@ impl CartesianPlot {
         let previous = std::mem::replace(&mut marks.series, series);
         if marks.style.animation.enabled && !marks.reduce_motion {
             marks.transition_from = Some(previous);
-            marks.transition_started = tilo_ui::time::now();
+            marks.transition_started = tilo_process_services::time::now();
         } else {
             marks.transition_from = None;
         }
@@ -1474,7 +1474,7 @@ impl CartesianMarks {
         }
         let xd = self.domain(&self.style.x_axis, true);
         let yd = self.domain(&self.style.y_axis, false);
-        let now = tilo_ui::time::now();
+        let now = tilo_process_services::time::now();
         // A line or a band stands over the plot's reading only where the pointer is on it.
         let annotation = self
             .annotation_at(pointer, plot, xd, yd)
@@ -1567,7 +1567,7 @@ impl CartesianMarks {
         xd: Domain,
         yd: Domain,
     ) -> Vec<(usize, usize, Point)> {
-        let now = tilo_ui::time::now();
+        let now = tilo_process_services::time::now();
         self.series
             .iter()
             .enumerate()
@@ -2110,7 +2110,14 @@ impl CartesianMarks {
         let xd = self.domain(&self.style.x_axis, true);
         let yd = self.domain(&self.style.y_axis, false);
         let points = self
-            .projected(index, series, plot, xd, yd, tilo_ui::time::now())
+            .projected(
+                index,
+                series,
+                plot,
+                xd,
+                yd,
+                tilo_process_services::time::now(),
+            )
             .into_iter()
             .filter_map(|(_, _, point)| point)
             .collect::<Vec<_>>();
@@ -3067,9 +3074,14 @@ impl PlotMarks for CartesianMarks {
         let xd = self.domain(&self.style.x_axis, true);
         let yd = self.domain(&self.style.y_axis, false);
         match *hover {
-            CartesianHover::Datum { series, datum } => {
-                self.map_animated_datum(series, datum, plot, xd, yd, tilo_ui::time::now())
-            }
+            CartesianHover::Datum { series, datum } => self.map_animated_datum(
+                series,
+                datum,
+                plot,
+                xd,
+                yd,
+                tilo_process_services::time::now(),
+            ),
             CartesianHover::Annotation(index) => self.annotation_anchor(index, plot, xd, yd),
         }
     }
@@ -3171,7 +3183,7 @@ impl PlotMarks for CartesianMarks {
         !self.reduce_motion
             && self.style.animation.enabled
             && self.transition_from.is_some()
-            && tilo_ui::time::now().saturating_duration_since(self.transition_started)
+            && tilo_process_services::time::now().saturating_duration_since(self.transition_started)
                 < crate::pie_chart::data_change_time()
     }
     fn wants_pointer_capture(&self) -> bool {
@@ -3261,7 +3273,7 @@ impl PlotMarks for CartesianMarks {
         theme: &Theme,
     ) {
         self.reduce_motion = theme.reduce_motion;
-        let now = tilo_ui::time::now();
+        let now = tilo_process_services::time::now();
         self.follow_keyboard_anchor();
         let plot = self.plot_rect();
         let xd = self.domain(&self.style.x_axis, true);
@@ -3687,9 +3699,9 @@ mod tests {
                     color,
                     vec![PlotDatum::new("point", 100.0, 30.0)],
                 )]);
-                let midpoint = tilo_ui::time::now();
+                let midpoint = tilo_process_services::time::now();
                 plot.marks.transition_started = midpoint
-                    .checked_sub(tilo_ui::time::Duration::from_millis(100))
+                    .checked_sub(tilo_process_services::time::Duration::from_millis(100))
                     .unwrap();
                 let (x, y) = plot.marks.animated_xy(0, 0, midpoint).unwrap();
                 assert!(x > 50.0 && x < 100.0, "ease-out midpoint: {x}");

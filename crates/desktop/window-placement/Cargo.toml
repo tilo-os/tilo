@@ -12,6 +12,7 @@ description = "The desktop's window policy: native windows as tabs of the deskto
 # Compositor-neutral: windows are plain ids and rects.
 
 [dependencies]
+tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 tilo-failure = { version = "0.1.0", path = "../../platform/tilo-failure" }
 ui = { version = "0.1.0", package = "tilo-ui", path = "../../ui/ui-core", default-features = false, features = ["model"] }
 tilo-ui-chrome = { version = "0.1.0", path = "../../ui/ui-chrome", default-features = false, features = ["model"] }

@@ -25,10 +25,10 @@ use super::workspace::{Unopened, WorkspaceResource};
 use tilo_resource::{Invoke, Resource};
 use tilo_ui_base::Arrival;
 use tilo_ui_base::LocalState;
-use ui_core::history_mode::HistoryOwner;
-use ui_core::resource::StoredResource;
-use ui_core::resource::workspace::WorkspaceResources;
-use ui_core::{FollowedRead, InvocationCall, RemoteActions};
+use ui_app::history_mode::HistoryOwner;
+use ui_app::resource::StoredResource;
+use ui_app::resource::workspace::WorkspaceResources;
+use ui_app::{FollowedRead, InvocationCall, RemoteActions};
 
 /// A record the person keeps for themselves, in their own workspace rather than the one the
 /// window shows: the signature they sign with. The same on each of the person's devices, and no
@@ -73,13 +73,13 @@ struct Remote {
     /// The app whose record it is.
     app: &'static str,
     /// Its id there.
-    id: ui_core::resource::DocumentId,
+    id: ui_app::resource::DocumentId,
     actions: RemoteActions,
     /// The record, followed: answered again after every write to it.
     followed: FollowedRead,
     /// The record as read so far, from its genesis: each reading is merged in, so it only grows,
     /// as the record does in the person's workspace.
-    doc: RefCell<ui_core::automerge::AutoCommit>,
+    doc: RefCell<ui_app::automerge::AutoCommit>,
     /// The revision of the readings `doc` holds.
     revision: RefCell<Option<String>>,
     /// The changes and steps sent and not yet answered, by what they were.
@@ -115,7 +115,7 @@ impl Remote {
         me: &tilo_resource::MemberId,
     ) -> Result<(), ActionError> {
         let on_behalf_of =
-            super::effect::acting_for().or_else(ui_core::invocation_scope::delivered_invocation);
+            super::effect::acting_for().or_else(ui_app::invocation_scope::delivered_invocation);
         if on_behalf_of.is_none() && by.member_id() != Some(me) {
             return Err(ActionError::Refused(
                 "Only a call made for you changes your record from a window in another workspace"
@@ -177,7 +177,7 @@ impl Remote {
         let Some(document) = document else {
             return false;
         };
-        match ui_core::automerge::AutoCommit::load(&document) {
+        match ui_app::automerge::AutoCommit::load(&document) {
             Ok(mut read) => {
                 let mut doc = self.doc.borrow_mut();
                 let before = doc.get_heads();
@@ -203,7 +203,7 @@ struct There<P: Resource> {
     state: LocalState<Rc<P::State>>,
     /// The window this record is opened for: woken when a change of it was asked and when a
     /// reading shows it moved.
-    wake: Option<ui_core::wake::WakeHandle>,
+    wake: Option<ui_app::wake::WakeHandle>,
 }
 
 impl<P: Resource> There<P> {
@@ -257,7 +257,7 @@ fn step_held<P: Resource>(there: &There<P>, author: &tilo_resource::MemberId, un
     // step open before it stays open.
     let open = tilo_actions::current_step();
     let mut doc = there.remote.doc.borrow_mut();
-    let history = ui_core::UndoLog::new(&mut doc).on_any_device();
+    let history = ui_app::UndoLog::new(&mut doc).on_any_device();
     let held = !undo || history.can_undo_as(&doc, Some(author));
     tilo_actions::open_step(open);
     held
@@ -308,7 +308,7 @@ impl<P: Resource> PersonResource<P> {
     }
 
     /// Read the record's document; `None` while its owner is busy.
-    pub fn read<T>(&self, read: impl FnOnce(&ui_core::automerge::AutoCommit) -> T) -> Option<T> {
+    pub fn read<T>(&self, read: impl FnOnce(&ui_app::automerge::AutoCommit) -> T) -> Option<T> {
         match &self.backing {
             Backing::Own(resource) => resource.read(read),
             Backing::There(there) => Some(read(&there.remote.doc.borrow())),
@@ -454,7 +454,7 @@ impl<P: Resource> PersonResource<P> {
     pub fn content(&self) -> Option<tilo_content::ContentStore> {
         match &self.backing {
             Backing::Own(resource) => resource.record().content(),
-            Backing::There(there) => ui_core::resource::stored::content_of(
+            Backing::There(there) => ui_app::resource::stored::content_of(
                 there.remote.app.to_owned(),
                 &there.remote.workspace,
                 &there.remote.id,
@@ -593,7 +593,7 @@ pub(crate) struct PersonState {
     /// The window this host opens them for: woken when another replica's
     /// change to one of the records arrives in the store that holds it,
     /// which nothing else tells it of.
-    wake: Option<ui_core::wake::WakeHandle>,
+    wake: Option<ui_app::wake::WakeHandle>,
     /// The client the person's records in their own workspace are followed and changed over,
     /// for a window in another one.
     remote: Option<RemoteActions>,
@@ -786,7 +786,7 @@ impl PersonState {
         me: tilo_resource::MemberId,
         app_id: &'static str,
         app_title: &'static str,
-        wake: Option<ui_core::wake::WakeHandle>,
+        wake: Option<ui_app::wake::WakeHandle>,
     ) -> Self {
         let mut state = Self::named(Some(records), me, app_id, app_title, wake);
         if matches!(state.records, Some(PersonRecords::There(_))) {
@@ -801,7 +801,7 @@ impl PersonState {
         me: tilo_resource::MemberId,
         app_id: &'static str,
         app_title: &'static str,
-        wake: Option<ui_core::wake::WakeHandle>,
+        wake: Option<ui_app::wake::WakeHandle>,
     ) -> Self {
         Self {
             records,
@@ -951,7 +951,7 @@ impl PersonState {
         };
         // The record is the keeper's: this window reads a replica of it, and writes no
         // genesis of its own, which would meet the keeper's as a second document.
-        let doc = ui_core::automerge::AutoCommit::new();
+        let doc = ui_app::automerge::AutoCommit::new();
         let live = match tilo_resource::Reader::<P>::read(&doc) {
             Ok(reader) => Live::new(reader),
             Err(error) => {
@@ -972,7 +972,7 @@ impl PersonState {
                 answer: ReadAnswer::Document,
             },
         );
-        let Some(document) = ui_core::resource::DocumentId::parse(id) else {
+        let Some(document) = ui_app::resource::DocumentId::parse(id) else {
             let reason = format!("{kind} names no record");
             let _ = self.note_unavailable(self.app_id, of, &reason);
             return None;

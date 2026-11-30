@@ -300,7 +300,7 @@ fn snapshots(uris: &[String]) -> MultiOutcome {
         match snapshot(uri) {
             Ok(path) => paths.push(path),
             Err(error) => {
-                tracing::warn!(target: "tilo_ui::portal", %error, "a chosen document could not be read");
+                tracing::warn!(target: "tilo_process_services::portal", %error, "a chosen document could not be read");
                 last_error = Some(error);
             }
         }

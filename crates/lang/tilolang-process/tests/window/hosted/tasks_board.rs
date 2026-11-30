@@ -436,9 +436,9 @@ fn a_tasks_history_shows_its_due_day_before_and_after_and_who_set_it() {
         )
         .unwrap();
     }
-    let done = ui::time::SystemTime::now();
+    let done = tilo_process_services::time::SystemTime::now();
     settle(&mut app);
-    ui::time::testing::with_wall(after(done, 1), || {
+    tilo_process_services::time::testing::with_wall(after(done, 1), || {
         // The open task's page holds no history: the window's bar shows it.
         assert!(!shows_history(&mut app), "the task's page draws no history");
         assert!(press_history(&mut app), "the window's History stands open");
@@ -463,12 +463,16 @@ fn a_tasks_history_shows_its_due_day_before_and_after_and_who_set_it() {
 
 /// The wall clock at `hour:minute:second` on `day` of 2026, in the zone this process reads as
 /// the person's.
-fn local(month: i8, day: i8, (hour, minute, second): (i8, i8, i8)) -> ui::time::SystemTime {
+fn local(
+    month: i8,
+    day: i8,
+    (hour, minute, second): (i8, i8, i8),
+) -> tilo_process_services::time::SystemTime {
     let at = ui::clock::instant_of(jiff::civil::date(2026, month, day).at(hour, minute, second, 0))
         .expect("the time exists where the person is");
     let ms = u64::try_from(at.as_millisecond()).expect("after 1970");
-    ui::time::UNIX_EPOCH
-        .checked_add(ui::time::Duration::from_millis(ms))
+    tilo_process_services::time::UNIX_EPOCH
+        .checked_add(tilo_process_services::time::Duration::from_millis(ms))
         .expect("the clock reaches it")
 }
 
@@ -522,7 +526,7 @@ fn the_home_list_shows_the_inbox_tasks_of_a_busy_week() {
     let _settled = ui::motion::testing::settled();
     // A day into the week the scenario stages: what is due before it is overdue and waits in
     // Today, what is due after it in Upcoming.
-    ui::time::testing::with_wall(local(7, 1, (9, 0, 0)), || {
+    tilo_process_services::time::testing::with_wall(local(7, 1, (9, 0, 0)), || {
         crate::support::installed("tasks");
         let mut app = TestApp::<TlApp>::capture_at(Some("a busy week"), DESKTOP)
             .expect("the scenario stages");
@@ -660,7 +664,7 @@ fn a_row_menu_opened_from_the_keyboard_stands_under_that_row() {
 
 #[test]
 fn the_today_list_takes_in_tomorrows_task_when_the_persons_midnight_passes() {
-    use ui::time::testing::with_wall;
+    use tilo_process_services::time::testing::with_wall;
     let _settled = ui::motion::testing::settled();
     let before = local(6, 30, (23, 59, 0));
     let after = local(7, 1, (0, 0, 30));
@@ -693,8 +697,8 @@ fn the_today_list_takes_in_tomorrows_task_when_the_persons_midnight_passes() {
             .expect("a window showing a moment waits for it to read anew");
         let expected = wakes_after(before, before, local(7, 1, (0, 0, 0)));
         assert!(
-            wait.abs_diff(expected) < ui::time::Duration::from_secs(1)
-                && wait <= ui::time::Duration::from_secs(60),
+            wait.abs_diff(expected) < tilo_process_services::time::Duration::from_secs(1)
+                && wait <= tilo_process_services::time::Duration::from_secs(60),
             "the window wakes when the history's moment reads anew, before midnight: \
              {wait:?}, not {expected:?}"
         );
@@ -709,21 +713,21 @@ fn the_today_list_takes_in_tomorrows_task_when_the_persons_midnight_passes() {
         let mut wait = crate::history_window::sleeps_for(&mut app)
             .expect("a window showing today waits for midnight");
         for _ in 0..4 {
-            if wait >= ui::time::Duration::from_secs(1) {
+            if wait >= tilo_process_services::time::Duration::from_secs(1) {
                 break;
             }
             assert!(
                 wait <= ui::arriving::GRACE + ui::arriving::MIN_SHOWN,
                 "the list's rows arrive before the day ends: {wait:?}"
             );
-            let woke_at = ui::time::now() + wait;
-            ui::time::testing::with_monotonic_time(woke_at, || app.settle());
+            let woke_at = tilo_process_services::time::now() + wait;
+            tilo_process_services::time::testing::with_monotonic_time(woke_at, || app.settle());
             wait = crate::history_window::sleeps_for(&mut app)
                 .expect("a window showing today waits for midnight");
         }
         let midnight = local(7, 1, (0, 0, 0)).duration_since(before).unwrap();
         assert!(
-            wait.abs_diff(midnight) < ui::time::Duration::from_secs(1),
+            wait.abs_diff(midnight) < tilo_process_services::time::Duration::from_secs(1),
             "the window wakes at midnight: {wait:?}, not {midnight:?}"
         );
         app
@@ -734,19 +738,20 @@ fn the_today_list_takes_in_tomorrows_task_when_the_persons_midnight_passes() {
             .harness()
             .frame_schedule()
             .next_wake_deadline
-            .is_some_and(|deadline| deadline <= ui::time::now());
+            .is_some_and(|deadline| deadline <= tilo_process_services::time::now());
         assert!(due, "the window's deadline is due past midnight");
         // The frame the deadline asks for serves it, and what the view reads
         // again comes back from the view's own thread: the host idles until
         // the list shows the new day, as a live window draws when it wakes.
-        let shown = app
-            .harness()
-            .wait_until(ui::time::Duration::from_secs(5), |harness| {
+        let shown = app.harness().wait_until(
+            tilo_process_services::time::Duration::from_secs(5),
+            |harness| {
                 harness.a11y_nodes().into_iter().any(|(_, node)| {
                     node.label()
                         .is_some_and(|label| label.contains("Reply to Mia"))
                 })
-            });
+            },
+        );
         assert!(
             shown && shows(&mut app, "Reply to Mia"),
             "the task due on the new day is listed once midnight passed"
@@ -756,10 +761,11 @@ fn the_today_list_takes_in_tomorrows_task_when_the_persons_midnight_passes() {
             .harness()
             .frame_schedule()
             .next_wake_deadline
-            .map(|deadline| deadline.saturating_duration_since(ui::time::now()));
+            .map(|deadline| deadline.saturating_duration_since(tilo_process_services::time::now()));
         let expected = local(7, 2, (0, 0, 0)).duration_since(after).unwrap();
         assert!(
-            wait.is_some_and(|wait| wait.abs_diff(expected) < ui::time::Duration::from_secs(1)),
+            wait.is_some_and(|wait| wait.abs_diff(expected)
+                < tilo_process_services::time::Duration::from_secs(1)),
             "the window waits for what it shows to read differently: {wait:?}, not {expected:?}"
         );
     });
@@ -769,17 +775,24 @@ fn the_today_list_takes_in_tomorrows_task_when_the_persons_midnight_passes() {
 /// `midnight` next shows something different: when the moment reads anew as the toolkit reads
 /// it, or midnight, whichever is first.
 fn wakes_after(
-    made: ui::time::SystemTime,
-    now: ui::time::SystemTime,
-    midnight: ui::time::SystemTime,
-) -> ui::time::Duration {
-    let secs = |at: ui::time::SystemTime| {
-        i64::try_from(at.duration_since(ui::time::UNIX_EPOCH).unwrap().as_secs()).unwrap()
+    made: tilo_process_services::time::SystemTime,
+    now: tilo_process_services::time::SystemTime,
+    midnight: tilo_process_services::time::SystemTime,
+) -> tilo_process_services::time::Duration {
+    let secs = |at: tilo_process_services::time::SystemTime| {
+        i64::try_from(
+            at.duration_since(tilo_process_services::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs(),
+        )
+        .unwrap()
     };
     let midnight = secs(midnight);
     let at = ui::inputs::next_change(secs(made), secs(now))
         .map_or(midnight, |change| change.min(midnight));
-    ui::time::Duration::from_secs(u64::try_from(at.checked_sub(secs(now)).unwrap()).unwrap())
+    tilo_process_services::time::Duration::from_secs(
+        u64::try_from(at.checked_sub(secs(now)).unwrap()).unwrap(),
+    )
 }
 
 #[test]
@@ -862,7 +875,7 @@ fn show_acting(
     assert!(shown, "the agent's action shows");
     assert!(
         app.harness()
-            .settle_for_capture(ui::time::Duration::from_secs(30)),
+            .settle_for_capture(tilo_process_services::time::Duration::from_secs(30)),
         "the agent's mark comes to rest"
     );
     app.harness().poll_frame().expect("a frame is drawn");

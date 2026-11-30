@@ -78,7 +78,7 @@ impl OverlayScrollbar {
 
     pub fn wake(&self) {
         let mut fade = self.fade.get();
-        fade.wake(crate::time::now());
+        fade.wake(tilo_process_services::time::now());
         self.fade.set(fade);
     }
 
@@ -209,7 +209,7 @@ impl OverlayScrollbar {
     }
 
     #[must_use]
-    pub fn next_wake_deadline(&self) -> Option<crate::time::Instant> {
+    pub fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         self.fade
             .get()
             .fade_deadline_at(tilo_ui_base::motion::frame_now(), self.held())
@@ -254,7 +254,7 @@ mod tests {
                 bar.next_wake_deadline().is_some(),
                 "the host wakes when the fade starts"
             );
-            let later = crate::time::now() + crate::time::Duration::from_secs(10);
+            let later = tilo_process_services::time::now() + tilo_process_services::time::Duration::from_secs(10);
             assert!(bar.fade.get().opacity_at(later, false) <= 0.003);
         }
 

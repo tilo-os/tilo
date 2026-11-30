@@ -229,7 +229,7 @@ pub(crate) fn window_workspace<'a>(
 /// loader, so its painter sets draw; a device without the package shows the mode's theme, as if
 /// none were applied, and Settings says the package is missing.
 fn shell_theme(document: &Map<String, Value>) -> Theme {
-    let accessibility = ui::process::environment().accessibility;
+    let accessibility = tilo_process_services::process::environment().accessibility;
     let applied = document
         .get("appearance")
         .and_then(|appearance| appearance.get("theme_package"))
@@ -292,7 +292,7 @@ impl crate::Session {
             &self.shared.person,
             network,
             sync.as_ref(),
-            ui::time::now(),
+            tilo_process_services::time::now(),
         );
     }
 }

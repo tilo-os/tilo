@@ -550,7 +550,7 @@ fn bound_row(
 /// The level a row's check fill stands at over 24 frames after `press` at 100 ms.
 fn check_levels(row: ListRow, press: impl FnOnce(&mut Driver)) -> Vec<f64> {
     use std::time::{Duration, Instant};
-    use tilo_ui_app::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     let start = Instant::now();
     let mut harness = with_monotonic_time(start, || {
         Driver::for_root(tilo_ui_app::State::new(), row, (400, 60), Theme::dark())

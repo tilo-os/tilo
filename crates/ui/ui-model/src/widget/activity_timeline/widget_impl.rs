@@ -215,16 +215,16 @@ impl Widget for ActivityTimeline {
         self.follow_clock()
     }
 
-    fn serve_deadline(&mut self, _now: tilo_ui::time::Instant) -> bool {
+    fn serve_deadline(&mut self, _now: tilo_process_services::time::Instant) -> bool {
         self.follow_clock()
     }
 
-    fn next_wake_deadline(&self) -> Option<tilo_ui::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         let wait = self
             .times_change_at()?
-            .duration_since(tilo_ui::time::wall())
+            .duration_since(tilo_process_services::time::wall())
             .unwrap_or_default();
-        tilo_ui::time::now().checked_add(wait)
+        tilo_process_services::time::now().checked_add(wait)
     }
 
     fn name(&self) -> &'static str {

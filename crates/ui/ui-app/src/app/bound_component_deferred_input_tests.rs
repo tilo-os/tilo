@@ -121,7 +121,7 @@ tilo_test_env::scenario! {
         use crate::{widget::Column, widget::TextInput};
         use tilo_ui_base::widget::Widget;
         let mut app = App::from_scoped_parts_with_controlled_inputs(
-            crate::wake::WakeScope::new(),
+            tilo_process_services::wake::WakeScope::new(),
             State::new(),
             Box::new(
                 Column::new()

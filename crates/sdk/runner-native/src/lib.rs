@@ -8,11 +8,11 @@
 use std::sync::Arc;
 
 use tilo_action_line::LineClient;
-use ui_core::launch::{LaunchError, LaunchSpec};
+use ui_app::launch::{LaunchError, LaunchSpec};
 
 mod audio_output;
 
-/// Run the app `spec` names, as [`ui_core::launch::run`] does.
+/// Run the app `spec` names, as [`ui_app::launch::run`] does.
 ///
 /// A process the app's own Automerge parsing started as a worker (its binary again, with the
 /// worker's argument) serves that and exits here, before the command line is read as the app's.
@@ -28,7 +28,7 @@ pub fn run(spec: &LaunchSpec) -> Result<(), LaunchError> {
         std::process::exit(i32::from(code));
     }
     install_from_launcher();
-    ui_core::launch::run(spec)
+    ui_app::launch::run(spec)
 }
 
 /// [`run`], printing the error and exiting with its status.
@@ -41,7 +41,7 @@ pub fn run_or_exit(spec: &LaunchSpec) {
         std::process::exit(i32::from(code));
     }
     install_from_launcher();
-    ui_core::launch::run_or_exit(spec);
+    ui_app::launch::run_or_exit(spec);
 }
 
 /// Answer a window's calls to a provider in this process, and carry the device's sound output and
@@ -49,19 +49,19 @@ pub fn run_or_exit(spec: &LaunchSpec) {
 /// such connection, keeps its own sound output, and says no presence this way; it still answers
 /// the providers it serves its windows from.
 fn install_from_launcher() {
-    ui_core::remote_actions::install_serve(tilo_action_calls::serve);
+    ui_app::remote_actions::install_serve(tilo_action_calls::serve);
     let Some(handed) = tilo_action_line::handed::connection() else {
         return;
     };
     audio_output::install(Arc::clone(&handed.line));
-    ui_core::install_window_line(Arc::clone(&handed.line) as _, handed.workspace.clone());
-    ui_core::presence_line::install(Arc::new(Presence(handed.line)));
+    ui_app::install_window_line(Arc::clone(&handed.line) as _, handed.workspace.clone());
+    ui_app::presence_line::install(Arc::new(Presence(handed.line)));
 }
 
 /// The person's presence words on the handed connection.
 struct Presence(Arc<LineClient>);
 
-impl ui_core::presence_line::PresenceLine for Presence {
+impl ui_app::presence_line::PresenceLine for Presence {
     fn say(&self, said: &serde_json::Value) -> Result<(), String> {
         self.0.say_presence(said).map_err(|error| error.to_string())
     }

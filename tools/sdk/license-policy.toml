@@ -178,7 +178,6 @@ toolkit_reaches = [
     "tilo-fs-content",                  # crates/core/fs-content
     "tilo-fs-protocol",                 # crates/core/fs-protocol
     "tilo-headless-schema",             # crates/platform/headless-schema
-    "tilo-highlight",                   # crates/ui/highlight
     "tilo-highlight-grammars",          # crates/ui/highlight-grammars
     "tilo-history",                     # crates/sdk/tilo-history
     "tilo-identity-client",             # crates/core/tilo-identity-client

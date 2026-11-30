@@ -50,10 +50,13 @@ impl Source for AgentRow {
 
 /// Refresh until no source owes an answer and a frame changes nothing.
 fn settle(search: &mut DesktopSearch) {
-    let now = ui::time::now();
+    let now = tilo_process_services::time::now();
     let deadline = now.checked_add(crate::tests::SETTLE).unwrap_or(now);
     while search.refresh() || search.answering() {
-        assert!(ui::time::now() < deadline, "the search never settled");
+        assert!(
+            tilo_process_services::time::now() < deadline,
+            "the search never settled"
+        );
     }
 }
 

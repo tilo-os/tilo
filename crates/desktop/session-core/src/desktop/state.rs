@@ -21,9 +21,9 @@ use tilo_desktop_model::window_share::WorkspaceShares;
 use tilo_desktop_model::{
     GroupId, IdMinter, Layout, StripId, Tab, TabId, TileContent, Workspace, WorkspaceId,
 };
+use tilo_process_services::time::Duration;
 use tilo_ui_base::presence::PresenceKey;
 use ui::kurbo::{Point, Rect};
-use ui::time::Duration;
 use ui::widget::TileHost;
 
 use crate::desktop::navigation::{
@@ -863,7 +863,7 @@ impl DesktopHandle {
             (tree, opened)
         });
         self.replace_tree(tree);
-        self.note_arrivals(opened, ui::time::now());
+        self.note_arrivals(opened, tilo_process_services::time::now());
     }
 
     /// Show `view`, the person's view of `workspace`'s layout as they left it: the strip

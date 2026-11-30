@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use tilo_actions::ActionInvoker;
 use tilo_resource::Collection;
-use ui_core::resource::{DocumentId, DocumentPort, MemoryWorkspace, ResourceOwners, ResourceStore};
+use ui_app::resource::{DocumentId, DocumentPort, MemoryWorkspace, ResourceOwners, ResourceStore};
 
 use super::super::resources::ResourceApi;
 use super::{Chain, Chained};
@@ -77,7 +77,7 @@ fn chain_with_device_queue(store: &ResourceStore, profile: &std::path::Path) -> 
         app_id: APP,
         app_title: APP,
         device_queue: Some(
-            ui_core::storage::Settings::<QueuedWrites>::for_app(APP).in_profile(profile),
+            ui_app::storage::Settings::<QueuedWrites>::for_app(APP).in_profile(profile),
         ),
     };
     let log = Rc::new(Log::default());

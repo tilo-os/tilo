@@ -7,7 +7,7 @@ use std::rc::{Rc, Weak};
 
 use tilo_resource::Resource;
 use tilo_ui_base::LocalState;
-use ui_core::resource::ResourceSaveStatus;
+use ui_app::resource::ResourceSaveStatus;
 
 use super::dispatch::Dispatcher;
 use super::effect::{EffectAnswer, EffectCx, Effects, Projection};
@@ -85,10 +85,10 @@ impl<R: Resource> ResourceEnv<R> {
     /// Wakes the app from another thread — a worker's result, a socket's
     /// message — so the window syncs and draws it without waiting for
     /// input.
-    pub fn waker(&self) -> ui_core::WakeHandle {
+    pub fn waker(&self) -> ui_app::WakeHandle {
         self.effects
             .env()
-            .map_or_else(ui_core::WakeHandle::new, |env| env.wake.clone())
+            .map_or_else(ui_app::WakeHandle::new, |env| env.wake.clone())
     }
 
     /// The same environment for a scope that lives as long as `alive`.
@@ -110,14 +110,14 @@ impl<R: Resource> ResourceEnv<R> {
     pub fn open_here(
         &self,
         arguments: &[String],
-    ) -> Result<ui_core::application::ReplacementOutcome, String> {
+    ) -> Result<ui_app::application::ReplacementOutcome, String> {
         self.run.open_here(arguments)
     }
 
     /// The host-owned identity of the record this window shows. A durable
     /// activation link can name it without relying on the last-open window.
     /// Absent in a historical view that cannot launch live work.
-    pub fn document_id(&self) -> Option<&ui_core::resource::DocumentId> {
+    pub fn document_id(&self) -> Option<&ui_app::resource::DocumentId> {
         self.run.launched.record.as_ref()
     }
 
@@ -259,7 +259,7 @@ impl<R: Resource> ResourceEnv<R> {
         }
         self.storage
             .workspace_store()
-            .map(ui_core::resource::ResourceStore::home)
+            .map(ui_app::resource::ResourceStore::home)
     }
 
     /// Whether this window is on the current person's private desktop.
@@ -267,7 +267,7 @@ impl<R: Resource> ResourceEnv<R> {
         let Some(cluster) = self
             .me()
             .and_then(tilo_resource::MemberId::person_id)
-            .and_then(ui_core::resource::person_workspace_of)
+            .and_then(ui_app::resource::person_workspace_of)
         else {
             return false;
         };
@@ -313,7 +313,7 @@ impl<R: Resource> ResourceEnv<R> {
 
     /// Where the window says which file or folder it shows, so it opens on that again after a
     /// restart: the file a launch opened it on, the folder it went to. `None` for a past version.
-    pub fn window_shows(&self) -> Option<ui_core::application_view::WindowShows> {
+    pub fn window_shows(&self) -> Option<ui_app::application_view::WindowShows> {
         self.run.launched.shows.clone()
     }
 
@@ -330,7 +330,7 @@ impl<R: Resource> ResourceEnv<R> {
     /// [`ResourceApp::FOLDER_HISTORY`](super::ResourceApp::FOLDER_HISTORY): narrow it to the
     /// file the window shows (the selected one) and open it from the window's own History
     /// command. `None` for any other app, and in a past version.
-    pub fn folder_history(&self) -> Option<ui_core::history_mode::folder::FolderHistorySource> {
+    pub fn folder_history(&self) -> Option<ui_app::history_mode::folder::FolderHistorySource> {
         self.run
             .folder_history
             .as_ref()
@@ -351,7 +351,7 @@ impl<R: Resource> ResourceEnv<R> {
     }
 
     /// The service of type `T` the host that mounts the app in its own
-    /// process lent it ([`ProcessContext::lend`](ui_core::application::ProcessContext::lend)),
+    /// process lent it ([`ProcessContext::lend`](ui_app::application::ProcessContext::lend)),
     /// taken once: the shell's connection to the session's process
     /// supervisor for a terminal it hosts. `None` in the app's own process,
     /// and for a past version or a capture, which start nothing.
@@ -371,7 +371,7 @@ impl<R: Resource> ResourceEnv<R> {
     }
 
     /// Whether this is a view another app's window embeds
-    /// ([`ui_core::window_share`]) and not a window of its own: it stands
+    /// ([`ui_app::window_share`]) and not a window of its own: it stands
     /// inside that window, which has the bar, so it shows the one thing it
     /// was opened on and nothing to move elsewhere from (no list of the
     /// record's other items, no title of its own).
@@ -436,7 +436,7 @@ impl<R: Resource> ResourceEnv<R> {
     pub fn follow_resource(
         &self,
         read: tilo_actions::remote::ResourceReadRequest,
-    ) -> ui_core::ResourceReadCall {
+    ) -> ui_app::ResourceReadCall {
         if !self.run.mode.is_live() {
             return tilo_ui_base::arriving::Arriving::pending(
                 tilo_ui_base::arriving::Source::Local,
@@ -530,7 +530,7 @@ impl<R: Resource> ResourceEnv<R> {
     /// The app's files, secrets and settings documents, as its host gave
     /// them. A secret of one document item is
     /// `cx.storage().secrets().item(purpose, id)`.
-    pub fn storage(&self) -> &ui_core::storage::AppStorage {
+    pub fn storage(&self) -> &ui_app::storage::AppStorage {
         self.storage.storage()
     }
 

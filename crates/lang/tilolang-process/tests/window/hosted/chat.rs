@@ -822,8 +822,8 @@ fn resolve_asked(session: &Session, step: &str, approval: &str) -> bool {
 
 /// Run the wheel's glide to where it rests, as the window draws it away.
 fn glide(session: &mut Session) {
-    use ui::time::testing::with_monotonic_time;
-    let mut at = ui::time::Instant::now();
+    use tilo_process_services::time::testing::with_monotonic_time;
+    let mut at = tilo_process_services::time::Instant::now();
     for _ in 0..400 {
         with_monotonic_time(at, || {
             session.settle_host();
@@ -837,7 +837,7 @@ fn glide(session: &mut Session) {
         {
             return;
         }
-        at += ui::time::Duration::from_millis(16);
+        at += tilo_process_services::time::Duration::from_millis(16);
     }
     panic!("the list's glide never came to rest");
 }

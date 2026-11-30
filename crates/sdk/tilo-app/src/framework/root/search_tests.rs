@@ -2,7 +2,7 @@ use super::*;
 use crate::prelude::*;
 use std::cell::RefCell;
 use tilo_resource::ScopeDecl;
-use ui_core::search::{PagePoll, SearchQuery};
+use ui_app::search::{PagePoll, SearchQuery};
 
 thread_local! {
     static OPENED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -69,7 +69,7 @@ impl ResourceApp for MailApp {
     fn view(cx: &mut ViewCx<Mailbox>) -> Element {
         cx.on_open(|anchor| OPENED.with_borrow_mut(|opened| opened.push(anchor.to_owned())));
         Box::new(Column::new().push(Box::new(
-            cx.search_button(ui_core::widget::search_request::SearchRequest::this_app()),
+            cx.search_button(ui_app::widget::search_request::SearchRequest::this_app()),
         )))
     }
 }
@@ -89,7 +89,7 @@ impl ResourceApp for ViewQueryApp {
             crate::framework::Publishes::new().search_query(|query| {
                 QUERIES.with_borrow_mut(|queries| queries.push(query.clone()));
             }),
-            Box::new(ui_core::widget::Text::new("Results")),
+            Box::new(ui_app::widget::Text::new("Results")),
         )
     }
 }
@@ -111,7 +111,7 @@ tilo_test_env::scenario! {
                 let query = SearchQuery::new("invoice").within("folder:inbox");
                 search.search_page(&query, None, 10, 10);
                 search.search_page(&query, None, 10, 10);
-                search.search(&"x".repeat(ui_core::search::MAX_SEARCH_QUERY_SCALARS + 1));
+                search.search(&"x".repeat(ui_app::search::MAX_SEARCH_QUERY_SCALARS + 1));
                 assert!(
                     QUERIES.with_borrow(Vec::is_empty),
                     "delivery waits for UI sync"
@@ -264,7 +264,7 @@ impl ResourceApp for ViewServerApp {
                 .search_query(|_| LOOKING.with(|looking| looking.set(true)))
                 .search_pending(|| LOOKING.with(std::cell::Cell::get))
                 .search_entries(|| FOUND.with_borrow(Clone::clone)),
-            Box::new(ui_core::widget::Text::new("Results")),
+            Box::new(ui_app::widget::Text::new("Results")),
         )
     }
 }
@@ -291,7 +291,7 @@ impl ResourceApp for WakingServerApp {
                 .search_query(|_| {})
                 .search_pending(move || pending.with(Option::is_none))
                 .search_entries(move || answer.with(|found| found.clone().unwrap_or_default())),
-            Box::new(ui_core::widget::Text::new("Results")),
+            Box::new(ui_app::widget::Text::new("Results")),
         )
     }
 }
@@ -333,18 +333,18 @@ fn a_hit_opens_the_app_at_its_anchor_and_scopes_narrow_the_search() {
     assert_eq!(reminder.icon, Some(tilo_ui_base::icons::Icon::Mail));
     assert!(matches!(
         reminder.row,
-        Some(ui_core::search::SearchRow::Message { unread: true, .. })
+        Some(ui_app::search::SearchRow::Message { unread: true, .. })
     ));
     assert_eq!(declared, [ScopeDecl::new("folder:inbox", "Inbox")]);
 
     app.harness()
         .with_widget_mut(|root: &mut ResourceRoot| {
-            let mut doc = ui_core::automerge::AutoCommit::new();
+            let mut doc = ui_app::automerge::AutoCommit::new();
             RootSearch::activate_search_result(
                 root,
                 "folder:inbox/msg:1",
                 &mut tilo_ui_base::widget::Edits::lend(&mut doc),
-                &ui_core::automerge::ROOT,
+                &ui_app::automerge::ROOT,
             );
         })
         .unwrap();
@@ -360,7 +360,7 @@ fn a_hit_opens_the_app_at_its_anchor_and_scopes_narrow_the_search() {
     let asked = app
         .harness()
         .with_widget_mut(|root: &mut ResourceRoot| {
-            ui_core::component_lifecycle::WindowActivation::take_window_activation_intent(&*root)
+            ui_app::component_lifecycle::WindowActivation::take_window_activation_intent(&*root)
         })
         .unwrap();
     assert!(asked, "opening an item brings the window forward");
@@ -412,7 +412,7 @@ tilo_test_env::scenario! {
                 let hits = providers[0].search("invoice").len();
                 (
                     hits,
-                    ui_core::search::capability::SearchProviderDescriptor::of(providers[0].as_ref()),
+                    ui_app::search::capability::SearchProviderDescriptor::of(providers[0].as_ref()),
                     RootSearch::search_provider_descriptors(root),
                 )
             })
@@ -453,7 +453,7 @@ tilo_test_env::scenario! {
     {
         use crate::framework::root::FORCE_OFF_FRAME;
 
-        let pumped = ui_core::background::Pumped::new();
+        let pumped = ui_app::background::Pumped::new();
         let _background = pumped.background().enter();
         FORCE_OFF_FRAME.with(|forced| forced.set(Some(true)));
         let mut app = HeadlessApp::<MailApp>::new().unwrap();
@@ -495,7 +495,7 @@ tilo_test_env::scenario! {
 
     phase edits_while_an_index_builds_cost_one_build_after_it;
     {
-        let pumped = ui_core::background::Pumped::new();
+        let pumped = ui_app::background::Pumped::new();
         let search = |app: &mut HeadlessApp<ShelfApp>| {
             let _background = pumped.background().enter();
             app.harness()
@@ -659,7 +659,7 @@ impl ResourceApp for NotebookApp {
 }
 
 /// What the app's one search source finds for `needle`.
-fn found(app: &mut HeadlessApp<NotebookApp>, needle: &str) -> Vec<ui_core::search::SearchResult> {
+fn found(app: &mut HeadlessApp<NotebookApp>, needle: &str) -> Vec<ui_app::search::SearchResult> {
     app.harness()
         .with_widget_mut(|root: &mut ResourceRoot| {
             RootSearch::search_providers(root)[0].search(needle)
@@ -679,7 +679,7 @@ tilo_test_env::scenario! {
             .into_iter()
             .find(|hit| hit.title == "Groceries")
             .expect("a labelled item is found without the app writing a search");
-        let Some(ui_core::search::SearchRow::Item {
+        let Some(ui_app::search::SearchRow::Item {
             app: keeper,
             kind,
             id,
@@ -696,12 +696,12 @@ tilo_test_env::scenario! {
 
         app.harness()
             .with_widget_mut(|root: &mut ResourceRoot| {
-                let mut doc = ui_core::automerge::AutoCommit::new();
+                let mut doc = ui_app::automerge::AutoCommit::new();
                 RootSearch::activate_search_result(
                     root,
                     &hit.action_id,
                     &mut tilo_ui_base::widget::Edits::lend(&mut doc),
-                    &ui_core::automerge::ROOT,
+                    &ui_app::automerge::ROOT,
                 );
             })
             .unwrap();
@@ -721,7 +721,7 @@ tilo_test_env::scenario! {
             .find(|hit| hit.title == "Nyan cat")
             .expect("the service's hit is in the same list as the app's items");
         assert!(
-            matches!(service.row, Some(ui_core::search::SearchRow::Media { .. })),
+            matches!(service.row, Some(ui_app::search::SearchRow::Media { .. })),
             "the service says how its hit reads: {:?}",
             service.row
         );
@@ -739,7 +739,7 @@ tilo_test_env::scenario! {
             .expect("the app's own item is listed beside it");
         assert!(matches!(
             item.row,
-            Some(ui_core::search::SearchRow::Item { .. })
+            Some(ui_app::search::SearchRow::Item { .. })
         ));
     }
 

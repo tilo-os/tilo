@@ -3882,7 +3882,7 @@ impl Widget for InstallerApp {
 }
 
 impl InstallerApp {
-    pub(crate) fn attach_live(&mut self, waker: ui::WakeHandle) {
+    pub(crate) fn attach_live(&mut self, waker: tilo_process_services::wake::WakeHandle) {
         let mailbox = Mailbox::new(move || waker.wake());
         let console = crate::backend::destination::console::ConsoleServer::new(
             crate::setup::destination::effects::PROVIDER,

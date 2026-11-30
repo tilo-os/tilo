@@ -10,6 +10,7 @@ homepage.workspace = true
 description = "The person's region and formats: currency, date and time styles, measurement system, number style and first day of the week."
 
 [dependencies]
+tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 serde.workspace = true
 ui = { package = "tilo-ui", version = "0.1.0", path = "../../ui/ui-core", default-features = false, features = ["model"] }
 tilo-resource = { version = "0.1.0", path = "../../core/tilo-resource" }

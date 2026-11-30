@@ -11,11 +11,11 @@ name = "tilo_captures"
 path = "src/lib.rs"
 
 [dependencies]
+tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 # The encoder and the muxer are the shared media stack's: a recording is the
 # same encode a share stream uses, written to a file instead of a peer.
 tilo-callstream = { path = "../tilo-callstream", features = ["recording"] }
 media = { package = "tilo-media", path = "../tilo-media", features = ["realtime"] }
-tilo-ui-capture = { path = "../../ui/ui-capture" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The workspace-hack's native feature set does not build for wasm32.

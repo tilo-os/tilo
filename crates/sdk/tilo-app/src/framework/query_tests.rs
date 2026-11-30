@@ -7,7 +7,7 @@ use tilo_actions::remote::{
     RemoteActionTarget,
 };
 use tilo_actions::{ActionAddress, ActionFailure, InvocationId, InvocationUpdate};
-use ui_core::widget::Collaborative as _;
+use ui_app::widget::Collaborative as _;
 
 use tilo_ui_base::arriving::Arrival;
 

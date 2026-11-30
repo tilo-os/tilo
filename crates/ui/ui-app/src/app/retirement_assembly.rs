@@ -17,7 +17,7 @@ use crate::semantic_document_read::retirement::RootRetirementPrelude;
 #[cfg(feature = "model")]
 pub(super) struct ComponentAssemblyOwnership {
     pub component: Option<crate::application::AppComponent>,
-    pub scope: Option<crate::wake::WakeScope>,
+    pub scope: Option<tilo_process_services::wake::WakeScope>,
     pub retirement: Option<RootRetirementPrelude>,
 }
 #[cfg(feature = "model")]
@@ -33,7 +33,7 @@ pub(super) struct AppAssemblyOwnership {
     #[cfg(feature = "model")]
     pub retirement: Option<RootRetirementPrelude>,
     pub root: Option<Box<dyn Widget>>,
-    pub wake: Option<crate::wake::WakeScope>,
+    pub wake: Option<tilo_process_services::wake::WakeScope>,
     pub state: Option<State>,
     pub control: Option<tilo_ui_base::ControlDomain>,
     pub inputs: Option<AppConstructionInputs>,
@@ -155,8 +155,8 @@ impl Drop for ValidationRetirement<'_> {
 )]
 pub(super) fn assemble(mut assembly: AppAssemblyOwnership) -> Box<App> {
     let _entry = assembly.wake.as_ref().map_or_else(
-        crate::wake::WakeScope::enter_detached,
-        crate::wake::WakeScope::enter,
+        tilo_process_services::wake::WakeScope::enter_detached,
+        tilo_process_services::wake::WakeScope::enter,
     );
     let (Some(inputs), Some(root)) = (assembly.inputs.as_mut(), assembly.root.as_mut()) else {
         assembly.retire();
@@ -203,7 +203,7 @@ pub(super) fn assemble(mut assembly: AppAssemblyOwnership) -> Box<App> {
     assembly.values.autofocus_on_structure_change = Some(false);
     assembly.values.appearance_reconcile = Some(false);
     assembly.values.theme_store_stamp = Some((inputs.theme_store_stamp)());
-    assembly.values.last_theme_store_check = Some(crate::time::now());
+    assembly.values.last_theme_store_check = Some(tilo_process_services::time::now());
     assembly.values.input = Some(InputRuntime::new());
     let local_author = inputs.local_author.resolve_in_place();
     assembly.values.presence_ctx = Some(inputs.presence_ctx.resolve_in_place());

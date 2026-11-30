@@ -713,7 +713,7 @@ pub struct BlockEditor {
     /// exact source, including newlines, without touching document state.
     code_copy_hits: Vec<(Rect, usize, usize)>,
     copied_code_start: Option<usize>,
-    copied_code_feedback: Option<(String, ui::time::Instant)>,
+    copied_code_feedback: Option<(String, tilo_process_services::time::Instant)>,
     /// A freshly typed fence edits its language until Enter. The language is
     /// canonical block metadata; this only remembers the local input mode.
     opening_code_fence: Option<(String, Option<String>)>,
@@ -767,7 +767,7 @@ pub struct BlockEditor {
     interception_before: Option<Vec<BlockSnapshot>>,
     /// The block the person last edited here, and when: what someone else wrote there before then
     /// no longer glows as theirs.
-    edited_at: Option<(String, ui::time::Instant)>,
+    edited_at: Option<(String, tilo_process_services::time::Instant)>,
     /// Operations initiated by a synthetic accessibility control. Unlike
     /// pointer/key input there is no enclosing window event for `MainPanel` to
     /// drain, so retain them until the app's next sync dispatches the same
@@ -1091,7 +1091,7 @@ impl BlockEditor {
     /// owner has not taken yet is already noted.
     fn begin_edit(&mut self) {
         if let Some(block) = self.focused.and_then(|index| self.blocks.get(index)) {
-            self.edited_at = Some((block.id.clone(), ui::time::now()));
+            self.edited_at = Some((block.id.clone(), tilo_process_services::time::now()));
         }
         if self.interception_before.is_none() {
             self.interception_before = Some(self.block_snapshot());
@@ -4374,12 +4374,16 @@ impl BlockEditor {
         self.block_drag.is_some_and(|drag| drag.active)
     }
 
-    pub fn tick_block_drag(&mut self, viewport: Rect, elapsed: ui::time::Duration) -> f64 {
+    pub fn tick_block_drag(
+        &mut self,
+        viewport: Rect,
+        elapsed: tilo_process_services::time::Duration,
+    ) -> f64 {
         if !self.block_drag_active() {
             return 0.0;
         }
         self.block_drag_scroll
-            .tick(viewport, elapsed, ui::time::now())
+            .tick(viewport, elapsed, tilo_process_services::time::now())
             .scroll_delta
     }
 
@@ -4883,7 +4887,7 @@ impl BlockEditor {
     /// Its line asked to be woken when the word settles, but the frame that
     /// wake brings repaints only a dirty editor: without this the chip
     /// showed only when something else happened to repaint the line.
-    fn settle_caret_suggestion_at(&mut self, now: ui::time::Instant) {
+    fn settle_caret_suggestion_at(&mut self, now: tilo_process_services::time::Instant) {
         let Some(block) = self.focused.and_then(|index| self.blocks.get_mut(index)) else {
             return;
         };
@@ -4943,7 +4947,7 @@ impl BlockEditor {
             sources.push(source);
             let _ = store.get(source);
         }
-        store.block_until_idle(ui::time::Duration::from_secs(2));
+        store.block_until_idle(tilo_process_services::time::Duration::from_secs(2));
         !sources.is_empty()
             && sources
                 .into_iter()
@@ -5000,7 +5004,7 @@ impl BlockEditor {
 
     /// Images for legacy hosts which insert after the caret. Canonical hosts
     /// use [`Self::take_image_paste_requests`] to replace the captured selection.
-    pub fn take_pasted_images(&mut self) -> Vec<ui::clipboard::ClipboardImage> {
+    pub fn take_pasted_images(&mut self) -> Vec<tilo_process_services::clipboard::ClipboardImage> {
         self.take_image_paste_requests()
             .into_iter()
             .map(|request| request.image)
@@ -5112,7 +5116,7 @@ impl BlockEditor {
         }
         clipboard_copy(&run.iter().map(Block::text).collect::<Vec<_>>().join("\n"));
         self.copied_code_start = Some(start);
-        self.copied_code_feedback = Some((first.id.clone(), ui::time::now()));
+        self.copied_code_feedback = Some((first.id.clone(), tilo_process_services::time::now()));
         self.dirty = true;
         true
     }
@@ -5328,7 +5332,7 @@ pub struct DocumentPosition {
 /// the document; hosts must validate bytes before applying a replacement.
 #[derive(Debug, Clone)]
 pub struct ImagePasteRequest {
-    pub image: ui::clipboard::ClipboardImage,
+    pub image: tilo_process_services::clipboard::ClipboardImage,
     pub target: ImagePasteTarget,
 }
 
@@ -10026,7 +10030,7 @@ impl Widget for BlockEditor {
 
         self.paint_pages(scene, transform, text_renderer, theme);
         self.handle_reveal.set_reduce_motion(theme.reduce_motion);
-        let shown = self.handle_opacity(ui::time::now());
+        let shown = self.handle_opacity(tilo_process_services::time::now());
         self.handle_reveal.drawn(shown);
         let handles = self.draw_block_drag_affordance(scene, transform, theme);
 
@@ -10683,7 +10687,10 @@ impl Widget for BlockEditor {
         // each fenced run, matching established editors while leaving source
         // selection and CRDT text untouched.
         if self.copied_code_feedback.as_ref().is_some_and(|(_, at)| {
-            ui::time::now().saturating_duration_since(*at).as_secs_f32() >= 2.0
+            tilo_process_services::time::now()
+                .saturating_duration_since(*at)
+                .as_secs_f32()
+                >= 2.0
         }) {
             self.copied_code_feedback = None;
             self.copied_code_start = None;
@@ -10968,7 +10975,7 @@ impl Widget for BlockEditor {
     /// Block lines are not children, so their fields' timers (a settling
     /// squiggle, a suggestion for the word under the caret) are collected
     /// here alongside the children's.
-    fn next_wake_deadline(&self) -> Option<ui::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         let mut earliest = self
             .blocks
             .iter()
@@ -10979,8 +10986,11 @@ impl Widget for BlockEditor {
             .min();
         self.for_each_child(&mut |child| {
             if let Some(deadline) = child.next_wake_deadline() {
-                earliest =
-                    Some(earliest.map_or(deadline, |old: ui::time::Instant| old.min(deadline)));
+                earliest = Some(
+                    earliest.map_or(deadline, |old: tilo_process_services::time::Instant| {
+                        old.min(deadline)
+                    }),
+                );
             }
         });
         earliest
@@ -11099,7 +11109,10 @@ impl Widget for BlockEditor {
             let copy_rect = visible(*rect);
             if copy_rect.contains(point) {
                 let copied = self.copied_code_feedback.as_ref().is_some_and(|(id, at)| {
-                    ui::time::now().saturating_duration_since(*at).as_secs_f32() < 2.0
+                    tilo_process_services::time::now()
+                        .saturating_duration_since(*at)
+                        .as_secs_f32()
+                        < 2.0
                         && self.blocks.get(*start).is_some_and(|block| &block.id == id)
                 });
                 return Some((
@@ -12367,8 +12380,12 @@ impl BlockEditor {
                 self.dirty = true;
             }
             self.block_drag = Some(drag);
-            self.block_drag_scroll
-                .update(logical, None, ui::time::now(), |_, _| true);
+            self.block_drag_scroll.update(
+                logical,
+                None,
+                tilo_process_services::time::now(),
+                |_, _| true,
+            );
             return;
         }
 

@@ -97,7 +97,7 @@ impl LocationLabel {
         crate::window_toolbar::BarLabel::new(
             widget,
             text,
-            crate::kurbo::Rect::new(x, y, x + self.width, y + self.height),
+            tilo_ui_base::kurbo::Rect::new(x, y, x + self.width, y + self.height),
         )
     }
 }

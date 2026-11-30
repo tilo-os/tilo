@@ -40,7 +40,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     tilo_startup_metrics::init();
     let _startup_metrics = tilo_startup_metrics::ScopedDumper;
     tilo_startup_metrics::mark("greeter-main-start");
-    let _detached = ui::wake::WakeScope::enter_detached();
+    let _detached = tilo_process_services::wake::WakeScope::enter_detached();
     tracing_subscriber::fmt::init();
 
     if greeter::boot_screen::requested(std::env::args().skip(1)) {
@@ -103,7 +103,7 @@ pub fn main() -> Result<(), Box<dyn std::error::Error>> {
     // the kiosk gives this window.
     greeter::seat_input::start();
 
-    let wake_scope = ui::wake::WakeScope::new();
+    let wake_scope = tilo_process_services::wake::WakeScope::new();
     let _wake_entry = wake_scope.enter();
     // Slot the event loop populates once it starts; the greeter reads it to
     // spawn the background auth worker.

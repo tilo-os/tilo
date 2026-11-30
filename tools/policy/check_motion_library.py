@@ -109,7 +109,6 @@ SCANNED += (
     crate("tilo-ui-conversation"),
     crate("tilo-ui-keypad"),
     crate("tilo-ui-timeline"),
-    crate("tilo-ui-capture"),
     crate("tilo-ui-video"),
     crate("tilo-ui-secret"),
     crate("tilo-ui-search"),

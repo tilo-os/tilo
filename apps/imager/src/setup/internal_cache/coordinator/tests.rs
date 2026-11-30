@@ -630,7 +630,7 @@ fn wait(worker: &Worker, phase: Phase) -> Status {
             }
         }
         assert!(
-            ui::time::now() < deadline,
+            tilo_process_services::time::now() < deadline,
             "timeout waiting for {phase:?}: {:?}",
             m.status
         );
@@ -1014,7 +1014,7 @@ tilo_test_env::scenario! {
                     let t = worker.start(server.release(&bytes)).unwrap();
                     let deadline = tilo_test_env::hang_deadline();
                     while requested.load(Ordering::Acquire) < 2 {
-                        assert!(ui::time::now() < deadline);
+                        assert!(tilo_process_services::time::now() < deadline);
                         thread::sleep(Duration::from_millis(1));
                     }
                     worker.pause(&t).unwrap();
@@ -1069,7 +1069,7 @@ tilo_test_env::scenario! {
                     let deadline = tilo_test_env::hang_deadline();
                     let mut in_consumer = entered.0.lock().unwrap();
                     while !*in_consumer {
-                        let now = ui::time::now();
+                        let now = tilo_process_services::time::now();
                         assert!(now < deadline, "the worker never entered the consumer");
                         in_consumer = entered
                             .1
@@ -1164,7 +1164,7 @@ tilo_test_env::scenario! {
                     e.store(true, Ordering::Release);
                     let limit = tilo_test_env::hang_deadline();
                     while !cancel.signal().load(Ordering::Acquire) {
-                        if ui::time::now() > limit {
+                        if tilo_process_services::time::now() > limit {
                             return Err("consumer did not receive cancellation".into());
                         }
                         thread::yield_now();
@@ -1178,7 +1178,7 @@ tilo_test_env::scenario! {
                 worker.consume(&token).unwrap();
                 let deadline = tilo_test_env::hang_deadline();
                 while !entered.load(Ordering::Acquire) {
-                    assert!(ui::time::now() < deadline);
+                    assert!(tilo_process_services::time::now() < deadline);
                     thread::yield_now();
                 }
                 let shared = worker.shared.clone();

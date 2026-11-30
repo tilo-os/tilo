@@ -7,7 +7,7 @@
 //! as the person who asked: the host launches the app on the record when no
 //! window shows it and admits the open under that person's grants. A chip
 //! ([`ViewCx::reference`](super::ViewCx::reference), or [`LEAD`] on a
-//! painted [`ChipFace`](ui_core::widget::ChipFace)) is how a reference shows.
+//! painted [`ChipFace`](ui_app::widget::ChipFace)) is how a reference shows.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -16,8 +16,8 @@ use tilo_actions::InvocationUpdate;
 use tilo_actions::remote::{ActionCallError, InvokeArgument};
 use tilo_reference::ResourceRef;
 use tilo_ui_base::Arrival;
-use ui_core::widget::ChipLead;
-use ui_core::{InvocationCall, RemoteActions};
+use ui_app::widget::ChipLead;
+use ui_app::{InvocationCall, RemoteActions};
 
 /// Ask the host to open what `href`, a `tilo://open#…` address, names: the
 /// app that keeps that resource shows it, launched first when no window
@@ -120,13 +120,13 @@ impl Call {
 pub(crate) const OPEN: &str = tilo_actions::remote::APPLICATION_OPEN_ACTION;
 
 /// What leads a reference's label on its chip.
-pub const LEAD: ChipLead = ui_core::widget::REFERENCE_LEAD;
+pub const LEAD: ChipLead = ui_app::widget::REFERENCE_LEAD;
 
 /// The workspace this window is in, or why nothing opens from it.
 pub fn workspace() -> Result<String, String> {
     // A window hosted among others in one process (the browser) is in the
     // workspace its host put it in, not the process's.
-    if let Some(workspace) = ui_core::window_toolbar::workspace() {
+    if let Some(workspace) = ui_app::window_toolbar::workspace() {
         return Ok(workspace);
     }
     let workspace = ::collaboration::local_cluster_id();
@@ -250,7 +250,7 @@ impl Opener {
         &self,
         parent: Option<tilo_actions::InvocationId>,
         read: tilo_actions::remote::ResourceReadRequest,
-    ) -> ui_core::remote_actions::ResourceReadCall {
+    ) -> ui_app::remote_actions::ResourceReadCall {
         self.0
             .borrow_mut()
             .api
@@ -264,7 +264,7 @@ impl Opener {
     pub(crate) fn follow_resource(
         &self,
         read: tilo_actions::remote::ResourceReadRequest,
-    ) -> ui_core::FollowedRead {
+    ) -> ui_app::FollowedRead {
         self.0
             .borrow_mut()
             .api
@@ -279,7 +279,7 @@ impl Opener {
         target: tilo_actions::remote::RemoteActionTarget,
         argument: InvokeArgument,
         then: impl FnMut(&Arrival<InvocationUpdate, ActionCallError>) + Send + 'static,
-    ) -> ui_core::Followed {
+    ) -> ui_app::Followed {
         self.0
             .borrow_mut()
             .api

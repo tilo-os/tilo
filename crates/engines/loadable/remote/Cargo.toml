@@ -41,6 +41,7 @@ thin = [
 ]
 
 [dependencies]
+tilo-process-services = { version = "0.1.0", path = "../../../sdk/tilo-process-services", default-features = false }
 runtime-dylib = { path = "../../../sdk/runtime-dylib", optional = true }
 tilo-remote = { path = "../../tilo-remote", optional = true }
 # The shared terminal a session's grid is drawn from, and what a session's own store keeps.

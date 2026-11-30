@@ -130,10 +130,10 @@ fn a_writer_whose_window_vanished_stops_reading_as_typing_when_they_go_quiet_wit
         wait <= ui::presence::COMPOSING_LINGER,
         "it wakes within the time a quiet writer lingers: {wait:?}"
     );
-    let woke_at = ui::time::now() + wait;
-    ui::time::testing::with_monotonic_time(woke_at, || bo.settle());
+    let woke_at = tilo_process_services::time::now() + wait;
+    tilo_process_services::time::testing::with_monotonic_time(woke_at, || bo.settle());
     assert_eq!(
-        ui::time::testing::with_monotonic_time(woke_at, || says_typing(&mut bo)),
+        tilo_process_services::time::testing::with_monotonic_time(woke_at, || says_typing(&mut bo)),
         None,
         "at that wake Bo no longer reads Ada typing: {:?}",
         bo.shown()

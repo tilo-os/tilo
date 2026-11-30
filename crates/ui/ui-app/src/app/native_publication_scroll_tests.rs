@@ -157,7 +157,7 @@ fn connected_native_long_document_wheel_publication_probe() {
     );
     for sample in 0..10 {
         let before = offset.get();
-        let started = crate::time::now();
+        let started = tilo_process_services::time::now();
         assert!(app.surface_input(
             &region,
             tilo_ui_base::synthetic_input::mouse_wheel(0.0, wheel_step),
@@ -166,7 +166,7 @@ fn connected_native_long_document_wheel_publication_probe() {
         let input_ns = started.elapsed().as_nanos();
         assert!(offset.get().1 > before.1, "real native wheel moves content");
         scene.reset();
-        let started = crate::time::now();
+        let started = tilo_process_services::time::now();
         app.surface_frame(&region, &mut scene);
         eprintln!(
             "native-publication-wheel {}",
@@ -301,7 +301,7 @@ fn bound_scroll_app(
     while !app.published_action_history_ready() {
         app.poll_and_apply_collab_events();
         assert!(
-            crate::time::now() < deadline,
+            tilo_process_services::time::now() < deadline,
             "original bound history must actually reach its owner"
         );
         std::thread::yield_now();
@@ -327,7 +327,7 @@ impl ViewScrollFixture {
 
     fn new_as(view_only: bool, edit_on_wheel: bool, bound: bool) -> Self {
         tilo_ui_base::i18n::I18nManager::init("en-US");
-        let scope = crate::wake::WakeScope::new();
+        let scope = tilo_process_services::wake::WakeScope::new();
         let _entry = scope.enter();
         let paragraphs = std::env::var("TILO_NATIVE_SCROLL_PROBE_PARAGRAPHS")
             .map(|raw| raw.parse::<usize>().expect("integer paragraph count"))
@@ -403,7 +403,7 @@ impl ViewScrollFixture {
 
     fn wheel(&mut self) -> u128 {
         let before = self.offset.get().1;
-        let started = crate::time::now();
+        let started = tilo_process_services::time::now();
         assert!(self.app.surface_input(
             &self.region,
             tilo_ui_base::synthetic_input::mouse_wheel(
@@ -422,7 +422,7 @@ impl ViewScrollFixture {
 
     fn frame(&mut self) -> u128 {
         self.scene.reset();
-        let started = crate::time::now();
+        let started = tilo_process_services::time::now();
         self.app.surface_frame(&self.region, &mut self.scene);
         started.elapsed().as_nanos()
     }

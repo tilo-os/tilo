@@ -11,8 +11,8 @@
 
 use std::collections::HashMap;
 
-use crate::time::{Duration, Instant};
 use taffy::{NodeId, TaffyTree};
+use tilo_process_services::time::{Duration, Instant};
 use vello::kurbo::{Point, Rect, RoundedRect, Stroke};
 use winit::event::WindowEvent;
 
@@ -438,7 +438,10 @@ impl Decorator for DropTarget {
             // A drag that has just come over the target rests on it from now: the moment it has
             // rested long enough is the deadline the loop wakes the target at. A drag that has
             // gone takes the deadline with it.
-            self.spring_at = self.hovered.as_ref().map(|_| crate::time::now() + SPRING);
+            self.spring_at = self
+                .hovered
+                .as_ref()
+                .map(|_| tilo_process_services::time::now() + SPRING);
             self.dirty = true;
             changed = true;
         }

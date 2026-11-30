@@ -516,7 +516,7 @@ fn places_open_in_the_light_turns_dark_whole_when_the_session_says_so() {
             None,
         );
         harness.app_mut().test_deliver_host_message(message);
-        harness.settle_for_capture(ui::time::Duration::from_millis(600));
+        harness.settle_for_capture(tilo_process_services::time::Duration::from_millis(600));
     };
     tell(harness, &ui::Theme::light());
     let places = pick(harness, "Places");
@@ -566,7 +566,7 @@ fn a_window_told_reduce_transparency_samples_no_backdrop() {
             &window, &theme, None,
         );
         harness.app_mut().test_deliver_host_message(told);
-        harness.settle_for_capture(ui::time::Duration::from_millis(600));
+        harness.settle_for_capture(tilo_process_services::time::Duration::from_millis(600));
         let (width, height) = harness.device_size();
         let mut renderer = tilo_ui_base::offscreen::OffscreenRenderer::new(width, height);
         drop(harness.render_rgba_with(&mut renderer, ui::vello::peniko::Color::WHITE));

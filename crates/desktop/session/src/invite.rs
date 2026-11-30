@@ -176,7 +176,8 @@ pub fn pending(
 /// each counted up so a link never reads as spent early.
 #[must_use]
 pub fn lasting(expires_at_ns: u64) -> String {
-    let secs = expires_at_ns.saturating_sub(ui::time::unix_now_ns()) / 1_000_000_000;
+    let secs =
+        expires_at_ns.saturating_sub(tilo_process_services::time::unix_now_ns()) / 1_000_000_000;
     let minutes = secs.div_ceil(60).max(1);
     let (key, name, count) = if minutes < 60 {
         ("invite-lasting-minutes", "minutes", minutes)
@@ -761,7 +762,7 @@ mod tests {
 
     #[test]
     fn how_long_a_link_works_reads_as_a_sentence() {
-        let now = ui::time::unix_now_ns();
+        let now = tilo_process_services::time::unix_now_ns();
         // A few seconds pass between making a link and reading it: the count goes up, never down.
         let at = |secs: u64| now.saturating_add(secs.saturating_mul(1_000_000_000));
         assert_eq!(lasting(at(60 * 60 - 5)), "Works for the next hour.");

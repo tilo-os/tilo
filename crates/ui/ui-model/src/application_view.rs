@@ -149,10 +149,9 @@ impl SavedInstanceView {
     /// nothing: the window opens as the app opens a window on nothing.
     #[must_use]
     pub fn shown(&self) -> Option<&Path> {
-        self.shows
-            .as_deref()
-            .map(Path::new)
-            .filter(|path| path.exists() || tilo_ui::portal::is_document_reference(path))
+        self.shows.as_deref().map(Path::new).filter(|path| {
+            path.exists() || tilo_process_services::portal::is_document_reference(path)
+        })
     }
 
     pub(crate) fn validate(&self) -> Result<(), ThawError> {
@@ -521,7 +520,7 @@ impl InstanceViewStore {
             return Ok(());
         };
         if let Some((written, heads)) = &mut kept.writing {
-            match written(tilo_ui::time::Duration::ZERO) {
+            match written(tilo_process_services::time::Duration::ZERO) {
                 None => return Ok(()),
                 Some(Ok(())) => kept.stored = Some(std::mem::take(heads)),
                 Some(Err(error)) if !save => {

@@ -7,7 +7,7 @@
 
 use std::collections::BTreeSet;
 
-use ui::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 
 use super::history::{HistoryRow, group_key, history_rows};
 use super::model::{ContinuityNotificationId, MAX_HISTORY, MAX_NOTIFICATIONS, Notification};
@@ -342,7 +342,7 @@ mod tests {
         phase expiry_takes_only_elapsed_banners;
         {
             let mut log = NotificationLog::default();
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             let quick = Notification::numbered("quick", "").with_dismiss_after(Duration::from_millis(50));
             let slow = Notification::numbered("slow", "");
             let shown = [quick.id, slow.id];
@@ -359,7 +359,7 @@ mod tests {
         // outlives its dismiss window; letting go of it leaves a moment before it leaves.
         {
             let mut log = NotificationLog::default();
-            let t0 = ui::time::now();
+            let t0 = tilo_process_services::time::now();
             let at = |ms| t0 + Duration::from_millis(ms);
             let seen = Notification::numbered("seen", "");
             let unseen = Notification::numbered("unseen", "");
@@ -395,7 +395,7 @@ mod tests {
         phase clear_undo_restores_exact_order_before_new_arrivals;
         {
             let mut log = NotificationLog::default();
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             log.retain(Notification::numbered("first", "one"));
             log.retain(Notification::numbered("second", "two"));
             assert!(log.clear_history(now));
@@ -408,7 +408,7 @@ mod tests {
         phase a_clear_stays_reversible_for_eight_seconds;
         {
             let mut log = NotificationLog::default();
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             log.retain(Notification::numbered("one", "body"));
             assert!(log.clear_history(now));
             assert!(!log.expire_clear(now + Duration::from_secs(7)));
@@ -421,7 +421,7 @@ mod tests {
         phase a_second_clear_extends_one_recoverable_snapshot;
         {
             let mut log = NotificationLog::default();
-            let now = ui::time::now();
+            let now = tilo_process_services::time::now();
             log.retain(Notification::numbered("before", "body"));
             assert!(log.clear_history(now));
             log.retain(Notification::numbered("during", "body"));

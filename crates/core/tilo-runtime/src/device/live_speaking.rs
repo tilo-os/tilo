@@ -685,7 +685,7 @@ impl RunVoice {
         (agent, person): (&str, &str),
         name: &str,
     ) -> Arc<Self> {
-        let (r, g, b) = ui::presence::member_color(&MemberId::agent(agent, person));
+        let (r, g, b) = tilo_ui_base::presence::member_color(&MemberId::agent(agent, person));
         let voice = Arc::new(Self {
             live: Arc::downgrade(live),
             workspace: workspace.to_owned(),
@@ -695,7 +695,7 @@ impl RunVoice {
             colour: [r, g, b],
             ended: AtomicBool::new(false),
         });
-        voice.say(ui::step::lines::waiting());
+        voice.say(tilo_ui_base::step::lines::waiting());
         voice
     }
 
@@ -710,7 +710,7 @@ impl RunVoice {
         };
         let face = tilo_session_client::presence::view(
             0,
-            ui::time::unix_now_ms(),
+            tilo_process_services::time::unix_now_ms(),
             &self.name,
             self.colour,
             Some(doing),

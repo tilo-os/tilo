@@ -51,13 +51,13 @@ pub fn run(_args: &[String]) {
     // one full frame: the same sync → build_layout → apply_layout → draw the
     // live app runs, timed into the profiler exactly as `App` times it.
     for _ in 0..frames {
-        let t = tilo_ui::time::now();
+        let t = tilo_process_services::time::now();
         root.sync(&state.doc, &state.root);
         prof.record(Pass::Sync, t.elapsed());
 
         // build_layout = widget-tree build + the taffy solve (one pass, as in
         // `App`'s RedrawRequested handler).
-        let t = tilo_ui::time::now();
+        let t = tilo_process_services::time::now();
         let mut taffy = TaffyTree::<()>::new();
         let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
         let node = root.build_layout(&mut taffy, &theme, &mut node_map);
@@ -86,11 +86,11 @@ pub fn run(_args: &[String]) {
         }
         prof.record(Pass::BuildLayout, t.elapsed());
 
-        let t = tilo_ui::time::now();
+        let t = tilo_process_services::time::now();
         root.apply_layout(&taffy, node, Point::ZERO);
         prof.record(Pass::ApplyLayout, t.elapsed());
 
-        let t = tilo_ui::time::now();
+        let t = tilo_process_services::time::now();
         scene.reset();
         root.draw_child(
             &mut scene,

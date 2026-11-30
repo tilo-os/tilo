@@ -1437,12 +1437,12 @@ fn what_stands_behind_an_open_sheet_never_takes_its_input() {
 /// the entrance; a key opens it at once.
 #[test]
 fn a_dialog_arrives_from_its_centre_and_a_rebuilt_one_does_not_replay_it() {
-    use tilo_ui_app::time::testing::with_monotonic_time;
+    use tilo_process_services::time::testing::with_monotonic_time;
     use tilo_ui_base::motion::note_source;
     use tilo_ui_base::tokens::MotionSource;
     let theme = Theme::dark();
-    let t0 = tilo_ui_app::time::now();
-    let at = |ms: u64| t0 + tilo_ui_app::time::Duration::from_millis(ms);
+    let t0 = tilo_process_services::time::now();
+    let at = |ms: u64| t0 + tilo_process_services::time::Duration::from_millis(ms);
 
     let (mut built, _) = with_monotonic_time(t0, || laid_out_counting(true));
     with_monotonic_time(t0, || {
@@ -1510,8 +1510,8 @@ fn a_dialog_arrives_from_its_centre_and_a_rebuilt_one_does_not_replay_it() {
 fn a_shared_appearance_arrives_once_and_leaves_until_it_is_gone() {
     use tilo_ui_base::{motion::Appearance, motion::note_source};
     let theme = Theme::dark();
-    let t0 = tilo_ui_app::time::now();
-    let at = |ms: u64| t0 + tilo_ui_app::time::Duration::from_millis(ms);
+    let t0 = tilo_process_services::time::now();
+    let at = |ms: u64| t0 + tilo_process_services::time::Duration::from_millis(ms);
     let appearance = Appearance::shared();
     let build = |open: bool| {
         ModalDialog::new("Settings", tilo_ui_app::testing::TestLeaf::auto())
@@ -1569,8 +1569,8 @@ fn a_shared_appearance_arrives_once_and_leaves_until_it_is_gone() {
 #[test]
 fn a_dialog_moves_on_the_motion_the_person_allows() {
     let theme = Theme::dark().with_reduce_motion(true);
-    let t0 = tilo_ui_app::time::now();
-    let at = |ms: u64| t0 + tilo_ui_app::time::Duration::from_millis(ms);
+    let t0 = tilo_process_services::time::now();
+    let at = |ms: u64| t0 + tilo_process_services::time::Duration::from_millis(ms);
     let mut d = ModalDialog::new("Settings", tilo_ui_app::testing::TestLeaf::auto());
     with_monotonic_time(t0, || {
         d.set_open(true);

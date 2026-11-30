@@ -26,8 +26,8 @@ fn bound_editor(focus: bool) -> BlockEditor {
 
 #[test]
 fn the_box_the_view_opens_for_editing_takes_the_keyboard() {
-    let (services, _recorder) = ui::process::ProcessServices::recording();
-    let _host = ui::process::enter(&services);
+    let (services, _recorder) = tilo_process_services::process::ProcessServices::recording();
+    let _host = tilo_process_services::process::enter(&services);
     let mut opened = bound_editor(true);
     assert_eq!(
         opened.take_focus_request().as_deref(),

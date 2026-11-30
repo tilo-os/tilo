@@ -24,11 +24,11 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tilo_ui_base::num::f32_of_f64;
 
-use tilo_ui::vello::kurbo::{Affine, Rect};
-use tilo_ui::vello::peniko::ImageData;
 use tilo_wet_media::{
     Canvas, Heightfield, LayerPainter, MediumEngine, Painted, Rgb, Settings, Texture, windowed,
 };
+use vello::kurbo::{Affine, Rect};
+use vello::peniko::ImageData;
 
 /// A tile's side, in cells of its level.
 pub const TILE: usize = 256; // a simulation unit, not on-screen spacing

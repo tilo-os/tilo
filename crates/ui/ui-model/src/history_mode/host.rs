@@ -1427,7 +1427,7 @@ impl HistoryHost {
             .as_ref()
             .is_some_and(HistoryController::has_live_updates);
         let mut changed = std::mem::take(&mut self.toolbar_dirty);
-        let started = tilo_ui::time::now();
+        let started = tilo_process_services::time::now();
         let mut opening = false;
         if self.open_requested.replace(false) {
             self.open = !self.open;
@@ -1585,7 +1585,7 @@ impl HistoryHost {
                 "HISTORY-OPEN listed={} earlier={} ms={}",
                 self.timeline.entries().len(),
                 self.listing.has_earlier(),
-                tilo_ui::time::now()
+                tilo_process_services::time::now()
                     .saturating_duration_since(started)
                     .as_millis()
             );
@@ -2065,7 +2065,10 @@ impl HistoryHost {
                 self.timeline.summary_of(newest).to_owned()
             };
             footer = footer.push(Box::new(Text::new(&summary).strong()));
-            let when = crate::widget::format_relative_time(newest.timestamp, tilo_ui::time::wall());
+            let when = crate::widget::format_relative_time(
+                newest.timestamp,
+                tilo_process_services::time::wall(),
+            );
             footer = footer.push(Box::new(
                 Row::new()
                     .with_gap(12.0)

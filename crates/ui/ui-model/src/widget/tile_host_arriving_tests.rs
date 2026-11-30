@@ -1,6 +1,6 @@
 use super::tests::{paint, starting_host};
 use super::*;
-use tilo_ui::time::testing::with_monotonic_time;
+use tilo_process_services::time::testing::with_monotonic_time;
 use tilo_ui_base::widget::SkeletonShape;
 use tilo_ui_base::{arriving::Source, arriving::Step};
 use vello::kurbo::Rect;
@@ -9,7 +9,7 @@ use vello::kurbo::Rect;
 fn an_app_whose_code_arrives_goes_on_with_the_arrival_its_window_showed() {
     let theme = Theme::default();
     let rect = Rect::new(50.0, 50.0, 150.0, 150.0);
-    let t0 = tilo_ui::time::now();
+    let t0 = tilo_process_services::time::now();
     let at = |ms: u64| t0 + Duration::from_millis(ms);
     let mut waiting = with_monotonic_time(t0, || {
         TileHost::new(TileContent::Arriving).arriving_from(Source::Remote)
@@ -35,7 +35,7 @@ fn an_app_whose_code_arrives_goes_on_with_the_arrival_its_window_showed() {
         );
     });
 
-    let t1 = tilo_ui::time::now();
+    let t1 = tilo_process_services::time::now();
     let unseen = with_monotonic_time(t1, || TileHost::new(TileContent::Arriving));
     let soon = t1 + Duration::from_millis(5);
     let (mut quick, _) = with_monotonic_time(soon, || starting_host(true));
@@ -84,7 +84,7 @@ impl crate::widget::AppWidget for Declaring {
 #[test]
 fn a_window_whose_app_declared_its_shape_shows_it_before_the_code_is_in() {
     let theme = Theme::default();
-    let t0 = tilo_ui::time::now();
+    let t0 = tilo_process_services::time::now();
     let at = |ms: u64| t0 + Duration::from_millis(ms);
     let painted = |shows: Option<SkeletonShape>| {
         let mut host = with_monotonic_time(t0, || {
@@ -121,7 +121,7 @@ fn a_window_whose_app_declared_its_shape_shows_it_before_the_code_is_in() {
 #[test]
 fn a_window_whose_app_has_not_drawn_yet_shows_what_its_manifest_declared() {
     let theme = Theme::default();
-    let t0 = tilo_ui::time::now();
+    let t0 = tilo_process_services::time::now();
     let at = |ms: u64| t0 + Duration::from_millis(ms);
     // The app is built (`TileContent::App`), but its first frame is not
     // drawn: `Declaring(None)` declares nothing of its own, so the window
@@ -152,7 +152,7 @@ fn a_window_whose_app_has_not_drawn_yet_shows_what_its_manifest_declared() {
         "the declared page stands in until the app draws: {ground} -> {skeleton}"
     );
     // And an app that declares its own shape keeps it, whatever the manifest said.
-    let t1 = tilo_ui::time::now();
+    let t1 = tilo_process_services::time::now();
     let mut own = with_monotonic_time(t1, || {
         TileHost::new(TileContent::App(Box::new(Declaring(Some(
             SkeletonShape::Text { lines: 3 },

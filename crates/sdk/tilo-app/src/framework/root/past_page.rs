@@ -7,7 +7,7 @@
 use super::ResourceRoot;
 use super::read::{offer_document_reads, offer_item_reads};
 use super::{ResourceSpec, offer_item_open};
-use ui_core::automerge::AutoCommit;
+use ui_app::automerge::AutoCommit;
 
 impl ResourceRoot {
     /// The items of each collection past the page the published tree

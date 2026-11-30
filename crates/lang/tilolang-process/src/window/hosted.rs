@@ -112,7 +112,7 @@ struct Watch {
     gone: Arc<std::sync::atomic::AtomicBool>,
     resume: std::sync::mpsc::Sender<()>,
     /// What the thread wakes: the component running the window.
-    wake: Arc<Mutex<ui::wake::WakeHandle>>,
+    wake: Arc<Mutex<tilo_process_services::wake::WakeHandle>>,
     /// Closed when the window goes: the thread stops waiting on the connection, and lets go of
     /// the descriptor it holds, so the instance sees its window close and ends.
     #[cfg(unix)]
@@ -128,7 +128,10 @@ struct Watch {
 
 impl Watch {
     #[cfg(unix)]
-    fn start(fd: OwnedFd, wake: Arc<Mutex<ui::wake::WakeHandle>>) -> Option<Self> {
+    fn start(
+        fd: OwnedFd,
+        wake: Arc<Mutex<tilo_process_services::wake::WakeHandle>>,
+    ) -> Option<Self> {
         let signalled = Arc::new(Woken::default());
         let (resume, resumed) = std::sync::mpsc::channel::<()>();
         let flag = Arc::clone(&signalled);
@@ -199,7 +202,10 @@ impl Watch {
     }
 
     #[cfg(windows)]
-    fn start(pipe: tilo_socket::Stream, wake: Arc<Mutex<ui::wake::WakeHandle>>) -> Option<Self> {
+    fn start(
+        pipe: tilo_socket::Stream,
+        wake: Arc<Mutex<tilo_process_services::wake::WakeHandle>>,
+    ) -> Option<Self> {
         use std::os::windows::io::{AsHandle as _, FromRawHandle as _};
         let signalled = Arc::new(Woken::default());
         let (resume, resumed) = std::sync::mpsc::channel::<()>();
@@ -278,7 +284,7 @@ impl Watch {
     /// Wake the component running the window from now on: the one whose pass this is, when it
     /// is another than the one the watch wakes.
     fn follow(&self) {
-        let running = ui::wake::WakeHandle::new();
+        let running = tilo_process_services::wake::WakeHandle::new();
         // A pass outside any component's scope names none to wake.
         if !running.same_open_scope(&running) {
             return;
@@ -766,15 +772,17 @@ impl HostedWindow {
             return false;
         };
         let Some((patch, presses)) =
-            ui::window_link::take_patch(instance, ui::wake::WakeHandle::new())
+            ui::window_link::take_patch(instance, tilo_process_services::wake::WakeHandle::new())
         else {
             return false;
         };
         match patch_connection(patch) {
             Ok(channel) => {
                 tilo_startup_metrics::mark("tilolang-patch-connected");
-                let connected =
-                    self.take_channel(channel, Arc::new(Mutex::new(ui::wake::WakeHandle::new())));
+                let connected = self.take_channel(
+                    channel,
+                    Arc::new(Mutex::new(tilo_process_services::wake::WakeHandle::new())),
+                );
                 // The device signs each press of the person at the window, and only theirs: a
                 // window an agent works presses for the agent, so none of its presses is signed.
                 if let Some(presses) = presses.filter(|_| !self.visitor) {
@@ -794,7 +802,10 @@ impl HostedWindow {
     #[must_use]
     pub fn over(channel: PatchConnection) -> Self {
         let mut window = Self::unconnected();
-        window.take_channel(channel, Arc::new(Mutex::new(ui::wake::WakeHandle::new())));
+        window.take_channel(
+            channel,
+            Arc::new(Mutex::new(tilo_process_services::wake::WakeHandle::new())),
+        );
         window
     }
 
@@ -870,11 +881,11 @@ impl HostedWindow {
     /// What wakes a window whose instance runs in this process: the window's handle, what the
     /// host marks, and the waker the host is handed, which does both.
     fn wakes() -> (
-        Arc<Mutex<ui::wake::WakeHandle>>,
+        Arc<Mutex<tilo_process_services::wake::WakeHandle>>,
         Arc<Woken>,
         tilolang_tilo::background::Waker,
     ) {
-        let wake = Arc::new(Mutex::new(ui::wake::WakeHandle::new()));
+        let wake = Arc::new(Mutex::new(tilo_process_services::wake::WakeHandle::new()));
         let woken = Arc::new(Woken::default());
         let waking = Arc::clone(&wake);
         let waker = woken.waker_and(move || {
@@ -892,7 +903,11 @@ impl HostedWindow {
     fn running(
         host: TilolangProcess,
         channel: PatchConnection,
-        (app, wake, woken): (String, Arc<Mutex<ui::wake::WakeHandle>>, Arc<Woken>),
+        (app, wake, woken): (
+            String,
+            Arc<Mutex<tilo_process_services::wake::WakeHandle>>,
+            Arc<Woken>,
+        ),
         identity: Option<runtime_portal::process_link::Descriptor>,
     ) -> Self {
         let mut window = Self::unconnected();
@@ -1025,7 +1040,7 @@ impl HostedWindow {
     fn take_channel(
         &mut self,
         channel: PatchConnection,
-        wake: Arc<Mutex<ui::wake::WakeHandle>>,
+        wake: Arc<Mutex<tilo_process_services::wake::WakeHandle>>,
     ) -> bool {
         match crate::patch_transport(channel) {
             Ok((transport, watched)) => {
@@ -1594,12 +1609,12 @@ impl ui::widget::Decorator for HostedWindow {
             || self.content().has_pending_visual_work()
     }
 
-    fn next_wake_deadline(&self) -> Option<ui::time::Instant> {
+    fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
         let host = self
             .in_process
             .as_ref()
             .and_then(|running| running.host.wakes_in())
-            .and_then(|wait| ui::time::now().checked_add(wait));
+            .and_then(|wait| tilo_process_services::time::now().checked_add(wait));
         match (host, self.content().next_wake_deadline()) {
             (Some(host), Some(content)) => Some(host.min(content)),
             (host, content) => host.or(content),

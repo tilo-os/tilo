@@ -5,7 +5,7 @@ use tilo_resource::{self, Availability, Effect, Id, Invoke, Keyed, Model, resour
 
 use crate::model::{InstallProfile, RecentSource, Source};
 
-tilo_ui_base::embedded_catalog!(pub(crate) static CATALOG, ["de-DE"]);
+ui::embedded_catalog!(pub(crate) static CATALOG, ["de-DE"]);
 
 /// The reviewed image, the images reviewed before it and the install
 /// profile: everything the imager keeps in its document.
@@ -715,11 +715,11 @@ mod tests {
             let directory = tempfile::tempdir().unwrap();
             let image = directory.path().join("plain.iso");
             std::fs::write(&image, b"an image for the chooser test").unwrap();
-            let (services, recorder) = ui::process::ProcessServices::recording();
-            let _host = ui::process::enter(&services);
+            let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+            let _host = tilo_process_services::process::enter(&services);
             let mut app = crate::app::sample_host();
-            recorder.respond_to_open_file(ui::portal::OpenFileOutcome::Opened(
-                ui::portal::OpenedFile::at(std::fs::File::open(&image).unwrap(), &image),
+            recorder.respond_to_open_file(tilo_process_services::portal::OpenFileOutcome::Opened(
+                tilo_process_services::portal::OpenedFile::at(std::fs::File::open(&image).unwrap(), &image),
             ));
             app.effect(&ImagerEffect::ChooseImage).unwrap();
             app.settle();
@@ -755,19 +755,19 @@ mod tests {
                 app.with_widget(|wizard: &mut ImagerApp| wizard.brought_folders_for_test())
                     .expect("the hosted wizard")
             };
-            let (services, recorder) = ui::process::ProcessServices::recording();
-            let _host = ui::process::enter(&services);
+            let (services, recorder) = tilo_process_services::process::ProcessServices::recording();
+            let _host = tilo_process_services::process::enter(&services);
             let mut app = crate::app::sample_host();
 
             // The system's chooser picks one, which joins the folders to bring.
-            recorder.respond_to_pick(ui::portal::PortalOutcome::Opened(documents.clone()));
+            recorder.respond_to_pick(tilo_process_services::portal::PortalOutcome::Opened(documents.clone()));
             app.effect(&ImagerEffect::BringFolder).unwrap();
             app.settle();
             let asked = recorder.pick_requests();
             assert_eq!(asked[0].title(), "Choose a folder to bring along");
             assert_eq!(brought(&mut app), [documents.clone()]);
             // Cancelled, it changes nothing.
-            recorder.respond_to_pick(ui::portal::PortalOutcome::Cancelled);
+            recorder.respond_to_pick(tilo_process_services::portal::PortalOutcome::Cancelled);
             app.effect(&ImagerEffect::BringFolder).unwrap();
             app.settle();
             assert_eq!(brought(&mut app), [documents.clone()]);

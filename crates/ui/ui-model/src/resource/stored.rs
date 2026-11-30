@@ -61,7 +61,7 @@ impl StoredResource {
     /// Wake the window `reader` belongs to whenever another replica's change
     /// to the records kept with this one arrives
     /// ([`ResourceStore::wake_on_arrival`]).
-    pub fn wake_on_arrival(&self, reader: tilo_ui::WakeHandle) {
+    pub fn wake_on_arrival(&self, reader: tilo_process_services::wake::WakeHandle) {
         self.store.wake_on_arrival(reader);
     }
 

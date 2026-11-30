@@ -1523,6 +1523,8 @@ pub mod test_support {
     use tilo_ui_base::tokens::*;
     use tilo_ui_base::widget::*;
     use tilo_ui_controls::testing::*;
+    use vello::Scene;
+    use vello::kurbo::{Affine, Point, Rect};
     use winit::event::*;
     use winit::keyboard::*;
     pub fn moved(at: Point) -> WindowEvent {

@@ -30,7 +30,7 @@ impl LiveSession {
     pub fn new(live: Arc<Live>) -> Self {
         // What the window drawing this grid wakes when the shell prints: the handle is this
         // frame's, so output reaches the window without waiting for the next input.
-        let wake = ui::WakeHandle::new();
+        let wake = tilo_process_services::wake::WakeHandle::new();
         if wake.is_active() && !wake.is_detached() {
             live.set_wake(Arc::new(move || wake.wake()));
         }

@@ -14,9 +14,9 @@ use tilo_ui_base::paint::PaintCtx;
 use tilo_ui_base::presence::PresenceCtx;
 use tilo_ui_base::{widget::Element, widget::Widget};
 use tilo_ui_window_widgets::Embedded;
-use ui_core::vello::kurbo::Rect;
-use ui_core::widget::Column;
-use ui_core::winit::event::WindowEvent;
+use ui_app::vello::kurbo::Rect;
+use ui_app::widget::Column;
+use ui_app::winit::event::WindowEvent;
 
 /// Where a part's widgets leave the actions they ask for.
 pub type Asked<A> = Rc<RefCell<Vec<A>>>;
@@ -127,8 +127,8 @@ impl<W: Widget + 'static> Placed<W> {
         );
     }
 
-    pub fn tooltip_at(&self, point: ui_core::vello::kurbo::Point) -> Option<String> {
-        fn find(widget: &dyn Widget, point: ui_core::vello::kurbo::Point) -> Option<String> {
+    pub fn tooltip_at(&self, point: ui_app::vello::kurbo::Point) -> Option<String> {
+        fn find(widget: &dyn Widget, point: ui_app::vello::kurbo::Point) -> Option<String> {
             for child in widget.children() {
                 if let Some(found) = find(child, point) {
                     return Some(found);

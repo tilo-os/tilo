@@ -112,7 +112,7 @@ fn a_slide_change_while_presenting_cross_fades_between_the_two_pages() {
     // Once the fade has played, the slide that came stands on its own.
     window
         .harness
-        .settle_for_capture(ui::time::Duration::from_secs(2));
+        .settle_for_capture(tilo_process_services::time::Duration::from_secs(2));
     settle(&mut window);
     assert_ne!(
         pages_in_the_stage(window.harness.root_widget()),

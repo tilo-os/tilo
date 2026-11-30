@@ -19,7 +19,7 @@ pub use coach::{Coach, Current, Phase, Timing};
 pub use component::{ControlHints, ControlHintsProps};
 pub use layer::{HintLayer, HintLook, HintPlace};
 
-use crate::time::Duration;
+use tilo_process_services::time::Duration;
 
 /// One control hint, as data.
 #[derive(Debug)]

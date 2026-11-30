@@ -34,10 +34,10 @@ use winit::keyboard::*;
 fn an_agent_chooses_a_widgets_own_action_from_its_row() {
     // Motion reads at its end: this test checks the resting frame.
     let _settled = tilo_ui_base::motion::testing::settled();
-    use tilo_ui_app::clipboard::{ClipboardBackend as _, ClipboardTarget, InProcessClipboard};
+    use tilo_process_services::clipboard::{ClipboardBackend as _, ClipboardTarget, InProcessClipboard};
     let clipboard = std::sync::Arc::new(InProcessClipboard::default());
-    let services = tilo_ui_app::process::ProcessServices::null().with_clipboard(clipboard.clone());
-    tilo_ui_app::process::scoped(&services, || {
+    let services = tilo_process_services::process::ProcessServices::null().with_clipboard(clipboard.clone());
+    tilo_process_services::process::scoped(&services, || {
         let area = ContextMenuArea::new(
             Box::new(
                 tilo_ui_input_widgets::Link::new("https://example.org/page").with_label("The page"),
@@ -293,10 +293,10 @@ fn the_keyboard_opens_the_menu_under_the_focused_row() {
 fn a_link_under_the_pointer_offers_its_copy_beside_the_owners_rows() {
     // Motion reads at its end: this test checks the resting frame.
     let _settled = tilo_ui_base::motion::testing::settled();
-    use tilo_ui_app::clipboard::{ClipboardBackend as _, ClipboardTarget, InProcessClipboard};
+    use tilo_process_services::clipboard::{ClipboardBackend as _, ClipboardTarget, InProcessClipboard};
     let clipboard = std::sync::Arc::new(InProcessClipboard::default());
-    let services = tilo_ui_app::process::ProcessServices::null().with_clipboard(clipboard.clone());
-    tilo_ui_app::process::scoped(&services, || {
+    let services = tilo_process_services::process::ProcessServices::null().with_clipboard(clipboard.clone());
+    tilo_process_services::process::scoped(&services, || {
         let area = ContextMenuArea::new(
             Box::new(
                 tilo_ui_input_widgets::Link::new("https://example.org/page").with_label("The page"),

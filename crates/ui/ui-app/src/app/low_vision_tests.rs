@@ -99,9 +99,9 @@ tilo_test_env::scenario! {
             a.theme.border_focus,
             a.theme.tokens.colors.intent.accent_ink
         );
-        let ring = crate::color::Oklch::from_color(a.theme.border_focus).h;
+        let ring = tilo_ui_base::color::Oklch::from_color(a.theme.border_focus).h;
         let violet =
-            crate::color::Oklch::from_color(a.theme.tokens.colors.presence.hue(PresenceHue::Violet)).h;
+            tilo_ui_base::color::Oklch::from_color(a.theme.tokens.colors.presence.hue(PresenceHue::Violet)).h;
         let d = (ring - violet).rem_euclid(360.0);
         assert!(
             d.min(360.0 - d) <= 15.0,
@@ -209,7 +209,7 @@ impl crate::app::surface::AppSurface for Window {
 
 #[cfg(feature = "native")]
 fn frame(app: &mut App) -> crate::app::surface::SurfaceDamage {
-    let mut scene = crate::vello::Scene::new();
+    let mut scene = tilo_ui_base::vello::Scene::new();
     let mut damage = crate::app::surface::SurfaceDamage::default();
     app.surface_frame_with_damage(&Window, &mut scene, &mut damage);
     damage

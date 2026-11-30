@@ -641,7 +641,7 @@ impl Roster {
                 people: notice.people,
                 names,
                 seen: notice.seen,
-                at: ui::time::now(),
+                at: tilo_process_services::time::now(),
             });
     }
 
@@ -655,7 +655,7 @@ impl Roster {
                     .collect(),
                 names: people.iter().map(|(_, name)| name.clone()).collect(),
                 seen: None,
-                at: ui::time::now(),
+                at: tilo_process_services::time::now(),
             });
     }
 
@@ -701,7 +701,7 @@ impl Roster {
             *self.wave_notice.borrow_mut() =
                 Some(tilo_session_core::desktop::host::chrome::WaveNotice {
                     from: last.name.clone(),
-                    at: ui::time::now(),
+                    at: tilo_process_services::time::now(),
                 });
         }
     }

@@ -22,11 +22,11 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{
     widget::AppModel, widget::Edits, widget::ModelPath, widget::TaffyTreeExt as _, widget::Widget,
 };
-use ui_core::automerge::{AutoCommit, ObjId};
-use ui_core::taffy::{NodeId, Style, TaffyTree};
-use ui_core::vello::kurbo::{Point, Rect};
-use ui_core::widget::resources::PublishesResources;
-use ui_core::{widget::AppKind, widget::AppWidget, widget::IconDescriptor};
+use ui_app::automerge::{AutoCommit, ObjId};
+use ui_app::taffy::{NodeId, Style, TaffyTree};
+use ui_app::vello::kurbo::{Point, Rect};
+use ui_app::widget::resources::PublishesResources;
+use ui_app::{widget::AppKind, widget::AppWidget, widget::IconDescriptor};
 
 /// One invocation the API admitted, for the host to run.
 #[derive(Debug)]
@@ -134,7 +134,7 @@ impl Widget for HostedActions {
     ) -> NodeId {
         taffy.widget_leaf(
             Style {
-                display: ui_core::taffy::Display::None,
+                display: ui_app::taffy::Display::None,
                 ..Style::default()
             },
             node_map,
@@ -205,7 +205,7 @@ impl ResourceOperations for HostedActions {
             .push_back(HostedInvocation {
                 invocation: request.invocation,
                 payload: request.payload.to_vec(),
-                invoker: ui_core::invocation_scope::current_invoker(),
+                invoker: ui_app::invocation_scope::current_invoker(),
             });
         let wake = self.link.shared.asked_wake.borrow().clone();
         if let Some(wake) = wake {

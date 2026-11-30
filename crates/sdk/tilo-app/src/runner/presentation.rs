@@ -8,8 +8,8 @@ use tilo_resource::Resource;
 use tilo_ui_base::presence::PresenceCtx;
 use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::{Theme, text_render::TextRenderer};
-use ui_core::automerge::AutoCommit;
-use ui_core::vello::{
+use ui_app::automerge::AutoCommit;
+use ui_app::vello::{
     Scene,
     kurbo::{Affine, Rect},
     peniko::Color,
@@ -170,15 +170,15 @@ impl Presentation {
             let draw = self
                 .past
                 .ok_or_else(|| "this view cannot show another version".to_owned())?;
-            let heads = ui_core::history_source::steps::resolve(doc, version)?;
+            let heads = ui_app::history_source::steps::resolve(doc, version)?;
             let past = doc
                 .clone()
                 .fork_at(&heads)
                 .map_err(|error| format!("version {version} is not in this document: {error}"))?;
-            let bounds = ui_core::vello::kurbo::Rect::new(0.0, 0.0, rect.width(), rect.height());
+            let bounds = ui_app::vello::kurbo::Rect::new(0.0, 0.0, rect.width(), rect.height());
             let transform = Affine::scale(scale);
             scene.fill(
-                ui_core::vello::peniko::Fill::NonZero,
+                ui_app::vello::peniko::Fill::NonZero,
                 transform,
                 ground,
                 None,
@@ -189,7 +189,7 @@ impl Presentation {
         } else {
             let transform = Affine::translate((-rect.x0, -rect.y0)).then_scale(scale);
             scene.fill(
-                ui_core::vello::peniko::Fill::NonZero,
+                ui_app::vello::peniko::Fill::NonZero,
                 transform,
                 ground,
                 None,
@@ -208,7 +208,7 @@ impl Presentation {
         // adapter (a confined app worker, a machine with no GPU), on the CPU.
         let rgba = tilo_ui_base::offscreen::render_picture(&scene, width, height, ground)?;
         let png =
-            ui_core::png::encode_rgba8(width, height, &rgba).map_err(|error| error.to_string())?;
+            ui_app::png::encode_rgba8(width, height, &rgba).map_err(|error| error.to_string())?;
         let hash = self
             .store
             .clone()

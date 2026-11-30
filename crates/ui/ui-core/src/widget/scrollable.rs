@@ -1,6 +1,6 @@
-use crate::time::{Duration, Instant};
 use std::cell::Cell;
 use std::rc::Rc;
+use tilo_process_services::time::{Duration, Instant};
 use tilo_ui_base::num::f32_of_f64;
 use tilo_ui_base::{widget::AppModel, widget::ModelPath};
 
@@ -840,7 +840,7 @@ impl Scrollable {
     }
 
     fn wake(&mut self) {
-        self.last_activity = Some(crate::time::now());
+        self.last_activity = Some(tilo_process_services::time::now());
         self.bar_dirty = true;
     }
     /// Glide on at `vx`, `vy` (logical pixels per second, in content
@@ -856,7 +856,7 @@ impl Scrollable {
 
     /// Advance a glide to `now` (the frame's time): by the time since the
     /// last step, or since the fling began — never by an idle gap before it.
-    pub fn advance_momentum(&mut self, now: crate::time::Instant) {
+    pub fn advance_momentum(&mut self, now: tilo_process_services::time::Instant) {
         let (dx, dy) = self.glide.advance(now);
         self.glided(dx, dy);
     }
@@ -1065,7 +1065,7 @@ impl Scrollable {
 
     /// Whether the person's wheel or fingers still hold this view.
     fn held_by_a_gesture(&self) -> bool {
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         // The hand's own window covers the frames between its moves and their reports reaching
         // the host: within it the travel it asks for is counted from where the hand began.
         self.hand_at
@@ -1108,7 +1108,7 @@ impl Scrollable {
     /// Ask the host that presents this view's offset for `delta` more travel along the axis it
     /// scrolls, from where the person's hand began: the host presents it, and the content follows.
     fn ask_hand(&mut self, delta: f32) {
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         if !self.held_by_a_gesture() {
             // Where the hand begins is what this view last asked for, else where the host presents
             // it: the whole travel is counted from there.
@@ -1617,7 +1617,7 @@ impl Widget for Scrollable {
         // deadline (`next_wake_deadline`), not on animation frames.
         let held = self.hold.is_some() && {
             let before = (self.offset_x, self.offset_y);
-            self.advance_hold(crate::time::now());
+            self.advance_hold(tilo_process_services::time::now());
             (self.offset_x, self.offset_y) != before
         };
         if self.scroll_dirty {
@@ -2548,8 +2548,6 @@ pub mod test_support {
     use std::sync::*;
     use std::time::*;
     use taffy::{AvailableSpace, Size};
-    use tilo_ui::kurbo::*;
-    use tilo_ui::vello::*;
     use tilo_ui::widget::*;
     use tilo_ui::*;
     use tilo_ui_base::a11y::*;
@@ -2564,6 +2562,8 @@ pub mod test_support {
     use tilo_ui_base::*;
     use tilo_ui_controls::testing::Dispatch;
     use tilo_ui_controls::widget::*;
+    use vello::kurbo::*;
+    use vello::*;
     use winit::event::*;
     use winit::keyboard::*;
     pub fn vertical(content_h: f32) -> Scrollable {

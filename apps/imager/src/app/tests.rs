@@ -1103,12 +1103,12 @@ fn erase_and_write_presses_the_drives_name_confirmed_write() {
     assert!(app.job_control.is_none());
 }
 
-fn chosen_handle(path: &std::path::Path) -> ui::portal::ChosenHandle {
+fn chosen_handle(path: &std::path::Path) -> tilo_process_services::portal::ChosenHandle {
     let file = std::fs::File::open(path).unwrap();
     let name = path
         .file_name()
         .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-    ui::portal::ChosenHandle::new(file, path.to_path_buf(), name)
+    tilo_process_services::portal::ChosenHandle::new(file, path.to_path_buf(), name)
 }
 
 #[test]
@@ -1472,7 +1472,7 @@ fn write_completion_failure_and_cancel_return_to_a_truthful_state() {
 
     {
         let (mut app, _doc) = seeded_app();
-        let start = ui::time::now();
+        let start = tilo_process_services::time::now();
         let report = |phase: &str, completed| JobProgress {
             phase: phase.into(),
             completed: Some(completed),

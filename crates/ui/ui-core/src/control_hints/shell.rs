@@ -4,7 +4,7 @@
 
 use super::performed::Performed;
 use super::{Cue, Gesture, HintSpec};
-use crate::time::Duration;
+use tilo_process_services::time::Duration;
 
 /// What the shell's hints are cued and taught by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

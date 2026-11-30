@@ -6,8 +6,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use crate::lock::MutexRecover as _;
-use crate::time::{Instant, now};
-use crate::wake::WakeHandle;
+use tilo_process_services::time::{Instant, now};
+use tilo_process_services::wake::WakeHandle;
 use tilo_ui_base::icons::Icon;
 
 /// How many rows the registry keeps: running jobs always, and the finished ones nobody has read yet,

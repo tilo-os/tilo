@@ -846,7 +846,7 @@ impl Dropdown {
     /// option it begins, wrapping round; nothing when none begins so. A
     /// space only continues a name being typed.
     fn type_ahead(&mut self, typed: &str) {
-        let now = crate::time::now();
+        let now = tilo_process_services::time::now();
         if typed.trim().is_empty() && !self.typing.is_typing(now) {
             return;
         }

@@ -24,7 +24,7 @@ use tilo_actions::remote::{
     ResourceReads, WatchScope, pending,
 };
 use tilo_lock::MutexRecover as _;
-use ui::time::{Duration, Instant};
+use tilo_process_services::time::{Duration, Instant};
 
 /// The longest the desktop holds a read for the next write, whatever `wait_ms` asked. Longer than
 /// a host a connection reaches holds one ([`MAX_REMOTE_WAIT`]): here no connection is held open,

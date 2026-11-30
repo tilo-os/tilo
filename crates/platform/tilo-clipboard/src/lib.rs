@@ -550,7 +550,7 @@ pub fn warn_fallback_once(op: &str) {
     static WARNED: OnceLock<()> = OnceLock::new();
     WARNED.get_or_init(|| {
         tracing::warn!(
-            target: "tilo_ui::clipboard",
+            target: "tilo_process_services::clipboard",
             operation = op,
             "no system clipboard: falling back to an in-process buffer. Copy and paste \
              will work inside this process and silently do nothing between processes. \

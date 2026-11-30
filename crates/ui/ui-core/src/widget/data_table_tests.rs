@@ -2,10 +2,10 @@
 //! and paint paths.
 
 use super::*;
-use crate::time::Duration;
 use automerge::AutoCommit;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use tilo_process_services::time::Duration;
 use tilo_ui_controls::testing::Dispatch;
 use tilo_ui_controls::widget::Button;
 
@@ -800,9 +800,9 @@ tilo_test_env::scenario! {
             let immediate = table.scroll_y();
             assert_eq!(immediate, 60.0);
             assert!(table.needs_animation_frame());
-            let frame = crate::time::now() + crate::time::Duration::from_millis(16);
+            let frame = tilo_process_services::time::now() + tilo_process_services::time::Duration::from_millis(16);
             // The glide moves only the view: it is no change of the model.
-            assert!(!crate::time::testing::with_monotonic_time(frame, || {
+            assert!(!tilo_process_services::time::testing::with_monotonic_time(frame, || {
                 Widget::update(&mut table, &AutoCommit::new(), &automerge::ROOT)
             }));
             assert!(
@@ -1064,7 +1064,7 @@ tilo_test_env::scenario! {
             assert_eq!(table.scroll_y(), 60.0_f32);
             assert!(!table.scroll.momentum.is_active());
 
-            let now = crate::time::now();
+            let now = tilo_process_services::time::now();
             let started = now.checked_sub(Duration::from_millis(20)).unwrap_or(now);
             let moved = now.checked_sub(Duration::from_millis(5)).unwrap_or(now);
             let scroll = f64::from(table.scroll_y());
@@ -1095,7 +1095,7 @@ tilo_test_env::scenario! {
         fn sideways(dx: f64) -> WindowEvent {
             WindowEvent::MouseWheel {
                 device_id: winit::event::DeviceId::dummy(),
-                delta: MouseScrollDelta::PixelDelta(crate::winit::dpi::PhysicalPosition::new(dx, 0.0)),
+                delta: MouseScrollDelta::PixelDelta(tilo_ui_base::winit::dpi::PhysicalPosition::new(dx, 0.0)),
                 phase: winit::event::TouchPhase::Moved,
             }
         }

@@ -33,7 +33,7 @@ use tilo_service::{Service, Started, Wake, reading};
 use tilo_session_client::daemon_documents::{DaemonShell, whole};
 use tilo_session_client::workspace_view::WorkspaceView;
 use tilo_session_core::desktop::state::DesktopHandle;
-use tilo_ui_capture::ScreenshotSendDevice;
+use tilo_ui_base::capture::ScreenshotSendDevice;
 
 use crate::platform::fabric::Continuity;
 use crate::record_content::RecordContent;

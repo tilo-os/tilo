@@ -16,7 +16,7 @@ use taffy::{NodeId, TaffyTree};
 use vello::kurbo::{Point, Rect};
 use winit::event::WindowEvent;
 
-use tilo_ui::time::Instant;
+use tilo_process_services::time::Instant;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::{
     component::Component, component::Described, component::PartViews, widget::AppModel,

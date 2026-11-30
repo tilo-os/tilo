@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use crate::floating_surface::{
     FloatingSurfaceHostMessage, FloatingSurfacePresentation, FloatingSurfaceServiceClient,
 };
-use crate::vello::kurbo::Vec2;
+use tilo_ui_base::vello::kurbo::Vec2;
 
 /// The sideways travel of a wheel `event` in logical pixels, positive toward
 /// later content, when it is one: the shell's window strip and the app under
@@ -23,7 +23,8 @@ fn sideways_travel_of(event: &WindowEvent, scale_factor: f64) -> Option<f64> {
 /// connection had no room for it: the shell reads on a thread of its own, so room comes
 /// within a few milliseconds.
 #[cfg(all(feature = "native", feature = "webview"))]
-const SHARE_BACKLOG_RETRY: crate::time::Duration = crate::time::Duration::from_millis(5);
+const SHARE_BACKLOG_RETRY: tilo_process_services::time::Duration =
+    tilo_process_services::time::Duration::from_millis(5);
 
 /// What the shell was last told on this connection, where telling it
 /// nothing yet differs from telling it "none".
@@ -110,7 +111,7 @@ pub(super) struct FloatingRuntime {
     #[cfg(feature = "webview")]
     pub share_sending: Option<(tilo_ui_webview::paint::SharedFrame, usize)>,
     /// When to send on: the connection had no room for the next part of the page.
-    pub share_backlog: Option<crate::time::Instant>,
+    pub share_backlog: Option<tilo_process_services::time::Instant>,
     /// The shell was told this app answers selection requests.
     pub selection_capable_sent: bool,
     /// The window resource last told the shell on this connection.
@@ -191,7 +192,7 @@ pub(super) struct HeldPress {
 #[cfg(feature = "native")]
 pub(super) struct HeldAction {
     pub after: u32,
-    pub request: crate::accesskit::ActionRequest,
+    pub request: tilo_ui_base::accesskit::ActionRequest,
 }
 
 /// Who owns a sideways wheel gesture for all of its events.
@@ -210,7 +211,7 @@ pub(super) enum Sideways {
 #[derive(Clone, Copy)]
 pub(super) struct SidewaysGesture {
     pub(super) owner: Sideways,
-    pub(super) last: crate::time::Instant,
+    pub(super) last: tilo_process_services::time::Instant,
 }
 
 /// What of a window's live sharing the shell was told on one connection.
@@ -494,7 +495,7 @@ impl App {
     #[cfg(feature = "native")]
     pub(super) fn receive_accessibility_action(
         &mut self,
-        request: crate::accesskit::ActionRequest,
+        request: tilo_ui_base::accesskit::ActionRequest,
         after_input: Option<u32>,
     ) {
         if let Some(after) = after_input.filter(|serial| !self.floating.window_bar.handled(*serial))
@@ -511,7 +512,7 @@ impl App {
     /// assistive technology: the app's action first, else a press where the node
     /// is drawn.
     #[cfg(feature = "native")]
-    fn perform_accessibility_request(&mut self, request: crate::accesskit::ActionRequest) {
+    fn perform_accessibility_request(&mut self, request: tilo_ui_base::accesskit::ActionRequest) {
         tilo_ui_base::motion::note_source(tilo_ui_base::tokens::MotionSource::Action);
         let Some(action) = tilo_ui_base::accesskit_bridge::accesskit_action_to_ours(
             request.action,
@@ -724,7 +725,7 @@ impl App {
         &mut self,
         event: &WindowEvent,
         scale_factor: f64,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
     ) -> bool {
         let Some(travel) = sideways_travel_of(event, scale_factor) else {
             return false;
@@ -759,7 +760,7 @@ impl App {
         event: &WindowEvent,
         scale_factor: f64,
         taken: bool,
-        now: crate::time::Instant,
+        now: tilo_process_services::time::Instant,
     ) {
         let Some(travel) = sideways_travel_of(event, scale_factor) else {
             return;
@@ -790,7 +791,10 @@ impl App {
     /// The sideways wheel gesture in progress, ended by a pause of
     /// [`ui::widget::WHEEL_GESTURE_GAP`] since its last event.
     #[cfg(feature = "native")]
-    fn sideways_gesture_now(&self, now: crate::time::Instant) -> Option<SidewaysGesture> {
+    fn sideways_gesture_now(
+        &self,
+        now: tilo_process_services::time::Instant,
+    ) -> Option<SidewaysGesture> {
         let gesture = self.floating.sideways_gesture?;
         (now.saturating_duration_since(gesture.last) < tilo_ui_base::widget::WHEEL_GESTURE_GAP)
             .then_some(gesture)
@@ -833,7 +837,8 @@ impl App {
             // The page waits for the shell on its own, smaller bound, and for the connection on
             // the whole one a large tree may be filling.
             if client.room() < needs || client.share_room() < needs {
-                self.floating.share_backlog = crate::time::now().checked_add(SHARE_BACKLOG_RETRY);
+                self.floating.share_backlog =
+                    tilo_process_services::time::now().checked_add(SHARE_BACKLOG_RETRY);
                 return Ok(());
             }
             let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
@@ -868,7 +873,7 @@ impl App {
     /// When the loop sends on what its page has to hand over: the connection had no room for
     /// all of it.
     #[cfg(feature = "native")]
-    pub(crate) fn share_backlog_at(&self) -> Option<crate::time::Instant> {
+    pub(crate) fn share_backlog_at(&self) -> Option<tilo_process_services::time::Instant> {
         self.floating.share_backlog
     }
 
@@ -1031,7 +1036,10 @@ impl App {
         #[cfg(feature = "model")]
         for request in crate::shared_selection::take_send_to() {
             let attached = self.send_attached(&request);
-            let workspace = crate::process::environment().identity.workspace_id.clone();
+            let workspace = tilo_process_services::process::environment()
+                .identity
+                .workspace_id
+                .clone();
             crate::shared_selection::deliver_send(request, attached, workspace);
             *changed = true;
         }
@@ -1737,7 +1745,12 @@ impl App {
             };
             let app = publishing_app(&subject, &published)
                 .map(str::to_owned)
-                .or_else(|| crate::process::environment().identity.app_id.clone());
+                .or_else(|| {
+                    tilo_process_services::process::environment()
+                        .identity
+                        .app_id
+                        .clone()
+                });
             if let Some(sent) = subject.to_attached(app.as_deref(), None) {
                 attached.push(sent);
             }

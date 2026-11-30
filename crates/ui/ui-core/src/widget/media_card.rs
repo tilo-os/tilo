@@ -66,7 +66,7 @@ impl std::fmt::Debug for MediaArt<'_> {
 pub enum MediaBadge<'a> {
     Duration(&'a str),
     Progress(f64),
-    Loading(crate::time::Instant),
+    Loading(tilo_process_services::time::Instant),
     Status {
         label: &'a str,
         detail: Option<&'a str>,
@@ -1968,7 +1968,7 @@ impl MediaGrid {
         count: usize,
         aspect: MediaAspect,
         from: &tilo_ui_base::arriving::Source,
-        since: crate::time::Instant,
+        since: tilo_process_services::time::Instant,
     ) -> Self {
         Self::of(
             (0..count)

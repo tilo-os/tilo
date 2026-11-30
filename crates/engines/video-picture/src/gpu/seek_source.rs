@@ -37,9 +37,9 @@ struct Held {
     seeker: FrameSeeker,
     texture: Option<SourceTexture>,
     frame_in_texture: Option<u64>,
-    asked: Option<(f64, ui::time::Instant)>,
+    asked: Option<(f64, tilo_process_services::time::Instant)>,
     rate: Option<f64>,
-    used: ui::time::Instant,
+    used: tilo_process_services::time::Instant,
 }
 
 #[derive(Clone)]
@@ -183,13 +183,18 @@ impl SeekFrameSource {
             frame_in_texture: None,
             asked: None,
             rate: None,
-            used: ui::time::now(),
+            used: tilo_process_services::time::now(),
         })
     }
 
     /// How fast the playhead runs through `held`'s source when asked for `at` now,
     /// while it runs forward (the element plays along at that speed).
-    fn running_rate(&self, held: &Held, at: f64, now: ui::time::Instant) -> Option<f64> {
+    fn running_rate(
+        &self,
+        held: &Held,
+        at: f64,
+        now: tilo_process_services::time::Instant,
+    ) -> Option<f64> {
         let (before, when) = held.asked.filter(|_| self.fetch == Fetch::Responsive)?;
         let gap = now.saturating_duration_since(when);
         let moved = at - before;
@@ -285,7 +290,7 @@ impl FrameSource for SeekFrameSource {
                 .map_or(source_time, |last| source_time.min(last))
                 .max(0.0)
         };
-        let now = ui::time::now();
+        let now = tilo_process_services::time::now();
         let step = self.running_rate(&held, at, now);
         held.rate = step;
         let running = step.is_some();

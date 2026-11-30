@@ -36,12 +36,12 @@ fn line() -> Option<(Arc<LineClient>, String)> {
 /// The vault this window asks on its own connection, waking the window with `wake` as each call
 /// answers.
 pub struct NativeVault {
-    wake: ui::WakeHandle,
+    wake: tilo_process_services::wake::WakeHandle,
 }
 
 impl NativeVault {
     #[must_use]
-    pub fn new(wake: ui::WakeHandle) -> Self {
+    pub fn new(wake: tilo_process_services::wake::WakeHandle) -> Self {
         Self { wake }
     }
 

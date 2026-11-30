@@ -229,7 +229,7 @@ fn handed_origins(window: &mut super::hosted::HostedWindow) {
     let Some(connection) = runtime_portal::origin_connector::take_reader() else {
         return;
     };
-    let wake = ui::wake::WakeHandle::new();
+    let wake = tilo_process_services::wake::WakeHandle::new();
     let waker = std::sync::Arc::new(move || wake.wake());
     let attached = match label {
         "youtube" => tilolang_youtube::remote_origin(connection.into(), waker)
