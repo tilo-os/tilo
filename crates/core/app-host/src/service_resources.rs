@@ -71,7 +71,7 @@ impl ResourceServices for ServiceResources {
         Box::pin(async move {
             // A drop of retired fields that must wait is answered here too: the app asks again
             // as it runs, and each such ask would otherwise wait its turn behind every write.
-            if workspaces.retire_waits(&context, &command).await {
+            if workspaces.retire_waits(&context, &command) {
                 return Ok(collab_types::store::wire::Reply::Retire {
                     dropped: 0,
                     waiting: true,

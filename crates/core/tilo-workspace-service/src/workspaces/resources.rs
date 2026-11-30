@@ -3539,7 +3539,7 @@ impl Workspaces {
         if matches!(command, collab_types::store::wire::Command::RecordSealed) {
             return Ok(self.record_sealed(context.workspace_id()).await);
         }
-        if self.retire_waits(context, &command).await {
+        if self.retire_waits(context, &command) {
             return Ok(collab_types::store::wire::Reply::Retire {
                 dropped: 0,
                 waiting: true,
@@ -3563,8 +3563,15 @@ impl Workspaces {
     /// retired: such a drop waits, and the app asks again as it runs. That is read without the
     /// workspace's lock, so an ask that waits never queues behind a write for a lock it does not
     /// need, nor holds up the writes behind it.
+    ///
+    /// A workspace whose reading this device holds no copy of is not waited for: the ask is
+    /// answered here either way. Waiting for the reading would leave the app's store command
+    /// unanswered for as long as the reading is not kept, and every store command the app asks
+    /// after it waits behind it. The store answers the same question itself, off its own
+    /// running surface, when the ask does go through.
     #[cfg(feature = "apps")]
-    pub async fn retire_waits(
+    #[must_use]
+    pub fn retire_waits(
         &self,
         context: &tilo_broker_core::services::ResourceRequestContext,
         command: &collab_types::store::wire::Command,
@@ -3572,10 +3579,11 @@ impl Workspaces {
         let collab_types::store::wire::Command::Retire { app, surface, .. } = command else {
             return false;
         };
-        match self.reading_of(context.workspace_id()).await {
-            Some(reading) => reading.replica.read(|peer| peer.running_surface(app)) != *surface,
-            None => false,
-        }
+        let Some(workspace) = collab_types::WorkspaceId::parse(context.workspace_id()) else {
+            return false;
+        };
+        self.copy_now(workspace)
+            .is_some_and(|copy| copy.peer.running_surface(app) != *surface)
     }
 
     #[cfg(feature = "apps")]
