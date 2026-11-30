@@ -3,6 +3,8 @@
 
 use std::sync::{Arc, Mutex};
 
+use tilo_actions::remote::{Caller, ResourceReads};
+
 /// The invocations a route's writes named in the changes they made land: what the broker stops
 /// admitting changes for once the write that carried them was taken.
 #[derive(Debug, Default)]
@@ -40,8 +42,17 @@ impl LandedInvocations {
     }
 }
 
+/// Who decides an app's read or change of a record: the device's one reader, and the caller as it
+/// acts through the app on the route. The store decides every route with it, wherever the command
+/// came from, so whether a read or a change is allowed never depends on the transport.
+#[derive(Clone)]
+struct Deciding {
+    reads: Arc<dyn ResourceReads>,
+    caller: Caller,
+}
+
 /// A resource command's certified route and caller, supplied by the broker.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct ResourceRequestContext {
     app_id: String,
     workspace_id: String,
@@ -70,7 +81,50 @@ pub struct ResourceRequestContext {
     app_process: bool,
     /// The connection the command came on, which holds what it writes already.
     connection: Option<u64>,
+    /// The reader that decides this route's reads and changes, and the caller as it acts there:
+    /// `None` for a route whose reads and changes the store does not decide by an app's grants
+    /// (the device's own, which are its person's).
+    deciding: Option<Deciding>,
+    /// The address the route's reads and changes are decided at, where the transport names one
+    /// (a channel decides at the record it opened, an app's process at the record its command
+    /// names). `None` for the store to derive it from the route.
+    decided_at: Option<tilo_actions::remote::ResourceAddress>,
 }
+
+impl std::fmt::Debug for ResourceRequestContext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResourceRequestContext")
+            .field("app_id", &self.app_id)
+            .field("workspace_id", &self.workspace_id)
+            .field("caller", &self.caller)
+            .field("record", &self.record)
+            .field("kind", &self.kind)
+            .field("app_process", &self.app_process)
+            .field("connection", &self.connection)
+            .field("deciding", &self.deciding.is_some())
+            .field("decided_at", &self.decided_at)
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for ResourceRequestContext {
+    /// The reader a route is decided by is where the store is asked, not part of what the request
+    /// is: two contexts are the same request whatever answers it.
+    fn eq(&self, other: &Self) -> bool {
+        self.app_id == other.app_id
+            && self.workspace_id == other.workspace_id
+            && self.caller == other.caller
+            && self.serving == other.serving
+            && self.opened_for == other.opened_for
+            && self.record == other.record
+            && self.founding_refusal == other.founding_refusal
+            && self.kind == other.kind
+            && self.app_process == other.app_process
+            && self.connection == other.connection
+    }
+}
+
+impl Eq for ResourceRequestContext {}
 
 impl ResourceRequestContext {
     pub fn authenticated(
@@ -90,7 +144,40 @@ impl ResourceRequestContext {
             kind: None,
             app_process: false,
             connection: None,
+            deciding: None,
+            decided_at: None,
         }
+    }
+
+    /// The context of a route whose reads and changes are decided at `address`, as its transport
+    /// names it ([`Self::decided_at`]).
+    #[must_use]
+    pub fn decided_at(mut self, address: tilo_actions::remote::ResourceAddress) -> Self {
+        self.decided_at = Some(address);
+        self
+    }
+
+    /// The address this route's reads and changes are decided at, where its transport names one.
+    #[must_use]
+    pub fn decision_address(&self) -> Option<&tilo_actions::remote::ResourceAddress> {
+        self.decided_at.as_ref()
+    }
+
+    /// The context of a route whose reads and changes the device's one reader `reads` decides, for
+    /// `caller` as it acts through the app ([`Self::deciding`]).
+    #[must_use]
+    pub fn deciding_with(mut self, reads: Arc<dyn ResourceReads>, caller: Caller) -> Self {
+        self.deciding = Some(Deciding { reads, caller });
+        self
+    }
+
+    /// The reader that decides this route's reads and changes, and the caller as it acts through
+    /// the app there: what the store decides every transport's command with.
+    #[must_use]
+    pub fn deciding(&self) -> Option<(&dyn ResourceReads, &Caller)> {
+        self.deciding
+            .as_ref()
+            .map(|deciding| (deciding.reads.as_ref(), &deciding.caller))
     }
 
     #[must_use]

@@ -71,58 +71,15 @@ impl JoinedChannel {
             .founding_refusal(&route.app_id, self.resource_type.as_deref())
     }
 
-    /// The record a record command of `command` addresses (`route`, [`addressed`]): once the
-    /// device's one reader let this channel's caller (`admitted`) read it. `None` for any other
-    /// command. A listing of the app's records names none, and each is read by id.
-    pub(super) fn record_of(
-        &self,
-        command: &Command,
-        admitted: &AdmittedJoinIdentity,
-        route: &CrdtRoute,
-    ) -> impl std::future::Future<Output = Result<Option<String>, BrokerError>> + Send + use<> {
-        let (permitted, record) = match command {
-            Command::RecordChanges { .. } => (
-                Some(self.may_read_record(admitted, route)),
-                Some(route.document_id.clone()),
-            ),
-            // Decided as every write on the route is, before it got here.
-            Command::RecordChange { .. } => (None, Some(route.document_id.clone())),
-            _ => (None, None),
-        };
-        async move {
-            if let Some(permitted) = permitted {
-                permitted.await?;
+    /// The record a record command of `command` addresses (`route`, [`addressed`]): the record
+    /// the channel opened. `None` for any other command. A listing of the app's records names
+    /// none, and each is read by id.
+    pub(super) fn record_of(&self, command: &Command, route: &CrdtRoute) -> Option<String> {
+        match command {
+            Command::RecordChanges { .. } | Command::RecordChange { .. } => {
+                Some(route.document_id.clone())
             }
-            Ok(record)
-        }
-    }
-
-    /// Refuse a read of the route's record the device's one reader does not let the caller make.
-    /// One it would ask the person about reads, as the channel's join asked them already.
-    fn may_read_record(
-        &self,
-        admitted: &AdmittedJoinIdentity,
-        route: &CrdtRoute,
-    ) -> impl std::future::Future<Output = Result<(), BrokerError>> + Send + use<> {
-        use tilo_actions::remote::ActionCallError::ConfirmationRequired;
-        let address = session::route_address(route);
-        let caller = self.record_caller(admitted, route);
-        let reads = self.state.records();
-        let app_id = route.app_id.clone();
-        let document_id = route.document_id.clone();
-        async move {
-            let decided = match reads {
-                Some(reads) => Some(reads.may_read(&caller, &address).await),
-                None => None,
-            };
-            let why = match decided {
-                Some(Ok(()) | Err(ConfirmationRequired(_))) => return Ok(()),
-                Some(Err(refusal)) => refusal.to_string(),
-                None => "this device serves no reader of records".to_owned(),
-            };
-            Err(BrokerError::failed(format!(
-                "this connection may not read {app_id}'s record `{document_id}`: {why}"
-            )))
+            _ => None,
         }
     }
 }

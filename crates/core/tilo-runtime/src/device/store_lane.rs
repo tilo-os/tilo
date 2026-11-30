@@ -12,9 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, Weak};
 
 use collab_types::store::wire::{Bytes, Command, MAX_WIRE_BYTES, Reply};
-use tilo_actions::remote::{
-    ActionCallError, Caller, Pending, ResourceAddress, ResourceReads, StoreCommands, pending,
-};
+use tilo_actions::remote::{ActionCallError, Caller, Pending, StoreCommands, pending};
 use tilo_broker_core::services::ResourceRequestContext;
 use tilo_lock::MutexRecover as _;
 
@@ -181,22 +179,31 @@ async fn answered_by_store(
         }
         _ => None,
     };
-    let address = ResourceAddress {
-        workspace: workspace.to_owned(),
-        app: app.to_owned(),
-        record: record.clone().unwrap_or_default(),
-    };
     let reads = broker
         .as_ref()
         .and_then(tilo_app_host::collab_broker::AppActionBroker::record_reads);
-    let through_app = person.clone().through_app(app);
-    if command.writes() {
-        may_write(reads.as_deref(), &through_app, &address).await?;
-    } else if matches!(command, Command::RecordChanges { .. }) {
-        may_read(reads.as_deref(), &through_app, &address).await?;
+    // A device that serves no reader cannot say whether this app may read or change the record:
+    // the store is never asked to allow what nobody decided.
+    if reads.is_none() {
+        if command.writes() {
+            return Err(ActionCallError::Unavailable {
+                reason: "this record can't be changed right now".into(),
+            });
+        }
+        if matches!(command, Command::RecordChanges { .. }) {
+            return Err(ActionCallError::refused(
+                "this device serves no reader of records",
+            ));
+        }
     }
+    // The person this device is, through the app: the caller the store decides its reads and
+    // changes as.
+    let deciding_as = person.clone().through_app(app);
     let mut context =
         ResourceRequestContext::authenticated(app, workspace, person).of_app_process();
+    if let Some(reads) = reads {
+        context = context.deciding_with(reads, deciding_as);
+    }
     if let Some(record) = &record {
         context = context
             .on_record(record.clone())
@@ -222,54 +229,6 @@ async fn answered_by_store(
         broker.record_changed(workspace, app, record);
     }
     Ok(reply)
-}
-
-/// Refuse a change the device's one reader does not let `caller` make at `address`.
-async fn may_write(
-    reads: Option<&dyn ResourceReads>,
-    caller: &Caller,
-    address: &ResourceAddress,
-) -> Result<(), ActionCallError> {
-    let decided = match reads {
-        Some(reads) => Some(reads.may_write(caller, address).await),
-        None => None,
-    };
-    match decided {
-        Some(Ok(())) => Ok(()),
-        // No reader answered the write decision: none serves at this device yet, or it cannot
-        // decide a change. The record cannot be changed from here now.
-        None | Some(Err(ActionCallError::Unavailable { .. })) => {
-            Err(ActionCallError::Unavailable {
-                reason: "this record can't be changed right now".into(),
-            })
-        }
-        Some(Err(refusal)) => Err(ActionCallError::refused(format!(
-            "{} may not change this record: {refusal}",
-            address.app
-        ))),
-    }
-}
-
-/// Refuse a read the device's one reader does not let `caller` make at `address`. One it would
-/// ask the person about reads, as opening the app asked them already.
-async fn may_read(
-    reads: Option<&dyn ResourceReads>,
-    caller: &Caller,
-    address: &ResourceAddress,
-) -> Result<(), ActionCallError> {
-    let decided = match reads {
-        Some(reads) => Some(reads.may_read(caller, address).await),
-        None => None,
-    };
-    let why = match decided {
-        Some(Ok(()) | Err(ActionCallError::ConfirmationRequired(_))) => return Ok(()),
-        Some(Err(refusal)) => refusal.to_string(),
-        None => "this device serves no reader of records".to_owned(),
-    };
-    Err(ActionCallError::refused(format!(
-        "{} may not read its record `{}`: {why}",
-        address.app, address.record
-    )))
 }
 
 #[cfg(test)]

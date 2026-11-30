@@ -4236,6 +4236,104 @@ mod tests {
             "her view is as her own press left it"
         );
     }
+
+    /// A reader that lets nobody read or change anything, saying why in its own words: the
+    /// device's one reader where an app holds no grant.
+    struct NoGrant;
+
+    impl tilo_actions::remote::ResourceReads for NoGrant {
+        fn may_read<'a>(
+            &'a self,
+            _: &'a Caller,
+            address: &'a tilo_actions::remote::ResourceAddress,
+        ) -> tilo_actions::remote::ReadsAnswer<'a, ()> {
+            Box::pin(std::future::ready(Err(refusal(address))))
+        }
+
+        fn may_write<'a>(
+            &'a self,
+            _: &'a Caller,
+            address: &'a tilo_actions::remote::ResourceAddress,
+        ) -> tilo_actions::remote::ReadsAnswer<'a, ()> {
+            Box::pin(std::future::ready(Err(refusal(address))))
+        }
+
+        fn answer_read(
+            self: std::sync::Arc<Self>,
+            _: &Caller,
+            _: u64,
+            _: tilo_actions::remote::ResourceReadRequest,
+        ) -> tilo_actions::remote::ReadingAnswer {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    fn refusal(
+        address: &tilo_actions::remote::ResourceAddress,
+    ) -> tilo_actions::remote::ActionCallError {
+        tilo_actions::remote::ActionCallError::refused(format!(
+            "{} holds no grant in this workspace",
+            address.app
+        ))
+    }
+
+    /// An app the workspace gave no grant is refused the same way, in the same words, whether its
+    /// own process asks over its connection or its channel asks over the broker: the store decides
+    /// both, never the transport.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_app_without_the_grant_is_refused_whichever_way_it_calls() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, workspace) = kitchen(dir.path()).await;
+        let workspaces = host.workspaces();
+        let caller = caller_of(workspaces, &workspace);
+        let deciding = caller.clone().through_app(NOTES);
+        let change = |record: &str| Command::RecordChange {
+            record: Some(record.to_owned()),
+            changes: Bytes(b"not a change of any document".to_vec()),
+            more: false,
+            commit: None,
+        };
+        let read = |record: &str| Command::RecordChanges {
+            record: Some(record.to_owned()),
+            after: Vec::new(),
+            from: 0,
+        };
+        let mut refused_by = Vec::new();
+        // The app's own process, over its connection, and its channel, over the broker.
+        for as_process in [true, false] {
+            let mut context =
+                ResourceRequestContext::authenticated(NOTES, &workspace, caller.clone())
+                    .deciding_with(std::sync::Arc::new(NoGrant), deciding.clone())
+                    .on_record("note");
+            if as_process {
+                context = context.of_app_process();
+            }
+            let changed = match workspaces.resource_command(&context, change("note")).await {
+                Ok(_) => panic!("an app without the grant changed a record"),
+                Err(refused) => refused,
+            };
+            assert!(
+                changed.contains("tilo.notes may not change this record")
+                    && changed.contains("holds no grant"),
+                "the refusal says what the grant does not allow: {changed}"
+            );
+            let read_back = match workspaces.resource_command(&context, read("note")).await {
+                Ok(_) => panic!("an app without the grant read a record"),
+                Err(refused) => refused,
+            };
+            assert!(
+                read_back.contains("tilo.notes may not read its record `note`")
+                    && read_back.contains("holds no grant"),
+                "the read is refused in words too: {read_back}"
+            );
+            refused_by.push((changed, read_back));
+        }
+        assert_eq!(
+            refused_by.first(),
+            refused_by.last(),
+            "both ways of calling are refused in the same words"
+        );
+    }
 }
 
 /// This device's turn to write the record `record` of `kind` in `workspace`, as `device`: one

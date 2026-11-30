@@ -4,8 +4,6 @@
 )]
 use super::*;
 
-use tilo_actions::remote::ActionCallError;
-
 // Server implementations
 
 /// What one app's connection is: the app, workspace and person it was admitted as, and the
@@ -257,39 +255,6 @@ impl JoinedChannel {
         }
     }
 
-    /// Refuse a change on a channel the device's one reader does not let this channel's caller
-    /// make: the caller at the route's record, decided with the write action kind. An app changes
-    /// its own records; another app's record only where the caller's grants allow a change, so a
-    /// grant that reads alone answers a refusal.
-    pub(super) fn may_write(
-        &self,
-        admitted: &AdmittedJoinIdentity,
-        route: &CrdtRoute,
-    ) -> impl std::future::Future<Output = Result<(), BrokerError>> + Send + use<> {
-        let address = route_address(route);
-        let caller = self.record_caller(admitted, route);
-        let reads = self.state.records();
-        let app_id = route.app_id.clone();
-        async move {
-            let decided = match reads {
-                Some(reads) => Some(reads.may_write(&caller, &address).await),
-                None => None,
-            };
-            match decided {
-                Some(Ok(())) => Ok(()),
-                // No reader answered the write decision: none is registered at this device, or the
-                // reader cannot decide a change. The record cannot be changed from here now.
-                None | Some(Err(ActionCallError::Unavailable { .. })) => Err(BrokerError::failed(
-                    "this record can't be changed right now".into(),
-                )),
-                Some(Err(refusal)) => Err(BrokerError::failed(format!(
-                    "this connection may not change the record of {app_id} and changes nothing on \
-                     it: {refusal}"
-                ))),
-            }
-        }
-    }
-
     /// Hands the resource command `body` to the device's one store, for this route's app in its
     /// workspace.
     ///
@@ -352,8 +317,16 @@ impl JoinedChannel {
     ) -> impl std::future::Future<Output = Result<collab_types::store::wire::Reply, BrokerError>>
     + Send
     + use<> {
-        let write = self.may_write(&current, &route);
-        let record_of = self.record_of(&command, &current, &route);
+        let record = self.record_of(&command, &route);
+        // Who decides this route's reads and changes: the device's one reader, for the caller as
+        // it acts through the app. The store decides the command with it, as it decides every
+        // transport's.
+        let deciding = self
+            .state
+            .records()
+            .map(|reads| (reads, self.record_caller(&current, &route)));
+        // The channel decides at the record it opened, whichever command it is answered for.
+        let decided_at = route_address(&route);
         let delivered_to = self.state.delivered_to(self.peer_id);
         let opened_for = self.opened_for();
         let resource_type = self.resource_type.clone();
@@ -366,10 +339,6 @@ impl JoinedChannel {
         let peer_id = self.peer_id;
         let writer = self.connection_id;
         async move {
-            // A change the caller may not make is refused for that, whether or not a store is here.
-            if command.writes() {
-                write.await?;
-            }
             let Some(service) = service else {
                 // A host that keeps no store keeps no record either; every record a workspace
                 // keeps is sealed, and nothing here can read one.
@@ -380,7 +349,6 @@ impl JoinedChannel {
                     "this device keeps no store for apps' resources".into(),
                 ));
             };
-            let record = record_of.await?;
             let caller = current.certified_caller(&route.cluster_id, false);
             let mut context = crate::services::ResourceRequestContext::authenticated(
                 route.app_id.clone(),
@@ -391,7 +359,11 @@ impl JoinedChannel {
             .on_connection(writer)
             .serving(delivered_to)
             .landed_with(std::sync::Arc::clone(&landed))
-            .opened_for(opened_for);
+            .opened_for(opened_for)
+            .decided_at(decided_at);
+            if let Some((reads, caller)) = deciding {
+                context = context.deciding_with(reads, caller);
+            }
             if let Some(record) = record {
                 context = context.on_record(record).of_kind(resource_type);
             }
