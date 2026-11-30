@@ -1175,6 +1175,7 @@ doc = false
 "tilo-keyboard-catalog" = { path = "../../crates/desktop/tilo-keyboard-catalog", default-features = false, features = [] }
 "tilo-keyboard-engine" = { path = "../../crates/engines/keyboard", default-features = false, features = [] }
 "tilo-keyboard-map" = { path = "../../crates/desktop/tilo-keyboard-map", default-features = false, features = ["default", "native"] }
+"tilo-layout" = { path = "../../crates/desktop/layout", default-features = false, features = [] }
 "tilo-libvirt-domain" = { path = "../../crates/vm/libvirt-domain", default-features = false, features = [] }
 "tilo-live" = { path = "../../crates/core/tilo-live", default-features = false, features = ["app_call", "default", "iroh", "live_session", "mix", "relay"] }
 "tilo-liveness" = { path = "../../crates/platform/liveness", default-features = false, features = [] }

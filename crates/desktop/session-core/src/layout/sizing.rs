@@ -1,9 +1,10 @@
 //! How big a place stands: what a click or an agent's step names no size for takes the room it
 //! finds, and hugs what it shows up to it (canvas.md §1, §7).
 
+use super::Layout;
 use super::beside::canvas_place;
 use super::turns::CanvasRect;
-use super::{DEFAULT_HEIGHT, DEFAULT_WIDTH, Layout, clamp_coord, clamp_side};
+use tilo_layout::{DEFAULT_HEIGHT, DEFAULT_WIDTH, clamp_coord, clamp_side};
 
 /// How wide a thing at canvas x `x` with no rectangle of its own stands as far as the
 /// view goes: `want`, or the room from `x` to the trailing edge of what the person sees (`seen`)
@@ -83,15 +84,4 @@ impl Layout {
             })
             .unwrap_or((at, in_view, height))
     }
-}
-
-/// The size a place asked for at `width` by `height` takes on the canvas, and whether it hugs what
-/// it shows. A place asked to hug (`hugs`: one put with no size of its own, at a click or beside an
-/// agent's turn) takes `height` as the most it takes, and one asked with no height a window's;
-/// what it shows hugs what it holds up to it (`CanvasPlace::hugs`, canvas.md §7): the free space
-/// it is given is that most.
-pub(super) fn canvas_size(width: i64, height: i64, hugs: bool) -> (u32, u32, bool) {
-    let hugs = hugs || height <= 0;
-    let height = if height <= 0 { DEFAULT_HEIGHT } else { height };
-    (clamp_side(width), clamp_side(height), hugs)
 }
