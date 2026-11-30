@@ -1263,8 +1263,8 @@ pub fn found_workspace(
     let target = RemoteActionTarget {
         provider: tilo_action_policy::agent_answers::ACCOUNT_APP.to_owned(),
         address: tilo_actions::ActionAddress::new(
-            tilo_session_client::workspace_view::LIST.to_owned(),
-            tilo_session_client::workspace_view::CREATE.to_owned(),
+            runtime_collab::wire::shell::LIST.to_owned(),
+            runtime_collab::wire::shell::CREATE.to_owned(),
         ),
     };
     let arguments = Map::from_iter([

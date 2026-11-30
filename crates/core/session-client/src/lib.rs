@@ -63,8 +63,6 @@ pub use arrivals::Arrivals;
 pub use client::{Client, Presence};
 /// The route a record is opened and written by: what [`Cmd`]s and [`Event`]s name.
 pub use collab_types::DocumentRoute;
-/// The route a record is opened and written by: what [`Cmd`]s and [`Event`]s name.
-pub use collab_types::DocumentRoute;
 pub use health::{EntryHealth, PeerSnapshot, SessionHealth};
 pub use link::{
     Entry, Events, Failure, FailureKind, Held, Link, LocalState, PAGE_FAILURE_CODES, PeerStatus,

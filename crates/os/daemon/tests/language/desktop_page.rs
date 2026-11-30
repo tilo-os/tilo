@@ -1748,11 +1748,7 @@ fn a_page_whose_persons_devices_do_not_answer_says_so_and_tries_again() {
         let computer = Computer::of(&daemon, &workspace);
         computer.open_first(host.person(), (TASKS, "Tasks")).await;
         let (_laptop, bo, root) = host
-            .other_member(
-                "Bo's laptop",
-                &workspace,
-                tilo_peer_state::join::Role::Editor,
-            )
+            .other_member("Bo's laptop", &workspace, tilo_workspace_join::Role::Editor)
             .await;
         let browser = host::certified(
             &root,

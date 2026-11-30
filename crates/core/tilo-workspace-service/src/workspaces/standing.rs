@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use collab_types::signer::DeviceSigner;
 use runtime_collab::wire::shell::{
-    DeviceChoiceReading, Holder, Hosting, NotDeletable, Part, WorkspaceReading,
+    DeviceChoiceReading, Holder, Hosting, NotDeletable, WorkspaceReading,
 };
 use tilo_desktop_model::WorkspaceId;
 use tilo_peer_state::StatePeer;

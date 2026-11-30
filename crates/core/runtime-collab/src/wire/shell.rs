@@ -39,9 +39,9 @@ use serde::{Deserialize, Serialize};
 pub mod view;
 
 pub use view::{
-    BRANCH, CREATE, CallGate, CallGateReading, DELETE, FIRST, Holder, Hosting, JOIN, LIST, Listed,
-    MEMBERSHIP, NotDeletable, Part, Quarantined, WorkspaceReading, part, part_of, resource,
-    workspace_of,
+    BRANCH, CREATE, CallGate, CallGateReading, DELETE, DeviceChoiceReading, FIRST, Holder, Hosting,
+    JOIN, LIST, Listed, MEMBERSHIP, NotDeletable, PLACE, Part, Quarantined, RENAME, SHOW, UNLIST,
+    WorkspaceReading, part, part_of, resource, workspace_of,
 };
 
 /// What a shell link opens with, before its first call: as long as an app's launch marker, which

@@ -99,7 +99,7 @@ fn runs(pid: u32) -> bool {
 fn session(
     home: &tilo_test_env::TestHome,
     launcher: &tilo_test_env::StandIn,
-    grants: &tilo_peer_state::DeviceGrants,
+    grants: &tilo_capabilities::device_answers::DeviceGrants,
 ) -> (Session, Rc<Apps>) {
     let mut environment = SessionEnvironment::from_process();
     environment.wayland_socket = Some(home.runtime().join("wayland-7"));
@@ -154,7 +154,7 @@ fn a_native_part_starts_once_the_person_allows_it_and_ends_when_they_take_it_bac
     let (told, native) = (home.home().join("told"), home.home().join("native"));
     let launcher = launcher(&home, &told, &native);
     let _collaboration = collaboration_socket();
-    let grants = tilo_peer_state::DeviceGrants::unkept();
+    let grants = tilo_capabilities::device_answers::DeviceGrants::unkept();
     let (mut session, apps) = session(&home, &launcher, &grants);
 
     let question = opened_and_asked(&mut session, &apps);
@@ -196,7 +196,7 @@ fn a_no_leaves_the_app_and_says_its_own_program_is_off() {
     let (told, native) = (home.home().join("told"), home.home().join("native"));
     let launcher = launcher(&home, &told, &native);
     let _collaboration = collaboration_socket();
-    let grants = tilo_peer_state::DeviceGrants::unkept();
+    let grants = tilo_capabilities::device_answers::DeviceGrants::unkept();
     let (mut session, apps) = session(&home, &launcher, &grants);
 
     let question = opened_and_asked(&mut session, &apps);
