@@ -428,7 +428,18 @@ smithay::delegate_xdg_dialog!(State);
 smithay::delegate_xdg_toplevel_tag!(State);
 
 /// A tag is read where the window is described, from the surface's state.
-impl XdgToplevelTagHandler for State {}
+impl XdgToplevelTagHandler for State {
+    /// A window that is tagged after it was made (a spare window process's, made before the session
+    /// bound it to an app) is configured again for the place its tag names, before its first
+    /// buffer.
+    fn set_tag(
+        &mut self,
+        toplevel: smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::XdgToplevel,
+        _tag: String,
+    ) {
+        self.configure_for_its_place(&toplevel);
+    }
+}
 smithay::delegate_xdg_activation!(State);
 smithay::delegate_primary_selection!(State);
 smithay::delegate_cursor_shape!(State);

@@ -430,6 +430,12 @@ impl Session {
         self.shared.deliver_hands();
         self.shared.deliver_sends(Some(self.content.as_ref()));
         tilo_startup_metrics::launch_present_phase("delivered");
+        // The spare windows an open took are replaced once the frame is out: starting one is a
+        // process spawn, which never stands between a press and the frame that answers it.
+        #[cfg(target_os = "linux")]
+        if let Some(launch) = &self.shared.launch {
+            launch.keep_spares();
+        }
         // What search and the session's steps read of what the session publishes is read once the
         // frame is out: a key's turn draws what it opens before anything is read, and the reading
         // never delays a frame. A session that keeps drawing is still read, every tenth of a second.

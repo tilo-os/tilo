@@ -166,6 +166,11 @@ pub trait WindowExtWayland {
     /// Returns `xdg_toplevel` of the window or [`None`] if the window is X11 window.
     fn xdg_toplevel(&self) -> Option<NonNull<c_void>>;
 
+    /// Tag the toplevel for the compositor (`xdg_toplevel_tag_v1`) after it was made, sent at
+    /// once: a window made before it knew its place tells the compositor which it is. Whether the
+    /// compositor offers tags; always `false` for a layer surface, a lock screen or on X11.
+    fn set_toplevel_tag(&self, tag: String) -> bool;
+
     /// Start a drag-and-drop from this window, offering `offers` as
     /// mime type → content: bytes, or a file that is read only when a
     /// receiver asks for it, on the thread that writes the pipe
@@ -299,6 +304,18 @@ impl WindowExtWayland for Window {
             crate::platform_impl::Window::X(_) => None,
             #[cfg(wayland_platform)]
             crate::platform_impl::Window::Wayland(window) => window.xdg_toplevel(),
+        }
+    }
+
+    fn set_toplevel_tag(&self, tag: String) -> bool {
+        match &self.window {
+            #[cfg(x11_platform)]
+            crate::platform_impl::Window::X(_) => {
+                let _ = tag;
+                false
+            }
+            #[cfg(wayland_platform)]
+            crate::platform_impl::Window::Wayland(window) => window.set_toplevel_tag(tag),
         }
     }
 

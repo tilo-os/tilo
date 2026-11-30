@@ -2447,6 +2447,36 @@ fn handed(client: Option<&Client>) -> bool {
         .is_some_and(|data| data.handed)
 }
 
+impl State {
+    /// Configure the unmapped toplevel `toplevel` again for the place the policy gives it now: its
+    /// tag came after its first configure, as a spare window process's does once the session bound
+    /// it to an app and an instance. A window that shows a buffer already, or whose first configure
+    /// is still to come (its first commit sizes it), is left alone.
+    pub(crate) fn configure_for_its_place(
+        &mut self,
+        toplevel: &smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::XdgToplevel,
+    ) {
+        let Some(surface) = self
+            .unmapped
+            .iter()
+            .filter_map(Window::toplevel)
+            .find(|surface| surface.xdg_toplevel() == toplevel)
+            .cloned()
+        else {
+            return;
+        };
+        if !surface.is_initial_configure_sent() {
+            return;
+        }
+        let info = window_info(&self.display, &self.icons, &surface);
+        let outputs = self.output_geometries();
+        if let Some((w, h)) = self.policy.initial_size(&info, &outputs) {
+            surface.with_pending_state(|state| state.size = Some((w, h).into()));
+            surface.send_configure();
+        }
+    }
+}
+
 /// What the session made `client`'s connection for, when it made it for a spare window process.
 fn made_for(client: Option<&Client>) -> Option<crate::policy::MadeFor> {
     client?

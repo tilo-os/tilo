@@ -77,10 +77,10 @@ impl RendererPreparation {
 pub(crate) fn prepare_native_renderer() -> Option<RendererPreparation> {
     // A window process warmed before it knew its app has begun all of this but the window,
     // which it makes now, named for the app it was bound to.
-    let begun = WARMED
+    let mut begun = WARMED
         .with(|warmed| warmed.borrow_mut().take())
         .or_else(begin_renderer)?;
-    let early_window = open_window_early(begun.offer);
+    let early_window = begun.window_made || open_window_early(begun.offer.take());
     drop(begun.unwanted);
     Some(RendererPreparation {
         result: begun.result,
@@ -94,22 +94,47 @@ pub(crate) fn prepare_native_renderer() -> Option<RendererPreparation> {
 /// before it is bound to an app; its window is made once it is
 /// ([`prepare_native_renderer`]).
 pub(crate) fn warm_native_renderer() {
-    let Some(begun) = begin_renderer() else {
+    let Some(mut begun) = begin_renderer() else {
         return;
     };
-    if let Some(event_loop) = build_event_loop() {
-        EARLY_EVENT_LOOP.with(|slot| *slot.borrow_mut() = Some(event_loop));
-    }
+    // Its window too, made for no app yet: the compositor shows it nowhere until the session
+    // binds the process to an app, and the window then takes that app's title and place
+    // ([`adopt_warm_window`]) instead of being made on the open's path.
+    begun.window_made = open_window_early(begun.offer.take());
     WARMED.with(|warmed| *warmed.borrow_mut() = Some(begun));
+}
+
+/// The window a warmed process made before it knew its app is `app`'s, called `title`, and shows
+/// the instance `tag`: it says so to the compositor at once, which then sizes it for the place the
+/// shell holds for that instance. Nothing for a process that made no window ahead.
+pub(crate) fn adopt_warm_window(app: &str, title: &str, tag: u64) {
+    EARLY_WINDOW.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        let Some((app_id, window)) = slot.as_mut() else {
+            return;
+        };
+        app.clone_into(app_id);
+        window.set_title(title);
+        #[cfg(target_os = "linux")]
+        {
+            use winit::platform::wayland::WindowExtWayland as _;
+            window.set_toplevel_tag(tag.to_string());
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = tag;
+    });
 }
 
 /// A begun preparation: what it hands back, and where its window is offered.
 struct Begun {
     result: mpsc::Receiver<Result<StartupRender, String>>,
-    offer: mpsc::Sender<Arc<Window>>,
+    /// Where the window is offered, until it is.
+    offer: Option<mpsc::Sender<Arc<Window>>>,
     /// The other end of `offer` for a render service's frames, which want no window: kept until
     /// the window is offered.
     unwanted: Option<mpsc::Receiver<Arc<Window>>>,
+    /// A warmed process made its window already ([`warm_native_renderer`]).
+    window_made: bool,
 }
 
 thread_local! {
@@ -133,8 +158,9 @@ fn begin_renderer() -> Option<Begun> {
         let (_never, result) = mpsc::channel();
         return Some(Begun {
             result,
-            offer,
+            offer: Some(offer),
             unwanted: Some(unwanted),
+            window_made: false,
         });
     }
     let (sender, receiver) = mpsc::channel();
@@ -177,8 +203,9 @@ fn begin_renderer() -> Option<Begun> {
         }) {
         Ok(_) => Some(Begun {
             result: receiver,
-            offer: window_offer,
+            offer: Some(window_offer),
             unwanted: None,
+            window_made: false,
         }),
         Err(error) => {
             tracing::warn!(%error, "could not prepare renderer in parallel");
@@ -260,7 +287,7 @@ fn adopt_window_surface(
 /// `take_early_window`). Whatever happens, the preparation stops waiting for
 /// a window here. Without a session to connect to, the event loop is left to
 /// `App::run_with_setup`, which builds it (and fails) as it always did.
-fn open_window_early(offer: mpsc::Sender<Arc<Window>>) -> bool {
+fn open_window_early(offer: Option<mpsc::Sender<Arc<Window>>>) -> bool {
     if std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("WAYLAND_SOCKET").is_none()
     {
         return false;
@@ -289,7 +316,7 @@ fn open_window_early(offer: mpsc::Sender<Arc<Window>>) -> bool {
             Ok(window) => {
                 tilo_startup_metrics::mark("startup-window-created");
                 let window = Arc::new(window);
-                made = offer.send(Arc::clone(&window)).is_ok();
+                made = offer.is_some_and(|offer| offer.send(Arc::clone(&window)).is_ok());
                 EARLY_WINDOW.with(|slot| *slot.borrow_mut() = Some((app_id, window)));
             }
             Err(error) => {

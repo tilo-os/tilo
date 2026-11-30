@@ -24,6 +24,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 use tilo_app_launch::Connects as _;
 use tilo_app_launch::{Launch, SessionEnvironment};
@@ -101,33 +102,44 @@ fn recording_spare() {
     launcher::launch_hold::wait_on_stdin().expect("the session lets the spare go on");
     let link = launcher::launch_hold::take_window_link().expect("a spare is handed its link");
     let mut display = None;
+    let note = |line: String| {
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&told)
+            .unwrap();
+        writeln!(file, "{line}").unwrap();
+    };
     while let Ok(Some(packet)) = ToProcess::receive(&link) {
         match packet {
-            ToProcess::Display { wayland } => display = Some(wayland),
-            ToProcess::Bind { binding, .. } => {
-                let mut file = fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(&told)
-                    .unwrap();
-                writeln!(
-                    file,
-                    "{} {} {} {}",
-                    std::process::id(),
-                    binding.app,
-                    binding.window.instance,
-                    if binding.window.visitor {
-                        "visitor"
-                    } else {
-                        "person"
-                    }
-                )
-                .unwrap();
+            ToProcess::Display { wayland } => {
+                display = Some(wayland);
+                note(format!("{} ready", std::process::id()));
             }
+            ToProcess::Bind { binding, .. } => note(format!(
+                "{} {} {} {}",
+                std::process::id(),
+                binding.app,
+                binding.window.instance,
+                if binding.window.visitor {
+                    "visitor"
+                } else {
+                    "person"
+                }
+            )),
             _ => {}
         }
     }
     drop(display);
+}
+
+/// Each spare that started and was sent its display, oldest first, by its process id.
+fn spares_started(told: &Path) -> Vec<u32> {
+    fs::read_to_string(told)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| line.strip_suffix(" ready")?.parse().ok())
+        .collect()
 }
 
 /// Each binding a spare was sent, oldest first: its process id, the app and the instance.
@@ -1551,4 +1563,100 @@ fn an_unbound_spares_window_gets_no_tab() {
     });
     assert_eq!(before, after, "no tab came or went");
     other_takes_its_tab(&session, pid, instance, &workspace);
+}
+
+/// The session keeps a pool of spare windows, as many as the device's memory allows, and no more.
+/// Two apps opened back to back each take a spare that was already running, a different one each,
+/// and each spare is bound once: no window of one app is ever made by a process another app used.
+/// The pool is refilled only once the windows those opens bound have come: the press is answered
+/// from the pool, never after a spawn.
+#[test]
+fn apps_opened_back_to_back_each_take_a_ready_spare_and_the_pool_fills_after() {
+    let mut home = tilo_test_env::TestHome::new().unwrap();
+    installed_tilolang(&mut home, &[APP, OTHER]);
+    let told = home.home().join("told");
+    let launcher = launcher_as_spares(&home, &told);
+    let _collaboration = collaboration_socket();
+    let apps = apps_at(&home, launcher.path().to_owned());
+    let mut session = session(apps.clone());
+    let pool = tilo_session::apps::spares_per_workspace();
+
+    // The pool fills to its size, and stays there.
+    crate::common::until(&mut session, "the pool of spares is full", |_| {
+        spares_started(&told).len() >= pool
+    });
+    for _ in 0..60 {
+        session.step(Duration::from_millis(16)).expect("a frame");
+    }
+    let ready = spares_started(&told);
+    assert_eq!(ready.len(), pool, "the pool keeps {pool} spares: {ready:?}");
+
+    // Two opens in a row, the second while the first window is still on its way: each binds a
+    // spare of the pool where the pool has two, a different process each.
+    let open = |app: &str| {
+        apps.open(&Launch::Package {
+            app: app.to_owned(),
+            open: None,
+        })
+        .expect("the app is opened");
+    };
+    open(APP);
+    let (first, first_instance) = bound(&mut session, &told, APP, 0);
+    open(OTHER);
+    let (second, second_instance) = bound(&mut session, &told, OTHER, 0);
+    assert_ne!(first, second, "each app has a window process of its own");
+    assert!(
+        ready.contains(&first),
+        "{APP} took a ready spare: {first} of {ready:?}"
+    );
+    if pool >= 2 {
+        assert!(
+            ready.contains(&second),
+            "{OTHER} took a ready spare too: {second} of {ready:?}"
+        );
+    }
+    let bindings = bindings(&told);
+    for pid in [first, second] {
+        assert_eq!(
+            bindings.iter().filter(|(bound, ..)| *bound == pid).count(),
+            1,
+            "a spare is bound once: {bindings:?}"
+        );
+    }
+
+    // While the windows those opens bound are on their way, nothing else starts.
+    for _ in 0..60 {
+        session.step(Duration::from_millis(16)).expect("a frame");
+    }
+    let opened = if pool >= 2 { pool } else { pool + 1 };
+    assert_eq!(
+        spares_started(&told).len(),
+        opened,
+        "no spare starts while the opened windows are on their way"
+    );
+
+    // Their windows come, and the pool fills again with processes no app used.
+    let workspace = front(&session);
+    session.desktop().with_policy(|policy| {
+        policy
+            .map(a_bound_window(1, first, APP, &workspace, first_instance))
+            .unwrap();
+        policy
+            .map(a_bound_window(
+                2,
+                second,
+                OTHER,
+                &workspace,
+                second_instance,
+            ))
+            .unwrap();
+    });
+    crate::common::until(&mut session, "the pool fills again", |_| {
+        spares_started(&told).len() >= opened + pool.min(2)
+    });
+    let refilled: Vec<u32> = spares_started(&told).into_iter().skip(opened).collect();
+    assert!(
+        !refilled.contains(&first) && !refilled.contains(&second),
+        "the pool is refilled with new processes: {refilled:?}"
+    );
 }

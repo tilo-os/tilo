@@ -40,6 +40,8 @@ mod outdated;
 #[cfg(target_os = "linux")]
 mod spares;
 #[cfg(target_os = "linux")]
+pub use spares::spares_per_workspace;
+#[cfg(target_os = "linux")]
 mod windows;
 
 /// The connections and grants a tilolang instance runs with, opened for one app in one
@@ -1241,8 +1243,6 @@ impl Apps {
         self.follow_kept();
         #[cfg(target_os = "linux")]
         self.follow_windows_programs();
-        #[cfg(target_os = "linux")]
-        self.keep_spares();
         let launches = self.state.borrow().launches.clone();
         if let Some(launches) = launches {
             let front = self.active_workspace();

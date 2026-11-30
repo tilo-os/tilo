@@ -120,12 +120,13 @@ pub struct Bound {
 
 static BOUND: OnceLock<Bound> = OnceLock::new();
 
-/// Bind this process to `bound`, once, before its first window is built.
+/// Bind this process to `bound`, once, before its first window is built: the window the process
+/// made while it waited is `bound`'s from now on, and shows the instance `instance`.
 ///
 /// # Errors
 /// It was bound already.
-pub fn bind(bound: Bound) -> Result<(), String> {
-    ui::launch::bind_window_process(&bound.app, &bound.title);
+pub fn bind(bound: Bound, instance: u64) -> Result<(), String> {
+    ui::launch::bind_window_process(&bound.app, &bound.title, instance);
     BOUND
         .set(bound)
         .map_err(|_| "a window process is bound once".to_owned())

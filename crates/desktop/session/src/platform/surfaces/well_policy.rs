@@ -257,6 +257,12 @@ impl WellPolicy {
         if self.mapped.contains(&window.id) {
             return;
         }
+        // A spare window process's window is no app's until the session binds its connection: it
+        // gets no place, and is mapped once it is bound and tagged with the instance it shows.
+        let made_for = crate::platform::surfaces::made_for(window);
+        if made_for == Some(tilo_desktop_policy::MadeFor::Spare) {
+            return;
+        }
         let mapped = self.desktop.policy().map(tilo_desktop_policy::Window {
             id: window.id,
             app_id: window.app_id.clone(),
@@ -266,7 +272,7 @@ impl WellPolicy {
             max_size: window.max_size,
             pid: window.pid,
             tag: window.tag.clone(),
-            made_for: crate::platform::surfaces::made_for(window),
+            made_for,
         });
         if let Err(error) = mapped {
             tracing::warn!(%error, window = window.id, "the shell has no place for a window");

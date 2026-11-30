@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use sctk::reexports::client::protocol::wl_display::WlDisplay;
 use sctk::reexports::client::protocol::wl_surface::WlSurface;
-use sctk::reexports::client::{Proxy, QueueHandle};
+use sctk::reexports::client::{Connection, Proxy, QueueHandle};
 
 use sctk::compositor::{CompositorState, Region, SurfaceData};
 use sctk::reexports::protocols::xdg::activation::v1::client::xdg_activation_v1::XdgActivationV1;
@@ -32,6 +32,7 @@ use super::event_loop::sink::EventSink;
 use super::output::MonitorHandle;
 use super::state::WinitState;
 use super::types::xdg_activation::XdgActivationTokenData;
+use super::types::xdg_toplevel_tag::XdgToplevelTagState;
 use super::{ActiveEventLoop, WaylandError, WindowId};
 
 pub(crate) mod layer;
@@ -82,6 +83,14 @@ pub struct Window {
 
     /// The event sink to deliver synthetic events.
     window_events_sink: Arc<Mutex<EventSink>>,
+
+    /// The compositor's toplevel tags, where it offers them: what a tag set after the window was
+    /// made is sent with.
+    toplevel_tags: Option<XdgToplevelTagState>,
+
+    /// The connection, flushed when a request must reach the compositor before the event loop
+    /// next runs.
+    connection: Connection,
 }
 
 impl Window {
@@ -114,6 +123,8 @@ impl Window {
             .as_ref()
             .map(|activation_state| activation_state.global().clone());
         let display = event_loop_window_target.connection.display();
+        let connection = event_loop_window_target.connection.clone();
+        let toplevel_tags = state.xdg_toplevel_tag.clone();
 
         let size: Size = attributes
             .inner_size
@@ -301,6 +312,8 @@ impl Window {
             event_loop_awakener,
             window_requests,
             window_events_sink,
+            toplevel_tags,
+            connection,
         })
     }
 
@@ -323,6 +336,18 @@ impl Window {
     pub(crate) fn xdg_toplevel(&self) -> Option<NonNull<c_void>> {
         let window = self.window.toplevel()?;
         NonNull::new(window.xdg_toplevel().id().as_ptr().cast())
+    }
+
+    /// Tag the toplevel with `tag` now, after it was made, and send it at once: the compositor
+    /// hears it before the event loop next runs. Whether the compositor offers tags.
+    pub fn set_toplevel_tag(&self, tag: String) -> bool {
+        let (Some(tags), Some(window)) = (self.toplevel_tags.as_ref(), self.window.toplevel())
+        else {
+            return false;
+        };
+        tags.tag(window.xdg_toplevel(), tag);
+        let _ = self.connection.flush();
+        true
     }
 }
 

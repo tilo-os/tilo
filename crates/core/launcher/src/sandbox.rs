@@ -149,6 +149,29 @@ fn push_accessibility_environment(argv: &mut Vec<String>) {
     }
 }
 
+/// The startup timeline a measured session asks of the launch (`TILO_STARTUP_METRICS_PATH`): the
+/// shell owns this path and always points it at the app's state directory inside its one writable
+/// bind — not the directory itself, which is the app's home and what Files shows. Anything else
+/// is left out.
+pub fn push_startup_metrics(argv: &mut Vec<String>) {
+    if let Ok(value) = std::env::var("TILO_STARTUP_METRICS_PATH")
+        && value.starts_with(STARTUP_METRICS_PREFIX)
+        && std::path::Path::new(&value)
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        && value.len() <= 160
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'-' | b'_'))
+    {
+        argv.extend([
+            "--setenv".to_string(),
+            "TILO_STARTUP_METRICS_PATH".to_string(),
+            value,
+        ]);
+    }
+}
+
 /// Empty the environment, then put back what the app is entitled to.
 pub fn push_clean_environment(argv: &mut Vec<String>) {
     argv.push("--clearenv".to_string());
@@ -418,24 +441,7 @@ fn push_continuity_environment(argv: &mut Vec<String>) {
             argv.extend(["--setenv".to_string(), key.to_string(), value]);
         }
     }
-    // The shell owns this path and always points it at the app's state directory inside its one
-    // writable bind — not the directory itself, which is the app's home and what Files shows.
-    if let Ok(value) = std::env::var("TILO_STARTUP_METRICS_PATH")
-        && value.starts_with(STARTUP_METRICS_PREFIX)
-        && std::path::Path::new(&value)
-            .extension()
-            .is_some_and(|extension| extension == "json")
-        && value.len() <= 160
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'-' | b'_'))
-    {
-        argv.extend([
-            "--setenv".to_string(),
-            "TILO_STARTUP_METRICS_PATH".to_string(),
-            value,
-        ]);
-    }
+    push_startup_metrics(argv);
     // Where an unattended session's Save chooser answers.
     if let Ok(value) = std::env::var(SAVE_DIRECTORY_ENV)
         && is_plain_absolute_path(&value)

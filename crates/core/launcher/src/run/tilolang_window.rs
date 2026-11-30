@@ -91,6 +91,8 @@ pub fn bwrap_argv(
         argv.push("--share-net".to_owned());
     }
     crate::sandbox::push_clean_environment(&mut argv);
+    // A measured session's window says where its bound launch's time went, as an app does.
+    crate::sandbox::push_startup_metrics(&mut argv);
     for (name, value) in [
         (FD_ENV.to_owned(), CHILD_FD.to_string()),
         (SPARE_ENV.to_owned(), "1".to_owned()),

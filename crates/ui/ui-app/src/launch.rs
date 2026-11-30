@@ -589,9 +589,10 @@ pub fn run_or_exit(spec: &LaunchSpec) {
 }
 
 /// Prepare a window process that starts before it knows its app (a spare): the font database,
-/// the renderer or the render service's connection, and the event loop, which is its Wayland
-/// connection. Everything but the window: that is made once the process is bound to an app
-/// ([`bind_window_process`]) and [`run`] runs it.
+/// the renderer or the render service's connection, the event loop, which is its Wayland
+/// connection, and its window, which the compositor shows nowhere while it is no app's. Once the
+/// process is bound to an app ([`bind_window_process`]) the window is that app's, and [`run`]
+/// draws it.
 #[cfg(feature = "native")]
 pub fn warm_window_process() {
     let _detached = tilo_process_services::wake::WakeScope::enter_detached();
@@ -602,11 +603,12 @@ pub fn warm_window_process() {
     crate::app::warm_native_renderer();
 }
 
-/// The windows of this process are `app`'s, called `title`, from now on: a spare process, bound
-/// to `app` before it makes its first window.
+/// The windows of this process are `app`'s, called `title`, from now on, and its first shows the
+/// instance `instance`: a spare process, bound to `app` once. The window it made while it waited
+/// ([`warm_window_process`]) takes the app's title and the instance's place.
 #[cfg(feature = "native")]
-pub fn bind_window_process(app: &str, title: &str) {
-    crate::app::bind_window_app(app, title);
+pub fn bind_window_process(app: &str, title: &str, instance: u64) {
+    crate::app::bind_window_app(app, title, instance);
 }
 
 /// Run the standard app lifecycle using `std::env::args`.

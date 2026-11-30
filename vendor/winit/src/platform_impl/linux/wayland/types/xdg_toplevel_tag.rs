@@ -10,6 +10,7 @@ use sctk::globals::GlobalData;
 
 use crate::platform_impl::wayland::state::WinitState;
 
+#[derive(Clone)]
 pub struct XdgToplevelTagState {
     manager: XdgToplevelTagManagerV1,
 }
@@ -23,7 +24,7 @@ impl XdgToplevelTagState {
         Ok(Self { manager })
     }
 
-    /// Tag `toplevel` with `tag`, before its first commit.
+    /// Tag `toplevel` with `tag`: before its first commit, or later to move it to another place.
     pub fn tag(&self, toplevel: &XdgToplevel, tag: String) {
         self.manager.set_toplevel_tag(toplevel, tag);
     }

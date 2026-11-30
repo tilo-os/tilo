@@ -1,18 +1,24 @@
 //! Spare window processes: opening most tilolang apps' windows starts no process.
 //!
-//! The session keeps one spare window process per workspace, started ahead of the window it will
-//! show: a sandboxed tilolang window of no app, with no package, no app data and no app identity,
-//! prepared up to its window and waiting on its link (`tilolang_process::window::spare`). The
-//! session makes its Wayland connection and hands it over. A spare runs in the default sandbox,
-//! so only an app whose sandbox resolves to that one may take it.
+//! The session keeps a small pool of spare window processes per workspace, started ahead of the
+//! windows they will show: each a sandboxed tilolang window of no app, with no package, no app data
+//! and no app identity, prepared up to its window and waiting on its link
+//! (`tilolang_process::window::spare`). The session makes each one's Wayland connection and hands
+//! it over. A spare runs in the default sandbox, so only an app whose sandbox resolves to that one
+//! may take it. How many a workspace keeps is the device's: as many as a small share of its memory
+//! holds ([`spares_per_workspace`]), one on a phone, so two apps opened back to back each find one
+//! ready where memory allows.
 //!
 //! When a tilolang app's window is asked for in a workspace where no process of the app serves
 //! it, the session binds the spare there to the app: it records which app and workspace the
 //! spare's connection belongs to, hands the window's instance to the app's tilolang process, and
 //! sends the spare the app's name and surface and the window's connections. The spare opens the
 //! window; from then on it serves that app in that workspace, as a process launched for it would
-//! (`tilo_app_launch::links`), and never another app. A new spare starts on the next pass, off the
-//! open's path. With no spare ready, the open starts one and binds it, the same way.
+//! (`tilo_app_launch::links`), and never another app: a spare is bound once, so nothing of one app
+//! (its state, its surfaces, its descriptors) is ever in a window of another. The pool is refilled
+//! once the frame is out, one spare a pass and never while a window it opened is still on its way
+//! to its first frame: starting a process never stands between a press and the frame that answers
+//! it. With no spare ready, the open starts one and binds it, the same way.
 //!
 //! An app whose sandbox is not the default one (the Browser, whose engine builds its own user
 //! namespaces) gets no spare: the open starts a window process for that app, which the launcher
@@ -66,6 +72,31 @@ pub(super) struct Spares {
 /// How many spares in a row may end unbound in a workspace before none is started there again
 /// until a window is asked for.
 const ENDED_IN_A_ROW: u32 = 3;
+
+/// What one spare holds while it waits, measured in a headless session on the CPU renderer: about
+/// 120 MiB resident, most of it the renderer's pipelines and the fonts.
+const SPARE_RESIDENT: u64 = 128 << 20;
+
+/// The most spares a workspace keeps, however much memory the device has: more only cost memory,
+/// as a person opens one app at a time and a spare used is replaced within a second or so.
+const MOST_SPARES: usize = 3;
+
+/// How long a window an open bound is waited for before the pool is refilled anyway: an open that
+/// never draws must not stop the pool from filling.
+const OPENING: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How many spares each workspace keeps ready: as many as a sixty-fourth of the device's memory
+/// holds, at least one and at most [`MOST_SPARES`]. A phone keeps one; a laptop with 16 GiB two.
+#[must_use]
+pub fn spares_per_workspace() -> usize {
+    static KEPT: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *KEPT.get_or_init(|| {
+        let memory = launcher::priority::mem_total_bytes().unwrap_or_default();
+        usize::try_from(memory / 64 / SPARE_RESIDENT)
+            .unwrap_or(MOST_SPARES)
+            .clamp(1, MOST_SPARES)
+    })
+}
 
 /// How long a spare runs before its end counts as a new one rather than one more in a row: the
 /// system may stop a spare that waited long, which says nothing about the next one.
@@ -207,13 +238,23 @@ impl Apps {
         self.state.borrow_mut().spares.connector = Some(connector);
     }
 
-    /// Keep a spare window ready in the workspace in front, and in every workspace a spare was
-    /// bound in: once per pass, off any open's path.
-    pub(super) fn keep_spares(&self) {
+    /// Keep [`spares_per_workspace`] spare windows ready in the workspace in front, and in every
+    /// workspace a spare was bound in. Called once the session's frame is out, and starts at most
+    /// one spare a call, none while a window an open bound is still on its way: a spawn is work on
+    /// the session's loop, which never delays the frame that shows what a person opened.
+    pub(crate) fn keep_spares(&self) {
         if self.state.borrow().spares.connector.is_none()
             || self.state.borrow().launcher.is_none()
             || self.state.borrow().links.is_none()
         {
+            return;
+        }
+        let opening = self.state.borrow().launched.values().any(|launch| {
+            launch.got == Got::Arriving
+                && launch.pid.is_some()
+                && launch.started.elapsed() < OPENING
+        });
+        if opening {
             return;
         }
         let front = self.active_workspace().id;
@@ -236,11 +277,13 @@ impl Apps {
             let missing = {
                 let state = self.state.borrow();
                 state.spares.ended.get(&workspace).copied().unwrap_or(0) < ENDED_IN_A_ROW
-                    && !state
+                    && state
                         .spares
                         .ready
                         .iter()
-                        .any(|spare| spare.workspace == workspace)
+                        .filter(|spare| spare.workspace == workspace)
+                        .count()
+                        < spares_per_workspace()
             };
             if !missing {
                 continue;
@@ -254,6 +297,8 @@ impl Apps {
                     *in_a_row = in_a_row.saturating_add(1);
                 }
             }
+            // One a call: the next pass starts the next.
+            return;
         }
     }
 

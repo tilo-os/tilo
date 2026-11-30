@@ -589,13 +589,19 @@ static BOUND_APP_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 /// names nothing, instead of the process the spare started as.
 static BOUND_APP_TITLE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-/// This process's windows are `app`'s, called `title`, from now on: a spare window process, bound
-/// to an app before it makes its first window.
-pub(crate) fn bind_window_app(app: &str, title: &str) {
+/// This process's windows are `app`'s, called `title`, from now on, and its first shows the
+/// instance `instance`: a spare window process, bound to an app after it made its first window
+/// for none ([`startup::adopt_warm_window`]), or before it makes it.
+pub(crate) fn bind_window_app(app: &str, title: &str, instance: u64) {
     if BOUND_APP_ID.set(app.to_owned()).is_err() {
         tracing::error!(app, "a window process was bound to a second app");
+        return;
     }
     let _ = BOUND_APP_TITLE.set(title.to_owned());
+    #[cfg(all(any(windows, target_os = "linux"), feature = "host"))]
+    startup::adopt_warm_window(&primary_window_app_id(None), title, instance);
+    #[cfg(not(all(any(windows, target_os = "linux"), feature = "host")))]
+    let _ = instance;
 }
 
 /// The name of the app this process was bound to after it started, once it was.

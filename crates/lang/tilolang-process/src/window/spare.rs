@@ -1,13 +1,14 @@
-//! A spare window process: the session starts one per workspace before any tilolang app's window
-//! is asked for, so opening one starts no process.
+//! A spare window process: the session keeps a few per workspace ready before any tilolang app's
+//! window is asked for, so opening one starts no process and makes no window.
 //!
 //! It is started for no app. It holds no package, no app data and no app identity: the launcher
 //! hands it the runtimes, the fonts, its workspace's render service, the filtered accessibility bus
 //! and its link (`launcher::run::tilolang_window`). The session sends the Wayland connection it
-//! made for it ([`ToProcess::Display`]); the process connects and prepares everything a window
-//! needs but the window, and waits on its link. When a tilolang app's window is asked for, the
-//! session binds it to that app and workspace ([`ToProcess::Bind`]): the window it then opens is
-//! the app's, and shows the instance the app's tilolang process runs. A bound process serves only
+//! made for it ([`ToProcess::Display`]); the process connects, prepares everything a window
+//! needs and makes its window, which the compositor shows nowhere while the connection is no
+//! app's, and waits on its link. When a tilolang app's window is asked for, the session binds it to
+//! that app and workspace ([`ToProcess::Bind`]): the window is from then on the app's, takes the
+//! place of the instance the app's tilolang process runs, and draws it. A bound process serves only
 //! that app in that workspace, as the link of a launch of it would: later windows of the app there
 //! open in it, and no other app's.
 //!
@@ -63,7 +64,7 @@ pub fn run() -> std::process::ExitCode {
     // can read off it. Written to its stderr, which the session keeps in its log.
     eprintln!(
         "tilo::launch_latency: a spare window is ready rss_kib={}",
-        resident_kib(std::process::id()).unwrap_or_default()
+        resident_kib().unwrap_or_default()
     );
     let Bind {
         binding,
@@ -105,7 +106,7 @@ pub fn run() -> std::process::ExitCode {
     }
     let surface_took = surface_at.elapsed();
     let bind_at = std::time::Instant::now();
-    if let Err(error) = super::bind(bound) {
+    if let Err(error) = super::bind(bound, window.instance) {
         eprintln!("tilolang: {error}");
         return std::process::ExitCode::from(2);
     }
@@ -138,10 +139,11 @@ pub fn run() -> std::process::ExitCode {
     std::process::ExitCode::SUCCESS
 }
 
-/// The resident memory of the process `pid` in KiB, as the kernel counts it: what a spare costs
-/// while it waits.
-fn resident_kib(pid: u32) -> Option<u64> {
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
+/// The resident memory of this process in KiB, as the kernel counts it: what a spare costs while
+/// it waits. Read through `/proc/self`, which names this process in whatever process namespace
+/// the sandbox mounted its `/proc` from: its own id is another process's there, or none.
+fn resident_kib() -> Option<u64> {
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
     status.lines().find_map(|line| {
         let kib = line.strip_prefix("VmRSS:")?.split_whitespace().next()?;
         tilo_failure::ignored!("a status line that is no number", kib.parse().ok())
