@@ -79,13 +79,6 @@
 #![cfg_attr(
     test,
     allow(
-        clippy::disallowed_methods,
-        reason = "unit tests may drive real threads and wait on the real clock; the rule guards the library"
-    )
-)]
-#![cfg_attr(
-    test,
-    allow(
         clippy::string_slice,
         clippy::unreachable,
         clippy::float_cmp,

@@ -13,7 +13,6 @@
 
 use serde::{Deserialize, Serialize};
 use tilo_actions::ResourceSpec;
-use tilo_process_services::time::Duration;
 use tilo_resource::{offer, typed_resource};
 use ui::vello::kurbo::Rect;
 

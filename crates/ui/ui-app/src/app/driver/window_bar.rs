@@ -3,8 +3,12 @@
 //! ([`super::super::part_bar`]), the one the native runner shows over a platform window.
 
 use super::Driver;
+use crate::headless::InspectionNode;
 use crate::part_row::WindowAction;
+use crate::widget::window_header::root_header_row;
+use crate::widget::{ColumnFrame, WindowFrame, WindowHeader};
 use crate::window_toolbar::{SearchOpening, ToolbarEvent, WindowToolbar};
+use vello::kurbo::Rect;
 
 impl Driver {
     /// While the returned guard lives, the app's window-bar calls act on this driver's window
@@ -401,5 +405,95 @@ impl Driver {
         self.bar
             .as_ref()
             .is_some_and(|bar| bar.search().abilities().replace)
+    }
+}
+
+impl Driver {
+    /// The shell's window frame the window is, when it is one.
+    pub(super) fn window_frame(&self) -> Option<&WindowFrame> {
+        crate::widget::window_header::window_frame_of(self.app.root_widget.as_ref())
+    }
+    /// The header row the window's content draws: under a shell's window frame, its content's.
+    pub(super) fn header_row(&self) -> Option<&dyn WindowHeader> {
+        match self.window_frame() {
+            Some(frame) => frame.content_header_row(),
+            None => root_header_row(self.app.root_widget.as_ref()),
+        }
+    }
+    /// Where each column of the app's window stands and the header row it draws at its top, in
+    /// window coordinates, as the last frame laid them out.
+    #[must_use]
+    pub fn column_frames(&self) -> Vec<ColumnFrame> {
+        self.header_row()
+            .map(WindowHeader::column_frames)
+            .unwrap_or_default()
+    }
+    /// What the window's header rows say, as a person reads them across the top of its
+    /// columns: the names of the titles and controls standing in a column's header row, left to
+    /// right.
+    #[must_use]
+    pub fn header_row_names(&self) -> Vec<String> {
+        fn visit(node: &InspectionNode, rows: &[Rect], names: &mut Vec<(String, Rect)>) {
+            let [x, y, width, height] = node.rect;
+            let rect = Rect::new(x, y, x + width, y + height);
+            if rect.area() > 0.0
+                && rows.iter().any(|row| row.contains(rect.center()))
+                && let Some(name) = node
+                    .semantics
+                    .as_ref()
+                    .and_then(|access| access.name.as_deref())
+                    .filter(|name| !name.trim().is_empty())
+                // A control and the label inside it say one thing once.
+                && names.last().map(|(last, _)| last.as_str()) != Some(name)
+            {
+                names.push((name.to_owned(), rect));
+            }
+            for child in &node.children {
+                visit(child, rows, names);
+            }
+        }
+        let rows: Vec<Rect> = self
+            .column_frames()
+            .into_iter()
+            .map(|frame| frame.header)
+            .filter(|header| header.area() > 0.0)
+            .collect();
+        let mut names = Vec::new();
+        if !rows.is_empty() {
+            visit(&self.inspection().root, &rows, &mut names);
+        }
+        // The tree holds the columns in the order the app built them, not where they stand.
+        names.sort_by(|(_, a), (_, b)| a.x0.total_cmp(&b.x0).then(a.y0.total_cmp(&b.y0)));
+        names.into_iter().map(|(name, _)| name).collect()
+    }
+    /// Where the button named `name` stands in the window's header rows, as a person finds it
+    /// reading across the top of the window's columns ([`Self::header_row_names`]).
+    pub(super) fn header_row_button(&self, name: &str) -> Option<Rect> {
+        fn visit(node: &InspectionNode, rows: &[Rect], name: &str) -> Option<Rect> {
+            let [x, y, width, height] = node.rect;
+            let rect = Rect::new(x, y, x + width, y + height);
+            if rect.area() > 0.0
+                && rows.iter().any(|row| row.contains(rect.center()))
+                && node.semantics.as_ref().is_some_and(|access| {
+                    access.role == tilo_ui_base::a11y::Role::Button
+                        && access.name.as_deref() == Some(name)
+                })
+            {
+                return Some(rect);
+            }
+            node.children
+                .iter()
+                .find_map(|child| visit(child, rows, name))
+        }
+        let rows: Vec<Rect> = self
+            .column_frames()
+            .into_iter()
+            .map(|frame| frame.header)
+            .filter(|header| header.area() > 0.0)
+            .collect();
+        if rows.is_empty() {
+            return None;
+        }
+        visit(&self.inspection().root, &rows, name)
     }
 }
