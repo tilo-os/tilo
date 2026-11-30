@@ -1494,8 +1494,8 @@ pub(super) enum Taken {
     /// store takes every record's change at once, as the last of them comes.
     Held,
     /// The store refused the write's change, or another part of the action it completes: none of
-    /// the action is kept.
-    Refused,
+    /// the action is kept. Why, where the store said.
+    Refused(Option<tilo_resource_store::Refusal>),
     /// The keys that open what the write is sealed under are not here. They are waited for with
     /// the workspace let go, and the write is taken again then
     /// ([`super::wanted_keys::write_with_keys`]).
@@ -1739,13 +1739,7 @@ impl HostedWorkspace {
             .ok_or("a write of a resource document of readers this device never met")?;
         let Some(action) = action.filter(|action| !whole && action.parts.len() > 1) else {
             // A change the store refused is no change this device holds: it is not taken.
-            return Ok(
-                if self.receive_changes(author, (app, doc), envelope, &readers, changes)? {
-                    Taken::Kept
-                } else {
-                    Taken::Refused
-                },
-            );
+            return self.receive_changes(author, (app, doc), envelope, &readers, changes);
         };
         let id = action.id();
         self.resources
@@ -1763,18 +1757,21 @@ impl HostedWorkspace {
         if !self.action_here(&action, &id) {
             return Ok(Taken::Held);
         }
-        let mut kept = true;
+        let mut taken = Taken::Kept;
         for write in self.resources.actions.remove(&id).unwrap_or_default() {
             // A part the store refused is no change this device holds: the action is not whole.
-            kept &= self.receive_changes(
+            let part = self.receive_changes(
                 write.author,
                 (&write.app, &write.doc),
                 &write.envelope,
                 &write.readers,
                 write.changes,
             )?;
+            if matches!(taken, Taken::Kept) {
+                taken = part;
+            }
         }
-        Ok(if kept { Taken::Kept } else { Taken::Refused })
+        Ok(taken)
     }
 
     /// Take `writes`, this device's own changes of `doc` of `app` drafted against the store, into
@@ -1797,13 +1794,7 @@ impl HostedWorkspace {
             .readers
             .clone();
         let changes = writes.iter().map(|write| write.change.clone()).collect();
-        Ok(
-            if self.receive_changes(author, (app, doc), envelope, &readers, changes)? {
-                Taken::Kept
-            } else {
-                Taken::Refused
-            },
-        )
+        self.receive_changes(author, (app, doc), envelope, &readers, changes)
     }
 
     /// The bytes of `envelope`, a write of `doc` of `app`: its own when it is written in the
@@ -1908,7 +1899,7 @@ impl HostedWorkspace {
         envelope: &collab_types::SignedOp,
         readers: &str,
         changes: Vec<AmChange>,
-    ) -> Result<bool, String> {
+    ) -> Result<Taken, String> {
         // Every change of one write is its author's: whether they may write the document is
         // asked once, of the workspace's one permission check, and so is who they are.
         let now = tilo_clock::wall();
@@ -1981,10 +1972,14 @@ impl HostedWorkspace {
         let taken = received.len();
         let refused = self.resources.receive(doc, readers, received, &admit)?;
         let applied = refused.len() < taken;
-        for (change, refusal) in refused {
+        for (change, refusal) in &refused {
             tracing::info!(workspace = %self.workspace(), %doc, %change, ?refusal, "a member's change to a resource was refused");
         }
-        Ok(applied)
+        Ok(if applied {
+            Taken::Kept
+        } else {
+            Taken::Refused(refused.into_iter().next().map(|(_, refusal)| refusal))
+        })
     }
 
     /// What an origin's write is judged by, read once for `stamps`: the devices that may author
@@ -2455,7 +2450,7 @@ impl Workspaces {
             Ok(Taken::Kept) => Restored::Taken,
             // Held for the rest of its action, which the store takes with it.
             Ok(Taken::Held) => Restored::Held,
-            Ok(Taken::Refused) => Restored::NotOurs,
+            Ok(Taken::Refused(_)) => Restored::NotOurs,
             // Not placed yet: the epoch's key or the rest of a segmented change is still on its
             // way, and the write is taken in when it lands.
             Ok(Taken::Partial | Taken::Keys(_)) => match envelope.encryption {
@@ -2879,7 +2874,8 @@ impl Workspaces {
             match taken {
                 // Held, its part is taken with the action's last.
                 Taken::Kept | Taken::Held => {}
-                Taken::Refused => {
+                Taken::Refused(Some(refusal)) => return Err(refused_words(&refusal).into()),
+                Taken::Refused(None) => {
                     return Err(crate::i18n::message(
                         None,
                         REFUSED_UNPLACED,
