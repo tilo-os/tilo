@@ -14,11 +14,6 @@
 # An entry that no longer matches anything fails the check.
 
 [[allow]]
-file = "tilo-app/src/runner/presentation.rs"
-text = "See the app's window as a picture: answers with the image and the revision of the document it shows. With an anchor, shows that item first."
-reason = "What the screenshot tool answers an agent."
-
-[[allow]]
 file = "tilo-ui/src/widget/replaced_tripwire.rs"
 text = "Tripwire"
 reason = "A sample label in the widget that trips on a replaced widget."
