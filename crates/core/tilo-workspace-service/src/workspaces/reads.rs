@@ -46,30 +46,49 @@ impl Workspaces {
         let prepared =
             crate::documents::prepare(&peer, device.as_ref(), workspace, (app, resource), reader)
                 .await?;
-        // What this device opened of the resource before is read on, so a read opens only the
-        // writes sealed since rather than the whole history again; a second read of it waits
-        // for the first and reads on from what that one opened.
-        let opening = self.inner.own_opened.of(workspace, app, resource);
-        let mut held = opening.lock_recover();
-        let mut kept = held.take();
-        let read = crate::documents::finish(
-            &peer,
-            (app, resource),
-            reader,
-            since,
-            maximum,
-            prepared,
-            &mut kept,
+        // Opening what was sealed costs its whole history the first time after a start, seconds
+        // for a large record: asked on a thread every app's commands wait on, it is opened on the
+        // reads threads, so no other app's command waits behind it.
+        let workspaces = self.clone();
+        let (workspace, app, resource, since) = (
+            workspace.to_owned(),
+            app.to_owned(),
+            resource.to_owned(),
+            since.to_vec(),
         );
-        let size = kept
-            .as_ref()
-            .map_or(0, |(_, kept): &(OpenedWith, _)| kept.size());
-        if kept.is_some() {
-            *held = kept;
+        let open = move || {
+            // What this device opened of the resource before is read on, so a read opens only
+            // the writes sealed since rather than the whole history again; a second read of it
+            // waits for the first and reads on from what that one opened.
+            let opening = workspaces.inner.own_opened.of(&workspace, &app, &resource);
+            let mut held = opening.lock_recover();
+            let mut kept = held.take();
+            let read = crate::documents::finish(
+                &peer,
+                (&app, &resource),
+                reader,
+                &since,
+                maximum,
+                prepared,
+                &mut kept,
+            );
+            let size = kept
+                .as_ref()
+                .map_or(0, |(_, kept): &(OpenedWith, _)| kept.size());
+            if kept.is_some() {
+                *held = kept;
+            }
+            drop(held);
+            workspaces
+                .inner
+                .own_opened
+                .kept((workspace.as_str(), app.as_str(), resource.as_str()), size);
+            read
+        };
+        if super::WAITS_FOR_NO_STORE.get() {
+            return self.carry_read(open).await;
         }
-        drop(held);
-        self.inner.own_opened.kept((workspace, app, resource), size);
-        read
+        open()
     }
 
     /// `app`'s record `resource` of `workspace` as this service's person reads it from the

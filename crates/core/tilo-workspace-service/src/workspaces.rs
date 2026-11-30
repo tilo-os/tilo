@@ -3362,22 +3362,23 @@ impl Workspaces {
         }
     }
 
-    /// `read` of `store`, made under the store's lock: here, at once, where no one holds the
-    /// store. Where a write holds it, a thread that waits for no store ([`waits_for_no_store`])
-    /// has the read wait on the reads threads ([`Self::carry_read`]) and goes on with other work;
-    /// any other thread waits for the write here, as every read of the store did. A read that
-    /// waits for nothing so never leaves the thread that asked, and only a thread every app's
-    /// commands wait on lets go of a read half made: a caller that blocks its thread on another
-    /// one's answer finds that thread's reads made, not parked behind it.
+    /// `read` of `store`, made under the store's lock. A thread that waits for no store
+    /// ([`waits_for_no_store`]), one every app's commands wait on, has every such read made on
+    /// the reads threads ([`Self::carry_read`]) and goes on with other work: the read may wait
+    /// for a write that holds the store, and reading itself (a page of records decrypted, a
+    /// document's changes) takes seconds right after a start, while the store's first reads
+    /// fill what it keeps. Any other thread reads here, at once where no one holds the store, or
+    /// waits for the write here, as every read of the store did: a caller that blocks its thread
+    /// on another one's answer finds that thread's reads made, not parked behind it.
     async fn read_held_store<T: Send + 'static>(
         &self,
         store: &std::sync::Arc<shared_store::SharedStore>,
         read: impl for<'a> FnOnce(&mut shared_store::StoreGuard<'a>) -> T + Send + 'static,
     ) -> T {
-        if let Some(mut held) = store.try_lock() {
-            return read(&mut held);
-        }
         if !WAITS_FOR_NO_STORE.get() {
+            if let Some(mut held) = store.try_lock() {
+                return read(&mut held);
+            }
             return read(&mut store.lock());
         }
         let store = std::sync::Arc::clone(store);

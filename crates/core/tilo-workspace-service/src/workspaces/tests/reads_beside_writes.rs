@@ -201,9 +201,9 @@ async fn an_index_read_answers_while_a_write_holds_the_store() {
 }
 
 /// A read that needs the store itself takes it on the asking thread, without leaving it, when no
-/// one holds it: the read is answered the first time it is asked. While a write holds the store,
-/// a read asked on a thread that waits for no store (the broker's) waits for it off that thread,
-/// which goes on with other work, and is answered once the write lets go.
+/// one holds it: the read is answered the first time it is asked. On a thread that waits for no
+/// store (the broker's), every such read is made off that thread, which goes on with other work:
+/// one a write holds the store for is answered once the write lets go.
 #[tokio::test]
 async fn a_store_read_waits_for_a_write_off_the_asking_thread() {
     let dir = tempfile::tempdir().unwrap();
@@ -236,6 +236,16 @@ async fn a_store_read_waits_for_a_write_off_the_asking_thread() {
     );
 
     crate::workspaces::waits_for_no_store();
+    // On a thread every app's commands wait on, a read is made elsewhere though no one holds the
+    // store: reading takes seconds right after a start, and nothing waits behind it here.
+    let asking = std::thread::current().id();
+    let read_on = workspaces
+        .read_held_store(&reading.store, |_| std::thread::current().id())
+        .await;
+    assert_ne!(
+        read_on, asking,
+        "a read asked on the broker's thread is made off it"
+    );
     let held = reading.store.lock();
     let read = tokio::spawn({
         let (workspaces, store) = (workspaces.clone(), Arc::clone(&reading.store));
