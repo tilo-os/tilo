@@ -52,7 +52,23 @@ fn load_platform(host: &Host) {
 }
 
 const TUBE: &str = "so.tilo.tube";
-const SOURCE: &str = include_str!("../../../../apps/tl/tube/app.tl");
+const SOURCE: &str = concat!(
+    include_str!("../../../../apps/tl/tube/app.tl"),
+    "\n",
+    include_str!("../../../../apps/tl/tube/0001-a-subscriptions-feed.scenario.tl"),
+    "\n",
+    include_str!("../../../../apps/tl/tube/0002-a-channel.scenario.tl"),
+    "\n",
+    include_str!("../../../../apps/tl/tube/0003-a-video-playing.scenario.tl"),
+    "\n",
+    include_str!("../../../../apps/tl/tube/0004-search-results.scenario.tl"),
+    "\n",
+    include_str!("../../../../apps/tl/tube/0005-no-subscriptions-yet.scenario.tl"),
+    "\n",
+    include_str!("../../../../apps/tl/tube/0006-youtube-cannot-be-reached.scenario.tl"),
+    "\n",
+    include_str!("../../../../apps/tl/tube/0007-a-watch-history.scenario.tl"),
+);
 const IDS: &str = include_str!("../../../../apps/tl/tube/app.ids");
 /// The shared player Tube plays through: the session's own type lives there.
 const PLAYBACK: &str = "so.tilo.playback";

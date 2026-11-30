@@ -11,12 +11,8 @@ use crate::fixtures::Workspace;
 use tilolang_runtime::{Actor, ResourceRef, Value};
 use tilolang_tilo::publish::{PlanRequest, Planner, Publications};
 
-use crate::fixtures::Replica;
+use crate::fixtures::{CHAT, Replica};
 
-const CHAT: (&str, &str) = (
-    include_str!("../../../../apps/tl/chat/app.tl"),
-    include_str!("../../../../apps/tl/chat/app.ids"),
-);
 const APP: &str = "so.tilo.chat";
 
 struct Refusing;
