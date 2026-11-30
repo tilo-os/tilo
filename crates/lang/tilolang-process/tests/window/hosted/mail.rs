@@ -3648,6 +3648,65 @@ fn a_draft_discarded_from_the_mailbox_leaves_no_composer_and_chooses_no_other() 
     );
 }
 
+// USER REQUIREMENT: a person at a screen reader is the same person as one at the pointer:
+// activating Discard through the window's accessibility tree asks them first, and the card
+// stands on their screen, as the same press with the pointer does.
+#[test]
+fn a_screen_readers_press_of_discard_asks_the_person_first() {
+    let mut session = Session::new(APP, "ada");
+    let root = session.mail_root();
+    let discarded = session.made("new_draft", &root, &json!({}));
+    session.open_showing(&discarded);
+    let (x, y) = session.named("Subject");
+    session.window.click_at(x, y);
+    session.window.type_text("First message");
+    session.settle();
+
+    // The composer's own Discard, not a row's menu command of the same name: it stands lowest.
+    let discard = session
+        .window
+        .a11y()
+        .into_iter()
+        .filter(|(_, node)| {
+            node.role() == ui::accesskit::Role::Button
+                && node.label().map(str::trim) == Some("Discard")
+        })
+        .max_by(|a, b| {
+            let left = a.1.bounds().map_or(f64::MIN, |rect| rect.y0);
+            let right = b.1.bounds().map_or(f64::MIN, |rect| rect.y0);
+            left.total_cmp(&right)
+        })
+        .expect("the composer offers Discard")
+        .0;
+    session
+        .window
+        .a11y_action(discard, &ui::a11y::Action::Activate);
+    session.settle();
+
+    // A reader's activation is the person's press: the call it makes of the app's own action says
+    // so, and the dispatch keeps it as the record they answer.
+    let sent: Vec<(String, bool)> = session
+        .asks
+        .iter()
+        .map(|kept| {
+            (
+                kept.request.target.address.action.clone(),
+                kept.request.asks,
+            )
+        })
+        .collect();
+    assert!(
+        sent.iter()
+            .any(|(action, asks)| action == "discard" && *asks),
+        "a reader's press sends the call it asks for their yes: {sent:?}"
+    );
+    assert_eq!(
+        session.allow_asked(),
+        1,
+        "a screen reader's press of Discard asks first"
+    );
+}
+
 // USER REQUIREMENT: a mailbox opens as its own page: the conversations filed in it, and nothing
 // of another's.
 #[test]
