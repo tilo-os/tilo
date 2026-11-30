@@ -541,9 +541,16 @@ fn a_press_that_asks_for_a_file_reaches_the_sessions_chooser_and_uses_what_it_an
         "the book they chose is on the shelf: {books:?}"
     );
     let inspection = session.window.harness().inspection();
+    // The book the window took opens on its first page: the reader's page-turn control stands,
+    // and the shelf it was added to is not what shows.
     assert!(
-        card(&inspection.root, "The Tide Glass").is_some(),
-        "the shelf lays the chosen book out: {:#?}",
+        card(&inspection.root, "Next").is_some(),
+        "the chosen book opens on its first page: {:#?}",
+        inspection.root
+    );
+    assert!(
+        card(&inspection.root, "Add a book").is_none(),
+        "the shelf gives way to the book it opened: {:#?}",
         inspection.root
     );
 }

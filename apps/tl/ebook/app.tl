@@ -1087,6 +1087,10 @@ fn highlight_colours() -> List<Highlight> {
 /// an online search found.
 view library(lib: Library) {
     state showing: Int = 0
+    // A book the shelf's own action made opens: the one a person chose with *Add a book*, as
+    // the one an online search downloaded. Showing it is what the window does with what a
+    // primary action answered, and this is the page that answers for it here.
+    on show(b: Book): open(b)
     let found = lib.found
     ui.NavShell(content_kind: .grid, title: "Books") {
         actions: {
