@@ -73,12 +73,6 @@ pub const OPERATION: &str = "tilo.shell.layout";
 pub const RESOURCE: &str = session_actions::LAYOUT_RESOURCE;
 /// The resource its history is published as: its undo and redo.
 pub const HISTORY_RESOURCE: &str = "shell:layout-history";
-/// The kind of a place's own resource.
-pub const PLACE_KIND: &str = "layout.place";
-/// The kind of a strip's own resource.
-pub const STRIP_KIND: &str = "layout.strip";
-/// The kind of a row's own resource.
-pub const ROW_KIND: &str = "layout.row";
 /// The kind of a query's own resource: what a place shows while its app answers what the person
 /// typed (`session.layout_query`, shell.md §8).
 pub const QUERY_KIND: &str = "layout.query";
@@ -397,12 +391,6 @@ pub struct AnswerRef {
     pub title: String,
     pub kind: String,
 }
-
-/// What an app answered an origin's search with: the app asked, its kind as the app publishes it
-/// (`tube.channel`), what it held of that kind before the search (so what it holds afterwards that
-/// it did not then is the answer), and how the invocation went. `None` when the app could not be
-/// asked at all.
-pub type OriginAnswer = Option<AskOriginAnswer>;
 
 /// What a text typed on the canvas does when no resource it names is held: ask the app whose type
 /// it names for what it says, through that app's own search action

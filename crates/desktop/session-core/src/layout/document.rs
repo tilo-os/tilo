@@ -144,18 +144,6 @@ impl LayoutDocument {
         self.write(desktop, time, true, None, records, authors)
     }
 
-    /// [`Self::record`], and write even how the layout looks now: what ends the session, which the
-    /// next one starts from.
-    pub fn record_now(
-        &self,
-        desktop: &Tree,
-        time: i64,
-        records: &[(TabId, String)],
-        authors: Option<&Authors>,
-    ) -> bool {
-        self.write(desktop, time, false, None, records, authors)
-    }
-
     /// Record `desktop` as it stands as `asked`'s layout action: one change of the layout whose own
     /// entry says who asked and what they did, so the history names it and the step is the person's
     /// to take back. It is a change of the layout and never a frame of a drag: an action asked for is

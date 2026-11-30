@@ -59,8 +59,6 @@ pub type RowReading = LayoutRowReading;
 pub type StripReading = LayoutStripReading;
 /// A place of [`Reading`].
 pub type PlaceReading = LayoutPlaceReading;
-/// The display a part stands on, as that part reads it.
-pub type DisplayReading = LayoutDisplayReading;
 
 /// The resources the session publishes now, by id: what a place made from a resource takes its app
 /// and view from. The session hands it the API's tree each time it changes, and never reads it

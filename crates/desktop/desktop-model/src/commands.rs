@@ -88,7 +88,6 @@ pub mod layout {
     pub const PROVIDER: &str = "tilo.desktop";
     /// Open a resource, content or web address in a new window.
     pub const OPEN: &str = "open";
-    pub const ARRANGE: &str = "arrange";
     /// Take an invocation of layout changes back (`{"invocation": …}`), as
     /// every history's `undo` does.
     pub const UNDO: &str = "undo";
