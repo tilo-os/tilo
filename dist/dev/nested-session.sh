@@ -850,24 +850,62 @@ start_program() {
 # and the file is removed once it answers, or left as restart-program.failed with the reason.
 restart_requested=0
 trap 'restart_requested=1' USR1
+# The services the session runs as its own children (tilo-service's `Process`), which it starts
+# again from the same path when one ends: a restart stops the running one and waits for the next.
+session_services="tilo-audio"
+restart_session_service() {
+    local name=$1 group=${program_group[tilo-session]} old new pid tries=200
+    old=$(pgrep -x -g "$group" "$name" | tr '\n' ' ' || true)
+    if [[ -z $old ]]; then
+        echo "this session runs no $name (see $logs)" > "$state/restart-program.failed"
+        return 0
+    fi
+    say "restarting $name on the new build"
+    pkill -TERM -x -g "$group" "$name" || true
+    while ((tries--)); do
+        new=$(pgrep -x -g "$group" "$name" | tr '\n' ' ' || true)
+        for pid in $new; do
+            [[ " $old " == *" $pid "* ]] || { say "$name started again"; return 0; }
+        done
+        sleep 0.1
+    done
+    echo "the session did not start $name again (see $logs)" > "$state/restart-program.failed"
+}
 restart_program() {
     local request=$state/restart-program name group kept=()
     [[ -f $request ]] || return 0
     name=$(<"$request")
     rm -f "$request.failed"
-    if [[ -z ${program_start[$name]:-} ]]; then
-        echo "this session runs no $name of its own to restart" > "$request.failed"
+    if [[ " $session_services " == *" $name "* && -n ${program_group[tilo-session]:-} ]]; then
+        restart_session_service "$name"
         rm -f "$request"
         return 0
     fi
     # The daemon starts the shell and holds its link (`shells#start`): a new daemon serves no
-    # shell the old one started, so the shell goes and comes back with it.
-    local programs=("$name")
-    [[ $name == tilo-runtime && -n ${program_start[tilo-session]:-} ]] && programs+=(tilo-session)
+    # shell the old one started, so the shell goes and comes back with it. The shell records the
+    # workspace's file daemon's pid when it starts (`TILO_FILES_ENDPOINT_PID`), and starts the
+    # cloud accounts' one itself, so it comes back with `fs` too.
+    local programs=() program
+    case $name in
+        tilo-runtime) programs=(tilo-runtime tilo-session) ;;
+        fs) programs=(fs tilo-session) ;;
+        *) programs=("$name") ;;
+    esac
+    local have=()
+    for program in "${programs[@]}"; do
+        [[ -n ${program_start[$program]:-} ]] && have+=("$program")
+    done
+    programs=("${have[@]}")
+    if [[ ${programs[0]:-} == tilo-session && $name != tilo-session || -z ${programs[0]:-} ]]; then
+        echo "this session runs no $name of its own to restart" > "$request.failed"
+        rm -f "$request"
+        return 0
+    fi
     say "restarting ${programs[*]} on the new build"
-    local groups=() program
+    local groups=()
     for program in "${programs[@]}"; do groups+=("${program_group[$program]}"); done
     stop_groups "${groups[@]}"
+    say "stopped ${programs[*]}"
     for pid in "${children[@]}"; do [[ " ${groups[*]} " == *" $pid "* ]] || kept+=("$pid"); done
     children=("${kept[@]}")
     for program in "${programs[@]}"; do
@@ -875,6 +913,7 @@ restart_program() {
         echo "$program did not start again (see $logs)" > "$request.failed"
         break
     done
+    say "${programs[*]} started again"
     rm -f "$request"
 }
 
@@ -1181,26 +1220,36 @@ else
     # desktop's /etc/fuse.conf has to allow other users in.
     files_acl=$files_state/fs-capabilities.json
     [[ -f $files_acl ]] || cp "$repo_root/os/usr/share/tilo/fs-capabilities.json" "$files_acl"
-    TILO_FS_FUSE_OWNER_ONLY=1 setsid "$bin/fs" serve --mount-point "$files_mount" --cache-dir "$files_state/cache" \
-        --storage-sock "$runtime/tilo/files-storage/storage.sock" \
-        --blob-sock "$files_runtime/fs-blobs.sock" \
-        --acl "$files_acl" --member person:local \
-        --backend fuse > "$logs/files-workspace.log" 2>&1 &
-    files_pid=$!
-    children+=("$files_pid")
-    # Files reads the workspace where the mount is (`TILO_WORKSPACE_ROOTS`, as a device's login
-    # gives it), keeps document media at this session's socket, and records the daemon as its
-    # endpoint, as it records the login's unit.
-    if wait_for_socket "$files_runtime/fs-blobs.sock" "$files_pid"; then
-        export TILO_WORKSPACE_ROOTS=$files_mount
-        export TILO_FS_BLOB_SOCKET=$files_runtime/fs-blobs.sock
-        export TILO_FILES_ENDPOINT_PID=$files_pid
-    else
-        # Why, in the session's own output: a failure nobody can read is a failure
-        # nobody can fix, and this one runs inside a machine that keeps its logs.
-        say "the session's files workspace did not start: Files shows the computer's Home (see $logs/files-workspace.log)"
-        sed 's/^/    fs: /' "$logs/files-workspace.log" >&2 2>/dev/null || true
-    fi
+    start_files() {
+        # A daemon stopped to run a new build leaves its mount and sockets behind.
+        if [[ -n ${started_us:-} ]]; then
+            umount -l "$files_mount" 2>/dev/null || fusermount3 -uz "$files_mount" 2>/dev/null || true
+            rm -f "$runtime/tilo/files-storage/storage.sock" "$files_runtime/fs-blobs.sock"
+        fi
+        TILO_FS_FUSE_OWNER_ONLY=1 setsid "$bin/fs" serve --mount-point "$files_mount" --cache-dir "$files_state/cache" \
+            --storage-sock "$runtime/tilo/files-storage/storage.sock" \
+            --blob-sock "$files_runtime/fs-blobs.sock" \
+            --acl "$files_acl" --member person:local \
+            --backend fuse >> "$logs/files-workspace.log" 2>&1 &
+        files_pid=$!
+        started_group=$files_pid
+        # Files reads the workspace where the mount is (`TILO_WORKSPACE_ROOTS`, as a device's
+        # login gives it), keeps document media at this session's socket, and records the daemon
+        # as its endpoint, as it records the login's unit.
+        if wait_for_socket "$files_runtime/fs-blobs.sock" "$files_pid"; then
+            export TILO_WORKSPACE_ROOTS=$files_mount
+            export TILO_FS_BLOB_SOCKET=$files_runtime/fs-blobs.sock
+            export TILO_FILES_ENDPOINT_PID=$files_pid
+        else
+            # Why, in the session's own output: a failure nobody can read is a failure
+            # nobody can fix, and this one runs inside a machine that keeps its logs.
+            say "the session's files workspace did not start: Files shows the computer's Home (see $logs/files-workspace.log)"
+            sed 's/^/    fs: /' "$logs/files-workspace.log" >&2 2>/dev/null || true
+        fi
+    }
+    program_start[fs]=start_files
+    : > "$logs/files-workspace.log"
+    start_program fs
 fi
 
 # The person's cloud account folders are one mount per enabled cloud storage account under

@@ -143,9 +143,9 @@ ask whether the larger thing could be done a better way; if it could, say so bef
   ```
   tools/dev/headless.sh up --apps notes          # once: build and start it
   tools/dev/headless.sh swap notes               # a .tl app: reloaded in its window, state kept
-  tools/dev/headless.sh swap tilo-runtime        # a program: built incrementally, restarted alone
+  tools/dev/headless.sh swap tilo-session        # a program: built incrementally, restarted alone
   tools/dev/headless.sh step notes write         # walk steps (app-walks/notes.json): shots, walk.json
-  tools/dev/headless.sh tilolang check apps/tl/notes
+  tools/dev/headless.sh tilolang check apps/tl/notes   # files it writes come back here
   tools/dev/headless.sh control snapshot         # tilo-control: click "New note", type "hello"
   tools/dev/headless.sh shot shot.png            # a PNG of the screen, brought back
   ```

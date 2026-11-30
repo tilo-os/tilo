@@ -113,9 +113,10 @@ swap NAME brings an edit into the running session: a tilolang app (apps/tl/NAME)
 is compiled and taken over by its open window, state kept, in seconds; any other
 NAME (a program of the session's build, such as tilo-session or tilo-launcher)
 is rebuilt with the session's build (on t where t is at hand) and put in place:
-the daemon, the shell, the model gateway and the supervisor restart alone, a
-program run for each use is simply the next one run, and the session starts
-again, its state kept, on any other.
+the daemon (with the shell), the shell, the model gateway, the supervisor, the
+audio service and the file daemons (with the shell) restart alone, a program run
+for each use is simply the next one run, and the session starts again, its state
+kept, on any other. A restarted program's own crate is built unoptimised.
 
 tools/dev/headless.sh keeps this session up on a build server between edits and
 walks an app's walk steps against it.

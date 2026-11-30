@@ -451,18 +451,27 @@ if [[ -n $program ]]; then
     else
         # Built here, the program alone: its piece's packages and features, so every unit is the
         # one the piece's build made, and only this binary is linked again, not its piece's others.
+        # The program's own package is compiled unoptimised, as a `dev` build compiles it: a crate
+        # the size of the session's takes a minute to optimise again after a one-line edit and a
+        # half of that unoptimised. Its units sit beside the optimised ones, so neither build
+        # undoes the other, and the next whole build (`cargo headless`) runs it optimised again.
         declare -n args="${found}_build"
-        one=() skip=0
+        one=() skip=0 package= own=
         for arg in "${args[@]}"; do
             if ((skip)); then
                 skip=0
-                [[ $arg == "${built#"$host_dir"/}" ]] && one+=(--bin "$arg")
+                [[ $arg == "${built#"$host_dir"/}" ]] && { one+=(--bin "$arg"); own=$package; }
                 continue
             fi
             if [[ $arg == --bin ]]; then skip=1; continue; fi
+            ((${#one[@]})) && [[ ${one[-1]} == -p ]] && package=$arg
             one+=("$arg")
         done
         unset -n args
+        if [[ -n $own && $profile != dev ]]; then
+            one+=(--config "profile.$profile.package.$own.opt-level=0"
+                  --config "profile.$profile.package.$own.debug=\"line-tables-only\"")
+        fi
         cargo build --locked "${profile_args[@]}" "${one[@]}" 2>&1 | label "$found"
         [[ ${PIPESTATUS[0]} == 0 ]] || exit 1
     fi

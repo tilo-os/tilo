@@ -165,6 +165,8 @@ pub struct Remote {
     readings: BTreeMap<String, Value>,
     events: Receiver<Event>,
     requests: Box<dyn Write>,
+    /// Whether the service's output has closed: it ended.
+    ended: bool,
 }
 
 impl Remote {
@@ -178,6 +180,7 @@ impl Remote {
             readings: BTreeMap::new(),
             events,
             requests,
+            ended: false,
         }
     }
 
@@ -208,6 +211,11 @@ impl Remote {
                         Err(error) => tracing::debug!(%error, line, "not a service event"),
                     }
                 }
+                // The service ended: whoever holds it hears so on its next look.
+                drop(sender);
+                if let Some(wake) = &wake {
+                    wake();
+                }
             })?;
         Ok(receiver)
     }
@@ -232,8 +240,15 @@ impl Remote {
     /// Take in the events that arrived. Whether a reading changed.
     fn take(&mut self) -> bool {
         let mut changed = false;
-        while let Ok(event) = self.events.try_recv() {
-            changed |= self.apply(event);
+        loop {
+            match self.events.try_recv() {
+                Ok(event) => changed |= self.apply(event),
+                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.ended = true;
+                    break;
+                }
+            }
         }
         changed
     }
@@ -293,10 +308,80 @@ impl Service for Remote {
 
 /// A service in a child process, started by the session: its readings and
 /// API as [`Remote`]; dropping it closes the child's input, which stops
-/// it, and reaps it.
+/// it, and reaps it. A child that ends is started again from the same
+/// command, so a service that crashed, or was stopped to run a new build of
+/// it, is back without the session starting again; one that ends within
+/// [`STARTS_AGAIN_AFTER`] of its start is not, so a service that cannot run
+/// does not start in a loop.
 pub struct Process {
     remote: Remote,
     child: std::process::Child,
+    command: Relaunch,
+    wake: Option<Wake>,
+    started: std::time::Instant,
+    gave_up: bool,
+}
+
+/// How long a child must have run for its end to start it again.
+pub const STARTS_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// What starts a child again: the command it was started with.
+struct Relaunch {
+    program: std::ffi::OsString,
+    args: Vec<std::ffi::OsString>,
+    envs: Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>,
+    dir: Option<std::path::PathBuf>,
+}
+
+impl Relaunch {
+    fn of(command: &std::process::Command) -> Self {
+        Self {
+            program: command.get_program().to_owned(),
+            args: command.get_args().map(ToOwned::to_owned).collect(),
+            envs: command
+                .get_envs()
+                .map(|(key, value)| (key.to_owned(), value.map(ToOwned::to_owned)))
+                .collect(),
+            dir: command.get_current_dir().map(ToOwned::to_owned),
+        }
+    }
+
+    fn command(&self) -> std::process::Command {
+        let mut command = std::process::Command::new(&self.program);
+        command.args(&self.args);
+        for (key, value) in &self.envs {
+            match value {
+                Some(value) => command.env(key, value),
+                None => command.env_remove(key),
+            };
+        }
+        if let Some(dir) = &self.dir {
+            command.current_dir(dir);
+        }
+        command
+    }
+}
+
+/// `command` started with piped standard input and output: the child, the
+/// events its output carries and the line to its input.
+fn start(
+    mut command: std::process::Command,
+    wake: Option<Wake>,
+) -> std::io::Result<(
+    std::process::Child,
+    Receiver<Event>,
+    std::process::ChildStdin,
+)> {
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err(std::io::Error::other("the service's pipes are missing"));
+    };
+    let events = Remote::events(std::io::BufReader::new(output), wake)?;
+    Ok((child, events, input))
 }
 
 impl Process {
@@ -307,19 +392,12 @@ impl Process {
     /// # Errors
     /// The command did not start, or closed before its first readings.
     pub fn spawn(
-        mut command: std::process::Command,
+        command: std::process::Command,
         publish: Publish,
         wake: Option<Wake>,
     ) -> std::io::Result<Self> {
-        use std::process::Stdio;
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
-            return Err(std::io::Error::other("the service's pipes are missing"));
-        };
-        let events = Remote::events(std::io::BufReader::new(output), wake)?;
+        let relaunch = Relaunch::of(&command);
+        let (mut child, events, input) = start(command, wake.clone())?;
         let mut remote = Remote::new(publish, events, Box::new(input));
         remote.wait_for_readings();
         if remote.readings.is_empty() {
@@ -328,7 +406,42 @@ impl Process {
                 "the service closed before it read anything",
             ));
         }
-        Ok(Self { remote, child })
+        Ok(Self {
+            remote,
+            child,
+            command: relaunch,
+            wake,
+            started: std::time::Instant::now(),
+            gave_up: false,
+        })
+    }
+
+    /// The child ended: start it again, keeping the readings it gave until
+    /// the new one gives its own.
+    fn start_again(&mut self) {
+        let status = self.child.wait();
+        if self.started.elapsed() < STARTS_AGAIN_AFTER {
+            tracing::warn!(?status, program = ?self.command.program,
+                "the service ended as it started; it is not started again");
+            self.gave_up = true;
+            return;
+        }
+        match start(self.command.command(), self.wake.clone()) {
+            Ok((child, events, input)) => {
+                tracing::info!(?status, program = ?self.command.program,
+                    "the service ended and is started again");
+                self.child = child;
+                self.remote.events = events;
+                self.remote.requests = Box::new(input);
+                self.remote.ended = false;
+                self.started = std::time::Instant::now();
+            }
+            Err(error) => {
+                tracing::warn!(%error, program = ?self.command.program,
+                    "the service ended and did not start again");
+                self.gave_up = true;
+            }
+        }
     }
 }
 
@@ -358,6 +471,10 @@ impl Service for Process {
     }
 
     fn poll(&mut self) -> bool {
-        self.remote.poll()
+        let changed = self.remote.poll();
+        if self.remote.ended && !self.gave_up {
+            self.start_again();
+        }
+        changed
     }
 }

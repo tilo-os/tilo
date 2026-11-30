@@ -157,6 +157,11 @@ const RESTARTED_ALONE: &[&str] = &[
     "tilo-session",
     "tilo-model-gateway",
     "tilo-ush",
+    // The session's own service child, which the session starts again when it ends.
+    "tilo-audio",
+    // The workspace's file daemon, with the shell that records it as its files endpoint and
+    // starts the cloud accounts' one.
+    "fs",
 ];
 
 /// The programs of the session's build that run for one use and end (a launch, an install, a

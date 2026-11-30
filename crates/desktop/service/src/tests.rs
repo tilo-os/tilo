@@ -277,6 +277,53 @@ fn a_child_process_is_a_service() {
     drop(process);
 }
 
+/// A service child that ends after it ran a while is started again from the
+/// same command, and its readings are the new child's; one that ends as it
+/// starts is not started in a loop.
+#[test]
+fn a_child_process_that_ends_is_started_again() {
+    let dir = std::env::temp_dir().join(format!("tilo-service-again-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let starts = dir.join("starts");
+    let mut command = std::process::Command::new("sh");
+    // The first child reads its one reading and ends after the time a crash would come; the
+    // second stays.
+    command.arg("-c").arg(format!(
+        r#"n=$(($(cat {starts} 2>/dev/null || echo 0) + 1)); echo $n > {starts}
+echo "{{\"reading\":{{\"resource\":\"lamp\",\"value\":{{\"on\":true,\"start\":$n}}}}}}"
+if [ $n = 1 ]; then sleep 1.5; exit 1; fi
+cat > /dev/null"#,
+        starts = starts.display()
+    ));
+    let mut process = lines::Process::spawn(command, publish, None).expect("spawned");
+    assert_eq!(process.read("lamp"), Some(json!({"on": true, "start": 1})));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while process.read("lamp") != Some(json!({"on": true, "start": 2})) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the child was not started again"
+        );
+        process.poll();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    drop(process);
+
+    // A child that ends at once is given up on.
+    let mut command = std::process::Command::new("sh");
+    command.args([
+        "-c",
+        r#"echo '{"reading":{"resource":"lamp","value":{"on":false}}}'"#,
+    ]);
+    let mut process = lines::Process::spawn(command, publish, None).expect("spawned");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        process.poll();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(process.read("lamp"), Some(json!({"on": false})));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A service whose one child row says what it may do now.
 struct RowService;
 

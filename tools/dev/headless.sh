@@ -36,17 +36,24 @@ usage() { sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"; }
 pieces() {
     ((${#remote[@]})) && command -v t >/dev/null || return 0
     local check dir env cache key held
+    # What the server holds of each piece, asked once.
+    held=$(there bash -c 'cd target/dev-pieces 2>/dev/null && for key in *.key; do
+        [[ -f $key ]] && printf "%s %s\n" "${key%.key}" "$(<"$key")"; done' || true)
     for spec in env-runtime-dev-$(uname -m):publish/env-runtime/dev/$(uname -m):TILO_ENV_RUNTIME \
                 chromium-engine:chromium-engine:TILO_CHROMIUM_ENGINE \
                 nested-session-fonts:nested-session-fonts:TILO_NESTED_FONTS; do
         IFS=: read -r check dir env <<< "$spec"
         cache=${XDG_CACHE_HOME:-$HOME/.cache}/tilo/session-parts/$check
         mkdir -p "$cache"
-        t outputs "$check" --to "$cache" > /dev/null || { echo "t gave no $check" >&2; return 1; }
-        [[ -d $cache/target/$dir ]] || { echo "no target/$dir in what t gave for $check" >&2; return 1; }
+        if ! t outputs "$check" --to "$cache" > /dev/null || [[ ! -d $cache/target/$dir ]]; then
+            # A piece t cannot give now is the one the server holds, while it holds one.
+            grep -q "^$check " <<< "$held" || { echo "t gave no $check, and the build server holds none" >&2; return 1; }
+            echo "==> t gave no $check: the build server's copy it holds stands" >&2
+            piece_env+=("$env=target/dev-pieces/$check")
+            continue
+        fi
         key=$(cd "$cache/target/$dir" && find . -type f -printf '%P %s %T@\n' | LC_ALL=C sort | sha256sum | cut -c1-64)
-        held=$(there cat "target/dev-pieces/$check.key" 2>/dev/null || true)
-        if [[ $held != "$key" ]]; then
+        if ! grep -qx "$check $key" <<< "$held"; then
             # The call carries the checkout, not its input: the piece rides along as an untracked
             # directory of it for one call, moved into the server's target there and gone here.
             echo "==> copying $check to the build server" >&2
@@ -125,9 +132,20 @@ case $command in
         ;;
     tilolang)
         # The session build's own CLI build: unchanged crates leave nothing to compile.
-        there bash -c 'cargo build --locked --quiet $(bash dist/dev/nested-session-build.sh --builds | grep -- "--bin tilolang ") \
-            && exec target/lounge-local/tilolang "$@"' _ "$@"
+        # What it writes in the tree (`check --write-ids`' app.ids, `fmt`, `describe --write`) comes
+        # back here: the files newer than the run's start, as the call's output; its words go to
+        # stderr.
+        set +e
+        there bash -c 'cargo build --locked --quiet $(bash dist/dev/nested-session-build.sh --builds | grep -- "--bin tilolang ") >&2 \
+            || exit 1
+            mark=$(mktemp -p target); target/lounge-local/tilolang "$@" >&2; status=$?
+            find . \( -path ./target -o -path ./.git \) -prune -o -type f -newer "$mark" -print0 \
+                | tar -c --null -T - | base64 -w0
+            rm -f "$mark"; exit $status' _ "$@" | base64 -d -i | tar -x -v
+        status=${PIPESTATUS[0]}
+        set -e
         took "tilolang $*"
+        exit "$status"
         ;;
     control)
         there "$build/bin/tilo-control" "$@"
