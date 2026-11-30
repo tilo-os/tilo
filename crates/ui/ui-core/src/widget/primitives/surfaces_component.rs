@@ -426,6 +426,10 @@ pub struct DeclaredPanel {
     cursor: Point,
     /// What a press off the panel does (`dismiss`).
     dismiss: Event,
+    /// The room the panel covers, as the last frame drew it: what it dims, where a press off its
+    /// card dismisses it. Nothing outside it is a press off the panel, however the input reaches
+    /// this widget.
+    covering: Option<vello::kurbo::Rect>,
     /// Whether the panel was built taking the height it is given: a panel that starts doing so
     /// holds its body in a scroll of the panel's, which only a build gives it.
     fill_height: bool,
@@ -501,6 +505,7 @@ impl DeclaredPanel {
             panel,
             cursor: Point::ZERO,
             dismiss: props.dismiss,
+            covering: None,
             fill_height,
             editing: PanelPart::Header,
         }
@@ -602,6 +607,10 @@ impl Widget for DeclaredPanel {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text, theme, mut env) = ctx.parts();
+        // The room the panel covers while it shows: what it dims, and so the only room a press
+        // off its card is off it in. Chrome standing outside that room — a bar above the band a
+        // panel stands in — is pressed as itself, never as a press off the panel.
+        self.covering = env.viewport;
         self.panel.draw_child(scene, transform, text, theme, &env);
     }
 
@@ -644,6 +653,7 @@ impl Widget for DeclaredPanel {
                 }
             )
             && !self.panel.get_rect().contains(self.cursor)
+            && self.covering.is_none_or(|room| room.contains(self.cursor))
         {
             self.dismiss.fire(None);
             *ctx.handled = true;

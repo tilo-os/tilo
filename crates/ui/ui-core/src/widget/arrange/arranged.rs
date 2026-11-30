@@ -1072,9 +1072,25 @@ impl<L: Layout + 'static> Widget for Arranged<L> {
     ) {
         // A child holding the pointer (a drag it latched, a menu open in it) owns the input:
         // what stands over its menu, drawn later and so asked first, never takes a press on it.
-        let owner = self.parts.iter().enumerate().position(|(index, part)| {
-            !self.layout.hidden(index) && tilo_ui_base::widget::holds_pointer(part.element.as_ref())
+        // An open modal owns the keys the same way, and the presses over the room it covers; a
+        // press on what stands outside that room — a bar above the band a panel stands in — is
+        // that chrome's, asked in the order it is drawn, as it is when no modal is up.
+        let dragging = self.parts.iter().enumerate().position(|(index, part)| {
+            !self.layout.hidden(index) && part.element.wants_pointer_capture()
         });
+        let pointing = matches!(
+            event,
+            winit::event::WindowEvent::CursorMoved { .. }
+                | winit::event::WindowEvent::CursorLeft { .. }
+                | winit::event::WindowEvent::MouseInput { .. }
+                | winit::event::WindowEvent::Touch(_)
+        );
+        let modal = (!pointing).then(|| {
+            self.parts.iter().enumerate().position(|(index, part)| {
+                !self.layout.hidden(index) && part.element.modal_capture().is_some()
+            })
+        });
+        let owner = dragging.or(modal.flatten());
         for (index, part) in self.parts.iter_mut().enumerate().rev() {
             if self.layout.hidden(index) || owner.is_some_and(|owner| owner != index) {
                 continue;
