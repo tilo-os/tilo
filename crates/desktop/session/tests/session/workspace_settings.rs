@@ -984,3 +984,42 @@ fn workspace_settings_sets_what_an_agent_may_spend_a_day() {
         "Chat's record keeps the day's limit: {held:?}"
     );
 }
+/// The app `scope` 's row in the review the Agents tab shows now.
+fn listed_app(session: &Session, scope: &str) -> settings::AccessApp {
+    shown_review(session)
+        .apps
+        .into_iter()
+        .find(|row| row.scope == scope)
+        .expect("the review lists the app")
+}
+
+/// The answer the review shows for changes in `app` (`allow`, `ask` or `deny`), and whether the
+/// agent's bound sets the app's answers.
+fn changes_answer(session: &Session, app: &str) -> (String, bool) {
+    let row = listed_app(session, &format!("app:{app}"));
+    let line = row
+        .kinds
+        .iter()
+        .find(|line| line.kind == "change")
+        .expect("the app's line for changes");
+    (line.answer.clone(), row.customised)
+}
+
+/// The answers the workspace's policy keeps for `agent`.
+fn answers_of(session: &Session, agent: &str) -> Vec<tilo_action_policy::Grant> {
+    // The person the sheet acts as is the session's own, read from its device's certificate.
+    let person = tilo_session::identity::own_person(&Options::default());
+    session.handle().read(|tree| {
+        let workspace = tree.active_workspace().expect("a workspace");
+        workspace
+            .policy
+            .grants
+            .iter()
+            .filter(|grant| {
+                tilo_action_policy::agent_answers::is_answer(grant)
+                    && grant.grantee == tilo_action_policy::Grantee::agent(agent, person.as_str())
+            })
+            .cloned()
+            .collect()
+    })
+}
