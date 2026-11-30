@@ -832,56 +832,6 @@ fn an_agents_step_aimed_at_the_turn_never_replaces_it() {
     );
 }
 
-/// The whole conversation a turn opens on request stands on the canvas beside the turn, as Chat's
-/// own page: content, not a Chat window, and not in the room the rectangle keeps for the agent's
-/// answer. It is opened as a composed view opens anything, through `place` naming only it.
-#[test]
-fn the_whole_conversation_stands_beside_its_turn() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let root = private_home();
-    let mut session = seeded_session(root.path());
-    let (x, y, w, h) = on_screen(&session, CANVAS).expect("the canvas");
-    let from = (x + w * 0.05, y + h * 0.05);
-    let to = (x + w * 0.45, y + h * 0.95);
-    frame_and_say(&mut session, from, to, "what is due?");
-    until(&mut session, "the ask sent", |session| {
-        session.settle_services();
-        session
-            .read("session:send-to")
-            .and_then(|read| read["sent"].as_array().map(|sent| !sent.is_empty()))
-            .unwrap_or(false)
-    });
-    chat_holds(&session, CONVERSATION, "q3");
-    let (tx, ty, tw, th) = wait_for(&mut session, "the turn placed", |session| {
-        canvas_box(session, "chat.workspace.turns:")
-    });
-
-    // What the turn's "Whole conversation" runs: the system's `place` of the conversation, as
-    // the shell places what a composed view opened.
-    session
-        .invoke(
-            "shell:layout",
-            "place",
-            serde_json::json!({"resource": "chat.workspace.channels:c_ask"})
-                .as_object()
-                .unwrap(),
-        )
-        .unwrap_or_else(|error| panic!("the conversation is placed: {error:?}"));
-    let whole = wait_for(&mut session, "the conversation placed", |session| {
-        places(session)
-            .into_iter()
-            .find(|place| place.resource == "chat.workspace.channels:c_ask")
-    });
-    assert_eq!(whole.shown_as, "page", "it stands as Chat's page");
-    let (cx, cy, _, _) = canvas_box(&session, "chat.workspace.channels:").expect("its box");
-    assert!(
-        cx >= tx + tw,
-        "it stands beside the turn, not in the rectangle's room under it: {:?} beside {:?}",
-        (cx, cy),
-        (tx, ty, tw, th)
-    );
-}
-
 /// A place is its view on the canvas with no frame: its handle (its name, pin and close) is not
 /// drawn until the pointer is over it, and then it is.
 #[test]

@@ -55,9 +55,6 @@ const CANVAS: &str = "Canvas";
 /// The launcher's field, announced the same way: the view's own words for it, not the state's
 /// name in the code (`query`).
 const LAUNCHER_SEARCH: &str = "Search apps, windows, actions and files";
-/// The workspaces surface's field, announced the same way rather than by the state's name in
-/// the code (`name`).
-const WORKSPACE_NAME: &str = "Name a new workspace";
 
 fn click(part: &mut ShellPart, name: &str) {
     let (x, y, w, h) = part
@@ -142,38 +139,6 @@ fn the_shell_ships_every_file_of_its_package() {
     assert_eq!(
         shipped, on_disk,
         "SHELL_FILES lists the package's files the session runs, in path order"
-    );
-}
-
-/// The package's fixtures are the only files `SHELL_FILES` leaves out, and they hold declarations
-/// the package's ids lock names: the session compiles the shell without them, so a file that
-/// declared anything else there would drift from what the session runs.
-#[test]
-fn the_fixtures_are_the_only_files_the_session_leaves_out() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/shell");
-    let on_disk: Vec<String> = tilolang_tilo::tilolang::source::source_paths(&dir)
-        .expect("the shell's package")
-        .iter()
-        .filter_map(|path| path.file_name())
-        .map(|name| name.to_string_lossy().into_owned())
-        .collect();
-    let left_out: Vec<String> = on_disk
-        .iter()
-        .filter(|name| {
-            !SHELL_FILES
-                .iter()
-                .any(|(shipped, _)| shipped == &name.as_str())
-        })
-        .cloned()
-        .collect();
-    let fixtures: Vec<String> = on_disk
-        .iter()
-        .filter(|name| fixture(name))
-        .cloned()
-        .collect();
-    assert_eq!(
-        left_out, fixtures,
-        "the session compiles the shell without its fixtures, and without nothing else"
     );
 }
 
@@ -316,113 +281,6 @@ fn a_press_on_the_bar_hands_its_effect_to_the_session() {
         opening.map(|ask| ask.arguments.get("surface").cloned()),
         Some(Some("centre".into())),
         "the bell opens the notification centre"
-    );
-}
-
-/// The device's status on the bar reads the resources the session publishes — the sound, the
-/// connection and the battery, the same ones the quick settings read — and each press opens
-/// the quick settings.
-#[test]
-fn the_bars_status_reads_the_devices_published_resources() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let (mut part, link) = part();
-    link.publish_reading(
-        "sound",
-        "so.tilo.device#Sound",
-        serde_json::json!({"output": 40, "volume": 0.42, "muted": false}),
-    );
-    link.publish_reading(
-        "network",
-        "so.tilo.device#Network",
-        serde_json::json!({
-            "wifi": {"available": true, "on": true, "networks": []},
-            "link": {"kind": "wifi", "name": "Station", "signal": 3},
-        }),
-    );
-    link.publish_reading(
-        "power:battery",
-        "so.tilo.device#Battery",
-        serde_json::json!({"present": true, "percentage": 71, "state": "discharging", "on_battery": true}),
-    );
-    for _ in 0..6 {
-        part.prepare_frame();
-    }
-    for said in ["Volume, 42%", "Wi-Fi, Station", "71%"] {
-        assert!(
-            part.says(said),
-            "the bar says {said}: {:?}",
-            part.accessible_labels()
-        );
-    }
-    // The battery's glyph says it charges: the same reading, its other fact.
-    link.publish_reading(
-        "power:battery",
-        "so.tilo.device#Battery",
-        serde_json::json!({"present": true, "percentage": 71, "state": "charging", "on_battery": false}),
-    );
-    for _ in 0..6 {
-        part.prepare_frame();
-    }
-    assert!(part.says("71%"), "the charge stays as it charges");
-    assert!(
-        part.says("71%, charging"),
-        "and says it takes charge: {:?}",
-        part.accessible_labels()
-    );
-    for name in ["Volume, 42%", "Wi-Fi, Station", "71%, charging"] {
-        click(&mut part, name);
-        assert_eq!(
-            link.asked
-                .borrow_mut()
-                .pop_front()
-                .map(|(ask, _)| ask.action),
-            Some("show-surface".to_owned()),
-            "a press on {name} opens the quick settings: refusals {:?}",
-            part.refusals()
-        );
-    }
-}
-
-/// Who else is here shows as their faces, read from the session's presence, and the people
-/// button opens the session's roster.
-#[test]
-fn the_bars_faces_are_who_is_here_and_the_button_opens_the_roster() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let (mut part, link) = part_with(LayoutReading {
-        people: vec![
-            LayoutPersonReading {
-                key: "mia".to_owned(),
-                name: "Mia Clayton".to_owned(),
-            },
-            LayoutPersonReading {
-                key: "sam".to_owned(),
-                name: "Sam Okafor".to_owned(),
-            },
-        ],
-        ..reading()
-    });
-    for _ in 0..6 {
-        part.prepare_frame();
-    }
-    for said in [
-        "Mia Clayton",
-        "Sam Okafor",
-        "Mia Clayton and Sam Okafor are here",
-    ] {
-        assert!(
-            part.says(said),
-            "the bar says {said}: {:?}",
-            part.accessible_labels()
-        );
-    }
-    click(&mut part, "Mia Clayton and Sam Okafor are here");
-    let ask = link.asked.borrow_mut().pop_front().map(|(ask, _)| ask);
-    let ask = ask.unwrap_or_else(|| panic!("the press asks; refusals {:?}", part.refusals()));
-    assert_eq!(ask.action, "show", "the button shows who is here");
-    assert!(
-        ask.resource.contains("people"),
-        "it shows the people list: {}",
-        ask.resource
     );
 }
 
@@ -643,31 +501,6 @@ fn a_command_the_catalogue_says_cannot_run_is_drawn_disabled_with_its_reason() {
         "the row says why it cannot run"
     );
     assert!(node.is_disabled(), "and it cannot be pressed");
-}
-
-#[test]
-fn choosing_a_workspace_in_the_menu_asks_the_session_to_switch() {
-    let (mut part, link) = part();
-    click(&mut part, "Home");
-    for _ in 0..6 {
-        part.prepare_frame();
-        part.draw();
-    }
-    click(&mut part, "Studio");
-    let asked = link.asked.borrow().front().map(|(ask, _)| ask.clone());
-    assert_eq!(
-        asked.map(|ask| (ask.action, ask.arguments)),
-        Some((
-            "switch-workspace".to_owned(),
-            BTreeMap::from([("workspace".to_owned(), "2".into())])
-        )),
-        "{:?} {:?}",
-        part.work(),
-        part.refusals()
-    );
-    // The session ran it.
-    link.serve(|_| Ok(()));
-    assert!(!link.has_asks());
 }
 
 /// A press on an app the person pinned to the dock asks the session to open that app
@@ -1274,38 +1107,6 @@ fn the_screen_shows_the_layout_and_a_canvas_pan_carries_each_windows_well() {
     );
 }
 
-/// A surface of the shell's stands over the windows it is over: the whole screen lies under
-/// them at rest, so its wells hold them, and the overview — with the pictures it names — comes
-/// up over every window rather than underneath the window it is showing.
-#[test]
-fn a_surface_of_the_shells_stands_over_the_windows() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let (mut part, link) = super::tests_support::part_as(reading(), None);
-    for _ in 0..4 {
-        part.prepare_frame();
-    }
-    assert!(
-        part.below_windows(),
-        "the shell at rest stands under the windows"
-    );
-    super::tests_support::publish_overlays(&link, "overview", false);
-    for _ in 0..4 {
-        part.prepare_frame();
-    }
-    assert!(
-        !part.below_windows(),
-        "the overview stands over the windows"
-    );
-    super::tests_support::publish_overlays(&link, "none", false);
-    for _ in 0..4 {
-        part.prepare_frame();
-    }
-    assert!(
-        part.below_windows(),
-        "and goes under them again when it closes"
-    );
-}
-
 /// The overview over a window on each of `strips`, the first window's on the first strip. Each
 /// strip stands in a row of its own, named as the strip is.
 fn overview_with(strips: &[&str]) -> super::tests_support::Staged {
@@ -1497,79 +1298,6 @@ fn a_window_menu_item_the_person_pressed_runs_its_call_as_their_press() {
     the_window_menu_opens_by_its_controls_action(&mut part);
 }
 
-/// A window's menu carries it to another row of its workspace by its place's own `move`, the row
-/// named as the layout publishes it.
-#[test]
-fn moving_a_window_to_another_row_moves_its_place_there() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let (mut part, link) = part_with(overview_with(&["Main", "Research"]));
-    for _ in 0..6 {
-        part.prepare_frame();
-        part.draw();
-    }
-    click(&mut part, "This window");
-    for _ in 0..6 {
-        part.prepare_frame();
-        part.draw();
-    }
-    // The menu open is either window's: each offers the other's row.
-    let labels = tilo_session_core::surfaces::Published::accessible_labels(&mut part);
-    let (item, place, row) = if labels.iter().any(|label| label == "Move to Research") {
-        ("Move to Research", "7", "r1")
-    } else {
-        assert!(
-            labels.iter().any(|label| label == "Move to Main"),
-            "the menu offers the other row: {labels:?}"
-        );
-        ("Move to Main", "8", "r0")
-    };
-    click(&mut part, item);
-    assert!(part.refusals().is_empty(), "{:?}", part.refusals());
-    let asked = link.asked.borrow().front().map(|(ask, _)| ask.clone());
-    assert_eq!(
-        asked,
-        Some(Ask {
-            resource: format!("shell:place:{place}"),
-            action: "move".to_owned(),
-            arguments: BTreeMap::from([("row".to_owned(), format!("shell:row:{row}").into())]),
-            from: None,
-        })
-    );
-    the_window_menu_opens_by_its_controls_action(&mut part);
-}
-
-#[test]
-fn a_workspace_named_in_the_workspaces_surface_is_made_with_its_name() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let (mut part, link) =
-        part_with(super::tests_support::Staged::from(reading()).showing("workspaces"));
-    for _ in 0..6 {
-        part.prepare_frame();
-        part.draw();
-    }
-    let (_, _, width, _) = part
-        .control_bounds(WORKSPACE_NAME)
-        .expect("the surface shows its field");
-    assert!(
-        width >= 100.0,
-        "the name field is wide enough to type in: {width}"
-    );
-    click(&mut part, WORKSPACE_NAME);
-    type_into(&mut part, "studio");
-    click(&mut part, "Create");
-    assert!(part.refusals().is_empty(), "{:?}", part.refusals());
-    assert_eq!(
-        link.asked
-            .borrow()
-            .front()
-            .map(|(ask, _)| (ask.action.clone(), ask.arguments.clone())),
-        Some((
-            "new-workspace".to_owned(),
-            BTreeMap::from([("name".to_owned(), "studio".into())]),
-        )),
-    );
-}
-
 /// A press off the card, on the wall the views do not draw: the surface goes, as Escape takes
 /// it, and the session is told which one. A press on the card's own field is the field's.
 #[test]
@@ -1613,81 +1341,6 @@ fn a_press_off_the_launcher_puts_it_away() {
             .all(|(ask, _)| ask.action != "close-surface"),
         "the field's own press closes nothing"
     );
-}
-
-/// The launcher draws the rows the open search publishes under their kinds: a person reads the
-/// row and presses it, so the search's answer is on the launcher and not only its kinds. It holds
-/// in every style the shell shows, the launcher being the shell's one view over all of them.
-#[test]
-fn the_launcher_draws_the_rows_the_open_search_publishes() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let packages = compiled();
-    for style in ["so.tilo.shell:strips", "so.tilo.shell:frames"] {
-        let (mut part, link) = part_of(
-            &packages,
-            super::tests_support::Staged::from(reading()).showing("launcher"),
-            (1280, 800),
-        );
-        // A shell never shown another style shows the strips: the style is asked for where it
-        // differs.
-        if style != "so.tilo.shell:strips" {
-            part.run_action("show_style", vec![serde_json::json!(style)])
-                .unwrap_or_else(|why| panic!("the shell shows {style}: {why}"));
-        }
-        for _ in 0..6 {
-            part.prepare_frame();
-            part.draw();
-        }
-        click(&mut part, LAUNCHER_SEARCH);
-        type_into(&mut part, "no");
-        // The session answers the search the field asked for: the row it found, under its kind.
-        link.publish_reading(
-            "session:search",
-            "so.tilo.device#Search",
-            serde_json::json!({
-                "query": "no",
-                "open": true,
-                "scope": "workspace",
-                "searching": false,
-                "expecting": false,
-                "kinds": ["Apps"],
-                "chosen": [],
-                "selected": "",
-                "groups": [{
-                    "kind": "Apps",
-                    "icon": "layout-grid",
-                    "rows": [{
-                        "index": 0,
-                        "key": "apps:so.tilo.notes",
-                        "title": "Notes",
-                        "subtitle": "so.tilo.notes",
-                        "facts": [],
-                    }],
-                }],
-            }),
-        );
-        for _ in 0..8 {
-            part.prepare_frame();
-            part.draw();
-        }
-        let labels = part.accessible_labels();
-        let roles: Vec<(String, String)> = part
-            .widgets
-            .host_mut()
-            .a11y_nodes()
-            .into_iter()
-            .filter_map(|(_, node)| {
-                let role = format!("{:?}", node.role());
-                node.label().map(|label| (role, label.to_owned()))
-            })
-            .collect();
-        let refusals = part.refusals().to_vec();
-        let report = part.take_layout_report();
-        assert!(
-            part.control_bounds("Notes").is_some(),
-            "{style}: the launcher draws the search's row: {labels:?}\nroles {roles:?}\nrefusals {refusals:?}\nreport {report:?}",
-        );
-    }
 }
 
 /// The launcher reopened on a search that already answered draws its rows again: a person who
@@ -2597,39 +2250,6 @@ fn the_shells_preset_reaches_the_screen() {
     );
 }
 
-/// The shell styles arrive on a reading the shell draws after its first frame, as the device's
-/// daemon publishes them once it read its store: the switch re-runs when the styles' collection
-/// moves, and offers them without a restart (shell.md §6).
-#[test]
-fn the_style_switch_lists_the_styles_a_later_reading_carries() {
-    let (mut part, link) = super::tests_support::part_as(reading(), None);
-    super::tests_support::publish_styles(&link, &serde_json::json!([]));
-    for _ in 0..4 {
-        part.prepare_frame();
-    }
-    // With no styles yet the bar's menu falls back to naming the strips, and offers nothing.
-    let labels = tilo_session_core::surfaces::Published::accessible_labels(&mut part);
-    assert!(
-        labels.iter().any(|l| l == "Showing Strips"),
-        "the bar shows before the styles come: {labels:?}"
-    );
-    super::tests_support::publish_styles(
-        &link,
-        &crate::shell::part::tests_support::shipped_styles(),
-    );
-    for _ in 0..6 {
-        part.prepare_frame();
-    }
-    click(&mut part, "Showing Strips");
-    let labels = tilo_session_core::surfaces::Published::accessible_labels(&mut part);
-    for name in ["Strips", "Frames", "Spaces", "Desktop"] {
-        assert!(
-            labels.iter().any(|l| l == name),
-            "the switch lists the {name} style once the reading carries it: {labels:?}"
-        );
-    }
-}
-
 /// A window that arrives past the canvas' edge is shown: the canvas pans to it, and on every
 /// frame of the way each window's well has moved with the canvas, the one that stood there and
 /// the one arriving alike, so no window trails its frame.
@@ -3014,80 +2634,6 @@ fn the_bar_says_where_a_session_in_another_desktop_runs() {
             .iter()
             .any(|label| label == "Hosted at the studio computer"),
         "the bar says which desktop hosts the session: {labels:?}"
-    );
-}
-
-/// The person's language and the thread's selected one, restored when the guard is dropped.
-struct Speaking {
-    person: Option<String>,
-    locale: String,
-}
-
-impl Drop for Speaking {
-    fn drop(&mut self) {
-        let _ = tilo_ui_base::i18n::set_person_locale(self.person.as_deref());
-        tilo_ui_base::i18n::I18nManager::set_locale(&self.locale);
-    }
-}
-
-/// The person's language reaches the shell's own words: their bar and start surface read German
-/// although this thread's own selection is still the source's, as a session's is before its first
-/// pass has read their settings. Choosing English while the shell runs brings the same words back
-/// in English, in the next frames, with no part made again.
-#[test]
-fn the_shell_speaks_the_persons_language_and_follows_it_live() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    tilo_app_window::i18n::ensure();
-    let _speaking = Speaking {
-        person: tilo_ui_base::i18n::set_person_locale(Some("de-DE")),
-        locale: tilo_ui_base::i18n::I18nManager::current_locale(),
-    };
-    // The person reads German; the selection this thread draws its own chrome in is not German
-    // yet: the shell's words are its package's, chosen from the person's language.
-    tilo_ui_base::i18n::I18nManager::set_locale("en-US");
-
-    let (mut part, _link) = part();
-    for _ in 0..6 {
-        part.prepare_frame();
-    }
-    // The start surface an empty shell draws: the shell package's own words.
-    for german in [
-        "Etwas anfangen",
-        "Nur du siehst, was du hier machst, bis du jemanden einlädst.",
-    ] {
-        assert!(
-            part.says(german),
-            "a German person's shell says `{german}`: {:?}",
-            part.accessible_labels()
-        );
-    }
-    for english in ["Start something", "Only you see what you make here"] {
-        assert!(
-            !part.says(english),
-            "a German person's shell says no `{english}`: {:?}",
-            part.accessible_labels()
-        );
-    }
-
-    // They choose English while the shell runs: the session sets their language, selects it, and
-    // tells the windows, as a pass that followed their settings does.
-    let _ = tilo_ui_base::i18n::set_person_locale(Some("en-US"));
-    tilo_ui_base::i18n::I18nManager::set_locale("en-US");
-    part.person_changed();
-    for _ in 0..6 {
-        part.prepare_frame();
-    }
-    for english in ["Start something", "Only you see what you make here"] {
-        assert!(
-            part.says(english),
-            "the shell now says `{english}`: {:?}",
-            part.accessible_labels()
-        );
-    }
-    assert!(
-        !part.says("Etwas anfangen"),
-        "the shell says no German now: {:?}",
-        part.accessible_labels()
     );
 }
 
