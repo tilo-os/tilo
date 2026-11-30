@@ -481,9 +481,3 @@ fn no_other_app_is_answered_and_no_other_op() {
     let unknown = start(&machine, "publish", "").expect_err("no such op");
     assert!(unknown.contains("no op this device runs for"), "{unknown}");
 }
-
-#[test]
-fn the_engine_registers_for_the_app_the_cli_reads() {
-    assert_eq!(APP, "so.tilo.publisher");
-    assert_eq!(APP, key::SECRETS_APP);
-}

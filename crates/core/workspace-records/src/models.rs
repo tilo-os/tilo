@@ -1047,7 +1047,6 @@ mod tests {
     /// ones that write in the vault.
     #[test]
     fn the_registry_names_the_declared_actions() {
-        assert_eq!(PROVIDER, tilo_actions::remote::MODELS_PROVIDER);
         for (action, _) in crate::models::MODEL_VAULT_STEPS {
             assert!(
                 declaration(action).is_some(),

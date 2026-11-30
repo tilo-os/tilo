@@ -98,6 +98,5 @@ mod tests {
     #[test]
     fn the_least_room_is_the_partitions_summed() {
         assert_eq!(MIN_TILO_BYTES, ESP_BYTES + BOOT_BYTES + MIN_ROOT_BYTES);
-        assert_eq!(MIN_TILO_BYTES, 35 << 30);
     }
 }

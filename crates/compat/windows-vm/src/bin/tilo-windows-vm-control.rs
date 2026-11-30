@@ -1119,7 +1119,6 @@ mod tests {
             // The reaper passed at 1000 and next refreshes status at 1030. A lease
             // opened at 1001 with a 10 s lifetime must not wait for that refresh.
             let schedule = after_clean_pass(1_000);
-            assert_eq!(STATUS_REFRESH_SECONDS, 30);
             assert_eq!(schedule.next_pass, 1_030);
             write_record(root.path(), "egress-windows_update-1001", 1_011);
 

@@ -817,7 +817,6 @@ mod tests {
                 }
             }
             assert!(SYSEXT_DROPIN_TEXT.contains("udevadm trigger --action=add"));
-            assert_eq!(KERNEL_LAYER_DRACUT_ARGS, ["--force-drivers", "overlay"]);
         }
     }
 

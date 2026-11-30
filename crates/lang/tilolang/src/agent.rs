@@ -145,7 +145,6 @@ mod tests {
     /// Every word the table names is a word: lower case, unique, with the types metadata parses.
     #[test]
     fn the_words_are_typed_declarations() {
-        assert_eq!(APP, "tilo.agent");
         let mut seen = Vec::new();
         for f in FUNCTIONS {
             assert!(

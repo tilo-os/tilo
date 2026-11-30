@@ -357,7 +357,6 @@ mod tests {
         // identical across releases so updates never lose an app's data.
         {
             let data = Path::new("/data");
-            assert_eq!(WORKSPACES_DIR, package_store::state::WORKSPACES_DIR);
             for (package_id, expected) in [
                 ("so.tilo.notes", "so.tilo.notes"),
                 ("dev/tilo notes", "dev_tilo_notes"),

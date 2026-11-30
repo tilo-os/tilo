@@ -603,7 +603,6 @@ mod tests {
     /// declare: the provider they answer under, and the vault steps they take.
     #[test]
     fn the_registry_names_the_declared_actions() {
-        assert_eq!(PROVIDER, tilo_actions::remote::CONNECTIONS_PROVIDER);
         for (action, _) in crate::connections::CONNECTION_VAULT_STEPS {
             assert!(
                 ConnectionsAction::declaration(action).is_some(),

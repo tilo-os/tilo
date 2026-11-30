@@ -253,8 +253,6 @@ fn lines_or_eof_accept_a_final_line_at_eof_within_the_bound() {
 
 #[test]
 fn bounded_lines_cut_at_the_bound_across_chunks_and_eof() {
-    assert_eq!(LINE_BYTES, 8 * 1024);
-
     let run = |max_len: usize, chunks: &[&[u8]]| -> Vec<(Vec<u8>, bool)> {
         let mut cutter = BoundedLines::new(max_len);
         let mut out = Vec::new();

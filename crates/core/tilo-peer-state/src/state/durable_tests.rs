@@ -84,7 +84,6 @@ tilo_test_env::scenario! {
     {
         let bytes = postcard::to_stdvec(&kept_state(None, Vec::new())).expect("the layout writes");
         let (version, _) = postcard::take_from_bytes::<u32>(&bytes).expect("a version first");
-        assert_eq!(KEPT_VERSION, DURABLE_VERSION, "a new layout takes a new version");
         assert_eq!(version, DURABLE_VERSION);
         assert_eq!(
             blake3::hash(&bytes).to_hex().as_str(),

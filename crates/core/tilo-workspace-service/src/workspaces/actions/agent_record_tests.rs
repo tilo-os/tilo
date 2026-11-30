@@ -322,7 +322,6 @@ fn the_agents_actions_declare_the_records_own_steps() {
         WORKSPACE_AGENT_UPDATE, WORKSPACE_AGENTS_KIND, workspace_agent_effects,
     };
     use tilo_resource::Resource as _;
-    assert_eq!(WORKSPACE_AGENTS_KIND, tilo_workspace_agent::KIND);
     let verbs: Vec<_> = WorkspaceAgents::declarations()
         .into_iter()
         .map(|declared| declared.id)

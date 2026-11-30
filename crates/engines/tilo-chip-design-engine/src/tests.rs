@@ -703,11 +703,6 @@ fn an_unknown_ask_is_refused() {
 }
 
 #[test]
-fn the_engine_answers_for_the_one_app_it_belongs_to() {
-    assert_eq!(crate::APP, "so.tilo.chip-design");
-}
-
-#[test]
 fn a_graph_built_by_the_engine_connects_in_dependency_order() {
     let mut graph = Graph::default();
     for id in ["source", "grade"] {

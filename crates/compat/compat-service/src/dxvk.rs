@@ -558,7 +558,6 @@ mod tests {
             ] {
                 assert!(validate_prefix(value).is_err());
             }
-            assert_eq!(NATIVE_OVERRIDES, "d3d8,d3d9,d3d10core,d3d11,dxgi=n");
         }
         {
             let fixture = Fixture::new();

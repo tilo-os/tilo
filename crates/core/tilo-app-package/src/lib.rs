@@ -206,7 +206,6 @@ mod size_tests {
 
         phase runtime_bundles_are_not_held_to_the_app_limit;
         {
-            assert_eq!(MAX_APP_UNPACKED_BYTES, MAX_APP_TAPP_BYTES);
             assert!(tapp_size_allowed(Kind::App, MAX_APP_TAPP_BYTES));
             assert!(!tapp_size_allowed(Kind::App, MAX_APP_TAPP_BYTES + 1));
             assert!(tapp_size_allowed(Kind::Runtime, u64::MAX));

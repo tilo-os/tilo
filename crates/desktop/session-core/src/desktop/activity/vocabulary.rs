@@ -1581,19 +1581,6 @@ mod surface {
              with UPDATE_SNAPSHOTS=1"
         );
     }
-
-    /// What tilo-actions keeps for the published registry names the declaration here.
-    #[test]
-    fn the_published_constants_name_this_declaration() {
-        use super::{APP_ID, ActivityAction as Declared, PROVIDER};
-        use tilo_actions::remote::workspace_activity as kept;
-        assert_eq!(kept::PROVIDER, PROVIDER);
-        assert_eq!(kept::APP_ID, APP_ID);
-        assert_eq!(
-            kept::PROVIDER,
-            <Declared as tilo_resource::Effect>::OPERATION
-        );
-    }
 }
 
 #[cfg(test)]

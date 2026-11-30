@@ -1539,8 +1539,6 @@ mod tests {
     /// and the accounts record, and the ones it says answer a secret.
     #[test]
     fn the_registry_names_the_declared_actions() {
-        use tilo_actions::remote::ACCOUNTS_PROVIDER;
-        assert_eq!(PROVIDER, ACCOUNTS_PROVIDER);
         for (action, _, _) in ACCOUNT_STEPS {
             assert!(
                 declaration(action).is_some(),

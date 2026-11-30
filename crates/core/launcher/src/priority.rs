@@ -168,7 +168,6 @@ mod tests {
             for props in [&startup, &session, &foreground] {
                 assert!(!props.iter().any(|(name, _)| name.contains("Max")));
             }
-            assert_eq!(STARTUP_WINDOW, Duration::from_secs(2));
         }
 
         phase the_foreground_tier_boosts_without_capping;

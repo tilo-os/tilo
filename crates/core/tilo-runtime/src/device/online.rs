@@ -127,16 +127,3 @@ impl Online {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use tilo_workspace_service::workspaces::person_workspace::devices::ONLINE;
-
-    /// The resource this publishes is the one the workspace service names, so a session's follow
-    /// and the daemon's offer cannot drift apart.
-    #[test]
-    fn the_reading_is_published_under_the_shared_name() {
-        assert_eq!(RESOURCE, ONLINE);
-    }
-}

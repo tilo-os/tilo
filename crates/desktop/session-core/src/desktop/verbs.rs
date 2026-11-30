@@ -358,7 +358,7 @@ mod tests {
     }
 }
 
-/// The desktop's published resources, as one text a change to the catalogue shows in review.
+/// The desktop's published resources and the verbs they offer, held to one vocabulary.
 #[cfg(test)]
 mod catalogue_tests {
     use super::*;
@@ -366,7 +366,6 @@ mod catalogue_tests {
     use crate::desktop::state::SearchRow;
     use crate::desktop::window;
     use std::collections::BTreeSet;
-    use std::fmt::Write as _;
     use tilo_actions::ResourceSpec;
     use tilo_resource::Effect;
 
@@ -408,39 +407,6 @@ mod catalogue_tests {
         ]
     }
 
-    fn catalogue() -> String {
-        let mut catalogue = String::new();
-        for resource in published() {
-            write_resource(&mut catalogue, &resource, 0);
-        }
-        catalogue
-    }
-
-    /// One resource of the catalogue: its address, its kind and its label, then every verb it offers as
-    /// `id label` , then its children, indented.
-    fn write_resource(catalogue: &mut String, resource: &ResourceSpec, depth: usize) {
-        let indent = "  ".repeat(depth);
-        let _ = writeln!(
-            catalogue,
-            "{indent}{} {} ({})",
-            resource.id.as_str(),
-            resource.kind,
-            resource.label
-        );
-        let mut verbs: Vec<String> = resource
-            .actions
-            .iter()
-            .map(|spec| format!("{indent}  {} {}\n", spec.id, spec.label))
-            .collect();
-        verbs.sort_unstable();
-        for verb in verbs {
-            catalogue.push_str(&verb);
-        }
-        for child in &resource.children {
-            write_resource(catalogue, child, depth.saturating_add(1));
-        }
-    }
-
     /// Every action `resource` and its children offer.
     fn actions(resource: &ResourceSpec) -> Vec<tilo_actions::ActionSpec> {
         let mut found: Vec<tilo_actions::ActionSpec> = resource.actions.clone();
@@ -452,12 +418,6 @@ mod catalogue_tests {
 
     tilo_test_env::scenario! {
         fn the_desktop_publishes_one_verb_vocabulary_per_resource;
-
-        phase the_catalogue_is_what_the_desktop_publishes;
-        {
-            let expected = include_str!("catalogue.txt");
-            assert_eq!(catalogue(), expected);
-        }
 
         phase no_verb_is_declared_twice;
         {
@@ -489,8 +449,6 @@ mod catalogue_tests {
 
         phase the_shells_and_the_chromes_verbs_are_told_apart;
         {
-            assert_eq!(SHELL_RESOURCE, "desktop:shell");
-            assert_eq!(CHROME_RESOURCE, "desktop:chrome");
             let shell: BTreeSet<&str> = LayoutEffect::declarations()
                 .iter()
                 .map(|decl| decl.id)

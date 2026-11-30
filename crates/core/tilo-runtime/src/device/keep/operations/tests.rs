@@ -8,7 +8,7 @@ use std::time::Duration;
 use tilo_server_protocol::transport::{ServerAnswer, ServerOperation};
 use tilo_user_identity::{DeviceCapabilities, DeviceCert};
 
-use super::{CONTROL_REQUEST, MAX_LOG_LINES, carry_out, parse_answer, valid_service};
+use super::{CONTROL_REQUEST, carry_out, parse_answer, valid_service};
 
 fn own() -> DeviceCert {
     DeviceCert {
@@ -215,7 +215,6 @@ fn a_service_is_a_unit_name_and_nothing_else() {
 
 #[test]
 fn journal_lines_are_capped() {
-    assert_eq!(MAX_LOG_LINES, 500);
     assert_eq!(
         parse_answer("abc 1\nline\nline 2\n"),
         Some(super::ControlAnswer {
