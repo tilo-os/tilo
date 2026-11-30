@@ -2296,7 +2296,7 @@ mod store {
         assert!(
             matches!(
                 &deliver(&sealed, &mut there, &|_: &Proposal<'_>| true)[..],
-                [Refusal::Undeclared(why)] if why.contains("tl.so.tilo.mail")
+                [Refusal::Underived(why)] if why.contains("tl.so.tilo.mail")
             ),
             "an issue cannot be what the mailbox's id names"
         );
