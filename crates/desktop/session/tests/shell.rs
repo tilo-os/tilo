@@ -1118,8 +1118,8 @@ fn the_overviews_search_finds_a_window_of_another_workspace() {
     );
     show(&mut session, "overview");
     let field = OVERVIEW_SEARCH;
-    // The window's row, as a reader meets it: the app it shows, then its name.
-    let row = "so.tilo.notes, Notes";
+    // The window's row, as a reader meets it: its title, the window placed here.
+    let row = "so.tilo.notes";
     until(&mut session, |session| {
         session.shell_control(field).is_some()
     });
@@ -2770,14 +2770,24 @@ fn the_workspaces_page_shows_the_persons_tilo_and_switches_between_them() {
         says(&session, "More workspaces"),
         "the workspaces elsewhere show"
     );
+    // A row is named by its title, and the line under it is its own: the workspace their host
+    // offers elsewhere is a row called what the host calls it.
     assert!(
-        says(&session, "On one of your hosts"),
-        "the workspace their host offers elsewhere is a row of its own"
+        session.shell_control("Tilo").is_some(),
+        "the workspace their host offers elsewhere is a row of its own: {:?}",
+        session.accessible_labels()
     );
-    assert!(says(&session, "Pro"), "the plan shows");
+    // The host running their workspaces, with the account's plan reached through it: its page is
+    // where the plan and the card are looked at, and only an account that read offers it.
     assert!(
-        says(&session, "this period"),
-        "what the machines used shows"
+        session.shell_control("Tilo Cloud").is_some(),
+        "the host running their workspaces is a row: {:?}",
+        session.accessible_labels()
+    );
+    assert!(
+        session.shell_control("Manage billing").is_some(),
+        "the account's plan reached the page: {:?}",
+        session.accessible_labels()
     );
     assert!(
         says(&session, "Agents let in"),
