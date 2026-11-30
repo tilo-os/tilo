@@ -503,12 +503,17 @@ impl App {
         }
         let mut pressed = false;
         for press in crate::surface_peer::take_presses() {
-            pressed |= self.press_window_target(
+            // A press comes after the input the session sent before it: a save pressed as the
+            // person's typing is still on its way reads every character typed, and runs behind
+            // the presses before it.
+            self.receive_press(
                 &press.name,
                 &press.role,
                 press.identity.as_deref(),
                 press.action,
+                press.after_input,
             );
+            pressed = true;
         }
         if let Some(targets) = self.window_targets_to_tell() {
             crate::surface_peer::publish_targets(targets);

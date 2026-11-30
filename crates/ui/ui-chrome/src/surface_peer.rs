@@ -67,6 +67,9 @@ pub struct Press {
     pub role: String,
     pub identity: Option<String>,
     pub action: TargetAction,
+    /// The serial of the input the session sent the window before the press, which the press
+    /// comes after: what the person typed before it is read before it runs.
+    pub after_input: Option<u32>,
 }
 
 /// Whether this process is a surface app the session reaches over its actions socket.
@@ -359,7 +362,7 @@ fn read_messages(
             role,
             identity,
             action,
-            ..
+            after_input,
         }) = serde_json::from_slice(&body)
         {
             frame.lock_recover().presses.push_back(Press {
@@ -367,6 +370,7 @@ fn read_messages(
                 role,
                 identity,
                 action,
+                after_input,
             });
         } else {
             tracing::warn!("the session sent a message that is not one");
