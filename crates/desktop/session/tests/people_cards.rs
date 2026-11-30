@@ -304,39 +304,21 @@ fn a_message_is_offered_only_where_chat_and_the_persons_key_are_here() {
 }
 
 #[test]
-fn a_persons_card_lists_their_devices_and_the_accounts_they_keep_elsewhere() {
+fn a_persons_card_lists_their_devices() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let mut session = session();
-    // One person here on two of their devices, one of them away, with an account they keep at a
-    // service this workspace is connected to.
+    // One person here on two of their devices, one of them away.
     let laptop = someone(&"01".repeat(32), "Mia Clayton", "Studio laptop", "mia-root");
     let mut desktop = someone(&"02".repeat(32), "Mia Clayton", "Attic desktop", "mia-root");
     desktop.availability = Some("away".to_owned());
     set_here(&mut session, vec![laptop, desktop]);
-    assert!(
-        session
-            .sync()
-            .expect("the app wire")
-            .here()
-            .borrow_mut()
-            .set_linked(
-                "mia-root",
-                vec![tilo_session_core::linked_accounts::ProfileLink {
-                    service: "Discord".to_owned(),
-                    handle: "ada".to_owned(),
-                    picture: None,
-                }],
-            ),
-        "the accounts the person's profile names arrived"
-    );
     open_who_is_here(&mut session);
     press(&mut session, "Mia Clayton");
     // Each device the person is here on, in the order it answers, saying how available they are
-    // there; and the account their profile names at the service.
+    // there.
     says(&mut session, "Studio laptop");
     says(&mut session, "Attic desktop");
     says(&mut session, "Away");
-    says(&mut session, "Linked to @ada on Discord");
 }
 
 #[test]

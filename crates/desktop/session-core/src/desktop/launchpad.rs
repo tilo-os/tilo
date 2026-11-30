@@ -14,10 +14,6 @@ use crate::desktop::state::HostAction;
 use tilo_desktop_search::parameters::{chat, console};
 use tilo_ui_base::icons::Icon;
 
-/// The "Open an app" button in the shell's targets and the accessibility tree; a card is
-/// [`LaunchpadAction::target`].
-pub const LAUNCHPAD_OPEN_APP: &str = "launchpad:open-app";
-
 /// An action an app publishes, as the desktop's chrome asks for it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LaunchpadAppAction {

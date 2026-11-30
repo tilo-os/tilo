@@ -578,17 +578,6 @@ impl DesktopHandle {
         Err(format!("no window shows a control doing {identity}"))
     }
 
-    /// Whether the app of `tab` described a control doing `identity` for its window's content.
-    #[must_use]
-    pub fn window_does(&self, tab: TabId, identity: &str) -> bool {
-        let shared = self.shared.borrow();
-        shared.bars.targets.get(&tab).is_some_and(|(_, targets)| {
-            targets
-                .iter()
-                .any(|target| target.identity.as_deref() == Some(identity))
-        })
-    }
-
     /// What the person, a tool or an agent pressed in the windows' content since the last call, by
     /// connection: what the session writes to each app.
     pub fn take_target_presses(&self) -> Vec<TargetPress> {

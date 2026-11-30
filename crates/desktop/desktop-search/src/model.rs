@@ -385,25 +385,6 @@ impl InvokeTarget {
     }
 }
 
-/// What running `entry`, which `app` publishes to the search index in `workspace`, invokes: the
-/// entry's own action, else the app's `open` of the entry's resource. An `open` of another resource
-/// (the one holding the entry's item) is told the entry's resource as the item to show, which no
-/// window of the app may show yet.
-#[must_use]
-pub fn entry_opening(
-    app: &str,
-    workspace: &str,
-    entry: &ui::search::index_publication::IndexEntry,
-) -> InvokeTarget {
-    match &entry.action {
-        Some(action) if action.action == OPEN_ACTION && action.resource != entry.resource => {
-            InvokeTarget::open(app, workspace, &action.resource, &entry.resource)
-        }
-        Some(action) => InvokeTarget::action(app, workspace, &action.resource, &action.action),
-        None => InvokeTarget::open(app, workspace, &entry.resource, &entry.resource),
-    }
-}
-
 /// One row a source offers for a needle. `score` is on the source's own
 /// scale, topped by [`Source::max_score`].
 #[derive(Clone, Debug, PartialEq)]
@@ -892,15 +873,6 @@ impl SearchStream {
     #[must_use]
     pub fn owes_any_before(&self, count: usize) -> bool {
         self.owed.iter().take(count).any(|owed| *owed)
-    }
-
-    /// Whether a source that holds the frame's state is still to ask: the
-    /// shell asks one such source per frame, so it owes the frames that ask
-    /// them. A source on a worker is not this: it answers on its own, and
-    /// wakes the shell when it does.
-    #[must_use]
-    pub fn awaiting_here(&self) -> bool {
-        !self.here.is_empty()
     }
 
     /// The hits that came in, in the ranking's order, one row per thing.

@@ -54,12 +54,6 @@ struct Listed {
 /// How long a listing of recipients is read before it is asked again.
 const LISTED_FOR: ui::time::Duration = ui::time::Duration::from_secs(2);
 
-/// The app an unlock row's id names.
-#[must_use]
-pub fn unlock_app(id: &str) -> Option<&str> {
-    id.strip_prefix(UNLOCK)?.strip_prefix(ID_SEPARATOR)
-}
-
 /// What apps hold, from the device's search index.
 pub struct IndexedContent {
     search: Arc<dyn Answers>,

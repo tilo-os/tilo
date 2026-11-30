@@ -789,6 +789,18 @@ fn ada_arrives(session: &mut Session) {
     });
 }
 
+/// A root key as the person's card shortens it: its first eight and last four characters.
+fn short_key(key: &str) -> String {
+    let key = key.trim();
+    let chars: Vec<char> = key.chars().collect();
+    if chars.len() <= 14 {
+        return key.to_owned();
+    }
+    let head: String = chars.iter().take(8).collect();
+    let tail: String = chars.iter().skip(chars.len().saturating_sub(4)).collect();
+    format!("{head}…{tail}")
+}
+
 /// What the card says of Ada: her name in its head, the person's root key for its ID, and each of
 /// her devices with how it said it was, in who is here's place rather than beside it.
 fn assert_ada_card(session: &Session) {
@@ -802,9 +814,7 @@ fn assert_ada_card(session: &Session) {
         "the card's ID row: {labels:?}"
     );
     assert!(
-        session.shell_says(&tilo_session_core::desktop::profile::short_key(&person(
-            0xaa
-        ))),
+        session.shell_says(&short_key(&person(0xaa))),
         "the ID is the person's root key: {labels:?}"
     );
     for (device, presence) in [("Framework 16", "Available"), ("ThinkPad", "Focusing")] {

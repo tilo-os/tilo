@@ -866,24 +866,6 @@ impl AppInbox {
     }
 }
 
-/// A leaf over the whole surface, out of the strip's flow.
-pub fn overlay_style() -> ui::taffy::Style {
-    ui::taffy::Style {
-        position: ui::taffy::Position::Absolute,
-        inset: ui::taffy::Rect {
-            left: ui::taffy::LengthPercentageAuto::length(0.0),
-            top: ui::taffy::LengthPercentageAuto::length(0.0),
-            right: ui::taffy::LengthPercentageAuto::auto(),
-            bottom: ui::taffy::LengthPercentageAuto::auto(),
-        },
-        size: ui::taffy::Size {
-            width: ui::taffy::Dimension::percent(1.0),
-            height: ui::taffy::Dimension::percent(1.0),
-        },
-        ..Default::default()
-    }
-}
-
 #[cfg(test)]
 mod unread_tests {
     use super::*;

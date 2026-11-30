@@ -22,14 +22,12 @@ fn member(publisher: &str, kind: &str, label: &str) -> LiveMember {
 }
 
 tilo_test_env::scenario! {
-    fn an_agent_here_is_met_once;
+    fn an_agent_here_is_listed_after_the_people;
 
-    phase an_mcp_agent_session_is_present_as_an_agent_and_met_once;
+    phase an_mcp_agent_session_is_present_as_an_agent;
     // An MCP agent connected for this page's person is in the workspace's presence as an agent:
     // listed after the people, in its client's hue, saying what it does now, and naming the app
-    // of the record it acts in, which following it opens. It is met once: the page follows it and
-    // opens its card the first time only, and someone else's agent is never theirs to be shown
-    // into.
+    // of the record it acts in, which following it opens.
     {
         let mut here = HereState::default();
         let own = LiveMember {
@@ -79,12 +77,6 @@ tilo_test_env::scenario! {
             Some("Editing notes/Welcome")
         );
         assert_eq!(agent.focus_app.as_deref(), Some("so.tilo.notes"));
-        assert_eq!(
-            here.take_own_agents_arrived(),
-            [("claude".to_owned(), "Claude Code".to_owned())],
-            "only this person's own agent is met"
-        );
-        assert!(here.take_own_agents_arrived().is_empty(), "met once");
     }
 }
 
@@ -218,17 +210,15 @@ tilo_test_env::scenario! {
             .iter()
             .find(|person| person.id == helper)
             .expect("the agent is listed");
-        let mut presence = PresenceCtx::empty();
-        here.register_windows(&people, &mut presence);
         assert_eq!(
+            (here.colors().get(helper).copied(), listed.rgb),
             (
-                here.colors().get(helper).copied(),
-                listed.rgb,
-                presence.color_for(&MemberId::agent("helper@host", "bo-root")),
-                tilo_ui_base::presence::member_color(&tilo_ui_base::permissions::MemberId::agent(helper, "bo-root")),
+                Some((r, g, b)),
+                tilo_ui_base::presence::member_color(
+                    &tilo_ui_base::permissions::MemberId::agent(helper, "bo-root")
+                )
             ),
-            (Some((r, g, b)), (r, g, b), (r, g, b), (r, g, b)),
-            "the board, its people row, the windows and every app settle one colour"
+            "the board and its people row settle one colour"
         );
     }
 
@@ -282,18 +272,10 @@ tilo_test_env::scenario! {
             Some(vec![me, member("ben-tab", "person", "Ben")]),
         );
         let tree = Layout::default();
-        let shown = |here: &mut HereState| {
-            let people = here.people(&tree, &[], &|_| None);
-            let mut presence = PresenceCtx::empty();
-            here.register_windows(&people, &mut presence);
-            (
-                people[0].rgb,
-                presence.color_overrides.get(&MemberId::person("ben-root")).copied(),
-            )
-        };
+        let people = here.people(&tree, &[], &|_| None);
         assert_eq!(
-            shown(&mut here),
-            (tilo_ui_base::presence::UNSETTLED_RGB, None),
+            people[0].rgb,
+            tilo_ui_base::presence::UNSETTLED_RGB,
             "not yet known whose device it is"
         );
         assert!(!here.colors().contains_key("ben-tab"));
@@ -313,7 +295,8 @@ tilo_test_env::scenario! {
             ]),
         );
         let ben = tilo_ui_base::presence::user_color("ben-root");
-        assert_eq!(shown(&mut here), (ben, Some(ben)));
+        let people = here.people(&tree, &[], &|_| None);
+        assert_eq!(people[0].rgb, ben);
         // A neutral face paints grey, not a ring colour.
         let palette = tilo_ui_base::tokens::colors::Colors::dark().presence;
         let painted = palette.of_rgb(tilo_ui_base::presence::UNSETTLED_RGB);
@@ -339,14 +322,6 @@ tilo_test_env::scenario! {
         );
         let colors = here.colors().clone();
         assert_eq!(colors["ada-laptop"], colors["ada-phone"]);
-        let tree = Layout::default();
-        let people = here.people(&tree, &[], &|_| None);
-        let mut presence = PresenceCtx::empty();
-        here.register_windows(&people, &mut presence);
-        assert_eq!(
-            presence.color_for(&MemberId::person("ada-root")),
-            colors["ada-laptop"]
-        );
     }
 }
 
@@ -381,55 +356,6 @@ tilo_test_env::scenario! {
         );
         assert!(!people[0].status.as_ref().is_some_and(Line::automatic));
         assert!(people[1].status.as_ref().is_some_and(Line::automatic));
-    }
-
-    phase this_persons_own_words_lead_unless_they_share_nothing;
-    // This person's own words are what their page publishes and what
-    // everyone reads of them, unless they share nothing; without words,
-    // what their device read off their steps, only while they share it.
-    {
-        use crate::desktop::people::LineSource;
-        let mut here = HereState::default();
-        here.set_members(Some(member("me", "person", "Me")), Some(Vec::new()));
-        here.set_own_reading(Some("Working in Notes".into()));
-        assert_eq!(
-            here.own_doing().map(|line| (line.text, line.source)),
-            Some(("Working in Notes".into(), LineSource::Observed))
-        );
-        here.set_own_words(Some("  Fixing\nthe onboarding   copy ".into()));
-        assert_eq!(here.shared_words(), Some("Fixing the onboarding copy"));
-        assert_eq!(
-            here.own_doing().map(|line| (line.text, line.source)),
-            Some(("Fixing the onboarding copy".into(), LineSource::Written))
-        );
-        here.set_sharing(ui::StatusSharing::ManualOnly);
-        assert_eq!(here.shared_words(), Some("Fixing the onboarding copy"));
-        here.set_sharing(ui::StatusSharing::Off);
-        assert_eq!(here.shared_words(), None, "sharing nothing hides them");
-        assert_eq!(here.own_doing(), None);
-        assert_eq!(here.own_words(), Some("Fixing the onboarding copy"));
-        here.set_sharing(ui::StatusSharing::Automatic);
-        here.set_own_words(Some("   ".into()));
-        assert_eq!(here.own_words(), None, "only spaces clear them");
-        assert_eq!(
-            here.own_doing().map(|line| line.text),
-            Some("Working in Notes".into()),
-            "their device's reading again"
-        );
-        here.set_sharing(ui::StatusSharing::ManualOnly);
-        assert_eq!(here.own_doing(), None, "a reading only while they share it");
-        here.set_sharing(ui::StatusSharing::Automatic);
-        here.set_own_words(Some("x".repeat(ui::MAX_STATUS_CHARS + 20)));
-        assert_eq!(
-            here.own_words().map(|words| words.chars().count()),
-            Some(ui::MAX_STATUS_CHARS)
-        );
-        here.set_own_words(Some("é".repeat(80)));
-        assert_eq!(
-            here.own_words().map(str::len),
-            Some(96),
-            "as many bytes as their presence carries"
-        );
     }
 
     phase people_are_the_live_members_and_leave_out_this_page;

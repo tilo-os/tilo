@@ -91,15 +91,6 @@ impl DesktopHandle {
         self.shared.borrow().host_actions.clone()
     }
 
-    /// Whether the host offers the action `id` (see [`Self::set_host_actions`]).
-    pub fn offers_host_action(&self, id: &str) -> bool {
-        self.shared
-            .borrow()
-            .host_actions
-            .iter()
-            .any(|action| action.id == id)
-    }
-
     /// Choose the host action `id` for the person, as their pick in search or a banner does: the
     /// host carries it out on its next pass ([`Self::take_host_choices`]). An app asks for one
     /// through the shell ([`tilo_actions::remote::session_actions::SHOW_CONNECT`]).
@@ -245,23 +236,6 @@ impl DesktopHandle {
     /// windows.
     pub fn take_search_chosen(&self) -> bool {
         std::mem::take(&mut self.shared.borrow_mut().search_chosen) > 0
-    }
-
-    /// Who holds the keyboard: `"system-search"` while the search palette is up (it takes the
-    /// keyboard, the pointer and Escape), else the application of the active workspace's focused
-    /// window. `None` while no window does — an empty shell, or one whose windows are all gone.
-    ///
-    /// A host that stands outside the shell's own hit test (a page's chrome over the canvas) reads
-    /// this to know whose input a press elsewhere belongs to.
-    pub fn input_owner(&self) -> Option<String> {
-        let shared = self.shared.borrow();
-        if shared.search_open {
-            return Some("system-search".to_owned());
-        }
-        let route = crate::desktop::navigation::active_route(&shared.tree)?;
-        let window = crate::desktop::navigation::locate(&shared.tree, route)?;
-        let tab = window.tabs.iter().find(|tab| tab.id == route.tab)?;
-        tilo_desktop_model::apps::canonical_app_id(&tab.tile).map(String::from)
     }
 
     /// The palette the shell searches with, shared with the host that draws it over the windows: the
@@ -439,30 +413,6 @@ impl DesktopHandle {
 
 /// The search chords: Super+K and Super+Space as in the native shell, and Ctrl+K where Ctrl is the
 /// platform's command key.
-pub fn is_search_chord(
-    event: &WindowEvent,
-    modifiers: ui::winit::event::Modifiers,
-    platform: tilo_ui_base::platform::PlatformConventions,
-) -> bool {
-    let WindowEvent::KeyboardInput { event: key, .. } = event else {
-        return false;
-    };
-    if key.state != ElementState::Pressed || key.repeat {
-        return false;
-    }
-    let mods = modifiers.state();
-    if mods.alt_key() || mods.shift_key() {
-        return false;
-    }
-    let command = mods.super_key()
-        || (mods.control_key() && platform.platform() != tilo_ui_base::platform::Platform::MacOs);
-    match &key.logical_key {
-        Key::Character(text) => command && text.eq_ignore_ascii_case("k"),
-        Key::Named(NamedKey::Space) => mods.super_key() && !mods.control_key(),
-        _ => false,
-    }
-}
-
 /// Escape as a person presses it; a held key counts as each press it repeats,
 /// as the old launcher did: the first clears, the next closes.
 pub fn is_escape(event: &WindowEvent) -> bool {
@@ -780,8 +730,8 @@ pub fn host_choice(key: &str) -> Option<&str> {
     key.strip_prefix(HOST_PREFIX)
 }
 
-/// The search chord `is_search_chord` answers to, as the keyboard spells it on `platform` : ⌘K on a
-/// Mac, where Ctrl+K does not open search, and Ctrl K elsewhere.
+/// The search chord, as the keyboard spells it on `platform` : ⌘K on a Mac, where Ctrl+K does not
+/// open search, and Ctrl K elsewhere.
 pub fn search_chord_keys(platform: tilo_ui_base::platform::PlatformConventions) -> Vec<String> {
     let keycaps = tilo_ui_base::keycaps::active();
     if platform.platform() == tilo_ui_base::platform::Platform::MacOs {

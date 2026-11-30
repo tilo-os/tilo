@@ -16,7 +16,7 @@ use tilo_sort::CompactSort as _;
 use collab_types::presence::{PresenceHue, Shown};
 use collab_types::{Member, MemberId, PersonId};
 use tilo_desktop_model::{Layout, Present, Status, TabId, TileContent, Workspace};
-use tilo_ui_base::{presence::PresenceCtx, presence::PresenceKey};
+use tilo_ui_base::presence::PresenceCtx;
 
 use crate::presence::Place;
 
@@ -31,10 +31,6 @@ pub use collab_types::presence::{
 };
 pub use screen::{Screen, ScreenWindow};
 pub use waves::{WAVE_AGAIN_MS, WAVE_SHOWN_MS, Wave, WaveEar, WaveFrom, WaveOut};
-
-/// The most bytes of a person's own words, as their live presence carries them (a member's
-/// activity line).
-const MAX_OWN_WORDS_BYTES: usize = 96;
 
 /// One member of the workspace's live layer, as the page reports it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Deserialize)]
@@ -260,13 +256,8 @@ pub struct HereState {
     unavailable: Option<String>,
     /// This page itself: its publisher, name and colour.
     own: Option<LiveMember>,
-    /// What this device read off its person's own recent steps: the line it publishes for them
-    /// while they share an automatic status and said nothing themselves.
-    own_reading: Option<String>,
     /// Bumped on every change, for the bar's snapshot revision.
     revision: u64,
-    /// The members last registered on window presence, to forget who left.
-    registered: Vec<MemberId>,
     /// Where each publisher's presence lies in `members`, and which members are each person's
     /// devices: built once when the members change, so a roster of thousands reads a row's person
     /// and their devices without scanning everyone here once per row.
@@ -288,12 +279,8 @@ pub struct HereState {
     /// hex).
     linked: HashMap<String, Vec<crate::linked_accounts::ProfileLink>>,
     /// The name each person's profile keeps, by their root key (lower-case hex), for someone the
-    /// page asked about who is not here to say it ([`HereState::set_profile_name`]); an empty one
-    /// says their profile names none.
+    /// page asked about who is not here to say it; an empty one says their profile names none.
     profile_names: HashMap<String, String>,
-    /// This person's own agents already met on this page, by publisher
-    /// ([`HereState::take_own_agents_arrived`]).
-    met_agents: std::collections::BTreeSet<String>,
 }
 
 pub type Here = std::rc::Rc<std::cell::RefCell<HereState>>;
@@ -407,59 +394,11 @@ impl HereState {
         true
     }
 
-    /// What the page says it cannot do where it would show who is here, or `None` while it can (or
-    /// did). Returns whether it changed.
-    pub fn set_unavailable(&mut self, unavailable: Option<String>) -> bool {
-        if self.unavailable == unavailable {
-            return false;
-        }
-        self.unavailable = unavailable;
-        self.revision = self.revision.wrapping_add(1);
-        true
-    }
-
     /// Why the page joins no live layer at all, shown in the members' place;
     /// `None` while it does.
     #[must_use]
     pub fn unavailable(&self) -> Option<&str> {
         self.unavailable.as_deref()
-    }
-
-    /// Someone's picture changed: what shows them is drawn again.
-    pub fn photos_changed(&mut self) {
-        self.revision = self.revision.wrapping_add(1);
-    }
-
-    /// The accounts elsewhere `user` 's profile names now. Whether that changed anything.
-    pub fn set_linked(
-        &mut self,
-        user: &str,
-        linked: Vec<crate::linked_accounts::ProfileLink>,
-    ) -> bool {
-        let user = user.to_ascii_lowercase();
-        if self.linked.get(&user).map_or(&[][..], Vec::as_slice) == linked.as_slice() {
-            return false;
-        }
-        if linked.is_empty() {
-            self.linked.remove(&user);
-        } else {
-            self.linked.insert(user, linked);
-        }
-        self.revision = self.revision.wrapping_add(1);
-        true
-    }
-
-    /// The name `user`'s profile keeps, as the page fetched it: empty when it keeps none. Whether
-    /// that changed anything.
-    pub fn set_profile_name(&mut self, user: &str, name: &str) -> bool {
-        let user = user.to_ascii_lowercase();
-        let name = name.trim();
-        if self.profile_names.get(&user).map(String::as_str) == Some(name) {
-            return false;
-        }
-        self.profile_names.insert(user, name.to_owned());
-        self.revision = self.revision.wrapping_add(1);
-        true
     }
 
     /// The name `user`'s profile keeps, once the page asked: `Some("")` when it keeps none,
@@ -479,31 +418,6 @@ impl HereState {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// This person's own agents (devices of theirs that are agents, such as the one their setup
-    /// prompt connected) present now and not met on this page before, each once, as `(publisher,
-    /// label)`: the page follows one and opens its card, so the person watches it work from the
-    /// moment it arrives. Someone else's agent is not theirs to be shown into.
-    pub fn take_own_agents_arrived(&mut self) -> Vec<(String, String)> {
-        let Some(own) = self.own_user().map(str::to_owned) else {
-            return Vec::new();
-        };
-        let arrived: Vec<(String, String)> = self
-            .members
-            .iter()
-            .flatten()
-            .filter(|member| member.kind == "agent")
-            .filter(|member| !self.met_agents.contains(&member.publisher))
-            .filter(|member| {
-                self.user_of(&member.publisher)
-                    .is_some_and(|user| user.eq_ignore_ascii_case(&own))
-            })
-            .map(|member| (member.publisher.clone(), member.label.clone()))
-            .collect();
-        self.met_agents
-            .extend(arrived.iter().map(|(publisher, _)| publisher.clone()));
-        arrived
-    }
-
     pub fn sharing(&self) -> ui::StatusSharing {
         self.sharing
     }
@@ -515,73 +429,9 @@ impl HereState {
         }
     }
 
-    /// Say what this person is doing in their own words; `None` (or only spaces) clears it. On one
-    /// line, at most [`ui::MAX_STATUS_CHARS`] characters and as many bytes as a live member's
-    /// activity carries.
-    pub fn set_own_words(&mut self, words: Option<String>) {
-        let words = words
-            .map(|words| {
-                let mut kept = String::new();
-                for (index, c) in words
-                    .split_whitespace()
-                    .collect::<Vec<_>>()
-                    .join(" ")
-                    .chars()
-                    .enumerate()
-                {
-                    if index == ui::MAX_STATUS_CHARS
-                        || kept.len().saturating_add(c.len_utf8()) > MAX_OWN_WORDS_BYTES
-                    {
-                        break;
-                    }
-                    kept.push(c);
-                }
-                kept.trim_end().to_owned()
-            })
-            .filter(|words| !words.is_empty());
-        if self.own_words != words {
-            self.own_words = words;
-            self.revision = self.revision.wrapping_add(1);
-        }
-    }
-
     /// What this person said they are doing, whether or not they share it.
     pub fn own_words(&self) -> Option<&str> {
         self.own_words.as_deref()
-    }
-
-    /// The words this page publishes as what its person is doing: their own, unless they share
-    /// nothing of what they do.
-    pub fn shared_words(&self) -> Option<&str> {
-        self.own_words()
-            .filter(|_| self.sharing != ui::StatusSharing::Off)
-    }
-
-    /// What this device read off its person's own recent steps, `None` while they took none lately.
-    /// Whether that changed anything.
-    pub fn set_own_reading(&mut self, reading: Option<String>) -> bool {
-        let reading = reading
-            .map(|text| text.trim().to_owned())
-            .filter(|text| !text.is_empty());
-        if self.own_reading == reading {
-            return false;
-        }
-        self.own_reading = reading;
-        self.revision = self.revision.wrapping_add(1);
-        true
-    }
-
-    /// What everyone here reads of this person, as this device publishes it: their own words, else
-    /// what it read off their steps while they share an automatic status.
-    pub fn own_doing(&self) -> Option<Line> {
-        self.shared_words()
-            .and_then(|words| line(words, crate::desktop::people::LineSource::Written))
-            .or_else(|| {
-                self.own_reading
-                    .as_deref()
-                    .filter(|_| self.sharing == ui::StatusSharing::Automatic)
-                    .and_then(|text| line(text, crate::desktop::people::LineSource::Observed))
-            })
     }
 
     pub fn revision(&self) -> u64 {
@@ -975,39 +825,6 @@ impl HereState {
     /// The last wave at this person, for the bar to say.
     pub fn wave_notice(&self) -> Option<crate::desktop::host::chrome::WaveNotice> {
         self.notice.clone()
-    }
-
-    pub fn register_windows(&mut self, people: &[Person], presence: &mut PresenceCtx) {
-        let here: Vec<(MemberId, &Person)> = people
-            .iter()
-            .filter_map(|person| Some((person.member_id()?, person)))
-            .collect();
-        for gone in self.registered.iter().filter(|id| {
-            !here
-                .iter()
-                .any(|(member, p)| member == *id && p.tab.is_some())
-        }) {
-            for list in presence
-                .here
-                .iter_mut()
-                .filter_map(|(key, list)| matches!(key, PresenceKey::Tab { .. }).then_some(list))
-            {
-                list.retain(|u| u != gone);
-            }
-        }
-        self.registered.clear();
-        for (user, person) in here {
-            let (r, g, b) = person.rgb;
-            presence.set_color_override(user.clone(), &format!("#{r:02x}{g:02x}{b:02x}"));
-            presence.set_display_name(user.clone(), &person.label);
-            if let Some(tab) = person.tab {
-                let key = PresenceKey::Tab {
-                    id: format!("{tab:x}"),
-                };
-                presence.set_tab_focus(&key, user.clone());
-                self.registered.push(user);
-            }
-        }
     }
 }
 

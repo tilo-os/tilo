@@ -269,16 +269,6 @@ pub fn grant_set_sentence(grants: &[tilo_action_policy::Grant], apps: &dyn AppDi
     tilo_action_policy::sentences(grants, &Named(apps))
 }
 
-/// Where a grant applies, named the way people know the workspace's parts: the app by its name, a
-/// resource or item by its own, then the rest of the path.
-pub fn node_phrase(node: &tilo_action_policy::TreePath, apps: &dyn AppDirectory) -> String {
-    let below_workspace = node.within_workspace();
-    if below_workspace.is_root() {
-        return t("workspace-settings-scope-workspace");
-    }
-    tilo_action_policy::describe_node(&below_workspace, &Named(apps))
-}
-
 /// Who gave a grant or capability, as a user-facing phrase. People and agents are named as the
 /// People pane names them; the viewer is "you".
 fn given_by_label(who: &MemberId, ws: &Workspace, local_user: &str) -> String {
@@ -512,14 +502,6 @@ impl Default for GrantDraft {
 }
 
 impl GrantDraft {
-    pub fn cycle_choice(&mut self) {
-        self.choice_index = self
-            .choice_index
-            .wrapping_add(1)
-            .checked_rem(GRANT_CHOICES.len())
-            .unwrap_or(0);
-    }
-
     pub fn choice(&self) -> &'static GrantChoice {
         let idx = self
             .choice_index
@@ -1839,7 +1821,7 @@ mod permissions_tests {
                 lifetime: Lifetime::UntilRevoked,
             };
             while draft.choice().label() != "Read workspace files" {
-                draft.cycle_choice();
+                draft.choice_index = draft.choice_index.wrapping_add(1) % GRANT_CHOICES.len();
             }
             assert!(!ws.allows(
                 &app_acting("firefox"),
@@ -1873,7 +1855,7 @@ mod permissions_tests {
                 lifetime: Lifetime::Until(5_000),
             };
             while draft.choice().label() != "Read workspace files" {
-                draft.cycle_choice();
+                draft.choice_index = draft.choice_index.wrapping_add(1) % GRANT_CHOICES.len();
             }
             let edit = apply_grant_draft(&mut ws, OWNER, &draft).expect("the owner may grant");
             let id = &edit.sandbox_granted[0];
@@ -1899,7 +1881,7 @@ mod permissions_tests {
                 lifetime: Lifetime::Until(5_000),
             };
             while draft.choice().label() != "Read workspace files" {
-                draft.cycle_choice();
+                draft.choice_index = draft.choice_index.wrapping_add(1) % GRANT_CHOICES.len();
             }
             let always = GrantDraft {
                 lifetime: Lifetime::UntilRevoked,

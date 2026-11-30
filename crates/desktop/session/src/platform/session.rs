@@ -2851,11 +2851,6 @@ impl Session {
         started
     }
 
-    /// Stop the surface app `name`, if it runs.
-    pub fn stop_surface(&mut self, name: &str) {
-        self.surfaces.stop(name);
-    }
-
     /// Ask the surface app `name` to run `action` of `resource`, as one of
     /// the actions it publishes, and name the invocation `id`; `None` when
     /// no such app runs. Its answering carries on in the session's turns

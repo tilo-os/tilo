@@ -20,7 +20,6 @@ pub mod osd;
 pub mod outcome;
 pub mod overlays;
 pub mod people;
-pub mod profile;
 pub mod seed;
 pub mod session;
 pub mod shared_tree;

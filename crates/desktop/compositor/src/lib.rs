@@ -889,22 +889,10 @@ impl Compositor {
         self.data.state.idle.session.is_locked()
     }
 
-    /// Whether the lock screen's own client has drawn on every output it stands on.
-    pub fn lock_client_drawn(&self) -> bool {
-        self.data.state.lock_drawn_everywhere()
-    }
-
     /// Whether the lock is what the outputs show: the lock client's own frame is on one of them, or
     /// the session draws the lock itself because the lock screen's app could not show it.
     pub fn lock_drawn(&self) -> bool {
         self.data.state.lock_drawn() || self.data.state.lock_view_shows()
-    }
-
-    /// The screen that drew the lock is gone — its process ended, and the session starts it again:
-    /// what it drew and the keys it took go with it, so nothing shows, waits on or types into a
-    /// screen that is no longer there, and the outputs draw what shows the lock now.
-    pub fn forget_lock_screen(&mut self) {
-        self.data.state.forget_lock_screen_surfaces();
     }
 
     /// Whether a surface of the session's own takes the keyboard now: a palette, the overview or

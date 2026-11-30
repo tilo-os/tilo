@@ -31,16 +31,6 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 
-/// The mark a connected service's buttons carry, by its connector's app
-/// id: Discord's own, a link for any other.
-#[must_use]
-pub fn service_icon(app: &str) -> tilo_ui_base::icons::Icon {
-    match app {
-        "so.tilo.discord" => tilo_ui_base::icons::Icon::Discord,
-        _ => tilo_ui_base::icons::Icon::Link,
-    }
-}
-
 /// The glyph of a service by the name a profile gives it ("Discord").
 #[must_use]
 pub fn service_name_icon(service: &str) -> tilo_ui_base::icons::Icon {

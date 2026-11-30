@@ -14,7 +14,6 @@
 use serde::{Deserialize, Serialize};
 use tilo_actions::ResourceSpec;
 use tilo_resource::{offer, typed_resource};
-use ui::time::Duration;
 use ui::vello::kurbo::Rect;
 
 use crate::desktop::i18n::{t, t_args};
@@ -114,10 +113,6 @@ impl OsdShow {
     }
 }
 
-/// How long the readout stays up after the last change, fade included: long enough to read after
-/// one tap, short enough that a burst of presses does not leave it hanging around.
-pub const OSD_HOLD: Duration = Duration::from_millis(1_500);
-
 /// The hint pill's height: its glyph's square and the gap above and below it. Unscaled `BASE`
 /// values because a host sizes the surface from this before any theme is in hand.
 pub const OSD_ROW_HEIGHT: f32 =
@@ -136,14 +131,6 @@ pub const OSD_MARGIN: f32 = tilo_ui_base::tokens::Spacing::BASE.s8;
 /// up): the same inset the readouts have always rested at, where a glance finds them and no bar or
 /// dock sits.
 pub const OSD_INSET: f32 = tilo_ui_base::tokens::Spacing::BASE.s16;
-
-/// The pill's content is at least this wide: a short word still leaves a bar long enough to read as
-/// a level rather than a dash.
-pub const OSD_BAR: f32 = tilo_ui_base::tokens::Metrics::BASE.icon_lg * 5.0;
-
-/// How wide the pill's content grows, in glyphs, before it stops and cuts the device's name with an
-/// ellipsis instead: a long device name widens the pill to a point, never across the display.
-pub const OSD_WIDEST: f32 = 12.0;
 
 /// Where a readout stands on its display.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

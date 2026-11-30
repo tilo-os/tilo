@@ -37,7 +37,6 @@ pub mod arrivals;
 pub mod artwork;
 pub mod banners;
 pub mod displays;
-pub mod drawn;
 pub mod floats;
 pub use floats::AskedFloat;
 pub mod history;
@@ -75,22 +74,6 @@ pub use tile_content::{app_name_of, build_tile, descriptor, placeholder};
 pub use tile_content::{tile_app_kind, window_name, window_title};
 pub use window_menu::Row as WindowMenuRow;
 pub use workspace_share::{WorkspaceShare, WorkspaceShares};
-
-/// The caret or selection a surface publishes as its presence: the keyboard-focused widget's when
-/// it is one of the focused window's (or application's) editors `window` , else that window's first
-/// editor caret. Keyboard focus can stay behind in another window, an action can move a caret
-/// without focus, and a hidden mount never holds keyboard focus.
-pub fn published_selection(
-    keyboard: Option<(PresenceKey, PresencePayload)>,
-    window: &[(PresenceKey, PresencePayload)],
-) -> Option<(PresenceKey, PresencePayload)> {
-    match keyboard {
-        Some(focused) if window.is_empty() || window.iter().any(|(key, _)| *key == focused.0) => {
-            Some(focused)
-        }
-        _ => window.first().cloned(),
-    }
-}
 
 /// The app that shows a workspace's history.
 pub const ACTIVITY_APP: &str = crate::desktop::activity::vocabulary::APP_ID;
@@ -268,8 +251,7 @@ pub struct Shared {
     /// The bars the person asked a menu of (a secondary press), and where they pressed, waiting for
     /// the host.
     pub menus: Vec<(TabId, Point)>,
-    /// Its person opens windows and tabs here ([`DesktopHandle::set_opens`]): the windows offer a
-    /// new tab.
+    /// Its person opens windows and tabs here: the windows offer a new tab.
     pub opens: bool,
     /// Bumped on every tree change, so a host republishes navigation only when something moved.
     pub revision: u64,
@@ -293,9 +275,8 @@ pub struct Shared {
     pub pan_rem: f32,
     /// The windows asked into view since the last layout: each one opened, restored or moved.
     pub reveal_asked: Vec<(StripId, GroupId)>,
-    /// How much of the shell's top edge the desktop bar overlays now
-    /// ([`DesktopHandle::set_top_overlay_inset`]): every window moves down by it, whole, so its own
-    /// bar stands below the bar shown over it rather than under it.
+    /// How much of the shell's top edge the desktop bar overlays now: every window moves down by
+    /// it, whole, so its own bar stands below the bar shown over it rather than under it.
     pub top_overlay: f64,
     /// The tree was replaced from outside; rows must be reconciled.
     pub replaced: bool,
@@ -365,9 +346,6 @@ pub struct Shared {
     pub search_asks: Vec<SearchAsk>,
     /// The open search, as last shown: its query and rows, and whether it is still filling in.
     pub shown_search: search::ShownSearch,
-    /// The windows whose shown tab has drawn what it shows, as of the last update pass
-    /// ([`DesktopHandle::drawn`]).
-    pub drawn: std::collections::BTreeSet<TabId>,
     /// The field the person types into in the desktop itself, as last
     /// shown, and the text committed into it from outside the keyboard,
     /// taken on the next update pass.
@@ -413,9 +391,6 @@ pub struct Shared {
     pub ended: std::collections::BTreeMap<TabId, EndedAnswer>,
     /// What the shell says over the windows for a while ([`DesktopHandle::notice`]).
     pub notice: Rc<RefCell<ui::widget::toast::Transient<ui::window_toolbar::ToolbarNotice>>>,
-    /// The buttons of that notice the person pressed that the shell does not carry out itself,
-    /// waiting for the layer that showed them ([`DesktopHandle::take_notice_actions`]).
-    pub notice_actions: RefCell<Vec<String>>,
     /// The notifications the host installed: the shell carries out what the person chose there,
     /// and the host above the windows draws them ([`DesktopHandle::notifications`]).
     pub notifications: Option<DesktopNotifications>,
@@ -486,17 +461,9 @@ impl DesktopHandle {
     }
 
     /// Say `notice` in passing, as [`Self::acknowledge`] does, with what the person can still do
-    /// about it: the shell carries out the buttons it knows, and [`Self::take_notice_actions`]
-    /// hands the rest to whoever showed the notice.
+    /// about it.
     pub fn acknowledge_with(&self, notice: ui::window_toolbar::ToolbarNotice) {
         self.shared.borrow().say(notice);
-    }
-
-    /// The buttons of the notice the person pressed that the shell does not carry out itself,
-    /// taken by the layer that showed it. One press each, in the order they were made.
-    #[must_use]
-    pub fn take_notice_actions(&self) -> Vec<String> {
-        std::mem::take(&mut *self.shared.borrow().notice_actions.borrow_mut())
     }
 
     /// The notice the shell says over the windows: the host draws it
@@ -526,13 +493,6 @@ impl DesktopHandle {
                 app: None,
                 window: None,
             });
-        } else if offered {
-            // A notice the shell itself put up: whoever showed it takes its buttons.
-            self.shared
-                .borrow()
-                .notice_actions
-                .borrow_mut()
-                .push(action.to_owned());
         }
         offered
     }
@@ -605,16 +565,6 @@ impl DesktopHandle {
     /// `x - area.x0 + pan` along the strip, however wide the surface or wherever it is panned to.
     pub fn shown_strip(&self) -> Option<(StripId, Rect, f64)> {
         self.shared.borrow().shown_strip
-    }
-
-    /// The caret or selection this desktop publishes as its presence, given the keyboard-focused
-    /// widget's (`keyboard`): see [`published_selection`], with the focused window's editors as of
-    /// the last layout.
-    pub fn published_selection(
-        &self,
-        keyboard: Option<(PresenceKey, PresencePayload)>,
-    ) -> Option<(PresenceKey, PresencePayload)> {
-        published_selection(keyboard, &self.shared.borrow().focused_presence)
     }
 
     /// What the surface presents beside the tree (pan, history, activity,
@@ -713,10 +663,6 @@ impl DesktopHandle {
         self.shared.borrow_mut().viewport_width = width.max(1.0);
     }
 
-    /// How much of the shell's top edge something overlays now: the desktop bar's height while it
-    /// shows over the windows under an auto-hiding bar, else zero. Every window moves down by it,
-    /// whole, so the controls on its own bar stand below the bar instead of under it — where the
-    /// bar's clock would read across a window's title on a phone.
     /// Tell the desktop what one `rem` is in the shell's pixels, as the shell that draws its
     /// rows sets it: the pan beside the tree measures each window of a row at least `44rem` wide
     /// and the gap between two at `1.5rem`, in the row's own pixels. Whether that changed
@@ -732,30 +678,10 @@ impl DesktopHandle {
         true
     }
 
-    pub fn set_top_overlay_inset(&self, inset: f64) -> bool {
-        let inset = inset.max(0.0);
-        let mut shared = self.shared.borrow_mut();
-        if (shared.top_overlay - inset).abs() <= f64::EPSILON {
-            return false;
-        }
-        shared.top_overlay = inset;
-        shared.changed();
-        true
-    }
-
     /// On a desktop several people share: who holds each window this desktop's person may not close
     /// or move, by tab. Those windows offer no close, resist a drag and name their holder on hover;
     /// every other window behaves as it always does. Applied to the windows on screen in the next
-    /// update pass, and to every window built after. Whether that changed anything. Whether this
-    /// desktop's person opens windows and tabs here: someone the workspace lets only look (a
-    /// viewer) is offered no new tab. Whether that changed anything.
-    pub fn set_opens(&self, opens: bool) -> bool {
-        let mut shared = self.shared.borrow_mut();
-        let changed = shared.opens != opens;
-        shared.opens = opens;
-        changed
-    }
-
+    /// update pass, and to every window built after. Whether that changed anything.
     /// Tab `tab`'s window is waiting for the person (refused the keyboard,
     /// a dialog where they are not looking): its tab wears a dot until it
     /// has their focus. False when the desktop holds no such tab or it is
@@ -1110,8 +1036,6 @@ pub fn route_of(tree: &Layout, tab: TabId) -> Option<RouteIds> {
     })
 }
 
-/// What one app may ask of its host in one frame; more waits for the next.
-pub const MAX_HOST_INTENTS: usize = 8;
 /// How soon search looks again for an app's answer that is still coming.
 pub const SEARCH_ANSWER_POLL: Duration = tilo_desktop_search::ANSWER_POLL;
 
