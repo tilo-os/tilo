@@ -1276,6 +1276,12 @@ pub struct WorkspaceHosted {
     /// so the host opens what it holds as it takes it in. Empty otherwise.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub access_request: String,
+    /// Beside [`Self::access_request`], the serving host's signed requests for the keys of the
+    /// workspace's reader sets' groups the handing device named, each postcard in hex: the
+    /// handing device commits it into each, so the host reads every record the person's devices
+    /// read as it takes the workspace in. Empty otherwise.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_requests: Vec<String>,
 }
 
 /// A workspace of the person's a server keeps, as its [`HostedWorkspace`] answer names it.

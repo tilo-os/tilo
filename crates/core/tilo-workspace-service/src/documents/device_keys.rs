@@ -100,6 +100,16 @@ pub trait GroupKeys: collab_types::signer::MaybeSendSync + 'static {
     /// ask does nothing. `group` is a workspace, a reader set's group or a document's.
     fn behind(&self, _group: collab_types::WorkspaceId, _held: u64) {}
 
+    /// The groups of `workspace`'s reader sets this device holds keys of, beside the workspace's
+    /// own: what a device handing the workspace to a server that keeps its keys admits the
+    /// server into too, so the server reads every record the person's devices read.
+    fn reader_groups(
+        &self,
+        _workspace: collab_types::WorkspaceId,
+    ) -> Vec<collab_types::WorkspaceId> {
+        Vec::new()
+    }
+
     /// This device's signed request for the keys of `workspace`'s own group, made before anything
     /// admits it: what a server answers the device about to hand it the workspace, which commits
     /// it into the group and hands the commit over with the workspace ([`Self::admit`]). `None`
@@ -111,10 +121,10 @@ pub trait GroupKeys: collab_types::signer::MaybeSendSync + 'static {
         Box::pin(std::future::ready(None))
     }
 
-    /// Commit `request`'s device into `workspace`'s own group now, and answer the frames it joins
-    /// from: what a device handing the workspace to a server hands over with it, so the server
-    /// opens what it holds as it takes it in. Judged against the workspace's policy as every
-    /// request is.
+    /// Commit `request`'s device into `workspace`'s own group, or a reader set's group of it
+    /// ([`Self::reader_groups`]), now, and answer the frames it joins from: what a device handing
+    /// the workspace to a server hands over with it, so the server opens what it holds as it
+    /// takes it in. Judged against the workspace's policy as every request is.
     ///
     /// # Errors
     /// This device holds no keys of the workspace, or the policy does not admit that device.

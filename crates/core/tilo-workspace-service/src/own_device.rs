@@ -269,6 +269,18 @@ impl GroupKeys for DeviceGroupKeys {
         }
     }
 
+    fn reader_groups(
+        &self,
+        workspace: collab_types::WorkspaceId,
+    ) -> Vec<collab_types::WorkspaceId> {
+        self.keys.get().map_or_else(Vec::new, |keys| {
+            keys.reader_groups_of(workspace)
+                .into_iter()
+                .map(|(group, _)| group)
+                .collect()
+        })
+    }
+
     fn access_request(
         &self,
         workspace: collab_types::WorkspaceId,
@@ -287,22 +299,30 @@ impl GroupKeys for DeviceGroupKeys {
         request: collab_types::MlsAccessRequestV1,
     ) -> KeysFuture<'_, Result<Vec<neighbour_wire::NeighbourMsg>, String>> {
         Box::pin(async move {
-            // The group exists before anyone is committed into it: the device that founded the
-            // workspace opens it on its first use. Only the key service's own part in the group
-            // commits another in: keys a host handed this device admit no one.
-            match self
+            // A workspace's own group exists before anyone is committed into it: the device that
+            // founded the workspace opens it on its first use. A reader set's group is admitted
+            // into only where this device holds it already ([`GroupKeys::reader_groups`]), and
+            // is never opened here. Only the key service's own part in the group commits another
+            // in: keys a host handed this device admit no one.
+            let own = self
                 .keys
-                .group_keys(
-                    &workspace.to_string(),
-                    collab_types::EVERY_MEMBER,
-                    true,
-                    OPEN_WAIT,
-                )
-                .await
-            {
-                Some(Ok(_)) => {}
-                Some(Err(error)) => return Err(error),
-                None => return Err("this device takes no part in the workspace's keys".into()),
+                .get()
+                .is_some_and(|keys| keys.carrier(workspace) == workspace);
+            if own {
+                match self
+                    .keys
+                    .group_keys(
+                        &workspace.to_string(),
+                        collab_types::EVERY_MEMBER,
+                        true,
+                        OPEN_WAIT,
+                    )
+                    .await
+                {
+                    Some(Ok(_)) => {}
+                    Some(Err(error)) => return Err(error),
+                    None => return Err("this device takes no part in the workspace's keys".into()),
+                }
             }
             self.keys
                 .get()

@@ -682,10 +682,14 @@ impl Workspaces {
         workspace: &str,
         workspace_id: WorkspaceId,
         role: CopyRole,
-    ) -> Result<(TransportHint, Option<collab_types::MlsAccessRequestV1>), String> {
-        let (hint, request) = reached.address(workspace, workspace_id, role).await?;
+        groups: &[WorkspaceId],
+    ) -> Result<Asked, String> {
+        let asked = reached
+            .address(workspace, workspace_id, role, groups)
+            .await?;
+        let hint = &asked.hint;
         let address =
-            WorkspaceDeviceHintV1::from_transport_hint(&hint).map_err(|error| error.to_string())?;
+            WorkspaceDeviceHintV1::from_transport_hint(hint).map_err(|error| error.to_string())?;
         if hint.host != reached.certificate
             || address.holds_keys != (role == CopyRole::KeyHolder)
             || address.workspace_id != workspace_id
@@ -697,10 +701,10 @@ impl Workspaces {
             );
         }
         self.name_host(workspace, |governance, key, now| {
-            governance.author_keeping_device(&hint, key, now)
+            governance.author_keeping_device(hint, key, now)
         })
         .await?;
-        Ok((hint, request))
+        Ok(asked)
     }
 
     /// Undo the naming this call made for `device`, unless `named_before`, and
@@ -1033,23 +1037,45 @@ impl Workspaces {
         // The address the host signs for the workspace, asked ahead of the
         // hand-over: naming the host needs the address it signed, and the
         // hand-over carries the change naming it.
-        let (named, request) = self
-            .named_for_hand_over(reached, workspace, workspace_id, role)
-            .await?;
-        // Named among the holders of its keys, the host is committed into the workspace's own
-        // group here, and the commit travels with the hand-over: it opens what it holds as it
-        // takes the workspace in, waiting on no other device to admit it.
-        let keys = match (role, request) {
-            (CopyRole::KeyHolder, Some(request)) => {
-                let device = self
-                    .device_keys()
-                    .ok_or("this device keeps no keys of the workspace to hand over")?;
-                device.admit(workspace_id, request).await.map_err(|error| {
-                    format!("the server was not admitted into the workspace's keys: {error}")
-                })?
+        // A host of the person's own that keeps the workspace's keys is one of their devices: it
+        // reads what they read, the records of the workspace's reader sets among them, so it is
+        // offered the groups of those this device holds too. Another person's server keeps the
+        // workspace's own keys only.
+        let groups = match (role, self.device_keys()) {
+            (CopyRole::KeyHolder, Some(device))
+                if member.user_public_key == self.device_cert().user_public_key =>
+            {
+                device.reader_groups(workspace_id)
             }
             _ => Vec::new(),
         };
+        let asked = self
+            .named_for_hand_over(reached, workspace, workspace_id, role, &groups)
+            .await?;
+        let named = asked.hint;
+        // Named among the holders of its keys, the host is committed into the workspace's own
+        // group and the reader sets' groups it asked for here, and the commits travel with the
+        // hand-over: it opens what it holds as it takes the workspace in, waiting on no other
+        // device to admit it, and never founds a group of its own beside one this device holds.
+        let mut keys = Vec::new();
+        if role == CopyRole::KeyHolder {
+            let requests = asked
+                .request
+                .into_iter()
+                .chain(asked.group_requests)
+                .collect::<Vec<_>>();
+            if !requests.is_empty() {
+                let device = self
+                    .device_keys()
+                    .ok_or("this device keeps no keys of the workspace to hand over")?;
+                for request in requests {
+                    let group = request.workspace;
+                    keys.extend(device.admit(group, request).await.map_err(|error| {
+                        format!("the server was not admitted into the workspace's keys: {error}")
+                    })?);
+                }
+            }
+        }
         let (holder_hint, bootstrap) = {
             let hosted = self
                 .workspace(workspace)
@@ -1615,6 +1641,18 @@ fn member_list_bytes(hosted: &HostedWorkspace) -> Result<usize, String> {
         .sum())
 }
 
+/// What a host answered when asked for its address ahead of a hand-over
+/// ([`OtherHost::address`]).
+pub(super) struct Asked {
+    /// The address it signed for the workspace in the role asked.
+    pub(super) hint: TransportHint,
+    /// Its request for the keys of the workspace's own group: none when it keeps none or is in
+    /// the group already.
+    pub(super) request: Option<collab_types::MlsAccessRequestV1>,
+    /// Its requests for the keys of the reader sets' groups it was offered.
+    pub(super) group_requests: Vec<collab_types::MlsAccessRequestV1>,
+}
+
 /// Another host, reached for its host operations ([`Workspaces::reach_host`]).
 pub(super) struct OtherHost {
     /// Its certificate, as its dispatch handed it.
@@ -1636,7 +1674,8 @@ impl OtherHost {
         workspace: &str,
         workspace_id: WorkspaceId,
         role: CopyRole,
-    ) -> Result<(TransportHint, Option<collab_types::MlsAccessRequestV1>), String> {
+        groups: &[WorkspaceId],
+    ) -> Result<Asked, String> {
         let mut arguments = Map::new();
         arguments.insert("workspace".into(), Value::String(workspace.to_owned()));
         arguments.insert(
@@ -1647,6 +1686,17 @@ impl OtherHost {
             "role".into(),
             serde_json::to_value(role).map_err(|error| error.to_string())?,
         );
+        if !groups.is_empty() {
+            arguments.insert(
+                "groups".into(),
+                Value::Array(
+                    groups
+                        .iter()
+                        .map(|group| Value::String(group.to_string()))
+                        .collect(),
+                ),
+            );
+        }
         let answer = self.ask(HOST_WORKSPACE, arguments).await?;
         let hosted: WorkspaceHosted =
             serde_json::from_value(answer).map_err(|error| error.to_string())?;
@@ -1655,7 +1705,26 @@ impl OtherHost {
         } else {
             Some(super::decode_hex(&hosted.access_request)?)
         };
-        Ok((super::decode_hex(&hosted.host_hint)?, request))
+        let group_requests = hosted
+            .group_requests
+            .iter()
+            .map(|request| super::decode_hex(request))
+            .collect::<Result<Vec<collab_types::MlsAccessRequestV1>, String>>()?;
+        // A request for a group the handing device did not name is no request of this hand-over.
+        if let Some(stray) = group_requests
+            .iter()
+            .find(|request| !groups.contains(&request.workspace))
+        {
+            return Err(format!(
+                "the device asked for the keys of a group it was not offered: {}",
+                stray.workspace
+            ));
+        }
+        Ok(Asked {
+            hint: super::decode_hex(&hosted.host_hint)?,
+            request,
+            group_requests,
+        })
     }
 
     /// Ask the host the host operation `action` with `arguments`, and answer

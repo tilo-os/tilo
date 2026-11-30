@@ -1929,6 +1929,37 @@ impl Workspaces {
         Ok(serde_json::json!({ "taken": taken }))
     }
 
+    /// What a host about to keep a workspace in `role` answers with its address: its signed
+    /// request for the keys of the workspace's own group, and one for each of the reader sets'
+    /// groups the handing device named in `args`' `groups`, each postcard in hex. A host that is
+    /// in a group already, or keeps no groups, asks for none of it.
+    ///
+    /// # Errors
+    /// `groups` names something other than groups, or a request does not encode.
+    async fn access_requests(
+        &self,
+        role: tilo_peer_state::CopyRole,
+        workspace_id: collab_types::WorkspaceId,
+        args: &super::Args,
+    ) -> Result<(String, Vec<String>), ActionCallError> {
+        let (tilo_peer_state::CopyRole::KeyHolder, Some(keys)) = (role, self.device_keys()) else {
+            return Ok((String::new(), Vec::new()));
+        };
+        let own = match keys.access_request(workspace_id).await {
+            Some(request) => hex_postcard(&request)?,
+            None => String::new(),
+        };
+        let mut groups = Vec::new();
+        for group in args.texts("groups")? {
+            let group = collab_types::WorkspaceId::parse(&group)
+                .ok_or_else(|| ActionCallError::invalid_request("`groups` names groups"))?;
+            if let Some(request) = keys.access_request(group).await {
+                groups.push(hex_postcard(&request)?);
+            }
+        }
+        Ok((own, groups))
+    }
+
     /// The host operations that have one host of the person serve a workspace
     /// another device hosts ([`super::super::holding`]), already permitted to `device`.
     async fn serving_invoke(
@@ -1967,20 +1998,14 @@ impl Workspaces {
                     // A host about to keep the workspace's keys asks for them with its address:
                     // the handing device commits it into the group and hands the commit over
                     // with the workspace.
-                    let access_request = match (role, self.device_keys()) {
-                        (tilo_peer_state::CopyRole::KeyHolder, Some(keys)) => {
-                            match keys.access_request(workspace_id).await {
-                                Some(request) => hex_postcard(&request)?,
-                                None => String::new(),
-                            }
-                        }
-                        _ => String::new(),
-                    };
+                    let (access_request, group_requests) =
+                        self.access_requests(role, workspace_id, args).await?;
                     return answer(&WorkspaceHosted {
                         host_hint: hex_postcard(&hint)?,
                         kept: Vec::new(),
                         own_row: String::new(),
                         access_request,
+                        group_requests,
                     });
                 };
                 let request = super::super::HostWorkspaceRequest {
@@ -2018,6 +2043,7 @@ impl Workspaces {
                         hex_postcard(&row)?
                     },
                     access_request: String::new(),
+                    group_requests: Vec::new(),
                 })
             }
             ServiceOperation::UnhostWorkspace => {
