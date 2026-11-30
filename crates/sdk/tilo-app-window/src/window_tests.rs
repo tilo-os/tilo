@@ -792,6 +792,57 @@ fn a_burst_typed_then_its_action_reaches_the_app_before_the_action_runs() {
     assert_eq!(text, "Q3 plan", "the save reads the whole burst");
 }
 
+/// Typing into a field after a press the app has not run yet, then the press that reads the field:
+/// the words go to the app before that press, so its action reads every character typed before it
+/// rather than the field as it stood when the earlier press was made.
+#[test]
+fn typing_held_for_one_press_reaches_the_app_before_the_next_press_runs() {
+    let (mut app, mut window) = window();
+    send(&mut app, &titled_page());
+    window.receive();
+    sent(&mut app);
+    // A press the app has not run yet, and the person types into the field: the typing waits for
+    // that press, as it may open another note into the field.
+    window.act(UiEvent::Press("new".to_owned()));
+    window.act(UiEvent::Edit("title".to_owned(), "Q3 plan".to_owned()));
+    window.flush();
+    assert!(
+        matches!(&sent(&mut app)[..], [ToApp::Fire { key, .. }] if key == "new"),
+        "the press goes at once, the typing waits"
+    );
+    // The press that reads the field runs before the app answered the first: the typing goes to
+    // the app first, all of it, so the action reads what the person typed.
+    window.act(UiEvent::Fire(
+        "save".to_owned(),
+        "press".to_owned(),
+        None,
+        None,
+    ));
+    window.flush();
+    let messages = sent(&mut app);
+    let fire = messages
+        .iter()
+        .position(|message| matches!(message, ToApp::Fire { key, .. } if key == "save"))
+        .expect("the save fires");
+    assert!(
+        messages[..fire]
+            .iter()
+            .any(|message| matches!(message, ToApp::Splice { .. })),
+        "the typing goes before the press that reads it: {messages:?}"
+    );
+    let mut text = "Q3".to_owned();
+    for message in &messages[..fire] {
+        if let ToApp::Splice {
+            at, delete, insert, ..
+        } = message
+        {
+            let at = *at as usize;
+            text.replace_range(at..at + *delete as usize, insert);
+        }
+    }
+    assert_eq!(text, "Q3 plan", "the press reads the whole typing");
+}
+
 fn note(id: &str) -> ResourceRef {
     ResourceRef {
         id: id.to_owned(),

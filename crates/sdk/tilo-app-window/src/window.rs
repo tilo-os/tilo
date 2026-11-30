@@ -2748,6 +2748,10 @@ impl AppWindow {
             return;
         }
         if matches!(event, UiEvent::Press(_) | UiEvent::Fire(..)) {
+            // What the person typed into a field before this press goes to the app first, through
+            // the same splice the app acks: the action the press runs reads the field as they left
+            // it, even while the app has not run an earlier press the typing was held for.
+            self.send_typed_before_press();
             self.fired = self.fired.saturating_add(1);
             // What the person held with the press goes before it, when it changed: the app reads
             // it as the press's `host.Press`.
@@ -3400,6 +3404,27 @@ impl AppWindow {
         if sent {
             self.refresh_bound();
         }
+    }
+
+    /// Send what the person typed into a field before the press now being taken, before the press
+    /// itself, so the action it runs reads the field as they left it: the words go through the same
+    /// splice the app acks as any other. Typing meant for the field a press opens still waits for
+    /// it, and typing whose field the window does not know yet is left to the press that places it.
+    fn send_typed_before_press(&mut self) {
+        if self.typed.is_empty() {
+            return;
+        }
+        let mut typed = std::mem::take(&mut self.typed);
+        let mut kept = std::collections::VecDeque::new();
+        while let Some(entry) = typed.pop_front() {
+            if entry.key.is_some() && !entry.waits_focus {
+                self.send_typed_now(entry);
+            } else {
+                kept.push_back(entry);
+            }
+        }
+        self.typed = kept;
+        self.refresh_bound();
     }
 
     /// Send what the person typed while a press was running into the field it went into, against
