@@ -3629,12 +3629,22 @@ type = "gui"
 /// build's manifest and program from the device's own content store.
 #[test]
 fn a_development_build_installs_on_the_persons_own_connection() {
-    use tilo_actions::remote::ActionProvider as _;
-
     let Some(root) = isolated_root(OWN_INSTALL_TEST) else {
         return;
     };
     let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let installed = install_development_build(&daemon);
+    assert!(
+        installed.starts_with("dev.tilo.own"),
+        "the device names the id it installed: {installed}"
+    );
+}
+
+/// Install [`development_build_manifest`]'s build on `daemon` from its person's own connection,
+/// as [`a_development_build_installs_on_the_persons_own_connection`] does: the id it installed.
+fn install_development_build(daemon: &Arc<Daemon>) -> String {
+    use tilo_actions::remote::ActionProvider as _;
+
     let (tree, caller) = daemon.connection_tree_in(None).unwrap();
     assert!(
         caller.is_own_connection(),
@@ -3699,7 +3709,9 @@ fn a_development_build_installs_on_the_persons_own_connection() {
         "the cache took the call: {receipt:?}"
     );
     // A cache answers as it goes: the build is installed once its call settles.
-    let deadline = Instant::now() + Duration::from_secs(120);
+    let deadline = Instant::now()
+        .checked_add(Duration::from_secs(120))
+        .expect("the deadline is a time");
     let state = loop {
         if let Some(state) = tree.observe(&caller, &invocation)
             && state.update.is_terminal()
@@ -3715,13 +3727,11 @@ fn a_development_build_installs_on_the_persons_own_connection() {
     match &state.update {
         tilo_actions::InvocationUpdate::Succeeded { output, .. } => {
             let report = output.value.clone().unwrap_or_default();
-            assert!(
-                report
-                    .get("installed")
-                    .and_then(serde_json::Value::as_str)
-                    .is_some_and(|id| id.starts_with("dev.tilo.own")),
-                "the device names the id it installed: {report}"
-            );
+            report
+                .get("installed")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_else(|| panic!("the device names no id it installed: {report}"))
+                .to_owned()
         }
         other => panic!("the device did not install the build: {other:?}"),
     }
@@ -5221,4 +5231,124 @@ fn a_person_moved_onto_a_computer_another_claimed_first_is_served_uncapped() {
         .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o600, "the device key is owner-only again");
+}
+
+const KNOWN_AS_TWO_TEST: &str = "device::services::tests::a_device_certified_again_opens_apps_in_the_workspace_it_joined_as_its_first_person";
+
+/// A computer whose person was founded again over the same device key between two starts: the
+/// workspace the first person founded here still knows the device as them, while the daemon's own
+/// certificate names the second, who is no member there. The person's shell is admitted in that
+/// workspace as the one it knows the device as, and is offered its apps to open.
+#[test]
+fn a_device_certified_again_opens_apps_in_the_workspace_it_joined_as_its_first_person() {
+    use tilo_device_identity::persist;
+    let Some(root) = isolated_root(KNOWN_AS_TWO_TEST) else {
+        return;
+    };
+    let first_start = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let first = first_start.cert.user_public_key;
+    let founded = first_start
+        .workspace()
+        .expect("the first person's workspace is founded here");
+    // An app this device holds, which the person opens in any workspace of theirs.
+    let app = install_development_build(&first_start);
+    tilo_rt::app()
+        .handle()
+        .block_on(tilo_workspace_service::workspaces::fixtures::install_app(
+            first_start.workspaces.copies(),
+            &founded,
+            &app,
+        ))
+        .expect("the founder installs the app in their workspace");
+    assert_eq!(
+        offered_to_open(&first_start, &founded, &app).1,
+        std::slice::from_ref(&app),
+        "the founder is offered the app to open"
+    );
+    drop(first_start);
+
+    // The account acts as a second person now, who certified the same device key again.
+    let keys = tilo_identity::provisioning::collaboration_identity_paths();
+    let uid = rustix::process::geteuid().as_raw();
+    let device = persist::read_device_cert(&keys.device_cert_for_user(&first))
+        .unwrap()
+        .device_public_key;
+    let again = ed25519_dalek::SigningKey::from_bytes(&[31; 32]);
+    let second = again.verifying_key().to_bytes();
+    as_the_daemon(|| {
+        tilo_identity::provisioning::import_single_device_root_as(
+            &super::account_identity_dir(uid).unwrap(),
+            &format!("person-{}", hex::encode(&second[..8])),
+            &again,
+            "",
+            tilo_identity::provisioning::IdentityStorage::Files,
+        )
+        .unwrap();
+    });
+    let mut recertified = tilo_user_identity::DeviceCert {
+        user_public_key: second,
+        device_public_key: device,
+        device_label: "tilo on laptop".into(),
+        capabilities: tilo_user_identity::DeviceCapabilities::primary(),
+        issued_at_ns: tilo_clock::unix_now_ns(),
+        expires_at_ns: None,
+        signature: [0; 64],
+        issuer: None,
+    };
+    tilo_user_identity::sign_device_cert(&mut recertified, &again).unwrap();
+    persist::write_device_cert(&keys.device_cert_for_user(&second), &recertified).unwrap();
+
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    assert_eq!(
+        daemon.cert.user_public_key, second,
+        "the daemon serves the person the device was certified for again"
+    );
+    assert_eq!(
+        daemon.workspaces.known_person(&founded),
+        Some(first),
+        "the workspace founded first still knows the device as its founder"
+    );
+    let (caller, opened) = offered_to_open(&daemon, &founded, &app);
+    assert_eq!(
+        caller
+            .as_ref()
+            .and_then(|caller| caller.acting().person_id()),
+        Some(hex::encode(first).as_str()),
+        "the run is the person the workspace knows the device as"
+    );
+    assert_eq!(opened, [app], "the person is offered the app to open there");
+}
+
+/// The apps `daemon`'s person's shell is offered to open in `workspace`, asking for `app`'s rows,
+/// and the caller its run there was admitted as.
+fn offered_to_open(daemon: &Daemon, workspace: &str, app: &str) -> (Option<Caller>, Vec<String>) {
+    use tilo_actions::remote::{ActionProvider as _, CatalogueQuery};
+    let person = daemon.person().unwrap();
+    let dispatch = person
+        .provider(workspace)
+        .expect("the person's shell is admitted in the workspace it joined as its first person");
+    // The shell lists as the person its link names in that workspace.
+    let shell = person.caller(workspace);
+    let of_the_app = CatalogueQuery {
+        app_id: Some(app.to_owned()),
+        ..CatalogueQuery::default()
+    };
+    let page = dispatch
+        .query(&shell, of_the_app)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the daemon answers the listing")
+        .expect("the workspace lists what its person may do there");
+    let opened = page
+        .rows
+        .iter()
+        .filter(|row| {
+            row.action
+                .as_ref()
+                .is_some_and(|action| action.address.action == "open")
+        })
+        .map(|row| row.app_id.clone())
+        .collect();
+    (dispatch.admission_caller(), opened)
 }

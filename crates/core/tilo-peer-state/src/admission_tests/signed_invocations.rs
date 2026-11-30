@@ -963,21 +963,30 @@ tilo_test_env::scenario! {
 
     phase a_devices_person_is_the_one_each_workspace_names_it_as;
     {
-        // The daemon's own device carries one certificate; each workspace it keeps names it as
-        // the server it joined there, under the person it joined as. Where a copy holds no row
-        // for the device, that signed address decides, not the certificate the device carries.
-        let (mut peer, own, _member_key, _member, now) = crate::admission_tests::seeded();
-        let address = own.verifying_key().to_bytes();
+        // A server's device carries one certificate; each workspace it keeps names it as the
+        // server it joined there, under the person it joined as. Where a copy holds no row for
+        // the device, that signed address decides, not the certificate the device carries; a
+        // member's row decides for the device it names.
+        let (mut peer, owner, _member_key, _member, now) = crate::admission_tests::seeded();
+        let founder = crate::fixture::key(1).verifying_key().to_bytes();
+        let owners_device = owner.verifying_key().to_bytes();
+        let server = crate::fixture::key(50);
+        let address = server.verifying_key().to_bytes();
+        assert_eq!(
+            peer.person_of_device(&owners_device),
+            Some(founder),
+            "the founder's device is the founder, as its member row names it"
+        );
         assert_eq!(
             peer.person_of_device(&address),
-            Some(address),
-            "before the workspace names it, the certificate it carries decides"
+            None,
+            "before the workspace names the server, it is no one's there"
         );
         let names_it_as = |peer: &mut StatePeer, seed: u8| {
             let person = SigningKey::from_bytes(&[seed; 32]);
             let recert = crate::fixture::labelled_with(
                 &person,
-                &own,
+                &server,
                 "certified again",
                 DeviceCapabilities::member(),
                 1,
@@ -988,21 +997,26 @@ tilo_test_env::scenario! {
                 "here",
                 recert,
                 [3; 32],
-                &own,
+                &server,
             )
             .expect("the device signs where it answers");
             peer.governance_mut()
-                .author_keeping_device(&hint, &own, now)
+                .author_keeping_device(&hint, &owner, now)
                 .expect("the owner names its server");
             person.verifying_key().to_bytes()
         };
         // Two workspaces, the same device named as two people.
         let first = names_it_as(&mut peer, 9);
-        let (mut elsewhere, _own, _member_key, _member, _now) = crate::admission_tests::seeded();
+        let (mut elsewhere, _owner, _member_key, _member, _now) = crate::admission_tests::seeded();
         let second = names_it_as(&mut elsewhere, 8);
         assert_ne!(first, second);
         assert_eq!(peer.person_of_device(&address), Some(first));
         assert_eq!(elsewhere.person_of_device(&address), Some(second));
+        assert_eq!(
+            peer.person_of_device(&owners_device),
+            Some(founder),
+            "naming a server leaves the founder's device theirs"
+        );
     }
 
     phase placed_work_syncs_through_a_device_without_the_records_keys;

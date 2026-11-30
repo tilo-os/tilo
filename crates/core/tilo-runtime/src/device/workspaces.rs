@@ -770,8 +770,27 @@ impl ServiceWorkspaces {
         Ok(())
     }
 
+    /// The certificate `workspace` holds for this device where it names the device as another
+    /// person than the certificate the device carries: a device certified again for another
+    /// person stays in the workspaces it joined under the first, as the one it joined as. Only a
+    /// certificate of this very key, signed by its person's root and not revoked there, counts.
+    fn certificate_held_in(&self, workspace: &str) -> Option<tilo_user_identity::DeviceCert> {
+        let own = &self.identity.device_cert;
+        let peer = self.peer(WorkspaceId::parse(workspace)?)?;
+        peer.workspace_certificate(&own.device_public_key)
+            .filter(|held| {
+                held.device_public_key == own.device_public_key
+                    && held.user_public_key != own.user_public_key
+                    && peer.person_of_device(&own.device_public_key) == Some(held.user_public_key)
+                    && tilo_user_identity::verify_device_cert(held).is_ok()
+            })
+    }
+
     /// Admit a run of an agent in `workspace`, as `actor`, pinned to the
-    /// workspace's material now.
+    /// workspace's material now. The run is this device's person as the workspace knows the
+    /// device: where it holds a certificate of this key for another person, `actor` naming the
+    /// device's own person is admitted as that one, under that certificate, its join still
+    /// signed by the device's key.
     ///
     /// # Errors
     /// This device does not have the workspace, or the actor
@@ -781,7 +800,15 @@ impl ServiceWorkspaces {
         workspace: &str,
         actor: &str,
     ) -> Result<Arc<SessionAdmission>, String> {
-        let cert = &self.identity.device_cert;
+        let held = self.certificate_held_in(workspace);
+        let own = &self.identity.device_cert;
+        let (cert, actor) = match &held {
+            Some(held) if actor == hex::encode(own.user_public_key) => {
+                (held, hex::encode(held.user_public_key))
+            }
+            _ => (own, actor.to_owned()),
+        };
+        let actor = actor.as_str();
         let join = tilo_identity_client::collaboration_join_digest(workspace)
             .map_err(|error| error.to_string())?;
         let presentation = runtime_collab::CertifiedJoinIdentity {
