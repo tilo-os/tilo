@@ -238,7 +238,7 @@ fn post(socket: &std::path::Path, target: &str, body: &str) -> Result<Value, Ask
             socket.display()
         ))
     };
-    let mut stream = std::os::unix::net::UnixStream::connect(socket).map_err(offline)?;
+    let mut stream = tilo_socket::connect(socket).map_err(offline)?;
     stream
         .set_read_timeout(Some(Duration::from_secs(ANSWER_WAIT.as_secs())))
         .map_err(offline)?;
