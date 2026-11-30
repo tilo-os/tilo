@@ -721,16 +721,6 @@ impl Slider {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn set_hovered_for_test(&mut self, hovered: bool) {
-        self.is_hovered = hovered;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn set_dragging_for_test(&mut self, dragging: bool) {
-        self.is_dragging = dragging;
-    }
-
     /// Commit each distinct value, including fine steps and exact endpoints.
     /// Returns `true` if the commit happened so callers can flag the event.
     fn commit_value(&mut self, new_value: f64, _state: &AppModel, _root: &ModelPath) -> bool {

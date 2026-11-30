@@ -1717,34 +1717,6 @@ impl TextInput {
         self.code_gutter_w()
     }
 
-    /// Where the single line's chips sit in the text it shows, for the tests of a widget built on it.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn chip_display_ranges_for_test(&self) -> Vec<(usize, usize)> {
-        self.single_attributes
-            .as_ref()
-            .map_or_else(Vec::new, |attributes| {
-                self.display_ranges(&attributes.chips)
-            })
-    }
-
-    /// Paint the single line's decorations alone, for the tests of a widget built on it.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn draw_single_line_decorations_for_test(
-        &self,
-        scene: &mut Scene,
-        transform: Affine,
-        theme: &Theme,
-        backgrounds: bool,
-    ) {
-        self.draw_single_line_decorations(scene, transform, theme, backgrounds);
-    }
-
-    /// The paragraph the field last shaped, for the tests of a widget built on it.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn shaped_layout_for_test(&self) -> Option<&RichTextLayout> {
-        self.single_layout.as_ref()
-    }
-
     /// The font size the shaped single line was laid out at.
     #[cfg(any(test, feature = "test-support"))]
     pub fn shaped_font_size_for_test(&self) -> Option<f32> {

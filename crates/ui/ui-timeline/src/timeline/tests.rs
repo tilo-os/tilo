@@ -1,14 +1,56 @@
 //! The grid's layout, the change each gesture lands, and 10k events on one week.
+//!
+//! Gestures are driven through the grid's own event handling, over the places its accessibility
+//! tree puts each event, so a test presses and drags where a person would.
 use super::test_support::*;
 
 use super::*;
 use jiff::civil::Date;
+use tilo_ui_base::a11y::{AccessBounds, Role};
 use tilo_ui_base::paint::PaintCtx;
+use tilo_ui_base::synthetic_input::{cursor_moved, mouse_press, mouse_release};
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{component::Fired, component::Value};
+use tilo_ui_controls::testing::Dispatch;
 use vello::kurbo::{Affine, Point, Rect};
+
+fn send(timeline: &mut Timeline, event: winit::event::WindowEvent) {
+    Dispatch::new().send(timeline, &event);
+}
+
+/// Press where the gesture starts, move through the middle to where it lands, and let go.
+fn gesture(timeline: &mut Timeline, from: Point, to: Point) {
+    send(timeline, cursor_moved(from.x, from.y));
+    send(timeline, mouse_press());
+    let mid = Point::new((from.x + to.x) / 2.0, (from.y + to.y) / 2.0);
+    send(timeline, cursor_moved(mid.x, mid.y));
+    send(timeline, cursor_moved(to.x, to.y));
+    send(timeline, mouse_release());
+}
+
+fn press(timeline: &mut Timeline, at: Point) {
+    send(timeline, cursor_moved(at.x, at.y));
+    send(timeline, mouse_press());
+    send(timeline, mouse_release());
+}
+
+/// Where the event titled `title` stands, as the accessibility tree puts it.
+fn item_bounds(timeline: &Timeline, title: &str) -> AccessBounds {
+    timeline
+        .accessibility()
+        .expect("the grid says what it is")
+        .nodes()
+        .into_iter()
+        .find(|node| node.role == Role::Button && node.name.as_deref() == Some(title))
+        .and_then(|node| node.bounds)
+        .unwrap_or_else(|| panic!("{title} stands on the grid"))
+}
+
+fn relaid(timeline: &mut Timeline) {
+    timeline.layout_for(area(), &Theme::dark());
+}
 
 tilo_test_env::scenario! {
     /// Overlapping events share a day's width, and each gesture lands the one typed change.
@@ -21,6 +63,7 @@ tilo_test_env::scenario! {
         let day = timeline.days[2];
         timeline.set_items_for_test(vec![item(0, day, 10 * 60, 11 * 60)]);
         timeline.set_item_events_for_test(vec![item_events(&queue)]);
+        relaid(&mut timeline);
         assert!(
             timeline.menus_at(None).is_empty(),
             "no menu, nothing to open"
@@ -37,15 +80,15 @@ tilo_test_env::scenario! {
         };
         timeline.set_item_menus_for_test(vec![menu]);
         assert!(timeline.has_item_menus());
-        let rect = timeline.rect_for_test(0).unwrap();
-        let entries = timeline.menus_at(Some(rect.center()));
+        let inside = item_bounds(&timeline, "Event 0").to_rect().center();
+        let entries = timeline.menus_at(Some(inside));
         assert_eq!(entries.len(), 1, "the item under the pointer offers its menu");
         assert_eq!(
             entries[0].item().label(),
             Some("Duplicate"),
             "the entry is the one the view wrote"
         );
-        let elsewhere = Point::new(rect.center().x, rect.y0 - 40.0);
+        let elsewhere = center_of(2, 13 * 60);
         assert!(
             timeline.menus_at(Some(elsewhere)).is_empty(),
             "nothing under the pointer where no item stands"
@@ -76,10 +119,7 @@ tilo_test_env::scenario! {
         timeline.set_events_for_test(grid_events(&queue));
         let target = timeline.days[2];
         let from = center_of(2, 9 * 60 + 7);
-        assert!(timeline.begin_for_test(from));
-        timeline.update_for_test(Point::new(from.x + 2.0, from.y + 2.0));
-        timeline.update_for_test(center_of(2, 10 * 60 + 53));
-        timeline.finish_for_test(center_of(2, 10 * 60 + 53));
+        gesture(&mut timeline, from, center_of(2, 10 * 60 + 53));
         let fired = queue.take();
         assert_eq!(fired.len(), 1);
         assert_eq!(fired[0].event, "created");
@@ -100,12 +140,11 @@ tilo_test_env::scenario! {
         let (from_day, to_day) = (timeline.days[1], timeline.days[4]);
         timeline.set_items_for_test(vec![item(0, from_day, 10 * 60, 11 * 60)]);
         timeline.set_item_events_for_test(vec![item_events(&queue)]);
-        let rect = timeline.rect_for_test(0).unwrap();
+        relaid(&mut timeline);
         // A quarter into the block: fifteen minutes past its start, as a hand grabs it.
+        let rect = item_bounds(&timeline, "Event 0").to_rect();
         let grab = Point::new(rect.center().x, rect.y0 + rect.height() * 0.25);
-        assert!(timeline.begin_for_test(grab));
-        timeline.update_for_test(center_of(4, 14 * 60 + 15));
-        timeline.finish_for_test(center_of(4, 14 * 60 + 15));
+        gesture(&mut timeline, grab, center_of(4, 14 * 60 + 15));
         let fired = queue.take();
         assert_eq!(fired.len(), 1);
         assert_eq!(fired[0].event, "moved");
@@ -126,11 +165,10 @@ tilo_test_env::scenario! {
         let day = timeline.days[2];
         timeline.set_items_for_test(vec![item(0, day, 9 * 60, 10 * 60)]);
         timeline.set_item_events_for_test(vec![item_events(&queue)]);
-        let rect = timeline.rect_for_test(0).unwrap();
+        relaid(&mut timeline);
+        let rect = item_bounds(&timeline, "Event 0").to_rect();
         let grip = Point::new(rect.center().x, rect.y1 - 1.0);
-        assert!(timeline.begin_for_test(grip));
-        timeline.update_for_test(center_of(5, 11 * 60 + 40));
-        timeline.finish_for_test(center_of(5, 11 * 60 + 40));
+        gesture(&mut timeline, grip, center_of(5, 11 * 60 + 40));
         let fired = queue.take();
         assert_eq!(fired.len(), 1);
         assert_eq!(fired[0].event, "resized");
@@ -152,17 +190,16 @@ tilo_test_env::scenario! {
         let day = timeline.days[3];
         timeline.set_items_for_test(vec![item(0, day, 3 * 60, 4 * 60)]);
         timeline.set_item_events_for_test(vec![item_events(&queue)]);
-        let inside = timeline.rect_for_test(0).unwrap().center();
-        assert!(timeline.begin_for_test(inside));
-        timeline.finish_for_test(inside);
+        relaid(&mut timeline);
+        let inside = item_bounds(&timeline, "Event 0").to_rect().center();
+        press(&mut timeline, inside);
         let fired = queue.take();
         assert_eq!(fired.len(), 1);
         assert_eq!(fired[0].event, "pressed");
         assert_eq!(fired[0].value, Some(Value::Resource("resource-0".into())));
 
         let empty = center_of(0, 3 * 60);
-        assert!(timeline.begin_for_test(empty));
-        timeline.finish_for_test(empty);
+        press(&mut timeline, empty);
         let fired = queue.take();
         assert_eq!(fired.len(), 1);
         assert_eq!(fired[0].event, "open_day");

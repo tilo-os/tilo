@@ -35,10 +35,11 @@ tilo_test_env::scenario! {
                 }
                 node.children.iter().find_map(|child| find(child, key))
             }
+            let mut typing_doc = AutoCommit::new();
             let mut editor = BlockEditor::new();
             editor.set_blocks(vec![Block::paragraph("")]);
             editor.focus_block(0, CursorPlacement::Start);
-            editor.open_slash_menu_for_test();
+            type_text(&mut editor, &mut typing_doc, "/");
             let tree = Widget::accessibility(&editor).unwrap();
             let menu = find(&tree, "notes.slash-menu").unwrap();
             assert_eq!(menu.role, tilo_ui_base::a11y::Role::Menu);

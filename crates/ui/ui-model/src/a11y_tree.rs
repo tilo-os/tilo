@@ -252,12 +252,6 @@ pub struct SemanticTree {
     /// What each widget's synthetic children built at the last refresh, by the child's id: the next
     /// refresh moves over the nodes of those it is handed again unchanged.
     retained: RetainedMap,
-    /// The nodes the last refresh built, rather than kept from the frame before.
-    #[cfg(any(test, feature = "test-support"))]
-    built: usize,
-    /// The widgets' synthetic children the last refresh compared or built.
-    #[cfg(any(test, feature = "test-support"))]
-    compared: usize,
 }
 
 impl Default for SemanticTree {
@@ -298,26 +292,7 @@ impl SemanticTree {
             duplicate_ids: Vec::new(),
             components: Vec::new(),
             retained: RetainedMap::default(),
-            #[cfg(any(test, feature = "test-support"))]
-            built: 0,
-            #[cfg(any(test, feature = "test-support"))]
-            compared: 0,
         }
-    }
-
-    /// The widget, declared-resource and bound-resource nodes the last refresh built, rather than kept
-    /// from the frame before: what a refresh costs.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn nodes_built_for_test(&self) -> usize {
-        self.built
-    }
-
-    /// The widgets' synthetic children the last refresh compared in full or built: every one a widget
-    /// handed over other than as the very node the tree kept from it
-    /// ([`Widget::accessibility_shared`]).
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn subtrees_compared_for_test(&self) -> usize {
-        self.compared
     }
 
     /// Rebuild the tree from the live UI and diff it against the retained frame.
@@ -467,14 +442,10 @@ impl SemanticTree {
         let mut next_components = Vec::with_capacity(components.len());
         let mut reused: Vec<bool> = Vec::with_capacity(components.len());
         let mut updates = TreeDelta::default();
-        #[cfg(any(test, feature = "test-support"))]
-        let mut component_built = 0_usize;
         for component in components {
             let kept = previous
                 .iter_mut()
                 .find_map(|slot| slot.take_if(|nodes| nodes.built_from(component)));
-            #[cfg(any(test, feature = "test-support"))]
-            let kept_whole = kept.is_some();
             let kept = kept.or_else(|| {
                 if actions_only {
                     return None;
@@ -491,10 +462,6 @@ impl SemanticTree {
             });
             reused.push(kept.is_some());
             let nodes = kept.unwrap_or_else(|| ComponentNodes::build(component));
-            #[cfg(any(test, feature = "test-support"))]
-            if !kept_whole {
-                component_built = component_built.saturating_add(nodes.built_for_test());
-            }
             root_children.extend(nodes.roots().iter().cloned());
             next_components.push(nodes);
         }
@@ -556,11 +523,6 @@ impl SemanticTree {
             delta.updated.compact_sort();
         }
 
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.built = builder.nodes.len().saturating_add(component_built);
-            self.compared = builder.compared;
-        }
         // The carried nodes are present and unchanged in both frames, in no
         // list of the delta. Where they are most of the tree (a keystroke),
         // they stay where they are and this frame's built nodes replace the
@@ -1067,8 +1029,6 @@ struct Build<'a, const BOUND: bool> {
     retained_before: RetainedMap,
     retained: RetainedMap,
     kept_overwritten: bool,
-    #[cfg(any(test, feature = "test-support"))]
-    compared: usize,
     routes: tilo_ui_base::a11y_child_route::Routes,
     synthetic_route: Option<tilo_ui_base::a11y_child_route::ChildRoute>,
 }
@@ -1086,11 +1046,6 @@ impl Synthetic {
             Self::Owned(node) => node,
             Self::Shared(node) => node,
         }
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    fn is_shared(&self, retained: &Arc<AccessNode>) -> bool {
-        matches!(self, Self::Shared(node) if Arc::ptr_eq(node, retained))
     }
 
     fn is(&self, retained: &Arc<AccessNode>) -> bool {
@@ -1170,8 +1125,6 @@ impl<'a, const BOUND: bool> Build<'a, BOUND> {
             ),
             retained_before,
             kept_overwritten: false,
-            #[cfg(any(test, feature = "test-support"))]
-            compared: 0,
             nodes: NodeMap::default(),
             order: ReadingOrder::default(),
             prompted: HashMap::new(),
@@ -1221,10 +1174,6 @@ impl<'a, const BOUND: bool> Build<'a, BOUND> {
         parent: &mut Level,
     ) {
         if !hosted.is_empty() || self.actions_only || self.synthetic_route.is_some() {
-            #[cfg(any(test, feature = "test-support"))]
-            {
-                self.compared = self.compared.saturating_add(1);
-            }
             walk_synthetic::<BOUND, Self>(
                 self,
                 owner,
@@ -1241,10 +1190,6 @@ impl<'a, const BOUND: bool> Build<'a, BOUND> {
             && retained.owner == parent.owner
             && access.is(&retained.access)
         {
-            #[cfg(any(test, feature = "test-support"))]
-            if !access.is_shared(&retained.access) {
-                self.compared = self.compared.saturating_add(1);
-            }
             self.order.keep(&retained.ids);
             self.retained.insert(
                 id.clone(),
@@ -1255,10 +1200,6 @@ impl<'a, const BOUND: bool> Build<'a, BOUND> {
             );
             parent.children.push(id);
             return;
-        }
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.compared = self.compared.saturating_add(1);
         }
         let start = self.order.mark();
         let duplicates = self.duplicate_ids.len();

@@ -41,13 +41,14 @@ tilo_test_env::scenario! {
     phase slider_pointer_input_hovers_drags_and_jumps;
     {
         {
-            let mut s = Slider::new("test", "v");
+            let mut s = slider_at(0.0, 0.0, 200.0, 30.0);
             let r0 = s.knob_radius_for_state();
 
-            s.set_hovered_for_test(true);
+            // The pointer over the track grows the knob; pressing it grows it further.
+            dispatch(&mut s, &cursor_moved(20.0, 15.0));
             let r1 = s.knob_radius_for_state();
 
-            s.set_dragging_for_test(true);
+            dispatch(&mut s, &mouse_press());
             let r2 = s.knob_radius_for_state();
 
             assert!(r0 < r1, "hover must grow knob: idle={r0}, hover={r1}");

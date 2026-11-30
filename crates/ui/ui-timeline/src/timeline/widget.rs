@@ -831,33 +831,11 @@ impl Timeline {
         self.seeded = true;
     }
 
-    #[cfg(test)]
-    pub(crate) fn begin_for_test(&mut self, point: Point) -> bool {
-        self.begin(point)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn finish_for_test(&mut self, point: Point) {
-        self.finish(point);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn update_for_test(&mut self, point: Point) {
-        self.update_drag(point);
-    }
-
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_items_for_test(&mut self, items: Vec<TimelineItem>) {
         self.items = items;
         self.item_events = vec![ItemEvents::default(); self.items.len()];
         self.allday_rows = super::all_day_rows(&self.items).max(self.min_rows);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn rect_for_test(&self, index: usize) -> Option<Rect> {
-        let geom = self.geom();
-        let splits = self.item_splits();
-        self.item_rect(index, geom, &splits)
     }
 
     #[cfg(test)]
@@ -1336,18 +1314,6 @@ impl Widget for Timeline {
             self.fire_item(index, "press");
         }
         true
-    }
-
-    #[cfg(test)]
-    fn test_rects(&self) -> Vec<(String, Rect)> {
-        self.items
-            .iter()
-            .enumerate()
-            .filter_map(|(index, item)| {
-                self.rect_for_test(index)
-                    .map(|rect| (item.id.clone(), rect))
-            })
-            .collect()
     }
 }
 

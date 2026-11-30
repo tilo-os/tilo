@@ -737,8 +737,6 @@ pub struct BlockEditor {
     /// Each block's accessibility row as the last frame built it, by
     /// position ([`Self::access_rows`]).
     access_rows: std::cell::RefCell<Vec<Option<AccessRow>>>,
-    #[cfg(any(test, feature = "test-support"))]
-    access_row_builds: std::cell::Cell<usize>,
     image_preview_rects: Vec<Option<Rect>>,
     image_store: Option<tilo_ui_base::ImageStore>,
     /// Where a picture pasted or dropped into the document goes: the host keeps its bytes and
@@ -989,8 +987,6 @@ impl BlockEditor {
             table_editors: HashMap::new(),
             table_mode_controls: HashMap::new(),
             access_rows: std::cell::RefCell::new(Vec::new()),
-            #[cfg(any(test, feature = "test-support"))]
-            access_row_builds: std::cell::Cell::new(0),
             image_preview_rects: Vec::new(),
             image_store: None,
             image_inserter: None,
@@ -3677,9 +3673,6 @@ impl BlockEditor {
                 {
                     return row.node.clone();
                 }
-                #[cfg(any(test, feature = "test-support"))]
-                self.access_row_builds
-                    .set(self.access_row_builds.get().wrapping_add(1));
                 let node = std::sync::Arc::new(self.access_row(index, block, &inputs, &labels));
                 match slot {
                     Some(row) if plain => {
@@ -3696,13 +3689,6 @@ impl BlockEditor {
                 node
             })
             .collect()
-    }
-
-    /// The block rows `Self::access_rows` built rather than kept, since
-    /// the editor was made.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn access_row_builds_for_test(&self) -> usize {
-        self.access_row_builds.get()
     }
 
     fn access_row_is_plain(&self, block: &Block) -> bool {
@@ -5309,32 +5295,6 @@ impl BlockEditor {
     #[doc(hidden)]
     pub fn slash_menu(&self) -> &SlashMenu {
         &self.slash_menu
-    }
-
-    #[doc(hidden)]
-    pub fn open_slash_menu_for_test(&mut self) {
-        let Some(focused_idx) = self.focused else {
-            return;
-        };
-        let anchor = self.fallback_popover_anchor(focused_idx);
-        self.slash_menu.set_anchor(anchor);
-        self.slash_menu.set_inline(false);
-        self.slash_menu.set_filter("");
-        self.slash_menu.set_visible(true);
-        self.slash_open_at = None;
-        self.slash_anchor_caret = None;
-    }
-
-    #[doc(hidden)]
-    pub fn slash_menu_handle_key_for_test(&mut self, event: &WindowEvent) -> bool {
-        let consumed = self.slash_menu.handle_key(event);
-        if let Some(command) = self.slash_menu.take_selection() {
-            self.commit_slash_selection(command);
-        }
-        if !self.slash_menu.is_visible() {
-            self.slash_open_at = None;
-        }
-        consumed
     }
 
     pub fn try_toggle_check(&mut self, idx: usize) -> Option<bool> {

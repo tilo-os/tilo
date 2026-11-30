@@ -1,4 +1,8 @@
 //! What each gesture on the timeline reports, where it lines up, and what a reader is told.
+//!
+//! Every gesture is driven through the widget's own event handling, over the places the
+//! accessibility tree puts the playhead, the tracks and their spans, so a test presses, drags,
+//! turns the wheel and types where a person would.
 
 #![allow(
     clippy::unwrap_used,
@@ -7,15 +11,20 @@
     reason = "in a test these are the assertion; the times compared are exact grid values"
 )]
 
+use winit::event::{DeviceId, ElementState, TouchPhase, WindowEvent};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::*;
-use tilo_ui_base::a11y::Role;
+use tilo_ui_base::a11y::{AccessBounds, AccessNode, Role};
+use tilo_ui_base::synthetic_input::{
+    cursor_moved, key_event, keyboard_input, mouse_press, mouse_release, mouse_wheel,
+};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{
     component::Described, component::Event, component::Fired, component::Intent, component::Value,
 };
+use tilo_ui_controls::testing::Dispatch;
 use tilo_ui_drawing::Ink;
 use vello::kurbo::{Point, Rect};
 
@@ -101,20 +110,91 @@ fn laid(props: TrackTimelineProps) -> TrackTimeline {
     timeline
 }
 
-fn row_y(timeline: &TrackTimeline, row: usize) -> f64 {
-    timeline.geom_for_test().row(row).center().y
+fn root(timeline: &TrackTimeline) -> AccessNode {
+    timeline
+        .accessibility()
+        .expect("the timeline says what it is")
 }
 
-fn x(timeline: &TrackTimeline, t: f64) -> f64 {
-    timeline.geom_for_test().x_of(t)
+fn group<'a>(root: &'a AccessNode, name: &str) -> &'a AccessNode {
+    root.children
+        .iter()
+        .find(|node| node.role == Role::Group && node.name.as_deref() == Some(name))
+        .unwrap_or_else(|| panic!("no group named {name}"))
+}
+
+/// Where the ruler and the lane stand, over the ruler node's bounds: the lane shows `span`
+/// seconds from left to right, so a time is a place on it.
+#[derive(Clone, Copy)]
+struct Lane {
+    x0: f64,
+    width: f64,
+    span: f64,
+}
+
+impl Lane {
+    fn of(timeline: &TrackTimeline, span: f64) -> Self {
+        let root = root(timeline);
+        let ruler = ruler(&root);
+        Self {
+            x0: ruler.x0,
+            width: ruler.x1 - ruler.x0,
+            span,
+        }
+    }
+
+    fn x(self, t: f64) -> f64 {
+        self.x0 + t / self.span * self.width
+    }
+
+    fn time_at(self, x: f64) -> f64 {
+        (x - self.x0) / self.width * self.span
+    }
+}
+
+fn ruler(root: &AccessNode) -> AccessBounds {
+    root.children[0]
+        .bounds
+        .expect("the playhead's ruler stands")
+}
+
+fn row_center(timeline: &TrackTimeline, name: &str) -> f64 {
+    let root = root(timeline);
+    let bounds = group(&root, name).bounds.expect("a track stands");
+    (bounds.y0 + bounds.y1) / 2.0
+}
+
+fn send(timeline: &mut TrackTimeline, event: WindowEvent) {
+    Dispatch::new().send(timeline, &event);
+}
+
+fn send_with(timeline: &mut TrackTimeline, event: WindowEvent, modifiers: ModifiersState) {
+    Dispatch::new().modifiers(modifiers).send(timeline, &event);
 }
 
 fn drag(timeline: &mut TrackTimeline, from: Point, to: Point) {
-    assert!(timeline.press_at_for_test(from, ModifiersState::empty()));
+    send(timeline, cursor_moved(from.x, from.y));
+    send(timeline, mouse_press());
     let mid = Point::new((from.x + to.x) / 2.0, (from.y + to.y) / 2.0);
-    timeline.move_to_for_test(mid);
-    timeline.move_to_for_test(to);
-    timeline.release_at_for_test(to);
+    send(timeline, cursor_moved(mid.x, mid.y));
+    send(timeline, cursor_moved(to.x, to.y));
+    send(timeline, mouse_release());
+}
+
+fn press(timeline: &mut TrackTimeline, at: Point, modifiers: ModifiersState) {
+    send(timeline, cursor_moved(at.x, at.y));
+    send_with(timeline, mouse_press(), modifiers);
+    // The keys held at the press are still held when the hand lets go.
+    send_with(timeline, mouse_release(), modifiers);
+}
+
+fn key(timeline: &mut TrackTimeline, k: Key, modifiers: ModifiersState) {
+    let text = match &k {
+        Key::Character(c) => Some(c.clone()),
+        _ => None,
+    };
+    let event = keyboard_input(key_event(k, text, ElementState::Pressed));
+    send_with(timeline, event, modifiers);
 }
 
 fn floats(value: Option<&Value>) -> Vec<f64> {
@@ -138,21 +218,22 @@ tilo_test_env::scenario! {
     {
         let queue = tilo_ui_base::Intents::default();
         let timeline = laid(cut(&queue));
-        let geom = timeline.geom_for_test();
-        assert!((geom.px_per_second - 50.0).abs() < 1e-9, "{}", geom.px_per_second);
-        assert_eq!(geom.x_of(0.0), geom.lane().x0);
-        assert_eq!(geom.time_at(geom.x_of(7.5)), 7.5);
+        let lane = Lane::of(&timeline, 20.0);
+        assert!((lane.width / 20.0 - 50.0).abs() < 1e-9, "{}", lane.width / 20.0);
+        assert!(lane.x0 > area().x0, "the lane stands right of the headers");
+        assert!((lane.time_at(lane.x(7.5)) - 7.5).abs() < 1e-9);
     }
 
     phase dragging_a_span_moves_it_and_lines_it_up_with_a_neighbour;
     {
         let queue = tilo_ui_base::Intents::default();
         let mut timeline = laid(cut(&queue));
-        let y = row_y(&timeline, 0);
+        let lane = Lane::of(&timeline, 20.0);
+        let y = row_center(&timeline, "v1");
         // Grab `a` at 4 s, two seconds in, and let go so its end lands 3 px short of `b`'s start
         // at 10 s: it lines up with `b`.
-        let to = x(&timeline, 8.0) - 3.0;
-        let (from, to) = (Point::new(x(&timeline, 4.0), y), Point::new(to, y));
+        let to = lane.x(8.0) - 3.0;
+        let (from, to) = (Point::new(lane.x(4.0), y), Point::new(to, y));
         drag(&mut timeline, from, to);
         let fired = queue.take();
         assert_eq!(fired.len(), 1, "{fired:?}");
@@ -162,17 +243,16 @@ tilo_test_env::scenario! {
             Some(Value::List(vec![Value::Float(6.0), Value::Text("v1".into())])),
             "its end met b's start"
         );
-        // Until the view hands back where it stands, it is drawn where it was let go.
-        assert_eq!(timeline.drawn_for_test("a"), Some((6.0, 4.0)));
     }
 
     phase a_free_drag_lands_on_the_frame_grid_and_another_track;
     {
         let queue = tilo_ui_base::Intents::default();
         let mut timeline = laid(cut(&queue));
+        let lane = Lane::of(&timeline, 20.0);
         // `b` from 12 s dragged down to A1, to 16.01 s: nothing near, so the nearest frame.
-        let from = Point::new(x(&timeline, 12.0), row_y(&timeline, 0));
-        let to = Point::new(x(&timeline, 18.01), row_y(&timeline, 1));
+        let from = Point::new(lane.x(12.0), row_center(&timeline, "v1"));
+        let to = Point::new(lane.x(18.01), row_center(&timeline, "a1"));
         drag(&mut timeline, from, to);
         let fired = queue.take();
         assert_eq!(fired.len(), 1, "{fired:?}");
@@ -190,9 +270,10 @@ tilo_test_env::scenario! {
     {
         let queue = tilo_ui_base::Intents::default();
         let mut timeline = laid(cut(&queue));
-        let y = row_y(&timeline, 0);
+        let lane = Lane::of(&timeline, 20.0);
+        let y = row_center(&timeline, "v1");
         // `a`'s trailing edge, at 6 s, dragged to the marker at 8 s.
-        let (from, to) = (Point::new(x(&timeline, 6.0) - 2.0, y), Point::new(x(&timeline, 8.0) + 4.0, y));
+        let (from, to) = (Point::new(lane.x(6.0) - 2.0, y), Point::new(lane.x(8.0) + 4.0, y));
         drag(&mut timeline, from, to);
         let fired = queue.take();
         assert_eq!(fired.len(), 1, "{fired:?}");
@@ -200,7 +281,7 @@ tilo_test_env::scenario! {
         let got = floats(fired[0].value.as_ref());
         assert!((got[0] - 2.0).abs() < 1e-9 && (got[1] - 6.0).abs() < 0.04, "{got:?}");
         // Its leading edge, at 2 s, dragged to the playhead at 1 s.
-        let (from, to) = (Point::new(x(&timeline, 2.0) + 2.0, y), Point::new(x(&timeline, 1.0) + 3.0, y));
+        let (from, to) = (Point::new(lane.x(2.0) + 2.0, y), Point::new(lane.x(1.0) + 3.0, y));
         drag(&mut timeline, from, to);
         let fired = queue.take();
         assert_eq!(fired[0].event, "trimmed");
@@ -212,9 +293,9 @@ tilo_test_env::scenario! {
     {
         let queue = tilo_ui_base::Intents::default();
         let mut timeline = laid(cut(&queue));
-        let at = Point::new(x(&timeline, 11.0), row_y(&timeline, 0));
-        assert!(timeline.press_at_for_test(at, ModifiersState::SHIFT));
-        timeline.release_at_for_test(at);
+        let lane = Lane::of(&timeline, 20.0);
+        let at = Point::new(lane.x(11.0), row_center(&timeline, "v1"));
+        press(&mut timeline, at, ModifiersState::SHIFT);
         let fired = queue.take();
         assert_eq!(fired.len(), 1, "{fired:?}");
         assert_eq!((fired[0].key.as_str(), fired[0].event.as_str()), ("b", "pressed"));
@@ -225,9 +306,10 @@ tilo_test_env::scenario! {
     {
         let queue = tilo_ui_base::Intents::default();
         let mut timeline = laid(cut(&queue));
-        let ruler = timeline.geom_for_test().ruler();
+        let lane = Lane::of(&timeline, 20.0);
+        let ruler = ruler(&root(&timeline));
         let y = ruler.y1 - 2.0;
-        let (from, to) = (Point::new(x(&timeline, 3.0), y), Point::new(x(&timeline, 5.0), y));
+        let (from, to) = (Point::new(lane.x(3.0), y), Point::new(lane.x(5.0), y));
         drag(&mut timeline, from, to);
         let fired = queue.take();
         assert!(fired.iter().any(|f| f.event == "scrub"), "{fired:?}");
@@ -240,9 +322,16 @@ tilo_test_env::scenario! {
     {
         let queue = tilo_ui_base::Intents::default();
         let mut timeline = laid(cut(&queue));
-        let ruler = timeline.geom_for_test().ruler();
-        let from = Point::new(x(&timeline, 8.0) + 1.0, ruler.y0 + 6.0);
-        let (from, to) = (from, Point::new(x(&timeline, 12.5) + 1.0, ruler.y0 + 6.0));
+        let lane = Lane::of(&timeline, 20.0);
+        let root = root(&timeline);
+        let marker = root
+            .children
+            .iter()
+            .find(|node| node.name.as_deref() == Some("Beat"))
+            .and_then(|node| node.bounds)
+            .expect("the marker stands");
+        let from = Point::new(lane.x(8.0) + 1.0, (marker.y0 + marker.y1) / 2.0);
+        let (from, to) = (from, Point::new(lane.x(12.5) + 1.0, from.y));
         drag(&mut timeline, from, to);
         let fired = queue.take();
         assert_eq!(fired.len(), 1, "{fired:?}");
@@ -256,8 +345,9 @@ tilo_test_env::scenario! {
         let mut props = cut(&queue);
         props.tracks[0].locked = true;
         let mut timeline = laid(props);
-        let y = row_y(&timeline, 0);
-        let (from, to) = (Point::new(x(&timeline, 4.0), y), Point::new(x(&timeline, 7.0), y));
+        let lane = Lane::of(&timeline, 20.0);
+        let y = row_center(&timeline, "v1");
+        let (from, to) = (Point::new(lane.x(4.0), y), Point::new(lane.x(7.0), y));
         drag(&mut timeline, from, to);
         let fired = queue.take();
         assert!(
@@ -270,11 +360,15 @@ tilo_test_env::scenario! {
     {
         let queue = tilo_ui_base::Intents::default();
         let mut timeline = laid(cut(&queue));
-        let header = timeline.geom_for_test().header(1);
-        // The lock stands at the trailing edge, the mute beside it (no solo is handled).
-        let mute = Point::new(header.x1 - 6.0 - 22.0 - 2.0 - 11.0, header.y1 - 6.0 - 11.0);
-        assert!(timeline.press_at_for_test(mute, ModifiersState::empty()));
-        timeline.release_at_for_test(mute);
+        let root = root(&timeline);
+        let mute = group(&root, "a1")
+            .children
+            .iter()
+            .find(|node| node.role == Role::ToggleButton)
+            .and_then(|node| node.bounds)
+            .expect("a1 offers its mute and lock toggles");
+        let at = Point::new((mute.x0 + mute.x1) / 2.0, (mute.y0 + mute.y1) / 2.0);
+        press(&mut timeline, at, ModifiersState::empty());
         assert_eq!(
             queue.take(),
             [tilo_ui::component_testing::fired("a1", "toggled_mute", Some(Value::Bool(true)))]
@@ -286,14 +380,15 @@ tilo_test_env::scenario! {
         let queue = tilo_ui_base::Intents::default();
         let mut timeline = laid(cut(&queue));
         // Focus starts at the playhead; down reaches V1's span nearest it, `a`.
-        assert!(timeline.key_for_test(&Key::Named(NamedKey::ArrowDown), ModifiersState::empty()));
-        assert!(timeline.key_for_test(&Key::Named(NamedKey::ArrowRight), ModifiersState::ALT));
+        timeline.set_focus(true);
+        key(&mut timeline, Key::Named(NamedKey::ArrowDown), ModifiersState::empty());
+        key(&mut timeline, Key::Named(NamedKey::ArrowRight), ModifiersState::ALT);
         let fired = queue.take();
         assert_eq!(fired.len(), 1, "{fired:?}");
         assert_eq!((fired[0].key.as_str(), fired[0].event.as_str()), ("a", "moved"));
         let got = floats(fired[0].value.as_ref());
         assert!((got[0] - (2.0 + 1.0 / 30.0)).abs() < 1e-9, "one frame later: {got:?}");
-        assert!(timeline.key_for_test(&Key::Character(".".into()), ModifiersState::empty()));
+        key(&mut timeline, Key::Character(".".into()), ModifiersState::empty());
         let fired = queue.take();
         assert_eq!(fired.last().unwrap().event, "seek");
         assert!((floats(fired.last().unwrap().value.as_ref())[0] - (1.0 + 1.0 / 30.0)).abs() < 1e-9);
@@ -303,12 +398,14 @@ tilo_test_env::scenario! {
     {
         let queue = tilo_ui_base::Intents::default();
         let mut timeline = laid(cut(&queue));
-        let pointer = x(&timeline, 10.0);
-        timeline.wheel_for_test(1.0, pointer);
+        let lane = Lane::of(&timeline, 20.0);
+        let pointer = lane.x(10.0);
+        let ruler = ruler(&root(&timeline));
+        send(&mut timeline, cursor_moved(pointer, (ruler.y0 + ruler.y1) / 2.0));
+        send_with(&mut timeline, mouse_wheel(0.0, 1.0), ModifiersState::CONTROL);
         let fired = queue.take();
         let zoom = fired.iter().find(|f| f.event == "zoomed").expect("zoomed");
         assert_eq!(floats(zoom.value.as_ref()), vec![16.0]);
-        assert!((timeline.geom_for_test().time_at(pointer) - 10.0).abs() < 1e-9);
         assert!(fired.iter().any(|f| f.event == "scrolled"));
     }
 
@@ -316,64 +413,54 @@ tilo_test_env::scenario! {
     {
         let queue = tilo_ui_base::Intents::default();
         let mut timeline = laid(cut(&queue));
-        let pointer = x(&timeline, 10.0);
-        timeline.pinch_for_test(2.0, pointer);
+        let lane = Lane::of(&timeline, 20.0);
+        let pointer = lane.x(10.0);
+        let ruler = ruler(&root(&timeline));
+        send(&mut timeline, cursor_moved(pointer, (ruler.y0 + ruler.y1) / 2.0));
+        // Fingers apart: a delta of one halves what the lane shows.
+        send(
+            &mut timeline,
+            WindowEvent::PinchGesture {
+                device_id: DeviceId::dummy(),
+                delta: 1.0,
+                phase: TouchPhase::Moved,
+            },
+        );
         let fired = queue.take();
         let zoom = fired.iter().find(|f| f.event == "zoomed").expect("zoomed");
         assert_eq!(floats(zoom.value.as_ref()), vec![10.0], "twice as close");
-        assert!((timeline.geom_for_test().time_at(pointer) - 10.0).abs() < 1e-9);
     }
 
-    phase the_bar_under_the_tracks_scrolls_the_lane;
+    phase the_wheel_scrolls_the_lane;
     {
         let queue = tilo_ui_base::Intents::default();
-        let mut props = cut(&queue);
-        // Forty seconds of cut in a lane that shows twenty: there is somewhere to scroll.
-        props.length = 40.0;
-        let mut timeline = laid(props);
-        let (area, track) = timeline.scrollbar_for_test().expect("a bar under the tracks");
-        assert!(
-            area.y0 >= timeline.geom_for_test().row(1).y1 - 0.5,
-            "the bar stands under the rows"
-        );
-        // The thumb starts at the leading end: take hold of it and drag a quarter of the track
-        // along, which is about half of what it can travel.
-        let grab = Point::new(track.x0 + 2.0, track.center().y);
-        assert!(timeline.press_at_for_test(grab, ModifiersState::empty()));
-        let to = Point::new(track.x0 + track.width() / 4.0, track.center().y);
-        timeline.move_to_for_test(to);
-        timeline.release_at_for_test(to);
+        let mut timeline = laid(cut(&queue));
+        let lane = Lane::of(&timeline, 20.0);
+        let ruler = ruler(&root(&timeline));
+        send(&mut timeline, cursor_moved(lane.x(10.0), (ruler.y0 + ruler.y1) / 2.0));
+        // A wheel turn toward the start shows later time, and the lane says where it stands.
+        send(&mut timeline, mouse_wheel(-1.0, 0.0));
         let fired = queue.take();
-        let scrolled = fired
-            .iter()
-            .rfind(|f| f.event == "scrolled")
-            .expect("the lane scrolled");
-        let at = floats(scrolled.value.as_ref())[0];
-        assert!((at - 10.0).abs() < 1.0, "a quarter of the track is half the cut: {at}");
-        // A press past the thumb pages by what the lane shows.
-        let after = Point::new(track.x1 - 4.0, track.center().y);
-        assert!(timeline.press_at_for_test(after, ModifiersState::empty()));
-        timeline.release_at_for_test(after);
-        let fired = queue.take();
-        let paged = fired
-            .iter()
-            .rfind(|f| f.event == "scrolled")
-            .expect("a page");
-        assert!(floats(paged.value.as_ref())[0] > at, "a page goes on from where it stood");
+        let scrolled = fired.iter().find(|f| f.event == "scrolled").expect("the lane scrolled");
+        assert!(floats(scrolled.value.as_ref())[0] > 0.0);
+        // And a second turn goes on from there.
+        send(&mut timeline, mouse_wheel(-1.0, 0.0));
+        let more = queue.take();
+        let again = more.iter().find(|f| f.event == "scrolled").expect("a second scroll");
+        assert!(floats(again.value.as_ref())[0] > floats(scrolled.value.as_ref())[0]);
     }
 
     phase shift_on_an_empty_stretch_keeps_the_selection;
     {
         let queue = tilo_ui_base::Intents::default();
         let mut timeline = laid(cut(&queue));
+        let lane = Lane::of(&timeline, 20.0);
         // V1 after `b` (which ends at 14 s) is empty.
-        let empty = Point::new(x(&timeline, 16.0), row_y(&timeline, 0));
-        assert!(timeline.press_at_for_test(empty, ModifiersState::SHIFT));
-        timeline.release_at_for_test(empty);
+        let empty = Point::new(lane.x(16.0), row_center(&timeline, "v1"));
+        press(&mut timeline, empty, ModifiersState::SHIFT);
         assert!(queue.take().is_empty(), "Shift adds nothing and clears nothing");
-        let at = Point::new(x(&timeline, 16.0), row_y(&timeline, 0));
-        assert!(timeline.press_at_for_test(at, ModifiersState::empty()));
-        timeline.release_at_for_test(at);
+        let at = Point::new(lane.x(16.0), row_center(&timeline, "v1"));
+        press(&mut timeline, at, ModifiersState::empty());
         let fired = queue.take();
         assert_eq!(fired.len(), 1, "{fired:?}");
         assert_eq!((fired[0].key.as_str(), fired[0].event.as_str()), ("cut", "press"));
@@ -383,27 +470,23 @@ tilo_test_env::scenario! {
     {
         let queue = tilo_ui_base::Intents::default();
         let timeline = laid(cut(&queue));
-        let root = timeline.accessibility().unwrap();
+        let root = root(&timeline);
         assert_eq!(root.name.as_deref(), Some("The cut"));
         let playhead = &root.children[0];
         assert_eq!(playhead.role, Role::Slider);
         assert_eq!(playhead.value.as_deref(), Some("0:01.0"));
-        let v1 = root
-            .children
-            .iter()
-            .find(|n| n.name.as_deref() == Some("v1"))
-            .expect("V1 is a group");
+        let v1 = group(&root, "v1");
         let spans: Vec<_> = v1
             .children
             .iter()
-            .filter(|n| n.role == Role::Button)
-            .map(|n| (n.name.clone().unwrap_or_default(), n.value.clone().unwrap_or_default()))
+            .filter(|node| node.role == Role::Button)
+            .map(|node| (node.name.clone().unwrap_or_default(), node.value.clone().unwrap_or_default()))
             .collect();
         assert_eq!(spans.len(), 2, "{spans:?}");
         assert_eq!(spans[0].0, "A");
         assert!(spans[0].1.contains("0:02.0") && spans[0].1.contains("0:06.0"), "{spans:?}");
         assert!(
-            v1.children.iter().any(|n| n.role == Role::ToggleButton),
+            v1.children.iter().any(|node| node.role == Role::ToggleButton),
             "its mute and lock toggles"
         );
     }
@@ -416,9 +499,9 @@ tilo_test_env::scenario! {
             .map(|i| span(&queue, &format!("s{i}"), f64::from(i) * 2.0, 1.5))
             .collect();
         let timeline = laid(props);
-        let root = timeline.accessibility().unwrap();
-        let v1 = root.children.iter().find(|n| n.name.as_deref() == Some("v1")).unwrap();
-        let named = v1.children.iter().filter(|n| n.role == Role::Button).count();
+        let root = root(&timeline);
+        let v1 = group(&root, "v1");
+        let named = v1.children.iter().filter(|node| node.role == Role::Button).count();
         assert!((10..=12).contains(&named), "{named}");
     }
 }

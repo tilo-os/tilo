@@ -143,11 +143,6 @@ impl BlockEditor {
             self.dirty = true;
         }
     }
-
-    #[cfg(test)]
-    pub(super) fn handle_opacity_drawn_for_test(&self) -> f32 {
-        self.handle_reveal.drawn
-    }
 }
 
 fn is_typing(key: &Key, modifiers: winit::keyboard::ModifiersState) -> bool {

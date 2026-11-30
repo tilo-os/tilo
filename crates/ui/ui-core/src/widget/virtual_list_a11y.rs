@@ -17,7 +17,6 @@ use vello::kurbo::Rect;
 pub(super) struct KeptAccessRows<K> {
     rows: HashMap<K, KeptRow>,
     walk: u64,
-    builds: usize,
 }
 
 impl<K> Default for KeptAccessRows<K> {
@@ -25,7 +24,6 @@ impl<K> Default for KeptAccessRows<K> {
         Self {
             rows: HashMap::new(),
             walk: 0,
-            builds: 0,
         }
     }
 }
@@ -80,11 +78,6 @@ impl From<&MountedRowState> for RowStateStamp {
 }
 
 impl VirtualRows {
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn access_row_builds_for_test(&self) -> usize {
-        self.access_rows.borrow().builds
-    }
-
     /// Run `walk` with no row kept, as a list that keeps none walks, and
     /// keep the rows kept before it again afterwards.
     #[cfg(any(test, feature = "test-support"))]
@@ -522,7 +515,6 @@ impl VirtualRows {
                 continue;
             }
             let node = self.row_node(row, enabled);
-            kept.builds = kept.builds.saturating_add(1);
             if let Some(kept_row) = kept.rows.get_mut(&row.key)
                 && *kept_row.node == node
             {

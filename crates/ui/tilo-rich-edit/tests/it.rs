@@ -23,7 +23,6 @@
 )]
 
 mod block_editor_markdown;
-mod block_editor_slash_menu_integration;
 mod block_editor_wrapping;
 mod component;
 mod embedded;

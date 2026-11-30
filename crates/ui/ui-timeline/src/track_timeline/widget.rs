@@ -1884,62 +1884,6 @@ impl TrackTimeline {
         self.rect = area;
         self.drag = None;
     }
-
-    #[cfg(test)]
-    pub(crate) fn press_at_for_test(&mut self, point: Point, modifiers: ModifiersState) -> bool {
-        self.pointer = point;
-        self.modifiers = modifiers;
-        self.begin(point)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn move_to_for_test(&mut self, point: Point) {
-        self.pointer = point;
-        self.update_drag(point);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn release_at_for_test(&mut self, point: Point) {
-        self.finish(point);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn key_for_test(&mut self, key: &Key, modifiers: ModifiersState) -> bool {
-        if self.focus.is_none() {
-            self.set_focus(true);
-        }
-        self.handle_key(key, modifiers)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn geom_for_test(&self) -> Geom {
-        self.geom()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn drawn_for_test(&self, key: &str) -> Option<(f64, f64)> {
-        self.tracks
-            .iter()
-            .flat_map(|t| &t.spans)
-            .find(|s| s.key == key)
-            .map(|s| self.drawn_place(s))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn wheel_for_test(&mut self, notches: f64, x: f64) {
-        self.zoom_about(notches, x);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn pinch_for_test(&mut self, scale: f64, x: f64) {
-        // The fingers' scale, as the gesture reads it: apart magnifies.
-        self.zoom_by(1.0 / scale, x);
-    }
-
-    #[cfg(test)]
-    pub(crate) fn scrollbar_for_test(&self) -> Option<(Rect, Rect)> {
-        self.scrollbar()
-    }
 }
 
 impl Widget for TrackTimeline {

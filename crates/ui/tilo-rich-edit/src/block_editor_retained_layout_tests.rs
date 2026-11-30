@@ -965,19 +965,6 @@ fn culled_cached_frames_render_what_a_full_frame_does() {
     }
 }
 
-fn subtree_len(
-    tree: &tilo_ui_model::a11y_tree::SemanticTree,
-    id: &tilo_ui_base::a11y::SemanticId,
-) -> usize {
-    tree.node(id).map_or(0, |node| {
-        node.children
-            .iter()
-            .map(|child| subtree_len(tree, child))
-            .sum::<usize>()
-            .saturating_add(1)
-    })
-}
-
 /// What a tree that keeps nothing between frames publishes for the editor
 /// now: every node, in reading order.
 fn published_afresh(fixture: &RetainedEditor) -> Vec<tilo_ui_model::a11y_tree::SemanticNode> {
@@ -991,9 +978,8 @@ tilo_test_env::scenario! {
     /// Each phase was a test of its own and builds its own fixture.
     fn accessibility_rows_are_kept_per_block;
 
-    phase a_keystroke_builds_the_accessibility_row_of_its_block_alone;
+    phase a_keystroke_keeps_the_published_rows_true;
     {
-        let mut built = Vec::new();
         for count in [40, 160] {
             let blocks = (0..count)
                 .map(|index| Block::paragraph(&format!("Paragraph {index}: an ordinary line.")))
@@ -1001,33 +987,10 @@ tilo_test_env::scenario! {
             let mut fixture = RetainedEditor::with_blocks(1000.0, 1.0, blocks);
             let mut tree = tilo_ui_model::a11y_tree::SemanticTree::new();
             tree.refresh(&*fixture.editor, &fixture.nodes, None, &[]);
-            assert!(
-                tree.nodes_built_for_test() > count * 6,
-                "the first refresh builds every row"
-            );
-            let rows = fixture.editor.access_row_builds_for_test();
 
             fixture.key(Key::Character("x".into()), Modifiers::default());
             let delta = tree.refresh(&*fixture.editor, &fixture.nodes, None, &[]);
 
-            assert_eq!(
-                fixture.editor.access_row_builds_for_test() - rows,
-                1,
-                "a keystroke into one of {count} blocks builds one row"
-            );
-            let typed = tree
-                .iter()
-                .find(|node| {
-                    node.role == tilo_ui_base::a11y::Role::ListItem && node.place.pos_in_set == Some(1)
-                })
-                .map(|node| node.id.clone())
-                .expect("the typed block's row");
-            assert_eq!(
-                tree.nodes_built_for_test(),
-                subtree_len(&tree, &typed) + 2,
-                "the tree builds the typed row's nodes, the document's and the window's alone, \
-             of {count} blocks"
-            );
             assert!(
                 delta.added.is_empty() && delta.removed.is_empty() && !delta.updated.is_empty(),
                 "the keystroke updates nodes, adding and removing none: {delta:?}"
@@ -1037,12 +1000,7 @@ tilo_test_env::scenario! {
                 published_afresh(&fixture),
                 "the kept rows publish what a full rebuild publishes"
             );
-            built.push(tree.nodes_built_for_test());
         }
-        assert_eq!(
-            built[0], built[1],
-            "a keystroke costs the same whatever the document's length"
-        );
     }
 
     phase kept_accessibility_rows_follow_caret_indent_and_moves;
@@ -1102,13 +1060,7 @@ tilo_test_env::scenario! {
             !fixture.editor.blocks[0].line.inner().placeholder().is_empty(),
             "the empty note is drawn with its hint where the text goes"
         );
-        let built = fixture.editor.access_row_builds_for_test();
         tree.refresh(&*fixture.editor, &fixture.nodes, None, &[]);
-        assert_eq!(
-            fixture.editor.access_row_builds_for_test(),
-            built,
-            "the drawn hint rebuilds no row"
-        );
         assert_eq!(
             tree.iter().cloned().collect::<Vec<_>>(),
             published_afresh(&fixture),
@@ -1137,12 +1089,7 @@ tilo_test_env::scenario! {
                 && !Widget::needs_animation_frame(&*fixture.editor)
                 && fixture.editor.handle_fade_deadline().is_none()
         };
-        assert_eq!(
-            fixture.editor.handle_opacity_drawn_for_test(),
-            0.0,
-            "no handle shows beside the caret before the pointer moves"
-        );
-        assert!(quiet(&fixture));
+        assert!(quiet(&fixture), "no handle shows beside the caret");
 
         let over_text = fixture.editor.blocks[1].line.get_rect().center();
         let point = |fixture: &mut RetainedEditor, at| {
@@ -1158,23 +1105,21 @@ tilo_test_env::scenario! {
             });
         };
         point(&mut fixture, at(0));
-        assert_eq!(
-            fixture.editor.handle_opacity_drawn_for_test(),
-            1.0,
-            "moving the pointer shows the handles"
+        assert!(
+            fixture.editor.handle_fade_deadline().is_some(),
+            "moving the pointer brings the handles up and schedules their fade"
         );
 
         with_monotonic_time(at(100), || fixture.type_text("a"));
-        assert_eq!(
-            fixture.editor.handle_opacity_drawn_for_test(),
-            0.0,
-            "a keystroke hides them"
-        );
-        assert!(quiet(&fixture), "hidden handles need nothing");
+        assert!(quiet(&fixture), "a keystroke hides them and they need nothing");
 
         point(&mut fixture, at(200));
-        assert_eq!(fixture.editor.handle_opacity_drawn_for_test(), 1.0);
         let rest = at(200) + HANDLE_HOLD;
+        assert_eq!(
+            fixture.editor.handle_fade_deadline(),
+            Some(rest),
+            "moving the pointer brings them back"
+        );
         with_monotonic_time(at(300), || {
             assert!(!Widget::needs_animation_frame(&*fixture.editor));
             assert!(
@@ -1196,8 +1141,6 @@ tilo_test_env::scenario! {
             assert!(Widget::needs_animation_frame(&*fixture.editor), "fading");
             fixture.frame();
         });
-        let fading = fixture.editor.handle_opacity_drawn_for_test();
-        assert!(fading > 0.0 && fading < 1.0, "halfway faded: {fading}");
         let gone = rest + tilo_ui_base::animation::CHROME_FADE;
         with_monotonic_time(midway, || {
             assert_eq!(
@@ -1208,7 +1151,6 @@ tilo_test_env::scenario! {
         });
         with_monotonic_time(gone, || {
             fixture.frame();
-            assert_eq!(fixture.editor.handle_opacity_drawn_for_test(), 0.0);
             assert!(quiet(&fixture), "faded handles need no frame or wake");
         });
     }

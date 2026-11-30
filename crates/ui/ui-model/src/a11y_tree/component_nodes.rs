@@ -45,9 +45,6 @@ pub(super) struct ComponentNodes {
     pub(super) prompted: PromptedMap,
     pub(super) bound_actions: BoundActions,
     pub(super) duplicate_ids: Vec<SemanticId>,
-    /// The nodes built when these were built, or last updated.
-    #[cfg(any(test, feature = "test-support"))]
-    built: usize,
 }
 
 impl ComponentNodes {
@@ -64,8 +61,6 @@ impl ComponentNodes {
             prompted: HashMap::new(),
             bound_actions: HashMap::new(),
             duplicate_ids: Vec::new(),
-            #[cfg(any(test, feature = "test-support"))]
-            built: 0,
         };
         let mut order = Vec::new();
         if let Some(forest) = component.shared_forest() {
@@ -110,12 +105,6 @@ impl ComponentNodes {
 impl ComponentNodes {
     pub(super) fn roots(&self) -> &[SemanticId] {
         &self.roots
-    }
-
-    /// The nodes built when these were built, or last updated.
-    #[cfg(any(test, feature = "test-support"))]
-    pub(super) fn built_for_test(&self) -> usize {
-        self.built
     }
 
     /// The nodes in reading order.
@@ -199,10 +188,6 @@ impl ComponentNodes {
         }
         drop((gone, seen));
         self.binding = component.binding.clone();
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.built = 0;
-        }
 
         let mut delta = TreeDelta::default();
         let mut removed_nodes = HashMap::with_capacity(removed_ids.len());
@@ -357,10 +342,6 @@ impl ComponentNodes {
         head: &ResourceSpec,
         children: Vec<SemanticId>,
     ) -> SemanticNode {
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.built = self.built.saturating_add(1);
-        }
         let actions = resource_actions(&id, head, &mut self.prompted);
         bind_actions(&id, head, &self.binding, &mut self.bound_actions);
         resource_semantic_node(id, head, actions, children, false)
@@ -396,10 +377,6 @@ impl ComponentNodes {
         order: &mut Vec<SemanticId>,
     ) -> SemanticId {
         let id = self.id_of(resource);
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.built = self.built.saturating_add(1);
-        }
         let actions = resource_actions(&id, resource.head(), &mut self.prompted);
         bind_actions(&id, resource.head(), &self.binding, &mut self.bound_actions);
         let children = resource
@@ -413,10 +390,6 @@ impl ComponentNodes {
 
     fn insert_plain(&mut self, resource: &ResourceSpec, order: &mut Vec<SemanticId>) -> SemanticId {
         let id = bound_resource_id(&self.binding, resource.id.as_str());
-        #[cfg(any(test, feature = "test-support"))]
-        {
-            self.built = self.built.saturating_add(1);
-        }
         let actions = resource_actions(&id, resource, &mut self.prompted);
         bind_actions(&id, resource, &self.binding, &mut self.bound_actions);
         let children = resource
