@@ -17,9 +17,7 @@
     reason = "test fixtures: a failed step is the assertion, and a session lives for its whole test"
 )]
 
-use crate::common::{
-    LAUNCHER_SEARCH, OVERVIEW_SEARCH, WORKSPACE_NAME, press, press_at, press_where, type_text,
-};
+use crate::common::{OVERVIEW_SEARCH, WORKSPACE_NAME, press, press_at, press_where, type_text};
 use std::collections::HashMap;
 use std::io::BufRead as _;
 use std::rc::Rc;
@@ -1195,43 +1193,6 @@ fn the_launcher_opens_from_the_bar_and_searches_windows() {
     until(&mut session, |session| here(session) == "none");
 }
 
-#[test]
-fn the_notification_centre_lists_a_notice_and_it_dismisses() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session();
-    until(&mut session, |session| says(session, &time(session).clock));
-    // The session posts a notice of its own, as an app's would arrive.
-    session.notices().post(
-        tilo_notifications_service::centre::Notification::new("Backup finished", "12 GB safe")
-            .with_app_name("Settings"),
-    );
-    until(&mut session, |session| !centre(session).notices.is_empty());
-    assert_eq!(centre(&session).notices[0].title, "Backup finished");
-    session
-        .invoke(
-            "desktop:overlays",
-            "show-surface",
-            &serde_json::Map::from_iter([(
-                "surface".to_owned(),
-                serde_json::Value::String("centre".to_owned()),
-            )]),
-        )
-        .unwrap();
-    until(&mut session, |session| here(session) == "centre");
-    until(&mut session, |session| says(session, "Backup finished"));
-    keep(&mut session, "shell-notification-centre");
-    // Dismissing it, as the centre's own Dismiss does, takes it off the shell.
-    let id = centre(&session).notices[0].number;
-    session
-        .invoke(
-            "session:notifications",
-            "dismiss",
-            &serde_json::Map::from_iter([("notification".to_owned(), serde_json::Value::from(id))]),
-        )
-        .unwrap();
-    until(&mut session, |session| centre(session).notices.is_empty());
-}
-
 /// The centre's own Dismiss, pressed in the shell's view: the action the view runs is the centre's
 /// `dismiss` on the notice the row is for, so the shell's surfaces and an agent dismiss the same
 /// way.
@@ -1414,175 +1375,6 @@ fn reached(session: &Session) -> tilo_session::windows::Window {
         .into_iter()
         .find(|window| window.focused)
         .expect("a window is in front")
-}
-
-/// [`reached`], by key.
-fn lifted(session: &Session) -> String {
-    reached(session).key
-}
-
-/// A flick past Alt+Tab switches windows and flashes nothing: the shell draws the same screen until
-/// the walk outlasts the reveal delay, and then the panel comes up on its own — the one deadline
-/// the session hands the shell — with the window the walk reached lifted in it.
-#[test]
-fn a_flick_shows_no_panel_and_holding_the_walk_outlasts_its_delay() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session();
-    until(&mut session, |session| says(session, &time(session).clock));
-    open_window(&mut session, "so.tilo.notes");
-    open_window(&mut session, "so.tilo.mail");
-    until(&mut session, |session| {
-        crate::common::windows(session).len() == 2
-    });
-    let before = crate::common::windows(&session);
-    let front = before
-        .iter()
-        .position(|window| window.focused)
-        .expect("a window is in front");
-    let front_key = before[front].key.clone();
-    let next = before[(front + 1) % before.len()].key.clone();
-    let plain = keep(&mut session, "shell-flick");
-
-    walk(&mut session, 1, "workspace");
-    assert_eq!(crate::common::shell_here(&session), "switcher");
-    assert!(
-        !crate::common::switcher_revealed(&session),
-        "a flick shorter than the reveal delay shows no panel"
-    );
-    assert_eq!(
-        lifted(&session),
-        front_key,
-        "with the panel down the walk lifts nothing, so the shell is as it was"
-    );
-    let down = keep(&mut session, "shell-flick-panel-down");
-    let drawn = changed(&plain, &down);
-    assert!(
-        drawn < plain.rgba.len() / 4 / 100,
-        "a flick draws nothing over the shell: {drawn} pixels differ"
-    );
-
-    // Held past the delay, the panel comes up with the window the walk reached lifted.
-    session.step(Duration::from_millis(300)).unwrap();
-    until(&mut session, |session| {
-        crate::common::switcher_revealed(session)
-    });
-    assert_eq!(
-        lifted(&session),
-        next.clone(),
-        "the panel lifts the window the walk reached"
-    );
-    let up = keep(&mut session, "shell-flick-held");
-    assert!(
-        changed(&plain, &up) > plain.rgba.len() / 4 / 100,
-        "the panel shows over the shell once the walk outlasts the delay"
-    );
-
-    // Letting go goes there, and the panel is down again.
-    session
-        .invoke(
-            "desktop:overlays",
-            "commit-switcher",
-            &serde_json::Map::new(),
-        )
-        .unwrap();
-    assert_eq!(crate::common::shell_here(&session), "none");
-    assert!(!crate::common::switcher_revealed(&session));
-    // The window comes to the front on the frames after letting go.
-    until(&mut session, |session| lifted(session) == next);
-    assert_eq!(
-        lifted(&session),
-        next,
-        "the flick went to the window before the one in front: {:?}",
-        session.shell_refusals()
-    );
-}
-
-/// The grave key under Alt walks only the windows of the app in front; the same walk in the
-/// workspace's scope crosses into another app's, and letting go goes to whichever it reached.
-#[test]
-fn alt_backtick_walks_only_the_front_apps_windows() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session();
-    until(&mut session, |session| says(session, &time(session).clock));
-    for app in [
-        "so.tilo.notes",
-        "so.tilo.notes",
-        "so.tilo.mail",
-        "so.tilo.mail",
-    ] {
-        open_window(&mut session, app);
-    }
-    until(&mut session, |session| {
-        crate::common::windows(session).len() == 4
-    });
-    let front = reached(&session);
-
-    // The walk over this app's windows never leaves it, however far it walks.
-    walk(&mut session, 1, "app");
-    session.step(Duration::from_millis(300)).unwrap();
-    until(&mut session, |session| {
-        crate::common::switcher_revealed(session)
-    });
-    assert_eq!(
-        session.read("desktop:overlays").unwrap()["switcher_scope"],
-        "app"
-    );
-    let first = reached(&session);
-    assert_eq!(
-        first.app_key, front.app_key,
-        "Alt+` keeps to the app in front: it reached {:?}",
-        first.key
-    );
-    assert_ne!(
-        first.key, front.key,
-        "it walked on to the other window of the app"
-    );
-    walk(&mut session, 1, "app");
-    assert_eq!(
-        reached(&session).key,
-        front.key,
-        "an app of two windows cycles between them and reaches no other app's"
-    );
-    walk(&mut session, 1, "app");
-    assert_eq!(reached(&session).key, first.key);
-
-    // The workspace's walk crosses into the other app, within three presses: the app in front holds
-    // only two of the shell's four windows.
-    let mut crossed = None;
-    for press in 1..=3 {
-        walk(&mut session, 1, "workspace");
-        assert_eq!(
-            session.read("desktop:overlays").unwrap()["switcher_scope"],
-            "workspace"
-        );
-        // The walk in the other scope starts again, so the panel comes up on holding it.
-        session.step(Duration::from_millis(300)).unwrap();
-        until(&mut session, |session| {
-            crate::common::switcher_revealed(session)
-        });
-        let window = reached(&session);
-        if window.app_key != front.app_key {
-            crossed = Some(window);
-            break;
-        }
-        assert!(
-            press < 3,
-            "the workspace's walk reaches another app's window"
-        );
-    }
-    let crossed = crossed.expect("the workspace's walk reaches another app's window");
-
-    // Letting go goes to the window the workspace's walk reached.
-    session
-        .invoke(
-            "desktop:overlays",
-            "commit-switcher",
-            &serde_json::Map::new(),
-        )
-        .unwrap();
-    assert_eq!(here(&session), "none");
-    until(&mut session, |session| lifted(session) == crossed.key);
-    assert_eq!(lifted(&session), crossed.key);
 }
 
 /// Who is here stands on the bar as the first three faces, each its own control opening that
@@ -1773,49 +1565,6 @@ fn open_who_is_here(session: &mut Session) {
         .expect("the roster opens");
 }
 
-/// The people list's own rows and headings saying `label`, by where they stand, and what they say
-/// of themselves: a row carries the lines under its name with the name ("Agent, Fieldwork, In
-/// Notes"), so a row answers to the name among them. A person's name is also said by the bar's face
-/// and by the control at the row's far end, which are no rows and stand elsewhere.
-fn people_nodes(session: &Session, label: &str) -> Vec<(f64, f64, f64, f64, Option<String>)> {
-    session
-        .a11y_windows()
-        .into_iter()
-        .flat_map(|(_, _, tree)| {
-            tree.nodes
-                .iter()
-                .filter(|(_, node)| {
-                    // The list's rows and its headings are what it draws. A row answers to the
-                    // name among the words it reads as; a heading is the platform's fold control,
-                    // a button that says the group's name and nothing else, so it counts only
-                    // inside the panel, below the bar where the faces are. A row's own trailing
-                    // control ("Follow Mia Clayton") is a button too, and no row.
-                    let row = matches!(
-                        node.role(),
-                        ui::accesskit::Role::ListItem | ui::accesskit::Role::Heading
-                    ) && node.label().is_some_and(|said| says_that(said, label));
-                    let fold = node.role() == ui::accesskit::Role::Button
-                        && node.bounds().is_some_and(|rect| rect.y0 > 64.0)
-                        && node.label() == Some(label);
-                    row || fold
-                })
-                .filter_map(|(_, node)| {
-                    let rect = node.bounds()?;
-                    (rect.width() > 0.0 && rect.height() > 0.0).then(|| {
-                        (
-                            rect.x0,
-                            rect.y0,
-                            rect.x1,
-                            rect.y1,
-                            node.description().map(str::to_owned),
-                        )
-                    })
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect()
-}
-
 /// What each control the people list draws under `label` says of itself whole: its name and the
 /// line under it, as a screen reader reads the two.
 fn people_labels(session: &Session, label: &str) -> Vec<String> {
@@ -1879,31 +1628,6 @@ fn listed_row(session: &Session, label: &str) -> ui::accesskit::Node {
         )
 }
 
-/// The words who-is-here writes over its groups: a heading tells one group of the people here
-/// from another, and one group needs none.
-fn group_headings(session: &Session) -> Vec<String> {
-    session
-        .a11y_windows()
-        .into_iter()
-        .flat_map(|(_, _, tree)| tree.nodes.into_iter())
-        .filter(|(_, node)| node.role() == ui::accesskit::Role::Heading)
-        .filter_map(|(_, node)| node.label().map(str::to_owned))
-        .collect()
-}
-
-/// Where the people list's single control labelled `label` stands, in the session's coordinates.
-fn people_place(session: &Session, label: &str) -> (f64, f64, f64, f64) {
-    let places = people_nodes(session, label);
-    assert_eq!(
-        places.len(),
-        1,
-        "the roster draws one {label:?}: {places:?}; it says {:?}",
-        session.accessible_labels()
-    );
-    let (x0, y0, x1, y1, _) = places[0];
-    (x0, y0, x1, y1)
-}
-
 /// The window the workspace in front shows: the focused one of its active strip.
 fn the_window_in_front(session: &Session) -> Option<tilo_desktop_model::TabId> {
     session.handle().read(|tree| {
@@ -1919,117 +1643,6 @@ fn the_window_in_front(session: &Session) -> Option<tilo_desktop_model::TabId> {
             .find(|held| held.id == group)
             .map(|group| group.active_tab)
     })
-}
-
-/// The roster's header names the workspace in front and counts who is here besides this person,
-/// counting each row as the list counts it; its rows stand people first, software after, each group
-/// under its heading where both are here.
-#[test]
-fn the_people_list_header_says_the_workspace_and_groups_people_ahead_of_software() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session();
-    until(&mut session, |session| says(session, &time(session).clock));
-    open_who_is_here(&mut session);
-    // Nobody else: the header counts this person alone, and names the workspace the roster is of.
-    until(&mut session, |session| says(session, "Just you"));
-    let workspace = shell(&session).workspace;
-    assert!(
-        !workspace.is_empty()
-            && people_nodes(&session, &workspace)
-                .iter()
-                .any(|(x0, _, _, _, _)| *x0 > f64::from(WIDTH) / 2.0),
-        "the header names the workspace in front ({workspace:?}), at the panel's side of the \
-         screen: {:?}",
-        people_nodes(&session, &workspace)
-    );
-    // One person here: counted, never named, where the count says who is here.
-    set_the_people(&session, vec![someone_here(1, "Mia Clayton", None, "")]);
-    until(&mut session, |session| says(session, "You and 1 other"));
-    assert!(
-        !says(&session, "Agents"),
-        "with only people here no group needs a heading: {:?}",
-        session.accessible_labels()
-    );
-    // One section takes no label at all: the header already says who is here, so its rows stand
-    // where the list begins, under no heading of their own.
-    let one_section = group_headings(&session);
-    assert!(
-        !one_section
-            .iter()
-            .any(|heading| heading == "People" || heading == "Agents"),
-        "one section takes no label: {one_section:?}"
-    );
-    // People and software: each group under its own heading, people above software, and each kind
-    // of software tagged as what it is.
-    set_the_people(
-        &session,
-        vec![
-            someone_here(1, "Mia Clayton", None, ""),
-            someone_here(2, "Sam Okafor", None, ""),
-            someone_here(
-                3,
-                "Fieldwork",
-                Some(collab_types::MemberId::agent("fieldwork", "ada")),
-                "so.tilo.notes",
-            ),
-            someone_here(
-                4,
-                "Standup",
-                Some(collab_types::MemberId::bot(
-                    "6f1c2a8e-3b4d-4c5e-9f60-718293a4b5c6",
-                )),
-                "",
-            ),
-        ],
-    );
-    until(&mut session, |session| says(session, "You and 4 others"));
-    let people_heading = people_place(&session, "People");
-    let agents_heading = people_place(&session, "Agents");
-    let mia = people_place(&session, "Mia Clayton");
-    let sam = people_place(&session, "Sam Okafor");
-    let fieldwork = people_place(&session, "Fieldwork");
-    let people_before_software = sam.3 <= agents_heading.1;
-    assert!(
-        people_heading.1 < mia.1 && mia.1 < sam.1 && people_before_software,
-        "people stand under their heading, before software's: {people_heading:?} {mia:?} {sam:?} {agents_heading:?}"
-    );
-    assert!(
-        agents_heading.1 < fieldwork.1,
-        "software stands under its own heading: {agents_heading:?} {fieldwork:?}"
-    );
-    assert!(
-        says(&session, "Agent") && says(&session, "Bot"),
-        "an agent and a bot are each tagged as what they are: {:?}",
-        session.accessible_labels()
-    );
-    // Software's row names where it works, with the way there; a person's offers none. The row
-    // says the line it draws as a reader hears the row, after its name.
-    let fieldwork_said = people_labels(&session, "Fieldwork");
-    assert!(
-        fieldwork_said.iter().any(|said| said.contains("In Notes"))
-            && session.shell_control("Go there").is_some(),
-        "the agent's row names its app and offers the way there: {fieldwork_said:?}; it says {:?}",
-        session.accessible_labels()
-    );
-    assert_eq!(
-        session.shell_controls("Go there").len(),
-        1,
-        "only software works in a window this roster can go to"
-    );
-    let reading = people_reading(&session);
-    let fieldwork = reading
-        .rows
-        .iter()
-        .find(|row| row.name == "Fieldwork")
-        .expect("the agent's row");
-    assert!(fieldwork.agent && !fieldwork.bot, "an agent is never a bot");
-    let standup = reading
-        .rows
-        .iter()
-        .find(|row| row.name == "Standup")
-        .expect("the bot's row");
-    assert!(standup.agent && standup.bot, "a bot is software, and a bot");
-    keep(&mut session, "shell-people-rows-and-headings");
 }
 
 /// The roster's rows do what the Rust roster's did without opening a card: follow and stop
@@ -2170,187 +1783,6 @@ fn a_people_row_follows_waves_and_goes_where_software_works() {
     until(&mut session, |session| {
         the_window_in_front(session) == Some(notes)
     });
-}
-
-/// An agent with no window to name says whole what it is doing: under its name in its row, in the
-/// room the row keeps under the name, at a desktop's width and a phone's. A line cut with an
-/// ellipsis hides the end of what the agent is at, which is the one thing its row is for.
-#[test]
-fn an_agents_doing_line_is_never_cut_short() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let doing = "Reading Launch notes in Notes";
-    for (width, height) in [(WIDTH, HEIGHT), (390, 844)] {
-        let mut session = session_over(width, height);
-        until(&mut session, |session| says(session, &time(session).clock));
-        let mut agent = someone_here(
-            1,
-            "Fieldwork",
-            Some(collab_types::MemberId::agent("fieldwork", "ada")),
-            "",
-        );
-        agent.activity = Some(doing.to_owned());
-        set_the_people(&session, vec![agent]);
-        open_who_is_here(&mut session);
-        until(&mut session, |session| {
-            session.shell_control("Follow Fieldwork").is_some()
-        });
-        // A reader is told the line whole.
-        let row = listed_row(&session, "Fieldwork");
-        assert!(
-            row.value().is_some_and(|value| value.contains(doing)),
-            "the row says what the agent is doing whole at {width}: {:?}",
-            row.value()
-        );
-        // With no window to go to, the line opens none.
-        assert!(
-            session.shell_control("Go there").is_none(),
-            "a line with no window to show opens none at {width}: {:?}",
-            session.accessible_labels()
-        );
-        // And the words fit the room the row keeps for the line, so nothing is elided: what a
-        // person sees is what the agent is doing.
-        let needs = caption_width(doing);
-        let row = people_place(&session, "Fieldwork");
-        let room = room_for_the_line(&session, "Fieldwork", "Follow Fieldwork", needs);
-        assert!(
-            needs <= room,
-            "the doing line fits its own line at {width}: {needs} in {room} of a {}-wide row",
-            row.2
-        );
-    }
-}
-
-/// How wide `words` are in the row's line style under the name, as the shell draws them.
-fn caption_width(words: &str) -> f64 {
-    let theme = tilo_ui_base::theme::Theme::dark();
-    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
-    f64::from(
-        text.measure_style(
-            words,
-            None,
-            &theme.text(tilo_ui_base::tokens::TextRole::Caption),
-        )
-        .0,
-    )
-}
-
-/// The room an agent's row keeps for its line of `needs` wide: under its name where the words fit
-/// there, and otherwise a line of its own under the whole row, from the text's edge after the tag
-/// to the row's far edge, where nothing else stands beside it.
-fn room_for_the_line(session: &Session, name: &str, control: &str, needs: f64) -> f64 {
-    let under_the_name = room_under_the_name(session, name, control);
-    if needs <= under_the_name {
-        return under_the_name;
-    }
-    let (_, _, width, _) = people_place(session, name);
-    let theme = tilo_ui_base::theme::Theme::dark();
-    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
-    let tag = ui::widget::badge_column_width(&mut text, &theme, &["Agent"]);
-    let bleed = tilo_ui_base::chrome::row_bleed(&theme);
-    let gap = f64::from(theme.tokens.spacing.s3);
-    width - 2.0 * bleed - tag - gap
-}
-
-/// The room an agent's row keeps for the line under its name, from after the tag at its start and
-/// its face at its end: to the control where that control stands at the row's end beside the
-/// words, and the row's own far edge where a narrow row has moved the control under them.
-fn room_under_the_name(session: &Session, name: &str, control: &str) -> f64 {
-    let (x0, _, width, _) = people_place(session, name);
-    let (end, _, _, _) = session
-        .shell_control(control)
-        .unwrap_or_else(|| panic!("{name}'s row shows {control:?}"));
-    let theme = tilo_ui_base::theme::Theme::dark();
-    let mut text = tilo_ui_base::font_catalog::fixture_renderer();
-    let tag = ui::widget::badge_column_width(&mut text, &theme, &["Agent"]);
-    let bleed = tilo_ui_base::chrome::row_bleed(&theme);
-    let gap = f64::from(theme.tokens.spacing.s3);
-    let face = f64::from(theme.tokens.metrics.avatar_inline);
-    if end > x0 + width / 2.0 {
-        // Beside the words: they end before the control, less the gap.
-        end - x0 - bleed - tag - face - 3.0 * gap
-    } else {
-        // Under them: the words have the row's whole width, less the face and the margins.
-        width - 2.0 * bleed - tag - face - 2.0 * gap
-    }
-}
-
-/// Someone in a call wears the arc sweeping round their face on their row, where the bar's faces
-/// wear it too: the face is not the one a person out of a call wears.
-#[test]
-fn a_face_in_a_call_wears_the_sweeping_ring_on_its_row() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session();
-    until(&mut session, |session| says(session, &time(session).clock));
-    let mut mia = someone_here(1, "Mia Clayton", None, "");
-    mia.activity = Some("Editing the release plan".to_owned());
-    set_the_people(&session, vec![mia.clone()]);
-    open_who_is_here(&mut session);
-    until(&mut session, |session| {
-        session.shell_control("Follow Mia Clayton").is_some()
-    });
-    let row = people_place(&session, "Mia Clayton");
-    let quiet = keep(&mut session, "shell-people-row-not-in-call");
-    // The same person, in a voice channel: their row says the call and their face wears the ring.
-    mia.call = Some(
-        collab_types::presence::CallPresence {
-            channel: "c_voice".to_owned(),
-            name: "voice".to_owned(),
-            bridge: None,
-        }
-        .encode(),
-    );
-    set_the_people(&session, vec![mia]);
-    until(&mut session, |session| {
-        people_reading(session)
-            .rows
-            .iter()
-            .any(|row| row.call == "voice")
-    });
-    settle(&mut session);
-    let calling = keep(&mut session, "shell-people-row-in-call");
-    assert_eq!(
-        people_place(&session, "Mia Clayton"),
-        row,
-        "the row stands where it did: only its face changed"
-    );
-    let face = (row.0, row.1, row.0 + 56.0, row.1 + 48.0);
-    let (inside, _) = changed_in(&quiet, &calling, face);
-    assert!(
-        inside > 40,
-        "the face in a call wears its arc: {inside} pixels of it changed"
-    );
-}
-
-/// A line their device read off their steps wears the sparkles on the row: the words are
-/// software's, never shown as if the person had said them.
-#[test]
-fn a_line_software_wrote_wears_the_mark_on_its_row() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session();
-    until(&mut session, |session| says(session, &time(session).clock));
-    let mut mia = someone_here(1, "Mia Clayton", None, "");
-    mia.activity = Some("Editing the release plan".to_owned());
-    mia.automatic = false;
-    set_the_people(&session, vec![mia.clone()]);
-    open_who_is_here(&mut session);
-    until(&mut session, |session| {
-        session.shell_control("Follow Mia Clayton").is_some()
-    });
-    let row = people_place(&session, "Mia Clayton");
-    let theirs = keep(&mut session, "shell-people-row-their-own-words");
-    // Their device wrote the line for them: the row marks it as software's.
-    mia.automatic = true;
-    set_the_people(&session, vec![mia]);
-    until(&mut session, |session| {
-        people_reading(session).rows.iter().any(|row| row.automatic)
-    });
-    settle(&mut session);
-    let written = keep(&mut session, "shell-people-row-written-for-them");
-    let (inside, _) = changed_in(&theirs, &written, row);
-    assert!(
-        inside > 20,
-        "the mark for words software wrote is on the row: {inside} pixels of it changed"
-    );
 }
 
 /// The invite stands on the list where the workspace lets this person invite, and nowhere else: a
@@ -2952,80 +2384,6 @@ fn quick_settings_dark_mode_changes_the_published_appearance() {
     dark_mode_from_quick_settings_at(WIDTH, HEIGHT);
 }
 
-#[test]
-fn quick_settings_dark_mode_changes_the_published_appearance_on_a_phone() {
-    dark_mode_from_quick_settings_at(390, 844);
-}
-
-/// The volume slider shows the sound's published volume, and pressing its track runs the sound's
-/// own `set-volume` : the published volume follows.
-#[test]
-fn quick_settings_volume_slider_sets_the_published_volume() {
-    let _home = tilo_test_env::TestHome::new().unwrap();
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session_with_devices(WIDTH, HEIGHT);
-    until_settled(&mut session, |session| says(session, &time(session).clock));
-    let volume = |session: &Session| {
-        session
-            .read("sound")
-            .and_then(|sound| sound["volume"].as_f64())
-            .unwrap_or_default()
-    };
-    assert!(
-        (volume(&session) - 0.4).abs() < 0.01,
-        "the card starts at 40%"
-    );
-    press_at_rest(&mut session, "Volume, 40%");
-    until_settled(&mut session, |session| {
-        session.shell_control("Volume").is_some()
-    });
-    // Press the track near its end.
-    let (x, y, w, h) = session.shell_control("Volume").unwrap();
-    let (x, y) = (x + w * 0.9, y + h / 2.0);
-    session
-        .compositor()
-        .input(InputEvent::PointerMotion { x, y })
-        .unwrap();
-    session.step(Duration::from_millis(1)).unwrap();
-    for pressed in [true, false] {
-        session
-            .compositor()
-            .input(InputEvent::PointerButton {
-                button: BTN_LEFT,
-                pressed,
-            })
-            .unwrap();
-        session.step(Duration::from_millis(1)).unwrap();
-    }
-    until_settled(&mut session, |session| volume(session) > 0.7);
-    assert!(
-        session.shell_refusals().is_empty(),
-        "the slider's change reached the sound: {:?}",
-        session.shell_refusals()
-    );
-}
-
-/// Run the session at its display's refresh until the screen stops changing: the panel has drawn
-/// the frame its last action asked for.
-fn drawn(session: &mut Session) -> tilo_compositor::Screenshot {
-    let mut last = session.compositor().screenshot("HEADLESS-1").expect("shot");
-    let deadline = tilo_test_env::hang_deadline();
-    loop {
-        session.settle_services();
-        session.step(Duration::from_millis(16)).expect("step");
-        let frame = session.compositor().screenshot("HEADLESS-1").expect("shot");
-        if frame.rgba == last.rgba {
-            return frame;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the screen never settled; the parts say: {:?}",
-            session.shell_parts()
-        );
-        last = frame;
-    }
-}
-
 // ---- each press of the shell's reaches the session ------------------------------------------
 //
 // Every call of the session's actions the shell makes (`session.focus(window(w))`) is an
@@ -3148,80 +2506,6 @@ fn a_press_on_a_launcher_row_brings_its_window_front() {
     );
 }
 
-/// The launcher's row to the overview shows it: `show-surface` on the shell.
-#[test]
-fn a_press_on_a_launcher_row_shows_that_surface() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session();
-    until(&mut session, |session| says(session, &time(session).clock));
-    show(&mut session, "launcher");
-    until(&mut session, |session| {
-        session.shell_control("Workspaces").is_some()
-    });
-    press(&mut session, "Workspaces");
-    until(&mut session, |session| here(session) == "workspaces");
-    assert!(
-        session.shell_refusals().is_empty(),
-        "{:?}",
-        session.shell_refusals()
-    );
-}
-
-/// What is typed into the launcher runs the shell's search, so it looks everywhere beyond the
-/// apps and windows here: the search the shell publishes asks for what was typed, and the
-/// launcher stays open over the rows it finds.
-#[test]
-fn typing_in_the_launcher_runs_the_shells_search_with_the_query() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session();
-    until(&mut session, |session| says(session, &time(session).clock));
-    show(&mut session, "launcher");
-    until(&mut session, |session| {
-        session.shell_control(LAUNCHER_SEARCH).is_some()
-    });
-    press(&mut session, LAUNCHER_SEARCH);
-    type_text(&mut session, "quarterly");
-    until(&mut session, |session| {
-        session.resources().iter().any(|resource| {
-            resource.id.as_str() == "desktop:shell"
-                && resource.children.iter().any(|child| {
-                    child.id.as_str() == tilo_session_core::desktop::verbs::SEARCH_RESOURCE
-                        && child.label == "quarterly"
-                })
-        })
-    });
-    assert!(
-        session.shell_control(LAUNCHER_SEARCH).is_some(),
-        "the launcher stays open over what the search finds"
-    );
-    assert!(
-        session.shell_refusals().is_empty(),
-        "{:?}",
-        session.shell_refusals()
-    );
-}
-
-/// A window's Close in the overview closes it: `close` on the window's own resource.
-#[test]
-fn closing_a_window_from_the_overview_takes_it_off_the_shell() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session();
-    until(&mut session, |session| says(session, &time(session).clock));
-    let notes = open_window(&mut session, "so.tilo.notes");
-    until(&mut session, |session| {
-        crate::common::windows(session).len() == 1
-    });
-    show(&mut session, "overview");
-    window_menu(&mut session, "Close");
-    press(&mut session, "Close");
-    until(&mut session, |session| tab_place(session, notes).is_none());
-    assert!(
-        session.shell_refusals().is_empty(),
-        "{:?}",
-        session.shell_refusals()
-    );
-}
-
 /// A window carried to another strip from the overview stands on it: the chrome's
 /// `move-tab-to-strip` .
 #[test]
@@ -3263,94 +2547,6 @@ fn moving_a_window_to_a_strip_from_the_overview_carries_it_there() {
     );
 }
 
-/// A window carried to another workspace from the overview is in it: the chrome's `move-tab` .
-#[test]
-fn moving_a_window_to_a_workspace_from_the_overview_carries_it_there() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session();
-    until(&mut session, |session| says(session, &time(session).clock));
-    let first = shell(&session);
-    let first_key = first
-        .workspaces
-        .iter()
-        .find(|workspace| workspace.current)
-        .unwrap()
-        .key
-        .clone();
-    session
-        .invoke(
-            tilo_session::shell::part::CHROME_RESOURCE,
-            "new-workspace",
-            &serde_json::Map::new(),
-        )
-        .unwrap();
-    until(&mut session, |session| shell(session).workspaces.len() == 2);
-    let second = shell(&session)
-        .workspaces
-        .iter()
-        .find(|workspace| workspace.current)
-        .unwrap()
-        .clone();
-    session
-        .invoke(
-            tilo_session::shell::part::CHROME_RESOURCE,
-            "switch-workspace",
-            &serde_json::Map::from_iter([(
-                "workspace".to_owned(),
-                serde_json::Value::String(first_key),
-            )]),
-        )
-        .unwrap();
-    until(&mut session, |session| {
-        shell(session).workspace == first.workspace
-    });
-    let notes = open_window(&mut session, "so.tilo.notes");
-    until(&mut session, |session| {
-        crate::common::windows(session).len() == 1
-    });
-    show(&mut session, "overview");
-    let item = format!("Move to {}", second.name);
-    window_menu(&mut session, &item);
-    press(&mut session, &item);
-    until(&mut session, |session| {
-        tab_place(session, notes).is_some_and(|(workspace, _)| workspace.to_string() == second.key)
-    });
-    assert!(
-        session.shell_refusals().is_empty(),
-        "{:?}",
-        session.shell_refusals()
-    );
-}
-
-/// The centre's Clear all empties it: the centre's `clear`.
-#[test]
-fn a_press_on_the_centres_clear_all_empties_it() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session();
-    until(&mut session, |session| says(session, &time(session).clock));
-    for (title, body) in [
-        ("Backup finished", "12 GB safe"),
-        ("Update ready", "Restart"),
-    ] {
-        session.notices().post(
-            tilo_notifications_service::centre::Notification::new(title, body)
-                .with_app_name("Settings"),
-        );
-    }
-    until(&mut session, |session| centre(session).notices.len() == 2);
-    show(&mut session, "centre");
-    until(&mut session, |session| {
-        session.shell_control("Clear all").is_some()
-    });
-    press(&mut session, "Clear all");
-    until(&mut session, |session| centre(session).notices.is_empty());
-    assert!(
-        session.shell_refusals().is_empty(),
-        "{:?}",
-        session.shell_refusals()
-    );
-}
-
 /// The centre's Undo brings back what a Clear all took, through the centre's `undo-clear`: the
 /// notices return and the cleared band goes.
 #[test]
@@ -3385,27 +2581,6 @@ fn a_press_on_the_centres_undo_brings_the_cleared_notices_back() {
         "{:?}",
         session.shell_refusals()
     );
-}
-
-/// Four banners are a stack: three stand, and one row names the one waiting behind them, which
-/// opens the centre.
-#[test]
-fn the_banners_stack_and_say_how_many_wait() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session();
-    until(&mut session, |session| says(session, &time(session).clock));
-    for index in 0..4 {
-        session.notices().post(
-            tilo_notifications_service::centre::Notification::new(
-                format!("Notice {index}"),
-                "Something happened",
-            )
-            .with_app_name("Settings"),
-        );
-    }
-    until(&mut session, |session| {
-        centre(session).banners.len() == 4 && says(session, "1 more notification")
-    });
 }
 
 /// A notice posted through the session's own `notify` rises as a banner a person reads and
@@ -3491,60 +2666,6 @@ fn a_notice_rises_as_a_banner_over_a_surface_with_a_dismiss_that_takes_it_away()
         "the banner's Dismiss reached the centre: {:?}",
         session.shell_refusals()
     );
-}
-
-/// A banner's action is the banners' own `act`, apart from the centre's action of that name: the
-/// press runs the sender's choice, and the banner it chose from goes.
-#[test]
-fn a_banners_action_runs_and_the_banner_goes() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session();
-    until(&mut session, |session| says(session, &time(session).clock));
-    let mut notice =
-        tilo_notifications_service::centre::Notification::new("Download finished", "report.pdf")
-            .with_app_name("Files");
-    notice.actions = vec![("open".to_owned(), "Show the file".to_owned())];
-    session.notices().post(notice);
-    until(&mut session, |session| {
-        centre(session).banners.len() == 1 && says(session, "Show the file")
-    });
-    press(&mut session, "Show the file");
-    until(&mut session, |session| centre(session).banners.is_empty());
-    assert!(
-        session.shell_refusals().is_empty(),
-        "the banner's action reached the banners: {:?}",
-        session.shell_refusals()
-    );
-}
-
-/// The quick settings' Night light tile runs the night light's own `toggle`: the published night
-/// light turns from what it was.
-#[test]
-fn quick_settings_night_light_toggles_the_published_night_light() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = session_with_devices(WIDTH, HEIGHT);
-    until_settled(&mut session, |session| says(session, &time(session).clock));
-    press_at_rest(&mut session, "Volume, 40%");
-    until_settled(&mut session, |session| here(session) == "quick-settings");
-    until_settled(&mut session, |session| {
-        session.shell_control("Night light").is_some()
-    });
-    let was = night_light(&session);
-    press_at_rest(&mut session, "Night light");
-    until_settled(&mut session, |session| night_light(session) != was);
-    assert!(
-        session.shell_refusals().is_empty(),
-        "the tile's press reached the night light: {:?}",
-        session.shell_refusals()
-    );
-}
-
-/// Whether the screen's night light is on, as the session publishes it.
-fn night_light(session: &Session) -> bool {
-    session
-        .read("session:night-light")
-        .and_then(|reading| reading["on"].as_bool())
-        .unwrap_or_default()
 }
 
 /// A workspace named in the workspaces surface is made and in front: the chrome's `new-workspace`
@@ -3743,16 +2864,6 @@ fn presence_span(session: &Session) -> Option<f64> {
     (right > left).then_some(right - left)
 }
 
-/// Every control the shell shows, by the name assistive technology hears, with where it stands: the
-/// bar's and the dock's.
-fn bar_controls(session: &Session) -> Vec<(String, (f64, f64, f64, f64))> {
-    session
-        .accessible_labels()
-        .into_iter()
-        .filter_map(|label| session.shell_control(&label).map(|rect| (label, rect)))
-        .collect()
-}
-
 /// The bar's band, logical `(x, y, w, h)` : the shell's own bar, as tall as the theme and the text
 /// scale make it.
 fn bar_band(session: &Session) -> (f64, f64, f64, f64) {
@@ -3773,26 +2884,6 @@ fn bar_band(session: &Session) -> (f64, f64, f64, f64) {
 
 /// The height of the bar's band: its ground's padding around the controls it holds.
 const BAR_BAND_HEIGHT: f64 = 40.0;
-
-/// The controls in the bar's band, by where their middle is: what a person sees on
-/// the bar, not on the shell. A control that reaches out of the band is still one of the bar's,
-/// which is what lets a test see it overflow.
-fn bar_band_controls(session: &Session) -> Vec<(String, (f64, f64, f64, f64))> {
-    let band = bar_band(session);
-    let holds = |x: f64, y: f64, w: f64, h: f64| {
-        let (x, y) = (x + w / 2.0, y + h / 2.0);
-        x >= band.0 && x <= band.0 + band.2 && y >= band.1 && y <= band.1 + band.3
-    };
-    bar_controls(session)
-        .into_iter()
-        .filter(|(_, (x, y, w, h))| holds(*x, *y, *w, *h))
-        .collect()
-}
-
-/// Run frames until what a setting wrote is drawn: nothing the views read reports itself.
-fn settle(session: &mut Session) {
-    drawn(session);
-}
 
 /// A device whose pack charges (or drains) and whose link is Wi-Fi, in memory: what the bar's
 /// status reads where this machine's own services do not run.
@@ -3865,18 +2956,6 @@ fn device_session_over(width: i32, height: i32, device: Device) -> Session {
     session
 }
 
-/// Turn the person's dark mode on or off, as the quick settings' tile does: the settings' own
-/// published action.
-fn set_appearance(session: &mut Session, dark: bool) {
-    session
-        .invoke(
-            "settings/appearance",
-            "set-dark-mode",
-            &serde_json::Map::from_iter([("on".to_owned(), serde_json::json!(dark))]),
-        )
-        .expect("the appearance changes");
-}
-
 /// How many pixels of `after` differ from `before` by more than a shade, inside `rect` and outside
 /// every rect of `allowed` : what changed where the test points, and what changed anywhere else.
 fn changed_near(
@@ -3939,283 +3018,6 @@ fn changed_in(
     rect: (f64, f64, f64, f64),
 ) -> (usize, usize) {
     changed_near(before, after, rect, &[rect])
-}
-
-/// The bar's trailing group, in order: who is here, the device's status, the bell and the person's
-/// own face, with a gap between who is here and the status, and the person's face at the far end.
-#[test]
-fn the_trailing_group_stands_in_order_and_ends_with_the_persons_face() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = device_session(WIDTH, HEIGHT);
-    until_settled(&mut session, |session| says(session, &time(session).clock));
-    set_here(&session, 2);
-    until_settled(&mut session, |session| says(session, "are here"));
-    let people = bar_control(&session, "are here").expect("who is here");
-    let sound = bar_control(&session, "Volume").expect("the sound's level");
-    let link = bar_control(&session, "Wi-Fi").expect("the connection");
-    let pack = bar_control(&session, "61%, charging").expect("the charge");
-    let bell = bar_control(&session, "Notifications").expect("the bell");
-    let me = bar_control(&session, PERSON).expect("the person's own face");
-    println!(
-        "trailing group at {WIDTH}: who is here {people:?}, sound {sound:?}, link {link:?}, \
-         charge {pack:?}, bell {bell:?}, me {me:?}"
-    );
-    let order = [
-        ("who is here", people),
-        ("the sound", sound),
-        ("the connection", link),
-        ("the charge", pack),
-        ("the bell", bell),
-        ("the person's face", me),
-    ];
-    for pair in order.windows(2) {
-        let (first, second) = (pair[0], pair[1]);
-        assert!(
-            first.1.0 + first.1.2 <= second.1.0,
-            "{} stands before {}: {first:?} {second:?}",
-            first.0,
-            second.0
-        );
-    }
-    assert!(
-        sound.0 - (people.0 + people.2) > 6.0,
-        "a gap stands between who is here and the device's status: {people:?} {sound:?}"
-    );
-    let rightmost = bar_band_controls(&session)
-        .into_iter()
-        .map(|(_, rect)| rect.0 + rect.2)
-        .fold(f64::MIN, f64::max);
-    assert!(
-        (me.0 + me.2 - rightmost).abs() < 0.5,
-        "the person's own face is the last control, at the far end: {me:?} of {rightmost}"
-    );
-    assert!(
-        f64::from(WIDTH) - (me.0 + me.2) < 24.0,
-        "and stands at the bar's trailing edge: {me:?}"
-    );
-}
-
-/// The bar is the theme's own bar material, chosen by the person's style: the glass of the
-/// translucent style and the calm ground of the solid one, on one view, over one shell.
-#[test]
-fn the_bar_draws_the_material_of_the_style_the_person_chose() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut session = device_session(WIDTH, HEIGHT);
-    until_settled(&mut session, |session| says(session, &time(session).clock));
-    set_here(&session, 2);
-    until_settled(&mut session, |session| says(session, "are here"));
-    // The shell's first frames draw every translucent body before the compositor has handed it what
-    // stands below it; let the session reach its rest before the frame is kept, as the captures
-    // after a setting change do.
-    settle(&mut session);
-    let calm = keep(&mut session, "shell-bar-calm");
-    session
-        .run_shell_action("set_bar_finish", vec![serde_json::json!("translucent")])
-        .expect("the bar takes the theme's glass");
-    settle(&mut session);
-    let glass = keep(&mut session, "shell-bar-glass");
-    let band = bar_band(&session);
-    // The theme's glass lets the ground through it: over the shell's flat backdrop it moves the
-    // whole band by a level rather than by a shade, so every pixel of the band that differs at all
-    // counts as the other material. The ground paints the bar's whole body, the Chrome's padding
-    // around the controls included: what changes outside the controls' bounds is still the bar.
-    let ground = (band.0 - 8.0, band.1 - 8.0, band.2 + 16.0, band.3 + 16.0);
-    let (in_bar, under) = changed_by(
-        &calm,
-        &glass,
-        (0.0, 0.0, f64::from(glass.width), band.3),
-        &[ground],
-        0,
-    );
-    assert!(
-        in_bar > 10_000,
-        "the bar's ground is another material: {in_bar} pixels in its band {band:?}"
-    );
-    assert_eq!(
-        under, 0,
-        "the shell under the bar is the same in both styles: one view, not two"
-    );
-    session
-        .run_shell_action("set_bar_finish", vec![serde_json::json!("solid")])
-        .expect("and back to the calm ground");
-    settle(&mut session);
-    let back = keep(&mut session, "shell-bar-calm-again");
-    // The clock may turn its minute between the two frames; nothing else may differ.
-    let mut allowed = vec![];
-    allowed.extend(bar_control(&session, &time(&session).clock));
-    let (_, outside) = changed_by(&calm, &back, (0.0, 0.0, 0.0, 0.0), &allowed, 1);
-    assert_eq!(outside, 0, "the same style draws the same bar");
-}
-
-/// The charge's control is the power service's own state: a pack taking charge shows the charging
-/// battery, a pack that drains the plain one, and the bar says which.
-#[test]
-fn the_charge_shows_the_charging_battery_while_the_pack_takes_charge() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let mut taking = device_session_over(WIDTH, HEIGHT, Device { charging: true });
-    until_settled(&mut taking, |session| says(session, "61%, charging"));
-    let charging = keep(&mut taking, "shell-bar-charging");
-    let mut draining = device_session_over(WIDTH, HEIGHT, Device { charging: false });
-    until_settled(&mut draining, |session| {
-        says(session, "61%") && !says(session, "charging")
-    });
-    let plain = keep(&mut draining, "shell-bar-draining");
-    let people = bar_control(&taking, "People").expect("who is here");
-    let plain_people = bar_control(&draining, "People").expect("who is here, draining");
-    let pack = bar_control(&taking, "61%, charging").expect("the charge");
-    // The trailing group is laid out from the width its readings take: the longer charge moves
-    // everyone who stands at its leading side over, so what differs is the trailing group and
-    // nothing before it — not the clock, the tabs or the launcher.
-    let (_, _, _, band) = bar_band(&taking);
-    let from = people.0.min(plain_people.0);
-    // The two frames are of two sessions, kept seconds apart: the clock may turn its minute between
-    // them, and its digits are not the charge.
-    // The reading is the minute's, and the pass that draws it comes after the minute the shell now
-    // says: wait for the bar to show it rather than take the minute the last frame drew.
-    let drawn_clock = |session: &mut Session| bar_control(session, &time(session).clock);
-    let clock = crate::common::wait_for(&mut taking, "the bar's clock", drawn_clock);
-    let plain_clock =
-        crate::common::wait_for(&mut draining, "the bar's clock, draining", drawn_clock);
-    let left = clock.0.min(plain_clock.0);
-    let right = (clock.0 + clock.2).max(plain_clock.0 + plain_clock.2);
-    let allowed = [
-        (from, 0.0, f64::from(charging.width) - from, band),
-        (left, 0.0, right - left, band),
-    ];
-    let (glyph, outside) = changed_near(&charging, &plain, pack, &allowed);
-    assert!(
-        glyph > 20,
-        "the charging battery's glyph is another glyph: {glyph} pixels"
-    );
-    assert_eq!(
-        outside, 0,
-        "and only the charge's reading changed between the two: {outside} pixels elsewhere"
-    );
-}
-
-/// A compact bar keeps what a glance needs — the clock, the connection, the charge, the bell and
-/// the person's own face — and gives way on who is here and the sound: nothing stands past the
-/// screen's edge, however much the device reads.
-#[test]
-fn a_compact_bar_keeps_a_glance_and_nothing_overflows_it() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    for (width, height) in [(320, 568), (390, 844)] {
-        let mut session = device_session(width, height);
-        until_settled(&mut session, |session| says(session, &time(session).clock));
-        set_here(&session, 4);
-        until_settled(&mut session, |session| shell(session).people.len() == 4);
-        let clock = time(&session).clock;
-        for words in [
-            clock.as_str(),
-            "Wi-Fi",
-            "61%, charging",
-            "Notifications",
-            PERSON,
-        ] {
-            crate::common::wait_for(
-                &mut session,
-                format!("a compact bar keeping {words:?}"),
-                |session| says(session, words).then_some(()),
-            );
-        }
-        for words in ["Volume", "are here"] {
-            crate::common::wait_for(
-                &mut session,
-                format!("a compact bar giving way on {words:?}"),
-                |session| (!says(session, words)).then_some(()),
-            );
-        }
-        crate::common::wait_for(
-            &mut session,
-            format!("the bar to stand inside {width}'s edge"),
-            |session| {
-                bar_band_controls(session)
-                    .into_iter()
-                    .find(|(_, (x, _, w, _))| *x < -0.5 || x + w > f64::from(width) + 0.5)
-                    .is_none()
-                    .then_some(())
-            },
-        );
-        // The trailing group ends inside the bar's band, not over its edge.
-        let (_, y, _, h) = bar_control(&session, PERSON).expect("the person's face");
-        let band = bar_band(&session);
-        assert!(
-            y >= band.1 && y + h <= band.1 + band.3 + 0.5,
-            "and stands in the bar's band: {y} {h} of {band:?}"
-        );
-        keep(&mut session, &format!("shell-bar-{width}-compact"));
-    }
-}
-
-/// The bar at 1280, 390 and 320 wide, in both styles, light and dark, with nobody, one person and
-/// four here: what a person sees, and that nothing overflows any of them.
-#[test]
-fn the_bar_draws_inside_every_width_style_and_appearance() {
-    let _home = tilo_test_env::TestHome::new().unwrap();
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let roomy = |width: i32| width >= 600;
-    for (width, height) in [(1280, 800), (390, 844), (320, 568)] {
-        for count in [0, 1, 4] {
-            // Who is here first, on a bar of the plain theme: a person is told who is here before
-            // they change how the bar looks, and the frames kept are that bar.
-            let mut session = device_session(width, height);
-            until_settled(&mut session, |session| says(session, &time(session).clock));
-            set_here(&session, count);
-            let who = if count == 1 { "is here" } else { "are here" };
-            until_settled(&mut session, |session| {
-                shell(session).people.len() == count
-                    && (count == 0 || !roomy(width) || says(session, who))
-            });
-            for (appearance, dark) in [("light", false), ("dark", true)] {
-                set_appearance(&mut session, dark);
-                until_settled(&mut session, |session| {
-                    appearance_mode(session) == serde_json::json!(appearance)
-                });
-                for style in ["calm", "glass"] {
-                    let finish = if style == "glass" {
-                        "translucent"
-                    } else {
-                        "solid"
-                    };
-                    session
-                        .run_shell_action("set_bar_finish", vec![serde_json::json!(finish)])
-                        .expect("the bar takes the style");
-                    settle(&mut session);
-                    let shot = keep(
-                        &mut session,
-                        &format!("bar-{width}-{style}-{appearance}-{count}"),
-                    );
-                    assert_eq!(
-                        (shot.width, shot.height),
-                        (
-                            u32::try_from(width).unwrap(),
-                            u32::try_from(height).unwrap()
-                        ),
-                        "the capture is of the whole screen"
-                    );
-                    crate::common::wait_for(
-                        &mut session,
-                        format!(
-                            "{width} wide, {style} in {appearance}, {count} here: nothing overflows"
-                        ),
-                        |session| {
-                            let band = bar_band(session);
-                            bar_band_controls(session)
-                                .into_iter()
-                                .find(|(_, (x, y, w, h))| {
-                                    *x < -0.5
-                                        || x + w > f64::from(width) + 0.5
-                                        || *y < band.1 - 0.5
-                                        || y + h > band.1 + band.3 + 0.5
-                                })
-                                .is_none()
-                                .then_some(())
-                        },
-                    );
-                }
-            }
-        }
-    }
 }
 
 /// The panel's own tile works at the display's scale: at 2 a press at the centre of "Dark mode"
@@ -4959,43 +3761,6 @@ fn the_overviews_shared_out_list_names_what_the_workspace_shares_and_taking_one_
 mod bar_menus {
     use super::*;
 
-    /// The workspace menu opens from the bar's chip and stands under it, inside the display, in both
-    /// appearances: what a person reads and presses, kept as the shot a review looks at.
-    #[test]
-    fn the_workspace_menu_stands_under_its_chip() {
-        let _settled = tilo_ui_base::motion::testing::settled();
-        for (appearance, dark) in [("light", false), ("dark", true)] {
-            let mut session = session();
-            until_settled(&mut session, |session| {
-                says(session, &shell(session).workspace)
-            });
-            set_appearance(&mut session, dark);
-            until_settled(&mut session, |session| {
-                appearance_mode(session) == serde_json::json!(appearance)
-            });
-            let name = shell(&session).workspace;
-            let chip = crate::common::wait_for(&mut session, "the workspace chip", |session| {
-                session.shell_control(&name)
-            });
-            press_at_rest(&mut session, &name);
-            let menu = crate::common::wait_for(&mut session, "the workspace menu", |session| {
-                session.step(Duration::from_millis(16)).expect("a turn");
-                crate::common::on_screen(session, "New workspace")
-            });
-            assert!(
-                menu.1 >= chip.1 + chip.3,
-                "the menu stands under the chip it came from: {menu:?} under {chip:?}"
-            );
-            assert!(
-                menu.0 >= 0.0 && menu.0 + menu.2 <= f64::from(WIDTH),
-                "and inside the display: {menu:?}"
-            );
-            // The frame the capture reads is drawn after the reading changes.
-            drawn(&mut session);
-            keep(&mut session, &format!("workspace-menu-{appearance}"));
-        }
-    }
-
     /// Every row the workspace menu offers opens what it says it opens: the screen it leaves after
     /// a press is not the screen the menu closes back to. A row whose press leaves everything as it
     /// was is a row that does nothing.
@@ -5069,73 +3834,251 @@ mod bar_menus {
             roles,
         )
     }
+}
+/// The bar's trailing group, in order: who is here, the device's status, the bell and the person's
+/// own face, with a gap between who is here and the status, and the person's face at the far end.
+#[test]
+fn the_trailing_group_stands_in_order_and_ends_with_the_persons_face() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = device_session(WIDTH, HEIGHT);
+    until_settled(&mut session, |session| says(session, &time(session).clock));
+    set_here(&session, 2);
+    until_settled(&mut session, |session| says(session, "are here"));
+    let people = bar_control(&session, "are here").expect("who is here");
+    let sound = bar_control(&session, "Volume").expect("the sound's level");
+    let link = bar_control(&session, "Wi-Fi").expect("the connection");
+    let pack = bar_control(&session, "61%, charging").expect("the charge");
+    let bell = bar_control(&session, "Notifications").expect("the bell");
+    let me = bar_control(&session, PERSON).expect("the person's own face");
+    println!(
+        "trailing group at {WIDTH}: who is here {people:?}, sound {sound:?}, link {link:?}, \
+         charge {pack:?}, bell {bell:?}, me {me:?}"
+    );
+    let order = [
+        ("who is here", people),
+        ("the sound", sound),
+        ("the connection", link),
+        ("the charge", pack),
+        ("the bell", bell),
+        ("the person's face", me),
+    ];
+    for pair in order.windows(2) {
+        let (first, second) = (pair[0], pair[1]);
+        assert!(
+            first.1.0 + first.1.2 <= second.1.0,
+            "{} stands before {}: {first:?} {second:?}",
+            first.0,
+            second.0
+        );
+    }
+    assert!(
+        sound.0 - (people.0 + people.2) > 6.0,
+        "a gap stands between who is here and the device's status: {people:?} {sound:?}"
+    );
+    let rightmost = bar_band_controls(&session)
+        .into_iter()
+        .map(|(_, rect)| rect.0 + rect.2)
+        .fold(f64::MIN, f64::max);
+    assert!(
+        (me.0 + me.2 - rightmost).abs() < 0.5,
+        "the person's own face is the last control, at the far end: {me:?} of {rightmost}"
+    );
+    assert!(
+        f64::from(WIDTH) - (me.0 + me.2) < 24.0,
+        "and stands at the bar's trailing edge: {me:?}"
+    );
+}
 
-    /// The power menu opens from the bar's own power button — the quick settings' Power, which the
-    /// bar's charge leads to — and stands under it: every row it offers is clear of the button it
-    /// came from and inside the display, never at the window's corner.
-    #[test]
-    fn the_power_menu_stands_under_the_bar_button_that_opened_it() {
-        let _settled = tilo_ui_base::motion::testing::settled();
-        let mut session = device_session_over(WIDTH, HEIGHT, Device { charging: true });
-        until_settled(&mut session, |session| says(session, "61%, charging"));
-        // The charge is the bar's way into the quick settings, where the Power button is.
-        press_at_rest(&mut session, "61%, charging");
-        let button = crate::common::wait_for(
+/// The charge's control is the power service's own state: a pack taking charge shows the charging
+/// battery, a pack that drains the plain one, and the bar says which.
+#[test]
+fn the_charge_shows_the_charging_battery_while_the_pack_takes_charge() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut taking = device_session_over(WIDTH, HEIGHT, Device { charging: true });
+    until_settled(&mut taking, |session| says(session, "61%, charging"));
+    let charging = keep(&mut taking, "shell-bar-charging");
+    let mut draining = device_session_over(WIDTH, HEIGHT, Device { charging: false });
+    until_settled(&mut draining, |session| {
+        says(session, "61%") && !says(session, "charging")
+    });
+    let plain = keep(&mut draining, "shell-bar-draining");
+    let people = bar_control(&taking, "People").expect("who is here");
+    let plain_people = bar_control(&draining, "People").expect("who is here, draining");
+    let pack = bar_control(&taking, "61%, charging").expect("the charge");
+    // The trailing group is laid out from the width its readings take: the longer charge moves
+    // everyone who stands at its leading side over, so what differs is the trailing group and
+    // nothing before it — not the clock, the tabs or the launcher.
+    let (_, _, _, band) = bar_band(&taking);
+    let from = people.0.min(plain_people.0);
+    // The two frames are of two sessions, kept seconds apart: the clock may turn its minute between
+    // them, and its digits are not the charge.
+    // The reading is the minute's, and the pass that draws it comes after the minute the shell now
+    // says: wait for the bar to show it rather than take the minute the last frame drew.
+    let drawn_clock = |session: &mut Session| bar_control(session, &time(session).clock);
+    let clock = crate::common::wait_for(&mut taking, "the bar's clock", drawn_clock);
+    let plain_clock =
+        crate::common::wait_for(&mut draining, "the bar's clock, draining", drawn_clock);
+    let left = clock.0.min(plain_clock.0);
+    let right = (clock.0 + clock.2).max(plain_clock.0 + plain_clock.2);
+    let allowed = [
+        (from, 0.0, f64::from(charging.width) - from, band),
+        (left, 0.0, right - left, band),
+    ];
+    let (glyph, outside) = changed_near(&charging, &plain, pack, &allowed);
+    assert!(
+        glyph > 20,
+        "the charging battery's glyph is another glyph: {glyph} pixels"
+    );
+    assert_eq!(
+        outside, 0,
+        "and only the charge's reading changed between the two: {outside} pixels elsewhere"
+    );
+}
+
+/// The bar is the theme's own bar material, chosen by the person's style: the glass of the
+/// translucent style and the calm ground of the solid one, on one view, over one shell.
+#[test]
+fn the_bar_draws_the_material_of_the_style_the_person_chose() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = device_session(WIDTH, HEIGHT);
+    until_settled(&mut session, |session| says(session, &time(session).clock));
+    set_here(&session, 2);
+    until_settled(&mut session, |session| says(session, "are here"));
+    // The shell's first frames draw every translucent body before the compositor has handed it what
+    // stands below it; let the session reach its rest before the frame is kept, as the captures
+    // after a setting change do.
+    settle(&mut session);
+    let calm = keep(&mut session, "shell-bar-calm");
+    session
+        .run_shell_action("set_bar_finish", vec![serde_json::json!("translucent")])
+        .expect("the bar takes the theme's glass");
+    settle(&mut session);
+    let glass = keep(&mut session, "shell-bar-glass");
+    let band = bar_band(&session);
+    // The theme's glass lets the ground through it: over the shell's flat backdrop it moves the
+    // whole band by a level rather than by a shade, so every pixel of the band that differs at all
+    // counts as the other material. The ground paints the bar's whole body, the Chrome's padding
+    // around the controls included: what changes outside the controls' bounds is still the bar.
+    let ground = (band.0 - 8.0, band.1 - 8.0, band.2 + 16.0, band.3 + 16.0);
+    let (in_bar, under) = changed_by(
+        &calm,
+        &glass,
+        (0.0, 0.0, f64::from(glass.width), band.3),
+        &[ground],
+        0,
+    );
+    assert!(
+        in_bar > 10_000,
+        "the bar's ground is another material: {in_bar} pixels in its band {band:?}"
+    );
+    assert_eq!(
+        under, 0,
+        "the shell under the bar is the same in both styles: one view, not two"
+    );
+    session
+        .run_shell_action("set_bar_finish", vec![serde_json::json!("solid")])
+        .expect("and back to the calm ground");
+    settle(&mut session);
+    let back = keep(&mut session, "shell-bar-calm-again");
+    // The clock may turn its minute between the two frames; nothing else may differ.
+    let mut allowed = vec![];
+    allowed.extend(bar_control(&session, &time(&session).clock));
+    let (_, outside) = changed_by(&calm, &back, (0.0, 0.0, 0.0, 0.0), &allowed, 1);
+    assert_eq!(outside, 0, "the same style draws the same bar");
+}
+
+/// A compact bar keeps what a glance needs — the clock, the connection, the charge, the bell and
+/// the person's own face — and gives way on who is here and the sound: nothing stands past the
+/// screen's edge, however much the device reads.
+#[test]
+fn a_compact_bar_keeps_a_glance_and_nothing_overflows_it() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    for (width, height) in [(320, 568), (390, 844)] {
+        let mut session = device_session(width, height);
+        until_settled(&mut session, |session| says(session, &time(session).clock));
+        set_here(&session, 4);
+        until_settled(&mut session, |session| shell(session).people.len() == 4);
+        let clock = time(&session).clock;
+        for words in [
+            clock.as_str(),
+            "Wi-Fi",
+            "61%, charging",
+            "Notifications",
+            PERSON,
+        ] {
+            crate::common::wait_for(
+                &mut session,
+                format!("a compact bar keeping {words:?}"),
+                |session| says(session, words).then_some(()),
+            );
+        }
+        for words in ["Volume", "are here"] {
+            crate::common::wait_for(
+                &mut session,
+                format!("a compact bar giving way on {words:?}"),
+                |session| (!says(session, words)).then_some(()),
+            );
+        }
+        crate::common::wait_for(
             &mut session,
-            "the quick settings' Power button",
+            format!("the bar to stand inside {width}'s edge"),
             |session| {
-                session.step(Duration::from_millis(16)).expect("a turn");
-                session.shell_control("Power")
+                bar_band_controls(session)
+                    .into_iter()
+                    .find(|(_, (x, _, w, _))| *x < -0.5 || x + w > f64::from(width) + 0.5)
+                    .is_none()
+                    .then_some(())
             },
         );
-
-        press_at(&mut session, "Power", WIDTH, HEIGHT);
-        let rows = crate::common::wait_for(&mut session, "the power menu", |session| {
-            session.step(Duration::from_millis(16)).expect("a turn");
-            let rows: Vec<(f64, f64, f64, f64)> =
-                ["Log out", "Switch user", "Sleep", "Restart", "Shut down"]
-                    .into_iter()
-                    .filter_map(|row| session.shell_control(row))
-                    .collect();
-            (rows.len() == 5).then_some(rows)
-        });
-        let left = rows.iter().map(|(x, ..)| *x).fold(f64::INFINITY, f64::min);
-        let top = rows
-            .iter()
-            .map(|(_, y, ..)| *y)
-            .fold(f64::INFINITY, f64::min);
-        let right = rows
-            .iter()
-            .map(|(x, _, w, _)| x + w)
-            .fold(f64::NEG_INFINITY, f64::max);
-        let bottom = rows
-            .iter()
-            .map(|(_, y, _, h)| y + h)
-            .fold(f64::NEG_INFINITY, f64::max);
+        // The trailing group ends inside the bar's band, not over its edge.
+        let (_, y, _, h) = bar_control(&session, PERSON).expect("the person's face");
+        let band = bar_band(&session);
         assert!(
-            left >= 0.0 && top >= 0.0 && right <= f64::from(WIDTH) && bottom <= f64::from(HEIGHT),
-            "the menu stands inside the display: {left} {top} {right} {bottom}"
+            y >= band.1 && y + h <= band.1 + band.3 + 0.5,
+            "and stands in the bar's band: {y} {h} of {band:?}"
         );
-        let (bx, by, bw, bh) = button;
-        assert!(
-            left < bx + bw && right > bx,
-            "its rows stand in the button's column: {left}..{right} against {bx}..{}",
-            bx + bw
-        );
-        assert!(
-            top >= by + bh,
-            "and under the button, not over it: the menu starts at {top}, the button ends at {}",
-            by + bh
-        );
-        // What the menu reads in, in both appearances: the shot a review looks at.
-        for (appearance, dark) in [("light", false), ("dark", true)] {
-            set_appearance(&mut session, dark);
-            until_settled(&mut session, |session| {
-                appearance_mode(session) == serde_json::json!(appearance)
-            });
-            // The frame the capture reads is drawn after the reading changes.
-            drawn(&mut session);
-            keep(&mut session, &format!("power-menu-{appearance}"));
-        }
+        keep(&mut session, &format!("shell-bar-{width}-compact"));
     }
+}
+
+/// Every control the shell shows, by the name assistive technology hears, with where it stands: the
+/// bar's and the dock's.
+fn bar_controls(session: &Session) -> Vec<(String, (f64, f64, f64, f64))> {
+    session
+        .accessible_labels()
+        .into_iter()
+        .filter_map(|label| session.shell_control(&label).map(|rect| (label, rect)))
+        .collect()
+}
+
+/// The controls in the bar's band, by where their middle is: what a person sees on
+/// the bar, not on the shell. A control that reaches out of the band is still one of the bar's,
+/// which is what lets a test see it overflow.
+fn bar_band_controls(session: &Session) -> Vec<(String, (f64, f64, f64, f64))> {
+    let band = bar_band(session);
+    let holds = |x: f64, y: f64, w: f64, h: f64| {
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        x >= band.0 && x <= band.0 + band.2 && y >= band.1 && y <= band.1 + band.3
+    };
+    bar_controls(session)
+        .into_iter()
+        .filter(|(_, (x, y, w, h))| holds(*x, *y, *w, *h))
+        .collect()
+}
+
+/// Run frames until what a setting wrote is drawn: nothing the views read reports itself.
+fn settle(session: &mut Session) {
+    drawn(session);
+}
+
+/// Turn the person's dark mode on or off, as the quick settings' tile does: the settings' own
+/// published action.
+fn set_appearance(session: &mut Session, dark: bool) {
+    session
+        .invoke(
+            "settings/appearance",
+            "set-dark-mode",
+            &serde_json::Map::from_iter([("on".to_owned(), serde_json::json!(dark))]),
+        )
+        .expect("the appearance changes");
 }

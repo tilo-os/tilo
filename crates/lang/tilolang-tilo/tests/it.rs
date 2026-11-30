@@ -172,6 +172,7 @@ mod shell_menus;
 mod shell_power_hold;
 mod shell_settles;
 mod shell_staged;
+mod shell_switcher;
 mod shell_tab_fade;
 mod shell_workspace_settings;
 mod shortcuts_draft;
