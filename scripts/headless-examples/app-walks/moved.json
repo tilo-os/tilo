@@ -525,7 +525,7 @@
   },
   "so.tilo.terminal tilo.ui.control#activate": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#restart",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:325"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_shell_that_could_not_start_says_why_and_runs_again_where_it_can"
   },
   "so.tilo.tube tube.library#open-creator": {
     "to": "so.tilo.tube tl.so.tilo.tube.Channel#open",
@@ -696,29 +696,29 @@
   },
   "so.tilo.terminal terminal.session#activate-window": {
     "to": "so.tilo.terminal tl.so.tilo.terminal#activate-window",
-    "test": "crates/lang/tilolang-process/tests/process.rs:775"
+    "test": "crates/lang/tilolang-process/tests/process.rs::the_instance_answers_what_every_app_is_asked_on_its_connection"
   },
   "so.tilo.terminal terminal.session#apply": {
     "to": "tilo.invocations workspace.invocations#resolve",
-    "test": "crates/core/remote-actions/tests/asked_resolve.rs:370"
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
   },
   "so.tilo.terminal terminal.session#checkpoint": {
     "to": "so.tilo.activity activity.window#checkpoint",
-    "test": "crates/sdk/tilo-app/src/framework/root/tests.rs:55"
+    "test": "crates/core/resource-store/tests/it.rs::a_restore_to_a_checkpoint_brings_back_what_stood_then_and_is_undone_as_one_step"
   },
   "so.tilo.terminal terminal.session#claim-pane": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#attach",
     "description": "a window attaches to its session, which keeps where its shell runs",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:305"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_session_this_device_still_runs_is_rejoined_and_one_elsewhere_is_only_shown"
   },
   "so.tilo.terminal terminal.session#clear": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#clear",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:407"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::the_grids_menu_drives_the_shell"
   },
   "so.tilo.terminal terminal.session#copy-selection": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#copy_visible",
     "description": "Ctrl+Shift+C and the grid's context menu copy the selection; the window copies what it shows",
-    "test": "crates/ui/ui-core/src/widget/terminal_tests.rs:282"
+    "test": "crates/ui/ui-core/src/widget/terminal_tests.rs::a_terminal_draws_and_drives_the_session_the_window_hands_in"
   },
   "so.tilo.terminal terminal.session#copy-visible": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#copy_visible",
@@ -730,7 +730,7 @@
   },
   "so.tilo.terminal terminal.session#diff": {
     "to": "so.tilo.activity activity.window#diff",
-    "test": "crates/sdk/tilo-app/src/framework/root/tests.rs:57"
+    "test": "crates/lang/tilolang-tilo/tests/activity.rs::a_range_compares_the_workspace_either_side_of_it"
   },
   "so.tilo.terminal terminal.session#field-edit": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Terminal#set_copy_on_select",
@@ -743,21 +743,21 @@
   },
   "so.tilo.terminal terminal.session#group": {
     "to": "tilo.invocations workspace.invocations#resolve",
-    "test": "crates/core/remote-actions/tests/asked_resolve.rs:370"
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
   },
   "so.tilo.terminal terminal.session#history": {
     "to": "so.tilo.terminal tl.so.tilo.terminal#history",
-    "test": "crates/core/collab-types/src/history/verbs.rs:2077"
+    "test": "crates/core/collab-types/src/history/verbs.rs::history_reads_leave_out_bookkeeping_and_leave_open_edits_alone"
   },
   "so.tilo.terminal terminal.session#history-live": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#recall",
     "description": "Up recalls the person's own history, newest first",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:375"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::up_recalls_the_persons_own_command_lines_newest_first"
   },
   "so.tilo.terminal terminal.session#history-top": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#recall",
     "description": "Up recalls the person's own history, newest first",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:375"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::up_recalls_the_persons_own_command_lines_newest_first"
   },
   "so.tilo.terminal terminal.session#inspect-editor": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#inspect_editor",
@@ -765,66 +765,66 @@
   },
   "so.tilo.terminal terminal.session#inspect-session": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#inspect_session",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:305"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::opening_a_window_opens_the_shell_where_its_session_runs"
   },
   "so.tilo.terminal terminal.session#interrupt": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#interrupt",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:407"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_held_command_offers_its_card_and_cancels_at_the_prompt"
   },
   "so.tilo.terminal terminal.session#open": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#attach",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:305"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_session_this_device_still_runs_is_rejoined_and_one_elsewhere_is_only_shown"
   },
   "so.tilo.terminal terminal.session#open-in": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#open_in",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:341"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_window_says_where_it_runs_and_opens_there"
   },
   "so.tilo.terminal terminal.session#open-link": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#open_link",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:554"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::only_a_plain_public_web_address_opens_from_the_output"
   },
   "so.tilo.terminal terminal.session#open-terminal": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Terminal#open_terminal",
-    "test": "crates/os/daemon/tests/language/hosted_terminal_fresh_tab.rs:53"
+    "test": "crates/os/daemon/tests/language/hosted_terminal_fresh_tab.rs::a_members_terminal_on_a_fresh_tab_gets_its_shell"
   },
   "so.tilo.terminal terminal.session#outline": {
     "to": "so.tilo.session desktop.window#read",
-    "test": "crates/desktop/session/src/window_share/tests.rs:973"
+    "test": "crates/desktop/session/src/window_share/tests.rs::a_window_the_session_does_not_run_is_read_and_pictured"
   },
   "so.tilo.terminal terminal.session#paste": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#paste",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:407"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::the_grids_menu_drives_the_shell"
   },
   "so.tilo.terminal terminal.session#paste-primary": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#paste",
     "description": "a middle click pastes the primary selection in the grid",
-    "test": "crates/ui/ui-core/src/widget/terminal_tests.rs:282"
+    "test": "crates/ui/ui-core/src/widget/terminal_tests.rs::a_terminal_draws_and_drives_the_session_the_window_hands_in"
   },
   "so.tilo.terminal terminal.session#read": {
     "to": "so.tilo.terminal tl.so.tilo.terminal#read",
-    "test": "crates/lang/tilolang-process/tests/process.rs:774"
+    "test": "crates/lang/tilolang-process/tests/process.rs::the_instance_answers_what_every_app_is_asked_on_its_connection"
   },
   "so.tilo.terminal terminal.session#read-screen": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#read_screen",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:305"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_window_says_where_it_runs_and_opens_there"
   },
   "so.tilo.terminal terminal.session#record-command": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Terminal#record_command",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:595"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_run_is_recorded_under_its_id_once"
   },
   "so.tilo.terminal terminal.session#record-relay-session": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#open_shell",
     "description": "a session keeps its relay session when its shell opens",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:325"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_carried_session_reopens_on_its_relay_or_fresh_when_it_is_gone"
   },
   "so.tilo.terminal terminal.session#record-target": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#open_in",
     "description": "moving a session records where it runs",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:341"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_window_says_where_it_runs_and_opens_there"
   },
   "so.tilo.terminal terminal.session#redo": {
     "to": "so.tilo.terminal tl.so.tilo.terminal#redo",
-    "test": "crates/lang/tilolang-process/tests/process.rs:732"
+    "test": "crates/lang/tilolang-process/tests/process.rs::what_a_window_or_the_broker_asks_runs_as_a_step_that_undo_takes_back"
   },
   "so.tilo.terminal terminal.session#rename-environment": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#rename_environment",
@@ -832,7 +832,7 @@
   },
   "so.tilo.terminal terminal.session#render": {
     "to": "so.tilo.session desktop.window#look",
-    "test": "crates/desktop/session/src/window_share/tests.rs:987"
+    "test": "crates/desktop/session/src/window_share/tests.rs::a_window_the_session_does_not_run_is_read_and_pictured"
   },
   "so.tilo.terminal terminal.session#replace-editor-selection": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#replace_editor_selection",
@@ -840,40 +840,40 @@
   },
   "so.tilo.terminal terminal.session#rerun": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#rerun",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:407"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_finished_run_is_kept_and_its_failing_test_runs_again"
   },
   "so.tilo.terminal terminal.session#rerun-test": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#rerun_test",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:407"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_finished_run_is_kept_and_its_failing_test_runs_again"
   },
   "so.tilo.terminal terminal.session#restart": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#restart",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:325"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::a_shell_that_could_not_start_says_why_and_runs_again_where_it_can"
   },
   "so.tilo.terminal terminal.session#restore": {
     "to": "so.tilo.history workspace.activity#restore",
-    "test": "crates/desktop/session/src/activity.rs:1876"
+    "test": "crates/desktop/session/src/activity.rs::a_restore_from_the_history_writes_the_shell_back"
   },
   "so.tilo.terminal terminal.session#restore-reviewed": {
     "to": "so.tilo.activity activity.window#restore-reviewed",
-    "test": "crates/sdk/tilo-app/src/framework/root/tests.rs:53"
+    "test": "crates/core/resource-store/tests/it.rs::a_drafted_restore_refuses_a_stale_review_and_answers_one_that_already_stands"
   },
   "so.tilo.terminal terminal.session#review-restore": {
     "to": "so.tilo.activity activity.window#review-restore",
-    "test": "crates/sdk/tilo-app/src/framework/root/tests.rs:54"
+    "test": "crates/core/resource-store/tests/it.rs::a_drafted_restore_sees_the_resources_nested_in_what_it_restores"
   },
   "so.tilo.terminal terminal.session#run": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Terminal#run",
-    "test": "crates/os/daemon/tests/language/agent_terminal.rs:17"
+    "test": "crates/os/daemon/tests/language/agent_terminal.rs::an_agent_runs_a_command_in_its_workspace_in_one_step"
   },
   "so.tilo.terminal terminal.session#select-all": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#copy_visible",
     "description": "the grid selects by drag and Ctrl+Shift+A; the window copies what it shows",
-    "test": "crates/ui/ui-core/src/widget/terminal_tests.rs:282"
+    "test": "crates/ui/ui-core/src/widget/terminal_tests.rs::a_terminal_draws_and_drives_the_session_the_window_hands_in"
   },
   "so.tilo.terminal terminal.session#send": {
     "to": "so.tilo.terminal tl.so.tilo.terminal.Session#send",
-    "test": "crates/lang/tilolang-tilo/tests/terminal.rs:407"
+    "test": "crates/lang/tilolang-tilo/tests/terminal.rs::the_grids_menu_drives_the_shell"
   },
   "so.tilo.terminal terminal.session#share-link": {
     "to": "so.tilo.terminal tl.so.tilo.terminal#share-link",
@@ -885,7 +885,7 @@
   },
   "so.tilo.terminal terminal.session#undo": {
     "to": "so.tilo.terminal tl.so.tilo.terminal#undo",
-    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs:130"
+    "test": "crates/lang/tilolang-process/tests/window/hosted/history_undo.rs::undo_named_from_a_view_takes_back_that_step"
   },
   "so.tilo.messages tilo.messages#back": {
     "to": "so.tilo.messages tl.so.tilo.messages.Messages#back",
