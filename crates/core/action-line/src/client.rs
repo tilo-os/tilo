@@ -354,6 +354,38 @@ impl LineClient {
         }
     }
 
+    /// How `id` stands, asked of the other end without blocking: with `wait` (milliseconds, and
+    /// how far the caller saw it get), held there until it moves past that or the wait passes.
+    ///
+    /// # Errors
+    /// The connection ended, or the other end answered something else.
+    pub fn looked(
+        &self,
+        caller: &Caller,
+        id: InvocationId,
+        wait: Option<(u32, UpdateMark)>,
+    ) -> Pending<Answered<Option<InvocationState>>> {
+        let correlation = self.correlation();
+        let this = self.clone();
+        self.ask_in(
+            Key::Correlation(correlation),
+            RemoteActionMessage::Observe {
+                correlation,
+                invocation: id,
+                wait_ms: wait.map(|(wait, _)| wait),
+                seen: wait.map(|(_, seen)| seen),
+            },
+            caller.workspace(),
+        )
+        .map(move |answer| match answer? {
+            RemoteActionMessage::Update { state, .. } => {
+                this.saw(state.as_ref());
+                Ok(state)
+            }
+            other => Err(unexpected(&other)),
+        })
+    }
+
     fn saw(&self, state: Option<&InvocationState>) {
         if let Some(state) = state {
             self.0

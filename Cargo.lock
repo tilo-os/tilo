@@ -15051,12 +15051,15 @@ name = "tilo-action-line-serve"
 version = "0.1.0"
 dependencies = [
  "blake3",
+ "rustix 1.1.6",
  "serde_json",
  "tilo-action-calls",
  "tilo-action-line",
  "tilo-actions",
+ "tilo-clock",
  "tilo-lock",
  "tilo-test-env",
+ "tokio",
  "tracing",
  "workspace-hack",
 ]
