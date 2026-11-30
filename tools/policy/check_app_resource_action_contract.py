@@ -7,8 +7,7 @@ application-model consumer: it surveys peer resources and invokes their action
 descriptors. A compute package (a ``service`` whose ``cli`` entrypoint a
 compute worker runs for another app's action) publishes nothing either: the
 action is the requesting app's. Source rules reject bespoke command buses and
-applications without an OS-visible surface; the runtime ``--native-audit``
-verifies the live accessibility/resource/control inventory.
+applications without an OS-visible surface.
 """
 
 from __future__ import annotations

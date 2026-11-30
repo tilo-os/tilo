@@ -402,17 +402,7 @@ def run_render(ctx: RunContext) -> list[record.Record]:
     call([sys.executable, "scripts/perf/render_bench.py", "timing", ctx.bins["ui-perf"],
           "--env-json", ctx.env_json, "--out", ctx.dir, "--records", records],
          ctx.dir / "bench.log", ctx.repo)
-    opening = ctx.dir / "framework-open.log"
-    call([ctx.bins["framework-scaling"], "5000,50000", "open"], opening, ctx.repo)
-    scrolling = ctx.dir / "framework-scroll.log"
-    call([ctx.bins["framework-scaling"], "5000", "scroll"], scrolling, ctx.repo)
-    focusing = ctx.dir / "framework-focus.log"
-    call([ctx.bins["framework-scaling"], "500,1000,2500", "focus"], focusing, ctx.repo)
-    measured = (record.read(records)
-                + adapters.framework_open([opening.read_text(encoding="utf-8", errors="replace")], ctx.env)
-                + adapters.framework_scroll([scrolling.read_text(encoding="utf-8", errors="replace")], ctx.env)
-                + adapters.framework_focus([focusing.read_text(encoding="utf-8", errors="replace")], ctx.env))
-    return measured
+    return record.read(records)
 
 
 def run_fs(ctx: RunContext) -> list[record.Record]:
@@ -444,11 +434,8 @@ GROUPS: dict[str, Group] = {group.name: group for group in (
           {"session": "target/release/tilo-session", "tilo-runtime": "target/release/tilo-runtime"},
           {}, {}, run_agent),
     Group("render", "release", "lavapipe",
-          (("cargo", "build", "--locked", "--release", "-p", "ui-examples", "--example", "ui-perf"),
-           ("cargo", "build", "--locked", "--release", "-p", "tilo-app", "--features", "test-support",
-            "--example", "framework-scaling")),
-          {"ui-perf": "target/release/examples/ui-perf",
-           "framework-scaling": "target/release/examples/framework-scaling"},
+          (("cargo", "build", "--locked", "--release", "-p", "ui-examples", "--example", "ui-perf"),),
+          {"ui-perf": "target/release/examples/ui-perf"},
           {}, {}, run_render),
     Group("fs", "dev", "none", (),
           {}, {"performance_timing": (("cargo", "test", "--locked", "-p", "tilo-fs", "--test",

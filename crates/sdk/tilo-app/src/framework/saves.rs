@@ -626,59 +626,59 @@ mod window_tests {
 
     /// Bring the window's save status to `at`, as its wake there would,
     /// then run a frame.
-    fn frame_at(app: &mut HeadlessApp<DraftApp>, at: Instant) {
-        app.harness()
-            .with_widget_mut(|root: &mut crate::framework::root::ResourceRoot| {
-                crate::framework::root::RootModel::save_indicator_mut(root).follow(at);
-            })
-            .unwrap();
+    fn frame_at(app: &mut ui_app::headless::Driver, at: Instant) {
+        app.with_widget_mut(|root: &mut crate::framework::root::ResourceRoot| {
+            crate::framework::root::RootModel::save_indicator_mut(root).follow(at);
+        })
+        .unwrap();
         app.settle();
     }
 
     #[test]
     fn a_window_is_silent_until_a_save_stalls_then_offers_try_again_when_it_fails() {
         tilo_ui_base::i18n::I18nManager::init("en-US");
-        let mut app = HeadlessApp::<DraftApp>::new().unwrap();
-        app.settle();
-        assert_eq!(bar(), None, "a stored record says nothing");
+        crate::framework::testing::drive_live_frames::<DraftApp, _>((800, 600), |app| {
+            app.settle();
+            assert_eq!(bar(), None, "a stored record says nothing");
 
-        saves().saving();
-        let t0 = tilo_process_services::time::now();
-        let after = |secs| t0.checked_add(Duration::from_secs(secs)).unwrap();
-        frame_at(&mut app, t0);
-        frame_at(&mut app, after(9));
-        assert_eq!(bar(), None, "nothing while a save may still land");
+            saves().saving();
+            let t0 = tilo_process_services::time::now();
+            let after = |secs| t0.checked_add(Duration::from_secs(secs)).unwrap();
+            frame_at(app, t0);
+            frame_at(app, after(9));
+            assert_eq!(bar(), None, "nothing while a save may still land");
 
-        frame_at(&mut app, after(10));
-        assert_eq!(
-            bar(),
-            Some(("Couldn't save yet. Retrying…".to_owned(), None)),
-            "the stall speaks at ten seconds"
-        );
-        assert!(saves().take_retry(), "and asks the app to save again");
+            frame_at(app, after(10));
+            assert_eq!(
+                bar(),
+                Some(("Couldn't save yet. Retrying…".to_owned(), None)),
+                "the stall speaks at ten seconds"
+            );
+            assert!(saves().take_retry(), "and asks the app to save again");
 
-        saves().failed("The disk is full");
-        frame_at(&mut app, after(11));
-        let held = Some((
-            "Save failed: The disk is full".to_owned(),
-            Some("Try again".to_owned()),
-        ));
-        assert_eq!(bar(), held, "a failure is said with Try again");
-        frame_at(&mut app, after(600));
-        assert_eq!(bar(), held, "and held while it stands");
-        app.harness()
-            .press_window_part(ui_app::window_toolbar::ToolbarEvent::Action {
+            saves().failed("The disk is full");
+            frame_at(app, after(11));
+            let held = Some((
+                "Save failed: The disk is full".to_owned(),
+                Some("Try again".to_owned()),
+            ));
+            assert_eq!(bar(), held, "a failure is said with Try again");
+            frame_at(app, after(600));
+            assert_eq!(bar(), held, "and held while it stands");
+            app.press_window_part(ui_app::window_toolbar::ToolbarEvent::Action {
                 id: ui_app::SAVE_RETRY_ACTION.to_owned(),
             });
-        app.settle();
-        assert!(saves().take_retry(), "Try again reaches the app");
+            app.settle();
+            assert!(saves().take_retry(), "Try again reaches the app");
 
-        saves().saved();
-        frame_at(&mut app, after(601));
-        assert_eq!(
-            bar(),
-            Some(("Saved".to_owned(), None)),
-            "the save that ends a failure says so once; the failure is gone"
-        );
+            saves().saved();
+            frame_at(app, after(601));
+            assert_eq!(
+                bar(),
+                Some(("Saved".to_owned(), None)),
+                "the save that ends a failure says so once; the failure is gone"
+            );
+        })
+        .unwrap();
     }
 }

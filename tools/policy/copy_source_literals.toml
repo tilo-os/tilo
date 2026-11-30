@@ -14,24 +14,9 @@
 # An entry that no longer matches anything fails the check.
 
 [[allow]]
-file = "tilo-app/src/framework/root/facts.rs"
-text = "What this holds as a compact summary of plain values (names, times, counts, text), to check it against a request or compare two versions. With version, the facts as of that version."
-reason = "What the facts tool answers an agent, never shown in a window."
-
-[[allow]]
-file = "tilo-app/src/framework/root.rs"
-text = "Show this item."
-reason = "What the show tool does, told to an agent."
-
-[[allow]]
 file = "tilo-app/src/runner/presentation.rs"
 text = "See the app's window as a picture: answers with the image and the revision of the document it shows. With an anchor, shows that item first."
 reason = "What the screenshot tool answers an agent."
-
-[[allow]]
-file = "tilo-app/src/framework/chain/reading.rs"
-text = "What this holds as typed data: the items of its parts, the newest part first, a page at \\\n         a time with `cursor` passing on where a page ended, each as its collection holds it \\\n         (`{id, value}`, the value kept to the fields asked for in `fields`), only the items \\\n         `where` holds of; an item's own content when the read is of that item, by its id."
-reason = "What a chain's read answers an agent: what the item of a part holds, and how the parts page."
 
 [[allow]]
 file = "tilo-ui/src/widget/replaced_tripwire.rs"

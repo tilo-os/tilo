@@ -1569,8 +1569,6 @@ readers = [
   # Android packaging copies the standalone font catalog out of the SDK.
   "crates/lang/tilo-app-builder/src/android.rs",
   "crates/lang/tilo-app-builder/src/resource_kinds.rs",
-  # The window surface binds the actions collab-types declares.
-  "crates/lang/tilo-app-builder/src/surface.rs",
 ]
 
 [[cargo]]

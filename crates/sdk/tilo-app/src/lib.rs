@@ -1,10 +1,9 @@
 //! The Tilo application SDK.
 //!
-//! The golden path is [`framework`]: declare a resource type and its actions
-//! with [`tilo_resource`], write views against a [`framework::ViewCx`], and
-//! [`framework::run`] provides storage, sync, collaboration, history, undo,
-//! permissions, the action palette, the agent and script API, and search.
-//! The CRDT engine is not part of that surface.
+//! [`framework`] is the window root every app runs in: a record kept in the
+//! app's workspace, a view over it ([`framework::ViewCx`]) and the window
+//! around that view, run with [`framework::run`]. Apps themselves are written
+//! in tilolang, or as Rust components the tilolang host runs.
 //!
 //! The rendering toolkit is re-exported unchanged for widgets, custom
 //! surfaces and the imperative escape hatches.
@@ -99,13 +98,13 @@ pub use tilo_ui_map as map;
 
 /// The host's raw operation protocol stays the toolkit's: this empty module
 /// takes the place of `tilo_ui_base::host_operation` in the glob above, so an app
-/// cannot name the protocol through the facade. Tests deliver operations with
-/// [`framework::HostDelivery`]; the framework reaches `ui_app` directly.
+/// cannot name the protocol through the facade; the framework reaches `ui_app`
+/// directly.
 #[doc(hidden)]
 pub mod host_operation {}
 
-/// The app framework: a workspace's records, their views, and the chains
-/// kept beside them, read and written by every app that opens them.
+/// The window root every app runs in: a record of the app's workspace, the
+/// view over it and the window around that view.
 pub mod framework;
 /// Record trees the framework builds at runtime from what a type cannot
 /// spell in its declaration: settings sections' setters, an app's
@@ -260,11 +259,6 @@ pub use collab_types::app_actions;
 pub use tilo_workspace_agent;
 pub use tilo_workspace_emoji;
 
-/// References to what apps keep ([`tilo_reference::ResourceRef`]), which
-/// [`framework::ViewCx::reference`] shows and opens, re-exported so an app
-/// names them without a dependency of its own.
-pub use tilo_reference;
-
 /// The role a member holds in a workspace, which an app's tests open it as.
 pub use tilo_action_policy::Role;
 
@@ -279,7 +273,6 @@ pub use registry_types as registry;
 /// JSON values for action arguments, component props and native-input
 /// snapshots, re-exported so an app needs no dependency of its own.
 pub use serde_json;
-mod copy_catalogue;
 /// A view written in the app language, shown where an app places it.
 pub mod written_view;
 /// Files on every target: capability-scoped directories on Linux and macOS,
@@ -301,14 +294,9 @@ pub mod advanced {
 pub mod prelude {
     #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
     pub use crate::framework::run;
-    #[cfg(all(not(target_arch = "wasm32"), any(test, feature = "test-support")))]
-    pub use crate::framework::testing::HeadlessApp;
     pub use crate::framework::{
-        ActionControl, Actions, Bindable, Command, Dispatcher, Each, EditsText, EffectCx,
-        EffectStatus, Effected, Fixture, Form, Jobs, LaunchInput, Live, LiveRow, PersonKind,
-        PersonResource, Query, ReadFailure, ResourceApp, ResourceSelection, ResourceSurface,
-        Resources, RunMode, SeedCx, Setting, Submit, SurfaceCx, TextControl, ViewCx,
-        WorkspaceResource,
+        LaunchInput, Live, ResourceApp, ResourceSelection, ResourceSurface, RunMode, Setting,
+        ViewCx,
     };
     pub use tilo_resource::{
         self, ActionCx, ActionDecl, ActionKind, Atom, Collection, Counter, Delta, Demand, Edit,

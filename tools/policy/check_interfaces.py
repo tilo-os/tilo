@@ -7,8 +7,7 @@ Tilo has seven interfaces between separately updated parts: app and shell
 (``app-keeper``), host CLI and guest daemon (``vm``) and the store's package
 formats (``package``). Each one has a single version
 number in the code and a committed schema, ``interface.toml`` in the crate
-that owns the number, written from the code the way ``tilolang surface``
-writes an app's ``surface.toml``. Two sides speak to each other only when
+that owns the number, written from the code. Two sides speak to each other only when
 their numbers are equal (docs/architecture/compatibility.md); there is no
 negotiation and no code for an older number, except the runtime interface,
 which the image serves from an ``oldest`` number to its current one so an app

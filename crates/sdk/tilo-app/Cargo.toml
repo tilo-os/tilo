@@ -64,8 +64,6 @@ dx12-shader-cache = ["tilo-runner-native?/dx12-shader-cache"]
 [dependencies]
 tilo-process-services = { version = "0.1.0", path = "../tilo-process-services", default-features = false }
 collaboration = { package = "tilo-collaboration", version = "0.1.0", path = "../../core/collaboration" }
-# Who wrote a change, as its history says.
-tilo-doc = { version = "0.1.0", path = "../tilo-doc" }
 tilo-member-types.workspace = true
 # The role a member holds in a workspace, which an app names and its tests open it as.
 tilo-action-policy = { version = "0.1.0", path = "../../core/action-policy" }
@@ -98,27 +96,17 @@ tilo-ui-search = { version = "0.1.0", path = "../../ui/ui-search" }
 tilo-ui-file-picker = { version = "0.1.0", path = "../../ui/ui-file-picker" }
 tilo-ui-nav = { version = "0.1.0", path = "../../ui/ui-nav" }
 tilo-ui-map = { version = "0.1.0", path = "../../ui/ui-map" }
-# Whose each app's records are, as the fleet's manifests declare (`[resources] own`).
-# The workspace's tree record, which a window that lists its folder's changes in History
-# opens for them.
-fs-protocol = { package = "tilo-fs-protocol", version = "0.1.0", path = "../../core/fs-protocol" }
 # The resource layer the framework binds views to; re-exported so the
 # `#[resource]` and `#[derive(Model)]` expansions resolve through the prelude.
 tilo-resource = { version = "0.1.0", path = "../../core/tilo-resource" }
 tilo-actions = { version = "0.1.0", path = "../../core/actions", features = ["answer-reads"] }
-tilo-action-services = { version = "0.1.0", path = "../../core/action-services" }
 # The spelling of a conversation's record id, shared with the workspace's own
 # record list.
 collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../../core/collab-types" }
-# The link grammar `share-link` renders.
-tilo-reference = { version = "0.1.0", path = "../../core/reference" }
-tilo-history = { version = "0.1.0", path = "../tilo-history" }
 # The workspace's own emoji and its agents, which every window opens and
 # offers its views.
 tilo-workspace-agent = { version = "0.1.0", path = "../tilo-workspace-agent" }
 tilo-workspace-emoji = { version = "0.1.0", path = "../../core/tilo-workspace-emoji" }
-# The default search provider over a resource's entries.
-tilo-search = { version = "0.1.0", path = "../../platform/search" }
 # Merging a member's change in tests, the way sync does.
 tilo-automerge.workspace = true
 automerge.workspace = true
@@ -133,11 +121,6 @@ tracing.workspace = true
 # the native build below adds its directory store for `render`.
 tilo-content = { version = "0.1.0", path = "../../core/content", default-features = false }
 
-# Per-input cost against resource size; reads the framework's phase profiler.
-[[example]]
-name = "framework-scaling"
-required-features = ["test-support"]
-
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # `render` stores the picture it answers with.
 tilo-content = { version = "0.1.0", path = "../../core/content" }
@@ -149,13 +132,9 @@ tilo-runner-native = { version = "0.1.0", path = "../runner-native", default-fea
 
 [dev-dependencies]
 tilo-actions = { path = "../../core/actions", features = ["test-support"] }
-# What answers a client's calls to a provider a test serves it, as the runner installs it.
-tilo-action-calls = { path = "../../core/action-calls", features = ["answer-reads"] }
 # The tests use the test tools behind `test-support`.
 tilo-app = { path = ".", features = ["test-support"] }
 tilo-test-env = { path = "../../../tools/test-env" }
-# The workspace a chain test's devices keep their records in.
-uuid.workspace = true
 
 [lints]
 workspace = true

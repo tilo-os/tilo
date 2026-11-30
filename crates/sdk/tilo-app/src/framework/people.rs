@@ -15,18 +15,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use tilo_resource::{ActionKey, Binds, Resource};
 use tilo_ui_base::LocalState;
-use tilo_ui_base::icons::Icon;
 use tilo_ui_base::presence::PresenceCtx;
 use tilo_ui_base::tokens::PresenceHue;
-use tilo_ui_base::{widget::Element, widget::Tone};
 use ui_app::peniko::Color;
-use ui_app::widget::arrange::Stack as Arranged;
+use ui_app::widget::Chip;
 use ui_app::widget::mention_picker::MentionCandidate;
-use ui_app::{widget::Button, widget::ButtonRole, widget::Chip};
 
-use super::ViewCx;
 use tilo_resource::MemberId;
 
 /// The names the workspace gives the members of the window's workspace: its members' resource,
@@ -302,156 +297,6 @@ impl People {
                 .map(|(id, name)| (id.clone(), (*name).to_owned())),
         );
         people
-    }
-}
-
-impl<R: Resource, T: 'static> ViewCx<R, T> {
-    /// A chip showing whom the resource assigns (`read`, as the view shows them) — their avatar and
-    /// name, or `nobody` while it names no one — that opens the workspace's
-    /// people and agents, each with their avatar, and invokes `action` with
-    /// the value the record stores for the one picked (`None` for nobody).
-    /// `value_of` is how the record names a member, `None` leaving one out;
-    /// `label` names the control for assistive technology. Built again as the
-    /// member list changes, so it offers whom the workspace names now, and as the
-    /// record's value changes, so the chip follows an assignment made
-    /// anywhere.
-    pub fn person_picker<B: Binds<R, Option<String>> + Clone>(
-        &self,
-        id: &'static str,
-        label: String,
-        nobody: String,
-        value_of: impl Fn(&MentionCandidate) -> Option<String> + 'static,
-        read: impl Fn(&T) -> Option<Actor> + 'static,
-        action: B,
-    ) -> Element {
-        let people = self.people();
-        let revision = people.revision();
-        let label = Rc::new(label);
-        let nobody = Rc::new(nobody);
-        let value_of = Rc::new(value_of);
-        let read = Rc::new(read);
-        self.switch(&revision, move |cx, _| {
-            let members = people.members();
-            let held = {
-                let read = Rc::clone(&read);
-                cx.value(move |state: &T| read(state))
-            };
-            let (label, nobody, value_of) =
-                (Rc::clone(&label), Rc::clone(&nobody), Rc::clone(&value_of));
-            let held_action = action.clone();
-            cx.switch(&held, move |cx, who| {
-                let mut choices = Arranged::stack();
-                choices = choices.push(cx.person_choice(
-                    &format!("{id}-none"),
-                    &nobody,
-                    None,
-                    None,
-                    held_action.clone(),
-                ));
-                for member in &members {
-                    let Some(value) = value_of(member) else {
-                        continue;
-                    };
-                    let kind = match member.id {
-                        MemberId::Person(_) => "person",
-                        MemberId::Agent { .. } => "agent",
-                        MemberId::Bot(_) => "bot",
-                    };
-                    choices = choices.push(cx.person_choice(
-                        &format!("{id}-{kind}-{}", member.id.id()),
-                        &member.name,
-                        Some(value),
-                        Some(tilo_ui_base::component::Person {
-                            identity: tilo_actions::Actor::Member(member.id.clone()),
-                            name: member.name.clone(),
-                            hue: member.hue,
-                            picture: None,
-                        }),
-                        held_action.clone(),
-                    ));
-                }
-                let (name, agent, chip) = match &who {
-                    Some(who) => (
-                        who.name.clone(),
-                        who.agent(),
-                        Button::new(id, &who.name)
-                            .with_avatar(who.person())
-                            .showing_choice(),
-                    ),
-                    None => (
-                        nobody.to_string(),
-                        false,
-                        Button::new(id, nobody.as_str())
-                            .with_icon(Icon::User)
-                            .with_placeholder()
-                            .showing_choice(),
-                    ),
-                };
-                // What a reader hears keeps the kind in words: the agent mark beside the name is
-                // not something a screen reader can see.
-                let spoken = if agent {
-                    ui_app::history_source::agent_spoken_label(&name)
-                } else {
-                    name
-                };
-                let chip = chip.with_accessible_name(&format!("{label}: {spoken}"));
-                let chip = if agent { chip.tone(Tone::Info) } else { chip };
-                Box::new(chip.with_popover(choices)) as Element
-            })
-        })
-    }
-
-    /// One person the picker offers: their face and name, invoking `action`
-    /// with `value` when they are pressed.
-    fn person_choice<B: Binds<R, Option<String>>>(
-        &self,
-        id: &str,
-        label: &str,
-        value: Option<String>,
-        face: Option<tilo_ui_base::component::Person>,
-        action: B,
-    ) -> Element {
-        let agent = face
-            .as_ref()
-            .and_then(|who| who.identity.member_id())
-            .is_some_and(MemberId::is_agent);
-        let mut button = Button::new(id, label).role(ButtonRole::Plain);
-        button = match face {
-            Some(who) => button.with_avatar(who),
-            None => button.with_icon(Icon::User).with_placeholder(),
-        };
-        if agent {
-            button = button.tone(Tone::Info);
-        }
-        let binding = self.actions().binding(Chosen {
-            binds: action,
-            value,
-        });
-        match binding {
-            Some(binding) => Box::new(button.on_action(binding)),
-            None => Box::new(button.with_enabled(false)),
-        }
-    }
-}
-
-/// [`Binds`] for a button that names one value of an action taking an optional
-/// one: the picker's choices.
-struct Chosen<B> {
-    binds: B,
-    value: Option<String>,
-}
-
-impl<R: Resource, B: Binds<R, Option<String>>> Binds<R, ()> for Chosen<B> {
-    fn action_id(&self) -> &'static str {
-        self.binds.action_id()
-    }
-
-    fn action_key(&self) -> ActionKey {
-        self.binds.action_key()
-    }
-
-    fn arguments(&self, (): ()) -> Result<serde_json::Map<String, serde_json::Value>, String> {
-        self.binds.arguments(self.value.clone())
     }
 }
 

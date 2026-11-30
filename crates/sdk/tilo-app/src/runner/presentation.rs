@@ -32,7 +32,7 @@ pub(crate) struct Presentation {
 impl Presentation {
     pub(crate) fn new<R: Resource>(cx: &ViewCx<R>) -> Self {
         Self {
-            store: cx.content(),
+            store: cx.run.content(),
             drawn_theme: None,
             render_text: None,
             past: None,
@@ -185,7 +185,7 @@ impl Presentation {
                 &bounds,
             );
             draw(past, bounds, &mut scene, transform, &theme)?;
-            crate::framework::history::version_name(&heads)
+            ui_app::history_source::verbs::version_name(&heads)
         } else {
             let transform = Affine::translate((-rect.x0, -rect.y0)).then_scale(scale);
             scene.fill(

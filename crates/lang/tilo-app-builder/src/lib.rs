@@ -33,7 +33,6 @@ mod resource_kinds;
 pub mod size;
 pub mod sources;
 pub mod standalone;
-pub mod surface;
 pub mod targets;
 pub mod tilo;
 

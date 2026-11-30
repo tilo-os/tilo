@@ -1140,20 +1140,12 @@ evidence = ["/target/slides-presenting-shots/**"]
 timeout_secs = 3600
 default = false
 
-# Every app's committed surface.toml against its code, on every change: an
-# app's types, its actions and its stored fields are what the SDK's generated
-# types, the OS's view of an app that is not running and another device's
-# reading of its records are built from, so a surface behind its code is a
-# wrong answer everywhere. One build of the whole application set, then each
-# binary prints what it publishes, so a surface kept beside generated code cannot drift.
-# Each app also commits its catalogue entry beside itself (`fleet.json`, for a
+# Each app commits its catalogue entry beside itself (`fleet.json`, for a
 # tilolang package read from its own declaration), which is what search, the
 # Store and the SDK know an app by while it is not installed; the entry is
 # compared here, so the fleet the fleet-catalogue crate gathers from them at build
 # time is what the apps declare. That crate refuses two apps claiming one id.
-# Each binary is run in a network namespace of its own (`isolation`), so
-# a report cannot wait on a network: what it publishes is what its code holds.
-# A gate of main beside `check` (`gate`): a surface the committed files no longer match refuses
+# A gate of main beside `check` (`gate`): an entry the committed files no longer match refuses
 # every push that reaches the apps reading it, so a head that left one stale is told to its pusher
 # at once.
 [[check]]
@@ -1162,8 +1154,8 @@ requires = ["arch=any"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 isolation = "nested"
 gate = true
-run = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- surfaces\ncargo run --locked --quiet -p tilolang-cli --bin tilolang -- describe --fleet --check\npython3 -I tools/apps/generate_default_apps.py --check\n"
-fix = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- surfaces --write\ncargo run --locked --quiet -p tilolang-cli --bin tilolang -- describe --fleet --write\npython3 -I tools/apps/generate_default_apps.py\n"
+run = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- describe --fleet --check\npython3 -I tools/apps/generate_default_apps.py --check\n"
+fix = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- describe --fleet --write\npython3 -I tools/apps/generate_default_apps.py\n"
 env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 
 # The device's published surface, crates/desktop/device-surfaces/device-surface.json, against
@@ -1451,18 +1443,6 @@ run = "bash tools/ci/test-vendored-crates.sh"
 # so it needs cargo's network; t turns it off where it hands a job the state's crates.
 env = { CARGO_NET_OFFLINE = "false" }
 
-[[check]]
-name = "certify"
-egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "cargo run --locked -p tilolang-cli --bin tilolang -- certify --workspace"
-env = { TILO_REQUIRE_GPU = "1", TILO_CERTIFY_SURFACES = "/target/certify/surfaces" }
-outputs = ["/target/certify/surfaces/**"]
-on = ["schedule:0 3 * * *", "dispatch"]
-heavy = true
-
-# The SDKs' types and the API's OpenAPI description, written from the tree by `tilo sdk gen`
-# (tools/ci/sdk-gen.sh). They are built, never committed: the SDKs' suites, their release and the
-# reference pages read them from here, in an image with no Rust toolchain.
 [[check]]
 name = "sdk-gen"
 requires = ["arch=any"]
@@ -2147,14 +2127,6 @@ name = "nightly-arm64-examples"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "export TILO_TEST_ASSET_CACHE=$CARGO_TARGET_DIR/test-assets\nbash tools/test-env.sh cargo test --workspace --examples --locked\n"
 env = { VK_DRIVER_FILES = "/usr/share/vulkan/icd.d/lvp_icd.aarch64.json" }
-requires = ["arch=arm64"]
-on = ["schedule:0 3 * * *", "dispatch"]
-
-[[check]]
-name = "nightly-arm64-certify"
-egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "export TILO_TEST_ASSET_CACHE=$CARGO_TARGET_DIR/test-assets\ncargo run --locked -p tilolang-cli --bin tilolang -- certify --workspace\n"
-env = { VK_DRIVER_FILES = "/usr/share/vulkan/icd.d/lvp_icd.aarch64.json", TILO_REQUIRE_GPU = "1" }
 requires = ["arch=arm64"]
 on = ["schedule:0 3 * * *", "dispatch"]
 

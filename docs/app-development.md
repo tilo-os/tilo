@@ -220,8 +220,8 @@ fn a_refused_action_changes_nothing() {
 ```
 
 `Replica::new().as_author("ada")` gives each replica an author for merge and
-undo tests, and `HeadlessApp::<App>::new()` runs the real app headlessly so a test
-can press controls by id and read the published actions. Prefer semantic
+undo tests, and an app walk (`t test app-walk/apps/NAME`) runs the real app in a
+headless session, pressing controls by id and reading the published actions. Prefer semantic
 assertions (roles, names, state) over pixels. In the Tilo checkout:
 
 ```sh

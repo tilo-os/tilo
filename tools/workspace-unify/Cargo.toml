@@ -1043,7 +1043,6 @@ doc = false
 "tilo-app-module" = { path = "../../crates/lang/tilo-app-module", default-features = false, features = [] }
 "tilo-app-package" = { path = "../../crates/core/tilo-app-package", default-features = false, features = [] }
 "tilo-app-registry" = { path = "../../crates/core/app-registry", default-features = false, features = [] }
-"tilo-app-test-host" = { path = "../../crates/sdk/tilo-app-test-host", default-features = false, features = [] }
 "tilo-app-window" = { path = "../../crates/sdk/tilo-app-window", default-features = false, features = [] }
 "tilo-appearance" = { path = "../../crates/platform/tilo-appearance", default-features = false, features = ["host-portals"] }
 "tilo-archive" = { path = "../../crates/engines/tilo-archive", default-features = false, features = [] }
@@ -3564,7 +3563,6 @@ doc = false
 "tilo-app-module" = { path = "../../crates/lang/tilo-app-module", default-features = false, features = [] }
 "tilo-app-package" = { path = "../../crates/core/tilo-app-package", default-features = false, features = [] }
 "tilo-app-registry" = { path = "../../crates/core/app-registry", default-features = false, features = [] }
-"tilo-app-test-host" = { path = "../../crates/sdk/tilo-app-test-host", default-features = false, features = [] }
 "tilo-app-window" = { path = "../../crates/sdk/tilo-app-window", default-features = false, features = [] }
 "tilo-appearance" = { path = "../../crates/platform/tilo-appearance", default-features = false, features = ["host-portals"] }
 "tilo-archive" = { path = "../../crates/engines/tilo-archive", default-features = false, features = [] }

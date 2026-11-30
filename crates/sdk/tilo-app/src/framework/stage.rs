@@ -21,13 +21,12 @@
 //! toolkit's `Widget::has_pending_visual_work`.
 //!
 //! [`stage`] is the whole capture after the fixture: the launcher calls it
-//! for `--shots`, and [`HeadlessApp::capture`](super::headless::HeadlessApp::capture)
+//! for `--shots`, and a capture
 //! composes the same frame in a test.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-use tilo_resource::Resource;
 use ui_app::headless::Driver;
 use ui_app::launch::LaunchError;
 
@@ -132,58 +131,35 @@ pub fn stage<A: ResourceApp>(
     driver: &mut Driver,
     scenario: Option<&str>,
 ) -> Result<(), LaunchError> {
-    let actions = A::scenario(scenario)
-        .into_iter()
-        .map(|invoke| match invoke.refusal() {
-            Some(refusal) => Err(refusal.to_owned()),
-            None => Ok((invoke.id, invoke.arguments)),
-        })
-        .collect();
     stage_with(
         driver,
         scenario,
         &Staging {
             title: super::app::hooks::<A>().title(),
-            kind: <A::Resource as Resource>::KIND,
             stage_root,
             input: A::scenario_input,
         },
-        actions,
     )
 }
 
-/// The members the root the driver hosts shows once its views
-/// staged `scenario`; `None` when it hosts no root.
-fn stage_root(driver: &mut Driver, scenario: Option<&str>) -> Option<Members> {
+/// Let the root the driver hosts stage `scenario` in its views; `None`
+/// when it hosts no root.
+fn stage_root(driver: &mut Driver, scenario: Option<&str>) -> Option<()> {
     driver.with_widget_mut(|root: &mut ResourceRoot| root.stage(scenario))
 }
 
-/// The members a staged capture shows, as the presence frames their
-/// windows would send.
-type Members = Vec<(
-    String,
-    tilo_ui_base::presence::PresenceKey,
-    collab_types::presence::PresencePayload,
-)>;
-
-/// A scenario action's id and arguments.
-type ScenarioAction = (&'static str, serde_json::Map<String, serde_json::Value>);
-
-/// What staging reads of an app besides its scenario's actions.
+/// What staging reads of an app.
 struct Staging {
     title: &'static str,
-    kind: &'static str,
-    stage_root: fn(&mut Driver, Option<&str>) -> Option<Members>,
+    stage_root: fn(&mut Driver, Option<&str>) -> Option<()>,
     input: fn(Option<&str>, &mut Driver) -> Result<(), String>,
 }
 
-/// [`stage`], once the scenario's actions are built: each its id and
-/// arguments, or why it does not bind.
+/// [`stage`], over what staging reads of the app.
 fn stage_with(
     driver: &mut Driver,
     scenario: Option<&str>,
     app: &Staging,
-    actions: Vec<Result<ScenarioAction, String>>,
 ) -> Result<(), LaunchError> {
     let title = app.title;
     if driver.component_instance_id().is_none() {
@@ -191,28 +167,9 @@ fn stage_with(
             "{title} is not hosted here"
         )));
     }
-    // A scenario's actions are the app's own fixture, declared in code, not a
-    // request from a person or an agent: they are applied as confirmed, so a
-    // scenario that replaces a whole project stages without a prompt.
-    for action in actions {
-        let (id, arguments) = action.map_err(LaunchError::Operation)?;
-        driver
-            .call_confirmed(&tilo_actions::ActionAddress::new(app.kind, id), arguments)
-            .map_err(|error| LaunchError::Operation(error.to_string()))?;
-    }
     driver.relayout();
-    let members = (app.stage_root)(driver, scenario)
+    (app.stage_root)(driver, scenario)
         .ok_or_else(|| LaunchError::Operation(format!("{title} is not hosted here")))?;
-    if !members.is_empty() {
-        driver.update_presence(|presence| {
-            for (name, key, payload) in members {
-                let user = tilo_ui_base::permissions::MemberId::person(name.clone());
-                presence.set_display_name(user.clone(), name);
-                presence.apply_remote_presence(user, key, payload);
-            }
-            true
-        });
-    }
     // The surfaces stage on this sync; the input meets the staged scene.
     driver.relayout();
     (app.input)(scenario, driver).map_err(|error| {
@@ -271,33 +228,4 @@ fn settle_bound() -> tilo_process_services::time::Duration {
         })
         .filter(|millis| *millis > 0)
         .map_or(SETTLE, tilo_process_services::time::Duration::from_millis)
-}
-
-/// How long each of `frames` frames of `A`'s capture of `scenario` takes to
-/// sync, lay out and draw, after one frame that warms the text caches: what
-/// a `--bench` command reports. Where no native runner is linked (a browser
-/// page) there is no headless capture to time.
-pub fn time_frames<A: ResourceApp>(
-    scenario: Option<&str>,
-    frames: usize,
-) -> Result<Vec<tilo_process_services::time::Duration>, String> {
-    #[cfg(tilo_native_runner)]
-    {
-        let mut app = super::headless::HeadlessApp::<A>::capture(scenario)
-            .map_err(|error| error.to_string())?;
-        let driver = app.harness();
-        driver.relayout();
-        Ok((0..frames)
-            .map(|_| {
-                let start = tilo_process_services::time::now();
-                driver.relayout();
-                start.elapsed()
-            })
-            .collect())
-    }
-    #[cfg(not(tilo_native_runner))]
-    {
-        let _ = (scenario, frames);
-        Err("timing frames needs the native runner's headless capture".into())
-    }
 }

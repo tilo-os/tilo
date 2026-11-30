@@ -105,17 +105,14 @@ The same action frames reach workspace agents through the certified
 collaboration channel. Do not add a
 second app-specific automation protocol.
 
-Validate one app or the graphical workspace:
+Validate an app:
 
 ```bash
 tilolang check apps/my-app
-tilolang certify apps/my-app
-tilolang certify . --workspace
 ```
 
-`check` includes structural validation, app-local formatting and Clippy, tests,
-runtime certification and audited scenarios. `certify` runs the focused
-production-root native audit. Direct `ui-core` dependencies, unbound controls,
+`check` includes structural validation, app-local formatting and Clippy, tests
+and audited scenarios. Direct `ui-core` dependencies, unbound controls,
 stale bindings, missing semantics, and invalid or unhandled operations are
 certification failures. The SDK exposes direct CRDT field controls as searchable
 actions and records their mutations in shared history.

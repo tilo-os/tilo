@@ -28,37 +28,6 @@ Each adapter reads what a benchmark already prints and emits records through
   (refresh intervals in the run that showed no new frame).
   `scripts/perf/device_latency_bench.py` (the reference-hardware job) calls it
   for `hw.workspace_switch.*`.
-- `framework-open LOG...`: the `FRAMEWORK-OPEN tasks=<n> samples_ms=<a,b,...>
-  allocations=<x> heap_per_task=<y>` lines of
-  `crates/sdk/tilo-app/examples/framework-scaling.rs`, one per list
-  size: opening a framework app over a record holding `n` items, to its first
-  laid-out frame. Each size becomes `render.framework_open.ms.<size>` (every
-  open is a sample), `.allocations.<size>` and `.heap_per_item.<size>` (one
-  sample per run), with sizes written `5k`, `50k`.
-- `framework-scroll LOG...`: the `FRAMEWORK-SCROLL tasks=<n> step=<px>
-  copying=<bool> pixels_p50=<x> pixels_max=<y> copied_p50=<z> whole=<w>
-  frames=<f> cpu_ms=<c> gpu_ms=<g> gpu_full_ms=<h> differing=<d>` lines of
-  the same example's `scroll` mode: a long list scrolled frame by frame,
-  each frame presented as a window that copies what a scroll keeps on screen
-  presents it. The line with copies and a whole-pixel step becomes, per
-  size, `render.framework_scroll.pixels.<size>` (pixels one frame repaints,
-  p50), `.whole_frames.<size>` (frames repainted whole), `.cpu_ms.<size>`
-  (one scroll frame on the CPU, p50) and `.raster_ms.<size>` (presenting it
-  on the GPU, copies included, p50), one sample per run. A run whose
-  presented pixels differ from a full render fails. `FRAMEWORK-SCROLL-HOSTED`
-  lines are the same list shown in a region of a host's scene, as the shell
-  shows an in-process app: its line with copies and a whole-pixel step
-  becomes `render.framework_scroll.hosted_pixels.<size>` and
-  `.hosted_whole_frames.<size>`. `FRAMEWORK-SCROLL-PEER` lines are the
-  window scrolled with a member's pointer resting over the list:
-  `render.framework_scroll.peer_pixels.<size>` and `.peer_whole_frames.<size>`.
-- `framework-focus LOG...`: the `FRAMEWORK-FOCUS tasks=<n> add_ms=<a,...>
-  recompute_ms=<b,...> native_ms=<c,...>` lines of the same example's `focus`
-  mode: the keyboard focus order of a window over `n` items (about four
-  widgets per item). Each size becomes `render.framework_focus.add_item_ms.<size>`
-  (an agent call adding one item, end to end), `.recompute_ms.<size>` (one
-  focus-order recomputation inside it) and `.native_recompute_ms.<size>` (one
-  recomputation of the live window's order); every timing is a sample.
 - `server-load REPORT_JSON`: the server load bench's `server-load.json`
   (`crates/core/tilo-runtime/examples/server_load`). Each KPI it measured
   becomes `<kpi>.n<members>`, one sample per measured minute (fan-out
@@ -70,9 +39,6 @@ Usage:
     python3 tools/perf/adapters.py fs-check --env-json env.json run-*.log >> results.jsonl
     python3 tools/perf/adapters.py tapp-sizes --env-json env.json entries.json >> results.jsonl
     python3 tools/perf/adapters.py runtime-sizes --env-json env.json runtime.json >> results.jsonl
-    python3 tools/perf/adapters.py framework-open --env-json env.json framework-open.log >> results.jsonl
-    python3 tools/perf/adapters.py framework-scroll --env-json env.json framework-scroll.log >> results.jsonl
-    python3 tools/perf/adapters.py framework-focus --env-json env.json framework-focus.log >> results.jsonl
     python3 tools/perf/adapters.py server-load --env-json env.json server-load.json >> results.jsonl
 
 An adapter that finds nothing to record fails: a benchmark whose output format
@@ -84,7 +50,6 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import re
 import sys
 import tomllib
 from pathlib import Path
@@ -213,134 +178,6 @@ def workspace_switch(samples: list[dict[str, int]], env: dict[str, Any],
             for name, (unit, values) in series.items()]
 
 
-FRAMEWORK_OPEN_LINE = re.compile(
-    r"^FRAMEWORK-OPEN tasks=(?P<tasks>[0-9]+) samples_ms=(?P<samples>[0-9.]+(?:,[0-9.]+)*) "
-    r"allocations=(?P<allocations>[0-9]+) heap_per_task=(?P<heap>[0-9]+)$")
-
-
-def framework_open_size(tasks: int) -> str:
-    """`5k` for 5000 tasks, `250` for 250: the KPI id's size suffix."""
-    return f"{tasks // 1000}k" if tasks >= 1000 and tasks % 1000 == 0 else str(tasks)
-
-
-def framework_open(logs: list[str], env: dict[str, Any]) -> list[record.Record]:
-    """Records for one or more runs of the framework-scaling example's open."""
-    samples: dict[str, list[float]] = {}
-    units: dict[str, str] = {}
-    for log in logs:
-        lines = [match for line in log.splitlines() if (match := FRAMEWORK_OPEN_LINE.match(line.strip()))]
-        if not lines:
-            raise ValueError("no `FRAMEWORK-OPEN` line: did framework-scaling run to the end?")
-        for line in lines:
-            size = framework_open_size(int(line["tasks"]))
-            measured = {
-                (f"render.framework_open.ms.{size}", "ms"): [float(value) for value in line["samples"].split(",")],
-                (f"render.framework_open.allocations.{size}", "count"): [float(line["allocations"])],
-                (f"render.framework_open.heap_per_item.{size}", "bytes"): [float(line["heap"])],
-            }
-            for (kpi, unit), values in measured.items():
-                samples.setdefault(kpi, []).extend(values)
-                units[kpi] = unit
-    if not logs:
-        raise ValueError("no framework-scaling logs")
-    meta = {**env.get("meta", {}), "runs": str(len(logs))}
-    base = {name: value for name, value in env.items() if name != "meta"}
-    return [record.from_samples(kpi, units[kpi], values, meta=meta, **base) for kpi, values in samples.items()]
-
-
-FRAMEWORK_FOCUS_LINE = re.compile(
-    r"^FRAMEWORK-FOCUS tasks=(?P<tasks>[0-9]+) add_ms=(?P<add>[0-9.]+(?:,[0-9.]+)*) "
-    r"recompute_ms=(?P<recompute>[0-9.]+(?:,[0-9.]+)*) native_ms=(?P<native>[0-9.]+(?:,[0-9.]+)*)$")
-
-
-def framework_focus(logs: list[str], env: dict[str, Any]) -> list[record.Record]:
-    """Records for one or more runs of the framework-scaling example's focus mode."""
-    samples: dict[str, list[float]] = {}
-    for log in logs:
-        lines = [match for line in log.splitlines() if (match := FRAMEWORK_FOCUS_LINE.match(line.strip()))]
-        if not lines:
-            raise ValueError("no `FRAMEWORK-FOCUS` line: did framework-scaling run to the end?")
-        for line in lines:
-            size = framework_open_size(int(line["tasks"]))
-            for field, kpi in (("add", "add_item_ms"), ("recompute", "recompute_ms"),
-                               ("native", "native_recompute_ms")):
-                samples.setdefault(f"render.framework_focus.{kpi}.{size}", []).extend(
-                    float(value) for value in line[field].split(","))
-    if not logs:
-        raise ValueError("no framework-scaling logs")
-    meta = {**env.get("meta", {}), "runs": str(len(logs))}
-    base = {name: value for name, value in env.items() if name != "meta"}
-    return [record.from_samples(kpi, "ms", values, meta=meta, **base) for kpi, values in samples.items()]
-
-
-FRAMEWORK_SCROLL_LINE = re.compile(
-    r"^FRAMEWORK-SCROLL(?P<kind>-HOSTED|-PEER)? tasks=(?P<tasks>[0-9]+) step=(?P<step>[0-9.]+) copying=(?P<copying>true|false) "
-    r"pixels_p50=(?P<pixels>[0-9]+) pixels_max=(?P<max>[0-9]+) copied_p50=(?P<copied>[0-9]+) "
-    r"whole=(?P<whole>[0-9]+) frames=(?P<frames>[0-9]+) cpu_ms=(?P<cpu>[0-9.]+) gpu_ms=(?P<gpu>[0-9.]+) "
-    r"gpu_full_ms=(?P<gpu_full>[0-9.]+) differing=(?P<differing>[0-9]+)$")
-
-
-def framework_scroll(logs: list[str], env: dict[str, Any]) -> list[record.Record]:
-    """Records for one or more runs of the framework-scaling example's scroll."""
-    samples: dict[str, list[float]] = {}
-    units: dict[str, str] = {}
-    for log in logs:
-        lines = [match for line in log.splitlines() if (match := FRAMEWORK_SCROLL_LINE.match(line.strip()))]
-        if not lines:
-            raise ValueError("no `FRAMEWORK-SCROLL` line: did framework-scaling run to the end?")
-        for line in lines:
-            if int(line["differing"]) != 0:
-                raise ValueError(f"a scroll of {line['tasks']} tasks presented {line['differing']} pixels "
-                                 "a full render does not have")
-            if line["copying"] != "true" or float(line["step"]) != int(float(line["step"])):
-                continue
-            size = framework_open_size(int(line["tasks"]))
-            if line["kind"]:
-                kind = "hosted" if line["kind"] == "-HOSTED" else "peer"
-                measured = {
-                    (f"render.framework_scroll.{kind}_pixels.{size}", "pixels"): float(line["pixels"]),
-                    (f"render.framework_scroll.{kind}_whole_frames.{size}", "count"): float(line["whole"]),
-                }
-            else:
-                measured = {
-                    (f"render.framework_scroll.pixels.{size}", "pixels"): float(line["pixels"]),
-                    (f"render.framework_scroll.whole_frames.{size}", "count"): float(line["whole"]),
-                    (f"render.framework_scroll.cpu_ms.{size}", "ms"): float(line["cpu"]),
-                    (f"render.framework_scroll.raster_ms.{size}", "ms"): float(line["gpu"]),
-                }
-            for (kpi, unit), value in measured.items():
-                samples.setdefault(kpi, []).append(value)
-                units[kpi] = unit
-    if not logs:
-        raise ValueError("no framework-scaling logs")
-    if not samples:
-        raise ValueError("no `FRAMEWORK-SCROLL` line with copies and a whole-pixel step")
-    meta = {**env.get("meta", {}), "runs": str(len(logs))}
-    base = {name: value for name, value in env.items() if name != "meta"}
-    return [record.from_samples(kpi, units[kpi], values, meta=meta, **base) for kpi, values in samples.items()]
-
-
-PRICES = Path(__file__).resolve().parent / "prices.toml"
-# The server load bench's per-minute KPIs, as `server_load` names them.
-SERVER_KPIS = {
-    "server.cpu_s_per_collab_hour": "s",
-    "server.rss_mib_per_collab": "MiB",
-    "server.egress_bytes_per_collab_hour": "bytes",
-    "server.frame_bytes_per_collab_hour": "bytes",
-    "server.client_packets_per_collab_hour": "count",
-    "server.client_data_packets_per_collab_hour": "count",
-    "server.datagrams_per_collab_hour": "count",
-    "server.ack_only_datagrams_per_collab_hour": "count",
-    "server.fanout_ms": "ms",
-    "server.relay.presence_pointer_ms": "ms",
-    "server.relay.presence_caret_ms": "ms",
-    "server.store_fsyncs_per_edit": "count",
-    "server.store_listed_entries_per_edit": "count",
-    "server.compaction_cpu_ms_per_collab_hour": "ms",
-    "server.compaction_signature_checks_per_edit": "count",
-}
-
-
 def collab_hour_usd(provider: dict[str, Any], prices: dict[str, Any], cpu_s: float, rss_mib: float,
                     egress_bytes: float, idle_rss_mib: float) -> tuple[float, float, str]:
     """Dollars per active member-hour on one provider's VM, with the
@@ -428,17 +265,6 @@ def main(argv: list[str] | None = None) -> int:
     runtime = commands.add_parser("runtime-sizes", help="records from the published runtime's measurements")
     runtime.add_argument("--env-json", required=True, type=Path)
     runtime.add_argument("measurements", type=Path)
-    opening = commands.add_parser("framework-open", help="records from framework-scaling's FRAMEWORK-OPEN lines")
-    opening.add_argument("--env-json", required=True, type=Path)
-    opening.add_argument("logs", nargs="+", type=Path)
-    scrolling = commands.add_parser("framework-scroll",
-                                    help="records from framework-scaling's FRAMEWORK-SCROLL lines")
-    scrolling.add_argument("--env-json", required=True, type=Path)
-    scrolling.add_argument("logs", nargs="+", type=Path)
-    focusing = commands.add_parser("framework-focus",
-                                   help="records from framework-scaling's FRAMEWORK-FOCUS lines")
-    focusing.add_argument("--env-json", required=True, type=Path)
-    focusing.add_argument("logs", nargs="+", type=Path)
     load = commands.add_parser("server-load", help="records from the server load bench's server-load.json")
     load.add_argument("--env-json", required=True, type=Path)
     load.add_argument("--prices", type=Path, default=PRICES)
@@ -458,15 +284,6 @@ def main(argv: list[str] | None = None) -> int:
             records = fs_check([path.read_text(encoding="utf-8", errors="replace") for path in args.logs], env)
         elif args.command == "runtime-sizes":
             records = runtime_sizes(json.loads(args.measurements.read_text(encoding="utf-8")), env)
-        elif args.command == "framework-open":
-            records = framework_open([path.read_text(encoding="utf-8", errors="replace") for path in args.logs],
-                                     env)
-        elif args.command == "framework-scroll":
-            records = framework_scroll([path.read_text(encoding="utf-8", errors="replace") for path in args.logs],
-                                       env)
-        elif args.command == "framework-focus":
-            records = framework_focus([path.read_text(encoding="utf-8", errors="replace") for path in args.logs],
-                                      env)
         else:
             records = tapp_sizes(json.loads(args.entries.read_text(encoding="utf-8")), env,
                                  tapp_size_ratchet.load().apps())

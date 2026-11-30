@@ -428,7 +428,6 @@ impl ResourceApp for Phone {
     const ID: &'static str = "so.tilo.phone";
     const TITLE: &'static str = "Tilo";
     const ICON: Option<&'static str> = Some("tilo");
-    const WORKSPACE_RESOURCE: bool = true;
     /// The phone runs the device's daemon in its own process ([`start`]): there is no runtime
     /// beside it to attach to. Once a person signed in, its window joins their workspace over
     /// the connection [`start`] handed it; before that its records are this device's own.

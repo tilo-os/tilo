@@ -28,131 +28,6 @@ pub(crate) fn declared_with_metadata(app_dir: &Path, metadata: &Value) -> Result
     Ok(kinds.0.into_iter().collect())
 }
 
-/// The kinds that are the app's own: declared in its sources or in a local
-/// crate it depends on directly, such as a shared model, and not by the SDK,
-/// whose kinds are the framework's. They are what the app's manifest must
-/// list in `[resources] kinds`, so a workspace lets the app create
-/// its records.
-/// Keep the historical queue kind for apps with chain parts so earlier
-/// records can still drain after upgrading.
-pub fn owned_by_app(app_dir: &Path) -> Result<Vec<String>> {
-    let mut kinds: BTreeSet<String> = declared_in(app_dir)?.into_iter().collect();
-    kinds.extend(dependency_kinds(app_dir)?);
-    if keeps_waiting_actions(app_dir)? {
-        kinds.insert(tilo_actions::surface::CHAIN_UNSENT_KIND.to_owned());
-    }
-    Ok(kinds.into_iter().collect())
-}
-
-/// Whether the app's records are the parts of a chain (`impl Chained for`, in
-/// its sources or a local crate it depends on directly). Earlier versions
-/// used [`tilo_actions::surface::CHAIN_UNSENT_KIND`] for waiting actions.
-pub fn keeps_waiting_actions(app_dir: &Path) -> Result<bool> {
-    let mut dirs = vec![app_dir.to_path_buf()];
-    dirs.extend(direct_path_dependencies(app_dir)?);
-    for dir in dirs {
-        if implements_chained(&dir.join("src"))? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// Whether a source file under `dir` implements `Chained`.
-fn implements_chained(dir: &Path) -> Result<bool> {
-    if !dir.is_dir() {
-        return Ok(false);
-    }
-    for entry in std::fs::read_dir(dir).with_context(|| format!("reading {}", dir.display()))? {
-        let path = entry?.path();
-        if path.is_dir() {
-            if implements_chained(&path)? {
-                return Ok(true);
-            }
-        } else if path.extension().is_some_and(|extension| extension == "rs")
-            && std::fs::read_to_string(&path)
-                .with_context(|| format!("reading {}", path.display()))?
-                .contains("Chained for ")
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// The kinds the app at `app_dir` holds through the local crates it depends
-/// on directly, less those another app holds: a crate another app is also
-/// built from names it in `[package.metadata.tilo] apps`, and the kinds that
-/// app's name is the namespace of (`notes.root`) are that app's.
-fn dependency_kinds(app_dir: &Path) -> Result<Vec<String>> {
-    let app = package_name(&read_manifest(app_dir)?);
-    let mut kinds = Vec::new();
-    for dir in direct_path_dependencies(app_dir)? {
-        let others: Vec<String> = tilo_metadata(&read_manifest(&dir)?)
-            .and_then(|tilo| tilo.get("apps"))
-            .and_then(toml::Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(toml::Value::as_str)
-            .filter(|other| *other != app)
-            .map(|other| format!("{other}."))
-            .collect();
-        kinds.extend(
-            declared_in(&dir)?
-                .into_iter()
-                .filter(|kind| !others.iter().any(|other| kind.starts_with(other.as_str()))),
-        );
-    }
-    Ok(kinds)
-}
-
-/// The directories of the path crates `app_dir/Cargo.toml` lists as normal
-/// dependencies, less the SDK's own: those say `framework = true` in
-/// `[package.metadata.tilo]`, and the kinds they declare are the framework's.
-fn direct_path_dependencies(app_dir: &Path) -> Result<Vec<PathBuf>> {
-    let manifest = read_manifest(app_dir)?;
-    let Some(dependencies) = manifest.get("dependencies").and_then(toml::Value::as_table) else {
-        return Ok(Vec::new());
-    };
-    let mut own = Vec::new();
-    for dir in dependencies
-        .values()
-        .filter_map(|dependency| dependency.get("path")?.as_str())
-        .filter_map(|path| app_dir.join(path).canonicalize().ok())
-    {
-        let framework = tilo_metadata(&read_manifest(&dir)?)
-            .and_then(|tilo| tilo.get("framework"))
-            .and_then(toml::Value::as_bool)
-            .unwrap_or(false);
-        if !framework {
-            own.push(dir);
-        }
-    }
-    Ok(own)
-}
-
-fn read_manifest(dir: &Path) -> Result<toml::Table> {
-    let path = dir.join("Cargo.toml");
-    toml::from_str(
-        &std::fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?,
-    )
-    .with_context(|| format!("parsing {}", path.display()))
-}
-
-fn package_name(manifest: &toml::Table) -> String {
-    manifest
-        .get("package")
-        .and_then(|package| package.get("name"))
-        .and_then(toml::Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
-}
-
-/// The crate's `[package.metadata.tilo]` table.
-fn tilo_metadata(manifest: &toml::Table) -> Option<&toml::Value> {
-    manifest.get("package")?.get("metadata")?.get("tilo")
-}
-
 /// Every kind declared under `crate_dir/src`, sorted and without repeats.
 pub fn declared_in(crate_dir: &Path) -> Result<Vec<String>> {
     let mut kinds = Kinds::default();
@@ -509,12 +384,7 @@ mod tests {
                 &std::fs::read_to_string(app.join("tilo-app.toml")).unwrap(),
             )
             .unwrap_or_else(|error| panic!("{}: {error}", app.display()));
-            let mut kinds = super::declared_in(&app).unwrap();
-            kinds.extend(super::dependency_kinds(&app).unwrap());
-            if super::keeps_waiting_actions(&app).unwrap() {
-                kinds.push(tilo_actions::surface::CHAIN_UNSENT_KIND.to_owned());
-            }
-            for kind in kinds {
+            for kind in super::declared_in(&app).unwrap() {
                 if !manifest.resources.kinds.contains(&kind) {
                     missing.push(format!(
                         "{}: {kind}",

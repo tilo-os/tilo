@@ -12,12 +12,9 @@ use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand, ValueEnum};
 use serde_json::{Value, json};
 
-use surfaces::{SurfacesArgs, build_apps, run_surfaces, workspace_apps};
-
 mod guide;
 mod json_stdout;
 mod publishing;
-mod surfaces;
 
 /// What `tilolang --version` prints: the release this program was built for, which
 /// `cli-release.sh build` sets from the tag it builds (`TILO_CLI_VERSION`), else the crate's own
@@ -79,14 +76,6 @@ enum Command {
     /// Run lints, structural checks, tests, and accessibility-audited scenarios.
     #[command(after_long_help = CHECK_EXAMPLES)]
     Check(CheckArgs),
-    /// Prove the production root satisfies the live Tilo-native contract.
-    Certify(CertifyArgs),
-    /// Write the app's public surface (its verbs and stored fields) to
-    /// `surface.toml`, which `check` and CI compare with the code.
-    Surface(SurfaceArgs),
-    /// Compare every app's committed surface with its code, or write them
-    /// again (`--write`): one Cargo build of the whole application set.
-    Surfaces(SurfacesArgs),
     /// Run an app from any path inside it: natively after a structural
     /// preflight, or with `--target` for Linux or macOS.
     #[command(after_long_help = TARGET_EXAMPLES)]
@@ -326,43 +315,6 @@ struct CheckArgs {
     /// Arguments forwarded to the Cargo test harness. Write them after `--`.
     #[arg(last = true, allow_hyphen_values = true)]
     forwarded: Vec<OsString>,
-}
-
-#[derive(clap::Args)]
-struct SurfaceArgs {
-    /// App directory or a file/directory inside it. Defaults to the current directory.
-    path: Option<PathBuf>,
-
-    /// Write the surface from a report the app's binary printed for
-    /// `--surface` (on another machine, a CI artifact) instead of building it.
-    #[arg(long)]
-    report: Option<PathBuf>,
-}
-
-#[derive(clap::Args)]
-struct CertifyArgs {
-    /// App directory or a file/directory inside it. Defaults to the current directory.
-    path: Option<PathBuf>,
-
-    /// Certify every graphical application in this Tilo workspace.
-    #[arg(long)]
-    workspace: bool,
-
-    /// After workspace certification, render every graphical app at the
-    /// supported phone, tablet, laptop, and desktop sizes in default,
-    /// expanded-copy, 200%-text, and high-contrast modes.
-    #[arg(long, requires = "workspace", value_name = "DIR")]
-    responsive_artifacts: Option<PathBuf>,
-
-    /// With `--workspace`, certify only the applications of these Cargo
-    /// packages; packages that are no workspace application are ignored.
-    #[arg(
-        long = "package",
-        short = 'p',
-        requires = "workspace",
-        value_name = "SPEC"
-    )]
-    packages: Vec<String>,
 }
 
 #[derive(clap::Args)]
@@ -906,9 +858,6 @@ fn run_command(command: Command, interactive: bool) -> Result<Value> {
         Command::Doctor(args) => run_doctor(args),
         Command::Setup(args) => run_setup(&args),
         Command::Check(args) => run_check(args),
-        Command::Certify(args) => run_certify(args),
-        Command::Surface(args) => run_surface(args),
-        Command::Surfaces(args) => run_surfaces(args),
         Command::Run(args) => run_run(args),
         Command::Build(args) => run_build(&args),
         Command::BundleMacos(args) => run_bundle_macos(&args),
@@ -1045,7 +994,6 @@ impl Command {
             Self::New(args) => args.dev,
             Self::Scenario(args) => matches!(args.command, ScenarioCommand::Run { .. }),
             Self::Check(_)
-            | Self::Certify(_)
             | Self::Run(_)
             | Self::Build(_)
             | Self::Test(_)
@@ -1066,9 +1014,6 @@ impl Command {
             Self::Doctor(_) => "doctor",
             Self::Setup(_) => "setup",
             Self::Check(_) => "check",
-            Self::Certify(_) => "certify",
-            Self::Surface(_) => "surface",
-            Self::Surfaces(_) => "surfaces",
             Self::Run(_) => "run",
             Self::Build(_) => "build",
             Self::BundleMacos(_) => "bundle-macos",
@@ -1790,7 +1735,7 @@ fn run_check(args: CheckArgs) -> Result<Value> {
     } else {
         println!("[check] Rust formatting");
     }
-    let tool_stages: [CheckStage<'_>; 5] = [
+    let tool_stages: [CheckStage<'_>; 3] = [
         ("format", "Rust formatting", &|| quality.format.execute()),
         ("clippy", "app-local Clippy", &|| quality.clippy.execute()),
         (
@@ -1798,10 +1743,6 @@ fn run_check(args: CheckArgs) -> Result<Value> {
             "Rust tests and generated accessibility contract",
             &|| quality.test.execute(),
         ),
-        ("surface", "public surface", &|| check_surface(&path)),
-        ("certify", "Tilo-native runtime certification", &|| {
-            certify_one(&path)
-        }),
     ];
     for (index, (stage, label, run)) in tool_stages.iter().enumerate() {
         if index > 0 {
@@ -1840,37 +1781,6 @@ fn run_check(args: CheckArgs) -> Result<Value> {
     }
     println!("All app checks passed");
     Ok(json!({"stages": stages}))
-}
-
-/// The surface stage of `check`: the app's binary reports its surface and
-/// the controls its view binds, compared with the committed `surface.toml`.
-fn check_surface(path: &Path) -> Result<()> {
-    match tilo_app_builder::surface::check_app(
-        path,
-        None,
-        tilo_app_builder::contract::Level::Error,
-    )? {
-        None => {
-            println!("the app runs no framework resource, so it reports no surface");
-            Ok(())
-        }
-        Some(report) => {
-            print!("{}", report.render());
-            anyhow::ensure!(report.passed(), "the public surface check failed");
-            Ok(())
-        }
-    }
-}
-
-/// `tilolang surface`: commit the app's public surface.
-fn run_surface(args: SurfaceArgs) -> Result<Value> {
-    let path = args.path.map_or_else(std::env::current_dir, Ok)?;
-    let (file, report) = tilo_app_builder::surface::write_app(&path, args.report.as_deref())?;
-    println!("Wrote {}", file.display());
-    for unbound in &report.unbound {
-        println!("warning: {unbound}");
-    }
-    Ok(json!({"file": file, "resources": report.resources.len(), "unbound": report.unbound}))
 }
 
 /// The app contract stage of `check`: verb determinism, label keys and
@@ -2122,310 +2032,6 @@ fn type_check(
     Ok(diagnostics)
 }
 
-/// The surface contract of an app certified with the workspace: what its
-/// built binary reports against its committed `surface.toml`. An app that
-/// has not committed one yet is told so without failing.
-fn certify_surface(app: &Path, executable: &Path) -> Result<()> {
-    let Some(findings) = tilo_app_builder::surface::check_app(
-        app,
-        Some(executable),
-        tilo_app_builder::contract::Level::Warning,
-    )?
-    else {
-        return Ok(());
-    };
-    print!("{}", findings.render());
-    anyhow::ensure!(
-        findings.passed(),
-        "{} failed its public surface check",
-        app.display()
-    );
-    Ok(())
-}
-
-/// Whether `app_dir` holds a compute package: a windowless `service` whose
-/// `cli` entrypoint publishes `[cli]` commands for a compute worker to run.
-/// A service with no window: its binary is never launched as a GUI, so it
-/// has no `--native-audit` mode and no UI to audit.
-pub(crate) fn is_windowless_service(app_dir: &Path) -> bool {
-    std::fs::read_to_string(app_dir.join("tilo-app.toml"))
-        .ok()
-        .and_then(|text| tilo_app_package::view::ManifestView::from_toml_str(&text).ok())
-        .is_some_and(|manifest| {
-            manifest.kind == tilo_app_package::view::KIND_SERVICE
-                && manifest.entrypoint.gui_bin().is_none()
-        })
-}
-
-fn certify_one(path: &Path) -> Result<()> {
-    tilo_app_builder::plan_app_task(
-        path,
-        tilo_app_builder::AppTask::Run,
-        &[OsString::from("--native-audit")],
-    )?
-    .execute()
-    .context("production app root failed Tilo-native certification")
-}
-
-#[allow(
-    clippy::too_many_lines,
-    reason = "workspace certification deliberately keeps discovery, one unified build, and execution in one auditable flow"
-)]
-fn run_certify(args: CertifyArgs) -> Result<Value> {
-    let path = args.path.map_or_else(std::env::current_dir, Ok)?;
-    if !args.workspace {
-        certify_one(&path)?;
-        println!("Tilo-native certification passed");
-        return Ok(json!({"certified": [path]}));
-    }
-
-    let mut packages = workspace_apps(&path)?;
-    if !args.packages.is_empty() {
-        packages.retain(|(_, package, _)| args.packages.contains(package));
-        if packages.is_empty() {
-            println!("Certified 0 graphical Tilo applications");
-            return Ok(json!({"certified": []}));
-        }
-    }
-
-    // Build the complete application set in one Cargo graph. Apart from being
-    // substantially faster, this keeps the SDK's feature set unified instead
-    // of recompiling ui-core for every application's individual `cargo run`.
-    println!(
-        "[certify] building {} graphical applications",
-        packages.len()
-    );
-    let executables = build_apps(&path, &packages)?;
-
-    let responsive_root = args.responsive_artifacts.map(|artifacts| {
-        if artifacts.is_absolute() {
-            artifacts
-        } else {
-            path.join(artifacts)
-        }
-    });
-    // Every app's surface is checked before the run fails, so one run names every app
-    // whose surface.toml is behind its code.
-    let mut surface_failures = Vec::new();
-    for (app, _, binary) in &packages {
-        println!(
-            "[certify] {}",
-            app.file_name().unwrap_or_default().to_string_lossy()
-        );
-        let executable = executables.get(binary).with_context(|| {
-            format!(
-                "Cargo built no executable named {binary:?} for {}",
-                app.display()
-            )
-        })?;
-        let status = ProcessCommand::new(executable)
-            .arg("--native-audit")
-            .current_dir(app)
-            .status()
-            .with_context(|| format!("running {} --native-audit", executable.display()))?;
-        anyhow::ensure!(
-            status.success(),
-            "{} production root failed Tilo-native certification",
-            app.display()
-        );
-        if let Err(error) = certify_surface(app, executable) {
-            // Where TILO_CERTIFY_SURFACES names a directory (certify's outputs on t), keep
-            // the report the surface can be written from without building the app again.
-            if let Some(dir) = std::env::var_os("TILO_CERTIFY_SURFACES") {
-                match tilo_app_builder::surface::keep_report(app, executable, Path::new(&dir)) {
-                    Ok(file) => println!("kept the surface report in {}", file.display()),
-                    Err(error) => println!("warning: no surface report kept: {error:#}"),
-                }
-            }
-            surface_failures.push(format!("{error:#}"));
-        }
-        if let Some(root) = responsive_root.as_deref() {
-            let app_name = app.file_name().unwrap_or_default();
-            for run in responsive_acceptance_runs(&root.join(app_name)) {
-                println!("[responsive] {} / {}", app_name.to_string_lossy(), run.name);
-                let mut command = ProcessCommand::new(executable);
-                command.current_dir(app).args(&run.args);
-                if let Some(theme) = run.shot_theme {
-                    command.env("TILO_SHOTS_THEME", theme);
-                }
-                let status = command.status().with_context(|| {
-                    format!(
-                        "running {} responsive acceptance mode {}",
-                        executable.display(),
-                        run.name
-                    )
-                })?;
-                anyhow::ensure!(
-                    status.success(),
-                    "{} failed responsive acceptance mode {}",
-                    app.display(),
-                    run.name
-                );
-                validate_responsive_pngs(&root.join(app_name).join(run.name)).with_context(
-                    || {
-                        format!(
-                            "{} produced unusable responsive images in mode {}",
-                            app.display(),
-                            run.name
-                        )
-                    },
-                )?;
-                for (viewport_name, (width, height)) in RESPONSIVE_AUDIT_VIEWPORTS {
-                    let audit_path = root
-                        .join(app_name)
-                        .join(run.name)
-                        .join(format!("{viewport_name}.audit.json"));
-                    let mut audit = ProcessCommand::new(executable);
-                    audit.current_dir(app).args([
-                        OsString::from("--native-audit"),
-                        OsString::from("--viewport"),
-                        OsString::from(format!("{width}x{height}")),
-                    ]);
-                    audit.args(&run.audit_extra);
-                    if let Some(theme) = run.shot_theme {
-                        audit.env("TILO_SHOTS_THEME", theme);
-                    }
-                    let output = audit.output().with_context(|| {
-                        format!(
-                            "auditing {} responsive mode {} at {viewport_name}",
-                            executable.display(),
-                            run.name
-                        )
-                    })?;
-                    anyhow::ensure!(
-                        output.status.success(),
-                        "{} failed semantic audit mode {} at {viewport_name}: {}",
-                        app.display(),
-                        run.name,
-                        String::from_utf8_lossy(&output.stderr).trim()
-                    );
-                    if let Some(parent) = audit_path.parent() {
-                        std::fs::create_dir_all(parent)?;
-                    }
-                    std::fs::write(&audit_path, output.stdout).with_context(|| {
-                        format!("writing responsive audit {}", audit_path.display())
-                    })?;
-                }
-            }
-        }
-    }
-    anyhow::ensure!(
-        surface_failures.is_empty(),
-        "{} apps failed their public surface check: {}",
-        surface_failures.len(),
-        surface_failures.join("; ")
-    );
-    let certified: Vec<PathBuf> = packages.iter().map(|(app, _, _)| app.clone()).collect();
-    println!("Certified {} graphical Tilo applications", certified.len());
-    Ok(json!({"certified": certified}))
-}
-
-struct ResponsiveAcceptanceRun {
-    name: &'static str,
-    args: Vec<OsString>,
-    audit_extra: Vec<OsString>,
-    shot_theme: Option<&'static str>,
-}
-
-const RESPONSIVE_AUDIT_VIEWPORTS: [(&str, (u32, u32)); 4] = [
-    ("phone", (390, 844)),
-    ("tablet", (768, 1024)),
-    ("laptop", (1366, 768)),
-    ("desktop", (1920, 1080)),
-];
-
-/// Reject empty or stale responsive captures while allowing sparse empty states.
-/// A frame fails when one exact colour occupies more than 99.9% of its pixels;
-/// dimensions are checked against the expected viewport as well.
-fn validate_responsive_pngs(mode_root: &Path) -> Result<()> {
-    for (viewport_name, expected) in RESPONSIVE_AUDIT_VIEWPORTS {
-        let suffix = format!("-{viewport_name}.png");
-        let paths = std::fs::read_dir(mode_root)
-            .with_context(|| format!("reading responsive images in {}", mode_root.display()))?
-            .filter_map(std::result::Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.ends_with(&suffix))
-            })
-            .collect::<Vec<_>>();
-        anyhow::ensure!(
-            paths.len() == 1,
-            "expected one {viewport_name} PNG in {}, found {}",
-            mode_root.display(),
-            paths.len()
-        );
-        let [path] = paths.as_slice() else {
-            anyhow::bail!("responsive PNG count changed after validation")
-        };
-        validate_responsive_png(path, expected)?;
-    }
-    Ok(())
-}
-
-fn validate_responsive_png(path: &Path, expected: (u32, u32)) -> Result<()> {
-    use image::GenericImageView as _;
-
-    let image = image::open(path).with_context(|| format!("decoding {}", path.display()))?;
-    anyhow::ensure!(
-        image.dimensions() == expected,
-        "{} has dimensions {:?}, expected {:?}",
-        path.display(),
-        image.dimensions(),
-        expected
-    );
-    let pixels = image.to_rgba8();
-    let total = u64::from(expected.0)
-        .checked_mul(u64::from(expected.1))
-        .context("responsive viewport area overflowed")?;
-    anyhow::ensure!(total > 0, "responsive viewport must not be empty");
-    let mut colours = std::collections::HashMap::<[u8; 4], u64>::new();
-    for pixel in pixels.pixels() {
-        let count = colours.entry(pixel.0).or_default();
-        *count = count.saturating_add(1);
-    }
-    let dominant = colours.values().copied().max().unwrap_or(total);
-    let dominant_hundredths = dominant
-        .saturating_mul(10_000)
-        .checked_div(total)
-        .unwrap_or(10_000);
-    anyhow::ensure!(
-        dominant.saturating_mul(10_000) <= total.saturating_mul(9_990),
-        "{} is effectively blank ({}.{:02}% one colour)",
-        path.display(),
-        dominant_hundredths.div_euclid(100),
-        dominant_hundredths.rem_euclid(100),
-    );
-    Ok(())
-}
-
-fn responsive_acceptance_runs(app_root: &Path) -> Vec<ResponsiveAcceptanceRun> {
-    let run = |name: &'static str,
-               extra: &[&str],
-               shot_theme: Option<&'static str>|
-     -> ResponsiveAcceptanceRun {
-        let mut args = vec![
-            OsString::from("--responsive-matrix"),
-            app_root.join(name).into_os_string(),
-        ];
-        let audit_extra = extra.iter().map(OsString::from).collect::<Vec<_>>();
-        args.extend(audit_extra.iter().cloned());
-        ResponsiveAcceptanceRun {
-            name,
-            args,
-            audit_extra,
-            shot_theme,
-        }
-    };
-    vec![
-        run("default", &[], None),
-        run("expanded-copy", &["--pseudo-locale"], None),
-        run("large-type", &["--text-scale", "2"], None),
-        run("high-contrast", &[], Some("high-contrast")),
-    ]
-}
-
 fn run_new(args: NewArgs, interactive: bool) -> Result<Value> {
     if args.list_templates {
         return Ok(list_templates());
@@ -2646,32 +2252,6 @@ fn list_examples(human: bool) -> Value {
 mod tests {
     use super::*;
 
-    #[test]
-    fn workspace_certification_skips_only_windowless_services() {
-        let apps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps");
-        // A window is always certified, a service's own too (the launcher).
-        assert!(!is_windowless_service(&apps.join("launcher")));
-        assert!(!is_windowless_service(&apps.join("discord")));
-        // A service with nothing to show is certified nowhere: one that runs and draws no
-        // window.
-        let root = tempfile::tempdir().expect("a scratch directory");
-        let service = root.path().join("compute");
-        std::fs::create_dir(&service).expect("the service's directory");
-        std::fs::write(
-            service.join("tilo-app.toml"),
-            format!(
-                "[package]\nid = \"so.tilo.example.compute\"\nversion = \"0.1.0\"\n\
-                 kind = \"service\"\n\n[publisher]\nidentity = \"ed25519:{}\"\n\n\
-                 [sandbox]\nnamespaces = []\nseccomp = \"tilo-default\"\nlandlock = \"strict\"\n\n\
-                 [sandbox.net]\nmode = \"off\"\n\n\
-                 [entrypoint]\nbin = \"bin/compute\"\ntype = \"cli\"\n",
-                "00".repeat(32)
-            ),
-        )
-        .expect("the service's manifest");
-        assert!(is_windowless_service(&service));
-    }
-
     fn parse(args: &[&str]) -> Command {
         Cli::try_parse_from(args)
             .unwrap_or_else(|error| panic!("{args:?}: {error}"))
@@ -2864,85 +2444,6 @@ mod tests {
             panic!("expected package command");
         };
         assert_eq!(package.features, ["sqlite", "telemetry"]);
-    }
-
-    tilo_test_env::scenario! {
-        /// Responsive acceptance covers shape, copy, type and contrast, and the PNG check rejects blank or
-        /// wrong-sized frames.
-        fn responsive_acceptance_covers_the_layout_and_rejects_bad_frames;
-
-        phase responsive_acceptance_covers_shape_copy_type_and_contrast;
-        {
-            let runs = responsive_acceptance_runs(Path::new("/tmp/acceptance/browser"));
-            assert_eq!(
-                runs.iter().map(|run| run.name).collect::<Vec<_>>(),
-                ["default", "expanded-copy", "large-type", "high-contrast"]
-            );
-            assert!(runs.iter().all(|run| {
-                run.args.first() == Some(&OsString::from("--responsive-matrix"))
-                    && run
-                        .args
-                        .get(1)
-                        .is_some_and(|path| Path::new(path).is_absolute())
-            }));
-            assert!(runs[1].args.contains(&OsString::from("--pseudo-locale")));
-            assert_eq!(runs[1].audit_extra, [OsString::from("--pseudo-locale")]);
-            assert!(
-                runs[2]
-                    .args
-                    .windows(2)
-                    .any(|pair| { pair == [OsString::from("--text-scale"), OsString::from("2")] })
-            );
-            assert_eq!(RESPONSIVE_AUDIT_VIEWPORTS[0], ("phone", (390, 844)));
-            assert_eq!(
-                RESPONSIVE_AUDIT_VIEWPORTS.last(),
-                Some(&("desktop", (1920, 1080)))
-            );
-            assert_eq!(runs[3].shot_theme, Some("high-contrast"));
-        }
-
-        phase responsive_png_check_rejects_blank_or_wrong_sized_frames;
-        {
-            let dir = tempfile::tempdir().expect("temporary screenshots");
-            let blank_path = dir.path().join("blank-phone.png");
-            image::RgbaImage::from_pixel(100, 80, image::Rgba([12, 13, 15, 255]))
-                .save(&blank_path)
-                .expect("write blank PNG");
-            assert!(validate_responsive_png(&blank_path, (100, 80)).is_err());
-
-            let mut painted = image::RgbaImage::from_pixel(100, 80, image::Rgba([12, 13, 15, 255]));
-            for x in 0..10 {
-                for y in 0..80 {
-                    painted.put_pixel(x, y, image::Rgba([240, 240, 240, 255]));
-                }
-            }
-            let painted_path = dir.path().join("painted-phone.png");
-            painted.save(&painted_path).expect("write painted PNG");
-            validate_responsive_png(&painted_path, (100, 80)).expect("painted frame is useful");
-            assert!(validate_responsive_png(&painted_path, (80, 100)).is_err());
-
-            // A sparse but explicit empty state is useful UI. Even a compact
-            // centred title/action treatment occupies little of a desktop frame.
-            let mut sparse = image::RgbaImage::from_pixel(100, 100, image::Rgba([12, 13, 15, 255]));
-            for x in 47..53 {
-                for y in 47..53 {
-                    sparse.put_pixel(x, y, image::Rgba([240, 240, 240, 255]));
-                }
-            }
-            let sparse_path = dir.path().join("sparse-empty-state.png");
-            sparse.save(&sparse_path).expect("write sparse PNG");
-            validate_responsive_png(&sparse_path, (100, 100))
-                .expect("explicit sparse empty state is useful");
-
-            let mut near_blank =
-                image::RgbaImage::from_pixel(100, 100, image::Rgba([12, 13, 15, 255]));
-            near_blank.put_pixel(50, 50, image::Rgba([240, 240, 240, 255]));
-            let near_blank_path = dir.path().join("near-blank.png");
-            near_blank
-                .save(&near_blank_path)
-                .expect("write near-blank PNG");
-            assert!(validate_responsive_png(&near_blank_path, (100, 100)).is_err());
-        }
     }
 
     /// compiler drew, and the package compiles.

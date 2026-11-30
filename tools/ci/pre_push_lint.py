@@ -182,7 +182,7 @@ PROGRESS = re.compile(r"^\s*(?:Checking|Compiling|Fresh|Building|Blocking|Downlo
 # names, and says so.
 GENERATED_CHECKS = ("app-surfaces", "sdk-policy")
 # How a generated-output check says a file is not current (`tilo sdk gen --check`,
-# `tilolang -- surfaces`, `generate_catalogue_fleet.py --check`).
+# `tilolang describe --fleet --check`, `generate_catalogue_fleet.py --check`).
 STALE_LINES = (re.compile(r"^\s*not current: (.+?)\s*$"),
                re.compile(r"^\s*(.+?) is stale(?::|$)"))
 # Where a base commit's generated output is kept, under this worktree's own git directory: the

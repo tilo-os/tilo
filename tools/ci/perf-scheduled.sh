@@ -103,11 +103,9 @@ case $group in
     # floating layer's live activity cards over it. Its budgets are
     # [devices.x86.session.*] in tools/perf/kpi-budgets.toml, so a phase over
     # budget fails this check.
-    # Around it: the toolkit's own 4K redraw (ui-perf) and the framework's
-    # scaling with item counts.
+    # Around it: the toolkit's own 4K redraw (ui-perf).
     cargo build --locked --release -p tilo-session --example session_perf
     cargo build --locked --release -p ui-examples --example ui-perf
-    cargo build --locked --release -p tilo-app --features test-support --example framework-scaling
     test -r "$VK_DRIVER_FILES"
     examples=$target/release/examples
     env_json release lavapipe kvm > "$out/env.json"
@@ -119,11 +117,6 @@ case $group in
     python3 tools/perf/check_kpi.py check "$out"/session-*.json || status=$?
     python3 scripts/perf/render_bench.py timing "$examples/ui-perf" \
       --env-json "$out/env.json" --out "$out" --records "$out/render.jsonl" || status=$?
-    for plan in "5000,50000 open framework-open" "5000 scroll framework-scroll" "500,1000,2500 focus framework-focus"; do
-      read -r sizes action adapter <<< "$plan"
-      "$examples/framework-scaling" "$sizes" "$action" | tee "$out/$adapter.log" || status=$?
-      python3 tools/perf/adapters.py "$adapter" --env-json "$out/env.json" "$out/$adapter.log" >> "$out/render.jsonl" || status=$?
-    done
     python3 scripts/perf/render_bench.py counters "$examples/ui-perf" --out "$out/counters" || status=$?
     # A benchmark that fails is reported by its own exit status, and its group
     # still compares the records the others left: a pipeline's last command is

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use tilo_resource::{Invoke, Reader, Resource};
+use tilo_resource::{Reader, Resource};
 use tilo_ui_base::i18n::EmbeddedCatalog;
 use tilo_ui_base::permissions::ActionKind;
 use tilo_ui_base::permissions::LivePermissions;
@@ -34,12 +34,10 @@ use {
     ui_app::resource::DocumentCheckout,
 };
 
-use super::dispatch::Dispatcher;
-use super::effect::Effects;
-use super::launch::{Command, Helper, LaunchInput};
+use super::launch::{Command, Helper};
 use super::live::Live;
 use super::root::ResourceRoot;
-use super::scenario::{Fixture, Launched, Run};
+use super::scenario::{Launched, Run};
 use super::view::ViewCx;
 use tilo_lock::MutexRecover as _;
 
@@ -91,32 +89,14 @@ pub trait ResourceApp: 'static {
     /// How many arguments (paths, URLs) a launch may name;
     /// [`Self::launch_resource`] and [`Self::launch`] receive them.
     const ARGUMENTS: usize = 0;
-    /// Whether the resource keeps document state whose versions History
-    /// shows. An app whose state lives outside its document (a measurement,
-    /// a device) sets `false`: it publishes no History actions and its
-    /// window offers no History.
-    const DOCUMENT_HISTORY: bool = true;
-    /// Every window of the app in a workspace opens its one record there, which the first one
-    /// creates.
-    const WORKSPACE_RESOURCE: bool = false;
-    /// Each window shows a resource of its own: a document an editor opened
-    /// (Word Processor, Code Editor, Sheets), a terminal session. A window
-    /// that names none starts a new one, and two windows show two of them
-    /// (or one document together, when both open it); no window mirrors
-    /// another. The documents earlier windows started stay in the workspace,
-    /// where system search finds them, and one opens in a window with
-    /// [`ResourceEnv::open_here`](super::ResourceEnv::open_here).
-    /// Without it the app's record is its library and settings,
-    /// one per workspace, which every window of the app there shows.
-    const WINDOW_RESOURCE: bool = false;
     /// The app's own command-line options that take a value
     /// (`--purpose number` or `--purpose=number`): how this window runs
     /// rather than what it opens. [`Self::launch`] reads them from its
-    /// [`LaunchInput::option`], views and surfaces from
+    /// [`LaunchInput::option`](super::LaunchInput::option), views and surfaces from
     /// [`ResourceEnv::launch_option`](super::ResourceEnv::launch_option).
     const OPTIONS: &'static [&'static str] = &[];
     /// The app's own switches, which take no value (`--debug-hit-areas`):
-    /// [`LaunchInput::flag`], [`ResourceEnv::launch_flag`](super::ResourceEnv::launch_flag).
+    /// [`LaunchInput::flag`](super::LaunchInput::flag), [`ResourceEnv::launch_flag`](super::ResourceEnv::launch_flag).
     const FLAGS: &'static [&'static str] = &[];
     /// Whether the app opens private windows (`--private`): a window on a
     /// profile of its own that is thrown away with the process — its record,
@@ -125,12 +105,6 @@ pub trait ResourceApp: 'static {
     /// the person's own records ([`ResourceEnv::profile_resource`](super::ResourceEnv::profile_resource)
     /// answers `None`), and its view tells with [`ResourceEnv::is_private`](super::ResourceEnv::is_private).
     const PRIVATE_WINDOWS: bool = false;
-    /// The History of the folder a window shows: the changes of the workspace's tree, the one
-    /// the window's rows show, each named by the path of what it changed and by whoever made
-    /// it. The runner opens it with the window's storage, so History reads what the rows
-    /// read. The view narrows it to the file it shows with
-    /// [`ResourceEnv::folder_history`](super::ResourceEnv::folder_history).
-    const FOLDER_HISTORY: Option<FolderHistory> = None;
     /// What of the machine it runs on the app shows (its journal, its
     /// processes, its drives, the person's real files). A headless drive
     /// that captures it must then name one of its [scenarios](Self::scenarios)
@@ -179,77 +153,6 @@ pub trait ResourceApp: 'static {
         <Self::Resource as Resource>::LABEL.to_owned()
     }
 
-    /// View and effect operations of this app's presentation, published on
-    /// the same resource as [`Resource::local_operations`]. A shared resource
-    /// type (rich text) does not know about one app's chrome. Document
-    /// mutations do not belong here. History does not either: it is the
-    /// resource's own history, not a toggle beside it.
-    fn local_operations() -> Vec<tilo_actions::ActionSpec> {
-        Vec::new()
-    }
-
-    /// The record a launch naming `input` opens: the file's own record
-    /// ([`DocumentId::identify_file`]), a record derived from it
-    /// ([`DocumentId::derived`]), a minted one. `None`, the default, opens the
-    /// record the app would open anyway: the one the window showed last, else
-    /// the workspace's default. Asked by a launcher that picks the record (the
-    /// command line, a test host), before the record is opened, so it must
-    /// not depend on anything but `input`.
-    fn launch_resource(input: &LaunchInput<'_>) -> Option<DocumentId> {
-        let _ = input;
-        None
-    }
-
-    /// The actions a launch naming `input` takes once its record is open;
-    /// `created` when this launch created the record, so actions that fill
-    /// a new record (the source of a new project) are taken only then. They
-    /// go through the same API as every control: checked against the
-    /// member's permissions, attributed, undoable and in history. A
-    /// launch that shows something rather than changing the resource (a
-    /// link to one item, a file to look at before acting on it) invokes one
-    /// of the app's effects ([`Invoke::effect`]) through the same API. A
-    /// capture launched on nothing takes none: its [scenario](Self::scenario)
-    /// stages the record.
-    ///
-    /// When the record was already there, [`LaunchInput::record`] reads it
-    /// as it is: a launch on a file can tell that the file changed since
-    /// the record last read or wrote it.
-    fn launch(input: &LaunchInput<'_>, created: bool) -> Vec<Invoke<Self::Resource>> {
-        let _ = (input, created);
-        Vec::new()
-    }
-
-    /// What showing `link` takes: the effects (or edits) that bring up what
-    /// the link names, `None` for a link this app does not open. A link
-    /// reaches it however it arrives: the framework's `open-link` action,
-    /// which a shell invokes on the app that claims the link's scheme
-    /// (`[providers] schemes` in its manifest) whether or not a window of it
-    /// runs, and a launch naming the link, whose
-    /// [`launch`](Self::launch) is then not asked.
-    fn open_link(link: &str) -> Option<Vec<Invoke<Self::Resource>>> {
-        let _ = link;
-        None
-    }
-
-    /// Whether a launch naming a link shows it through
-    /// [`open_link`](Self::open_link). `false` for an app whose window is the
-    /// thing it was launched on, which its view reads from the launch itself
-    /// (Browser's window is the page it opened on); a link handed to a window
-    /// already open still goes through `open_link`.
-    const OPENS_LAUNCH_LINK: bool = true;
-
-    /// What a record a launch naming `input` creates starts with besides
-    /// the resource's [`initialize`](Resource::initialize): the content of
-    /// the file it was launched on. The actions are written into the
-    /// record's genesis, so they must depend on nothing but `input` — two
-    /// devices that each create the record of one file converge on one
-    /// document only if both write the same genesis. They are nobody's
-    /// edit: no history entry, no undo.
-    fn genesis(input: &LaunchInput<'_>) -> Vec<Invoke<Self::Resource>> {
-        let _ = input;
-        Vec::new()
-    }
-
     /// The commands the app's binary runs instead of opening a window.
     fn commands() -> &'static [Command] {
         &[]
@@ -286,25 +189,6 @@ pub trait ResourceApp: 'static {
         (1280, 800)
     }
 
-    /// Prepare what a capture of `fixture.scenario()` shows that its actions
-    /// cannot stage, before the view is built: typed stand-ins for live
-    /// sources, scratch files, content-store blobs, other people's versions
-    /// and members. Runs only for a capture, whose views are built in
-    /// [`RunMode::Capture`](super::RunMode). See [`Fixture`](super::Fixture).
-    fn fixture(fixture: &mut super::Fixture<Self::Resource>) {
-        let _ = fixture;
-    }
-
-    /// The actions that stage the resource for a capture: `Some(name)` for
-    /// `--shots --scenario NAME`, `None` for a plain `--shots`. They apply
-    /// through the same API as every control; then the views stage their
-    /// view state ([`ViewCx::on_stage`], `ResourceSurface::stage`) and the
-    /// frame is captured. See [`stage`](super::stage).
-    fn scenario(name: Option<&str>) -> Vec<Invoke<Self::Resource>> {
-        let _ = name;
-        Vec::new()
-    }
-
     /// What a person does in the scene that the scenario's actions and
     /// staged view state cannot show: text typed into an editor, a drag
     /// held over its drop target, a menu opened with a right click. Driven
@@ -317,136 +201,6 @@ pub trait ResourceApp: 'static {
     ) -> Result<(), String> {
         let _ = (name, input);
         Ok(())
-    }
-
-    /// What a brand-new record starts with that depends on who creates it or
-    /// where: the creator as its owner, a first-run import of settings that
-    /// already exist on this device. Everything that depends on neither is
-    /// the resource's [`initialize`](Resource::initialize), which is the same
-    /// on every device so that two people creating the same record converge
-    /// on one.
-    ///
-    /// The actions apply once, right after the genesis, attributed to the
-    /// creator and recorded as content from outside: they sync like any
-    /// edit but are nobody's undo step, so a first Ctrl+Z does not take the
-    /// seed back. A member who creates the same record concurrently
-    /// seeds it too, so a seed sets values rather than adding rows.
-    fn seed(cx: &SeedCx<'_>) -> Vec<Invoke<Self::Resource>> {
-        let _ = cx;
-        Vec::new()
-    }
-
-    /// The records the app keeps besides the one it shows: additional
-    /// workspace records. Each is
-    /// opened with the window and published beside the app's resource, so
-    /// the palette and agents change it whether or not a view has shown it,
-    /// and `tilolang surface` commits its surface with the app's.
-    ///
-    /// ```ignore
-    /// fn resources(resources: &mut Resources<'_>) {
-    ///     resources.workspace_record::<WatchHistory>("watch-history");
-    /// }
-    /// ```
-    fn resources(resources: &mut super::Resources<'_>) {
-        let _ = resources;
-    }
-
-    /// The records the app keeps beside the one it shows, declared with the
-    /// app rather than with the window showing it
-    /// ([`PersonKind`](super::PersonKind)): each is opened with the window and
-    /// part of the app's committed surface whether or not a view has shown it.
-    /// A shared one ([`PersonKind::shared`](super::PersonKind::shared)) is a
-    /// record one app keeps for every app of the workspace; a profile one
-    /// ([`PersonKind::profile`](super::PersonKind::profile)) is the person's
-    /// own, kept in their own workspace rather than the window's.
-    ///
-    /// ```ignore
-    /// const PERSON_RESOURCES: &'static [PersonKind] =
-    ///     &[PersonKind::shared::<accounts::person::AccountList>()];
-    /// ```
-    const PERSON_RESOURCES: &'static [super::PersonKind] = &[];
-
-    /// Whether a window of this app is the person's own
-    /// ([`crate::personal`]): it shows what the person keeps for themselves,
-    /// not the workspace's record, so it never stands on a workspace's shared
-    /// desktop and comes back on the person's own shell. Declared with the
-    /// app, which the fleet records, since the desktop that draws the
-    /// workspace's shared one opens none of the app's code.
-    ///
-    /// ```ignore
-    /// const WINDOWS_ARE_PERSONAL: bool = true;
-    /// ```
-    const WINDOWS_ARE_PERSONAL: bool = false;
-
-    /// The app's windows on a platform this one does not serve, shown by another `ResourceApp`
-    /// under the same app id (a page's, where this one is a computer's): the resources those
-    /// windows keep are part of the app's committed surface too, so a workspace takes their
-    /// changes and hands them to everyone else who opens one.
-    ///
-    /// ```ignore
-    /// const OTHER_WINDOWS: &'static [OtherWindow] = &[OtherWindow::of::<PageShell>()];
-    /// ```
-    const OTHER_WINDOWS: &'static [OtherWindow] = &[];
-}
-
-/// A window of the same app shown by another [`ResourceApp`] ([`ResourceApp::OTHER_WINDOWS`]):
-/// what its surface report says, merged into the app's.
-#[derive(Clone, Copy)]
-pub struct OtherWindow {
-    #[cfg(not(target_arch = "wasm32"))]
-    report: fn() -> serde_json::Value,
-}
-
-impl OtherWindow {
-    /// The windows `B` shows.
-    #[must_use]
-    pub const fn of<B: ResourceApp>() -> Self {
-        Self {
-            #[cfg(not(target_arch = "wasm32"))]
-            report: super::headless::surface_report::<B>,
-        }
-    }
-
-    /// Take their surface report's resources (one of a kind `report` has not), effects, views
-    /// and unbound controls into `report`, the app's own, as `tilolang surface` reads it.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn merge_into(self, report: &mut serde_json::Value) {
-        use serde_json::Value;
-        let other = (self.report)();
-        let kind = |resource: &Value| resource.get("kind").cloned();
-        let kinds: Vec<Option<Value>> = report
-            .get("resources")
-            .and_then(Value::as_array)
-            .map(|resources| resources.iter().map(kind).collect())
-            .unwrap_or_default();
-        // Each resource keeps the owner the other window's report gave it, so a
-        // resource of another app stays a read of this app's surface.
-        if let (Some(theirs), Some(ours)) = (
-            other.get("owners").and_then(Value::as_object),
-            report.get_mut("owners").and_then(Value::as_object_mut),
-        ) {
-            for (kind, owner) in theirs {
-                ours.entry(kind.clone()).or_insert(owner.clone());
-            }
-        }
-        for list in ["resources", "effects", "views", "unbound"] {
-            let (Some(theirs), Some(ours)) = (
-                other.get(list).and_then(Value::as_array),
-                report.get_mut(list).and_then(Value::as_array_mut),
-            ) else {
-                continue;
-            };
-            for item in theirs {
-                let known = if list == "resources" {
-                    kinds.contains(&kind(item))
-                } else {
-                    ours.contains(item)
-                };
-                if !known {
-                    ours.push(item.clone());
-                }
-            }
-        }
     }
 }
 
@@ -492,48 +246,6 @@ impl<W: tilo_ui_base::widget::Widget + 'static> OpeningView for W {
     }
 }
 
-/// The History scope of [`ResourceApp::FOLDER_HISTORY`]: the folder a window
-/// shows, every file's changes in it as one list.
-#[derive(Clone, Copy)]
-pub struct FolderHistory {
-    /// What the scope is called in History: "Folder".
-    pub title: &'static str,
-    /// Whether the window's own record keeps what people did (bookmarks, settings), listed
-    /// as a scope of its own beside the folder's. A window whose record keeps only which
-    /// folder is open has none worth listing.
-    pub beside_resource: bool,
-}
-
-/// What [`ResourceApp::seed`] may read: who is creating the record, and the
-/// app's host — its settings, files and secrets on this device — when the
-/// record is created in a window. A member without one (an agent, a
-/// workspace service: [`seed_resource`](super::seed_resource)) creates it with no
-/// host: what a seed imports from the device is the device's own to seed.
-pub struct SeedCx<'a> {
-    pub(crate) me: &'a MemberId,
-    pub(crate) device: &'a str,
-    pub(crate) host: Option<&'a ProcessContext>,
-}
-
-impl SeedCx<'_> {
-    /// Who is creating the record: the id their views read as
-    /// [`ResourceEnv::me`](super::ResourceEnv::me) and the seed's actions read as their author.
-    pub fn me(&self) -> &MemberId {
-        self.me
-    }
-
-    /// The device creating the record.
-    pub fn device(&self) -> &str {
-        self.device
-    }
-
-    /// The app's host on this device; `None` for a member without a
-    /// window.
-    pub fn host(&self) -> Option<&ProcessContext> {
-        self.host
-    }
-}
-
 type Leaked = &'static (dyn std::any::Any + Send + Sync);
 
 pub(crate) fn leaked<T: Send + Sync + 'static>(
@@ -571,30 +283,22 @@ fn unreachable_definition() -> ! {
 
 struct DefinitionKey<A>(std::marker::PhantomData<A>);
 
-/// The toolkit application definition of `A`, created once per process.
+/// The definition of `A`, made once and kept for the process.
 pub fn definition<A: ResourceApp>() -> &'static ApplicationDefinition {
-    leaked(TypeId::of::<DefinitionKey<A>>(), || {
-        super::kinds::register::<A>();
-        definition_of::<A>()
-    })
+    leaked(TypeId::of::<DefinitionKey<A>>(), definition_of::<A>)
 }
 
 fn definition_of<A: ResourceApp>() -> ApplicationDefinition {
-    // An app's library and settings are one record per workspace: every
-    // window of it there opens the same data, across closing, reopening and
-    // restarts, and keeps only its view of it (scroll, selection). An app
-    // whose windows each show a resource of their own (a document, a
-    // session) keeps that per window.
-    application_definition(hooks::<A>(), A::OPENS, !A::WINDOW_RESOURCE, create::<A>)
+    // An app's window opens the one record the workspace keeps of it: every
+    // window of it there opens the same, across closing, reopening and
+    // restarts, and keeps only its view of it.
+    application_definition(hooks::<A>(), A::OPENS, create::<A>)
 }
 
-/// The toolkit definition of the app `app` describes. Not generic, so it is
-/// compiled once rather than for every app.
 #[inline(never)]
 fn application_definition(
     app: &AppHooks,
     opens: &'static [&'static str],
-    workspace_resource: bool,
     create: ComponentFactory,
 ) -> ApplicationDefinition {
     ApplicationDefinition {
@@ -603,8 +307,8 @@ fn application_definition(
         icon: icon(app),
         resource_type: ResourceType::new(app.kind),
         opens,
-        workspace_resource,
-        opens_before_resource: workspace_resource && app.opens_before_resource,
+        workspace_resource: true,
+        opens_before_resource: app.opens_before_resource,
         create,
     }
 }
@@ -620,13 +324,9 @@ fn icon(app: &AppHooks) -> IconDescriptor {
 /// What the launch path, the window and History read of an app: its
 /// constants, and shims over the parts that need its types. One table per
 /// app; everything that reads it is compiled once for every app.
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "each flag is one of the app's own constants, read as it declares it"
-)]
 pub(crate) struct AppHooks {
     id: &'static str,
-    /// [`ResourceApp::title`], per app id so the answer is resolved once.
+    /// [`ResourceApp::TITLE`], per app id so the answer is resolved once.
     title: fn(&'static str) -> &'static str,
     icon: Option<&'static str>,
     /// [`ResourceApp::named`] — the app's name when the launch gives it.
@@ -636,11 +336,8 @@ pub(crate) struct AppHooks {
     /// [`Resource::LABEL`] of the app's resource.
     label: &'static str,
     behaviour: ComponentBehaviour,
-    document_history: bool,
-    folder_history: Option<FolderHistory>,
     #[cfg(tilo_native_runner)]
     private_windows: bool,
-    /// [`ResourceApp::ATTACHES_RUNTIME`].
     #[cfg(tilo_native_runner)]
     attaches_runtime: bool,
     #[cfg(tilo_native_runner)]
@@ -649,43 +346,19 @@ pub(crate) struct AppHooks {
     flags: &'static [&'static str],
     catalog: fn() -> Option<&'static EmbeddedCatalog>,
     definition: fn() -> &'static ApplicationDefinition,
-    launch_resource: fn(&LaunchInput<'_>) -> Option<DocumentId>,
-    local_operations: fn() -> Vec<tilo_actions::ActionSpec>,
     declarations: fn() -> Rc<[tilo_resource::Declaration]>,
-    /// Initialize a record the launch created: the resource's own
-    /// initialization, the launch's genesis and the creator's seed.
-    new_resource: NewResource,
-    prepare_capture: fn(&mut ProcessContext, Option<&str>) -> Result<Run, LaunchError>,
-    /// Read the record `context` opened, build the root over it and take
-    /// the launch's actions on it; or why the record does not read.
+    new_resource: fn(&mut ProcessContext) -> Result<(), LaunchError>,
     open: OpenRoot,
-    /// [`ResourceApp::OPENS_BEFORE_RESOURCE`].
     opens_before_resource: bool,
-    /// [`ResourceApp::opening`].
     pub(crate) opening: fn(&OpeningCx<'_>) -> Option<Box<dyn OpeningView>>,
     pub(crate) action_registry: fn() -> tilo_actions::ActionRegistry,
     history: fn() -> &'static ui_app::history_mode::HistoryDefinition,
-    folder_history_observation: fn() -> &'static ui_app::history_mode::HistoryDefinition,
 }
 
-/// [`AppHooks::new_resource`] — the context, and what the launch named.
-type NewResource = fn(
+type OpenRoot = fn(
     &mut ProcessContext,
-    &[String],
-    Option<&ui_app::application::OpenFile>,
-    &[ui_app::application::LaunchOption],
-) -> Result<(), LaunchError>;
-
-/// [`AppHooks::open`] — the context, who edits, whether it is a capture and
-/// whether the launch created the record.
-/// The window's root, and the parts whose versions its History shows and restores.
-type OpenedRoot = (
-    Box<dyn ui_app::widget::AppWidget>,
-    Rc<dyn ui_app::history_mode::HistoryParts>,
-);
-
-type OpenRoot =
-    fn(&mut ProcessContext, Editing, bool, bool) -> Result<Result<OpenedRoot, String>, LaunchError>;
+    Editing,
+) -> Result<Result<Box<dyn ui_app::widget::AppWidget>, String>, LaunchError>;
 
 struct Hooks<A>(std::marker::PhantomData<A>);
 
@@ -698,8 +371,6 @@ impl<A: ResourceApp> Hooks<A> {
         kind: <A::Resource as Resource>::KIND,
         label: <A::Resource as Resource>::LABEL,
         behaviour: A::BEHAVIOUR,
-        document_history: A::DOCUMENT_HISTORY,
-        folder_history: A::FOLDER_HISTORY,
         #[cfg(tilo_native_runner)]
         private_windows: A::PRIVATE_WINDOWS,
         #[cfg(tilo_native_runner)]
@@ -710,29 +381,21 @@ impl<A: ResourceApp> Hooks<A> {
         flags: A::FLAGS,
         catalog: A::catalog,
         definition: definition::<A>,
-        launch_resource: A::launch_resource,
-        local_operations: A::local_operations,
         declarations: declarations_of::<A::Resource>,
         new_resource: new_resource::<A>,
-        prepare_capture: prepare_capture::<A>,
         open: open_root::<A>,
-        opens_before_resource: A::OPENS_BEFORE_RESOURCE && !A::WINDOW_RESOURCE,
+        opens_before_resource: A::OPENS_BEFORE_RESOURCE,
         opening: A::opening,
         action_registry: action_registry::<A>,
         history: super::preview::history_definition::<A>,
-        folder_history_observation: super::preview::folder_history_observation::<A>,
     };
 }
 
 impl AppHooks {
-    /// The app's id: as the launch names it, else [`ResourceApp::ID`].
     pub(crate) fn id(&self) -> &'static str {
         (self.named)().map_or(self.id, |named| named.id)
     }
 
-    /// The window and launcher title: as the launch names it, else the app's
-    /// catalogue's name for it, resolved once per process — every host holds
-    /// a definition for as long.
     pub(crate) fn title(&self) -> &'static str {
         match (self.named)() {
             Some(named) => named.title,
@@ -745,19 +408,15 @@ impl AppHooks {
     }
 }
 
-/// `A`'s [`AppHooks`].
 pub(crate) fn hooks<A: ResourceApp>() -> &'static AppHooks {
     &Hooks::<A>::HOOKS
 }
 
-/// Every app's title, resolved from its catalogue once per language: a host
-/// keeps its definitions for the process's life, so a title is worth keeping
-/// for as long.
+/// Titles resolved from an app's catalogue: (app id, locale, title).
 static TITLES: Mutex<Vec<(&'static str, String, &'static str)>> = Mutex::new(Vec::new());
 
 /// [`ResourceApp::TITLE_KEY`] for the app `id`, in the language the person
-/// reads, else the source-language [`ResourceApp::TITLE`]. One place resolves
-/// every app's title, so no app can ship an English-only one.
+/// reads, or [`ResourceApp::TITLE`] where the app gives no key.
 fn titled<A: ResourceApp>(id: &'static str) -> &'static str {
     let (Some(catalog), false) = (A::catalog(), A::TITLE_KEY.is_empty()) else {
         return A::TITLE;
@@ -779,102 +438,22 @@ fn declarations_of<R: Resource>() -> Rc<[tilo_resource::Declaration]> {
     tilo_resource::vocabulary::<R>().declarations()
 }
 
-/// Who may edit the resource a root shows, and what it is built for.
+/// How a root is built: live for a person, or read-only over a past version.
 pub(crate) enum Editing {
-    /// The member (`me`) and their permissions, followed while the app
-    /// runs, in a window someone uses or a capture.
     Live {
         permissions: LivePermissions,
         me: MemberId,
         run: Box<Run>,
     },
-    /// Never: a past version in History mode, launched as `run` says (the record whose chains it
-    /// reads, the item it shows).
     ReadOnly(Box<Run>),
 }
 
-/// The permission that makes the record an app opened editable: writing the app's records of
-/// the workspace.
 fn write_scope(app: &AppHooks) -> ShownAction {
     ShownAction::app(app.id(), ActionKind::Undoable)
 }
 
-/// What a root is built with besides its resource type: who edits it and
-/// how, what it was built for, and where its settings are kept.
-struct RootShell {
-    /// The permission that makes the app's resource editable.
-    scope: ShownAction,
-    permissions: Option<LivePermissions>,
-    read_only: bool,
-    me: Option<MemberId>,
-    run: Run,
-    storage: Rc<super::settings::ViewStorage>,
-}
-
-impl RootShell {
-    fn new(
-        app: &AppHooks,
-        editing: Editing,
-        storage: AppStorage,
-        hosted: super::settings::Hosted,
-    ) -> Self {
-        let (permissions, read_only, me, run) = match editing {
-            Editing::Live {
-                permissions,
-                me,
-                run,
-            } => (Some(permissions), false, Some(me), *run),
-            Editing::ReadOnly(run) => (None, true, None, *run),
-        };
-        let scope = write_scope(app);
-        // View only once the device refused writing: until it answers, the window is not yet
-        // decided, and what its view submits waits for the answer.
-        let read_only = read_only
-            || permissions.as_ref().is_some_and(|permissions| {
-                permissions
-                    .current()
-                    .refusal(&scope)
-                    .is_some_and(|why| why != tilo_actions::shown::CHECKING)
-            });
-        let run = run.for_member(me.as_ref());
-        let storage =
-            super::settings::ViewStorage::new(storage, hosted.attach(app.id(), app.title()));
-        Self {
-            scope,
-            permissions,
-            read_only,
-            me,
-            run,
-            storage,
-        }
-    }
-
-    /// Whether effects and projection drains run: in a window someone uses
-    /// only. History shows a past version, and a capture reaches nothing
-    /// outside.
-    fn runs_effects(&self) -> bool {
-        self.permissions.is_some() && self.run.mode.is_live()
-    }
-
-    /// Whether the effects someone invokes run, though the window starts
-    /// no work on its own: a capture a headless drive invokes actions on.
-    fn runs_invoked_effects(&self) -> bool {
-        self.permissions.is_some() && self.run.driven
-    }
-}
-
-/// [`ResourceApp::label`] of `state`, the name the app gives the resource as
-/// it stands: what a root publishes whenever it publishes a state, so the
-/// name follows the resource (a library of one book is "1 book" as soon as
-/// the book is shelved) rather than the state the window opened on.
-fn live_label<A: ResourceApp>(state: &dyn std::any::Any) -> String {
-    state
-        .downcast_ref::<<A::Resource as Resource>::State>()
-        .map_or_else(<A::Resource as Resource>::label, A::label)
-}
-
-/// Build the framework root for a resource state: the live handle, the
-/// dispatcher, the published resource and the app's view.
+/// The root of `A`'s window over `reader`: the view `A` builds, in the
+/// window's frame.
 pub(crate) fn build_root<A: ResourceApp>(
     reader: Reader<A::Resource>,
     editing: Editing,
@@ -882,335 +461,63 @@ pub(crate) fn build_root<A: ResourceApp>(
     hosted: super::settings::Hosted,
 ) -> ResourceRoot {
     let app = hooks::<A>();
-    let share = super::share_link::ShareLinks::default();
-    // History names this app's fields by their titles.
-    if let Some(shape) = <A::Resource as Resource>::shape() {
-        ui_app::history_source::sentence::learn_field_titles(&shape);
-    }
-    let shell = RootShell::new(app, editing, storage, hosted);
-    let runs_effects = shell.runs_effects();
-    let runs_invoked_effects = shell.runs_invoked_effects();
-    let RootShell {
-        scope,
-        permissions,
-        read_only,
-        me,
-        run,
-        storage,
-    } = shell;
-    // The folder the window's History lists is the workspace's tree, opened with the
-    // window's storage: the record the window's rows read.
-    if let Some((folder, _)) = &run.folder_history {
-        super::folder::show(folder, &storage, &run.people);
-    }
+    let (permissions, me, run) = match editing {
+        Editing::Live {
+            permissions,
+            me,
+            run,
+        } => (Some(permissions), Some(me), *run),
+        Editing::ReadOnly(run) => (None, None, *run),
+    };
+    let run = run.for_member(me.as_ref());
+    let wake = hosted.wake.clone().filter(|_| run.mode.is_live());
+    let storage = super::settings::ViewStorage::new(storage, hosted, app.id());
     let label = A::label(reader.state());
-    let published = tilo_resource::publish::<A::Resource>(app.kind, &label, reader.state());
     let live = Live::new(reader);
     let alive = Rc::new(());
-    let dispatch = Dispatcher::new(app.id(), app.kind, read_only, me.as_ref()).on_resource(
-        run.launched
-            .record
-            .as_ref()
-            .map_or("", |record| record.route()),
-    );
-    // It follows the window's permissions before the view is built: what the view submits as it
-    // is built waits for the device's answer rather than being refused before the window asked.
-    let dispatch = match &permissions {
-        None => dispatch.past(),
-        Some(permissions) => {
-            dispatch.core().follow(permissions.clone());
-            dispatch
-        }
-    };
-    // The name the app gives the record it opened: the first publication
-    // names it by the state it holds then, and every one after by its own.
-    dispatch.name_resource(&label);
-    // A window someone uses opens the records the app keeps beside its own,
-    // so they are published before any view shows them.
-    if permissions.is_some() {
-        A::resources(
-            &mut super::Resources::new(&storage)
-                .with_base(live.clone(), dispatch.clone())
-                .at(run.launched.record.as_ref()),
-        );
-        for record in A::PERSON_RESOURCES {
-            record.open(&storage);
-        }
-    }
-    // What the declarations opened shows once it arrived, also what is on its way from
-    // another member's device: the view is built once, and built before it would read that
-    // the workspace has none of it.
-    let declared = storage.declared_arriving();
-    let shows = run.launched.shows.clone();
-    let effects = if runs_effects {
-        Some(Effects::live(
-            dispatch.clone(),
-            live.clone(),
-            shows,
-            A::OPENS,
-        ))
-    } else {
-        runs_invoked_effects
-            .then(|| Effects::invoked(dispatch.clone(), live.clone(), shows, A::OPENS))
-    };
-    let awaiting = run.workspace.clone();
-    let links = dispatch.clone();
-    let open_link: super::root::OpenLink = Rc::new(move |link: &str| {
-        let invokes =
-            A::open_link(link).ok_or_else(|| format!("{} does not open {link}", A::ID))?;
-        for invoke in invokes {
-            links.submit(invoke);
-        }
-        Ok(())
-    });
-    let mut cx = ViewCx::root(live, &alive, dispatch, published, run, storage);
-    if let Some(effects) = effects {
-        cx.env.effects = effects;
-    }
-    // A record the workspace may hold shows once the workspace's holdings arrived;
-    // the app's view says nothing about it. Holdings already here (no
-    // shell hosts the window, or the workspace synced) need no stand-in.
-    let content = arrived_content::<A>(&mut cx, awaiting, declared);
+    let mut cx = ViewCx::root(live, &alive, me, run, storage, wake);
+    let content = A::view(&mut cx);
     let root = ResourceRoot::new(
-        (app.title(), icon(app), live_label::<A>),
+        (app.title(), icon(app)),
+        label,
         cx,
         alive,
         content,
-        share,
         A::PRESENTS_RECORD_SAVE,
     );
-    #[cfg(not(target_family = "wasm"))]
-    let past: Option<crate::runner::DrawPast> = Some(super::preview::draw_past::<A>);
-    #[cfg(target_family = "wasm")]
-    let past = None;
-    finish_root(
-        root,
-        app,
-        (permissions, scope),
-        open_link,
-        A::BEHAVIOUR.window,
-        past,
-    )
-}
-
-/// What a window over the past version of an app's record draws it with.
-#[cfg(not(target_family = "wasm"))]
-type PastDrawing = crate::runner::DrawPast;
-/// A browser window shows no past version of its own.
-#[cfg(target_family = "wasm")]
-type PastDrawing = ();
-
-/// [`build_root`]'s root once its view is built: following `permissions`
-/// for `scope`, opening links and keeping its record's index entry, painted
-/// as an app's window of the role `window` paints and drawing a past version
-/// with `past` when someone uses it. Not generic, so it is compiled once
-/// rather than in every app.
-#[inline(never)]
-fn finish_root(
-    root: ResourceRoot,
-    app: &AppHooks,
-    (permissions, scope): (Option<LivePermissions>, ShownAction),
-    open_link: super::root::OpenLink,
-    window: ui_app::application::WindowRole,
-    past: Option<PastDrawing>,
-) -> ResourceRoot {
     let live = permissions.is_some();
-    let mut root = root
-        .following(permissions, scope)
-        .with_presentation((app.local_operations)())
-        .opening_links(open_link);
+    let mut root = root.following(permissions, write_scope(app));
     // A window shown over other apps' content paints no ground of its own:
     // what it does not paint shows what is under it, and a keyboard that
     // hides its keys takes the whole of its window with them.
     if matches!(
-        window,
+        A::BEHAVIOUR.window,
         ui_app::application::WindowRole::Sheet | ui_app::application::WindowRole::InputSurface
     ) {
         root = root.without_ground();
     }
-    if !app.document_history {
-        return root.without_history();
-    }
     #[cfg(not(target_family = "wasm"))]
-    if let Some(past) = past.filter(|_| live) {
-        return root.drawing_past(past);
+    if live {
+        root = root.drawing_past(super::preview::draw_past::<A>);
     }
     #[cfg(target_family = "wasm")]
-    let _ = (live, past);
+    let _ = live;
     root
 }
 
-/// The workspace's holdings, as a window waits for them.
-type WorkspaceArrival =
-    tilo_ui_base::arriving::Arriving<(), tilo_ui_base::workspace_sync::WorkspaceUnreachable>;
-
-/// The documents a window's app declared, as the window waits for them.
-type DeclaredArrival =
-    tilo_ui_base::arriving::Arriving<(), tilo_ui_base::workspace_sync::RecordNotHere>;
-
-/// The window's view, once what it waits for arrived: the workspace's holdings and the
-/// documents the app's declarations opened.
-fn arrived_content<A: ResourceApp>(
-    cx: &mut ViewCx<A::Resource>,
-    holdings: Option<WorkspaceArrival>,
-    declared: Option<DeclaredArrival>,
-) -> Element {
-    match (holdings, declared) {
-        (Some(holdings), declared) if workspace_pending(&holdings) => {
-            cx.arriving_workspace(&holdings, move |cx| match &declared {
-                Some(declared) => cx.arriving_workspace(declared, A::view),
-                None => A::view(cx),
-            })
-        }
-        (_, Some(declared)) => cx.arriving_workspace(&declared, A::view),
-        (_, None) => A::view(cx),
-    }
-}
-
-/// Whether the workspace's holdings are still on their way.
-fn workspace_pending(
-    holdings: &tilo_ui_base::arriving::Arriving<
-        (),
-        tilo_ui_base::workspace_sync::WorkspaceUnreachable,
-    >,
-) -> bool {
-    holdings.with(|workspace| workspace.ready().is_none())
-}
-
-/// The decoders of every edit `A`'s document takes: its resource's actions
-/// and History's restores.
 pub(crate) fn action_registry<A: ResourceApp>() -> tilo_actions::ActionRegistry {
-    let mut registry =
-        tilo_actions::ActionRegistry::with(tilo_resource::group::register::<A::Resource>);
-    registry
-        .register::<super::history::ResourceHistoryEdit<A::Resource>>(super::history::EDIT_TYPE);
-    registry
+    tilo_actions::ActionRegistry::with(tilo_resource::group::register::<A::Resource>)
 }
 
-/// The actions `invokes` build at `now_ms`, groups expanded; or the first
-/// refusal.
-fn built_actions<R: Resource>(
-    invokes: &[Invoke<R>],
-    now_ms: i64,
-) -> Result<Vec<R::Action>, String> {
-    let mut actions = Vec::new();
-    for invoke in invokes {
-        if let Some(refusal) = invoke.refusal() {
-            return Err(refusal.to_owned());
-        }
-        if invoke.is_group() {
-            actions
-                .extend(tilo_resource::group::build_group::<R>(&invoke.arguments, now_ms)?.actions);
-        } else {
-            actions.push(invoke.build(now_ms)?);
-        }
-    }
-    Ok(actions)
-}
-
-/// Apply a new record's [`ResourceApp::seed`] through the replayable
-/// executor: attributed to `author` as their edits are, and recorded as
-/// content from outside, which no undo takes back.
-pub(crate) fn apply_seed<A: ResourceApp>(
-    doc: &mut tilo_resource::Doc,
-    author: &MemberId,
-    seed: &[Invoke<A::Resource>],
-) -> Result<(), String> {
-    let actions = built_actions(seed, tilo_resource::origin_now_ms())?;
-    let encoded = actions
-        .iter()
-        .map(|action| tilo_resource::encode::<A::Resource>(action).map_err(|e| e.to_string()))
-        .collect::<Result<Vec<_>, _>>()?;
-    let actions: Vec<&dyn tilo_actions::Action> = actions
-        .iter()
-        .map(|action| action as &dyn tilo_actions::Action)
-        .collect();
-    apply_seed_actions(hooks::<A>(), doc, author, &actions, encoded)
-}
-
-/// [`apply_seed`] once the seed is built and encoded.
-fn apply_seed_actions(
-    app: &AppHooks,
-    doc: &mut tilo_resource::Doc,
-    author: &MemberId,
-    actions: &[&dyn tilo_actions::Action],
-    encoded: Vec<tilo_actions::EncodedAction>,
-) -> Result<(), String> {
-    let writer =
-        ui_app::history_source::authors::device_actor(&author.actor_bytes(), doc.get_actor());
-    for (action, encoded) in actions.iter().zip(encoded) {
-        let context = tilo_actions::ActionContext::for_resource(app.kind, app.kind, app.label)
-            .with_app(app.id(), app.title())
-            .with_invoker(tilo_actions::ActionInvoker::member(author.clone()))
-            .with_change(tilo_actions::ChangeKind::External);
-        tilo_actions::apply_local_with_context(doc, *action, encoded, Some(&writer), context)
-            .map_err(|error| format!("seeding the new record failed: {error}"))?;
-    }
-    Ok(())
-}
-
-/// Write a launch's [`ResourceApp::genesis`] into the record's genesis:
-/// built at time zero and applied as the genesis writes everything, so every
-/// device that creates the record writes the same change.
-fn write_genesis<R: Resource>(
-    doc: &mut tilo_resource::Doc,
-    genesis: &[Invoke<R>],
-) -> Result<(), String> {
-    for action in &built_actions(genesis, 0)? {
-        tilo_actions::Action::apply(action, doc).map_err(|error| error.to_string())?;
-    }
-    Ok(())
-}
-
-/// Initialize a record a launch of `A` created: the resource's own
-/// initialization and the launch's [`ResourceApp::genesis`] in the
-/// genesis, then the creator's [`ResourceApp::seed`].
-fn new_resource<A: ResourceApp>(
-    context: &mut ProcessContext,
-    arguments: &[String],
-    file: Option<&ui_app::application::OpenFile>,
-    options: &[ui_app::application::LaunchOption],
-) -> Result<(), LaunchError> {
-    let genesis = A::genesis(
-        &LaunchInput::new(arguments, file)
-            .with_options(options)
-            .with_content(context.content()),
-    );
-    let author = context.author().clone();
-    let seed = A::seed(&SeedCx {
-        me: &author,
-        device: context.device_id(),
-        host: Some(context),
-    });
-    initialize_resource(
-        context,
-        &mut |doc| {
-            <A::Resource as Resource>::initialize(doc).map_err(|error| error.to_string())?;
-            write_genesis(doc, &genesis)
-        },
-        &mut |doc| apply_seed::<A>(doc, &author, &seed),
-    )
-}
-
-/// What initializing a new record writes into it.
-type ResourceWrite<'a> = &'a mut dyn FnMut(&mut tilo_resource::Doc) -> Result<(), String>;
-
-/// Initialize the new record `context` opened: `genesis` into its genesis, then `seed`. Not
-/// generic over the app, so the record store's initialization is compiled once.
-fn initialize_resource(
-    context: &mut ProcessContext,
-    genesis: ResourceWrite<'_>,
-    seed: ResourceWrite<'_>,
-) -> Result<(), LaunchError> {
+fn new_resource<A: ResourceApp>(context: &mut ProcessContext) -> Result<(), LaunchError> {
     context
-        .initialize_new_resource_seeded(|doc| genesis(doc), |doc| seed(doc))
+        .initialize_new_resource_seeded(
+            |doc| <A::Resource as Resource>::initialize(doc).map_err(|error| error.to_string()),
+            |_| Ok(()),
+        )
         .map_err(LaunchError::Record)
 }
 
-/// Bring an older record up to the resource's storage version and this
-/// build's version key; what it answers when it cannot. Only a document that
-/// needs it is written to: opening another view of a current record must not
-/// commit what one already open has pending.
 fn migrate_older(
     context: &ProcessContext,
     needs: fn(&tilo_resource::Doc) -> bool,
@@ -1224,22 +531,10 @@ fn migrate_older(
     })
 }
 
-/// Read the record `context` opened as `A`'s resource, once an older
-/// document is brought up to the app's storage version, build its root and
-/// take the launch's actions ([`ResourceApp::launch`]) on it; `created`
-/// when the launch created the record. Or why it does not read, which the
-/// window shows instead of the view.
-///
-/// A capture launched on nothing is staged by its scenario alone: what a
-/// launch on nothing takes reads from this device (a library, the last
-/// folder), which a screenshot must not depend on. A capture launched on a
-/// file takes that file, as the command line does.
 fn open_root<A: ResourceApp>(
     context: &mut ProcessContext,
     editing: Editing,
-    capture: bool,
-    created: bool,
-) -> Result<Result<OpenedRoot, String>, LaunchError> {
+) -> Result<Result<Box<dyn ui_app::widget::AppWidget>, String>, LaunchError> {
     let id = context.record().id.route().to_owned();
     let workspace = context.records().workspace();
     let migrated = migrate_older(
@@ -1260,39 +555,10 @@ fn open_root<A: ResourceApp>(
         Ok(reader) => reader,
         Err(reason) => return Ok(Err(reason)),
     };
-    let record = match &editing {
-        Editing::Live { run, .. } => run.launched.record.clone(),
-        Editing::ReadOnly(_) => None,
-    };
     let root = build_root::<A>(reader, editing, context.storage(), hosted(context));
-    if let Some(typed) = root.typed::<A::Resource>() {
-        let record = typed.live.get();
-        let launch = root.launch().with_resource(&*record);
-        if !capture || !launch.is_empty() {
-            // A launch naming a link the app opens shows it as `open-link` does.
-            let invokes = launch
-                .argument()
-                .filter(|argument| {
-                    A::OPENS_LAUNCH_LINK && tilo_actions::remote::link_scheme(argument).is_some()
-                })
-                .and_then(A::open_link)
-                .unwrap_or_else(|| A::launch(&launch, created));
-            for invoke in invokes {
-                typed.dispatch.submit(invoke);
-            }
-        }
-    }
-    let parts = Rc::new(super::history::ChainHistory {
-        storage: Rc::downgrade(&root.storage),
-        preview: super::preview::part_preview::<A>,
-        record,
-    });
-    Ok(Ok((root.into_widget(), parts)))
+    Ok(Ok(root.into_widget()))
 }
 
-/// The component of a window shown before its record ([`ResourceApp::opening`]): it shows
-/// `view` until the record is had, then the window shows the component built as any launch
-/// builds it, which takes `view` over ([`super::Opened`]).
 fn opening_component(
     app: &'static AppHooks,
     mut context: ProcessContext,
@@ -1330,27 +596,11 @@ fn opening_component(
     component
 }
 
-/// What a window's root keeps of the person and the device.
+/// What the host gives the window beside its record.
 pub(crate) fn hosted(context: &ProcessContext) -> super::settings::Hosted {
     super::settings::Hosted {
-        // A private window keeps nothing of the person's: their own
-        // records are not even opened.
-        person: (!context.is_private())
-            .then(|| {
-                let me = context.author().clone();
-                let records =
-                    super::person::PersonRecords::of(&me, &context.records().home(), || {
-                        context.workspace_resources().cloned()
-                    })?;
-                Some((me, records))
-            })
-            .flatten(),
         device: Some(context.device_id().to_owned()),
-        records: Some((
-            context.records().clone(),
-            context.author().clone(),
-            Some(context.live_permissions()),
-        )),
+        records: Some((context.records().clone(), Some(context.live_permissions()))),
         workspace: context
             .workspace_resources()
             .cloned()
@@ -1359,7 +609,6 @@ pub(crate) fn hosted(context: &ProcessContext) -> super::settings::Hosted {
     }
 }
 
-/// The window of a record that does not read as the app's resource.
 fn unopened(app: &AppHooks, context: ProcessContext, reason: &str) -> AppComponent {
     let unopened = super::root::Unopened::new(
         app.title(),
@@ -1371,12 +620,8 @@ fn unopened(app: &AppHooks, context: ProcessContext, reason: &str) -> AppCompone
     let mut component = AppComponent::new(context, unopened.boxed(), (app.action_registry)());
     component.set_behaviour(app.behaviour);
     // An earlier version of the record may still read as the resource:
-    // History shows its versions and restores one, as in the app's own window. A
-    // folder's History needs the folder itself, which a notice has not opened.
-    if app.folder_history.is_none()
-        && app.document_history
-        && let Err(error) = component.register_document_history((app.history)())
-    {
+    // History shows its versions and restores one, as in the app's own window.
+    if let Err(error) = component.register_document_history((app.history)()) {
         tracing::warn!(%error, "the unopened record shows without its History");
     }
     component
@@ -1435,80 +680,35 @@ fn create_component(
             return Ok(opening_component(app, context, arriving, record, restore));
         }
     }
-    let starting = start_resource(app, &mut context, target)?;
-    window(app, context, starting)
+    let editing = start_resource(app, &mut context, target)?;
+    window(app, context, editing)
 }
 
-/// What the launch read of the record the window starts on, before the root
-/// is built over it.
-struct Starting {
-    /// The recording the launch opened, when it replays one.
-    replay: Option<tilo_resource::recording::Recording>,
-    /// The folder the window's History lists, when the app declares one: filled once the
-    /// root's storage is open.
-    folder: Option<ui_app::history_mode::folder::FolderHistorySource>,
-    /// Who edits, over the run the launch started.
-    editing: Editing,
-    /// Whether the launch created the record.
-    created: bool,
-    /// Whether the launch stages a capture.
-    capture: bool,
-}
-
-/// Open the record the launch starts on: create or replay it, then read its
-/// file, its arguments and options, and start the run they go with.
 fn start_resource(
     app: &'static AppHooks,
     context: &mut ProcessContext,
     target: &LaunchTarget,
-) -> Result<Starting, LaunchError> {
-    // A record of its own, or the workspace's record an app keeps one of
-    // (`ResourceApp::WORKSPACE_RESOURCE`), opened for the first time.
-    let created = matches!(target, LaunchTarget::New | LaunchTarget::PrimaryNew);
+) -> Result<Editing, LaunchError> {
+    // The workspace's record of the app, opened for the first time.
+    if matches!(target, LaunchTarget::New | LaunchTarget::PrimaryNew) {
+        (app.new_resource)(context)?;
+    }
     document_content(context)?;
     let file = context.take_open_file();
     let arguments = context.take_launch_arguments();
-    let options = context.take_launch_options();
-    let replay = file
-        .as_ref()
-        .filter(|file| file.media_type() == tilo_content::RECORDING.mime)
-        .map(|file| replay_of(app, context, file, created))
-        .transpose()?;
-    match &replay {
-        // The replay's record is the recording, whole: a private record nobody else founds,
-        // whose containers are the recording's own rather than a founding beside them.
-        Some(recording) => initialize_resource(context, &mut |_| Ok(()), &mut |doc| {
-            let mut recorded = recording.doc().clone();
-            recorded.set_actor(doc.get_actor().clone());
-            *doc = recorded;
-            Ok(())
-        })?,
-        None if created => (app.new_resource)(context, &arguments, file.as_ref(), &options)?,
-        None => {}
-    }
     let capture = context.capture().is_some();
-    let folder = app
-        .folder_history
-        .map(|_| ui_app::history_mode::folder::FolderHistorySource::default());
     // A window someone uses can open another record in its place; a
     // capture shows the one it staged.
     let opener = (!capture).then(|| {
         let reopener = context.reopener();
         super::launch::OpenHere::new(move |arguments| open_in_place(app, &reopener, arguments))
     });
-    let run = match context.capture().cloned() {
-        Some(capture) => {
-            (app.prepare_capture)(context, capture.scenario())?.driven_by_drive(capture.is_driven())
-        }
-        // The workspace's record, not on this device when the window opened:
-        // the workspace may hold it, so the view waits for what the workspace holds.
-        None => Run::live(context.content().cloned())
+    let run = if capture {
+        Run::capture(context.content().cloned())
+    } else {
+        Run::live(context.content().cloned())
             .in_private(context.is_private())
             .in_embedded(context.is_embedded())
-            .awaiting_workspace(
-                matches!(target, LaunchTarget::PrimaryNew)
-                    .then(tilo_ui_base::workspace_sync::holdings),
-            ),
     };
     if let Some(file) = &file {
         file.report_opened(app.kind);
@@ -1517,109 +717,34 @@ fn start_resource(
         .launched(Launched {
             record: Some(context.record().id.clone()),
             arguments,
-            options,
-            file,
-            handoff: context.take_handoff(),
             lent: super::scenario::Lent::new(context.take_lent()),
             reveal: std::cell::RefCell::new(
                 ui_app::window_link::requested_reveal().or_else(|| revealed(target)),
             ),
-            shows: Some(context.window_shows()),
         })
-        .opening_with(opener)
-        .showing_folder_history(
-            folder
-                .clone()
-                .map(|source| (source, (app.folder_history_observation)())),
-        );
-    let editing = Editing::Live {
+        .opening_with(opener);
+    Ok(Editing::Live {
         permissions: context.live_permissions(),
         me: context.author().clone(),
         run: Box::new(run),
-    };
-    Ok(Starting {
-        replay,
-        folder,
-        editing,
-        created,
-        capture,
     })
 }
 
-/// Build the window over the record the launch started on: its root, the
-/// document History its versions go to, and the step a replay opens at.
 fn window(
     app: &'static AppHooks,
     mut context: ProcessContext,
-    starting: Starting,
+    editing: Editing,
 ) -> Result<AppComponent, LaunchError> {
-    let Starting {
-        replay,
-        folder,
-        editing,
-        created,
-        capture,
-    } = starting;
-    let (root, parts) = match (app.open)(&mut context, editing, capture, created)? {
-        Ok(opened) => opened,
+    let root = match (app.open)(&mut context, editing)? {
+        Ok(root) => root,
         Err(reason) => return Ok(unopened(app, context, &reason)),
     };
     let mut component = AppComponent::new(context, root, (app.action_registry)());
     component.set_behaviour(app.behaviour);
-    if app.document_history {
-        let history = (app.history)();
-        match folder {
-            Some(folder) => component.register_document_folder_history(history, folder),
-            None => component.register_document_history(history),
-        }
+    component
+        .register_document_history((app.history)())
         .map_err(|error| LaunchError::Operation(error.to_string()))?;
-        component.list_parts_in_history(&parts);
-    }
-    // A replay opens at the recording's first step: the state the window
-    // showed when the recording starts.
-    if let Some(start) = replay.as_ref().and_then(|recording| recording.heads_at(0)) {
-        for hash in start {
-            component
-                .open_history_at(ui_app::history_source::entry_id_from_hash(
-                    &hash.to_string(),
-                ))
-                .map_err(|error| LaunchError::Operation(error.to_string()))?;
-        }
-    }
     Ok(component)
-}
-
-/// The recording `file` holds, opened in a window of its own: a private
-/// window on a record the launch created, which reads and is never written,
-/// so the recording reaches nothing outside it
-/// (`docs/architecture/session-replay.md`).
-///
-/// # Errors
-/// An app that keeps no History, a window that is not private or not on a
-/// new record, or bytes that are no recording.
-fn replay_of(
-    app: &AppHooks,
-    context: &mut ProcessContext,
-    file: &ui_app::application::OpenFile,
-    created: bool,
-) -> Result<tilo_resource::recording::Recording, LaunchError> {
-    if !app.document_history {
-        return Err(LaunchError::Operation(format!(
-            "{} keeps no History to replay a recording in",
-            app.title()
-        )));
-    }
-    if !context.is_private() || !created {
-        return Err(LaunchError::Operation(
-            "a recording opens only in a private window of its own".into(),
-        ));
-    }
-    context.restrict_to_reading();
-    tilo_resource::recording::Recording::load(
-        file.bytes(),
-        &tilo_resource::recording::Limits::default(),
-    )
-    .map_err(|error| LaunchError::Operation(error.to_string()))
 }
 
 /// The item a launch on a record asked to show: the resource its `open`
@@ -1691,44 +816,6 @@ fn route_in(
             "{app} has no workspace on this device to keep its records in ({error})"
         ))
     })
-}
-
-/// Prepare a capture's scene before its view is built: the app's fixture,
-/// then the versions other people wrote, merged as their changes arrive.
-fn prepare_capture<A: ResourceApp>(
-    context: &mut ProcessContext,
-    scenario: Option<&str>,
-) -> Result<Run, LaunchError> {
-    let mut fixture =
-        Fixture::<A::Resource>::new(scenario, context.author(), context.content().cloned());
-    A::fixture(&mut fixture);
-    if context.content().is_none()
-        && let Some(content) = fixture.lent_content()
-    {
-        context.provide_content(content.clone());
-    }
-    if fixture.has_history() {
-        merge_peer(context, &mut |peer| {
-            fixture.write_history(peer, &action_registry::<A>())
-        })?;
-    }
-    Ok(fixture.into_run())
-}
-
-/// Merge into the record `context` opened what `write` writes into a fork
-/// of it, as another member's changes arrive.
-fn merge_peer(
-    context: &ProcessContext,
-    write: &mut dyn FnMut(&mut tilo_resource::Doc) -> Result<(), String>,
-) -> Result<(), LaunchError> {
-    let mut peer = context
-        .read_resource(|doc| doc.clone().fork())
-        .map_err(LaunchError::Record)?;
-    write(&mut peer).map_err(LaunchError::Operation)?;
-    context
-        .merge_peer_document(peer.save())
-        .map_err(LaunchError::Operation)?;
-    Ok(())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1806,9 +893,7 @@ fn prepare_hooked(
     let (record, arguments) =
         resource_argument(restored.as_deref().unwrap_or_else(|| args.positionals()));
     let options = launch_options(app, args);
-    let named = record.or_else(|| {
-        (app.launch_resource)(&LaunchInput::new(arguments, None).with_options(&options))
-    });
+    let named = record;
     // A recording replays in a private window: nothing it shows reaches
     // the person's records, devices or members.
     let private = (app.private_windows && args.has(PRIVATE_FLAG)) || names_recording(arguments);
@@ -1947,9 +1032,7 @@ fn open_in_place(
         // A record named by its uri (one of the app's documents a list
         // offers) opens as a launch naming it does.
         let (named, rest) = resource_argument(&arguments);
-        let record = named
-            .or_else(|| (app.launch_resource)(&LaunchInput::new(rest, None)))
-            .unwrap_or_else(DocumentId::minted);
+        let record = named.unwrap_or_else(DocumentId::minted);
         let (mut context, target) = reopener.prepare(definition, record)?;
         hand_launch_to(definition, rest, &mut context)?;
         let component = definition.instantiate(context, target, RestoreInput::None)?;
@@ -2076,13 +1159,13 @@ fn prepare_named(
     let inputs = ComponentRunnerInputs::from_native_process();
     let captured = captured(args);
     if isolated(args, private) {
-        let profile = super::headless::Kept::fresh()?;
+        let profile = super::profile::Kept::fresh()?;
         let profile_root = profile.path().to_path_buf();
         let content = profile_content(profile.path());
         // The profile is a workspace of its own, which nothing else keeps: it is
         // named by an id, so the records kept in it have a route, and it holds
         // its own members' keys, so what its windows store is sealed once for
-        // it and reaches nothing outside ([`super::headless::hold_workspace_keys`]).
+        // it and reaches nothing outside ([`super::profile::hold_workspace_keys`]).
         // Its records live as long as the process, in its memory.
         let workspace = tilo_resource::fresh_uuid().to_string();
         let mut host = ApplicationOwner::with_port(
@@ -2121,8 +1204,8 @@ fn prepare_named(
         if private {
             prepared.context.provide_private();
         }
-        let prepared = super::headless::in_profile(prepared, &profile_root, definition.app_id());
-        super::headless::hold_workspace_keys(&prepared.context, &workspace)?;
+        let prepared = super::profile::in_profile(prepared, &profile_root, definition.app_id());
+        super::profile::hold_workspace_keys(&prepared.context, &workspace)?;
         return Ok(prepared);
     }
     if let Some(directory) = args
@@ -2131,7 +1214,7 @@ fn prepare_named(
         .or(kept_here)
     {
         let author = ::collaboration::local_user_id();
-        let mut host = super::headless::data_dir_host(
+        let mut host = super::profile::data_dir_host(
             directory,
             definition.app_id(),
             &author,
@@ -2140,30 +1223,27 @@ fn prepare_named(
         let mut prepared = prepare_on(
             &mut host,
             definition,
-            super::headless::DATA_DIR_INSTANCE,
+            super::profile::DATA_DIR_INSTANCE,
             named,
             inputs,
         )?;
         prepared
             .context
-            .provide_content(super::headless::data_dir_content(directory));
+            .provide_content(super::profile::data_dir_content(directory));
         prepared.context.provide_harness_device(
             super::harness_device::HarnessDevice::member_of(
-                super::headless::DATA_DIR_WORKSPACE,
+                super::profile::DATA_DIR_WORKSPACE,
                 &author,
                 Role::Owner,
             )
             .shown(),
         );
-        let prepared = super::headless::in_profile(
+        let prepared = super::profile::in_profile(
             prepared,
-            &super::headless::data_dir_root(directory),
+            &super::profile::data_dir_root(directory),
             definition.app_id(),
         );
-        super::headless::hold_workspace_keys(
-            &prepared.context,
-            super::headless::DATA_DIR_WORKSPACE,
-        )?;
+        super::profile::hold_workspace_keys(&prepared.context, super::profile::DATA_DIR_WORKSPACE)?;
         return Ok(prepared);
     }
     let mut prepared = NativeProcess::prepare_window(definition, named, inputs)?;
@@ -2310,41 +1390,7 @@ pub fn definition_launch_spec(definition: &'static ApplicationDefinition) -> Lau
 /// feature); a host without it drives [`launch_spec`] itself.
 #[cfg(all(feature = "native", not(target_arch = "wasm32")))]
 pub fn run<A: ResourceApp>() {
-    /// Print `report` and end the process: what `--surface` does. An item
-    /// of its own, not generic over the app, so the JSON printer is
-    /// compiled once rather than in every app's `run`.
-    #[inline(never)]
-    fn print_surface_report(report: &serde_json::Value) -> ! {
-        let code = match serde_json::to_string_pretty(report) {
-            Ok(report) => {
-                println!("{report}");
-                0
-            }
-            Err(error) => {
-                eprintln!("Error: {error}");
-                1
-            }
-        };
-        #[allow(
-            clippy::exit,
-            reason = "the surface report is the whole run of the binary"
-        )]
-        std::process::exit(code);
-    }
-
     let args: Vec<String> = std::env::args().collect();
-    if args.iter().skip(1).any(|arg| arg == SURFACE_FLAG) {
-        print_surface_report(&super::headless::surface_report::<A>());
-    }
-    // A record search reads, with no window of this app: its document in,
-    // what search finds in it out.
-    if let Some(code) = super::resource_index::serve::<A>() {
-        #[allow(
-            clippy::exit,
-            reason = "the record reader is the whole run of the binary"
-        )]
-        std::process::exit(code);
-    }
     if let Some(code) = run_helper::<A>(&args) {
         #[allow(
             clippy::exit,
@@ -2354,11 +1400,6 @@ pub fn run<A: ResourceApp>() {
     }
     crate::launch::run_or_exit(&launch_spec::<A>());
 }
-
-/// The flag that makes an app's binary print its
-/// [`surface_report`](super::headless::surface_report)
-/// instead of running: what `tilolang surface` and `tilolang check` read.
-pub const SURFACE_FLAG: &str = "--surface";
 
 /// Run the first of `A`'s [helpers](ResourceApp::helpers) that `args` is
 /// for, answering the exit code the process ends with; `None` when the

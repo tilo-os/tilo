@@ -9,14 +9,10 @@ use tilo_ui_base::host_operation::{ResourceOperation, ResourceOperationStart, Re
 use tilo_ui_base::widget::Decorated;
 use tilo_ui_base::{widget::AppModel, widget::Decorator, widget::ModelPath, widget::Widget};
 use tilo_ui_base::{widget::capability::Request, widget::capability::RequestMut};
-use tilo_ui_base::{
-    widget::controls::ActionControls, widget::controls::AttributedControlInvocation,
-};
 use ui_app::application_view::{ApplicationFocusRestore, ApplicationLocalView};
 use ui_app::automerge::AutoCommit;
 use ui_app::bound_dispatch::BoundWidget;
 use ui_app::resource::ResourceSaveStatus;
-use ui_app::search::capability::SearchSource;
 use ui_app::view::ThawError;
 use ui_app::widget::empty_state::PaintedEmptyStates;
 use ui_app::widget::resources::PublishesResources;
@@ -25,9 +21,7 @@ use ui_app::{widget::AppKind, widget::AppWidget, widget::IconDescriptor};
 /// What the root widget asks of the root of one resource type: the view it
 /// shows, the widget methods the root answers itself, and the capabilities it
 /// provides.
-pub(crate) trait RootModel:
-    RootApp + RootPublishes + RootSearch + RootControls + 'static
-{
+pub(crate) trait RootModel: RootApp + RootPublishes + 'static {
     /// The widget shown: the view, or why the record does not read.
     fn view(&self) -> &(dyn Widget + 'static);
     fn view_mut(&mut self) -> &mut (dyn Widget + 'static);
@@ -92,17 +86,10 @@ pub(crate) trait RootApp {
     fn app_kind(&self) -> AppKind;
     fn app_title(&self) -> &str;
     fn app_icon(&self) -> IconDescriptor;
-    fn device_shell_operation(
-        &mut self,
-        operation: &ui_app::floating_surface::DeviceShellOperation,
-    ) -> Result<serde_json::Value, String>;
-    fn request_device_shell(&mut self) -> bool;
     fn take_process_intent(&mut self) -> Option<ui_app::widget::AppProcessIntent>;
     fn take_save_retry(&mut self) -> bool;
     fn resource_save_status(&mut self, status: ResourceSaveStatus) -> bool;
     fn record_refused(&mut self, refusal: &ui_app::resource::ResourceRefusal);
-    fn take_notices(&mut self) -> Vec<String>;
-    fn record_said(&mut self, text: &str);
     fn capture_application_view(&self) -> Result<Option<ApplicationLocalView>, ThawError>;
     fn restore_application_view(
         &mut self,
@@ -114,58 +101,17 @@ pub(crate) trait RootApp {
 
 /// The [`PublishesResources`] part of a root.
 pub(crate) trait RootPublishes {
-    fn resources(&self, doc: &AutoCommit) -> Vec<tilo_actions::ResourceSpec>;
-    fn shared_resources_for(
-        &self,
-        presence: Option<&tilo_actions::PresenceId>,
-        doc: &AutoCommit,
-    ) -> Option<Vec<ui_app::published::SharedResource>>;
     fn resources_for(
         &self,
         presence: Option<&tilo_actions::PresenceId>,
         doc: &AutoCommit,
     ) -> Vec<tilo_actions::ResourceSpec>;
-    fn resource(&self, doc: &AutoCommit, id: &str) -> Option<tilo_actions::ResourceSpec>;
-    fn resources_past_page(&self, doc: &AutoCommit) -> Vec<tilo_actions::ResourceSpec>;
-    /// How many items stand past the published pages of the record's
-    /// collections: what [`Self::resources_past_page`] lists, counted without
-    /// building them.
-    fn past_page_len(&self, doc: &AutoCommit) -> usize {
-        self.resources_past_page(doc).len()
-    }
-    /// The items past the published pages as their id and label, read
-    /// without building a resource for each: what a name lookup scans.
-    fn past_page_labels(&self, doc: &AutoCommit) -> Vec<(String, String)> {
-        self.past_page_range(doc, 0, usize::MAX)
-            .into_iter()
-            .map(|resource| (resource.id.as_str().to_owned(), resource.label.clone()))
-            .collect()
-    }
-    /// The items past the published pages from `offset` on, at most `take`,
-    /// in [`Self::resources_past_page`]'s order and built alone, so a page pays
-    /// its window and not every item a record holds.
-    fn past_page_range(
-        &self,
-        doc: &AutoCommit,
-        offset: usize,
-        take: usize,
-    ) -> Vec<tilo_actions::ResourceSpec> {
-        self.resources_past_page(doc)
-            .into_iter()
-            .skip(offset)
-            .take(take)
-            .collect()
-    }
-    fn resource_pending(&self, id: &str) -> bool;
     fn resource_for(
         &self,
         presence: Option<&tilo_actions::PresenceId>,
         doc: &AutoCommit,
         id: &str,
     ) -> Option<tilo_actions::ResourceSpec>;
-    /// An action of the resource `id` as this root publishes it now
-    /// ([`ui_app::widget::resources::PublishesResources::published_action`]), built from the surfaces' own
-    /// statuses rather than a publication.
     fn published_action(
         &self,
         id: &str,
@@ -179,45 +125,6 @@ pub(crate) trait RootPublishes {
     ) -> Option<serde_json::Value>;
 }
 
-/// The [`SearchSource`] part of a root.
-pub(crate) trait RootSearch {
-    fn search_providers(&self) -> Vec<Box<dyn ui_app::search::SearchProvider>>;
-    fn search_provider_descriptors(
-        &self,
-    ) -> Vec<ui_app::search::capability::SearchProviderDescriptor>;
-    fn search_index_state(&self) -> Option<ui_app::search::index_publication::IndexState>;
-    fn search_index_entries(&self) -> Vec<ui_app::search::index_publication::IndexEntry>;
-    fn activate_search_result(
-        &mut self,
-        action_id: &str,
-        doc: &mut tilo_ui_base::widget::Edits<'_>,
-        path: &ModelPath,
-    );
-}
-
-/// The [`ActionControls`] part of a root: the controls its dispatcher
-/// queued, ahead of its view's.
-pub(crate) trait RootControls {
-    fn attach_controls(
-        &mut self,
-        domain: &tilo_ui_base::ControlDomain,
-        attachment: tilo_ui_base::control_domain::DomainAttachment,
-    );
-    fn take_control_invocation(&mut self) -> Option<tilo_actions::ControlInvocation>;
-    fn take_attributed_control_invocation(&mut self) -> Option<AttributedControlInvocation>;
-    fn on_control_invocation_result(
-        &mut self,
-        address: &tilo_actions::ActionAddress,
-        result: &Result<
-            tilo_ui_base::host_operation::ResourceOperationStart,
-            tilo_actions::ApiError,
-        >,
-    );
-    fn has_pending_control_invocation(&self) -> bool;
-}
-
-/// The root widget of a framework app, and the empty states its view
-/// painted itself, described for it.
 pub(crate) struct RootWidget(Box<dyn RootModel>, PaintedEmptyStates);
 
 impl RootWidget {
@@ -254,10 +161,6 @@ impl Decorator for RootWidget {
     fn provide<'a>(&'a self, request: &mut Request<'a, '_>) {
         if request.wants::<dyn PublishesResources>() {
             request.provide::<dyn PublishesResources>(self);
-        } else if request.wants::<dyn SearchSource>() {
-            request.provide::<dyn SearchSource>(self);
-        } else if request.wants::<dyn ActionControls>() {
-            request.provide::<dyn ActionControls>(self);
         } else if request.wants::<dyn Decorated>() {
             // The root stands for its view, which is no child of it: a control
             // inventory walking widgets by their children asks for it here.
@@ -276,10 +179,6 @@ impl Decorator for RootWidget {
     fn provide_mut<'a>(&'a mut self, request: &mut RequestMut<'a, '_>) {
         if request.wants::<dyn PublishesResources>() {
             request.provide::<dyn PublishesResources>(self);
-        } else if request.wants::<dyn SearchSource>() {
-            request.provide::<dyn SearchSource>(self);
-        } else if request.wants::<dyn ActionControls>() {
-            request.provide::<dyn ActionControls>(self);
         } else if request.wants::<dyn Decorated>() {
             request.provide::<dyn Decorated>(self);
         } else if request.wants::<dyn ResourceOperations>() {
@@ -482,17 +381,6 @@ impl AppWidget for RootWidget {
         self.0.app_icon()
     }
 
-    fn device_shell_operation(
-        &mut self,
-        operation: &ui_app::floating_surface::DeviceShellOperation,
-    ) -> Result<serde_json::Value, String> {
-        self.0.device_shell_operation(operation)
-    }
-
-    fn request_device_shell(&mut self) -> bool {
-        self.0.request_device_shell()
-    }
-
     fn take_process_intent(&mut self) -> Option<ui_app::widget::AppProcessIntent> {
         self.0.take_process_intent()
     }
@@ -522,14 +410,6 @@ impl AppWidget for RootWidget {
         self.0.record_refused(refusal);
     }
 
-    fn take_notices(&mut self) -> Vec<String> {
-        self.0.take_notices()
-    }
-
-    fn record_said(&mut self, text: &str) {
-        self.0.record_said(text);
-    }
-
     fn capture_application_view(&self) -> Result<Option<ApplicationLocalView>, ThawError> {
         self.0.capture_application_view()
     }
@@ -549,15 +429,7 @@ impl AppWidget for RootWidget {
 
 impl PublishesResources for RootWidget {
     fn resources(&self, doc: &AutoCommit) -> Vec<tilo_actions::ResourceSpec> {
-        self.0.resources(doc)
-    }
-
-    fn shared_resources_for(
-        &self,
-        presence: Option<&tilo_actions::PresenceId>,
-        doc: &AutoCommit,
-    ) -> Option<Vec<ui_app::published::SharedResource>> {
-        self.0.shared_resources_for(presence, doc)
+        self.0.resources_for(None, doc)
     }
 
     fn resources_for(
@@ -569,32 +441,7 @@ impl PublishesResources for RootWidget {
     }
 
     fn resource(&self, doc: &AutoCommit, id: &str) -> Option<tilo_actions::ResourceSpec> {
-        self.0.resource(doc, id)
-    }
-
-    fn resources_past_page(&self, doc: &AutoCommit) -> Vec<tilo_actions::ResourceSpec> {
-        self.0.resources_past_page(doc)
-    }
-
-    fn past_page_len(&self, doc: &AutoCommit) -> usize {
-        self.0.past_page_len(doc)
-    }
-
-    fn past_page_labels(&self, doc: &AutoCommit) -> Vec<(String, String)> {
-        self.0.past_page_labels(doc)
-    }
-
-    fn past_page_range(
-        &self,
-        doc: &AutoCommit,
-        offset: usize,
-        take: usize,
-    ) -> Vec<tilo_actions::ResourceSpec> {
-        self.0.past_page_range(doc, offset, take)
-    }
-
-    fn resource_pending(&self, id: &str) -> bool {
-        self.0.resource_pending(id)
+        self.0.resource_for(None, doc, id)
     }
 
     fn resource_for(
@@ -621,79 +468,5 @@ impl PublishesResources for RootWidget {
         changes: &[ui_app::automerge::Patch],
     ) -> Option<serde_json::Value> {
         self.0.document_action_result(doc, address, changes)
-    }
-}
-
-impl SearchSource for RootWidget {
-    fn search_providers(&self) -> Vec<Box<dyn ui_app::search::SearchProvider>> {
-        self.0.search_providers()
-    }
-
-    fn search_provider_descriptors(
-        &self,
-    ) -> Vec<ui_app::search::capability::SearchProviderDescriptor> {
-        self.0.search_provider_descriptors()
-    }
-
-    fn search_index_state(&self) -> Option<ui_app::search::index_publication::IndexState> {
-        self.0.search_index_state()
-    }
-
-    fn search_index_entries(&self) -> Vec<ui_app::search::index_publication::IndexEntry> {
-        self.0.search_index_entries()
-    }
-
-    fn activate_search_result(
-        &mut self,
-        action_id: &str,
-        doc: &mut tilo_ui_base::widget::Edits<'_>,
-        path: &ModelPath,
-    ) {
-        self.0.activate_search_result(action_id, doc, path);
-    }
-}
-
-impl ActionControls for RootWidget {
-    /// The root keeps its view's controls for itself when the session keeps
-    /// its record: a press there is submitted over the app's connection, and
-    /// a host's local document API never runs it
-    /// (`docs/designs/app-language/one-app-model.md` §4).
-    fn attach_controls(
-        &mut self,
-        domain: &tilo_ui_base::ControlDomain,
-        attachment: tilo_ui_base::control_domain::DomainAttachment,
-    ) {
-        self.0.attach_controls(domain, attachment);
-    }
-
-    fn action_control_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
-        tilo_ui_base::widget::controls::children_action_control_bindings(self)
-    }
-
-    fn has_action_control_bindings(&self) -> bool {
-        tilo_ui_base::widget::controls::children_have_action_control_bindings(self)
-    }
-
-    fn take_control_invocation(&mut self) -> Option<tilo_actions::ControlInvocation> {
-        self.0.take_control_invocation()
-    }
-
-    fn take_attributed_control_invocation(&mut self) -> Option<AttributedControlInvocation> {
-        self.0.take_attributed_control_invocation()
-    }
-
-    fn on_control_invocation_result(
-        &mut self,
-        address: &tilo_actions::ActionAddress,
-        result: &Result<
-            tilo_ui_base::host_operation::ResourceOperationStart,
-            tilo_actions::ApiError,
-        >,
-    ) {
-        self.0.on_control_invocation_result(address, result);
-    }
-
-    fn has_pending_control_invocation(&self) -> bool {
-        self.0.has_pending_control_invocation()
     }
 }
