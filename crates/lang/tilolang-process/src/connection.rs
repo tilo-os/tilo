@@ -43,6 +43,12 @@ const VIEW_WAIT: Duration = Duration::from_millis(10);
 /// the window for [`ANSWER_WAIT`]. What it has not answered is one value the call draws as not
 /// answered, and reads again on the next change; the applied store is where the value stands.
 const RENDER_WAIT: Duration = Duration::from_secs(2);
+/// How long an answer found after its wait ran out waits for the wake its delivery writes before
+/// the connection is judged never to write it ([`UNWOKEN`]). A delivery queues its answer and then
+/// writes the wake, so an answer that lands as a wait runs out is found by the next look with its
+/// wake still on the way, by as long as the delivering thread is put aside between the two: a
+/// connection that writes its wake costs nothing here, and one that never does costs this once.
+const LATE_WAKE: Duration = Duration::from_secs(2);
 
 /// What a command the store has not answered by its patience draws or says.
 #[derive(Clone, Copy)]
@@ -356,6 +362,17 @@ impl CallPort {
         woken
     }
 
+    /// An answer was found after a wait that ran out: whether the wake its delivery writes comes
+    /// ([`LATE_WAKE`]). Only a connection that never writes it fails its port's commands.
+    fn woken_late(&self) -> bool {
+        let Some(arrived) = &self.arrived else {
+            return true;
+        };
+        let woken = arrived.wait_for(LATE_WAKE);
+        let _ = arrived.consume();
+        woken
+    }
+
     /// Keep what a poll of the connection delivered besides the answer this command waits for: an
     /// answer a view gave up on is kept for the read that asks again, and everything else waits
     /// for the host's next frame.
@@ -518,7 +535,9 @@ impl Port for CallPort {
                 }
             }
             if let Some(answer) = answer {
-                if !woken {
+                // A wait that ran out as the answer landed finds it before its wake: the wake
+                // still comes, and only one that never does says the connection writes none.
+                if !woken && !self.woken_late() {
                     self.unwoken.set(true);
                     tracing::warn!(
                         request_id,
@@ -598,6 +617,63 @@ mod cost_tests {
             began.elapsed() < Duration::from_secs(2),
             "the answer was found after {:?}: the connection's delivery did not wake the port \
              that waited for it",
+            began.elapsed()
+        );
+    }
+
+    #[test]
+    fn an_answer_found_before_its_wake_is_read_and_the_port_answers_on() {
+        let app = "so.tilo.late";
+        let workspace = uuid::Uuid::new_v4();
+        let (fd, _captures, _broker) = collaboration::test_support::stand_up_fake_broker(
+            collaboration::test_support::FakeBroker::default(),
+        );
+        // A delivery queues its answer, then writes the wake: here the wake comes well after a
+        // view's patience, as it does when the delivering thread is put aside between the two on
+        // a loaded machine.
+        let late = VIEW_WAIT * 10;
+        let mut scope = tilo_wake::WakeScope::new();
+        let arrived = Rc::new(Wake::new().unwrap());
+        let also = arrived.waker();
+        scope
+            .bind(move |_| {
+                let also = std::sync::Arc::clone(&also);
+                std::thread::spawn(move || {
+                    std::thread::sleep(late);
+                    also();
+                });
+            })
+            .unwrap();
+        let manager = {
+            let _in_scope = scope.enter();
+            collaboration::test_support::manager_on(fd, app, workspace)
+        };
+        let connection = Connection::new(manager).unwrap();
+        let port = connection.port(Some(Rc::clone(&arrived)));
+        let command = collab_types::store::wire::Command::RecordChanges {
+            record: None,
+            after: Vec::new(),
+            from: 0,
+        };
+        port.command(command.clone())
+            .expect("the store answers the first command");
+        // Every wake written for what the join delivered has come and is taken.
+        std::thread::sleep(late * 2);
+        arrived.consume().unwrap();
+        drop(connection.poll());
+        // A view's read: its wait runs out with the answer already queued and its wake on the
+        // way, and the next look finds the answer.
+        let read = {
+            let _view = tilolang_runtime::store::building_view();
+            port.command(command.clone())
+        };
+        read.expect("a view's read whose wake came late is answered, not failed");
+        let began = Instant::now();
+        port.command(command)
+            .expect("the port answers every command after a late wake");
+        assert!(
+            began.elapsed() < Duration::from_secs(2),
+            "the command after a late wake took {:?}",
             began.elapsed()
         );
     }
