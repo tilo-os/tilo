@@ -947,6 +947,10 @@ impl Session {
             );
         }
         if let Some(studio) = &mut self.capture_studio {
+            // The room the shell's dock takes at the foot: the bar stands above it.
+            studio
+                .presentation()
+                .set_foot(dock_room(self.shared.overlays.dock_height()));
             // The control the pointer stands on, where one does: an editor a press opened
             // arrives from it, as a view comes from the thing it opened. A pointer standing
             // where it last was read stands over the control already read: an idle pass reads
@@ -1244,6 +1248,16 @@ mod search_poll_tests {
             "a search every source answered holds no pass of its own"
         );
     }
+}
+
+/// The room the shell's dock takes at the foot of a display, in whole logical pixels: none where
+/// the shell measured none.
+#[expect(
+    clippy::cast_possible_truncation,
+    reason = "chrome measured in logical pixels, far inside an integer"
+)]
+fn dock_room(height: Option<f32>) -> i32 {
+    height.unwrap_or(0.0).round().max(0.0) as i32
 }
 
 #[cfg(all(test, target_os = "linux"))]

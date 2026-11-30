@@ -32,6 +32,9 @@ struct Inner {
     /// The rectangle of the display the bar stands over, when the session named
     /// one: the one the person works on.
     place: Cell<Option<(i32, i32, i32, i32)>>,
+    /// How much room the shell's dock takes at the foot of the display, in logical pixels, as the
+    /// session measured it: the bar stands above it rather than over it.
+    foot: Cell<i32>,
     /// What says the layer owes a frame: set when the bar is put up or taken
     /// down, so a studio nobody sees costs the loop nothing.
     dirty: RefCell<Option<Rc<Cell<bool>>>>,
@@ -103,6 +106,19 @@ impl Presentation {
     /// `None` for wherever its layer covers.
     pub fn place(&self) -> Option<(i32, i32, i32, i32)> {
         self.0.place.get()
+    }
+
+    /// The room the shell's dock takes at the foot of the display, as the session measured it: the
+    /// bar stands above it. Zero where the shell has none.
+    pub fn foot(&self) -> i32 {
+        self.0.foot.get()
+    }
+
+    /// Tell the studio how much room the shell's dock takes at the foot of the display.
+    pub fn set_foot(&self, foot: i32) {
+        if self.0.foot.replace(foot) != foot {
+            self.changed();
+        }
     }
 
     /// The bar dismissed itself (Escape, a press outside it, a choice). Its

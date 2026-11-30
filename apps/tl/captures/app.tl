@@ -138,207 +138,224 @@ view bar(c: session.Captures) {
             )
         }
         if c.open and c.asking == "" {
-            // The bar stands along the display's foot: as wide as the display has room for and no
-            // wider than a bar needs, its rows wrapping on a phone rather than running past it.
-            stack(at: .bottom, fill, padding: .group, align: .center) {
-                if let recording = c.recording {
-                    ui.Card(fill: true, max: 760dp) {
-                        row(gap: .related, align: .center) {
-                            ui.Icon(.circle_dot, tone: .danger, description: "Recording")
-                            ui.Text(clock(recording.seconds), role: .label, numeric: true)
-                            if recording.skipped > 0 {
-                                ui.Badge("{recording.skipped} skipped", tone: .warning)
-                            }
-                            if c.replay > 0 {
-                                ui.Text(
-                                    "Keeping the last {c.replay} s",
-                                    role: .caption,
-                                    secondary: true,
-                                )
-                                ui.Button("Save the last half minute", icon: .download) {
-                                    on press: session.save_replay(c)
+            // The bar stands along the display's foot, centred on it: as wide as the display has
+            // room for and no wider than a bar needs, its rows wrapping on a phone rather than
+            // running past it.
+            stack(at: .bottom, fill, padding: .group) {
+                row(fill, align: .center, distribute: .center) {
+                    if let recording = c.recording {
+                        ui.Card(fill: true, max: 760dp) {
+                            row(gap: .related, align: .center) {
+                                ui.Icon(.circle_dot, tone: .danger, description: "Recording")
+                                ui.Text(clock(recording.seconds), role: .label, numeric: true)
+                                if recording.skipped > 0 {
+                                    ui.Badge("{recording.skipped} skipped", tone: .warning)
                                 }
-                                ui.Button("Stop keeping", icon: .square, icon_only: true) {
-                                    on press: session.stop_replay(c)
+                                if c.replay > 0 {
+                                    ui.Text(
+                                        "Keeping the last {c.replay} s",
+                                        role: .caption,
+                                        secondary: true,
+                                    )
+                                    ui.Button("Save the last half minute", icon: .download) {
+                                        on press: session.save_replay(c)
+                                    }
+                                    ui.Button("Stop keeping", icon: .square, icon_only: true) {
+                                        on press: session.stop_replay(c)
+                                    }
                                 }
-                            }
-                            spacer()
-                            if recording.paused {
-                                ui.Button("Resume recording", icon: .play, role: .primary) {
-                                    on press: session.resume_recording(c)
+                                spacer()
+                                if recording.paused {
+                                    ui.Button("Resume recording", icon: .play, role: .primary) {
+                                        on press: session.resume_recording(c)
+                                    }
+                                } else {
+                                    ui.Button("Pause recording", icon: .pause) {
+                                        on press: session.pause_recording(c)
+                                    }
                                 }
-                            } else {
-                                ui.Button("Pause recording", icon: .pause) {
-                                    on press: session.pause_recording(c)
+                                ui.Button("Stop recording", icon: .square, role: .primary) {
+                                    on press: session.stop_recording(c)
                                 }
-                            }
-                            ui.Button("Stop recording", icon: .square, role: .primary) {
-                                on press: session.stop_recording(c)
                             }
                         }
-                    }
-                } else if target == 1 and c.windows.len() > 0 {
-                    ui.Card(fill: true, max: 760dp) {
-                        stack(gap: .tight) {
-                            ui.Text("Take a window", role: .heading)
-                            scroll {
-                                if output == 1 {
-                                    for window in c.windows {
-                                        ui.ListRow(
-                                            window.title,
-                                            secondary: app_name(window),
-                                            selected: window.id == picked
-                                                or picked == "" and window.focused,
+                    } else if target == 1 and c.windows.len() > 0 {
+                        ui.Card(fill: true, max: 760dp) {
+                            stack(gap: .tight) {
+                                ui.Text("Take a window", role: .heading)
+                                scroll {
+                                    if output == 1 {
+                                        for window in c.windows {
+                                            ui.ListRow(
+                                                window.title,
+                                                secondary: app_name(window),
+                                                selected: window.id == picked
+                                                    or picked == "" and window.focused,
+                                            ) {
+                                                on activate: session.record(
+                                                    c,
+                                                    source: "window",
+                                                    window: window.id,
+                                                    audio: audio_word(sound, microphone),
+                                                    pointer: pointer,
+                                                )
+                                            }
+                                        }
+                                    } else {
+                                        for window in c.windows {
+                                            ui.ListRow(
+                                                window.title,
+                                                secondary: app_name(window),
+                                                selected: window.id == picked
+                                                    or picked == "" and window.focused,
+                                            ) {
+                                                on activate: session.screenshot(
+                                                    c,
+                                                    source: "window",
+                                                    window: window.id,
+                                                    pointer: pointer,
+                                                    destination: destination_word(clipboard),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                row(gap: .tight) {
+                                    spacer()
+                                    ui.Button("Cancel") {
+                                        on press: session.dismiss(c)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        ui.Card(fill: true, max: 760dp) {
+                            stack(gap: .related) {
+                                row(gap: .related, align: .center, wrap: true) {
+                                    ui.ToggleGroup(
+                                        selected: .some(output),
+                                        label: "What to capture",
+                                    ) {
+                                        ui.Segment("Screenshot", icon: .camera) {
+                                            on press: set(output, 0)
+                                                .then(
+                                                    session.choose(c, output: "screenshot"),
+                                                )
+                                        }
+                                        ui.Segment("Recording", icon: .circle_dot) {
+                                            on press: set(output, 1)
+                                                .then(
+                                                    session.choose(c, output: "recording"),
+                                                )
+                                        }
+                                        ui.Segment(
+                                            "Picture in picture",
+                                            icon: .picture_in_picture_2,
                                         ) {
-                                            on activate: session.record(
+                                            on press: set(output, 2)
+                                                .then(
+                                                    session.choose(c, output: "picture_in_picture"),
+                                                )
+                                        }
+                                    }
+                                    ui.ToggleGroup(selected: .some(target), label: "What of") {
+                                        ui.Segment("Selection", icon: .square_dashed) {
+                                            on press: set(target, 0)
+                                                .then(
+                                                    session.choose(c, source: "region"),
+                                                )
+                                        }
+                                        ui.Segment("Window", icon: .app_window) {
+                                            on press: set(target, 1)
+                                                .then(
+                                                    session.choose(c, source: "window"),
+                                                )
+                                        }
+                                        ui.Segment("Screen", icon: .monitor) {
+                                            on press: set(target, 2)
+                                                .then(
+                                                    session.choose(c, source: "display"),
+                                                )
+                                        }
+                                        ui.Segment("Strip", icon: .gallery_horizontal) {
+                                            on press: set(target, 3)
+                                                .then(
+                                                    session.choose(c, source: "strip"),
+                                                )
+                                        }
+                                    }
+                                    spacer()
+                                    if output == 1 {
+                                        ui.Button(
+                                            "Start recording",
+                                            icon: .circle_dot,
+                                            role: .primary,
+                                        ) {
+                                            on press: session.record(
                                                 c,
-                                                source: "window",
-                                                window: window.id,
+                                                source: source_word(target),
                                                 audio: audio_word(sound, microphone),
                                                 pointer: pointer,
                                             )
                                         }
-                                    }
-                                } else {
-                                    for window in c.windows {
-                                        ui.ListRow(
-                                            window.title,
-                                            secondary: app_name(window),
-                                            selected: window.id == picked
-                                                or picked == "" and window.focused,
+                                    } else {
+                                        ui.Button(
+                                            "Take screenshot",
+                                            icon: .camera,
+                                            role: .primary,
                                         ) {
-                                            on activate: session.screenshot(
+                                            on press: session.screenshot(
                                                 c,
-                                                source: "window",
-                                                window: window.id,
+                                                source: source_word(target),
                                                 pointer: pointer,
                                                 destination: destination_word(clipboard),
                                             )
                                         }
                                     }
-                                }
-                            }
-                            row(gap: .tight) {
-                                spacer()
-                                ui.Button("Cancel") {
-                                    on press: session.dismiss(c)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    ui.Card(fill: true, max: 760dp) {
-                        stack(gap: .related) {
-                            row(gap: .related, align: .center, wrap: true) {
-                                ui.ToggleGroup(selected: .some(output), label: "What to capture") {
-                                    ui.Segment("Screenshot", icon: .camera) {
-                                        on press: set(output, 0)
-                                            .then(
-                                                session.choose(c, output: "screenshot"),
-                                            )
-                                    }
-                                    ui.Segment("Recording", icon: .circle_dot) {
-                                        on press: set(output, 1)
-                                            .then(
-                                                session.choose(c, output: "recording"),
-                                            )
-                                    }
-                                    ui.Segment("Picture in picture", icon: .picture_in_picture_2) {
-                                        on press: set(output, 2)
-                                            .then(
-                                                session.choose(c, output: "picture_in_picture"),
-                                            )
-                                    }
-                                }
-                                ui.ToggleGroup(selected: .some(target), label: "What of") {
-                                    ui.Segment("Selection", icon: .square_dashed) {
-                                        on press: set(target, 0)
-                                            .then(
-                                                session.choose(c, source: "region"),
-                                            )
-                                    }
-                                    ui.Segment("Window", icon: .app_window) {
-                                        on press: set(target, 1)
-                                            .then(
-                                                session.choose(c, source: "window"),
-                                            )
-                                    }
-                                    ui.Segment("Screen", icon: .monitor) {
-                                        on press: set(target, 2)
-                                            .then(
-                                                session.choose(c, source: "display"),
-                                            )
-                                    }
-                                    ui.Segment("Strip", icon: .gallery_horizontal) {
-                                        on press: set(target, 3)
-                                            .then(
-                                                session.choose(c, source: "strip"),
-                                            )
-                                    }
-                                }
-                                spacer()
-                                if output == 1 {
                                     ui.Button(
-                                        "Start recording",
-                                        icon: .circle_dot,
-                                        role: .primary,
+                                        "Options",
+                                        icon: .sliders_horizontal,
+                                        icon_only: true,
                                     ) {
-                                        on press: session.record(
-                                            c,
-                                            source: source_word(target),
-                                            audio: audio_word(sound, microphone),
-                                            pointer: pointer,
-                                        )
-                                    }
-                                } else {
-                                    ui.Button("Take screenshot", icon: .camera, role: .primary) {
-                                        on press: session.screenshot(
-                                            c,
-                                            source: source_word(target),
-                                            pointer: pointer,
-                                            destination: destination_word(clipboard),
-                                        )
+                                        on press: set(options, not options)
                                     }
                                 }
-                                ui.Button("Options", icon: .sliders_horizontal, icon_only: true) {
-                                    on press: set(options, not options)
-                                }
-                            }
-                            if options {
-                                row(gap: .related, align: .center, wrap: true) {
-                                    ui.ToggleGroup(
-                                        selected: .some(delay_index(delay)),
-                                        caption: "Delay",
-                                    ) {
-                                        ui.Segment("None") {
-                                            on press: set(delay, 0)
+                                if options {
+                                    row(gap: .related, align: .center, wrap: true) {
+                                        ui.ToggleGroup(
+                                            selected: .some(delay_index(delay)),
+                                            caption: "Delay",
+                                        ) {
+                                            ui.Segment("None") {
+                                                on press: set(delay, 0)
+                                            }
+                                            ui.Segment("3 s") {
+                                                on press: set(delay, 3)
+                                            }
+                                            ui.Segment("5 s") {
+                                                on press: set(delay, 5)
+                                            }
+                                            ui.Segment("10 s") {
+                                                on press: set(delay, 10)
+                                            }
                                         }
-                                        ui.Segment("3 s") {
-                                            on press: set(delay, 3)
+                                        ui.Checkbox("Show pointer", bind: pointer)
+                                        if c.system_audio {
+                                            ui.Checkbox("System sound", bind: sound)
                                         }
-                                        ui.Segment("5 s") {
-                                            on press: set(delay, 5)
+                                        if c.microphone {
+                                            ui.Checkbox("Microphone", bind: microphone)
                                         }
-                                        ui.Segment("10 s") {
-                                            on press: set(delay, 10)
+                                        if output != 1 {
+                                            ui.Checkbox("Also copy", bind: clipboard)
                                         }
-                                    }
-                                    ui.Checkbox("Show pointer", bind: pointer)
-                                    if c.system_audio {
-                                        ui.Checkbox("System sound", bind: sound)
-                                    }
-                                    if c.microphone {
-                                        ui.Checkbox("Microphone", bind: microphone)
-                                    }
-                                    if output != 1 {
-                                        ui.Checkbox("Also copy", bind: clipboard)
-                                    }
-                                    if output == 1 and c.replay == 0 {
-                                        ui.Button("Keep the last half minute", icon: .history) {
-                                            on press: session.keep_replay(
-                                                c,
-                                                audio: audio_word(sound, microphone),
-                                            )
+                                        if output == 1 and c.replay == 0 {
+                                            ui.Button("Keep the last half minute", icon: .history) {
+                                                on press: session.keep_replay(
+                                                    c,
+                                                    audio: audio_word(sound, microphone),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -346,113 +363,124 @@ view bar(c: session.Captures) {
                         }
                     }
                 }
+                // The shell's dock takes the foot of the display: the bar stands above it.
+                stack(height: c.foot.to_float() * 1dp)
             }
         }
         if let kept = c.kept {
-            stack(at: .center, fill, padding: .group, align: .center) {
-                ui.Card(title: "Screenshot", fill: true, max: 760dp) {
-                    stack(gap: .related) {
-                        ui.Text(
-                            if kept.saved and kept.copied {
-                                "Copied and saved"
-                            } else if kept.copied { "Copied" } else { "Saved" },
-                            role: .label,
-                        )
-                        ui.Text("{kept.width} × {kept.height}", role: .caption, secondary: true)
-                        row(gap: .tight, wrap: true) {
-                            ui.Button("Copy", icon: .copy) {
-                                on press: session.copy_last(c)
-                            }
-                            ui.Button("Edit", icon: .pencil) {
-                                on press: session.annotate(c)
-                            }
-                            ui.Button("Open", icon: .external_link) {
-                                on press: session.open_last(c)
-                            }
-                            ui.Button("Show in Files", icon: .folder) {
-                                on press: session.reveal_last(c)
-                            }
-                            ui.Button("Send…", icon: .send) {
-                                on press: set(sending, true).then(session.choose(c, busy: true))
-                            }
-                            spacer()
-                            ui.Button("Done") {
-                                on press: set(sending, false)
-                                    .then(
-                                        session.choose(c, busy: false),
-                                    )
-                                    .then(session.dismiss(c))
-                            }
-                        }
-                        if sending {
-                            stack(gap: .tight) {
-                                ui.Button("Save to this workspace's files", icon: .folder) {
+            stack(at: .center, fill, padding: .group) {
+                row(fill, align: .center, distribute: .center) {
+                    ui.Card(title: "Screenshot", fill: true, max: 760dp) {
+                        stack(gap: .related) {
+                            ui.Text(
+                                if kept.saved and kept.copied {
+                                    "Copied and saved"
+                                } else if kept.copied { "Copied" } else { "Saved" },
+                                role: .label,
+                            )
+                            ui.Text(
+                                "{kept.width} × {kept.height}",
+                                role: .caption,
+                                secondary: true,
+                            )
+                            row(gap: .tight, wrap: true) {
+                                ui.Button("Copy", icon: .copy) {
+                                    on press: session.copy_last(c)
+                                }
+                                ui.Button("Edit", icon: .pencil) {
+                                    on press: session.annotate(c)
+                                }
+                                ui.Button("Open", icon: .external_link) {
+                                    on press: session.open_last(c)
+                                }
+                                ui.Button("Show in Files", icon: .folder) {
+                                    on press: session.reveal_last(c)
+                                }
+                                ui.Button("Send…", icon: .send) {
+                                    on press: set(sending, true).then(session.choose(c, busy: true))
+                                }
+                                spacer()
+                                ui.Button("Done") {
                                     on press: set(sending, false)
                                         .then(
                                             session.choose(c, busy: false),
                                         )
                                         .then(
-                                            session.send(c, to: "workspace"),
+                                            session.dismiss(c),
                                         )
                                 }
-                                if c.devices.len() == 0 {
-                                    ui.Text(
-                                        "No other device is online",
-                                        role: .caption,
-                                        secondary: true,
-                                    )
-                                }
-                                for device in c.devices {
-                                    ui.Button("Send to {device.label}", icon: .send) {
+                            }
+                            if sending {
+                                stack(gap: .tight) {
+                                    ui.Button("Save to this workspace's files", icon: .folder) {
                                         on press: set(sending, false)
                                             .then(
                                                 session.choose(c, busy: false),
                                             )
                                             .then(
-                                                session.send(c, to: "device:" + device.id),
+                                                session.send(c, to: "workspace"),
                                             )
+                                    }
+                                    if c.devices.len() == 0 {
+                                        ui.Text(
+                                            "No other device is online",
+                                            role: .caption,
+                                            secondary: true,
+                                        )
+                                    }
+                                    for device in c.devices {
+                                        ui.Button("Send to {device.label}", icon: .send) {
+                                            on press: set(sending, false)
+                                                .then(
+                                                    session.choose(c, busy: false),
+                                                )
+                                                .then(
+                                                    session.send(c, to: "device:" + device.id),
+                                                )
+                                        }
                                     }
                                 }
                             }
-                        }
-                        if let sent = c.sent {
-                            ui.Text(sent_words(sent), role: .caption)
+                            if let sent = c.sent {
+                                ui.Text(sent_words(sent), role: .caption)
+                            }
                         }
                     }
                 }
-                spacer()
             }
         }
         if let finished = c.finished {
-            stack(at: .center, fill, padding: .group, align: .center) {
-                ui.Card(title: "Recording", fill: true, max: 760dp) {
-                    stack(gap: .related) {
-                        if finished.failure == "" {
-                            ui.Text("Recording saved", role: .label)
-                        } else if finished.whole {
-                            ui.Text("Recording incomplete: {finished.failure}", role: .label)
-                        } else {
-                            ui.Text("Recording not saved: {finished.failure}", role: .label)
-                        }
-                        if finished.skipped > 0 {
-                            ui.Text(
-                                "{finished.skipped} frames were skipped: the file is that much shorter",
-                                role: .caption,
-                                secondary: true,
-                            )
-                        }
-                        row(gap: .tight) {
-                            if finished.whole {
-                                ui.Button("Play", icon: .play, role: .primary) {
-                                    on press: session.open_last(c)
+            stack(at: .center, fill, padding: .group) {
+                row(fill, align: .center, distribute: .center) {
+                    ui.Card(title: "Recording", fill: true, max: 760dp) {
+                        stack(gap: .related) {
+                            if finished.failure == "" {
+                                ui.Text("Recording saved", role: .label)
+                            } else if finished.whole {
+                                ui.Text("Recording incomplete: {finished.failure}", role: .label)
+                            } else {
+                                ui.Text("Recording not saved: {finished.failure}", role: .label)
+                            }
+                            if finished.skipped > 0 {
+                                ui.Text(
+                                    "{finished.skipped} frames were skipped: the file is that much shorter",
+                                    role: .caption,
+                                    secondary: true,
+                                )
+                            }
+                            row(gap: .tight) {
+                                if finished.whole {
+                                    ui.Button("Play", icon: .play, role: .primary) {
+                                        on press: session.open_last(c)
+                                    }
                                 }
-                            }
-                            ui.Button("Show in Files", icon: .folder) {
-                                on press: session.reveal_last(c)
-                            }
-                            spacer()
-                            ui.Button("Done") {
-                                on press: session.dismiss(c)
+                                ui.Button("Show in Files", icon: .folder) {
+                                    on press: session.reveal_last(c)
+                                }
+                                spacer()
+                                ui.Button("Done") {
+                                    on press: session.dismiss(c)
+                                }
                             }
                         }
                     }

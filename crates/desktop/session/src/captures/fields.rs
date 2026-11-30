@@ -114,6 +114,7 @@ pub(crate) fn fields(types: &mut TypeSet) -> Vec<TypeField> {
         flag("open"),
         int("opening"),
         field("display", FieldType::List(Box::new(FieldType::Int))),
+        int("foot"),
         text("asking"),
         text("opens_on"),
         field("windows", FieldType::List(Box::new(window))),

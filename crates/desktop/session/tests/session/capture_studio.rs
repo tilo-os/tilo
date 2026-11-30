@@ -288,6 +288,32 @@ fn the_bar_a_key_puts_up_is_drawn_and_enter_takes_the_shot() {
             }
         }
     }
+    // The bar stands centred along the foot, not off to one side: what it draws is the only
+    // change to the shell's frame, so its own pixels say where it is.
+    let height = usize::try_from(frame.height).unwrap();
+    let (mut left, mut right, mut bottom) = (width, 0, 0);
+    for row in 0..height {
+        for column in 0..width {
+            let at = (row * width + column) * 4;
+            if frame.rgba[at..at + 3] != shell[at..at + 3] {
+                left = left.min(column);
+                right = right.max(column);
+                bottom = bottom.max(row);
+            }
+        }
+    }
+    let centre = left.midpoint(right);
+    assert!(
+        centre.abs_diff(width / 2) <= 2,
+        "the bar stands centred along the foot: its drawing runs {left}..{right}, centre {centre}"
+    );
+    // The shell's dock keeps the foot: the bar stands above it, as its own views do.
+    let dock = published_control(&session, "Dock").expect("the shell's dock");
+    assert!(
+        bottom < pixels(dock.rect.1),
+        "the bar stands above the dock: its drawing ends at {bottom}, the dock begins at {}",
+        pixels(dock.rect.1)
+    );
     capture(&mut session, "capture-bar-keyboard");
     assert!(seen > 100, "the takeover has pixels to show: {seen}");
     assert!(
@@ -1690,4 +1716,72 @@ fn the_editor_arrives_from_the_control_that_opened_it() {
             .screenshot("HEADLESS-1")
             .is_ok_and(|frame| corner(&frame.rgba) != shell_corner)
     });
+}
+
+/// The light look, as the fixture's inputs in the other appearance: a run that reads what a
+/// person who chose light sees.
+fn in_light() -> ui::application::ComponentRunnerInputs {
+    let mut inputs = ui::headless::fixture_runner_inputs();
+    inputs.theme = tilo_ui_base::Theme::light();
+    inputs
+}
+
+/// The bar a key puts up stands where it says in the light look too: centred along the foot and
+/// clear of the dock, as it does in the dark one. The other appearance draws it; the test's own
+/// shell is the frame every part of it is read against.
+#[test]
+fn the_bar_stands_centred_along_the_foot_in_the_light_theme() {
+    let _clock = held_clock();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = crate::common::headless(Options {
+        pictures: Some(pictures.path().to_path_buf()),
+        presentation: in_light,
+        ..Options::default()
+    });
+    settle(&mut session, 4);
+    let print = print_key(&mut session);
+    let shell = quiet_shell(&mut session, "HEADLESS-1");
+    tap(&mut session, print);
+    bar_up(&mut session, "HEADLESS-1", &shell);
+
+    let take = published_control(&session, "Take screenshot").expect("the bar's takeover");
+    let frame = session
+        .compositor()
+        .screenshot("HEADLESS-1")
+        .expect("a picture of the display");
+    let width = usize::try_from(frame.width).unwrap();
+    let height = usize::try_from(frame.height).unwrap();
+    let (mut left, mut right, mut bottom) = (width, 0, 0);
+    for row in 0..height {
+        for column in 0..width {
+            let at = (row * width + column) * 4;
+            if frame.rgba[at..at + 3] != shell[at..at + 3] {
+                left = left.min(column);
+                right = right.max(column);
+                bottom = bottom.max(row);
+            }
+        }
+    }
+    assert!(
+        left.midpoint(right).abs_diff(width / 2) <= 2,
+        "the bar stands centred along the foot in the light look: its drawing runs {left}..{right}"
+    );
+    let dock = published_control(&session, "Dock").expect("the shell's dock");
+    assert!(
+        bottom < pixels(dock.rect.1),
+        "the bar stands above the dock in the light look: it ends at {bottom}"
+    );
+    // The takeover is drawn, not only published, in the light look as well.
+    let pixels_under = |x: usize, y: usize| {
+        let at = (y * width + x) * 4;
+        frame.rgba[at..at + 3].to_vec()
+    };
+    let x = pixels(take.rect.0);
+    let y = pixels(take.rect.1);
+    assert_ne!(
+        pixels_under(x + 2, y + 2),
+        shell[(y + 2) * width * 4 + (x + 2) * 4..][..3],
+        "the takeover's own pixels are drawn in the light look"
+    );
+    capture(&mut session, "capture-bar-light");
 }

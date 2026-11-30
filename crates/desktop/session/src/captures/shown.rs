@@ -29,6 +29,9 @@ pub struct Shown {
     /// desktop's logical pixels, so a view turns its own fractions into the
     /// display's pixels and names what it drew to the session.
     pub display: [i32; 4],
+    /// The room the shell's dock takes at the foot of that display, in logical pixels: the bar
+    /// stands above it rather than over it. Zero where the shell has no dock.
+    pub foot: i32,
     /// What an app asked the person to select: `window` or `area`, else empty.
     pub asking: String,
     /// What the studio was opened on: `screenshot`, `recording`,
@@ -187,6 +190,7 @@ pub(crate) fn shown(scene: &Scene, presentation: &Presentation, choice: &Choice)
         display: presentation
             .place()
             .map_or([0, 0, 0, 0], |(x, y, w, h)| [x, y, w, h]),
+        foot: presentation.foot(),
         asking: match scene.asking {
             Some(crate::captures::link::Selection::Window) => "window".to_owned(),
             Some(crate::captures::link::Selection::Area) => "area".to_owned(),

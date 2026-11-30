@@ -730,6 +730,23 @@ impl Overlays {
         }
     }
 
+    /// Tell the stack how much room the shell's dock takes at the foot of a display, so what the
+    /// session draws over the desktop stands above it, as the shell's own views do.
+    pub fn set_dock_height(&self, height: f32) {
+        let mut stack = self.0.borrow_mut();
+        if stack.dock_height != Some(height) {
+            stack.dock_height = Some(height);
+            stack.moved();
+        }
+    }
+
+    /// The room the shell's dock takes at the foot of a display, in logical pixels: none until
+    /// the shell measured it.
+    #[must_use]
+    pub fn dock_height(&self) -> Option<f32> {
+        self.0.borrow().dock_height
+    }
+
     /// The stack changed under what draws it: let it take up a pass.
     fn woke(&self) {
         if let Some(wake) = self.0.borrow().wake.borrow().as_ref() {
@@ -1216,6 +1233,9 @@ struct Stack {
     /// under the bar the person sees. `None` until the session tells it, when a surface stands
     /// under the reference height.
     bar_height: Option<f32>,
+    /// How much room the shell's dock takes at the foot of a display, in logical pixels, as the
+    /// shell's chrome laid it out. `None` until the session tells it.
+    dock_height: Option<f32>,
 }
 
 impl Stack {
