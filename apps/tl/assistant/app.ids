@@ -10,6 +10,7 @@ has_model = 56hg44si
 ideas = aiozyv63
 make_assistant@Assistant = uzdmj7my
 making = zdupooaz
+making#set_up = qoylks76
 making#try_again = lnnox33u
 open_model_settings@Assistant = pgnszmt6
 setup = 6m2aq7fg
@@ -21,3 +22,8 @@ setup.sign_in_page = eediiwr2
 welcome = tcbzdi3l
 window = k3y3wvcj
 working = inu65gie
+
+# retired
+finish_setup@Assistant = 3x4yoffv
+use_key@Assistant = rzhg3c6v
+use_key@Assistant~present = m2wocpg5

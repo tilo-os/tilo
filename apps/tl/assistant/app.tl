@@ -74,13 +74,19 @@ view window(a: Assistant) {
     }
 }
 
-/// While the workspace has no assistant: it is made a moment after the window shows this, with
-/// nothing to press, and a try the workspace refused says why with the way to try again.
+/// While the workspace has a model and no assistant, as when the model was set up in Settings:
+/// the person makes it here, and a try the workspace refused says why with the way to try again.
 view making(a: Assistant) {
     let trouble = chat.conversations.assistant_trouble
     if trouble == "" {
-        after 1s: make_assistant(a)
-        ui.EmptyState("Setting up your assistant", icon: .sparkles)
+        ui.EmptyState(
+            "Your assistant is almost ready",
+            icon: .sparkles,
+            message: "Your workspace has a model to answer with.",
+            action: "Set up the assistant",
+        ) {
+            on act: make_assistant(a)
+        } as set_up
     } else {
         ui.EmptyState(
             "Your assistant isn't set up",
@@ -246,7 +252,6 @@ view setup(a: Assistant, p: models.ModelProviders) {
                             bind: key,
                             placeholder: "Your {provider.name} API key",
                             secret: true,
-                            fill,
                         )
                         ui.Button("Use this key", role: .primary) {
                             on press: models

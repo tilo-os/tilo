@@ -37,7 +37,9 @@ d-k3y3wvcj = Fenster
     .w-the-workspace-s-agents-could-not = Die Agenten des Arbeitsbereichs konnten nicht gelesen werden
 
 d-zdupooaz = Einrichten
-    .w-setting-up-your-assistant = Dein Assistent wird eingerichtet
+    .w-your-assistant-is-almost-ready = Dein Assistent ist fast bereit
+    .w-your-workspace-has-a-model-to = Dein Arbeitsbereich hat ein Modell, das antworten kann.
+    .w-set-up-the-assistant = Assistenten einrichten
     .w-your-assistant-isn-t-set-up = Dein Assistent ist nicht eingerichtet
     .w-try-again = Erneut versuchen
 
