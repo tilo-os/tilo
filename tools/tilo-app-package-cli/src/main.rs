@@ -829,11 +829,11 @@ fn cmd_verify(trusted_hex: &[String], file: &Path) -> Result<()> {
         }
     };
     let id = tapp.meta.id;
-    let missing = tapp.missing();
-    if !tapp.carried.is_empty() && !missing.is_empty() {
+    // A package may leave out the modules of the apps it pins, and nothing else.
+    if !tapp.carried.is_empty() && !tapp.is_complete() {
         println!(
             "FAILED: {id} carries some payload blobs but lacks {} others",
-            missing.len()
+            tapp.missing().len()
         );
         std::process::exit(1);
     }
@@ -858,8 +858,10 @@ fn cmd_verify(trusted_hex: &[String], file: &Path) -> Result<()> {
         println!("FAILED: {id}: {error}");
         std::process::exit(1);
     }
-    let form = if missing.is_empty() {
+    let form = if tapp.missing().is_empty() {
         "full"
+    } else if !tapp.carried.is_empty() {
+        "full except the modules of the apps it pins, which install fetches"
     } else {
         "thin: payload bytes are fetched on install"
     };

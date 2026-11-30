@@ -117,6 +117,45 @@ architecture-independent `.tapp` package (`crates/core/tilo-app-package`):
   - Optional `.tl` source files (required when the package exports `template view`s, and
     recommended so people and agents can inspect what a package does).
 
+### Packages an app uses
+
+A package that `use`s another app (Calendar uses Chat, Mail and Settings) runs that app's
+compiled module beside its own: its views draw the other app's records, and its templates and
+functions expand into its own code. That module is not copied into every `.tapp` that uses it.
+
+- **Manifest field.** The signed manifest's `[uses]` table names each used app with the BLAKE3
+  hash of the exact compiled module the package was built against:
+  `"so.tilo.chat" = "7ac97740…"`. `tilolang build` writes it from the module it compiled the
+  package with. The payload collection still lists `imports/so.tilo.chat.wasm` under the same
+  hash, and package metadata whose pin and collection entry disagree is refused wherever it is
+  read.
+- **Where the hash is resolved.** Only at build time, from the compiled module. After that
+  nothing looks a used app up by id or by version: the installer and the runtime only ever ask
+  for that hash. A newer Chat never changes a Calendar already built; Calendar takes it when it
+  is rebuilt.
+- **The `.tapp`.** The archive carries the package's own payload and leaves out the blobs of its
+  pinned imports. It counts as complete when only those are absent. A build also writes each
+  pinned module as a payload object (`<hash>.blob`) beside the package, which the release uploads
+  beside the `.tapp` so the registry's review can read it no matter which package it reviews first.
+- **Install path.** The importer installs through the one installer. The installer fetches every
+  pinned import its store lacks the way it fetches a thin package's blobs: from the registry
+  that offered the importer, which serves only blobs of packages it reviewed, and each is checked
+  against the signed hash. If an import is neither held nor offered, the install fails before
+  anything is selected, and the error names the importer, the used app and the hash. A device
+  installing offline (an image build) installs used apps before the apps that use them.
+- **Store layout.** The content store holds each blob once. When a package is materialised, its
+  `imports/<app>.wasm` is a hard link to `<store>/modules/<hash>`, so all importers of one
+  version share one file. Garbage collection removes a module once no installed package names its
+  hash.
+- **Runtime load path.** Unchanged: the daemon or launcher reads `imports/*.wasm` from the
+  importer's materialised payload, which launch verification proves against the signed
+  collection. That file holds the pinned hash. Reading a used app's records (`used_apps`) and
+  expanding its templates and functions both go through that copy.
+- **Authority.** Imported code runs in the importer's process, under the sandbox and grants of
+  the importer's manifest. `tilolang build` derives that manifest from the importer's own
+  declarations, so nothing the used app's manifest grants is carried over. A change the importer
+  asks of the used app's records still goes to that app's action API, as the person.
+
 ### Compatibility checks enforced before signing
 
 Before Tilo signs a new version, the compiler validates it against the previous published

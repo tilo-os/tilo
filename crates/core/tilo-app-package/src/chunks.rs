@@ -381,6 +381,43 @@ pub fn split_with_chunk_bytes(
     })
 }
 
+/// Write the payload blobs of `meta` a `.tapp` of it leaves out
+/// ([`PackageMeta::left_out_blobs`]) into `out_dir` as payload objects, read from `payload`: what
+/// is uploaded beside such a package so a registry reviewing it reads the modules of the apps it
+/// pins even before it holds them. Returns how many blobs were written.
+///
+/// # Errors
+///
+/// `payload` lacks one of them, its bytes do not match their name, or an object cannot be written.
+pub fn write_left_out(
+    meta: &PackageMeta,
+    payload: &dyn BlobSource,
+    out_dir: &Path,
+) -> Result<usize, SplitError> {
+    let mut writer = ObjectWriter {
+        dir: out_dir,
+        chunk_bytes: CHUNK_BYTES,
+        written: BTreeSet::new(),
+        whole_blobs: 0,
+        chunked_blobs: 0,
+        chunks: 0,
+        payload_bytes: 0,
+        buffer: Vec::new(),
+    };
+    let left_out = meta.left_out_blobs();
+    for hash in &left_out {
+        let blob = payload
+            .open_blob(hash)
+            .map_err(TappError::Io)?
+            .ok_or(SplitError::NotFull(*hash))?;
+        let mut reader = blob.reader.take(blob.len);
+        writer
+            .accept(hash, blob.len, &mut reader)
+            .map_err(TappError::Io)?;
+    }
+    Ok(left_out.len())
+}
+
 struct ObjectWriter<'a> {
     dir: &'a Path,
     chunk_bytes: u64,

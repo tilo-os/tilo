@@ -86,8 +86,12 @@ impl Tapp {
             .collect()
     }
 
+    /// Whether the archive carries its whole payload but the modules of the apps it pins
+    /// ([`PackageMeta::left_out_blobs`]): those belong to the used apps' packages, and an install
+    /// takes them from its store or fetches them.
     pub fn is_complete(&self) -> bool {
-        self.missing().is_empty()
+        let left_out = self.meta.left_out_blobs();
+        self.missing().iter().all(|hash| left_out.contains(hash))
     }
 }
 
@@ -316,6 +320,38 @@ pub fn write<W: Write>(
     meta: &PackageMeta,
     payload: Option<&dyn BlobSource>,
 ) -> Result<W, TappError> {
+    write_leaving_out(out, meta, payload, &std::collections::BTreeSet::new())
+}
+
+/// [`write()`] carrying every payload blob but the modules of the apps the package pins
+/// ([`PackageMeta::left_out_blobs`]): what a package that uses other apps ships as.
+///
+/// # Errors
+///
+/// As [`write()`].
+pub fn write_own<W: Write>(
+    out: W,
+    meta: &PackageMeta,
+    payload: &dyn BlobSource,
+) -> Result<W, TappError> {
+    write_leaving_out(out, meta, Some(payload), &meta.left_out_blobs())
+}
+
+/// [`write_own`] into a new byte vector.
+///
+/// # Errors
+///
+/// As [`write()`].
+pub fn to_bytes_own(meta: &PackageMeta, payload: &dyn BlobSource) -> Result<Vec<u8>, TappError> {
+    write_own(Vec::new(), meta, payload)
+}
+
+fn write_leaving_out<W: Write>(
+    out: W,
+    meta: &PackageMeta,
+    payload: Option<&dyn BlobSource>,
+    left_out: &std::collections::BTreeSet<BlobHash>,
+) -> Result<W, TappError> {
     let mut tar = tar::Builder::new(out);
     let header = toml::to_string(&Header {
         package_id: meta.id.to_string(),
@@ -340,7 +376,11 @@ pub fn write<W: Write>(
         meta.collection_bytes.as_slice(),
     )?;
     if let Some(source) = payload {
-        for hash in meta.payload_hashes() {
+        for hash in meta
+            .payload_hashes()
+            .into_iter()
+            .filter(|hash| !left_out.contains(hash))
+        {
             let blob = source
                 .open_blob(&hash)?
                 .ok_or(TappError::MissingBlob(hash))?;
@@ -398,6 +438,18 @@ pub enum SizeLimit {
 pub struct WriteOptions {
     pub existing: ExistingOutput,
     pub size_limit: SizeLimit,
+    pub carry: Carry,
+}
+
+/// Which payload blobs a full archive [`write_file`] writes carries.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Carry {
+    /// Every one: a package installed where its pinned imports may not be held, like a
+    /// development build its own device packs.
+    #[default]
+    Everything,
+    /// All but the modules of the apps the package pins ([`write_own`]): what is published.
+    OwnPayload,
 }
 
 impl WriteOptions {
@@ -407,6 +459,7 @@ impl WriteOptions {
         Self {
             existing: ExistingOutput::Replace,
             size_limit: SizeLimit::Manifest,
+            carry: Carry::Everything,
         }
     }
 
@@ -416,6 +469,7 @@ impl WriteOptions {
         Self {
             existing: ExistingOutput::Refuse,
             size_limit: SizeLimit::Manifest,
+            carry: Carry::Everything,
         }
     }
 
@@ -423,6 +477,13 @@ impl WriteOptions {
     #[must_use]
     pub const fn local_build(mut self) -> Self {
         self.size_limit = SizeLimit::LocalBuild;
+        self
+    }
+
+    /// Leave out the modules of the apps the package pins, as [`write_own`] does.
+    #[must_use]
+    pub const fn own_payload(mut self) -> Self {
+        self.carry = Carry::OwnPayload;
         self
     }
 }
@@ -526,7 +587,12 @@ pub fn write_file(
 
     let bytes = {
         let mut file = file;
-        let mut archive = write(io::BufWriter::new(&mut file), meta, payload)?;
+        let left_out = match options.carry {
+            Carry::Everything => std::collections::BTreeSet::new(),
+            Carry::OwnPayload => meta.left_out_blobs(),
+        };
+        let mut archive =
+            write_leaving_out(io::BufWriter::new(&mut file), meta, payload, &left_out)?;
         archive.flush()?;
         drop(archive);
 
@@ -543,8 +609,13 @@ pub fn write_file(
 
         file.seek(io::SeekFrom::Start(0))?;
         let decoded = read(io::BufReader::new(&mut file), &mut DiscardBlobs)?;
-        if payload.is_some() && !decoded.missing().is_empty() {
-            return Err(TappError::IncompleteArchive(decoded.missing().len()));
+        let lacking = decoded
+            .missing()
+            .into_iter()
+            .filter(|hash| !left_out.contains(hash))
+            .count();
+        if payload.is_some() && lacking > 0 {
+            return Err(TappError::IncompleteArchive(lacking));
         }
         if decoded.meta.id != meta.id {
             return Err(TappError::WrittenIdMismatch {
@@ -1065,5 +1136,112 @@ type = "cli"
             assert!(matches!(error, TappError::MissingBlob(_)), "{error}");
             assert!(entries_in(out_dir.path()).is_empty());
         }
+    }
+
+    /// A package that uses another app ships without that app's module, pinned by its hash, and
+    /// still reads as a complete archive; a pin the payload contradicts is refused.
+    #[test]
+    fn a_package_ships_without_the_modules_it_pins() {
+        let identity = SigningIdentity::generate();
+        let dir = tempfile::tempdir().unwrap();
+        let payload = dir.path().join("payload");
+        std::fs::create_dir_all(payload.join("imports")).unwrap();
+        std::fs::create_dir_all(payload.join("bin")).unwrap();
+        std::fs::write(payload.join("bin/app"), b"the app").unwrap();
+        let chat = b"\0asm chat build one".to_vec();
+        std::fs::write(payload.join("imports/so.tilo.chat.wasm"), &chat).unwrap();
+        let manifest = |pin: &str| {
+            Manifest::from_toml_str(&format!(
+                r#"
+[package]
+id = "so.tilo.calendar"
+version = "1.0.0"
+kind = "app"
+
+[publisher]
+identity = "ed25519:{}"
+signature = ""
+
+[sandbox]
+namespaces = ["user"]
+seccomp = "tilo-default"
+landlock = "strict"
+
+[sandbox.net]
+mode = "off"
+
+[entrypoint]
+bin = "bin/app"
+type = "gui"
+
+[uses]
+"so.tilo.chat" = "{pin}"
+"#,
+                hex::encode(identity.public_key_bytes())
+            ))
+            .unwrap()
+        };
+        let pin = BlobHash::of(&chat);
+        let packed = pack(&payload, &manifest(&pin.to_hex()), &identity).unwrap();
+        assert_eq!(
+            packed.meta.pinned_imports(),
+            vec![crate::PinnedImport {
+                app: "so.tilo.chat".into(),
+                module: pin
+            }]
+        );
+        assert_eq!(
+            packed.meta.left_out_blobs().into_iter().collect::<Vec<_>>(),
+            vec![pin]
+        );
+
+        let own = to_bytes_own(&packed.meta, &packed).unwrap();
+        let full = to_bytes(&packed.meta, Some(&packed)).unwrap();
+        assert!(own.len() < full.len());
+        let read_own = read(own.as_slice(), &mut DiscardBlobs).unwrap();
+        assert_eq!(
+            read_own.missing(),
+            vec![pin],
+            "the pinned module is left out"
+        );
+        assert!(read_own.is_complete(), "and the archive is still whole");
+        let thin = read(
+            to_bytes(&packed.meta, None).unwrap().as_slice(),
+            &mut DiscardBlobs,
+        )
+        .unwrap();
+        assert!(
+            !thin.is_complete(),
+            "a thin archive still lacks its own payload"
+        );
+
+        let out = dir.path().join("calendar.tapp");
+        write_file(
+            &out,
+            &packed.meta,
+            Some(&packed),
+            WriteOptions::replace().own_payload(),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&out).unwrap(), own);
+
+        let objects = dir.path().join("objects");
+        std::fs::create_dir_all(&objects).unwrap();
+        assert_eq!(
+            crate::chunks::write_left_out(&packed.meta, &packed, &objects).unwrap(),
+            1
+        );
+        assert_eq!(
+            std::fs::read(objects.join(crate::chunks::blob_object_name(&pin))).unwrap(),
+            chat
+        );
+
+        let other = BlobHash::of(b"\0asm chat build two");
+        let error = pack(&payload, &manifest(&other.to_hex()), &identity).unwrap_err();
+        assert!(
+            error.to_string().contains("so.tilo.chat")
+                && error.to_string().contains("not the pinned"),
+            "{error}"
+        );
     }
 }

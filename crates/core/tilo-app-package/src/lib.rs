@@ -39,7 +39,7 @@ pub use manifest::{
 pub use pack::{
     ExternalSigner, PackError, Packed, SigningIdentity, pack, pack_dev, sign_placeholder_root,
 };
-pub use package::{MetaError, PackageMeta, is_safe_path};
+pub use package::{MetaError, PackageMeta, PinnedImport, import_path, is_safe_path};
 pub use signed::{SIGNED_ROOT_LEN, SIGNING_PREFIX_LEN, SignedRoot, SignedRootError};
 pub use tapp::{TAPP_FORMAT_VERSION, Tapp, TappError};
 pub use trust::{

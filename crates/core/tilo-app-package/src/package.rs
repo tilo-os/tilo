@@ -37,6 +37,22 @@ pub enum MetaError {
     Collection(#[from] CollectionDecodeError),
     #[error("payload path {0:?} is absolute or escapes the payload root")]
     UnsafePath(String),
+    #[error("the package uses {app}: {reason}")]
+    ImportPin { app: String, reason: String },
+}
+
+/// Where a package's payload keeps the compiled module of an app it uses.
+#[must_use]
+pub fn import_path(app: &str) -> String {
+    format!("imports/{app}.wasm")
+}
+
+/// An app a package runs the code of, pinned by its manifest's `[uses]`: the exact module it was
+/// built against, at [`import_path`] in the payload.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinnedImport {
+    pub app: String,
+    pub module: BlobHash,
 }
 
 impl PackageMeta {
@@ -74,6 +90,7 @@ impl PackageMeta {
         if let Some(path) = collection.entries.keys().find(|path| !is_safe_path(path)) {
             return Err(MetaError::UnsafePath(path.clone()));
         }
+        check_pins(&manifest, &collection)?;
         Ok(Self {
             id: root.package_id(),
             root,
@@ -94,6 +111,43 @@ impl PackageMeta {
 
     pub fn payload_hashes(&self) -> std::collections::BTreeSet<BlobHash> {
         self.collection.entries.values().copied().collect()
+    }
+
+    /// The apps this package runs the code of, each with the module its manifest pins
+    /// ([`Manifest::uses`]), checked against the collection when the metadata was read.
+    pub fn pinned_imports(&self) -> Vec<PinnedImport> {
+        self.manifest
+            .uses
+            .iter()
+            .filter_map(|(app, hex)| {
+                Some(PinnedImport {
+                    app: app.clone(),
+                    module: BlobHash::from_hex(hex)?,
+                })
+            })
+            .collect()
+    }
+
+    /// The payload blobs a `.tapp` of this package leaves out: the modules of its pinned imports
+    /// that no other payload file has the bytes of. An install takes them from its store, or
+    /// fetches them as it fetches a thin package's blobs.
+    pub fn left_out_blobs(&self) -> std::collections::BTreeSet<BlobHash> {
+        let pinned: std::collections::BTreeMap<String, BlobHash> = self
+            .pinned_imports()
+            .into_iter()
+            .map(|import| (import_path(&import.app), import.module))
+            .collect();
+        let own: std::collections::BTreeSet<BlobHash> = self
+            .collection
+            .entries
+            .iter()
+            .filter(|(path, _)| !pinned.contains_key(*path))
+            .map(|(_, hash)| *hash)
+            .collect();
+        pinned
+            .into_values()
+            .filter(|hash| !own.contains(hash))
+            .collect()
     }
 
     pub fn executable_path(&self) -> Option<String> {
@@ -126,6 +180,37 @@ impl PackageMeta {
 
 /// A collection path is relative, non-empty, and has no `..`, `.` or empty
 /// segments, so joining it under a directory cannot leave that directory.
+/// Every pin of `manifest`'s `[uses]` names a BLAKE3 hash, and the payload carries that very
+/// module at the app's [`import_path`]: what the package runs is what it pins.
+fn check_pins(manifest: &Manifest, collection: &Collection) -> Result<(), MetaError> {
+    for (app, hex) in &manifest.uses {
+        let refused = |reason: String| MetaError::ImportPin {
+            app: app.clone(),
+            reason,
+        };
+        let pinned = BlobHash::from_hex(hex)
+            .ok_or_else(|| refused(format!("its pin {hex:?} is not a BLAKE3 hash")))?;
+        let path = import_path(app);
+        if !is_safe_path(&path) {
+            return Err(refused("its id is no app id".to_owned()));
+        }
+        match collection.entries.get(&path) {
+            Some(carried) if *carried == pinned => {}
+            Some(carried) => {
+                return Err(refused(format!(
+                    "the payload's {path} is {carried}, not the pinned {pinned}"
+                )));
+            }
+            None => {
+                return Err(refused(format!(
+                    "the payload has no {path} for the pinned {pinned}"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn is_safe_path(path: &str) -> bool {
     !path.is_empty()
         && !path.starts_with('/')

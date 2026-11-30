@@ -159,6 +159,7 @@ roots = ["Manifest", "Header", "SignedRegistrySnapshot", "CompactRegistrySnapsho
 "Manifest.sandbox" = "Sandbox"
 "Manifest.target" = "Option<Target> optional"
 "Manifest.trust" = "Trust optional"
+"Manifest.uses" = "BTreeMap<String, String> optional"
 "Native" = "struct deny_unknown_fields"
 "Native.programs" = "BTreeMap<String, PathBuf> optional"
 "NetMode" = "enum external"

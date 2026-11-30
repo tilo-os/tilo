@@ -69,6 +69,14 @@ pub struct Manifest {
     /// there. Signed with the rest of the manifest, like the payload it names.
     #[serde(default, skip_serializing_if = "Native::is_empty")]
     pub native: Native,
+    /// `[uses]` — the apps whose compiled module this package runs beside its own, each pinned
+    /// by the BLAKE3 hex of the exact module it was built against (`"so.tilo.chat" = "7ac9…"`).
+    /// The payload lists that module as `imports/<app>.wasm` under the same hash, and the
+    /// `.tapp` leaves it out: an install fetches it like a thin package's blobs, and every
+    /// package that uses that build shares one stored copy. A newer build of the used app never
+    /// changes what this package runs; rebuilding it does.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub uses: std::collections::BTreeMap<String, String>,
 }
 
 /// `[native]` — a package's native part, as `tilolang build` writes it from the package's
