@@ -37,12 +37,27 @@ const APPEARANCE: &str = "settings/appearance";
 
 /// What `provider` offers: `resource#action`, taking an `echo`.
 fn offered(provider: &str, app: &str, resource: &str, action: &str) -> CataloguePage {
+    offered_showing(
+        provider,
+        app,
+        (resource, action),
+        tilo_actions::ActionState::default(),
+    )
+}
+
+/// [`offered`], the action showing `state` of what it acts on: a setter, what its field holds.
+fn offered_showing(
+    provider: &str,
+    app: &str,
+    (resource, action): (&str, &str),
+    state: tilo_actions::ActionState,
+) -> CataloguePage {
     let row = CatalogueRow::for_action(
         provider,
         app,
         tilo_actions::ActionDescriptor {
             did: None,
-            state: tilo_actions::ActionState::default(),
+            state,
             semantic_identity: None,
             address: ActionAddress::new(resource, action),
             resource_kind: resource.into(),
@@ -399,6 +414,96 @@ fn an_agent_sets_the_persons_appearance_until_they_refuse_it_settings() {
             1,
             "the seat's provider was not asked for the refused call"
         );
+    });
+}
+
+/// An agent finds what the person finds in Settings: the Appearance page the device's search
+/// answers is named by the section of the person's settings it shows, and listing that path
+/// reads each setter with what its setting holds now; a page that shows no section is answered
+/// as Settings' action that opens it. Once the person refuses the agent Settings, no listing
+/// tells it a value and its change is refused, as before.
+#[test]
+fn an_agent_finds_the_appearance_page_and_lists_its_settings_with_their_values() {
+    host::run(|host| async move {
+        let shell = shell_of(&host);
+        let page = offered_showing(
+            SETTINGS,
+            ui::apps::SETTINGS,
+            (APPEARANCE, "set-mode"),
+            tilo_actions::ActionState::badge("Dark mode"),
+        );
+        let _served = shell
+            .provide(SETTINGS, &page, echoing(page.clone()) as _)
+            .await
+            .unwrap();
+        let agent = host.agent();
+        let (found, failed) = host::said(
+            &agent
+                .tool("tilo_find", &json!({"query": "appearance"}))
+                .await,
+        );
+        assert!(
+            !failed
+                && found
+                    .lines()
+                    .any(|line| line.starts_with(&format!("{APPEARANCE} "))),
+            "the Appearance page is found as the section it shows: {found}"
+        );
+        let (listed, failed) =
+            host::said(&agent.tool("tilo_ls", &json!({"path": APPEARANCE})).await);
+        assert!(
+            !failed
+                && listed
+                    .lines()
+                    .any(|line| line.starts_with("#set-mode") && line.ends_with("now Dark mode")),
+            "the page lists its style's setter with what it holds now: {listed}"
+        );
+        let (bluetooth, failed) = host::said(
+            &agent
+                .tool("tilo_find", &json!({"query": "bluetooth"}))
+                .await,
+        );
+        assert!(
+            !failed
+                && bluetooth.lines().any(|line| line
+                    .starts_with("settings#open_pane  Bluetooth  with {\"page\":\"bluetooth\"}")),
+            "a page that shows no section is found as the action that opens it: {bluetooth}"
+        );
+
+        for kind in [ActionKind::Read, ActionKind::Undoable, ActionKind::Outside] {
+            let grant = agent_answers::grant(
+                host.workspace(),
+                (&mcp_agent(host.person()), host.person()),
+                (&AnswerScope::app(ui::apps::SETTINGS), kind),
+                Answer::Deny,
+                Grantee::person(host.person().to_owned()),
+            );
+            host.daemon()
+                .workspaces()
+                .commit_own_change(
+                    host.workspace(),
+                    WorkspaceMembershipCommand::Member {
+                        change: Change::Grant(grant),
+                    },
+                    None,
+                )
+                .await
+                .expect("the workspace takes the person's answer for their agent");
+        }
+        let (refused, _) = host::said(&agent.tool("tilo_ls", &json!({"path": APPEARANCE})).await);
+        assert!(
+            !refused.contains("Dark mode"),
+            "an agent refused Settings is told none of its values: {refused}"
+        );
+        let (refused, failed) = host::said(
+            &agent
+                .tool(
+                    "tilo_do",
+                    &json!({"path": format!("{APPEARANCE}#set-mode"), "args": {"echo": "light"}}),
+                )
+                .await,
+        );
+        assert!(failed, "the refused agent's change is refused: {refused}");
     });
 }
 

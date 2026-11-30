@@ -148,6 +148,27 @@ impl SettingsService {
                 };
                 named(spec, setting, now);
             }
+            // Every other field says what it holds on its setter, as a setting people look for
+            // by name does: a caller listing the section reads each value beside what changes it.
+            let Some(Value::Object(stored)) = stored else {
+                continue;
+            };
+            for (field, value) in &stored {
+                let now = shown(value);
+                // A value a row says in a word: a list, a record or a long text is read whole.
+                if !(value.is_string() || value.is_number() || value.is_boolean())
+                    || now.len() > ActionState::MAX_BADGE_BYTES
+                    || now.contains('\n')
+                {
+                    continue;
+                }
+                let action = settings_store::workspace::verb(field);
+                if let Some(spec) = section.actions.iter_mut().find(|spec| spec.id == action)
+                    && spec.state.badge.is_none()
+                {
+                    spec.type_mut().state = ActionState::badge(now);
+                }
+            }
         }
         for (id, app, mut held) in app_preferences(&device) {
             let Some(at) = resources.iter().position(|kept| kept.id.as_str() == id) else {

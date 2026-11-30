@@ -589,6 +589,7 @@ impl Snapshot {
             label,
             open: Some(open),
             arguments,
+            shows: None,
             app: Some(key.app.clone()),
             record: Some(key.record.clone()),
             when: entry.when,

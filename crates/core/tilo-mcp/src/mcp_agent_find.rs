@@ -5,17 +5,24 @@ use super::*;
 use tilo_actions::remote::ActionCallError;
 use tilo_actions::tree::{FoundPaths, split_reference};
 use tilo_workspace_records::search::{
-    FOUND_FILE, FOUND_HOME_FILE, FOUND_HOME_FOLDER, Found, SearchAction, Within, found, request,
+    FOUND_APP, FOUND_FILE, FOUND_HOME_FILE, FOUND_HOME_FOLDER, FOUND_SETTINGS, Found, SearchAction,
+    Within, found, request,
 };
 
 /// One hit as a typed answer carries it: the path it reads at, what it is, what it is called,
-/// the action it offers and, where it says so, when it was written.
+/// the action it offers there with the arguments it takes and, where it says so, when it was
+/// written. A hit named by the resource it shows ([`Found::shows`]) offers no action there: its
+/// own opens a window at it.
 fn hit_row(path: &str, kind: &str, hit: &Found) -> Value {
     let mut row = serde_json::Map::new();
     row.insert("path".into(), json!(path));
     row.insert("kind".into(), json!(kind));
     row.insert("label".into(), json!(hit.label.trim()));
-    row.insert("action".into(), json!(hit.open));
+    let action = hit.open.as_ref().filter(|_| hit.shows.is_none());
+    row.insert("action".into(), json!(action));
+    if action.is_some() && !hit.arguments.is_empty() {
+        row.insert("args".into(), Value::Object(hit.arguments.clone()));
+    }
     if let Some(when) = hit.when {
         row.insert("when".into(), json!(when));
     }
@@ -64,14 +71,60 @@ fn file_line(hit: &Found) -> Option<(String, Value)> {
     ))
 }
 
-/// `found`, a search's row, as the walk names it.
+/// `found`, a search's row, as the walk names it: by the resource it shows, where it shows one
+/// beside the one its action runs on (a page of Settings and the section of the settings it
+/// shows).
 fn searched(found: &Found) -> tilo_actions::tree::Searched {
     tilo_actions::tree::Searched {
-        resource: found.resource.clone(),
+        resource: found
+            .shows
+            .clone()
+            .unwrap_or_else(|| found.resource.clone()),
         kind: found.kind.clone(),
         label: found.label.clone(),
         app: found.app.clone(),
     }
+}
+
+/// The arguments of `found`'s action, as a line writes them after it; empty when it takes none.
+fn arguments_said(found: &Found) -> String {
+    if found.arguments.is_empty() {
+        String::new()
+    } else {
+        format!("  with {}", Value::Object(found.arguments.clone()))
+    }
+}
+
+/// A row the device answers from what it holds now that no directory of an app holds (a page of
+/// Settings that shows no section of the settings, a setting on one, an installed app), as the
+/// line an agent reads, its path and its kind: the action that opens it, on the app whose own
+/// resource it runs on (`tl:<app>`, `app.<id>`), as the person's choosing the row runs it. An
+/// agent finds what a person finds. `None` for any other row: one of an app's records that no
+/// listing holds is one the index still keeps after it went, which names nothing.
+fn opened_by(found: &Found) -> Option<(String, String, String)> {
+    if ![FOUND_SETTINGS, FOUND_APP].contains(&found.kind.as_str()) {
+        return None;
+    }
+    let app = found
+        .resource
+        .strip_prefix("tl:")
+        .filter(|app| !app.contains(':'))
+        .or_else(|| {
+            found
+                .resource
+                .strip_prefix(tilo_actions::remote::APPLICATION_RESOURCE_PREFIX)
+        })?;
+    let path = tilo_actions::tree::app_names(&[app.to_owned()]).join("");
+    let action = found
+        .open
+        .as_deref()
+        .unwrap_or(tilo_actions::remote::APPLICATION_OPEN_ACTION);
+    let line = format!(
+        "{path}#{action}  {}{}",
+        found.label.trim(),
+        arguments_said(found)
+    );
+    Some((line, path, found.kind.clone()))
 }
 
 /// What a search that found nothing answers: what was looked through and what never is, so
@@ -219,8 +272,11 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 }
                 continue;
             }
-            let Some((line, path, kind)) = self.found_line(hit, &running, &forms, &mut reads).await
-            else {
+            let named = match self.found_line(hit, &running, &forms, &mut reads).await {
+                Some(named) => Some(named),
+                None => opened_by(hit),
+            };
+            let Some((line, path, kind)) = named else {
                 continue;
             };
             // What says when it was written is answered with it, as a query's `after:` and
@@ -362,20 +418,21 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             .tree
             .locate(found.app.as_deref(), &searched(found), running, reads)
             .await;
-        // No directory of an app this workspace lists holds it (a setting's
-        // page, a file): a path `tilo_ls` cannot read names nothing, so the
-        // result is left out rather than answered as a path that fails.
-        //
         // The path is `locate`'s, which is the one `tilo_ls` lists the
-        // resource at: a search row and a listing name it the same way.
+        // resource at: a search row and a listing name it the same way. One
+        // no listing holds is answered by its action where the device answers
+        // it live ([`opened_by`]), and left out otherwise.
         let (named, written) = located?;
         let kind = forms.kind(&written).unwrap_or(&written);
         let label = found.label.trim();
-        let line = match found.open.as_deref() {
+        // A row named by the resource it shows is that resource: its own
+        // action opens a window at it, which the path does not run.
+        let action = found.open.as_deref().filter(|_| found.shows.is_none());
+        let line = match action {
             // The resource's own `open` names the resource itself, with what
             // it is called when the path does not say it (a note named by its
             // id, a file whose name holds a slash); any other action is
-            // written after `#`.
+            // written after `#`, with the arguments it takes.
             Some("open") | None => {
                 let said = named.rsplit('/').next() == Some(label) || label.is_empty();
                 if said {
@@ -384,7 +441,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                     format!("{named}  {kind}  {label}")
                 }
             }
-            Some(action) => format!("{named}#{action}  {label}"),
+            Some(action) => format!("{named}#{action}  {label}{}", arguments_said(found)),
         };
         Some((line, named, written))
     }

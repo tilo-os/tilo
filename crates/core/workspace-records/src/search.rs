@@ -99,6 +99,11 @@ pub struct Found {
     /// The arguments that open it, by parameter name.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub arguments: serde_json::Map<String, serde_json::Value>,
+    /// The resource it shows, where that is not the one its action runs on: a page of Settings
+    /// shows a section of the person's settings (`settings/appearance`), and its action opens
+    /// Settings at it. A caller that lists resources names the result by this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shows: Option<String>,
     /// The app publishing it, when one does: what a caller names it as.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app: Option<String>,

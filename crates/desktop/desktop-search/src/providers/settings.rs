@@ -27,6 +27,10 @@ pub use ui::shell::SETTINGS_APP;
 /// The resource Settings' package publishes to programs (`tl:<app>`): where
 /// the actions that open one of its panes are published.
 const SETTINGS_RESOURCE: &str = "tl:so.tilo.settings";
+/// The id this source offers its rows under.
+const PROVIDER: &str = "settings-pages";
+/// The id of a page's row, before its slug.
+const PAGE_ROW: &str = "page:";
 /// The anchor of a page of Settings, by its slug.
 const PAGE_ANCHOR: &str = "settings.section:";
 /// The anchor of one setting, by its id.
@@ -184,7 +188,7 @@ impl Settings {
             );
             fields.push(found);
             rows.push(Row {
-                id: format!("page:{}", page.slug),
+                id: format!("{PAGE_ROW}{}", page.slug),
                 title,
                 facts: vec![subtitle],
                 anchor: format!("{PAGE_ANCHOR}{}", page.slug),
@@ -281,6 +285,17 @@ pub fn opening(workspace: &str, anchor: &str) -> InvokeTarget {
     InvokeTarget::open(SETTINGS_APP, workspace, SETTINGS_RESOURCE, anchor)
 }
 
+/// The section of the person's settings the row `hit` shows, where it is a page of Settings that
+/// shows one ([`index::Page::section`]): what a caller that lists resources reads the page as,
+/// while the row itself opens Settings at it.
+#[must_use]
+pub fn shown(hit: &Hit) -> Option<String> {
+    if hit.provider != PROVIDER {
+        return None;
+    }
+    index::page(hit.id.strip_prefix(PAGE_ROW)?)?.section()
+}
+
 impl Settings {
     /// The pages and settings `needle` finds, as the device's search answers a caller who
     /// addresses what it found: each by Settings' action that shows it, best first.
@@ -290,6 +305,7 @@ impl Settings {
         hits.sort_by_key(|hit| std::cmp::Reverse(hit.score));
         hits.into_iter()
             .filter_map(|hit| {
+                let shows = shown(&hit);
                 let Target::Invoke(invoke) = hit.target else {
                     return None;
                 };
@@ -299,6 +315,7 @@ impl Settings {
                     label: hit.title,
                     open: Some(invoke.address.action.clone()),
                     arguments: invoke.arguments,
+                    shows,
                     app: Some(invoke.app),
                     workspace: Some(invoke.workspace),
                     subtitle: hit.facts.into_iter().next(),
@@ -317,7 +334,7 @@ impl Settings {
 
 impl Source for Settings {
     fn id(&self) -> &'static str {
-        "settings-pages"
+        PROVIDER
     }
 
     fn name(&self) -> String {

@@ -137,7 +137,8 @@ fn risk_note(action: &ActionDescriptor) -> String {
 
 /// One action in a listing, as a program calls it (`session.show_overview()  Show the
 /// overview`), or as the API's own tools take it (`#rename(value)  Rename note`) where no
-/// program can.
+/// program can, with what it shows of the state it acts on (`#set-mode(value)  Style  now
+/// Dark`): a setter says what its setting holds.
 pub(super) fn action_line(action: &ActionDescriptor, called: Option<&str>) -> String {
     let mut line = called.map_or_else(
         || format!("#{}{}", action.address.action, params_line(&action.params)),
@@ -146,6 +147,15 @@ pub(super) fn action_line(action: &ActionDescriptor, called: Option<&str>) -> St
     let label = action.action_label.trim();
     if !label.is_empty() && !label.eq_ignore_ascii_case(&action.address.action.replace('-', " ")) {
         let _ = write!(line, "  {}", short(label, LABEL_CHARS));
+    }
+    if let Some(now) = action
+        .state
+        .badge
+        .as_deref()
+        .map(str::trim)
+        .filter(|now| !now.is_empty())
+    {
+        let _ = write!(line, "  now {}", short(now, LABEL_CHARS));
     }
     line.push_str(&risk_note(action));
     line

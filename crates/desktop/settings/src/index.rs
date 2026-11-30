@@ -157,6 +157,23 @@ impl Page {
             .iter()
             .filter(move |setting| setting.page == self.slug)
     }
+
+    /// The section of the person's settings this page shows and changes, where it shows one
+    /// (`settings/appearance` for Appearance), as Settings' pane for it reads it: what a caller
+    /// that addresses resources lists to read the page's settings and change them. `None` for a
+    /// page of a device's hardware, the workspace or an account, which shows another resource.
+    #[must_use]
+    pub fn section(self) -> Option<String> {
+        let section = match self.slug {
+            "appearance" => "appearance",
+            "accessibility" => "accessibility",
+            "notifications" => "notifications",
+            "region_formats" => "locale",
+            "spelling" => "text_assistance",
+            _ => return None,
+        };
+        Some(crate::placement::address(section, None, "").id)
+    }
 }
 
 impl Setting {

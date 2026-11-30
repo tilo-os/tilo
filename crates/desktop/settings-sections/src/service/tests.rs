@@ -166,6 +166,47 @@ fn a_switch_says_whether_it_is_on_and_is_set_through_its_setter() {
     assert_eq!(switch.state.badge.as_deref(), Some("On"));
 }
 
+/// Every setting of a section says what it holds on the setter that changes it, as a setting
+/// people look for by name does: a caller listing the section reads each value beside its change,
+/// a value too long for a word read whole instead.
+#[test]
+fn every_setter_of_a_section_says_what_its_field_holds() {
+    let _home = tilo_test_env::TestHome::new().unwrap();
+    let _settings = crate::in_memory::scoped();
+    let services = services();
+    let appearance = section("appearance");
+    let stored = services.read(&appearance).expect("the appearance reads");
+    let resources = services.resources();
+    let published = resources
+        .iter()
+        .find(|resource| resource.id.as_str() == appearance)
+        .expect("the appearance is published");
+    let mut said = 0;
+    for (field, value) in stored.as_object().expect("a section reads as its fields") {
+        let Some(setter) = published
+            .actions
+            .iter()
+            .find(|spec| spec.id == settings_store::workspace::verb(field))
+        else {
+            continue;
+        };
+        let now = match value {
+            Value::String(text) => text.clone(),
+            Value::Number(_) | Value::Bool(_) => value.to_string(),
+            _ => continue,
+        };
+        if now.len() > tilo_actions::ActionState::MAX_BADGE_BYTES {
+            continue;
+        }
+        assert!(
+            setter.state.badge.is_some(),
+            "{field} holds {now}, and its setter does not say so"
+        );
+        said += 1;
+    }
+    assert!(said > 1, "more than one setting says its value: {stored}");
+}
+
 #[test]
 fn turning_off_a_switch_that_guards_the_lock_asks_first() {
     let _home = tilo_test_env::TestHome::new().unwrap();

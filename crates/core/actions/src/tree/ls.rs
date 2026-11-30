@@ -185,6 +185,7 @@ pub fn action_row(action: &ActionDescriptor) -> ActionRow {
             .map(str::to_owned),
         params: action.params.iter().map(param_of).collect(),
         kind: word(&action.contract.kind),
+        now: action.state.badge.clone(),
         result: match &action.contract.result {
             crate::ResultSpec::Json { schema } => Some(schema.clone()),
             _ => None,
@@ -213,6 +214,7 @@ pub fn action_named(action: &ActionDescriptor) -> ActionRow {
             })
             .collect(),
         kind: word(&action.contract.kind),
+        now: action.state.badge.clone(),
         ..ActionRow::default()
     }
 }
