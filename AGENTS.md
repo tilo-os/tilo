@@ -140,6 +140,12 @@ ask whether the larger thing could be done a better way; if it could, say so bef
 - A daemon or CLI for a VM or machine: `t build --locked --profile lounge-local -p
   tilo-daemon -p tilo-cli --bin tilo-runtime --bin tilo`. An app's walk: `t test
   app-walk/apps/NAME`.
+- Hosted `tilo.sh` (server, API, web): `os/containers/tilo-sh/stack.sh up` and `stack.sh
+  restart NAME` run and incrementally rebuild the stack on the build server in seconds
+  (see `docs/testing-tilo-sh.md`).
+- Server install proof retries: set `TILO_SERVER_PLAN_ALLOW_BASE_DRIFT=1` to swap changed
+  daemon/server layers against the existing base instead of rebuilding the full base OS
+  image when a shared crate like `tilo-runtime` changed.
 - `cargo web` and headless Chromium only for web/WASM changes; close browsers on exit.
 - Images come from `shots` or a headless session, never the user's desktop; check
   visual changes in more than one theme. Clean up everything you start.
