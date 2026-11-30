@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use super::{PublishedAction, PublishedSurface};
+use super::{ActionDescriptor, PublishedSurface};
 use crate::collab_broker::CrdtRoute;
 use crate::services::LaunchPlace;
 use tilo_lock::MutexRecover as _;
@@ -198,7 +198,7 @@ struct StoredSurface {
     app_id: String,
     cluster_id: String,
     document_id: String,
-    actions: Vec<PublishedAction>,
+    actions: Vec<ActionDescriptor>,
 }
 
 impl StoredSurface {
@@ -229,7 +229,7 @@ impl StoredSurface {
     }
 }
 
-fn launchable_actions(actions: &[PublishedAction]) -> Vec<PublishedAction> {
+fn launchable_actions(actions: &[ActionDescriptor]) -> Vec<ActionDescriptor> {
     actions
         .iter()
         .filter(|action| action.contract.validate_declaration().is_empty())
@@ -372,7 +372,7 @@ impl LaunchableCatalogue {
         route: &CrdtRoute,
         resource: &str,
         action: &str,
-    ) -> Option<(PublishedSurface, PublishedAction)> {
+    ) -> Option<(PublishedSurface, ActionDescriptor)> {
         self.surfaces
             .lock()
             .ok()?
@@ -510,8 +510,7 @@ mod tests {
     };
 
     use super::super::{
-        AppBrokerState, BrokerChannels, FanoutState, InvocationEnvelope, PeerPublisher,
-        PublishedInput,
+        AppBrokerState, BrokerChannels, FanoutState, InputSpec, InvocationEnvelope, PeerPublisher,
     };
     use super::*;
     use crate::test_support::{Workspace, WorkspaceId, WorkspaceTree};
@@ -546,20 +545,20 @@ mod tests {
         })
     }
 
-    fn action(name: &str, confirmation: tilo_actions::ConfirmationPolicy) -> PublishedAction {
-        PublishedAction {
+    fn action(name: &str, confirmation: tilo_actions::ConfirmationPolicy) -> ActionDescriptor {
+        ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
             semantic_identity: None,
-            resource: "files.app".into(),
-            action: name.into(),
+            address: tilo_actions::ActionAddress::new("files.app", name),
             resource_kind: "files.app".into(),
             resource_label: "Files".into(),
             action_label: name.into(),
             keywords: Vec::new(),
             icon: None,
             description: None,
-            operation_kind: tilo_actions::OperationKind::Effect,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind: tilo_actions::OperationKind::Effect,
             params: Vec::new(),
             contract: tilo_actions::ActionContract {
                 risk: if confirmation == tilo_actions::ConfirmationPolicy::None {
@@ -571,7 +570,7 @@ mod tests {
                 ..tilo_actions::ActionContract::default()
             },
             view: None,
-            input: PublishedInput::None,
+            input: InputSpec::None,
         }
     }
 
@@ -591,22 +590,21 @@ mod tests {
 
     /// A view the app publishes on a row of its own for one person, as Chat
     /// does for the conversation with them.
-    fn open_person() -> PublishedAction {
-        PublishedAction {
-            resource: "files.person:ada".into(),
-            resource_kind: "files.person".into(),
-            operation_kind: tilo_actions::OperationKind::View,
-            ..action("open-person", tilo_actions::ConfirmationPolicy::None)
-        }
+    fn open_person() -> ActionDescriptor {
+        let mut open = action("open-person", tilo_actions::ConfirmationPolicy::None);
+        open.address.resource = "files.person:ada".into();
+        open.resource_kind = "files.person".into();
+        open.kind = tilo_actions::OperationKind::View;
+        open
     }
 
     /// The `open-link` every framework app publishes: a view, taking the link to show.
-    fn open_link() -> PublishedAction {
+    fn open_link() -> ActionDescriptor {
         let mut open = action(
             collab_types::app_actions::OPEN_LINK,
             tilo_actions::ConfirmationPolicy::None,
         );
-        open.operation_kind = tilo_actions::OperationKind::View;
+        open.kind = tilo_actions::OperationKind::View;
         open.contract.kind = tilo_actions::ActionKind::Read;
         open.contract.risk = tilo_actions::RiskLevel::None;
         open.params = vec![tilo_actions::ActionParam::required_owned(
@@ -668,13 +666,11 @@ mod tests {
             ),
             name(),
         ];
-        let entry = PublishedAction {
-            resource: format!("files.app/entries/{ENTRY}"),
-            resource_kind: "files.app.entries".into(),
-            resource_label: "Harbour plan".into(),
-            params: vec![name()],
-            ..rename.clone()
-        };
+        let mut entry = rename.clone();
+        entry.address.resource = format!("files.app/entries/{ENTRY}");
+        entry.resource_kind = "files.app.entries".into();
+        entry.resource_label = "Harbour plan".into();
+        entry.params = vec![name()];
         PublishedSurface {
             peer_id,
             app_id: APP.into(),
@@ -812,9 +808,8 @@ mod tests {
         {
             let (state, workspace) = broker(&workspace());
             let mut published = surface(7, &workspace);
-            published.actions.push(PublishedAction {
-                state: tilo_actions::ActionState::default(),
-                operation_kind: tilo_actions::OperationKind::Document,
+            published.actions.push(ActionDescriptor {
+                kind: tilo_actions::OperationKind::Document,
                 contract: tilo_actions::ActionContract::default(),
                 ..action("rename", tilo_actions::ConfirmationPolicy::None)
             });
@@ -825,7 +820,7 @@ mod tests {
                 retained[0]
                     .actions
                     .iter()
-                    .map(|action| action.action.as_str())
+                    .map(|action| action.address.action.as_str())
                     .collect::<Vec<_>>(),
                 ["new-window", "empty-trash", "open-link", "rename"],
                 "no action needs to opt in to being reachable while its app is closed"
@@ -904,7 +899,7 @@ mod tests {
     fn app_comes_up_placed_publishing(
         state: &Arc<AppBrokerState>,
         peer_id: u64,
-        also: Vec<PublishedAction>,
+        also: Vec<ActionDescriptor>,
     ) -> (Streams, Arc<Mutex<Vec<String>>>, Places) {
         let (streams, stream) = std::sync::mpsc::channel();
         let launches = Arc::new(Mutex::new(Vec::new()));
@@ -1875,7 +1870,7 @@ mod tests {
             let (state, workspace) = broker(&workspace());
             let mut up = surface(9, &workspace);
             let mut page = action("show-page", tilo_actions::ConfirmationPolicy::None);
-            page.operation_kind = tilo_actions::OperationKind::View;
+            page.kind = tilo_actions::OperationKind::View;
             up.actions.push(page);
             state
                 .publishers
@@ -1933,7 +1928,7 @@ mod tests {
                 .expect("the windowless instance publishes")
                 .actions
             {
-                action.resource.clone_from(&alias);
+                action.address.resource.clone_from(&alias);
             }
 
             assert_eq!(

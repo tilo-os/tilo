@@ -384,10 +384,7 @@ impl PublishedActions {
     pub fn offered_by(app: &str, name: &str, workspace: &str) -> Option<Self> {
         let actions: Vec<_> = fleet_catalogue::metadata(app)?
             .actions()
-            .map(|offer| {
-                tilo_actions::published::PublishedAction::offered(&fleet_offer(offer), name)
-                    .descriptor(tilo_actions::ExecutionLocus::ClientLocal)
-            })
+            .map(|offer| tilo_actions::ActionDescriptor::offered(&fleet_offer(offer), name))
             .collect();
         (!actions.is_empty()).then(|| Self {
             app: app.to_owned(),

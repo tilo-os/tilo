@@ -1,21 +1,20 @@
 /// An action published with `identity` as its semantic identity, as the
 /// wire carries it.
-fn published_with_identity(identity: Option<(&str, &str)>) -> Result<ExportedAction, String> {
+fn published_with_identity(identity: Option<(&str, &str)>) -> Result<ActionDescriptor, String> {
     let mut action = serde_json::json!({
-        "resource": "opaque-alias",
-        "action": "open",
+        "address": {"resource": "opaque-alias", "action": "open"},
         "resource_kind": "store.app",
         "resource_label": "A misleading label",
         "action_label": "Open",
-        "operation_kind": "View",
+        "kind": "View",
         "params": [],
         "contract": tilo_actions::ActionContract::default(),
-        "input": ExportedInput::None,
+        "input": InputSpec::None,
     });
     if let Some((kind, key)) = identity {
         action["semantic_identity"] = serde_json::json!({"kind": kind, "key": key});
     }
-    let action: ExportedAction =
+    let action: ActionDescriptor =
         serde_json::from_value(action).map_err(|error| error.to_string())?;
     action.check()?;
     Ok(action)
@@ -29,7 +28,7 @@ tilo_test_env::scenario! {
         let decode = published_with_identity;
         assert!(decode(None).unwrap().semantic_identity.is_none());
         let decoded = decode(Some(("store.app", "app:so.tilo.chat"))).unwrap();
-        assert_eq!(decoded.resource, "opaque-alias");
+        assert_eq!(decoded.address.resource, "opaque-alias");
         assert_eq!(decoded.semantic_identity.unwrap().key, "app:so.tilo.chat");
         assert!(decode(Some(("person", "app:so.tilo.chat"))).is_err());
         assert!(decode(Some(("store.app", ""))).is_err());
@@ -77,27 +76,27 @@ tilo_test_env::scenario! {
     phase exported_view_metadata_round_trips;
     {
         let mut action = published_with_identity(None).unwrap();
-        action.view = Some(ExportedView {
+        action.view = Some(tilo_actions::ResourceViewDescriptor {
             id: "editor".into(),
             label: "Editor".into(),
             description: Some("Edit this note".into()),
             open_action: "show-editor".into(),
             primary: true,
             desktop: false,
-            range: Some(ExportedViewRange {
+            range: Some(tilo_actions::ResourceViewRangeSpec {
                 action: "show-range".into(),
                 start_param: "start".into(),
                 end_param: "end".into(),
                 unit_param: "unit".into(),
             }),
-            mount: Some(ExportedViewMount {
+            mount: Some(tilo_actions::ResourceViewMountSpec {
                 action: "mount-editor".into(),
                 capability_param: "slot_capability".into(),
                 view_param: "slot_view".into(),
             }),
         });
         let json = serde_json::to_string(&action).unwrap();
-        let decoded: ExportedAction = serde_json::from_str(&json).expect("action decodes");
+        let decoded: ActionDescriptor = serde_json::from_str(&json).expect("action decodes");
         assert_eq!(decoded, action);
     }
 }

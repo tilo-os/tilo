@@ -346,7 +346,7 @@ impl Inner {
         // its words are the ones kept.
         for row in rows.iter().rev() {
             if let Some(action) = &row.action {
-                ui::history_source::sentence::learn_described(
+                ui::history_source::sentence::learn_published(
                     &row.app_id,
                     std::slice::from_ref(action),
                 );

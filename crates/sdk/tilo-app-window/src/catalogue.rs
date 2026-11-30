@@ -14,7 +14,7 @@ use ::collaboration::SurfacePublication;
 use ::collaboration::SurfaceTable;
 use tilo_actions::{
     ActionAddress, ActionArgs, ActionDescriptor, ActionOutput, ActionParam, ActionSpec, ActionType,
-    EncodedAction, ExecutionLocus, InputSpec, OperationKind, ParamType, ResourceSpec, Target,
+    EncodedAction, InputSpec, OperationKind, ParamType, ResourceSpec, Target,
 };
 use tilo_ui_base::host_operation::{ResourceOperation, ResourceOperationStart, ResourceOperations};
 use ui::automerge::AutoCommit;
@@ -146,7 +146,7 @@ impl Offered {
                 .then(|| resource.fields.resource_label.clone());
             let ty = types.types.entry((words, unavailable)).or_insert_with(|| {
                 let action = resource.offers(at, shape);
-                Arc::clone(offered(&action.descriptor(ExecutionLocus::default())).action_type())
+                Arc::clone(offered(&action).action_type())
             });
             spec = spec.with_action(ty.bind(target.clone()));
         }

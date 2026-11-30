@@ -180,22 +180,22 @@ fn rows() -> Vec<runtime_collab::ActionDirectoryRow> {
         if presence {
             contract.tags.push(tilo_actions::PRESENCE_VIEW_TAG.into());
         }
-        let descriptor = runtime_collab::ExportedAction {
+        let descriptor = runtime_collab::ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
             semantic_identity: None,
-            resource: id.into(),
-            action: "read".into(),
+            address: tilo_actions::ActionAddress::new(id, "read"),
             resource_kind: "test.record".into(),
             resource_label: label.into(),
             action_label: format!("Read {label}"),
             keywords: Vec::new(),
             icon: None,
             description: Some(label.into()),
-            operation_kind: kind,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind,
             params: Vec::new(),
             contract: contract.clone(),
-            input: runtime_collab::ExportedInput::None,
+            input: runtime_collab::InputSpec::None,
             view: None,
         };
         let row = runtime_collab::ActionDirectoryRow {
@@ -525,11 +525,11 @@ async fn document_projection_keeps_private_child_metadata_off_signed_wire_and_br
                             .find(|d| d.address.resource == id && d.address.action == "render")
                     })
                     .expect("the record's governing action");
-                let descriptor = runtime_collab::ExportedAction::from(descriptor);
+                let descriptor = descriptor.clone();
                 let visibility = runtime_collab::RowVisibility {
-                    action: descriptor.action.clone(),
+                    action: descriptor.address.action.clone(),
                     contract: descriptor.contract.clone(),
-                    governing_kind: Some(descriptor.operation_kind),
+                    governing_kind: Some(descriptor.kind),
                 };
                 let row = runtime_collab::ActionDirectoryRow {
                     parent_resource: if id == "test.public-document" {
@@ -537,11 +537,11 @@ async fn document_projection_keeps_private_child_metadata_off_signed_wire_and_br
                     } else {
                         "test.public-document".into()
                     },
-                    resource: descriptor.resource.clone(),
+                    resource: descriptor.address.resource.clone(),
                     resource_kind: descriptor.resource_kind.clone(),
                     resource_label: descriptor.resource_label.clone(),
                     presentation: None,
-                    action: Some(descriptor.action.clone()),
+                    action: Some(descriptor.address.action.clone()),
                     descriptor: Some(descriptor),
                     has_children: false,
                     visibility: Some(visibility),
@@ -602,8 +602,8 @@ fn document_read_rows() -> Vec<runtime_collab::ActionDirectoryRow> {
             .tags
             .push(tilo_actions::DOCUMENT_READ_TAG.into());
         if let Some(descriptor) = &mut row.descriptor {
-            descriptor.resource = row.resource.clone();
-            descriptor.operation_kind = OperationKind::View;
+            descriptor.address.resource = row.resource.clone();
+            descriptor.kind = OperationKind::View;
             descriptor.contract = visibility.contract.clone();
         }
     }

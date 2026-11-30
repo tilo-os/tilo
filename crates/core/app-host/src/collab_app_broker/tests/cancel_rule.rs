@@ -60,19 +60,19 @@ fn broker() -> (
             peer_id: 7,
             app_id: APP.into(),
             route,
-            actions: vec![PublishedAction {
+            actions: vec![ActionDescriptor {
                 did: None,
                 state: tilo_actions::ActionState::default(),
                 semantic_identity: None,
-                resource: RESOURCE.into(),
-                action: ACTION.into(),
+                address: tilo_actions::ActionAddress::new(RESOURCE, ACTION),
                 resource_kind: "files.entry".into(),
                 resource_label: "report".into(),
                 action_label: "Refresh".into(),
                 keywords: Vec::new(),
                 icon: None,
                 description: None,
-                operation_kind: tilo_actions::OperationKind::Effect,
+                locus: tilo_actions::ExecutionLocus::ClientLocal,
+                kind: tilo_actions::OperationKind::Effect,
                 params: Vec::new(),
                 contract: tilo_actions::ActionContract {
                     execution: tilo_actions::ExecutionMode::Background { cancellable: true },
@@ -80,7 +80,7 @@ fn broker() -> (
                     ..tilo_actions::ActionContract::default()
                 },
                 view: None,
-                input: PublishedInput::None,
+                input: InputSpec::None,
             }],
             live: true,
         },

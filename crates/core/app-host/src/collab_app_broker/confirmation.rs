@@ -29,7 +29,7 @@ impl AppBrokerState {
         &self,
         peer_id: u64,
         app: &str,
-        offered: &PublishedAction,
+        offered: &ActionDescriptor,
         argument: Option<&str>,
         actor: &BrokerActor,
         (evidence, approved): (Option<&tilo_actions::remote::Confirmation>, bool),
@@ -38,7 +38,7 @@ impl AppBrokerState {
         // Store disclosures must be answered on a trusted host sheet, even
         // when the publisher's connection is admitted as the person themself:
         // admission asks them.
-        if requires_store_approval(app, &offered.action) && !approved {
+        if requires_store_approval(app, &offered.address.action) && !approved {
             return Ok(None);
         }
         // Only a person acting themselves types a phrase by their own hand; a yes is only ever
@@ -72,7 +72,7 @@ impl AppBrokerState {
     pub(crate) fn mint_confirmation_grant(
         &self,
         peer_id: u64,
-        offered: &PublishedAction,
+        offered: &ActionDescriptor,
         argument: Option<&str>,
         actor: &BrokerActor,
     ) -> Result<String, String> {
@@ -84,7 +84,7 @@ impl AppBrokerState {
     fn mint_grant(
         &self,
         peer_id: u64,
-        offered: &PublishedAction,
+        offered: &ActionDescriptor,
         argument: Option<&str>,
         actor: &BrokerActor,
         person_approved: bool,
@@ -101,8 +101,8 @@ impl AppBrokerState {
             token.clone(),
             ConfirmationGrant {
                 peer_id,
-                resource: offered.resource.clone(),
-                action: offered.action.clone(),
+                resource: offered.address.resource.clone(),
+                action: offered.address.action.clone(),
                 argument_digest: argument_digest(argument),
                 actor: actor.actor().clone(),
                 person_approved,

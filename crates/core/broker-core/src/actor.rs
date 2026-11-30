@@ -13,7 +13,7 @@ use tilo_desktop_model::Workspace;
 use tilo_member_types::AppId;
 use tilo_member_types::{Acting, Actor, MemberId};
 
-use crate::published::{PublishedAction, PublishedSurface, canonical_document, published_node};
+use crate::published::{ActionDescriptor, PublishedSurface, canonical_document, published_node};
 
 /// The person a user root is, as the workspace's governance names them: the key in lowercase hex.
 #[must_use]
@@ -547,7 +547,7 @@ impl BrokerActor {
         &self,
         workspace: &Workspace,
         now: u64,
-        published: (&PublishedSurface, &PublishedAction),
+        published: (&PublishedSurface, &ActionDescriptor),
     ) -> Result<(bool, Vec<tilo_action_policy::GrantId>), String> {
         self.admit_in(workspace, now, published, true)
     }
@@ -560,7 +560,7 @@ impl BrokerActor {
         &self,
         workspace: &Workspace,
         now: u64,
-        published: (&PublishedSurface, &PublishedAction),
+        published: (&PublishedSurface, &ActionDescriptor),
     ) -> Result<(bool, Vec<tilo_action_policy::GrantId>), String> {
         self.admit_in(workspace, now, published, false)
     }
@@ -569,7 +569,7 @@ impl BrokerActor {
         &self,
         workspace: &Workspace,
         now: u64,
-        (surface, action): (&PublishedSurface, &PublishedAction),
+        (surface, action): (&PublishedSurface, &ActionDescriptor),
         route_record: bool,
     ) -> Result<(bool, Vec<tilo_action_policy::GrantId>), String> {
         let refused = || "caller no longer authorized for invocation".to_owned();

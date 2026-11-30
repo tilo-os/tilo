@@ -220,9 +220,7 @@ mod tests {
         ActionCallError, CatalogueResource, InvocationReceipt, InvocationState, InvokeRequest,
         Pending, item_param,
     };
-    use tilo_actions::{
-        ActionKind, ActionParam, ExecutionLocus, InvocationId, OperationKind, ParamType,
-    };
+    use tilo_actions::{ActionKind, ActionParam, InvocationId, OperationKind, ParamType};
 
     /// A catalogue that answers one page of `rows`, and invokes nothing.
     struct Standing(Vec<CatalogueRow>);
@@ -275,7 +273,7 @@ mod tests {
             keywords: vec!["secret", "machine secret", "vault"],
             icon: None,
         };
-        let mut published = tilo_actions::published::PublishedAction::offered(&offer, "Terminal");
+        let mut published = tilo_actions::ActionDescriptor::offered(&offer, "Terminal");
         published.params = vec![
             ActionParam::required("variable", ParamType::Text, "Variable"),
             item_param("item", "Vault item"),
@@ -290,7 +288,7 @@ mod tests {
                 label: "Machine secrets".to_owned(),
                 presentation: None,
             },
-            action: Some(published.descriptor(ExecutionLocus::ClientLocal)),
+            action: Some(published),
             has_children: false,
             visibility: None,
             surface: None,

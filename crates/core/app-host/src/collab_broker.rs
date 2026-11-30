@@ -720,7 +720,7 @@ impl AppActionBroker {
         action: &str,
     ) -> Option<(
         crate::collab_app_broker::PublishedSurface,
-        crate::collab_app_broker::PublishedAction,
+        crate::collab_app_broker::ActionDescriptor,
     )> {
         self.state
             .while_live(|state| Ok(state.published_action(route, resource, action)))

@@ -31,9 +31,9 @@ impl crate::certificate_authority::CertificateAuthority for Here {
 }
 
 /// A view on the app's files: a read, as a drive grant of reads covers.
-fn look() -> PublishedAction {
+fn look() -> ActionDescriptor {
     let mut look = action("look", tilo_actions::ConfirmationPolicy::None);
-    look.operation_kind = tilo_actions::OperationKind::View;
+    look.kind = tilo_actions::OperationKind::View;
     look.contract.kind = tilo_actions::ActionKind::Read;
     look.contract.risk = tilo_actions::RiskLevel::None;
     look

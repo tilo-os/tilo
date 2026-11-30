@@ -141,7 +141,7 @@ pub fn action_row_matches(row: &ActionDirectoryRow, needle: &str) -> bool {
         return false;
     };
     let contains = |text: &str| text.to_lowercase().contains(needle);
-    contains(&action.action)
+    contains(&action.address.action)
         || contains(&action.action_label)
         || action.description.as_deref().is_some_and(contains)
         || contains(&action.resource_label)

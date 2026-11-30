@@ -99,8 +99,8 @@ async fn an_admitted_offloadable_invocation_runs_where_the_route_places_it() {
                     target: RemoteActionTarget {
                         provider: fixture.peer_id.to_string(),
                         address: tilo_actions::ActionAddress::new(
-                            &action.resource,
-                            &action.action,
+                            &action.address.resource,
+                            &action.address.action,
                         ),
                     },
                     argument: InvokeArgument::Json(
@@ -186,7 +186,7 @@ async fn an_admitted_offloadable_invocation_runs_where_the_route_places_it() {
                 &[OffloadRequest {
                     workspace: fixture.cluster_id.clone(),
                     app_id: fixture.route.app_id.clone(),
-                    address: tilo_actions::ActionAddress::new(&action.resource, &action.action),
+                    address: tilo_actions::ActionAddress::new(&action.address.resource, &action.address.action),
                     offload: declared.clone(),
                     inputs: vec![photo.clone()],
                 }],

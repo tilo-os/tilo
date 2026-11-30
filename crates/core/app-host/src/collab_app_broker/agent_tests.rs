@@ -398,12 +398,11 @@ impl Fixture {
 }
 
 /// The Notes app's published append action, the agent's target.
-fn notes_append() -> runtime_collab::ExportedAction {
-    runtime_collab::ExportedAction {
+fn notes_append() -> runtime_collab::ActionDescriptor {
+    runtime_collab::ActionDescriptor {
         did: None,
         semantic_identity: None,
-        resource: "notes:release".into(),
-        action: "append".into(),
+        address: tilo_actions::ActionAddress::new("notes:release", "append"),
         resource_kind: "document".into(),
         resource_label: "Release notes".into(),
         action_label: "Append".into(),
@@ -411,7 +410,8 @@ fn notes_append() -> runtime_collab::ExportedAction {
         icon: None,
         description: None,
         state: tilo_actions::ActionState::default(),
-        operation_kind: tilo_actions::OperationKind::Effect,
+        locus: tilo_actions::ExecutionLocus::ClientLocal,
+        kind: tilo_actions::OperationKind::Effect,
         params: Vec::new(),
         contract: tilo_actions::ActionContract {
             kind: tilo_actions::ActionKind::Undoable,
@@ -419,7 +419,7 @@ fn notes_append() -> runtime_collab::ExportedAction {
             result: tilo_actions::ResultSpec::Job,
             ..Default::default()
         },
-        input: runtime_collab::ExportedInput::None,
+        input: runtime_collab::InputSpec::None,
         view: None,
     }
 }

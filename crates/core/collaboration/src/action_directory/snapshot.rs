@@ -58,10 +58,10 @@ impl Eq for ActionDirectorySnapshot {}
 pub fn exported_directory_action(
     descriptor: &ActionDescriptor,
     resource: &str,
-) -> runtime_collab::ExportedAction {
-    let mut exported = runtime_collab::ExportedAction::from(descriptor);
-    exported.resource.clear();
-    exported.resource.push_str(resource);
+) -> runtime_collab::ActionDescriptor {
+    let mut exported = descriptor.clone();
+    exported.address.resource.clear();
+    exported.address.resource.push_str(resource);
     exported.view = None;
     exported
 }

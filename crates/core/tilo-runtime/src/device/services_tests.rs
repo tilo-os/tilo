@@ -114,7 +114,7 @@ impl tilo_actions::remote::ActionProvider for AsksFirst {
 #[allow(clippy::too_many_lines, reason = "one end-to-end ownership scenario")]
 async fn runtime_invocation_ownership_survives_device_normalization() {
     use tilo_app_host::{
-        collab_app_broker::{AppBrokerState, PublishedAction, PublishedInput, PublishedSurface},
+        collab_app_broker::{ActionDescriptor, AppBrokerState, InputSpec, PublishedSurface},
         collab_broker::CrdtRoute,
         test_support::{Workspace, WorkspaceId, WorkspaceTree},
     };
@@ -175,26 +175,29 @@ async fn runtime_invocation_ownership_survives_device_normalization() {
         peer_id: 7,
         app_id: "so.tilo.files".into(),
         route: CrdtRoute::app("so.tilo.files", workspace_id.clone()),
-        actions: vec![PublishedAction {
+        actions: vec![ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
             semantic_identity: None,
-            resource: "files.entry:/tmp/synthetic-report".into(),
-            action: "refresh".into(),
+            address: tilo_actions::ActionAddress::new(
+                "files.entry:/tmp/synthetic-report",
+                "refresh",
+            ),
             resource_kind: "files.entry".into(),
             resource_label: "Synthetic report".into(),
             action_label: "Refresh".into(),
             keywords: Vec::new(),
             icon: None,
             description: None,
-            operation_kind: tilo_actions::OperationKind::Effect,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind: tilo_actions::OperationKind::Effect,
             params: Vec::new(),
             contract: tilo_actions::ActionContract {
                 execution: tilo_actions::ExecutionMode::Background { cancellable: true },
                 result: tilo_actions::ResultSpec::Job,
                 ..Default::default()
             },
-            input: PublishedInput::None,
+            input: InputSpec::None,
             view: None,
         }],
         live: true,

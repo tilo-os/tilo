@@ -10,7 +10,7 @@ async fn certified_jobs_lifecycle_uses_exact_certificate_owner_and_live_session(
                 .row()
                 .descriptor
                 .unwrap();
-            action.operation_kind = tilo_actions::OperationKind::Effect;
+            action.kind = tilo_actions::OperationKind::Effect;
             action.contract = tilo_actions::ActionContract {
                 execution: tilo_actions::ExecutionMode::Background { cancellable: true },
                 result: tilo_actions::ResultSpec::Job,

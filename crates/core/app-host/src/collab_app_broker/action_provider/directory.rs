@@ -16,7 +16,7 @@ use super::super::{
     ActionDirectoryRoot, AppBrokerState, InvocationInputs, PublishedSurface,
     published_directory_action, validate_directory_target_input,
 };
-use super::{Started, check_execution, descriptor, oversized_argument};
+use super::{Started, check_execution, oversized_argument};
 use crate::collab_broker::CrdtRoute;
 
 impl AppBrokerState {
@@ -179,7 +179,8 @@ impl AppBrokerState {
             surfaces.get(&peer_id).is_some_and(|surface| {
                 surface.live
                     && surface.actions.iter().any(|action| {
-                        action.resource == address.resource && action.action == address.action
+                        action.address.resource == address.resource
+                            && action.address.action == address.action
                     })
             })
         });
@@ -417,7 +418,7 @@ fn directory_row(
     let action = row
         .action
         .as_ref()
-        .map(|_| published_directory_action(row).map(|action| descriptor(&action)))
+        .map(|_| published_directory_action(row))
         .transpose()
         .map_err(|error| ActionCallError::Unavailable {
             reason: format!(

@@ -614,7 +614,9 @@ impl AppBrokerState {
                 let action = surface
                     .actions
                     .iter()
-                    .find(|candidate| candidate.resource == resource && candidate.action == action)
+                    .find(|candidate| {
+                        candidate.address.resource == resource && candidate.address.action == action
+                    })
                     .cloned()?;
                 Some((surface, action))
             })
@@ -637,7 +639,7 @@ impl AppBrokerState {
     pub(super) fn dispatch_invocation_from_offered_owned(
         &self,
         peer_id: u64,
-        offered: (PublishedSurface, PublishedAction),
+        offered: (PublishedSurface, ActionDescriptor),
         inputs: InvocationInputs<'_>,
         provenance: AdmissionProvenance<'_>,
     ) -> Result<StagedJob, Refusal> {
@@ -647,7 +649,7 @@ impl AppBrokerState {
     /// request the caller asked for, and everything that decides it. Built
     /// once, so a repeated invocation is compared with what was admitted.
     pub(super) fn invocation_intent(
-        offered: &(PublishedSurface, PublishedAction),
+        offered: &(PublishedSurface, ActionDescriptor),
         inputs: IntentInputs<'_>,
     ) -> serde_json::Value {
         let IntentInputs {
@@ -662,7 +664,7 @@ impl AppBrokerState {
         } = inputs;
         let request = serde_json::json!({
             "peer_id": peer_id, "app_id": offered.0.app_id, "document_id": offered.0.route.document_id,
-            "resource": offered.1.resource, "action": offered.1.action, "argument": argument,
+            "resource": offered.1.address.resource, "action": offered.1.address.action, "argument": argument,
             "original_request": original_request,
         });
         let request = match local_report {
@@ -672,8 +674,8 @@ impl AppBrokerState {
                 "resolved_request": {
                     "app_id": offered.0.app_id,
                     "document_id": offered.0.route.document_id,
-                    "resource": offered.1.resource,
-                    "action": offered.1.action,
+                    "resource": offered.1.address.resource,
+                    "action": offered.1.address.action,
                     "argument": argument,
                     "original_request": original_request,
                 },
@@ -683,11 +685,11 @@ impl AppBrokerState {
             None => request,
         };
         serde_json::json!({ "request": request,
-            "contract": offered.1.contract, "operation_kind": offered.1.operation_kind,
+            "contract": offered.1.contract, "operation_kind": offered.1.kind,
             "context": receipt_context, "actor": actor.actor(), "app_id": offered.0.app_id,
             "document_id": offered.0.route.document_id,
-            "resource": offered.1.resource, "resource_kind": offered.1.resource_kind,
-            "action": offered.1.action, "revision": revision })
+            "resource": offered.1.address.resource, "resource_kind": offered.1.resource_kind,
+            "action": offered.1.address.action, "revision": revision })
     }
     /// What `record`'s invocation is answered with when it is asked for
     /// again: its retained outcome, on a fresh local handle, with nothing

@@ -27,7 +27,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Instant;
 
-use ::collaboration::ExportedAction;
+use ::collaboration::ActionDescriptor;
 use tilo_actions::InvocationUpdate;
 use tilo_actions::outcome::InvocationId;
 use tilo_actions::remote::{
@@ -655,7 +655,7 @@ struct Connection {
     /// asked again rather than never.
     listed_at: Option<Instant>,
     /// What the surface offers: the actions its catalogue lists.
-    published: Vec<ExportedAction>,
+    published: Vec<ActionDescriptor>,
     /// The rows of the listing being read, page by page, before they are what the session answers
     /// from. A listing is paged: a surface with more rows than fit says so, and the pages are
     /// followed until the last is in.
@@ -747,8 +747,7 @@ impl Connection {
         }
         self.published = std::mem::take(&mut self.reading)
             .iter()
-            .filter_map(|row| row.action.as_ref())
-            .map(ExportedAction::from)
+            .filter_map(|row| row.action.clone())
             .collect();
     }
 
@@ -1285,7 +1284,7 @@ impl Surfaces {
 
     /// The actions the surface app `name` offers the desktop now.
     #[must_use]
-    pub fn published(&self, name: &str) -> Vec<ExportedAction> {
+    pub fn published(&self, name: &str) -> Vec<ActionDescriptor> {
         self.running
             .iter()
             .find(|running| running.name == name)
@@ -1737,9 +1736,7 @@ mod tests {
         {
             let (app, mut session) = UnixStream::pair().expect("a socket");
             let mut connection = Connection::of(app, None);
-            connection.published = vec![ExportedAction::from(
-                &row("toggle-wifi").action.expect("an action"),
-            )];
+            connection.published = vec![row("toggle-wifi").action.expect("an action")];
             connection.list();
             let RemoteActionMessage::CatalogueRequest { correlation, .. } = told(&mut session) else {
                 panic!("the first page is asked for");

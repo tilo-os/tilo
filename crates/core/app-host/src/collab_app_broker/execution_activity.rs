@@ -3,7 +3,7 @@
 //! This stream is not an authentication protocol. A network publisher must
 //! recheck current certified membership and seal to the exact route. Names,
 //! execution UUIDs and these public values alone grant no authority.
-use super::{BrokerActor, CrdtRoute, PublishedAction, PublishedSurface};
+use super::{ActionDescriptor, BrokerActor, CrdtRoute, PublishedSurface};
 use std::sync::{Arc, Mutex};
 use tilo_actions::remote::{Caller, ExecutionLease};
 use tilo_actions::{ActionAddress, Actor, InvocationId, InvocationUpdate, MemberId};
@@ -138,7 +138,7 @@ pub(super) struct ShownActor {
 /// The region name the ranges of a place inside a text sit in: the collection
 /// field the place names (`blocks`), or the resource's text when it names
 /// none.
-fn text_region(action: &PublishedAction) -> String {
+fn text_region(action: &ActionDescriptor) -> String {
     action
         .params
         .iter()
@@ -218,7 +218,7 @@ fn written_text(
 /// the item it writes in ([`item_param`]), by its id or by what it says, and is
 /// none of its text.
 fn written_chars(
-    action: &PublishedAction,
+    action: &ActionDescriptor,
     argument: &serde_json::Map<String, serde_json::Value>,
     names_item: Option<&str>,
 ) -> u64 {
@@ -238,7 +238,7 @@ fn written_chars(
 /// characters of a text edit; a resource of an item's own names that item.
 /// Anything else is the resource.
 fn anchor_of(
-    action: &PublishedAction,
+    action: &ActionDescriptor,
     resource: &tilo_actions::ActionResource,
     argument: Option<&str>,
 ) -> tilo_actions::InteractionAnchor {
@@ -343,7 +343,7 @@ fn anchor_of(
 /// item's `edit-text`): the text of its other text parameter, in that field of the resource
 /// it is offered on. The field showing it draws it as the writer's, with its caret at its end.
 fn edited_field(
-    action: &PublishedAction,
+    action: &ActionDescriptor,
     resource: &tilo_actions::ActionResource,
     argument: &serde_json::Map<String, serde_json::Value>,
 ) -> Option<tilo_actions::InteractionAnchor> {
@@ -380,18 +380,18 @@ fn item_of_resource(resource: &str, kind: &str) -> Option<String> {
 /// The same verb as `action` on each item of its resource the surface published, with the item it
 /// is on.
 fn item_copies<'a>(
-    action: &'a PublishedAction,
+    action: &'a ActionDescriptor,
     surface: &'a PublishedSurface,
-) -> impl Iterator<Item = (&'a PublishedAction, String)> {
+) -> impl Iterator<Item = (&'a ActionDescriptor, String)> {
     surface.actions.iter().filter_map(|descriptor| {
-        if descriptor.action != action.action
+        if descriptor.address.action != action.address.action
             || descriptor.resource_kind.rsplit_once('.')?.0 != action.resource_kind
         {
             return None;
         }
         Some((
             descriptor,
-            item_of_resource(&descriptor.resource, &descriptor.resource_kind)?,
+            item_of_resource(&descriptor.address.resource, &descriptor.resource_kind)?,
         ))
     })
 }
@@ -403,7 +403,7 @@ fn item_copies<'a>(
 /// copy leaves out, its method's first. That is what says which value in the
 /// argument names the item — an action can name another item beside it
 /// (`move-under` takes the new parent) without that being the one it acts on.
-fn item_param<'a>(action: &'a PublishedAction, surface: &PublishedSurface) -> Option<&'a str> {
+fn item_param<'a>(action: &'a ActionDescriptor, surface: &PublishedSurface) -> Option<&'a str> {
     let (copy, _) = item_copies(action, surface).next()?;
     action
         .params
@@ -417,10 +417,10 @@ fn item_param<'a>(action: &'a PublishedAction, surface: &PublishedSurface) -> Op
 /// ("Book the studio for Friday"). `None` where the argument names no item by its id: the step
 /// then says the resource.
 fn item_named<'a>(
-    action: &'a PublishedAction,
+    action: &'a ActionDescriptor,
     surface: &'a PublishedSurface,
     argument: Option<&str>,
-) -> Option<&'a PublishedAction> {
+) -> Option<&'a ActionDescriptor> {
     let argument = json_argument(argument)?;
     let named = argument
         .get(item_param(action, surface)?)
@@ -437,7 +437,7 @@ impl ShownActor {
         actor: &BrokerActor,
         context: Option<&tilo_actions::ActionContext>,
         surface: &PublishedSurface,
-        action: &PublishedAction,
+        action: &ActionDescriptor,
         argument: Option<&str>,
     ) -> Option<Self> {
         let shown = caller.map_or_else(|| actor.shown(), |caller| caller.acting().clone());
@@ -447,14 +447,14 @@ impl ShownActor {
         }
         let on = item_named(action, surface, argument).unwrap_or(action);
         let resource = tilo_actions::ActionResource {
-            id: on.resource.clone(),
+            id: on.address.resource.clone(),
             kind: on.resource_kind.clone(),
             label: on.resource_label.clone(),
         };
         Some(Self {
             actor: shown,
             action: tilo_actions::InteractionAction {
-                id: action.action.clone(),
+                id: action.address.action.clone(),
                 label: action.action_label.clone(),
                 app: Some(tilo_actions::ActionApp {
                     id: surface.app_id.clone(),
@@ -517,7 +517,7 @@ fn made_item(
 /// The field of the item it names that `action` adds to, and the characters its argument writes
 /// there: a comment's thread and its words. `None` for an action that names no field.
 fn adds_of(
-    action: &PublishedAction,
+    action: &ActionDescriptor,
     argument: Option<&str>,
     names_item: Option<&str>,
 ) -> Option<(String, u64)> {
@@ -582,7 +582,7 @@ impl ActivityTarget {
             Option<&tilo_actions::ActionContext>,
         ),
         surface: &PublishedSurface,
-        action: &PublishedAction,
+        action: &ActionDescriptor,
         argument: Option<&str>,
     ) -> Option<Self> {
         let shown = ShownActor::of(caller, actor, context, surface, action, argument);
@@ -596,8 +596,8 @@ impl ActivityTarget {
             &surface.route.app_id,
             &surface.route.cluster_id,
             &surface.route.document_id,
-            &action.resource,
-            &action.action,
+            &action.address.resource,
+            &action.address.action,
         ]
         .iter()
         .any(|field| field.len() > 4096)
@@ -609,7 +609,10 @@ impl ActivityTarget {
             actor: actor.actor().clone(),
             peer_id: surface.peer_id,
             route: surface.route.clone(),
-            address: ActionAddress::new(action.resource.clone(), action.action.clone()),
+            address: ActionAddress::new(
+                action.address.resource.clone(),
+                action.address.action.clone(),
+            ),
             shown,
         })
     }
@@ -736,30 +739,30 @@ mod anchor_tests {
         kind: &str,
         action: &str,
         params: Vec<ActionParam>,
-    ) -> (PublishedAction, tilo_actions::ActionResource) {
-        let published = PublishedAction {
+    ) -> (ActionDescriptor, tilo_actions::ActionResource) {
+        let published = ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
             semantic_identity: None,
-            resource: resource.into(),
-            action: action.into(),
+            address: tilo_actions::ActionAddress::new(resource, action),
             resource_kind: kind.into(),
             resource_label: "Label".into(),
             action_label: "Action".into(),
             keywords: Vec::new(),
             icon: None,
             description: None,
-            operation_kind: tilo_actions::OperationKind::Effect,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind: tilo_actions::OperationKind::Effect,
             params,
             contract: tilo_actions::ActionContract {
                 kind: tilo_actions::ActionKind::Undoable,
                 ..Default::default()
             },
-            input: crate::collab_app_broker::PublishedInput::None,
+            input: crate::collab_app_broker::InputSpec::None,
             view: None,
         };
         let resource = tilo_actions::ActionResource {
-            id: published.resource.clone(),
+            id: published.address.resource.clone(),
             kind: published.resource_kind.clone(),
             label: published.resource_label.clone(),
         };
@@ -777,7 +780,7 @@ mod anchor_tests {
 
     /// A surface of the tracker `tasks.tracker`, publishing one issue as its
     /// own resource so the app's label for it travels with its actions.
-    fn tracker() -> (PublishedSurface, PublishedAction) {
+    fn tracker() -> (PublishedSurface, ActionDescriptor) {
         let mut record = published(
             "tasks.tracker",
             "tasks.tracker",
@@ -843,16 +846,17 @@ mod anchor_tests {
             assert_eq!(item_named(&rename, &surface, None), None);
             // An action names another item beside the one it acts on — moving an
             // issue under another — and the step still says the issue it moves.
-            let under = |item: &str, label: &str| PublishedAction {
-                resource: format!("tasks.tracker/issues/{item}"),
-                resource_kind: "tasks.tracker.issues".into(),
-                resource_label: label.into(),
-                params: vec![ActionParam::required_owned(
+            let under = |item: &str, label: &str| {
+                let mut under = published("", "tasks.tracker", "move-under", Vec::new()).0;
+                under.address.resource = format!("tasks.tracker/issues/{item}");
+                under.resource_kind = "tasks.tracker.issues".into();
+                under.resource_label = label.into();
+                under.params = vec![ActionParam::required_owned(
                     "parent",
                     ParamType::Text,
                     "Which issue it goes under",
-                )],
-                ..published("", "tasks.tracker", "move-under", Vec::new()).0
+                )];
+                under
             };
             let (mover, _) = published(
                 "tasks.tracker",

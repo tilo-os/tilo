@@ -399,22 +399,22 @@ fn directory_rows() -> Vec<runtime_collab::ActionDirectoryRow> {
     // production directory fixtures' Atlas row is. A plain view would be the
     // publishing person's private UI, which this fixture names no person for.
     contract.tags.push(tilo_actions::PRESENCE_VIEW_TAG.into());
-    let descriptor = runtime_collab::ExportedAction {
+    let descriptor = runtime_collab::ActionDescriptor {
         did: None,
         state: tilo_actions::ActionState::default(),
         semantic_identity: None,
-        resource: "workspace:atlas".into(),
-        action: "read".into(),
+        address: tilo_actions::ActionAddress::new("workspace:atlas", "read"),
         resource_kind: "atlas.marker".into(),
         resource_label: "Atlas".into(),
         action_label: "Read Atlas".into(),
         keywords: Vec::new(),
         icon: None,
         description: None,
-        operation_kind: OperationKind::View,
+        locus: tilo_actions::ExecutionLocus::ClientLocal,
+        kind: OperationKind::View,
         params: Vec::new(),
         contract: contract.clone(),
-        input: runtime_collab::ExportedInput::None,
+        input: runtime_collab::InputSpec::None,
         view: None,
     };
     vec![runtime_collab::ActionDirectoryRow {

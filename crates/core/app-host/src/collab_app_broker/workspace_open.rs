@@ -173,7 +173,7 @@ impl AppBrokerState {
         surface: &super::PublishedSurface,
         resource_type: Option<&str>,
     ) {
-        let offers = |action: &super::PublishedAction| {
+        let offers = |action: &super::ActionDescriptor| {
             resource_type.is_none_or(|kind| action.resource_kind == kind)
         };
         if !surface.actions.iter().any(offers) {

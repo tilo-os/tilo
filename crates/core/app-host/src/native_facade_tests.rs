@@ -68,8 +68,7 @@ impl NativeFacadeHostSteps {
             .borrow()
             .row()
             .descriptor
-            .unwrap()
-            .descriptor(tilo_actions::ExecutionLocus::default());
+            .unwrap();
         descriptor.address = tilo_actions::ActionAddress::new(self.resource, self.action);
         descriptor.resource_kind = self.resource.into();
         descriptor.contract = tilo_actions::ActionContract::view();
@@ -299,8 +298,7 @@ impl crate::services::WorkspaceGovernanceServices for NativeFacadeGovernance {
             .borrow()
             .row()
             .descriptor
-            .unwrap()
-            .descriptor(tilo_actions::ExecutionLocus::default());
+            .unwrap();
         descriptor.address = tilo_actions::ActionAddress::new("workspace", "inspect-native-origin");
         descriptor.contract = tilo_actions::ActionContract::view();
         vec![descriptor]

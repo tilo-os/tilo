@@ -41,7 +41,7 @@ impl AppBrokerState {
         route: &CrdtRoute,
         resource: &str,
         action: &str,
-    ) -> Option<(PublishedSurface, PublishedAction)> {
+    ) -> Option<(PublishedSurface, ActionDescriptor)> {
         let surfaces = self.publishers.surfaces.lock().ok()?;
         let mut live_route = false;
         for surface in surfaces
@@ -73,7 +73,7 @@ impl AppBrokerState {
         route: &CrdtRoute,
         resource: &str,
         action: &str,
-    ) -> Option<(PublishedSurface, PublishedAction)> {
+    ) -> Option<(PublishedSurface, ActionDescriptor)> {
         let surfaces = self.publishers.surfaces.lock().ok()?;
         surfaces
             .get(&peer)
@@ -96,7 +96,8 @@ impl AppBrokerState {
                     && surface.route.cluster_id == cluster_id
                     && surface.route.document_id == document_id
                     && surface.actions.iter().any(|descriptor| {
-                        descriptor.resource == resource && descriptor.action == action
+                        descriptor.address.resource == resource
+                            && descriptor.address.action == action
                     })
             })
         })

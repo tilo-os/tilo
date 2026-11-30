@@ -153,11 +153,11 @@ impl wire::DirectorySource for DurableDirectory {
         };
         assert!(contract.validate_declaration().is_empty());
         let descriptor = row.descriptor.as_mut().unwrap();
-        descriptor.operation_kind = tilo_actions::OperationKind::Effect;
+        descriptor.kind = tilo_actions::OperationKind::Effect;
         descriptor.contract.clone_from(&contract);
         let visibility = row.visibility.as_mut().unwrap();
         visibility.contract = contract;
-        visibility.governing_kind = Some(descriptor.operation_kind);
+        visibility.governing_kind = Some(descriptor.kind);
         Box::pin(std::future::ready(Ok(
             runtime_collab::ActionDirectoryResolution::Found {
                 row: Box::new(row),

@@ -102,7 +102,7 @@ async fn an_effects_follow_up_names_the_root_its_window_published_under_an_alias
             );
             let mut published = published_directory_action(&fixture.directory_state.borrow().row())
                 .expect("the directory's row names an action");
-            published.resource.clone_from(&alias);
+            published.address.resource.clone_from(&alias);
             published.semantic_identity = tilo_actions::ResourceSemanticIdentity::new(
                 published.resource_kind.clone(),
                 logical,
@@ -190,7 +190,7 @@ async fn a_press_composed_before_a_remount_reaches_the_alias_published_now() {
                 let mut published =
                     published_directory_action(&fixture.directory_state.borrow().row())
                         .expect("the directory's row names an action");
-                published.resource = resource.to_owned();
+                published.address.resource = resource.to_owned();
                 published.semantic_identity = tilo_actions::ResourceSemanticIdentity::new(
                     published.resource_kind.clone(),
                     logical,
@@ -490,7 +490,7 @@ tilo_test_env::scenario! {
         assert_eq!(surface.current_resource("composer", "close"), None);
         assert_eq!(surface.current_resource("elsewhere", "open"), None);
         let mut twice = surface.actions[0].clone();
-        twice.resource = alias("3");
+        twice.address.resource = alias("3");
         surface.actions.push(twice);
         assert_eq!(surface.current_resource(&before, "open"), None);
         assert_eq!(surface.current_resource("composer", "open"), None);
@@ -509,7 +509,7 @@ tilo_test_env::scenario! {
             archived.actions.is_empty(),
             "lookup must not clone the source inventory"
         );
-        assert_eq!(descriptor.resource, "notebook");
+        assert_eq!(descriptor.address.resource, "notebook");
 
         let mut empty = retained.clone();
         empty.actions.clear();
@@ -574,37 +574,37 @@ fn live_action_invocation_is_fresh_directed_and_permission_checked() {
             app_id: "so.tilo.files".into(),
             route,
             actions: vec![
-                PublishedAction {
+                ActionDescriptor {
                     did: None,
                     state: tilo_actions::ActionState::default(),
                     semantic_identity: None,
-                    resource: "files.entry:/tmp/report".into(),
-                    action: "reveal".into(),
+                    address: tilo_actions::ActionAddress::new("files.entry:/tmp/report", "reveal"),
                     resource_kind: "files.entry".into(),
                     resource_label: "report".into(),
                     action_label: "Reveal".into(),
                     keywords: Vec::new(),
                     icon: None,
                     description: None,
-                    operation_kind: tilo_actions::OperationKind::View,
+                    locus: tilo_actions::ExecutionLocus::ClientLocal,
+                    kind: tilo_actions::OperationKind::View,
                     params: Vec::new(),
                     contract: tilo_actions::ActionContract::view(),
                     view: None,
-                    input: PublishedInput::None,
+                    input: InputSpec::None,
                 },
-                PublishedAction {
+                ActionDescriptor {
                     did: None,
                     state: tilo_actions::ActionState::default(),
                     semantic_identity: None,
-                    resource: "files.entry:/tmp/report".into(),
-                    action: "erase".into(),
+                    address: tilo_actions::ActionAddress::new("files.entry:/tmp/report", "erase"),
                     resource_kind: "files.entry".into(),
                     resource_label: "report".into(),
                     action_label: "Erase".into(),
                     keywords: Vec::new(),
                     icon: None,
                     description: None,
-                    operation_kind: tilo_actions::OperationKind::Effect,
+                    locus: tilo_actions::ExecutionLocus::ClientLocal,
+                    kind: tilo_actions::OperationKind::Effect,
                     params: Vec::new(),
                     contract: tilo_actions::ActionContract {
                         risk: tilo_actions::RiskLevel::Destructive,
@@ -612,21 +612,21 @@ fn live_action_invocation_is_fresh_directed_and_permission_checked() {
                         ..tilo_actions::ActionContract::default()
                     },
                     view: None,
-                    input: PublishedInput::None,
+                    input: InputSpec::None,
                 },
-                PublishedAction {
+                ActionDescriptor {
                     did: None,
                     state: tilo_actions::ActionState::default(),
                     semantic_identity: None,
-                    resource: "files.entry:/tmp/report".into(),
-                    action: "refresh".into(),
+                    address: tilo_actions::ActionAddress::new("files.entry:/tmp/report", "refresh"),
                     resource_kind: "files.entry".into(),
                     resource_label: "report".into(),
                     action_label: "Refresh".into(),
                     keywords: Vec::new(),
                     icon: None,
                     description: None,
-                    operation_kind: tilo_actions::OperationKind::Effect,
+                    locus: tilo_actions::ExecutionLocus::ClientLocal,
+                    kind: tilo_actions::OperationKind::Effect,
                     params: Vec::new(),
                     contract: tilo_actions::ActionContract {
                         execution: tilo_actions::ExecutionMode::Background { cancellable: true },
@@ -634,7 +634,7 @@ fn live_action_invocation_is_fresh_directed_and_permission_checked() {
                         ..tilo_actions::ActionContract::default()
                     },
                     view: None,
-                    input: PublishedInput::None,
+                    input: InputSpec::None,
                 },
             ],
             live: true,
@@ -889,23 +889,23 @@ fn live_action_invocation_is_fresh_directed_and_permission_checked() {
                 .cluster_id
                 .clone(),
         ),
-        actions: vec![PublishedAction {
+        actions: vec![ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
             semantic_identity: None,
-            resource: "files.app".into(),
-            action: "new-window".into(),
+            address: tilo_actions::ActionAddress::new("files.app", "new-window"),
             resource_kind: "files.app".into(),
             resource_label: "Files".into(),
             action_label: "New window".into(),
             keywords: Vec::new(),
             icon: None,
             description: None,
-            operation_kind: tilo_actions::OperationKind::View,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind: tilo_actions::OperationKind::View,
             params: Vec::new(),
             contract: tilo_actions::ActionContract::view(),
             view: None,
-            input: PublishedInput::None,
+            input: InputSpec::None,
         }],
         live: false,
     };
@@ -919,7 +919,7 @@ fn live_action_invocation_is_fresh_directed_and_permission_checked() {
     let archived = state.published_surfaces();
     assert_eq!(archived.len(), 1);
     assert!(!archived[0].live);
-    assert_eq!(archived[0].actions[0].action, "new-window");
+    assert_eq!(archived[0].actions[0].address.action, "new-window");
 }
 
 tilo_test_env::scenario! {

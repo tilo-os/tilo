@@ -258,31 +258,31 @@ impl TestActionDirectory {
 
     fn row(&self) -> runtime_collab::ActionDirectoryRow {
         let contract = self.contract();
-        let descriptor = runtime_collab::ExportedAction {
+        let descriptor = runtime_collab::ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
             semantic_identity: None,
-            resource: "workspace:atlas".into(),
-            action: "open".into(),
+            address: tilo_actions::ActionAddress::new("workspace:atlas", "open"),
             resource_kind: "workspace".into(),
             resource_label: "Atlas".into(),
             action_label: "Open Atlas".into(),
             keywords: Vec::new(),
             icon: None,
             description: Some("Open the Atlas workspace".into()),
-            operation_kind: self.operation,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind: self.operation,
             params: self.params.clone(),
             contract: contract.clone(),
-            input: runtime_collab::ExportedInput::None,
+            input: runtime_collab::InputSpec::None,
             view: None,
         };
         runtime_collab::ActionDirectoryRow {
             parent_resource: String::new(),
-            resource: descriptor.resource.clone(),
+            resource: descriptor.address.resource.clone(),
             resource_kind: descriptor.resource_kind.clone(),
             resource_label: descriptor.resource_label.clone(),
             presentation: None,
-            action: Some(descriptor.action.clone()),
+            action: Some(descriptor.address.action.clone()),
             descriptor: Some(descriptor),
             has_children: false,
             visibility: Some(runtime_collab::RowVisibility {
@@ -424,7 +424,7 @@ fn prepare(
     let offered = state.publishers.surfaces.lock().unwrap()[&peer]
         .actions
         .iter()
-        .find(|offered| offered.resource == resource && offered.action == action)
+        .find(|offered| offered.address.resource == resource && offered.address.action == action)
         .cloned()
         .ok_or("the application no longer publishes that action")?;
     state.mint_confirmation_grant(peer, &offered, argument, &BrokerActor::person(actor))
@@ -956,26 +956,26 @@ pub(super) fn catalogue_surface(peer_id: u64, cluster: &str, resource: &str) -> 
         peer_id,
         app_id: "so.tilo.files".into(),
         route: CrdtRoute::record("so.tilo.files", cluster, format!("record-{peer_id}")),
-        actions: vec![PublishedAction {
+        actions: vec![ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
             semantic_identity: None,
-            resource: resource.into(),
-            action: "open".into(),
+            address: tilo_actions::ActionAddress::new(resource, "open"),
             resource_kind: "files.entry".into(),
             resource_label: resource.into(),
             action_label: "Open".into(),
             keywords: Vec::new(),
             icon: None,
             description: None,
-            operation_kind: tilo_actions::OperationKind::View,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind: tilo_actions::OperationKind::View,
             params: Vec::new(),
             contract: tilo_actions::ActionContract {
                 kind: tilo_actions::ActionKind::Undoable,
                 ..Default::default()
             },
             view: None,
-            input: PublishedInput::None,
+            input: InputSpec::None,
         }],
         live: true,
     }

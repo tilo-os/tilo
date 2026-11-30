@@ -3,7 +3,7 @@
 
 #[cfg(test)]
 mod tests {
-    use crate::collab_app_broker::{BrokerActor, PublishedAction, PublishedSurface};
+    use crate::collab_app_broker::{ActionDescriptor, BrokerActor, PublishedSurface};
     use crate::route::CrdtRoute;
     use crate::test_support::{Workspace, WorkspaceId};
     use tilo_action_policy::{Grant, Grantee, Role};
@@ -20,7 +20,7 @@ mod tests {
         person: &str,
         capped: bool,
         surface: &PublishedSurface,
-        action: &PublishedAction,
+        action: &ActionDescriptor,
     ) -> Result<bool, String> {
         BrokerActor::person(person)
             .capped(capped)
@@ -33,7 +33,7 @@ mod tests {
         w.policy.set_owner(OWNER.to_string());
         w
     }
-    fn surface(record: &str, actions: Vec<PublishedAction>) -> PublishedSurface {
+    fn surface(record: &str, actions: Vec<ActionDescriptor>) -> PublishedSurface {
         PublishedSurface {
             peer_id: 9,
             app_id: WRITER.into(),
@@ -42,24 +42,24 @@ mod tests {
             live: true,
         }
     }
-    fn action(action: &str) -> PublishedAction {
-        PublishedAction {
+    fn action(action: &str) -> ActionDescriptor {
+        ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
             semantic_identity: None,
-            resource: "word-processor.document".into(),
-            action: action.into(),
+            address: tilo_actions::ActionAddress::new("word-processor.document", action),
             resource_kind: "word-processor.document".into(),
             resource_label: "Document".into(),
             action_label: action.into(),
             keywords: Vec::new(),
             icon: None,
             description: None,
-            operation_kind: tilo_actions::OperationKind::Document,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind: tilo_actions::OperationKind::Document,
             params: vec![],
             contract: tilo_actions::ActionContract::default(),
             view: None,
-            input: crate::collab_app_broker::PublishedInput::None,
+            input: crate::collab_app_broker::InputSpec::None,
         }
     }
 
@@ -129,13 +129,13 @@ mod tests {
             let mut save = action("save");
             save.contract.kind = tilo_actions::ActionKind::Outside;
             let mut choose = read.clone();
-            choose.action = "open-file".into();
+            choose.address.action = "open-file".into();
             choose
                 .contract
                 .tags
                 .push(tilo_actions::ATTENDED_TAG.to_owned());
             let s = surface("rec-1", vec![read.clone(), save.clone(), choose.clone()]);
-            let asks = |w: &Workspace, action: &PublishedAction| {
+            let asks = |w: &Workspace, action: &ActionDescriptor| {
                 agent()
                     .admit_published_in(w, 10, (&s, action))
                     .map(|(asks, _)| asks)

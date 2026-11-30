@@ -202,12 +202,16 @@ pub struct ActionDescriptor {
     /// ([`ActionSpec::state`](crate::ActionType::state)).
     #[serde(default, skip_serializing_if = "crate::ActionState::is_empty")]
     pub state: crate::ActionState,
+    /// Where it runs ([`ExecutionLocus`]). A published action is applied by
+    /// the client that invoked it, so a surface that leaves it out says
+    /// [`ExecutionLocus::ClientLocal`].
+    #[serde(default)]
     pub locus: ExecutionLocus,
     pub kind: OperationKind,
     pub contract: ActionContract,
     pub input: InputSpec,
-    /// Canonical typed invocation surface. `input` remains the palette-facing
-    /// projection for compatibility; headless callers use these parameters.
+    /// Canonical typed invocation surface. `input` is its palette-facing
+    /// projection; headless callers use these parameters.
     pub params: Vec<ActionParam>,
     /// The explicit resource view opened by this action. Mount actions and
     /// unrelated local view operations carry `None`.

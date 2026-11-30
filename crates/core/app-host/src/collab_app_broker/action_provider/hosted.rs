@@ -25,8 +25,8 @@ use tilo_actions::remote::{
 
 use super::super::published_invocation::InvocationCaller;
 use super::super::{
-    ActionDirectoryBridgeReply, ActionDirectoryBridgeResponse, ActionDirectoryRoot, AppBrokerState,
-    PublishedAction, published_directory_action,
+    ActionDescriptor, ActionDirectoryBridgeReply, ActionDirectoryBridgeResponse,
+    ActionDirectoryRoot, AppBrokerState, published_directory_action,
 };
 use super::own_device::is_person_here;
 use crate::collab_broker::CrdtRoute;
@@ -49,11 +49,11 @@ impl AppBrokerState {
         caller: &Caller,
         origin: Option<&InvocationCaller>,
         route: &CrdtRoute,
-        action: &PublishedAction,
+        action: &ActionDescriptor,
         request: &InvokeRequest,
     ) -> Option<Forward> {
         if route.document_id.is_empty()
-            || action.operation_kind == tilo_actions::OperationKind::View
+            || action.kind == tilo_actions::OperationKind::View
             || action.contract.runs_on_invokers_device()
             || !is_person_here(caller, origin)
         {
@@ -66,7 +66,8 @@ impl AppBrokerState {
             .host_actions(&route.cluster_id)?;
         let mut request = request.clone();
         request.target.provider.clone_from(&route.app_id);
-        request.target.address = tilo_actions::ActionAddress::new(&action.resource, &action.action);
+        request.target.address =
+            tilo_actions::ActionAddress::new(&action.address.resource, &action.address.action);
         // A revision names the action as this device's app published it; the
         // host decides on its own copy of the record.
         request.revision = None;
@@ -91,7 +92,8 @@ impl AppBrokerState {
         let (route, action) = self.publishers.surfaces.lock().ok().and_then(|surfaces| {
             let surface = surfaces.get(&peer_id).filter(|surface| surface.live)?;
             let action = surface.actions.iter().find(|action| {
-                action.resource == address.resource && action.action == address.action
+                action.address.resource == address.resource
+                    && action.address.action == address.action
             })?;
             Some((surface.route.clone(), action.clone()))
         })?;

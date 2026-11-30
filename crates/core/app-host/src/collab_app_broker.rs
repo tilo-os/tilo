@@ -201,7 +201,7 @@ fn rendered_draft(
 /// exported-action shape `runtime-collab` decodes off the wire, typed.
 /// The broker's actor, its published actions and their admission: every host's.
 pub use tilo_broker_core::actor::{BrokerActor, person_id_for_root};
-pub use tilo_broker_core::published::{PublishedAction, PublishedInput, PublishedSurface};
+pub use tilo_broker_core::published::{ActionDescriptor, InputSpec, PublishedSurface};
 pub(crate) use tilo_broker_core::published::{
     validate_published_surface, validate_resource_view_descriptors,
 };

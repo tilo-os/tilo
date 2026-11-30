@@ -226,14 +226,14 @@ tilo_test_env::scenario! {
     {
         let fixture = local_directory_fixture();
         let mut row = fixture.directory_state.borrow().row();
-        let identity = runtime_collab::ExportedResourceSemanticIdentity {
+        let identity = tilo_actions::ResourceSemanticIdentity {
             kind: "workspace".into(),
             key: "source-workspace:atlas".into(),
         };
         row.descriptor.as_mut().unwrap().semantic_identity = Some(identity);
         let action = published_directory_action(&row).unwrap();
-        assert_eq!(action.resource, row.resource);
-        assert_eq!(action.action, row.action.as_deref().unwrap());
+        assert_eq!(action.address.resource, row.resource);
+        assert_eq!(action.address.action, row.action.as_deref().unwrap());
         assert_eq!(
             action.semantic_identity,
             tilo_actions::ResourceSemanticIdentity::new("workspace", "source-workspace:atlas")
@@ -242,7 +242,7 @@ tilo_test_env::scenario! {
         let decode = |kind: &str, key: &str| {
             let mut descriptor = row.descriptor.clone().unwrap();
             descriptor.resource_kind = "chat.agent".into();
-            descriptor.semantic_identity = Some(runtime_collab::ExportedResourceSemanticIdentity {
+            descriptor.semantic_identity = Some(tilo_actions::ResourceSemanticIdentity {
                 kind: kind.into(),
                 key: key.into(),
             });

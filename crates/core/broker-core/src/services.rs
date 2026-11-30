@@ -216,7 +216,7 @@ impl LaunchableApplication {
     pub fn offered(
         &self,
         offer: &tilo_app_package::manifest::OfferedAction,
-    ) -> tilo_actions::published::PublishedAction {
+    ) -> tilo_actions::ActionDescriptor {
         use tilo_app_package::manifest::{OfferKind, OfferOperation};
         let asked = offer.asked();
         let asks: Vec<tilo_actions::published::OfferParam<'_>> = asked
@@ -248,7 +248,7 @@ impl LaunchableApplication {
             keywords: offer.keywords.iter().map(String::as_str).collect(),
             icon: offer.icon.as_deref(),
         };
-        tilo_actions::published::PublishedAction::offered(&declared, &self.display_name)
+        tilo_actions::ActionDescriptor::offered(&declared, &self.display_name)
     }
 }
 

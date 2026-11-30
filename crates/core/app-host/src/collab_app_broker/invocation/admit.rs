@@ -13,7 +13,7 @@ impl AppBrokerState {
     pub(in crate::collab_app_broker) fn admit_invocation_from_offered_owned(
         &self,
         peer_id: u64,
-        offered: (PublishedSurface, PublishedAction),
+        offered: (PublishedSurface, ActionDescriptor),
         inputs: InvocationInputs<'_>,
         provenance: AdmissionProvenance<'_>,
         local_report: Option<&runtime_collab::LocalDocumentActionReport>,
@@ -21,9 +21,9 @@ impl AppBrokerState {
         if local_report.is_some()
             && (!offered
                 .1
-                .operation_kind
+                .kind
                 .reports_a_change(offered.1.contract.need().kind)
-                || (offered.1.operation_kind != tilo_actions::OperationKind::Document
+                || (offered.1.kind != tilo_actions::OperationKind::Document
                     && local_report.is_some_and(|report| !report.mutation_hashes.is_empty()))
                 || !matches!(
                     provenance.origin.as_ref(),
@@ -163,8 +163,8 @@ impl AppBrokerState {
                     (
                         &offered.0.app_id,
                         &offered.1.resource_kind,
-                        &offered.1.resource,
-                        &offered.1.action,
+                        &offered.1.address.resource,
+                        &offered.1.address.action,
                     ),
                     &tilo_actions::remote::InvokeArgument::from_slot(argument),
                 ),
@@ -233,7 +233,7 @@ impl AppBrokerState {
         };
         // A record another workspace holds (a person's profile record) is
         // admitted by that workspace, wherever the window showing it is open.
-        let held = self.keeping_workspace(peer_id, &offered.1.resource);
+        let held = self.keeping_workspace(peer_id, &offered.1.address.resource);
         // Every check of this admission is decided on one committed sample,
         // so a policy change cannot land between the action check and the
         // record check.
@@ -311,7 +311,7 @@ impl AppBrokerState {
             .or(authoritative)
             .unwrap_or_else(|| tilo_actions::InvocationId(uuid::Uuid::from_u128(u128::from(id))));
         let mut receipt_context = tilo_actions::ActionContext::for_resource(
-            &offered.1.resource,
+            &offered.1.address.resource,
             &offered.1.resource_kind,
             &offered.1.resource_label,
         )
@@ -320,7 +320,7 @@ impl AppBrokerState {
             tilo_actions::ActionKey::new(
                 &offered.0.app_id,
                 &offered.1.resource_kind,
-                &offered.1.action,
+                &offered.1.address.action,
             ),
             [],
         )));
@@ -454,8 +454,8 @@ impl AppBrokerState {
                 target: tilo_actions::remote::application_action_target(
                     &offered.0.route.cluster_id,
                     &offered.0.app_id,
-                    offered.1.resource.clone(),
-                    offered.1.action.clone(),
+                    offered.1.address.resource.clone(),
+                    offered.1.address.action.clone(),
                 ),
                 argument: tilo_actions::remote::InvokeArgument::from_slot(argument),
                 context: context.clone(),
@@ -497,8 +497,8 @@ impl AppBrokerState {
                     wire_id: id,
                     invocation,
                     address: tilo_actions::ActionAddress {
-                        resource: offered.1.resource.clone(),
-                        action: offered.1.action.clone(),
+                        resource: offered.1.address.resource.clone(),
+                        action: offered.1.address.action.clone(),
                     },
                     argument: argument.map(str::to_string),
                     actor: actor.actor().clone(),
@@ -526,7 +526,7 @@ impl AppBrokerState {
             ),
             execution: offered.1.contract.execution.clone(),
             result: offered.1.contract.result.clone(),
-            operation_kind: offered.1.operation_kind,
+            operation_kind: offered.1.kind,
             cluster_id: offered.0.route.cluster_id.clone(),
             context: receipt_context,
             last_activity: tilo_clock::now(),
@@ -536,8 +536,8 @@ impl AppBrokerState {
         let envelope = InvocationEnvelope {
             id,
             invocation,
-            resource: offered.1.resource,
-            action: offered.1.action,
+            resource: offered.1.address.resource,
+            action: offered.1.address.action,
             argument: argument.map(str::to_string),
             actor: actor.actor().clone(),
             context,

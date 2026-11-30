@@ -610,14 +610,7 @@ impl tilo_session_search::apps::Reading for Listed {
             .map(|app| tilo_desktop_search::providers::PublishedActions {
                 app: app.package_id.clone(),
                 workspace: workspace.to_owned(),
-                actions: app
-                    .offers
-                    .iter()
-                    .map(|offer| {
-                        app.offered(offer)
-                            .descriptor(tilo_actions::ExecutionLocus::ClientLocal)
-                    })
-                    .collect(),
+                actions: app.offers.iter().map(|offer| app.offered(offer)).collect(),
                 types: BTreeMap::new(),
             })
             .collect()

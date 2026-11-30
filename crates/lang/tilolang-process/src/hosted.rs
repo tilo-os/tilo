@@ -1800,20 +1800,6 @@ impl Offers for ActionDescriptor {
     }
 }
 
-impl Offers for collaboration::ExportedAction {
-    fn offers(&mut self, offered: &tilolang_tilo::host::Offered) {
-        if let Some(label) = &offered.label {
-            self.action_label.clone_from(label);
-        }
-        if let Some(icon) = &offered.icon {
-            self.icon = Some(icon.clone());
-        }
-        if let Some(availability) = &offered.availability {
-            self.contract.availability = availability.clone();
-        }
-    }
-}
-
 /// How many answers a window's rows keep: a person scrolling a list of ten thousand asks about
 /// the rows they reach, so keeping every answer of every row would grow with the workspace.
 /// Past this, the answers of rows the window no longer shows go, and the window's own stay: a
@@ -4099,9 +4085,12 @@ impl Hosted {
                 let Some(descriptor) = row.descriptor.as_mut() else {
                     return;
                 };
-                if let Some(offered) =
-                    answers.answer(&host, at, &descriptor.resource, &descriptor.action)
-                {
+                if let Some(offered) = answers.answer(
+                    &host,
+                    at,
+                    &descriptor.address.resource,
+                    &descriptor.address.action,
+                ) {
                     descriptor.offers(&offered);
                 }
             });

@@ -121,11 +121,8 @@ fn capture() -> Vec<ResourceSpec> {
 
 /// What the app publishes: the capture as it crosses the wire, which carries no execution locus of
 /// its own.
-fn surface() -> Vec<runtime_collab::ExportedAction> {
+fn surface() -> Vec<runtime_collab::ActionDescriptor> {
     tilo_actions::api::survey(&capture())
-        .iter()
-        .map(runtime_collab::ExportedAction::from)
-        .collect()
 }
 
 /// The app's side: join the workspace as Tasks, publish its capture, and hand back the first

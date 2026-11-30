@@ -15,8 +15,8 @@ use crate::wire::{
     Publication, Read, Receipt, Reply, Report, Service, SettingsCall, Topic,
     client::{Answerer, Client, Failure, Subscription},
 };
+use crate::{ActionDescriptor, SurfaceDelta, connection, file_clipboard};
 use crate::{ChannelContext, Invocation};
-use crate::{ExportedAction, SurfaceDelta, connection, file_clipboard};
 
 /// Where a connection's calls hand the host descriptors, if it can.
 #[cfg(unix)]
@@ -803,7 +803,7 @@ impl RecordHandle {
     /// # Errors
     ///
     /// Returns [`NotAvailable`] if the host refuses the surface.
-    pub async fn publish_actions(&self, actions: &[ExportedAction]) -> Result<(), NotAvailable> {
+    pub async fn publish_actions(&self, actions: &[ActionDescriptor]) -> Result<(), NotAvailable> {
         let whole = crate::SurfacePublication::next(None, actions).0;
         let json = serde_json::to_string(&whole).map_err(|error| refused(error.to_string()))?;
         self.publish(Publication::Surface(json)).await

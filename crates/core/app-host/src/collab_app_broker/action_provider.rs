@@ -24,7 +24,7 @@ use tilo_actions::{ActionAddress, ActionDescriptor, ExecutionLocus, InputSpec};
 use super::launchable::{is_launchable_provider, launchable_provider};
 use super::{
     ActionDirectoryRoot, AppBrokerState, BrokerActor, DIRECTORY_MAX_PARAMS_BYTES, InvocationInputs,
-    LaunchScope, PublishedAction, PublishedSurface, app_node, confirmation_satisfied,
+    LaunchScope, PublishedSurface, app_node, confirmation_satisfied,
 };
 use crate::automation;
 
@@ -435,12 +435,6 @@ impl tilo_actions::remote::ActionProvider for AppCalls {
         };
         state.cancel_here(caller, id)
     }
-}
-
-/// The provider runs the action wherever its app lives; a published surface
-/// carries no locus of its own.
-fn descriptor(action: &PublishedAction) -> ActionDescriptor {
-    action.descriptor(ExecutionLocus::default())
 }
 
 /// The action `offer` of the installed app `app` declares, as the catalogue
@@ -1197,9 +1191,9 @@ impl AppBrokerState {
         let rows = surface
             .actions
             .iter()
-            .filter(|published| published.action == action)
+            .filter(|published| published.address.action == action)
             .filter_map(|published| {
-                let mut found = descriptor(published);
+                let mut found = published.clone();
                 if actor.is_agent()
                     && found.kind == tilo_actions::OperationKind::Effect
                     && found.contract.only_shows()
@@ -1383,7 +1377,7 @@ impl AppBrokerState {
                                 &policy,
                                 now,
                                 &surface.app_id,
-                                descriptor(action),
+                                action.clone(),
                             )
                         })
                         .map(|action| {
@@ -1780,8 +1774,8 @@ impl AppBrokerState {
                 surface.actions.iter().map(|action| {
                     (
                         surface.app_id.clone(),
-                        action.resource.clone(),
-                        action.action.clone(),
+                        action.address.resource.clone(),
+                        action.address.action.clone(),
                     )
                 })
             })
@@ -1807,7 +1801,7 @@ impl AppBrokerState {
                                 policy,
                                 now,
                                 &surface.app_id,
-                                descriptor(action),
+                                action.clone(),
                             )
                         })
                         .map(|action| {
@@ -1874,13 +1868,7 @@ impl AppBrokerState {
                     })
                     .map(|offer| app.offered(offer))
                     .filter_map(|action| {
-                        Self::offered_to(
-                            workspace,
-                            policy,
-                            now,
-                            &app.package_id,
-                            descriptor(&action),
-                        )
+                        Self::offered_to(workspace, policy, now, &app.package_id, action)
                     })
                     .map(|action| {
                         CatalogueRow::for_action(provider.clone(), &app.package_id, action)
@@ -2520,7 +2508,8 @@ impl AppBrokerState {
                     .actions
                     .into_iter()
                     .find(|action| {
-                        action.resource == address.resource && action.action == address.action
+                        action.address.resource == address.resource
+                            && action.address.action == address.action
                     })
                     .ok_or(ActionCallError::UnknownAction)?;
                 (
@@ -2542,7 +2531,10 @@ impl AppBrokerState {
         let effects = offered.as_ref().map_or_else(Vec::new, |action| {
             let target = tilo_actions::remote::RemoteActionTarget {
                 provider: request.target.provider.clone(),
-                address: tilo_actions::ActionAddress::new(&action.resource, &action.action),
+                address: tilo_actions::ActionAddress::new(
+                    &action.address.resource,
+                    &action.address.action,
+                ),
             };
             self.worded_effects(
                 caller,
@@ -2575,7 +2567,11 @@ impl AppBrokerState {
                         policy,
                         now,
                         &app_id,
-                        (&action.resource_kind, &action.resource, &action.action),
+                        (
+                            &action.resource_kind,
+                            &action.address.resource,
+                            &action.address.action,
+                        ),
                         &action.contract,
                     ) {
                         return Err(ActionCallError::UnknownAction);
@@ -2618,7 +2614,7 @@ impl AppBrokerState {
     pub(super) fn application_offer(
         &self,
         request: &InvokeRequest,
-    ) -> Option<(String, String, Option<PublishedAction>)> {
+    ) -> Option<(String, String, Option<ActionDescriptor>)> {
         let (workspace, app_id) = application_provider(&request.target.provider)?;
         let app_id = app_id.to_owned();
         let address = &request.target.address;
@@ -2629,14 +2625,15 @@ impl AppBrokerState {
             .filter(|surface| surface.app_id == app_id && surface.route.cluster_id == workspace)
             .find_map(|surface| {
                 surface.actions.into_iter().find(|action| {
-                    action.resource == address.resource && action.action == address.action
+                    action.address.resource == address.resource
+                        && action.address.action == address.action
                 })
             })
             .or_else(|| self.manifest_offer(&app_id, address));
         Some((workspace.to_owned(), app_id, offered))
     }
 
-    fn manifest_offer(&self, app_id: &str, address: &ActionAddress) -> Option<PublishedAction> {
+    fn manifest_offer(&self, app_id: &str, address: &ActionAddress) -> Option<ActionDescriptor> {
         let applications = self.services.launcher.as_ref()?.applications();
         let app = applications
             .iter()
@@ -3098,7 +3095,7 @@ impl AppBrokerState {
                 let surface = surfaces.get(&peer_id).filter(|surface| surface.live)?;
                 let resource = surface.current_resource(&address.resource, &address.action)?;
                 let action = surface.actions.iter().find(|action| {
-                    action.resource == resource && action.action == address.action
+                    action.address.resource == resource && action.address.action == address.action
                 })?;
                 Some((
                     surface.app_id.clone(),
@@ -3117,7 +3114,11 @@ impl AppBrokerState {
                     policy,
                     now,
                     &app_id,
-                    (&action.resource_kind, &action.resource, &action.action),
+                    (
+                        &action.resource_kind,
+                        &action.address.resource,
+                        &action.address.action,
+                    ),
                     &action.contract,
                 )
             })

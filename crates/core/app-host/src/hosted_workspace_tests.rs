@@ -174,7 +174,7 @@ async fn a_hosted_workspaces_record_action_runs_on_its_host() {
             fixture.directory_state.borrow_mut().operation = tilo_actions::OperationKind::Document;
             let action =
                 published_directory_action(&fixture.directory_state.borrow().row()).unwrap();
-            let publish = |fixture: &LocalDirectoryFixture, action: &PublishedAction| {
+            let publish = |fixture: &LocalDirectoryFixture, action: &ActionDescriptor| {
                 fixture.state.publishers.surfaces.lock().unwrap().insert(
                     fixture.peer_id,
                     PublishedSurface {
@@ -187,12 +187,15 @@ async fn a_hosted_workspaces_record_action_runs_on_its_host() {
                 );
             };
             let request =
-                |fixture: &LocalDirectoryFixture, action: &PublishedAction| InvokeRequest {
+                |fixture: &LocalDirectoryFixture, action: &ActionDescriptor| InvokeRequest {
                     asks: false,
                     invocation: tilo_actions::InvocationId::new(),
                     target: RemoteActionTarget {
                         provider: fixture.peer_id.to_string(),
-                        address: tilo_actions::ActionAddress::new(&action.resource, &action.action),
+                        address: tilo_actions::ActionAddress::new(
+                            &action.address.resource,
+                            &action.address.action,
+                        ),
                     },
                     argument: InvokeArgument::Json(serde_json::Map::new()),
                     context: None,

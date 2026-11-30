@@ -906,7 +906,7 @@ impl FakeHost {
                     .surface_table
                     .actions()
                     .into_iter()
-                    .map(|action| (action.resource_label, action.action))
+                    .map(|action| (action.resource_label, action.address.action))
                     .collect();
                 captures.surface_deltas.push(delta);
                 captures
@@ -1143,7 +1143,8 @@ impl FakeHost {
         let mut captures = self.captures();
         let offered = request.target.provider == tilo_actions::remote::OWN_PROVIDER
             && captures.surface_table.actions().iter().any(|action| {
-                action.resource == address.resource && action.action == address.action
+                action.address.resource == address.resource
+                    && action.address.action == address.action
             });
         captures.own_invocations.push((address, offered));
         let answer = if offered {

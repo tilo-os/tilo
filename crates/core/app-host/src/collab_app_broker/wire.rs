@@ -481,7 +481,9 @@ impl JoinedChannel {
                 let offered = surface
                     .actions
                     .iter()
-                    .find(|candidate| candidate.resource == resource && candidate.action == action)
+                    .find(|candidate| {
+                        candidate.address.resource == resource && candidate.address.action == action
+                    })
                     .cloned()?;
                 Some((surface, offered))
             })
@@ -490,17 +492,21 @@ impl JoinedChannel {
                 "the application no longer publishes that action".into(),
             ));
         };
-        if offered.operation_kind != tilo_actions::OperationKind::Effect {
+        if offered.kind != tilo_actions::OperationKind::Effect {
             return Err(BrokerError::failed(
                 "only Effects produce durable invocation receipts".into(),
             ));
         }
         let what = tilo_actions::Did::verb(
-            tilo_actions::ActionKey::new(&surface.app_id, &offered.resource_kind, &offered.action),
+            tilo_actions::ActionKey::new(
+                &surface.app_id,
+                &offered.resource_kind,
+                &offered.address.action,
+            ),
             [],
         );
         let mut context = tilo_actions::ActionContext::for_resource(
-            offered.resource,
+            offered.address.resource,
             offered.resource_kind,
             offered.resource_label,
         )

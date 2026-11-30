@@ -179,7 +179,7 @@ impl App {
             visibility: Some(tilo_actions::remote::RowVisibility {
                 action: action_id.to_owned(),
                 contract: exported.contract.clone(),
-                governing_kind: Some(exported.operation_kind),
+                governing_kind: Some(exported.kind),
             }),
             descriptor: Some(exported),
             has_children: false,

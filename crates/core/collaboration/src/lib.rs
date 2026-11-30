@@ -510,7 +510,7 @@ pub enum ActionDirectoryRequest {
 
 /// One inert operation this application exports, and what invoking it
 /// carries: the one exported-action shape, shared with the broker.
-pub use runtime_collab::{ExportedAction, ExportedInput};
+pub use runtime_collab::{ActionDescriptor, InputSpec};
 
 pub use runtime_collab::route::{KeyAccessState, RouteSpec};
 

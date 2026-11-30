@@ -794,23 +794,23 @@ tilo_test_env::scenario! {
             app_id: app().package_id,
             route: crate::collab_app_broker::CrdtRoute::app("record", &fixture.workspace),
             live: false,
-            actions: vec![PublishedAction {
+            actions: vec![ActionDescriptor {
                 did: None,
                 state: tilo_actions::ActionState::default(),
                 semantic_identity: None,
-                resource: "document".into(),
-                action: "append".into(),
+                address: tilo_actions::ActionAddress::new("document", "append"),
                 resource_kind: "document".into(),
                 resource_label: "Document".into(),
                 action_label: "Append".into(),
                 keywords: Vec::new(),
                 icon: None,
                 description: None,
-                operation_kind: tilo_actions::OperationKind::Document,
+                locus: tilo_actions::ExecutionLocus::ClientLocal,
+                kind: tilo_actions::OperationKind::Document,
                 params: Vec::new(),
                 contract: tilo_actions::ActionContract::default(),
                 view: None,
-                input: crate::collab_app_broker::PublishedInput::None,
+                input: crate::collab_app_broker::InputSpec::None,
             }],
         };
         fixture.state.launchable.retain(&surface);

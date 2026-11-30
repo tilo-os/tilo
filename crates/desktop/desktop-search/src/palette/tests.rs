@@ -1862,11 +1862,11 @@ fn two_valued() -> Vec<PublishedActions> {
         keywords: vec!["secret", "vault"],
         icon: None,
     };
-    let action = tilo_actions::published::PublishedAction::offered(&offer, "Terminal");
+    let action = tilo_actions::ActionDescriptor::offered(&offer, "Terminal");
     vec![PublishedActions {
         app: "so.tilo.terminal".into(),
         workspace: "workspace".into(),
-        actions: vec![action.descriptor(tilo_actions::ExecutionLocus::ClientLocal)],
+        actions: vec![action],
         types: std::collections::BTreeMap::new(),
     }]
 }

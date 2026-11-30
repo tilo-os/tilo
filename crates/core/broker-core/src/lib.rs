@@ -22,7 +22,7 @@ pub mod workspace_commits;
 
 pub use actor::{BrokerActor, person_id_for_root};
 pub use published::{
-    PublishedAction, PublishedInput, PublishedSurface, ValidSurface, validate_published_surface,
+    ActionDescriptor, InputSpec, PublishedSurface, ValidSurface, validate_published_surface,
 };
 pub use route::CrdtRoute;
 pub use steps::ContinuationServices;

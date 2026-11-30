@@ -81,19 +81,19 @@ fn fixture_owned_by(
             cluster_id: workspace_id.clone(),
             document_id: "record-a".into(),
         },
-        actions: vec![PublishedAction {
+        actions: vec![ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
             semantic_identity: None,
-            resource: "test:block-a".into(),
-            action: "update".into(),
+            address: tilo_actions::ActionAddress::new("test:block-a", "update"),
             resource_kind: "test.block".into(),
             resource_label: "Block".into(),
             action_label: "Update".into(),
             keywords: Vec::new(),
             icon: None,
             description: None,
-            operation_kind: tilo_actions::OperationKind::Effect,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind: tilo_actions::OperationKind::Effect,
             params,
             contract: tilo_actions::ActionContract {
                 execution: tilo_actions::ExecutionMode::Background { cancellable: true },
@@ -101,7 +101,7 @@ fn fixture_owned_by(
                 tags,
                 ..Default::default()
             },
-            input: PublishedInput::None,
+            input: InputSpec::None,
             view: None,
         }],
         live: true,
@@ -1029,26 +1029,26 @@ fn continuation_fixture() -> (
     let broker =
         AppBrokerState::test_broker_with_authority(membership.authority(), membership.services());
     let state = Arc::clone(broker.state());
-    let action = |action: &str, kind: tilo_actions::OperationKind| PublishedAction {
+    let action = |action: &str, kind: tilo_actions::OperationKind| ActionDescriptor {
         did: None,
         state: tilo_actions::ActionState::default(),
         semantic_identity: None,
-        resource: "test:block-a".into(),
-        action: action.into(),
+        address: tilo_actions::ActionAddress::new("test:block-a", action),
         resource_kind: "test.block".into(),
         resource_label: "Block".into(),
         action_label: action.into(),
         keywords: Vec::new(),
         icon: None,
         description: None,
-        operation_kind: kind,
+        locus: tilo_actions::ExecutionLocus::ClientLocal,
+        kind,
         params: Vec::new(),
         contract: tilo_actions::ActionContract {
             execution: tilo_actions::ExecutionMode::Background { cancellable: true },
             result: tilo_actions::ResultSpec::Job,
             ..Default::default()
         },
-        input: PublishedInput::None,
+        input: InputSpec::None,
         view: None,
     };
     state.replace_published_surfaces_for_test(vec![PublishedSurface {
@@ -1626,8 +1626,8 @@ fn a_store_disclosure_with_a_malformed_operation_is_refused_with_the_reason() {
     surface.app_id = "so.tilo.store".into();
     surface.route.app_id = "so.tilo.store".into();
     let action = surface.actions.first_mut().unwrap();
-    action.resource = "store:moderation".into();
-    action.action = "submit-report".into();
+    action.address.resource = "store:moderation".into();
+    action.address.action = "submit-report".into();
     state.replace_published_surfaces_for_test(surfaces);
     let caller = Caller::authenticated([0xa1; 32], [2; 32])
         .in_workspace(workspace)
@@ -1748,26 +1748,26 @@ async fn an_agents_turn_does_only_what_both_it_and_its_asker_may() {
     let dispatch =
         AppBrokerState::test_broker_with_authority(membership.authority(), membership.services());
     let state = Arc::clone(dispatch.state());
-    let action = |resource: &str, kind: &str| PublishedAction {
+    let action = |resource: &str, kind: &str| ActionDescriptor {
         did: None,
         state: tilo_actions::ActionState::default(),
         semantic_identity: None,
-        resource: resource.into(),
-        action: "update".into(),
+        address: tilo_actions::ActionAddress::new(resource, "update"),
         resource_kind: kind.into(),
         resource_label: "Item".into(),
         action_label: "Update".into(),
         keywords: Vec::new(),
         icon: None,
         description: None,
-        operation_kind: tilo_actions::OperationKind::Effect,
+        locus: tilo_actions::ExecutionLocus::ClientLocal,
+        kind: tilo_actions::OperationKind::Effect,
         params: Vec::new(),
         contract: tilo_actions::ActionContract {
             execution: tilo_actions::ExecutionMode::Background { cancellable: true },
             result: tilo_actions::ResultSpec::Job,
             ..Default::default()
         },
-        input: PublishedInput::None,
+        input: InputSpec::None,
         view: None,
     };
     state.replace_published_surfaces_for_test(vec![PublishedSurface {

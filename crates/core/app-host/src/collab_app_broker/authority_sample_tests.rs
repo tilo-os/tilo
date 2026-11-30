@@ -175,25 +175,25 @@ fn write_surface(workspace: &str) -> PublishedSurface {
         peer_id: 7,
         app_id: "so.tilo.test".into(),
         route: CrdtRoute::record("so.tilo.test", workspace, "record-a"),
-        actions: vec![PublishedAction {
+        actions: vec![ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
             semantic_identity: None,
-            resource: "test:block-a".into(),
-            action: "update".into(),
+            address: tilo_actions::ActionAddress::new("test:block-a", "update"),
             resource_kind: "test.block".into(),
             resource_label: "Block".into(),
             action_label: "Update".into(),
             keywords: Vec::new(),
             icon: None,
             description: None,
-            operation_kind: tilo_actions::OperationKind::Effect,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind: tilo_actions::OperationKind::Effect,
             params: Vec::new(),
             contract: tilo_actions::ActionContract {
                 kind: tilo_actions::ActionKind::Undoable,
                 ..Default::default()
             },
-            input: PublishedInput::None,
+            input: InputSpec::None,
             view: None,
         }],
         live: true,
@@ -330,22 +330,22 @@ impl WideDirectory {
     fn row(index: usize) -> runtime_collab::ActionDirectoryRow {
         let contract = tilo_actions::ActionContract::view();
         let resource = format!("workspace:atlas-{index}");
-        let descriptor = runtime_collab::ExportedAction {
+        let descriptor = runtime_collab::ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
             semantic_identity: None,
-            resource: resource.clone(),
-            action: "open".into(),
+            address: tilo_actions::ActionAddress::new(resource.clone(), "open"),
             resource_kind: "workspace".into(),
             resource_label: "Atlas".into(),
             action_label: "Open Atlas".into(),
             keywords: Vec::new(),
             icon: None,
             description: None,
-            operation_kind: tilo_actions::OperationKind::View,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind: tilo_actions::OperationKind::View,
             params: Vec::new(),
             contract: contract.clone(),
-            input: runtime_collab::ExportedInput::None,
+            input: runtime_collab::InputSpec::None,
             view: None,
         };
         runtime_collab::ActionDirectoryRow {
@@ -354,7 +354,7 @@ impl WideDirectory {
             resource_kind: descriptor.resource_kind.clone(),
             resource_label: descriptor.resource_label.clone(),
             presentation: None,
-            action: Some(descriptor.action.clone()),
+            action: Some(descriptor.address.action.clone()),
             descriptor: Some(descriptor),
             has_children: false,
             visibility: Some(runtime_collab::RowVisibility {

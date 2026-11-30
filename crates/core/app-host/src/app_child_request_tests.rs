@@ -15,20 +15,20 @@ fn published(
     action: &str,
     kind: tilo_actions::ActionKind,
     tags: &[&str],
-) -> PublishedAction {
-    PublishedAction {
+) -> ActionDescriptor {
+    ActionDescriptor {
         did: None,
         state: tilo_actions::ActionState::default(),
         semantic_identity: None,
-        resource: resource.into(),
-        action: action.into(),
+        address: tilo_actions::ActionAddress::new(resource, action),
         resource_kind: resource.into(),
         resource_label: resource.into(),
         action_label: action.into(),
         keywords: Vec::new(),
         icon: None,
         description: None,
-        operation_kind: tilo_actions::OperationKind::Effect,
+        locus: tilo_actions::ExecutionLocus::ClientLocal,
+        kind: tilo_actions::OperationKind::Effect,
         params: Vec::new(),
         contract: tilo_actions::ActionContract {
             kind,
@@ -37,7 +37,7 @@ fn published(
             tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
             ..Default::default()
         },
-        input: PublishedInput::None,
+        input: InputSpec::None,
         view: None,
     }
 }
@@ -51,7 +51,7 @@ fn publish_notes(
     env: &Environment,
 ) -> tokio::sync::mpsc::UnboundedReceiver<InvocationEnvelope> {
     use tilo_actions::ActionKind::{Read, Undoable};
-    let surface = |peer_id: u64, app_id: &str, actions: Vec<PublishedAction>| PublishedSurface {
+    let surface = |peer_id: u64, app_id: &str, actions: Vec<ActionDescriptor>| PublishedSurface {
         peer_id,
         app_id: app_id.into(),
         route: CrdtRoute::record(app_id, env.route.cluster_id.clone(), "record"),

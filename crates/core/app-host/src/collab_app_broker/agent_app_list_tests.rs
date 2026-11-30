@@ -180,7 +180,7 @@ fn publishers(
 /// Notes running in `workspace` as peer 9, publishing `actions`.
 fn notes_running(
     workspace: &str,
-    actions: Vec<super::super::PublishedAction>,
+    actions: Vec<super::super::ActionDescriptor>,
 ) -> super::super::PublishedSurface {
     super::super::PublishedSurface {
         peer_id: 9,
@@ -352,23 +352,23 @@ tilo_test_env::scenario! {
         let workspace = workspace();
         let workspace_id = workspace.id().to_string();
         let state = broker(vec![workspace], vec![NOTES], true);
-        let published = |resource: &str, kind: &str, action: &str| super::super::PublishedAction {
+        let published = |resource: &str, kind: &str, action: &str| super::super::ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
             semantic_identity: None,
-            resource: resource.into(),
-            action: action.into(),
+            address: tilo_actions::ActionAddress::new(resource, action),
             resource_kind: kind.into(),
             resource_label: "Notes".into(),
             action_label: action.into(),
             keywords: Vec::new(),
             icon: None,
             description: None,
-            operation_kind: tilo_actions::OperationKind::Effect,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind: tilo_actions::OperationKind::Effect,
             params: Vec::new(),
             contract: tilo_actions::ActionContract::screen(),
             view: None,
-            input: super::super::PublishedInput::None,
+            input: super::super::InputSpec::None,
         };
         state.replace_published_surfaces_for_test(vec![notes_running(
             &workspace_id,
@@ -422,23 +422,23 @@ tilo_test_env::scenario! {
         let workspace_id = workspace.id().to_string();
         let state = broker(vec![workspace], vec![NOTES], true);
         let published = |action: &str, contract: tilo_actions::ActionContract| {
-            super::super::PublishedAction {
+            super::super::ActionDescriptor {
                 did: None,
                 state: tilo_actions::ActionState::default(),
                 semantic_identity: None,
-                resource: "notes.notebook".into(),
-                action: action.into(),
+                address: tilo_actions::ActionAddress::new("notes.notebook", action),
                 resource_kind: "notes.notebook".into(),
                 resource_label: "Notebook".into(),
                 action_label: action.into(),
                 keywords: Vec::new(),
                 icon: None,
                 description: None,
-                operation_kind: tilo_actions::OperationKind::Effect,
+                locus: tilo_actions::ExecutionLocus::ClientLocal,
+                kind: tilo_actions::OperationKind::Effect,
                 params: Vec::new(),
                 contract,
                 view: None,
-                input: super::super::PublishedInput::None,
+                input: super::super::InputSpec::None,
             }
         };
         let note = tilo_actions::ActionContract {

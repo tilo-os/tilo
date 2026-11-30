@@ -933,21 +933,21 @@ async fn an_apps_connection_is_refused_the_persons_shell() {
 /// The Browser's page action a site's request for the camera, microphone, location or
 /// notifications raises, as its declaration publishes it: destructive, asking first, and showing
 /// the site and what it wants.
-fn allow_permission(page: &str) -> tilo_actions::published::PublishedAction {
+fn allow_permission(page: &str) -> tilo_actions::ActionDescriptor {
     use tilo_actions::remote::asked::{Shown, ShownAs};
-    tilo_actions::published::PublishedAction {
+    tilo_actions::ActionDescriptor {
         did: None,
         state: tilo_actions::ActionState::default(),
         semantic_identity: None,
-        resource: page.into(),
-        action: "allow_permission".into(),
+        address: tilo_actions::ActionAddress::new(page, "allow_permission"),
         resource_kind: "Page".into(),
         resource_label: "Page".into(),
         action_label: "Allow the site".into(),
         keywords: Vec::new(),
         icon: Some("shield".into()),
         description: None,
-        operation_kind: tilo_actions::OperationKind::Effect,
+        locus: tilo_actions::ExecutionLocus::ClientLocal,
+        kind: tilo_actions::OperationKind::Effect,
         params: Vec::new(),
         contract: tilo_actions::ActionContract {
             kind: tilo_actions::ActionKind::Outside,
@@ -962,7 +962,7 @@ fn allow_permission(page: &str) -> tilo_actions::published::PublishedAction {
                 .into(),
             ..Default::default()
         },
-        input: tilo_actions::published::PublishedInput::None,
+        input: tilo_actions::InputSpec::None,
         view: None,
     }
 }

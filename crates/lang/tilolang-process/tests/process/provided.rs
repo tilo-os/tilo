@@ -195,7 +195,7 @@ fn a_bound_window_offers_a_provided_packages_actions() {
     let offered: Vec<(String, String)> = table
         .actions()
         .into_iter()
-        .map(|action| (action.resource, action.action))
+        .map(|action| (action.address.resource, action.address.action))
         .collect();
     assert!(
         offered

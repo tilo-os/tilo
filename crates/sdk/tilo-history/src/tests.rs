@@ -662,12 +662,8 @@ fn a_change_names_the_item_it_made_as_it_is_called_now() {
 }
 
 /// What an app publishes an action as, with the words it says the action did.
-fn published(
-    action: &str,
-    label: &str,
-    did: Option<&str>,
-) -> tilo_actions::published::PublishedAction {
-    let mut published = tilo_actions::published::PublishedAction::offered(
+fn published(action: &str, label: &str, did: Option<&str>) -> tilo_actions::ActionDescriptor {
+    let mut published = tilo_actions::ActionDescriptor::offered(
         &tilo_actions::published::Offer {
             resource: "notes.pages",
             resource_kind: "notes.pages",

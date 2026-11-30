@@ -200,7 +200,12 @@ impl SurfacePeer {
             .actions()
             .into_iter()
             .chain(frame.route.actions())
-            .filter(|action| seen.insert((action.resource.clone(), action.action.clone())))
+            .filter(|action| {
+                seen.insert((
+                    action.address.resource.clone(),
+                    action.address.action.clone(),
+                ))
+            })
             .filter(|_| {
                 query
                     .provider
@@ -208,11 +213,7 @@ impl SurfacePeer {
                     .is_none_or(|provider| *provider == self.app_id)
             })
             .map(|action| {
-                CatalogueRow::for_action(
-                    self.app_id.clone(),
-                    self.app_id.clone(),
-                    action.descriptor(tilo_actions::ExecutionLocus::ClientLocal),
-                )
+                CatalogueRow::for_action(self.app_id.clone(), self.app_id.clone(), action)
             })
             .collect();
         CataloguePage::from_rows(format!("v1:{}", self.app_id), rows, query)

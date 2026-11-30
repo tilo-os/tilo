@@ -201,14 +201,13 @@ impl Files {
 
 /// The surface Files publishes: the three actions whose effects paste and copy, each with the reach
 /// its kind carries.
-fn surface() -> Vec<runtime_collab::ExportedAction> {
-    use runtime_collab::{ExportedAction, ExportedInput};
+fn surface() -> Vec<runtime_collab::ActionDescriptor> {
+    use runtime_collab::{ActionDescriptor, InputSpec};
     use tilo_actions::{ActionContract, ActionKind, OperationKind};
-    let action = |action: &str, kind: ActionKind| ExportedAction {
+    let action = |action: &str, kind: ActionKind| ActionDescriptor {
         did: None,
-        resource: RESOURCE.into(),
+        address: tilo_actions::ActionAddress::new(RESOURCE, action),
         semantic_identity: None,
-        action: action.into(),
         resource_kind: RESOURCE.into(),
         resource_label: "Folder".into(),
         action_label: action.into(),
@@ -216,14 +215,15 @@ fn surface() -> Vec<runtime_collab::ExportedAction> {
         icon: None,
         description: None,
         state: tilo_actions::ActionState::default(),
-        operation_kind: OperationKind::Effect,
+        locus: tilo_actions::ExecutionLocus::ClientLocal,
+        kind: OperationKind::Effect,
         params: Vec::new(),
         contract: ActionContract {
             kind,
             ..ActionContract::default()
         },
         view: None,
-        input: ExportedInput::None,
+        input: InputSpec::None,
     };
     vec![
         action("copy-selection", ActionKind::Read),

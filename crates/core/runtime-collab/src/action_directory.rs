@@ -8,7 +8,7 @@
 //! refused with the row it came from named, rather than dropped further
 //! along by whoever happened to parse it.
 
-use tilo_actions::{ResourcePresentation, ResourceSemanticIdentity, ResourceViewDescriptor};
+use tilo_actions::ResourcePresentation;
 
 pub use tilo_actions::remote::RowVisibility;
 
@@ -33,21 +33,10 @@ pub fn unready(reason: &str) -> bool {
     reason == PUBLISHING || reason == BUSY || reason == NO_ANSWERER
 }
 
-/// The descriptive source identity an exported action may carry.
-pub type ExportedResourceSemanticIdentity = ResourceSemanticIdentity;
-/// Explicit resource-view metadata attached to the action that opens it.
-pub type ExportedView = ResourceViewDescriptor;
-/// The range binding of an [`ExportedView`].
-pub type ExportedViewRange = tilo_actions::ResourceViewRangeSpec;
-/// The mount binding of an [`ExportedView`].
-pub type ExportedViewMount = tilo_actions::ResourceViewMountSpec;
-
 /// The action an application exports, and what its invocation must carry:
 /// the broker's own types, so an action is one shape on the app's side, the
 /// host's side and the page.
-pub use tilo_actions::published::{
-    PublishedAction as ExportedAction, PublishedInput as ExportedInput,
-};
+pub use tilo_actions::{ActionDescriptor, InputSpec};
 
 /// Bounded, revision-aware request to an application-owned action directory.
 ///
@@ -88,7 +77,7 @@ pub struct ActionDirectoryRow {
     /// [`ResourcePresentation::is_valid`].
     pub presentation: Option<ResourcePresentation>,
     pub action: Option<String>,
-    pub descriptor: Option<ExportedAction>,
+    pub descriptor: Option<ActionDescriptor>,
     pub has_children: bool,
     /// The permission-bearing action, and its contract, that discloses this
     /// row. An action row names itself; a container row names the action
@@ -236,8 +225,8 @@ pub fn action_directory_row_wire_bytes(row: &ActionDirectoryRow) -> usize {
     use wire_size::{STRUCT, json, optional, sum, text};
     let descriptor = row.descriptor.as_ref().map_or(0, |descriptor| {
         let input = match &descriptor.input {
-            ExportedInput::None => 0,
-            ExportedInput::Text {
+            InputSpec::None => 0,
+            InputSpec::Text {
                 prompt,
                 placeholder,
                 ..
@@ -276,9 +265,9 @@ pub fn action_directory_row_wire_bytes(row: &ActionDirectoryRow) -> usize {
         });
         sum([
             STRUCT,
-            text(&descriptor.resource),
+            text(&descriptor.address.resource),
             identity,
-            text(&descriptor.action),
+            text(&descriptor.address.action),
             text(&descriptor.resource_kind),
             text(&descriptor.resource_label),
             text(&descriptor.action_label),
@@ -290,7 +279,11 @@ pub fn action_directory_row_wire_bytes(row: &ActionDirectoryRow) -> usize {
                 .fold(STRUCT, usize::saturating_add),
             optional(descriptor.icon.as_deref()),
             optional(descriptor.description.as_deref()),
-            text(descriptor.operation_kind.as_str()),
+            text(match descriptor.locus {
+                tilo_actions::ExecutionLocus::ClientLocal => "ClientLocal",
+                tilo_actions::ExecutionLocus::ServerPreferred => "ServerPreferred",
+            }),
+            text(descriptor.kind.as_str()),
             json(&descriptor.params),
             json(&descriptor.contract),
             input,

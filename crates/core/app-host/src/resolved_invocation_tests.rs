@@ -408,14 +408,14 @@ async fn a_surface_delta_installs_the_same_surface_as_a_full_publication() {
             let resources = ["workspace:a", "workspace:b", "workspace:c"];
             // The words naming the resource name the label it is published with.
             let named = |text: &str, label: &str| text.replace(&base.resource_label, label);
-            let expanded = |resource: &str, label: &str| runtime_collab::ExportedAction {
-                state: tilo_actions::ActionState::default(),
-                resource: resource.into(),
-                resource_label: label.into(),
-                semantic_identity: None,
-                action_label: named(&base.action_label, label),
-                description: base.description.as_deref().map(|text| named(text, label)),
-                ..base.clone()
+            let expanded = |resource: &str, label: &str| {
+                let mut expanded = base.clone();
+                expanded.address.resource = resource.into();
+                expanded.resource_label = label.into();
+                expanded.semantic_identity = None;
+                expanded.action_label = named(&base.action_label, label);
+                expanded.description = base.description.as_deref().map(|text| named(text, label));
+                expanded
             };
             let resource =
                 |name: &str, label: &str, template: [u8; SHAPE_ID_BYTES]| SurfaceResource {

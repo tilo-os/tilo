@@ -207,22 +207,25 @@ async fn native_person_display_rpc_keeps_original_owner_and_rejects_agent_contin
             contract.result = tilo_actions::ResultSpec::Job;
             rig.worker
                 .handle
-                .publish_actions(&[runtime_collab::ExportedAction {
+                .publish_actions(&[runtime_collab::ActionDescriptor {
                     did: None,
                     state: tilo_actions::ActionState::default(),
-                    resource: "settings.display".into(),
+                    address: tilo_actions::ActionAddress::new(
+                        "settings.display",
+                        "identify-displays",
+                    ),
                     semantic_identity: None,
-                    action: "identify-displays".into(),
                     resource_kind: "settings".into(),
                     resource_label: "Displays".into(),
                     action_label: "Identify".into(),
                     keywords: Vec::new(),
                     icon: None,
                     description: None,
-                    operation_kind: tilo_actions::OperationKind::View,
+                    locus: tilo_actions::ExecutionLocus::ClientLocal,
+                    kind: tilo_actions::OperationKind::View,
                     params: Vec::new(),
                     contract,
-                    input: runtime_collab::ExportedInput::None,
+                    input: runtime_collab::InputSpec::None,
                     view: None,
                 }])
                 .await
@@ -372,11 +375,13 @@ async fn display_control_keeps_the_original_published_caller_and_refuses_unknown
             contract.result = tilo_actions::ResultSpec::Job;
             rig.worker
                 .handle
-                .publish_actions(&[runtime_collab::ExportedAction {
+                .publish_actions(&[runtime_collab::ActionDescriptor {
                     did: None,
-                    resource: "settings.display".into(),
+                    address: tilo_actions::ActionAddress::new(
+                        "settings.display",
+                        "identify-displays",
+                    ),
                     semantic_identity: None,
-                    action: "identify-displays".into(),
                     resource_kind: "settings".into(),
                     resource_label: "Displays".into(),
                     action_label: "Identify".into(),
@@ -384,10 +389,11 @@ async fn display_control_keeps_the_original_published_caller_and_refuses_unknown
                     icon: None,
                     description: None,
                     state: tilo_actions::ActionState::default(),
-                    operation_kind: tilo_actions::OperationKind::View,
+                    locus: tilo_actions::ExecutionLocus::ClientLocal,
+                    kind: tilo_actions::OperationKind::View,
                     params: Vec::new(),
                     contract,
-                    input: runtime_collab::ExportedInput::None,
+                    input: runtime_collab::InputSpec::None,
                     view: None,
                 }])
                 .await

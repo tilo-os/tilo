@@ -67,7 +67,7 @@ impl wire::DirectorySource for LocalDocumentDirectory {
         }
         let mut row = directory_state("original-r1").borrow().row();
         let descriptor = row.descriptor.as_mut().unwrap();
-        descriptor.operation_kind = self.kind;
+        descriptor.kind = self.kind;
         descriptor.contract = if self.read {
             tilo_actions::ActionContract::view()
         } else {

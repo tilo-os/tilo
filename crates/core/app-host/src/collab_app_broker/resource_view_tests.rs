@@ -1,19 +1,19 @@
 use super::*;
 
-fn test_published_view(action: &str, view_id: &str, primary: bool) -> PublishedAction {
-    PublishedAction {
+fn test_published_view(action: &str, view_id: &str, primary: bool) -> ActionDescriptor {
+    ActionDescriptor {
         did: None,
         state: tilo_actions::ActionState::default(),
         semantic_identity: None,
-        resource: "note:one".into(),
-        action: action.into(),
+        address: tilo_actions::ActionAddress::new("note:one", action),
         resource_kind: "note".into(),
         resource_label: "One".into(),
         action_label: "Open".into(),
         keywords: Vec::new(),
         icon: None,
         description: None,
-        operation_kind: tilo_actions::OperationKind::View,
+        locus: tilo_actions::ExecutionLocus::ClientLocal,
+        kind: tilo_actions::OperationKind::View,
         params: vec![
             tilo_actions::ActionParam::optional(
                 "slot_capability",
@@ -41,7 +41,7 @@ fn test_published_view(action: &str, view_id: &str, primary: bool) -> PublishedA
                 "slot_view",
             )),
         }),
-        input: PublishedInput::None,
+        input: InputSpec::None,
     }
 }
 
@@ -73,7 +73,7 @@ fn published_resource_views_validate_bindings_and_resource_cardinality() {
     ranged.view.as_mut().unwrap().range =
         Some(tilo_actions::ResourceViewRangeSpec::new("show-range"));
     let mut target = editor.clone();
-    target.action = "show-range".into();
+    target.address.action = "show-range".into();
     target.view = None;
     target.params = vec![
         tilo_actions::ActionParam::required("start", tilo_actions::ParamType::Integer, "Start"),
@@ -82,7 +82,7 @@ fn published_resource_views_validate_bindings_and_resource_cardinality() {
     ];
     assert!(validate_resource_view_descriptors(&[ranged.clone(), target.clone()]).is_ok());
     assert!(validate_resource_view_descriptors(std::slice::from_ref(&ranged)).is_err());
-    target.operation_kind = tilo_actions::OperationKind::Document;
+    target.kind = tilo_actions::OperationKind::Document;
     assert!(validate_resource_view_descriptors(&[ranged, target]).is_err());
 
     let reader = test_published_view("read", "reader", true);
@@ -95,7 +95,7 @@ fn published_resource_views_validate_bindings_and_resource_cardinality() {
 fn an_unnamed_resource_leaves_out_only_its_own_actions() {
     let named = test_published_view("open", "editor", true);
     let mut unnamed = test_published_view("open", "editor", true);
-    unnamed.resource = "conversation:ada".into();
+    unnamed.address.resource = "conversation:ada".into();
     unnamed.resource_label = String::new();
     let valid = validate_published_surface(vec![named.clone(), unnamed])
         .expect("a surface with one unnamed row is taken");

@@ -8,7 +8,7 @@
 //! megabytes. A [`SurfaceDelta`] sends
 //!
 //! * each distinct action catalogue entry once, a *shape*: an
-//!   [`ExportedAction::shape`], with nothing of the resource it is offered
+//!   [`ActionDescriptor::shape`], with nothing of the resource it is offered
 //!   on (its label in the words marked, so "Focus Chat" and "Focus Notes" are
 //!   one), named by a content hash;
 //! * each distinct ordered set of shapes once, a *template*, named by a hash
@@ -21,13 +21,13 @@
 //!
 //! [`SurfacePublication`] turns the next surface into a delta from what the
 //! receiver holds. The broker's [`SurfaceTable`] applies deltas and expands the result into
-//! the same `Vec<ExportedAction>` a full `publishActions` installs, so
+//! the same `Vec<ActionDescriptor>` a full `publishActions` installs, so
 //! nothing that reads a surface changes.
 
 use std::collections::{HashMap, HashSet};
 use tilo_sort::CompactSort as _;
 
-use crate::ExportedAction;
+use crate::ActionDescriptor;
 
 /// Bytes of a content hash naming a shape or a template.
 pub const SHAPE_ID_BYTES: usize = 16;
@@ -64,7 +64,7 @@ pub struct SurfaceDelta {
     /// Discard the surface published so far before applying the rest.
     pub reset: bool,
     /// Catalogue entries the broker does not hold yet.
-    pub shapes: Vec<(ShapeId, ExportedAction)>,
+    pub shapes: Vec<(ShapeId, ActionDescriptor)>,
     /// Ordered sets of shapes the broker does not hold yet.
     pub templates: Vec<(ShapeId, Vec<ShapeId>)>,
     /// Resources added or changed; each replaces what the broker holds of it.
@@ -128,7 +128,7 @@ impl SurfaceDelta {
 /// published.
 #[derive(Clone, Debug, Default)]
 pub struct SurfaceTable {
-    shapes: HashMap<ShapeId, ExportedAction>,
+    shapes: HashMap<ShapeId, ActionDescriptor>,
     templates: HashMap<ShapeId, Vec<ShapeId>>,
     resources: HashMap<String, (u64, SurfaceResource)>,
     next: u64,
@@ -144,14 +144,14 @@ impl SurfaceTable {
     /// checks every delta of a change before it applies any.
     pub fn validate(&self, delta: &SurfaceDelta) -> Result<(), String> {
         for (_, shape) in &delta.shapes {
-            if !shape.resource.is_empty()
+            if !shape.address.resource.is_empty()
                 || !shape.resource_kind.is_empty()
                 || !shape.resource_label.is_empty()
                 || shape.semantic_identity.is_some()
             {
                 return Err(format!(
                     "shape `{}` carries a resource's own fields",
-                    shape.action
+                    shape.address.action
                 ));
             }
         }
@@ -237,7 +237,7 @@ impl SurfaceTable {
 
     /// The surface as the actions `publishActions` would have carried.
     #[must_use]
-    pub fn actions(&self) -> Vec<ExportedAction> {
+    pub fn actions(&self) -> Vec<ActionDescriptor> {
         let mut rows: Vec<&(u64, SurfaceResource)> = self.resources.values().collect();
         rows.compact_sort_by_key(|(seq, _)| *seq);
         rows.into_iter()
@@ -260,7 +260,7 @@ impl SurfaceTable {
         Some((held, shapes))
     }
 
-    fn offered(&self, resource: &SurfaceResource) -> Vec<ExportedAction> {
+    fn offered(&self, resource: &SurfaceResource) -> Vec<ActionDescriptor> {
         let Some(members) = self.templates.get(&resource.template) else {
             return Vec::new();
         };
@@ -296,7 +296,7 @@ impl SurfaceTable {
     }
 
     /// The shapes held, by id.
-    pub fn shapes(&self) -> impl Iterator<Item = (&ShapeId, &ExportedAction)> {
+    pub fn shapes(&self) -> impl Iterator<Item = (&ShapeId, &ActionDescriptor)> {
         self.shapes.iter()
     }
 
@@ -316,7 +316,7 @@ impl SurfaceResource {
     /// The action `shape`, standing at `at` in this resource's template, as it is offered on
     /// this resource: with its fields, and unavailable where this resource says so.
     #[must_use]
-    pub fn offers(&self, at: usize, shape: &ExportedAction) -> ExportedAction {
+    pub fn offers(&self, at: usize, shape: &ActionDescriptor) -> ActionDescriptor {
         let mut action = shape.on_resource(&self.resource, &self.fields);
         if let Some(unavailable) = self
             .unavailable
@@ -336,13 +336,13 @@ impl SurfaceResource {
 /// template and its id ([`SurfaceTable::shapes_of`]).
 pub type ShapesOf<'a> = (
     &'a SurfaceResource,
-    Vec<(usize, &'a ShapeId, &'a ExportedAction)>,
+    Vec<(usize, &'a ShapeId, &'a ActionDescriptor)>,
 );
 
 /// A resource as a publisher shapes it, with the shapes its template names in order.
 type Shaped = (
     SurfaceResource,
-    Vec<(ShapeId, std::sync::Arc<ExportedAction>)>,
+    Vec<(ShapeId, std::sync::Arc<ActionDescriptor>)>,
 );
 
 /// One entry a surface is published from: an action as the app describes it,
@@ -351,25 +351,15 @@ pub trait SurfaceEntry: PartialEq {
     /// The resource it is offered on.
     fn resource(&self) -> &str;
     /// It as the surface exports it.
-    fn exported(&self) -> ExportedAction;
+    fn exported(&self) -> ActionDescriptor;
 }
 
-impl SurfaceEntry for tilo_actions::ActionDescriptor {
+impl SurfaceEntry for ActionDescriptor {
     fn resource(&self) -> &str {
         &self.address.resource
     }
 
-    fn exported(&self) -> ExportedAction {
-        ExportedAction::from(self)
-    }
-}
-
-impl SurfaceEntry for ExportedAction {
-    fn resource(&self) -> &str {
-        &self.resource
-    }
-
-    fn exported(&self) -> ExportedAction {
+    fn exported(&self) -> ActionDescriptor {
         self.clone()
     }
 }
@@ -480,7 +470,7 @@ impl SurfacePublication {
             if old.map(|old| &old.resource) != Some(&resource) {
                 for (id, shape) in shapes {
                     if !held_shapes.contains(&id) && sent_shapes.insert(id) {
-                        delta.shapes.push((id, ExportedAction::clone(&shape)));
+                        delta.shapes.push((id, ActionDescriptor::clone(&shape)));
                     }
                 }
                 if !held_templates.contains(&template) && sent_templates.insert(template) {
@@ -572,7 +562,7 @@ fn hash16(bytes: &[u8]) -> ShapeId {
 }
 
 /// The shapes a publisher already named, by action, with their ids.
-type KnownShapes = HashMap<String, Vec<(std::sync::Arc<ExportedAction>, ShapeId)>>;
+type KnownShapes = HashMap<String, Vec<(std::sync::Arc<ActionDescriptor>, ShapeId)>>;
 
 /// The resource `name` as the entries of `descriptors` at `indices` publish it, with the
 /// shapes its template names in order; `None` when none of them is there.
@@ -618,11 +608,11 @@ fn shaped<E: SurfaceEntry>(
 /// `known` then holds; and the shape as `known` holds it.
 fn shape_of(
     known: &mut KnownShapes,
-    shape: ExportedAction,
-) -> (ShapeId, std::sync::Arc<ExportedAction>) {
+    shape: ActionDescriptor,
+) -> (ShapeId, std::sync::Arc<ActionDescriptor>) {
     // Most shapes are known already, from the rows shown before: their action's name is looked
     // up without copying it.
-    if let Some(same) = known.get(&shape.action)
+    if let Some(same) = known.get(&shape.address.action)
         && let Some((held, id)) = same.iter().find(|(held, _)| **held == shape)
     {
         return (*id, std::sync::Arc::clone(held));
@@ -630,15 +620,15 @@ fn shape_of(
     let id = shape_id(&shape);
     let shape = std::sync::Arc::new(shape);
     known
-        .entry(shape.action.clone())
+        .entry(shape.address.action.clone())
         .or_default()
         .push((std::sync::Arc::clone(&shape), id));
     (id, shape)
 }
 
 /// The content hash that names a catalogue entry on the wire.
-fn shape_id(shape: &ExportedAction) -> ShapeId {
-    // Serializing an `ExportedAction` cannot fail: it holds only strings,
+fn shape_id(shape: &ActionDescriptor) -> ShapeId {
+    // Serializing an `ActionDescriptor` cannot fail: it holds only strings,
     // numbers and the typed action vocabulary.
     hash16(&serde_json::to_vec(shape).unwrap_or_default())
 }
@@ -651,31 +641,31 @@ fn template_id(members: &[ShapeId]) -> ShapeId {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ExportedInput;
+    use crate::InputSpec;
     use tilo_actions::{ActionContract, OperationKind};
 
     fn id(n: u8) -> ShapeId {
         [n; SHAPE_ID_BYTES]
     }
 
-    fn shape(action: &str, label: &str) -> ExportedAction {
-        ExportedAction {
+    fn shape(action: &str, label: &str) -> ActionDescriptor {
+        ActionDescriptor {
+            address: tilo_actions::ActionAddress::new("", action),
             did: None,
             state: tilo_actions::ActionState::default(),
-            resource: String::new(),
             semantic_identity: None,
-            action: action.into(),
             resource_kind: String::new(),
             resource_label: String::new(),
             action_label: label.into(),
             keywords: Vec::new(),
             icon: None,
             description: None,
-            operation_kind: OperationKind::Document,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind: OperationKind::Document,
             params: Vec::new(),
             contract: ActionContract::default(),
             view: None,
-            input: ExportedInput::None,
+            input: InputSpec::None,
         }
     }
 
@@ -711,7 +701,7 @@ mod tests {
         table
             .actions()
             .into_iter()
-            .map(|a| (a.resource, a.action, a.resource_label))
+            .map(|a| (a.address.resource, a.address.action, a.resource_label))
             .collect()
     }
 
@@ -728,9 +718,9 @@ mod tests {
             table.apply(&delta).unwrap();
             let actions = table.actions();
             assert_eq!(actions.len(), 80);
-            assert_eq!(actions[14].resource, "page-7", "published order is kept");
-            assert_eq!(actions[14].action, "apply");
-            assert_eq!(actions[15].action, "open", "template order is kept");
+            assert_eq!(actions[14].address.resource, "page-7", "published order is kept");
+            assert_eq!(actions[14].address.action, "apply");
+            assert_eq!(actions[15].address.action, "open", "template order is kept");
             assert_eq!(actions[14].resource_label, "Page 7");
         }
 
@@ -788,9 +778,8 @@ mod tests {
             let carries_resource = SurfaceDelta {
                 shapes: vec![(
                     id(3),
-                    ExportedAction {
-                        state: tilo_actions::ActionState::default(),
-                        resource: "leak".into(),
+                    ActionDescriptor {
+                        address: tilo_actions::ActionAddress::new("leak", "x"),
                         ..shape("x", "X")
                     },
                 )],

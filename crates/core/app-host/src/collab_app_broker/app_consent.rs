@@ -146,10 +146,7 @@ impl AppBrokerState {
     ) -> Option<(String, tilo_actions::ActionDescriptor)> {
         if let Some((workspace, app_id, action)) = self.application_offer(request) {
             let action = action.filter(|_| person.workspace() == Some(workspace.as_str()))?;
-            return Some((
-                app_id,
-                action.descriptor(tilo_actions::ExecutionLocus::default()),
-            ));
+            return Some((app_id, action));
         }
         let row = self
             .eager_catalogue(person, RowScope::Provider(&request.target.provider))

@@ -318,12 +318,13 @@ mod desktop_workspace_activity {
         // from the apps' published actions: never the action's id, nor its name quoted.
         {
             use automerge::{ActorId, transaction::CommitOptions};
-            use tilo_actions::published::{Offer, PublishedAction};
+            use tilo_actions::published::Offer;
+            use tilo_actions::ActionDescriptor;
             use tilo_actions::{ActionContext, ActionKey, Described, Did};
             use crate::desktop::activity::*;
             use ui::resource::{DocumentId, ResourceType};
             let publish = |action: &str, label: &str, did: &str| {
-                let mut published = PublishedAction::offered(
+                let mut published = ActionDescriptor::offered(
                     &Offer {
                         resource: "notes.pages",
                         resource_kind: "notes.pages",

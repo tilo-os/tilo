@@ -20,18 +20,18 @@ impl crate::services::LauncherServices for ProgressFixtureLaunch {
         pid == std::process::id() && app == self.app && workspace == self.workspace
     }
 }
-fn progress_descriptors() -> Vec<runtime_collab::ExportedAction> {
+fn progress_descriptors() -> Vec<runtime_collab::ActionDescriptor> {
     descriptors_executing(tilo_actions::ExecutionMode::Background { cancellable: true })
 }
 /// The app's check action, declaring `execution`.
 fn descriptors_executing(
     execution: tilo_actions::ExecutionMode,
-) -> Vec<runtime_collab::ExportedAction> {
+) -> Vec<runtime_collab::ActionDescriptor> {
     let directory = signed_worker::directory_state("reported-check-r1");
     let mut check = directory.borrow().row().descriptor.unwrap();
-    check.action = tilo_action_services::approved_checks::ACTION_ID.into();
-    check.operation_kind = tilo_actions::OperationKind::Effect;
-    check.semantic_identity = Some(runtime_collab::ExportedResourceSemanticIdentity {
+    check.address.action = tilo_action_services::approved_checks::ACTION_ID.into();
+    check.kind = tilo_actions::OperationKind::Effect;
+    check.semantic_identity = Some(tilo_actions::ResourceSemanticIdentity {
         kind: check.resource_kind.clone(),
         key: "check".into(),
     });
@@ -279,7 +279,7 @@ async fn progress_parent(
     (state, directories): (&Arc<AppBrokerState>, &Rc<LocalActionDirectoryRegistry>),
     workspace: &signed_worker::OriginalWorkspace,
     connection: &signed_worker::Connection,
-    descriptors: &[runtime_collab::ExportedAction],
+    descriptors: &[runtime_collab::ActionDescriptor],
     peer: u64,
 ) -> (
     runtime_collab::InvocationStream,

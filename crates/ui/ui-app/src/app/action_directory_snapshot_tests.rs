@@ -837,7 +837,7 @@ tilo_test_env::scenario! {
             assert_eq!(root.rows.len(), 1);
             assert_eq!(root.rows[0].action.as_deref(), Some("inspect"));
             assert_eq!(
-                root.rows[0].descriptor.as_ref().unwrap().operation_kind,
+                root.rows[0].descriptor.as_ref().unwrap().kind,
                 tilo_actions::OperationKind::Effect
             );
             let visibility = root.rows[0].visibility.as_ref().unwrap();
@@ -880,7 +880,7 @@ tilo_test_env::scenario! {
                 let visibility = row.visibility.as_ref().unwrap();
                 assert!(visibility.governing_kind.is_some());
                 if let Some(descriptor) = &row.descriptor {
-                    assert_eq!(visibility.governing_kind, Some(descriptor.operation_kind));
+                    assert_eq!(visibility.governing_kind, Some(descriptor.kind));
                 }
             }
             let contract = &rows[0].visibility.as_ref().unwrap().contract;

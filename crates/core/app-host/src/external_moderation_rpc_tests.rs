@@ -278,7 +278,9 @@ mod external_moderation_rpc_tests {
             let offered = self.state.publishers.surfaces.lock().unwrap()[&peer]
                 .actions
                 .iter()
-                .find(|offered| offered.resource == resource && offered.action == action)
+                .find(|offered| {
+                    offered.address.resource == resource && offered.address.action == action
+                })
                 .unwrap()
                 .clone();
             let (actor, origin) = self.caller();
@@ -404,15 +406,15 @@ mod external_moderation_rpc_tests {
         }
     }
 
-    fn descriptor(action: &str) -> runtime_collab::ExportedAction {
+    fn descriptor(action: &str) -> runtime_collab::ActionDescriptor {
         let directory = signed_worker::directory_state("moderation-r1");
         let mut descriptor = directory.borrow().row().descriptor.unwrap();
-        descriptor.action = action.into();
-        descriptor.semantic_identity = Some(runtime_collab::ExportedResourceSemanticIdentity {
+        descriptor.address.action = action.into();
+        descriptor.semantic_identity = Some(tilo_actions::ResourceSemanticIdentity {
             kind: descriptor.resource_kind.clone(),
-            key: descriptor.resource.clone(),
+            key: descriptor.address.resource.clone(),
         });
-        descriptor.operation_kind = tilo_actions::OperationKind::Effect;
+        descriptor.kind = tilo_actions::OperationKind::Effect;
         descriptor.contract = tilo_actions::ActionContract {
             kind: tilo_actions::ActionKind::Outside,
             result: tilo_actions::ResultSpec::Job,
@@ -525,7 +527,7 @@ mod external_moderation_rpc_tests {
                         let changed = argument(&changed);
                         let result = workspace.state.start_invocation_confirmed_for_origin(
                             980,
-                            &offered.resource,
+                            &offered.address.resource,
                             action,
                             InvocationInputs {
                                 original_request: None,
@@ -546,7 +548,7 @@ mod external_moderation_rpc_tests {
                             .to_string();
                         assert!(error.contains("confirmation"), "{altered}: {error}");
                     }
-                    workspace.invoke(980, &offered.resource, action, &exact);
+                    workspace.invoke(980, &offered.address.resource, action, &exact);
                     let id = stream.read().await.unwrap().invocation_uuid;
                     let request = Request {
                         protocol: PROTOCOL.into(),
@@ -598,7 +600,7 @@ mod external_moderation_rpc_tests {
                     for token in [None, Some(generic.as_str())] {
                         let result = workspace.state.start_invocation_confirmed_for_origin(
                             980,
-                            &offered.resource,
+                            &offered.address.resource,
                             action,
                             InvocationInputs {
                                 original_request: None,
@@ -899,7 +901,7 @@ mod external_moderation_rpc_tests {
                 let operation = operation(false);
                 let wire = workspace.invoke(
                     973,
-                    &descriptor.resource,
+                    &descriptor.address.resource,
                     "submit-report",
                     &argument(&operation),
                 );
@@ -927,7 +929,7 @@ mod external_moderation_rpc_tests {
                 )
                 .await;
                 let mut replacement = descriptor;
-                replacement.resource = "replacement-store-resource".into();
+                replacement.address.resource = "replacement-store-resource".into();
                 target.handle.publish_actions(&[replacement]).await.unwrap();
                 refused(&target.handle, &request, id, "publication retired").await;
                 workspace.state.remove_connection(973);
@@ -958,7 +960,7 @@ mod external_moderation_rpc_tests {
                 let operation = operation(false);
                 let wire = workspace.invoke(
                     974,
-                    &descriptor.resource,
+                    &descriptor.address.resource,
                     "submit-report",
                     &argument(&operation),
                 );
@@ -1031,8 +1033,12 @@ mod external_moderation_rpc_tests {
                         .unwrap();
                     let stream = target.handle.subscribe_stable_invocations().await.unwrap();
                     let operation = operation(action == "appeal");
-                    let wire =
-                        workspace.invoke(971, &descriptor.resource, action, &argument(&operation));
+                    let wire = workspace.invoke(
+                        971,
+                        &descriptor.address.resource,
+                        action,
+                        &argument(&operation),
+                    );
                     let delivered = stream.read().await.unwrap();
                     assert_eq!(delivered.id, wire);
                     let id = delivered.invocation_uuid;
@@ -1121,7 +1127,7 @@ mod external_moderation_rpc_tests {
                     let (_target_rpc, target) = workspace.launched(979).await;
                     let mut descriptor = descriptor(action);
                     descriptor.contract.confirmation = tilo_actions::ConfirmationPolicy::None;
-                    let resource = descriptor.resource.clone();
+                    let resource = descriptor.address.resource.clone();
                     target.handle.publish_actions(&[descriptor]).await.unwrap();
                     let _stream = target.handle.subscribe_stable_invocations().await.unwrap();
                     let operation = operation(action == "appeal");
@@ -1190,7 +1196,7 @@ mod external_moderation_rpc_tests {
                 let operation = operation(false);
                 let wire = workspace.invoke(
                     974,
-                    &descriptor.resource,
+                    &descriptor.address.resource,
                     "submit-report",
                     &argument(&operation),
                 );

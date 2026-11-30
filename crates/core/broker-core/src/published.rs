@@ -2,10 +2,10 @@
 //!
 //! A surface is the whole of one app's actions on one record of one workspace, and
 //! [`canonical_document`] is the one spelling of that record. The action itself is
-//! [`tilo_actions::published`]'s.
+//! [`tilo_actions::ActionDescriptor`]'s, published as it is everywhere else.
 
 use tilo_action_policy::TreePath;
-pub use tilo_actions::published::{PublishedAction, PublishedInput};
+pub use tilo_actions::{ActionDescriptor, InputSpec};
 
 use crate::route::CrdtRoute;
 
@@ -15,7 +15,7 @@ pub struct PublishedSurface {
     pub peer_id: u64,
     pub app_id: String,
     pub route: CrdtRoute,
-    pub actions: Vec<PublishedAction>,
+    pub actions: Vec<ActionDescriptor>,
     /// False for a catalogue retained after the app closes: what it last
     /// published, offered so invoking it launches the app.
     pub live: bool,
@@ -27,11 +27,10 @@ impl PublishedSurface {
         &self,
         resource: &str,
         action: &str,
-    ) -> Option<(Self, PublishedAction)> {
-        let descriptor = self
-            .actions
-            .iter()
-            .find(|descriptor| descriptor.resource == resource && descriptor.action == action)?;
+    ) -> Option<(Self, ActionDescriptor)> {
+        let descriptor = self.actions.iter().find(|descriptor| {
+            descriptor.address.resource == resource && descriptor.address.action == action
+        })?;
         Some((
             Self {
                 peer_id: self.peer_id,
@@ -55,24 +54,26 @@ impl PublishedSurface {
     /// than one could.
     #[must_use]
     pub fn current_resource<'a>(&'a self, resource: &'a str, action: &str) -> Option<&'a str> {
-        let carries = |descriptor: &&PublishedAction| descriptor.action == action;
+        let carries = |descriptor: &&ActionDescriptor| descriptor.address.action == action;
         if self
             .actions
             .iter()
             .filter(carries)
-            .any(|descriptor| descriptor.resource == resource)
+            .any(|descriptor| descriptor.address.resource == resource)
         {
             return Some(resource);
         }
         let logical = tilo_actions::selection::logical_resource_id(resource);
         let mut now = self.actions.iter().filter(carries).filter(|descriptor| {
             descriptor
+                .address
                 .resource
                 .starts_with(tilo_actions::BOUND_RESOURCE_PREFIX)
-                && tilo_actions::selection::logical_resource_id(&descriptor.resource) == logical
+                && tilo_actions::selection::logical_resource_id(&descriptor.address.resource)
+                    == logical
         });
         match (now.next(), now.next()) {
-            (Some(only), None) => Some(only.resource.as_str()),
+            (Some(only), None) => Some(only.address.resource.as_str()),
             _ => None,
         }
     }
@@ -105,15 +106,15 @@ pub fn canonical_document(route_document: &str) -> Result<String, String> {
 pub fn published_node(
     workspace: &tilo_desktop_model::Workspace,
     app: &str,
-    action: &PublishedAction,
+    action: &ActionDescriptor,
 ) -> TreePath {
     tilo_actions::action_node(
         &workspace.policy.node(),
         app,
         &action.resource_kind,
-        &action.resource,
+        &action.address.resource,
         action.contract.field.as_deref(),
-        &action.action,
+        &action.address.action,
     )
 }
 
@@ -122,8 +123,8 @@ fn failed(reason: String) -> String {
     reason
 }
 
-fn validate_view_action_binding(action: &PublishedAction, role: &str) -> Result<(), String> {
-    if action.operation_kind != tilo_actions::OperationKind::View {
+fn validate_view_action_binding(action: &ActionDescriptor, role: &str) -> Result<(), String> {
+    if action.kind != tilo_actions::OperationKind::View {
         return Err(failed(format!(
             "resource view {role} action must be a view operation"
         )));
@@ -142,20 +143,23 @@ fn validate_view_action_binding(action: &PublishedAction, role: &str) -> Result<
 }
 
 fn validate_resource_range_binding(
-    actions: &[PublishedAction],
-    action: &PublishedAction,
+    actions: &[ActionDescriptor],
+    action: &ActionDescriptor,
     range: &tilo_actions::ResourceViewRangeSpec,
 ) -> Result<(), String> {
     let names = [&range.start_param, &range.end_param, &range.unit_param];
     let target = actions
         .iter()
-        .find(|target| target.resource == action.resource && target.action == range.action)
+        .find(|target| {
+            target.address.resource == action.address.resource
+                && target.address.action == range.action
+        })
         .ok_or_else(|| failed("resource range action missing".into()))?;
     if names.iter().any(|name| name.is_empty())
         || names[0] == names[1]
         || names[0] == names[2]
         || names[1] == names[2]
-        || target.operation_kind != tilo_actions::OperationKind::View
+        || target.kind != tilo_actions::OperationKind::View
         || target.contract.confirmation != tilo_actions::ConfirmationPolicy::None
     {
         return Err(failed("invalid resource range binding".into()));
@@ -187,7 +191,7 @@ fn validate_resource_range_binding(
 /// out was refused.
 #[derive(Debug)]
 pub struct ValidSurface {
-    pub actions: Vec<PublishedAction>,
+    pub actions: Vec<ActionDescriptor>,
     /// One reason per row refused, naming its address.
     pub refused: Vec<String>,
 }
@@ -200,16 +204,22 @@ pub struct ValidSurface {
 /// be trusted to say which row is which. A row that is only incomplete (no kind or label, a contract
 /// or a parameter that does not hold) is left out alone, so one unnamed resource does not silence
 /// every other action its app offers.
-pub fn validate_published_surface(rows: Vec<PublishedAction>) -> Result<ValidSurface, String> {
+pub fn validate_published_surface(rows: Vec<ActionDescriptor>) -> Result<ValidSurface, String> {
     let mut seen = std::collections::HashSet::with_capacity(rows.len());
     let mut actions = Vec::with_capacity(rows.len());
     let mut refused = Vec::new();
-    for published in rows {
-        if published.resource.is_empty()
-            || published.action.is_empty()
-            || published.resource.contains(tilo_actions::KEY_SEP)
-            || published.action.contains(tilo_actions::KEY_SEP)
-            || !seen.insert((published.resource.clone(), published.action.clone()))
+    for mut published in rows {
+        // An app publishes what can be done; where it runs is the host's to
+        // decide, and a published action runs where its invoker does.
+        published.locus = tilo_actions::ExecutionLocus::ClientLocal;
+        if published.address.resource.is_empty()
+            || published.address.action.is_empty()
+            || published.address.resource.contains(tilo_actions::KEY_SEP)
+            || published.address.action.contains(tilo_actions::KEY_SEP)
+            || !seen.insert((
+                published.address.resource.clone(),
+                published.address.action.clone(),
+            ))
         {
             return Err(failed(
                 "exported action addresses must be non-empty, unique, and contain no separator"
@@ -219,7 +229,7 @@ pub fn validate_published_surface(rows: Vec<PublishedAction>) -> Result<ValidSur
         match row_problem(&published) {
             Some(problem) => refused.push(format!(
                 "`{}#{}`: {problem}",
-                published.resource, published.action
+                published.address.resource, published.address.action
             )),
             None => actions.push(published),
         }
@@ -229,7 +239,7 @@ pub fn validate_published_surface(rows: Vec<PublishedAction>) -> Result<ValidSur
 }
 
 /// What keeps `published`, a row with a sound address, from being offered: `None` when nothing.
-fn row_problem(published: &PublishedAction) -> Option<String> {
+fn row_problem(published: &ActionDescriptor) -> Option<String> {
     if published.resource_kind.trim().is_empty()
         || published.resource_label.trim().is_empty()
         || published.action_label.trim().is_empty()
@@ -261,7 +271,7 @@ fn row_problem(published: &PublishedAction) -> Option<String> {
 /// Recheck the resource-view invariants after decoding an untrusted action
 /// surface. A view with a mount must carry that action in the same atomic
 /// publication/page so the broker can prove the binding before exposing it.
-pub fn validate_resource_view_descriptors(actions: &[PublishedAction]) -> Result<(), String> {
+pub fn validate_resource_view_descriptors(actions: &[ActionDescriptor]) -> Result<(), String> {
     #[derive(Default)]
     struct ResourceViews<'a> {
         ids: std::collections::HashSet<&'a str>,
@@ -282,14 +292,14 @@ pub fn validate_resource_view_descriptors(actions: &[PublishedAction]) -> Result
         if view.label.trim().is_empty() {
             return Err(failed("resource view label must be non-empty".into()));
         }
-        if view.open_action != action.action {
+        if view.open_action != action.address.action {
             return Err(failed(
                 "resource view must be attached to its open action".into(),
             ));
         }
         validate_view_action_binding(action, "open")?;
 
-        let seen = resources.entry(&action.resource).or_default();
+        let seen = resources.entry(&action.address.resource).or_default();
         if !seen.ids.insert(&view.id) {
             return Err(failed(
                 "resource view ids must be unique per resource".into(),
@@ -324,7 +334,8 @@ pub fn validate_resource_view_descriptors(actions: &[PublishedAction]) -> Result
             ));
         }
         let mount_action = actions.iter().find(|candidate| {
-            candidate.resource == action.resource && candidate.action == mount.action
+            candidate.address.resource == action.address.resource
+                && candidate.address.action == mount.action
         });
         let Some(mount_action) = mount_action else {
             return Err(failed(

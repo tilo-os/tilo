@@ -129,20 +129,22 @@ impl<E> Publishers<E> {
                                 .actions
                                 .iter()
                                 .find(|action| {
-                                    action.action == address.action
+                                    action.address.action == address.action
                                         && tilo_actions::selection::logical_resource_id(
-                                            &action.resource,
+                                            &action.address.resource,
                                         ) == address.resource
                                 })
-                                .map(|action| action.resource.as_str())
+                                .map(|action| action.address.resource.as_str())
                         })?
                 } else {
                     surface
                         .actions
                         .iter()
                         .find(|action| {
-                            action.action == address.action && action.resource == address.resource
+                            action.address.action == address.action
+                                && action.address.resource == address.resource
                         })?
+                        .address
                         .resource
                         .as_str()
                 };
@@ -175,9 +177,10 @@ impl<E> Publishers<E> {
                 let resources: Vec<String> = surface
                     .actions
                     .iter()
-                    .filter(|action| action.action == address.action)
+                    .filter(|action| action.address.action == address.action)
                     .map(|action| {
-                        tilo_actions::selection::logical_resource_id(&action.resource).into_owned()
+                        tilo_actions::selection::logical_resource_id(&action.address.resource)
+                            .into_owned()
                     })
                     .collect();
                 format!(

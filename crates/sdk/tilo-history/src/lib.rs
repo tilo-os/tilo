@@ -137,25 +137,7 @@ impl ActionLabels {
 
     /// Remember the words of the actions `app` publishes as `actions`: what a reader that is not
     /// that app (the session's History of a workspace) names a change of one by.
-    pub fn learn_published(
-        &mut self,
-        app: &str,
-        actions: &[tilo_actions::published::PublishedAction],
-    ) {
-        for action in actions {
-            self.know(
-                app,
-                &action.resource_kind,
-                &action.action,
-                &action.action_label,
-                action.did.as_deref(),
-            );
-        }
-    }
-
-    /// Remember the words of the actions `app` offers on the device's dispatch, as its catalogue
-    /// describes them: what [`Self::learn_published`] learns of a surface the app published.
-    pub fn learn_described(&mut self, app: &str, actions: &[tilo_actions::ActionDescriptor]) {
+    pub fn learn_published(&mut self, app: &str, actions: &[tilo_actions::ActionDescriptor]) {
         for action in actions {
             self.know(
                 app,

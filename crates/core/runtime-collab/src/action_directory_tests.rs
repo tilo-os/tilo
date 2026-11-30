@@ -5,7 +5,8 @@ use super::*;
 use crate::{SHAPE_ID_BYTES, ShapeId, SurfaceDelta, SurfaceResource, SurfaceTable};
 use tilo_actions::{
     ActionContract, ActionKind, ActionParam, ConfirmationPolicy, ExecutionMode, OperationKind,
-    ParamType, ResourcePresentation, ResourceViewDescriptor, ResourceViewRangeSpec, RiskLevel,
+    ParamType, ResourcePresentation, ResourceSemanticIdentity, ResourceViewDescriptor,
+    ResourceViewRangeSpec, RiskLevel,
 };
 
 fn contract() -> ActionContract {
@@ -23,22 +24,22 @@ fn contract() -> ActionContract {
 
 fn action_row() -> ActionDirectoryRow {
     let contract = contract();
-    let descriptor = ExportedAction {
+    let descriptor = ActionDescriptor {
+        address: tilo_actions::ActionAddress::new("files.folder:inbox", "erase"),
         did: None,
         state: tilo_actions::ActionState::default(),
-        resource: "files.folder:inbox".into(),
         semantic_identity: Some(ResourceSemanticIdentity {
             kind: "files.folder".into(),
             key: "source-folder:inbox".into(),
         }),
-        action: "erase".into(),
         resource_kind: "files.folder".into(),
         resource_label: "Inbox".into(),
         action_label: "Erase".into(),
         keywords: Vec::new(),
         icon: None,
         description: Some("Erase every file in the folder".into()),
-        operation_kind: OperationKind::Effect,
+        locus: tilo_actions::ExecutionLocus::ClientLocal,
+        kind: OperationKind::Effect,
         params: vec![
             ActionParam::required("reason", ParamType::Text, "Why"),
             ActionParam::optional("limit", ParamType::Integer, "At most this many"),
@@ -59,15 +60,15 @@ fn action_row() -> ActionDirectoryRow {
                 unit_param: "unit".into(),
             }),
         }),
-        input: ExportedInput::Text {
+        input: InputSpec::Text {
             prompt: "Why?".into(),
             placeholder: "reason".into(),
-            wants_content: false,
+            collects: tilo_actions::Collects::Words,
         },
     };
     ActionDirectoryRow {
         parent_resource: "files.root".into(),
-        resource: descriptor.resource.clone(),
+        resource: descriptor.address.resource.clone(),
         resource_kind: descriptor.resource_kind.clone(),
         resource_label: descriptor.resource_label.clone(),
         presentation: Some(ResourcePresentation {
@@ -75,11 +76,11 @@ fn action_row() -> ActionDirectoryRow {
             badge: Some("new".into()),
             preview: Some("a.txt\nb.txt".into()),
         }),
-        action: Some(descriptor.action.clone()),
+        action: Some(descriptor.address.action.clone()),
         has_children: false,
         visibility: Some(RowVisibility {
             governing_kind: Some(OperationKind::Effect),
-            action: descriptor.action.clone(),
+            action: descriptor.address.action.clone(),
             contract,
         }),
         descriptor: Some(descriptor),
@@ -257,7 +258,7 @@ tilo_test_env::scenario! {
     {
         for kind in ["", "teleport"] {
             round_trip(&page(vec![action_row()]), |rows| {
-                rows[0]["descriptor"]["operation_kind"] = serde_json::json!(kind);
+                rows[0]["descriptor"]["kind"] = serde_json::json!(kind);
             })
             .unwrap_err();
         }
@@ -300,7 +301,7 @@ tilo_test_env::scenario! {
     {
         let original = action_row().descriptor.unwrap();
         let mut second = original.clone();
-        second.resource = "files.folder:archive".into();
+        second.address.resource = "files.folder:archive".into();
         second.resource_label = "Archive".into();
         second.semantic_identity = Some(ResourceSemanticIdentity {
             kind: "files.folder".into(),
@@ -317,7 +318,7 @@ tilo_test_env::scenario! {
             resources: [&original, &second]
                 .into_iter()
                 .map(|action| SurfaceResource {
-                    resource: action.resource.clone(),
+                    resource: action.address.resource.clone(),
                     fields: action.resource_fields(),
                     template,
                     unavailable: Vec::new(),

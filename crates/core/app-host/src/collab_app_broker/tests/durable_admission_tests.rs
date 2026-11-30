@@ -80,7 +80,7 @@ fn durable_fixture(
         ])),
     );
     let mut action = published_directory_action(&fixture.directory_state.borrow().row()).unwrap();
-    action.operation_kind = tilo_actions::OperationKind::Effect;
+    action.kind = tilo_actions::OperationKind::Effect;
     action.contract = tilo_actions::ActionContract {
         execution: tilo_actions::ExecutionMode::Background { cancellable: true },
         result: tilo_actions::ResultSpec::Job,
@@ -406,7 +406,11 @@ async fn a_held_record_is_admitted_by_its_workspace_whatever_its_verdict_said() 
             let record = tilo_actions::shown::ShownAction::new(
                 Some(&holding.to_string()),
                 &fixture.route.app_id,
-                (&action.resource_kind, &action.resource, &action.action),
+                (
+                    &action.resource_kind,
+                    &action.address.resource,
+                    &action.address.action,
+                ),
                 &action.contract.need(),
             );
             // What a window shows is the actor's ordinary answer in the record's workspace: an
@@ -508,7 +512,7 @@ async fn an_agent_is_decided_by_its_own_role_whatever_the_window_said_for_its_vi
                 (surface, action)
             };
             let call = |fixture: &DurableFixture,
-                        offered: (PublishedSurface, PublishedAction),
+                        offered: (PublishedSurface, ActionDescriptor),
                         actor: &BrokerActor| {
                 fixture.state.dispatch_invocation_from_offered_owned(
                     71,

@@ -1,7 +1,7 @@
 //! Revision-bound invocation through the original certified channel.
 use super::{
-    AppBrokerState, BrokerActor, DIRECTORY_MAX_QUERY_REVISION_BYTES, Duration,
-    LocalActionDirectoryRegistry, PrivateWorkerRegistration, PublishedAction, PublishedSurface, Rc,
+    ActionDescriptor, AppBrokerState, BrokerActor, DIRECTORY_MAX_QUERY_REVISION_BYTES, Duration,
+    LocalActionDirectoryRegistry, PrivateWorkerRegistration, PublishedSurface, Rc,
     RegisteredActionDirectory, published_directory_action, validate_directory_identifier,
 };
 
@@ -14,7 +14,7 @@ struct CapturedResolution {
 
 pub(super) struct ResolvedOffer {
     pub(super) registered: RegisteredActionDirectory,
-    published: PublishedAction,
+    published: ActionDescriptor,
     worker: Option<PrivateWorkerRegistration>,
     _permit: tokio::sync::OwnedSemaphorePermit,
 }
@@ -65,7 +65,7 @@ impl ResolvedOffer {
             peer,
         )
     }
-    pub(super) fn offered(&self, peer_id: u64) -> (PublishedSurface, PublishedAction) {
+    pub(super) fn offered(&self, peer_id: u64) -> (PublishedSurface, ActionDescriptor) {
         (
             PublishedSurface {
                 peer_id,

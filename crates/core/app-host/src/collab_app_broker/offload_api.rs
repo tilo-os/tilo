@@ -49,7 +49,7 @@ impl AppBrokerState {
     pub(super) fn offload_request(
         &self,
         (workspace, app_id): (&str, &str),
-        action: &runtime_collab::ExportedAction,
+        action: &runtime_collab::ActionDescriptor,
         invocation: InvokeRequest,
     ) -> Option<(Arc<dyn ActionOffload>, OffloadRequest, InvokeRequest)> {
         let offload = action.contract.offload.clone()?;
@@ -72,7 +72,10 @@ impl AppBrokerState {
             OffloadRequest {
                 workspace: workspace.to_owned(),
                 app_id: app_id.to_owned(),
-                address: tilo_actions::ActionAddress::new(&action.resource, &action.action),
+                address: tilo_actions::ActionAddress::new(
+                    &action.address.resource,
+                    &action.address.action,
+                ),
                 offload,
                 inputs,
             },

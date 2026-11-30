@@ -150,7 +150,7 @@ mod https_completion {
             invocation: tilo_actions::InvocationId(invocation),
             target: tilo_actions::remote::RemoteActionTarget {
                 provider: peer.to_string(),
-                address: tilo_actions::ActionAddress::new(descriptor.resource, action),
+                address: tilo_actions::ActionAddress::new(descriptor.address.resource, action),
             },
             argument: tilo_actions::remote::InvokeArgument::Json(argument),
             context: None,
@@ -214,14 +214,14 @@ mod https_completion {
                 .borrow()
                 .row();
             let descriptor = descriptor("submit-report");
-            row.action = Some(descriptor.action.clone());
+            row.action = Some(descriptor.address.action.clone());
             row.visibility
                 .as_mut()
                 .unwrap()
                 .action
-                .clone_from(&descriptor.action);
+                .clone_from(&descriptor.address.action);
             row.visibility.as_mut().unwrap().contract = descriptor.contract.clone();
-            row.visibility.as_mut().unwrap().governing_kind = Some(descriptor.operation_kind);
+            row.visibility.as_mut().unwrap().governing_kind = Some(descriptor.kind);
             row.descriptor = Some(descriptor);
             Box::pin(std::future::ready(Ok(
                 runtime_collab::ActionDirectoryResolution::Found {

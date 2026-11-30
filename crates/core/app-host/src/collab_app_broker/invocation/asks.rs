@@ -70,7 +70,7 @@ fn phrase_take(phrase: &str) -> Take {
 /// answers an ask that hides what the call would do; withheld whole where the action shows a
 /// secret.
 fn shown_facts(
-    action: &PublishedAction,
+    action: &ActionDescriptor,
     argument: Option<&str>,
 ) -> Vec<tilo_actions::remote::asked::Fact> {
     use tilo_actions::remote::asked::{Fact, ShownAs};
@@ -83,7 +83,7 @@ fn shown_facts(
         Ok(arguments) => arguments,
         Err(error) => {
             tracing::warn!(
-                action = %action.action,
+                action = %action.address.action,
                 %error,
                 "a call's arguments do not read as its action declares; its ask shows them as carried"
             );
@@ -139,7 +139,7 @@ fn shown_facts(
 /// names the person reads ([`tilo_actions::ActionContract::shows`]), where it names any, and
 /// what they type where they answer it (a site's user name and password), which reaches the
 /// action with their approve and never as an argument.
-fn shown_on_ask(action: &PublishedAction, argument: Option<&str>, facts: &mut AskedFacts) {
+fn shown_on_ask(action: &ActionDescriptor, argument: Option<&str>, facts: &mut AskedFacts) {
     let declared = shown_facts(action, argument);
     if !declared.is_empty() {
         facts.facts = declared;
@@ -151,7 +151,7 @@ fn shown_on_ask(action: &PublishedAction, argument: Option<&str>, facts: &mut As
 /// under `policy`: who asks, what it acts on, what the call shows and what they type to answer.
 pub(crate) fn asked_facts(
     caller: Option<&tilo_actions::remote::Caller>,
-    action: &PublishedAction,
+    action: &ActionDescriptor,
     policy: &tilo_actions::ConfirmationPolicy,
     argument: Option<&str>,
     effects: &[tilo_actions::remote::asked::DeclaredEffect],
@@ -165,7 +165,7 @@ pub(crate) fn asked_facts(
     // person reads of it, and the fields they may change before they answer.
     let mut facts = super::super::approval::described(
         facts,
-        action.descriptor(tilo_actions::ExecutionLocus::default()),
+        action.clone(),
         &tilo_actions::remote::InvokeArgument::from_slot(argument),
     );
     facts.effects = effects.to_vec();
@@ -205,12 +205,12 @@ impl AppBrokerState {
     pub(super) fn asks_first(
         &self,
         peer_id: u64,
-        offered: &(PublishedSurface, PublishedAction),
+        offered: &(PublishedSurface, ActionDescriptor),
         inputs: &Asking<'_>,
         asks: bool,
     ) -> Result<bool, Refusal> {
         let (surface, action) = offered;
-        let store = requires_store_approval(&surface.app_id, &action.action);
+        let store = requires_store_approval(&surface.app_id, &action.address.action);
         let policy = action.contract.confirmation_for_argument(inputs.argument);
         let asks = asks || inputs.request.is_some_and(|request| request.asks);
         if !asks && !store && matches!(policy, tilo_actions::ConfirmationPolicy::None) {
@@ -236,7 +236,10 @@ impl AppBrokerState {
                 || surface.app_id.clone(),
                 |request| request.target.provider.clone(),
             ),
-            address: tilo_actions::ActionAddress::new(&action.resource, &action.action),
+            address: tilo_actions::ActionAddress::new(
+                &action.address.resource,
+                &action.address.action,
+            ),
         };
         let effects = inputs.caller.map_or_else(Vec::new, |caller| {
             self.worded_effects(
@@ -302,7 +305,7 @@ impl AppBrokerState {
     fn confirmation_grant_answers(
         &self,
         peer_id: u64,
-        (surface, action): &(PublishedSurface, PublishedAction),
+        (surface, action): &(PublishedSurface, ActionDescriptor),
         inputs: &Asking<'_>,
         token: &str,
     ) -> Result<(), Refusal> {
@@ -312,12 +315,12 @@ impl AppBrokerState {
             .map_err(|_| "the confirmation registry is unavailable")?
             .remove(token)
             .ok_or("the confirmation token is unknown or already used")?;
-        let mismatched = (requires_store_approval(&surface.app_id, &action.action)
+        let mismatched = (requires_store_approval(&surface.app_id, &action.address.action)
             && !grant.person_approved)
             || grant.expires < tilo_clock::now()
             || grant.peer_id != peer_id
-            || grant.resource != action.resource
-            || grant.action != action.action
+            || grant.resource != action.address.resource
+            || grant.action != action.address.action
             || grant.argument_digest != argument_digest(inputs.argument)
             || grant.actor != *inputs.actor.actor();
         if mismatched {
@@ -335,20 +338,20 @@ mod tests {
     use tilo_actions::remote::asked::{Shown, ShownAs};
 
     /// The Browser's `sign_in` on a page, as its declaration publishes it.
-    fn sign_in() -> PublishedAction {
-        PublishedAction {
+    fn sign_in() -> ActionDescriptor {
+        ActionDescriptor {
             did: None,
             state: tilo_actions::ActionState::default(),
             semantic_identity: None,
-            resource: "tl:so.tilo.browser:page-1".into(),
-            action: "sign_in".into(),
+            address: tilo_actions::ActionAddress::new("tl:so.tilo.browser:page-1", "sign_in"),
             resource_kind: "Page".into(),
             resource_label: "Page".into(),
             action_label: "Sign in to the site".into(),
             keywords: Vec::new(),
             icon: None,
             description: None,
-            operation_kind: tilo_actions::OperationKind::Effect,
+            locus: tilo_actions::ExecutionLocus::ClientLocal,
+            kind: tilo_actions::OperationKind::Effect,
             params: Vec::new(),
             contract: tilo_actions::ActionContract {
                 kind: tilo_actions::ActionKind::Outside,
@@ -373,7 +376,7 @@ mod tests {
                 ],
                 ..Default::default()
             },
-            input: PublishedInput::None,
+            input: InputSpec::None,
             view: None,
         }
     }
@@ -426,13 +429,16 @@ mod tests {
             live: true,
         };
         let actor = BrokerActor::person("ada");
-        let decide = |action: &PublishedAction, asks: bool| {
+        let decide = |action: &ActionDescriptor, asks: bool| {
             let request = tilo_actions::remote::InvokeRequest {
                 asks,
                 ..tilo_actions::remote::InvokeRequest::plain(
                     tilo_actions::remote::RemoteActionTarget {
                         provider: "so.tilo.browser".into(),
-                        address: tilo_actions::ActionAddress::new(&action.resource, &action.action),
+                        address: tilo_actions::ActionAddress::new(
+                            &action.address.resource,
+                            &action.address.action,
+                        ),
                     },
                     serde_json::Map::new(),
                 )
@@ -525,7 +531,7 @@ mod tests {
     #[test]
     fn an_unreadable_argument_is_shown_as_carried_and_a_secret_withheld() {
         let argument = format!("{}{}", tilo_actions::ARGUMENTS_JSON_PREFIX, "site=intranet");
-        let shown = |action: &PublishedAction| -> Vec<(String, String)> {
+        let shown = |action: &ActionDescriptor| -> Vec<(String, String)> {
             shown_facts(action, Some(&argument))
                 .into_iter()
                 .map(|fact| (fact.label, fact.value))

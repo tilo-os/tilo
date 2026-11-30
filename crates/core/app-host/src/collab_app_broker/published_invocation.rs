@@ -1,7 +1,7 @@
 //! Original invocation ownership, minted only by dispatch and an actual private worker.
 use super::{
-    AdmittedJoinIdentity, AppBrokerState, Arc, CrdtRoute, PrivateWorkerRegistration,
-    PublishedAction, VerifiedActionCaller, Weak,
+    ActionDescriptor, AdmittedJoinIdentity, AppBrokerState, Arc, CrdtRoute,
+    PrivateWorkerRegistration, VerifiedActionCaller, Weak,
 };
 /// What the daemon delivered to the app for one admitted invocation. It is
 /// built only from what admission decided, never from a caller's envelope.
@@ -274,7 +274,7 @@ impl OriginalInvocationData {
     pub(super) fn capture(
         request: InvocationRequest,
         route: CrdtRoute,
-        offered: &PublishedAction,
+        offered: &ActionDescriptor,
         caller: Option<InvocationCaller>,
         time: Option<crate::policy_clock::PolicyTime>,
         execution: Option<tilo_actions::remote::ExecutionLease>,
@@ -282,7 +282,7 @@ impl OriginalInvocationData {
         Some(Arc::new(Self {
             request,
             route,
-            kind: offered.operation_kind,
+            kind: offered.kind,
             contract: offered.contract.clone(),
             resource_identity: offered.semantic_identity.clone(),
             resource_kind: offered.resource_kind.clone(),

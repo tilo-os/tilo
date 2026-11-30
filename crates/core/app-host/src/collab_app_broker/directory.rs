@@ -721,8 +721,8 @@ pub(super) fn directory_row_question(
     match (&row.action, &row.descriptor) {
         (Some(action), Some(descriptor)) => {
             validate_directory_identifier(action, "action", DIRECTORY_MAX_IDENTIFIER_BYTES, true)?;
-            if descriptor.resource != row.resource
-                || descriptor.action != *action
+            if descriptor.address.resource != row.resource
+                || descriptor.address.action != *action
                 || descriptor.resource_kind != row.resource_kind
                 || descriptor.resource_label != row.resource_label
                 || row.has_children
@@ -731,7 +731,7 @@ pub(super) fn directory_row_question(
                         || visibility.contract != descriptor.contract
                         || visibility
                             .governing_kind
-                            .is_some_and(|kind| kind != descriptor.operation_kind)
+                            .is_some_and(|kind| kind != descriptor.kind)
                 })
             {
                 return Err(BrokerError::failed(
@@ -757,8 +757,8 @@ pub(super) fn directory_row_question(
                 ));
             }
             match &descriptor.input {
-                runtime_collab::ExportedInput::None => {}
-                runtime_collab::ExportedInput::Text {
+                runtime_collab::InputSpec::None => {}
+                runtime_collab::InputSpec::Text {
                     prompt,
                     placeholder,
                     ..
@@ -785,7 +785,7 @@ pub(super) fn directory_row_question(
                 &row.resource,
                 action,
                 &descriptor.contract,
-                Some(descriptor.operation_kind),
+                Some(descriptor.kind),
             ))
         }
         (None, None) => {
@@ -897,7 +897,7 @@ pub(super) fn filter_directory_page(
 /// an action row: containers are discoverable but never invokable.
 pub(super) fn published_directory_action(
     row: &runtime_collab::ActionDirectoryRow,
-) -> Result<PublishedAction, BrokerError> {
+) -> Result<ActionDescriptor, BrokerError> {
     let action = row
         .action
         .as_deref()
@@ -906,7 +906,7 @@ pub(super) fn published_directory_action(
         .descriptor
         .as_ref()
         .ok_or_else(|| BrokerError::failed("directory action has no descriptor".into()))?;
-    if descriptor.resource != row.resource || descriptor.action != action {
+    if descriptor.address.resource != row.resource || descriptor.address.action != action {
         return Err(BrokerError::failed(
             "directory descriptor address changed during conversion".into(),
         ));
@@ -920,7 +920,11 @@ pub(super) fn published_directory_action(
             "invalid directory resource semantic identity".into(),
         ));
     }
-    Ok(descriptor.clone())
+    let mut action = descriptor.clone();
+    // Where it runs is not the app's to claim: an action it publishes runs
+    // where its invoker does.
+    action.locus = tilo_actions::ExecutionLocus::ClientLocal;
+    Ok(action)
 }
 
 impl AppBrokerState {

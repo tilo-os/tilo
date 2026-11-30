@@ -382,13 +382,8 @@ pub fn learn_labels(resources: &[tilo_actions::ResourceSpec]) {
 /// Remember the words of the actions `app` publishes, as a reader that words other apps' changes
 /// (the session's History of a workspace) hears them from the apps: each action's label and what
 /// the app says it did.
-pub fn learn_published(app: &str, actions: &[tilo_actions::published::PublishedAction]) {
+pub fn learn_published(app: &str, actions: &[tilo_actions::ActionDescriptor]) {
     ACTION_LABELS.with(|labels| labels.borrow_mut().learn_published(app, actions));
-}
-
-/// Remember the words of the actions `app` offers, as the device's catalogue describes them.
-pub fn learn_described(app: &str, actions: &[tilo_actions::ActionDescriptor]) {
-    ACTION_LABELS.with(|labels| labels.borrow_mut().learn_described(app, actions));
 }
 
 /// Remember the words of the actions the record type `R` declares, for a reader that holds such

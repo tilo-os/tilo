@@ -431,11 +431,10 @@ async fn a_certified_invocations_edits_are_admitted_for_its_caller() {
 
             // Its edits are admitted as the agent: what the grants allow,
             // and not what one denies.
-            let action = |action: &str| PublishedAction {
+            let action = |action: &str| ActionDescriptor {
                 did: None,
                 semantic_identity: None,
-                resource: "document-1:body".into(),
-                action: action.into(),
+                address: tilo_actions::ActionAddress::new("document-1:body", action),
                 resource_kind: "document".into(),
                 resource_label: "Document".into(),
                 action_label: action.into(),
@@ -443,10 +442,11 @@ async fn a_certified_invocations_edits_are_admitted_for_its_caller() {
                 icon: None,
                 description: None,
                 state: tilo_actions::ActionState::default(),
-                operation_kind: tilo_actions::OperationKind::Effect,
+                locus: tilo_actions::ExecutionLocus::ClientLocal,
+                kind: tilo_actions::OperationKind::Effect,
                 params: Vec::new(),
                 contract: tilo_actions::ActionContract::default(),
-                input: PublishedInput::None,
+                input: InputSpec::None,
                 view: None,
             };
             rig.state

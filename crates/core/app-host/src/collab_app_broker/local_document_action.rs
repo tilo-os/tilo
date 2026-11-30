@@ -1,8 +1,8 @@
 //! Authenticated SDK admission only; deliberately no application delivery.
 use super::{
-    AdmissionProvenance, AdmittedJoinIdentity, AppBrokerState, CrdtRoute, InvocationCaller,
-    InvocationInputs, InvocationJournal, InvocationKey, InvocationOwner, JoinedChannel,
-    PublishedAction, Rc, admission_request_digest,
+    ActionDescriptor, AdmissionProvenance, AdmittedJoinIdentity, AppBrokerState, CrdtRoute,
+    InvocationCaller, InvocationInputs, InvocationJournal, InvocationKey, InvocationOwner,
+    JoinedChannel, Rc, admission_request_digest,
 };
 use crate::BrokerError;
 use crate::local_document_action;
@@ -245,12 +245,10 @@ fn observation(
 
 fn validate_report_offer(
     request: &LocalDocumentActionReport,
-    action: &PublishedAction,
+    action: &ActionDescriptor,
 ) -> Result<(), String> {
-    if !action
-        .operation_kind
-        .reports_a_change(action.contract.need().kind)
-        || (action.operation_kind != tilo_actions::OperationKind::Document
+    if !action.kind.reports_a_change(action.contract.need().kind)
+        || (action.kind != tilo_actions::OperationKind::Document
             && !request.mutation_hashes.is_empty())
     {
         return Err(

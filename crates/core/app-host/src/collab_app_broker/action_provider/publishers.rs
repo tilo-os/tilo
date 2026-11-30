@@ -31,9 +31,10 @@ impl AppBrokerState {
             .filter(|surface| surface.app_id == app_id && surface.route.cluster_id == workspace)
             .flat_map(|surface| surface.actions)
             .any(|action| {
-                action.action == address.action
-                    && tilo_actions::selection::logical_resource_id(&action.resource) == logical
-                    && action.operation_kind == tilo_actions::OperationKind::View
+                action.address.action == address.action
+                    && tilo_actions::selection::logical_resource_id(&action.address.resource)
+                        == logical
+                    && action.kind == tilo_actions::OperationKind::View
             })
     }
 }

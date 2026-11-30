@@ -1,98 +1,15 @@
-//! What an application publishes of its actions: the inert, typed shape one
-//! action has on the wire, and what its invocation must carry.
+//! What an application publishes of its actions: its catalogue entries, what
+//! an app offers while it is closed, and the fields a resource's own actions
+//! carry.
 //!
-//! One shape holds an action: the application builds it from its typed
-//! [`ActionDescriptor`](crate::ActionDescriptor), the wire carries it as this,
-//! and the broker admits it as this.
+//! An action is one shape everywhere: the app surveys it into an
+//! [`ActionDescriptor`](crate::ActionDescriptor), the wire carries that
+//! shape, and the broker admits it as that.
 
 use crate::{
     ActionAddress, ActionContract, ActionDescriptor, ActionParam, Collects, ExecutionLocus,
-    InputSpec, OperationKind, ResourceSemanticIdentity, ResourceViewDescriptor,
+    InputSpec, OperationKind, ResourceSemanticIdentity,
 };
-
-/// What one published action's invocation must carry: the transport-side
-/// twin of [`InputSpec`], which says what kind of text it collects.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum PublishedInput {
-    None,
-    Text {
-        prompt: String,
-        placeholder: String,
-        /// Whether that text names content already in this machine's store
-        /// rather than words somebody says.
-        wants_content: bool,
-    },
-}
-
-impl From<&InputSpec> for PublishedInput {
-    fn from(input: &InputSpec) -> Self {
-        match input {
-            InputSpec::None => Self::None,
-            InputSpec::Text {
-                prompt,
-                placeholder,
-                collects,
-            } => Self::Text {
-                prompt: prompt.clone(),
-                placeholder: placeholder.clone(),
-                wants_content: *collects == Collects::Content,
-            },
-        }
-    }
-}
-
-impl From<&PublishedInput> for InputSpec {
-    fn from(input: &PublishedInput) -> Self {
-        match input {
-            PublishedInput::None => Self::None,
-            PublishedInput::Text {
-                prompt,
-                placeholder,
-                wants_content,
-            } => Self::Text {
-                prompt: prompt.clone(),
-                placeholder: placeholder.clone(),
-                collects: if *wants_content {
-                    Collects::Content
-                } else {
-                    Collects::Words
-                },
-            },
-        }
-    }
-}
-
-/// One inert operation an application publishes, without execution authority.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct PublishedAction {
-    pub resource: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub semantic_identity: Option<ResourceSemanticIdentity>,
-    pub action: String,
-    pub resource_kind: String,
-    pub resource_label: String,
-    pub action_label: String,
-    /// The other words people use for the action, published with its label.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub keywords: Vec<String>,
-    /// What the action did, said after who did it, published with its label.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub did: Option<String>,
-    /// The action's own picture, by its Lucide name, published with its label.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub icon: Option<String>,
-    pub description: Option<String>,
-    /// What the action's row shows of the state it acts on.
-    #[serde(default, skip_serializing_if = "crate::ActionState::is_empty")]
-    pub state: crate::ActionState,
-    pub operation_kind: OperationKind,
-    /// The canonical typed parameter descriptors.
-    pub params: Vec<ActionParam>,
-    /// The complete safety/lifecycle/result contract.
-    pub contract: ActionContract,
-    pub view: Option<ResourceViewDescriptor>,
-    pub input: PublishedInput,
-}
 
 /// One action an app offers while it is closed, as its manifest's `[[offers]]` declare it:
 /// what the app's code publishes on an empty document, written there by `tilolang surface`.
@@ -142,7 +59,7 @@ impl OfferParam<'_> {
     }
 }
 
-impl PublishedAction {
+impl ActionDescriptor {
     /// What `offer` of the app called `app_name` publishes, as offered while the app is closed.
     #[must_use]
     pub fn offered(offer: &Offer<'_>, app_name: &str) -> Self {
@@ -166,9 +83,8 @@ impl PublishedAction {
             })
             .collect();
         Self {
-            resource: offer.resource.to_owned(),
+            address: ActionAddress::new(offer.resource, offer.action),
             semantic_identity: None,
-            action: offer.action.to_owned(),
             resource_kind: offer.resource_kind.to_owned(),
             resource_label: app_name.to_owned(),
             action_label: offer.label.to_owned(),
@@ -181,14 +97,15 @@ impl PublishedAction {
             icon: offer.icon.map(str::to_owned),
             description: offer.description.map(str::to_owned),
             state: crate::ActionState::default(),
-            operation_kind: offer.operation,
+            locus: ExecutionLocus::ClientLocal,
+            kind: offer.operation,
             input: if params.is_empty() {
-                PublishedInput::None
+                InputSpec::None
             } else {
-                PublishedInput::Text {
+                InputSpec::Text {
                     prompt: offer.label.to_owned(),
                     placeholder: String::new(),
-                    wants_content: false,
+                    collects: Collects::Words,
                 }
             },
             params,
@@ -213,66 +130,10 @@ impl PublishedAction {
         }) {
             return Err(format!(
                 "action `{}`/`{}`: invalid resource semantic identity",
-                self.resource, self.action
+                self.address.resource, self.address.action
             ));
         }
         Ok(())
-    }
-
-    /// The resource's own id, not the transport alias the window published
-    /// it under ([`ActionDescriptor::domain_resource`]).
-    #[must_use]
-    pub fn domain_resource(&self) -> &str {
-        match &self.semantic_identity {
-            Some(identity) if identity.is_valid() => identity.key.as_str(),
-            _ => self.resource.as_str(),
-        }
-    }
-
-    /// The typed descriptor this action publishes, run at `locus`: the wire
-    /// carries no locus of its own.
-    pub fn descriptor(&self, locus: ExecutionLocus) -> ActionDescriptor {
-        ActionDescriptor {
-            semantic_identity: self.semantic_identity.clone(),
-            address: ActionAddress::new(&self.resource, &self.action),
-            resource_kind: self.resource_kind.clone(),
-            resource_label: self.resource_label.clone(),
-            action_label: self.action_label.clone(),
-            keywords: self.keywords.clone(),
-            did: self.did.clone(),
-            icon: self.icon.clone(),
-            description: self.description.clone(),
-            state: self.state.clone(),
-            locus,
-            kind: self.operation_kind,
-            contract: self.contract.clone(),
-            input: (&self.input).into(),
-            params: self.params.clone(),
-            view: self.view.clone(),
-        }
-    }
-}
-
-impl From<&ActionDescriptor> for PublishedAction {
-    fn from(descriptor: &ActionDescriptor) -> Self {
-        Self {
-            resource: descriptor.address.resource.clone(),
-            semantic_identity: descriptor.semantic_identity.clone(),
-            action: descriptor.address.action.clone(),
-            resource_kind: descriptor.resource_kind.clone(),
-            resource_label: descriptor.resource_label.clone(),
-            action_label: descriptor.action_label.clone(),
-            keywords: descriptor.keywords.clone(),
-            did: descriptor.did.clone(),
-            icon: descriptor.icon.clone(),
-            description: descriptor.description.clone(),
-            state: descriptor.state.clone(),
-            operation_kind: descriptor.kind,
-            params: descriptor.params.clone(),
-            contract: descriptor.contract.clone(),
-            view: descriptor.view.clone(),
-            input: (&descriptor.input).into(),
-        }
     }
 }
 
@@ -341,7 +202,7 @@ fn unmark_label(text: &str, label: &str) -> String {
     out
 }
 
-impl PublishedAction {
+impl ActionDescriptor {
     /// The catalogue entry of this action, which every resource of its kind
     /// shares: everything but its resource's own fields, which a
     /// [`ResourceFields`] carries, with the resource's label in its words
@@ -357,7 +218,7 @@ impl PublishedAction {
     #[must_use]
     pub fn into_shape(mut self) -> Self {
         let label = std::mem::take(&mut self.resource_label);
-        self.resource.clear();
+        self.address.resource.clear();
         self.semantic_identity = None;
         self.resource_kind.clear();
         self.map_words(|text| mark_label(text, &label));
@@ -372,7 +233,7 @@ impl PublishedAction {
         let marked = |text: &str| text.contains(MARK);
         marked(&self.action_label)
             || self.description.as_deref().is_some_and(marked)
-            || matches!(&self.input, PublishedInput::Text { prompt, placeholder, .. }
+            || matches!(&self.input, InputSpec::Text { prompt, placeholder, .. }
                 if marked(prompt) || marked(placeholder))
             || self.params.iter().any(|param| marked(&param.description))
     }
@@ -382,7 +243,7 @@ impl PublishedAction {
     #[must_use]
     pub fn on_resource(&self, resource: &str, fields: &ResourceFields) -> Self {
         let mut action = Self {
-            resource: resource.to_owned(),
+            address: ActionAddress::new(resource, &self.address.action),
             semantic_identity: fields.semantic_identity.clone(),
             resource_kind: fields.resource_kind.clone(),
             resource_label: fields.resource_label.clone(),
@@ -399,7 +260,7 @@ impl PublishedAction {
         if let Some(description) = &mut self.description {
             *description = map(description);
         }
-        if let PublishedInput::Text {
+        if let InputSpec::Text {
             prompt,
             placeholder,
             ..

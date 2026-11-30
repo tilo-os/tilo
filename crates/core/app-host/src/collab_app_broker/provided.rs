@@ -291,7 +291,7 @@ impl AppBrokerState {
             if !Self::confirmed_as_asked(&policy, &descriptor, argument.as_deref(), None, false) {
                 return Err(ActionCallError::asks(super::invocation::asked_facts(
                     Some(caller),
-                    &runtime_collab::ExportedAction::from(&descriptor),
+                    &descriptor,
                     &descriptor
                         .contract
                         .confirmation_for_argument(argument.as_deref()),
