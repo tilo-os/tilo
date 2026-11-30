@@ -139,32 +139,32 @@
   "so.tilo.session activities.layer#apply": {
     "to": "so.tilo.session session.live#keep-off-bar",
     "description": "the live rows keep no fields of their own to edit: what the person decides of one (kept off the bar) is so.tilo.session session.live#keep-off-bar, and a live resource's own fields change by its type's actions",
-    "test": "crates/desktop/session/src/live_list.rs:526"
+    "test": "crates/desktop/session/tests/live_activities.rs::an_offline_devices_live_rows_go"
   },
   "so.tilo.session activities.layer#close": {
     "to": "so.tilo.session session.live#end-live",
     "description": "the end in a card's header",
-    "test": "crates/desktop/session/tests/session/activities.rs:233"
+    "test": "crates/desktop/session/tests/session/activities.rs::a_floating_timer_stands_in_the_corner_and_is_paused_and_ended_from_its_card"
   },
   "so.tilo.session activities.layer#collapse": {
     "to": "so.tilo.session session.live#fold-live",
     "description": "a card folded back into the bar's pill",
-    "test": "crates/desktop/session/tests/session/activities.rs:265"
+    "test": "crates/desktop/session/tests/session/activities.rs::the_pill_pulls_a_card_out_and_folds_it_back"
   },
   "so.tilo.session activities.layer#control": {
     "to": "so.tilo.session session.live#press-live",
     "description": "a control on a card",
-    "test": "crates/desktop/session/tests/session/activities.rs:287"
+    "test": "crates/desktop/session/tests/session/activities.rs::a_call_is_ended_and_a_recording_stopped_from_their_cards"
   },
   "so.tilo.session activities.layer#field-edit": {
     "to": "so.tilo.session session.live#keep-off-bar",
     "description": "the live rows keep no fields of their own to edit: what the person decides of one (kept off the bar) is so.tilo.session session.live#keep-off-bar, and a live resource's own fields change by its type's actions",
-    "test": "crates/desktop/session/src/live_list.rs:526"
+    "test": "crates/desktop/session/tests/live_activities.rs::an_offline_devices_live_rows_go"
   },
   "so.tilo.session activities.layer#group": {
     "to": "so.tilo.session session.live#keep-off-bar",
     "description": "the live rows keep no fields of their own to edit: what the person decides of one (kept off the bar) is so.tilo.session session.live#keep-off-bar, and a live resource's own fields change by its type's actions",
-    "test": "crates/desktop/session/src/live_list.rs:526"
+    "test": "crates/desktop/session/tests/live_activities.rs::an_offline_devices_live_rows_go"
   },
   "so.tilo.session activities.layer#open-link": {
     "to": "so.tilo.session tl.so.tilo.shell.Shell#open_item",
@@ -174,54 +174,54 @@
   "so.tilo.session activities.layer#outline": {
     "to": "so.tilo.session tl.so.tilo.shell.Shell#dock_cards",
     "description": "each card stands over the windows in the tilolang shell's corner column, at most three, in the corner the person chose",
-    "test": "crates/desktop/session/tests/session/activities.rs:308"
+    "test": "crates/desktop/session/tests/session/activities.rs::the_cards_dock_in_the_corner_the_person_chose_three_at_most"
   },
   "so.tilo.session activities.layer#render": {
     "to": "so.tilo.session session.live#expand-live",
     "description": "the tilolang shell draws each card from its live row, or holds the block an app draws its own card in",
-    "test": "crates/desktop/session/tests/hosted_windows.rs:311"
+    "test": "crates/desktop/session/tests/hosted_windows.rs::an_app_drawn_route_card_stands_where_the_shells_card_holds_it"
   },
   "so.tilo.session activities.layer#share-link": {
     "to": "so.tilo.session tl.so.tilo.shell#share-link",
     "description": "a live row is its resource (`tl:<app>:<id>`): its link is that resource's own",
-    "test": "crates/desktop/session/tests/live_activities.rs:144"
+    "test": "crates/lang/tilolang-service/tests/share.rs::every_resource_with_a_view_offers_its_link_and_the_host_mints_it"
   },
   "so.tilo.session notifications.banners#open": {
     "to": "so.tilo.session notifications.banners#open-banner",
-    "test": "crates/desktop/session/src/notifications/tests.rs:1666"
+    "test": "crates/desktop/session/src/notifications/tests.rs::a_banner_dismisses_and_opens_through_its_published_actions"
   },
   "so.tilo.session tilo.control#invoke": {
     "to": "tilo.invocations workspace.invocations#resolve",
     "description": "a question's cancel is its asked record's own resolve, declined",
-    "test": "crates/desktop/session/src/program_asks/tests.rs:402"
+    "test": "crates/desktop/session/src/program_asks/tests.rs::declining_refuses"
   },
   "so.tilo.settings settings.mcp-server#apply": {
     "to": "tilo.invocations workspace.invocations#resolve",
-    "test": "crates/core/remote-actions/tests/asked_resolve.rs:370"
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
   },
   "so.tilo.settings settings.mcp-server#field-edit": {
     "to": "tilo.invocations workspace.invocations#resolve",
-    "test": "crates/core/remote-actions/tests/asked_resolve.rs:370"
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
   },
   "so.tilo.settings settings.mcp-server#group": {
     "to": "tilo.invocations workspace.invocations#resolve",
-    "test": "crates/core/remote-actions/tests/asked_resolve.rs:370"
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
   },
   "so.tilo.settings settings.mcp-server#redo": {
     "to": "tilo.invocations workspace.invocations#resolve",
-    "test": "crates/core/remote-actions/tests/asked_resolve.rs:370"
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
   },
   "so.tilo.settings settings.mcp-server#set-accept-own-devices": {
     "to": "tilo.mcp-server mcp.server#stop",
-    "test": "crates/os/daemon/tests/language/agent_presence.rs:340"
+    "test": "crates/os/daemon/tests/language/agent_presence.rs::a_stopped_agent_is_cancelled_refused_and_goes_on"
   },
   "so.tilo.settings settings.mcp-server#set-act-without-asking": {
     "to": "tilo.invocations workspace.invocations#resolve",
-    "test": "crates/core/remote-actions/tests/asked_resolve.rs:370"
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
   },
   "so.tilo.settings settings.mcp-server#undo": {
     "to": "tilo.invocations workspace.invocations#resolve",
-    "test": "crates/core/remote-actions/tests/asked_resolve.rs:370"
+    "test": "crates/core/remote-actions/tests/asked_resolve.rs::a_choice_is_one_the_question_offers"
   },
   "so.tilo.tasks tasks.issues#activate-window": {
     "to": "so.tilo.tasks tl.so.tilo.tasks#activate-window",
@@ -529,135 +529,135 @@
   },
   "so.tilo.tube tube.library#open-creator": {
     "to": "so.tilo.tube tl.so.tilo.tube.Channel#open",
-    "test": "crates/desktop/session/tests/youtube_client.rs:57"
+    "test": "crates/desktop/session/tests/youtube_client.rs::youtube_videos_of_a_creator_places_the_channel_and_its_page_draws"
   },
   "so.tilo.tube tube.library#open-playlist": {
     "to": "so.tilo.tube tl.so.tilo.tube.Playlist#open",
-    "test": "crates/desktop/session/tests/youtube_client.rs:225"
+    "test": "crates/desktop/session/tests/youtube_client.rs::the_clients_history_and_playlist_actions_run_by_their_published_addresses"
   },
   "so.tilo.tube tube.library#open-video": {
     "to": "so.tilo.tube tl.so.tilo.tube.Video#open",
-    "test": "crates/desktop/session/tests/youtube_client.rs:145"
+    "test": "crates/desktop/session/tests/youtube_client.rs::the_watch_history_is_published_and_a_video_it_names_opens"
   },
   "so.tilo.tube tube.library#search": {
     "to": "so.tilo.tube tl.so.tilo.tube.YouTube#search",
-    "test": "crates/integrations/tilolang-youtube/tests/origin.rs:209"
+    "test": "crates/lang/tilolang-tilo/tests/tube.rs::the_search_asks_youtube_with_its_length_and_date"
   },
   "so.tilo.tube tube.library#seek": {
     "to": "so.tilo.playback tl.so.tilo.playback.Playback#seek",
-    "test": "crates/lang/tilolang-tilo/tests/tube.rs:530"
+    "test": "crates/lang/tilolang-tilo/tests/tube.rs::playing_a_video_is_the_shared_session_and_the_player_moves_it"
   },
   "so.tilo.tube tube.library#toggle-playback": {
     "to": "so.tilo.playback tl.so.tilo.playback.Playback#set_playing",
-    "test": "crates/lang/tilolang-tilo/tests/tube.rs:540"
+    "test": "crates/lang/tilolang-tilo/tests/tube.rs::playing_a_video_is_the_shared_session_and_the_player_moves_it"
   },
   "so.tilo.tube tube.watch-history#clear": {
     "to": "so.tilo.tube tl.so.tilo.tube.YouTube#delete_history",
-    "test": "crates/desktop/session/tests/youtube_client.rs:225"
+    "test": "crates/desktop/session/tests/youtube_client.rs::the_clients_history_and_playlist_actions_run_by_their_published_addresses"
   },
   "so.tilo.tube tube.watch-history#forget": {
     "to": "so.tilo.tube tl.so.tilo.tube.Video#forget",
-    "test": "crates/desktop/session/tests/youtube_client.rs:225"
+    "test": "crates/desktop/session/tests/youtube_client.rs::the_clients_history_and_playlist_actions_run_by_their_published_addresses"
   },
   "so.tilo.tube tube.watch-history#progress": {
     "to": "so.tilo.tube tl.so.tilo.tube.Video#progress",
-    "test": "crates/desktop/session/tests/youtube_client.rs:225"
+    "test": "crates/desktop/session/tests/youtube_client.rs::the_clients_history_and_playlist_actions_run_by_their_published_addresses"
   },
   "so.tilo.settings settings.*#field-edit": {
     "to": "so.tilo.settings.sections settings/appearance#set-mode",
-    "test": "crates/desktop/settings-sections/src/service/tests.rs:268"
+    "test": "crates/desktop/settings-sections/src/service/tests.rs::a_change_is_a_step_the_person_takes_back_through_the_section"
   },
   "so.tilo.settings settings.*#apply": {
     "to": "so.tilo.settings.sections settings/appearance#set-mode",
-    "test": "crates/desktop/settings-sections/src/service/tests.rs:268"
+    "test": "crates/desktop/settings-sections/src/service/tests.rs::a_change_is_a_step_the_person_takes_back_through_the_section"
   },
   "so.tilo.settings settings.*#group": {
     "to": "so.tilo.settings.sections settings/appearance#set-mode",
-    "test": "crates/desktop/settings-sections/src/service/tests.rs:268"
+    "test": "crates/desktop/settings-sections/src/service/tests.rs::a_change_is_a_step_the_person_takes_back_through_the_section"
   },
   "so.tilo.settings settings.display-placement#arrange-displays": {
     "to": "so.tilo.settings.sections settings/display-person#place-display",
-    "test": "crates/desktop/settings-sections/src/workspace_tests.rs:261"
+    "test": "crates/desktop/settings-sections/src/desktop.rs::a_display_is_placed_by_its_own_action"
   },
   "so.tilo.remote remote.connection-list#show-connections": {
     "to": "so.tilo.remote tl.so.tilo.remote.Remote#window",
     "description": "the window of the workspace's connections",
-    "test": "crates/lang/tilolang-tilo/tests/remote.rs:353"
+    "test": "crates/lang/tilolang-tilo/tests/remote.rs::remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move"
   },
   "so.tilo.remote remote.connection-list#new": {
     "to": "so.tilo.remote tl.so.tilo.remote.Remote#window",
     "description": "the window's New connection entry (`on show new`), which opens the form",
-    "test": "crates/lang/tilolang-tilo/tests/remote.rs:353"
+    "test": "crates/lang/tilolang-tilo/tests/remote.rs::remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move"
   },
   "so.tilo.remote remote.connection-list#add-connection": {
     "to": "so.tilo.remote tl.so.tilo.remote.Remote#add_connection",
-    "test": "crates/lang/tilolang-tilo/tests/remote.rs:361"
+    "test": "crates/lang/tilolang-tilo/tests/remote.rs::remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move"
   },
   "so.tilo.remote remote.connection-list#delete-connection": {
     "to": "so.tilo.remote tl.so.tilo.remote.Remote#delete_connection",
-    "test": "crates/lang/tilolang-tilo/tests/remote.rs:650"
+    "test": "crates/lang/tilolang-tilo/tests/remote.rs::remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move"
   },
   "so.tilo.remote remote.connection-list#mark-used": {
     "to": "so.tilo.remote tl.so.tilo.remote.Connection#mark_used",
-    "test": "crates/lang/tilolang-tilo/tests/remote.rs:423"
+    "test": "crates/lang/tilolang-tilo/tests/remote.rs::remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move"
   },
   "so.tilo.remote remote.connection-list#type": {
     "to": "so.tilo.remote tl.so.tilo.remote.Connection#change_connection",
     "description": "a field typed into the form is written through it, only what changed",
-    "test": "crates/lang/tilolang-tilo/tests/remote.rs:423"
+    "test": "crates/lang/tilolang-tilo/tests/remote.rs::remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move"
   },
   "so.tilo.remote remote.connection#edit-connection": {
     "to": "so.tilo.remote tl.so.tilo.remote.Connection#change_connection",
     "description": "the form the row's Edit connection opens saves through it",
-    "test": "crates/lang/tilolang-tilo/tests/remote.rs:423"
+    "test": "crates/lang/tilolang-tilo/tests/remote.rs::remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move"
   },
   "so.tilo.remote remote.connection#connect": {
     "to": "so.tilo.remote tl.so.tilo.remote.Connection#connect",
-    "test": "crates/lang/tilolang-tilo/tests/remote.rs:491"
+    "test": "crates/lang/tilolang-tilo/tests/remote.rs::remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move"
   },
   "so.tilo.remote remote.session#disconnect": {
     "to": "so.tilo.remote tl.so.tilo.remote.Connection#disconnect",
-    "test": "crates/lang/tilolang-tilo/tests/remote.rs:491"
+    "test": "crates/lang/tilolang-tilo/tests/remote.rs::remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move"
   },
   "so.tilo.remote remote.effect#send-text": {
     "to": "so.tilo.remote tl.so.tilo.remote.Connection#send_text",
-    "test": "crates/lang/tilolang-tilo/tests/remote.rs:491"
+    "test": "crates/lang/tilolang-tilo/tests/remote.rs::remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move"
   },
   "so.tilo.remote remote.session#put-file": {
     "to": "so.tilo.remote tl.so.tilo.remote.Connection#put_file",
     "description": "the copy itself is the engine's, tested in crates/engines/tilo-remote",
-    "test": "crates/lang/tilolang-tilo/tests/remote.rs:491"
+    "test": "crates/lang/tilolang-tilo/tests/remote.rs::remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move"
   },
   "so.tilo.remote remote.session#fetch-file": {
     "to": "so.tilo.remote tl.so.tilo.remote.Connection#fetch_file",
     "description": "the copy itself is the engine's, tested in crates/engines/tilo-remote",
-    "test": "crates/lang/tilolang-tilo/tests/remote.rs:491"
+    "test": "crates/lang/tilolang-tilo/tests/remote.rs::remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move"
   },
   "so.tilo.remote remote.session#trust-host-key": {
     "to": "so.tilo.remote tl.so.tilo.remote.Connection#trust_host_key",
-    "test": "crates/lang/tilolang-tilo/tests/remote.rs:541"
+    "test": "crates/lang/tilolang-tilo/tests/remote.rs::remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move"
   },
   "so.tilo.remote remote.session#forget-host-key": {
     "to": "so.tilo.remote tl.so.tilo.remote.Connection#forget_host_key",
-    "test": "crates/lang/tilolang-tilo/tests/remote.rs:541"
+    "test": "crates/lang/tilolang-tilo/tests/remote.rs::remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move"
   },
   "so.tilo.session keyboard.on-screen#set-visible": {
     "to": "so.tilo.session keyboard#set-visible",
-    "test": "crates/desktop/session/src/keyboard.rs:695"
+    "test": "crates/desktop/session/tests/session/keyboard.rs::the_keyboard_shows_and_hides_by_its_published_action"
   },
   "so.tilo.session keyboard.on-screen#type": {
     "to": "so.tilo.session keyboard#type-text",
-    "test": "crates/desktop/session/src/keyboard.rs:794"
+    "test": "crates/desktop/session/src/keyboard.rs::the_keyboards_actions_and_the_persons_word_are_kept_for_the_session"
   },
   "so.tilo.osk osk.keyboard#set-layout": {
     "to": "so.tilo.settings.sections settings/apps/so.tilo.osk#set-layouts",
     "description": "the letter layouts the keyboard switches between and the one it types with, in the person's settings",
-    "test": "crates/desktop/settings-sections/src/osk.rs:321"
+    "test": "crates/desktop/settings-sections/src/osk.rs::choices_it_cannot_draw_are_refused"
   },
   "so.tilo.osk osk.keyboard#set-size": {
     "to": "so.tilo.settings.sections settings/apps/so.tilo.osk#set-size",
     "description": "the keyboard's key size, in the person's settings",
-    "test": "crates/desktop/settings-sections/src/osk.rs:321"
+    "test": "crates/desktop/settings-sections/src/osk.rs::choices_it_cannot_draw_are_refused"
   },
   "so.tilo.osk osk.keyboard#set-suggestions": {
     "to": "so.tilo.settings.sections settings/apps/so.tilo.osk#set-suggestions",
@@ -667,32 +667,32 @@
   "so.tilo.osk osk.keyboard#set-autocorrect": {
     "to": "so.tilo.settings.sections settings/apps/so.tilo.osk#set-autocorrect",
     "description": "whether the keyboard corrects words, in the person's settings",
-    "test": "crates/desktop/settings-sections/src/osk.rs:321"
+    "test": "crates/desktop/settings-sections/src/osk.rs::choices_it_cannot_draw_are_refused"
   },
   "so.tilo.osk osk.keyboard#set-typing-language": {
     "to": "so.tilo.settings.sections settings/apps/so.tilo.osk#set-typing-language",
     "description": "the language the keyboard reads words in, in the person's settings",
-    "test": "crates/desktop/settings-sections/src/osk.rs:321"
+    "test": "crates/desktop/settings-sections/src/osk.rs::choices_it_cannot_draw_are_refused"
   },
   "so.tilo.osk osk.keyboard#set-personalization": {
     "to": "so.tilo.settings.sections settings/apps/so.tilo.osk#set-personalization",
     "description": "whether the keyboard learns from typing; off forgets what it learned",
-    "test": "crates/desktop/settings-sections/src/osk.rs:360"
+    "test": "crates/desktop/settings-sections/src/osk.rs::what_typing_teaches_adds_up_and_is_forgotten"
   },
   "so.tilo.osk osk.keyboard#set-emoji-recents": {
     "to": "so.tilo.session keyboard#type-text",
     "description": "recent emoji are the system emoji picker's most-used row, which every picker shares, the keyboard's included; a pick is typed into the field",
-    "test": "crates/lang/tilolang-tilo/tests/chat_emoji.rs:195"
+    "test": "crates/desktop/session/src/keyboard.rs::the_keyboards_actions_and_the_persons_word_are_kept_for_the_session"
   },
   "so.tilo.osk osk.learned#learn": {
     "to": "so.tilo.settings.sections settings/apps/so.tilo.osk#learn",
     "description": "what typing teaches is kept in the person's keyboard settings, a word after another, as the keyboard commits it",
-    "test": "crates/desktop/settings-sections/src/osk.rs:360"
+    "test": "crates/desktop/settings-sections/src/osk.rs::what_typing_teaches_adds_up_and_is_forgotten"
   },
   "so.tilo.osk osk.learned#forget": {
     "to": "so.tilo.settings.sections settings/apps/so.tilo.osk#forget-learned",
     "description": "forgetting what typing taught, keeping the personalization choice",
-    "test": "crates/desktop/settings-sections/src/osk.rs:360"
+    "test": "crates/desktop/settings-sections/src/osk.rs::what_typing_teaches_adds_up_and_is_forgotten"
   },
   "so.tilo.terminal terminal.session#activate-window": {
     "to": "so.tilo.terminal tl.so.tilo.terminal#activate-window",
