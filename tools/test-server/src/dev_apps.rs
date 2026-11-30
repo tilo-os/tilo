@@ -69,8 +69,8 @@ fn runtime() -> &'static str {
 const PUBLISHER: &str = "publisher.json";
 
 /// The list a finished build ends with, in the build's own directory: a line for each app, the
-/// directory of `apps/tl` it was built from, its package id and its `.tapp`. A build that has it
-/// is whole.
+/// directory of `apps/tl` it was built from, its package id, its `.tapp`, and the manifest the
+/// build staged beside them, from the build's output. A build that has it is whole.
 const BUILT: &str = "apps";
 
 /// How long a build is kept once another takes its place: a build is made anew whenever the apps
@@ -290,6 +290,9 @@ fn revision(apps: &[&str]) -> String {
         }
     }
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    // The layout the build writes, so a directory an earlier one left is never read as this
+    // one's: a list of `.tapp`s that names no manifest beside them is not this build.
+    "apps-v1".hash(&mut hasher);
     let program = std::env::current_exe().expect("this test's program");
     let compiled = std::fs::metadata(&program).expect("this test's program reads");
     program.hash(&mut hasher);
@@ -394,17 +397,20 @@ fn build_into(dir: &Path, apps: &[&str]) {
                 .expect("a built .tapp is named")
                 .to_string_lossy()
                 .into_owned();
+            // The manifest stands in a directory of its own beside the `.tapp`s, so the list keeps
+            // its path from the build's output, where [`built_dirs`] reads it back.
             let manifest = named
                 .manifest
-                .file_name()
-                .expect("a built manifest is named")
+                .strip_prefix(&out)
+                .expect("a built manifest is under the build's output")
                 .to_string_lossy()
                 .into_owned();
             made.push((app, named.app, tapp, manifest));
         }
     }
     // What a build leaves beside its `.tapp`s is of no use once they are packed: the copied
-    // sources and each package's staged payload.
+    // sources and each package's staged payload. Each package's manifest stays where the build put
+    // it: a device that installs the build reads it to bring the runtimes its app names.
     std::fs::remove_dir_all(&source).ok();
     for staged in std::fs::read_dir(&out)
         .expect("the built packages read")
@@ -412,7 +418,7 @@ fn build_into(dir: &Path, apps: &[&str]) {
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
     {
-        std::fs::remove_dir_all(&staged).ok();
+        std::fs::remove_dir_all(staged.join("payload")).ok();
     }
     let mut list = String::new();
     for (from, app, tapp, manifest) in &made {
