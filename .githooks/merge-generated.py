@@ -10,8 +10,11 @@ by tools/dev/install-git-hooks.py:
 
 Changes on one side only merge as usual. Where both sides changed the same lines, the result
 takes %A's lines: in a rebase that is main, the side being rebased onto. The file may then lack
-what the rebased commit needed, which its generator puts back: the check that verifies the
-file fails until it is regenerated.
+what the rebased commit needed. The driver names every file it resolved this way to the commit
+that follows, in `<git-dir>/merge-generated-pending`, and the pre-commit hook runs that file's
+generator over the result and stages what it wrote, so the commit carries a regenerated file
+rather than main's side alone.
+
 A conflict outside a generated block is left for a person, as git leaves any conflict.
 """
 
@@ -25,6 +28,28 @@ import tomllib
 
 BEGIN = re.compile(r"^\s*#+\s*(BEGIN generated|generated apps: begin|BEGIN HAKARI SECTION)")
 END = re.compile(r"^\s*#+\s*(END generated|generated apps: end|END HAKARI SECTION)")
+# The file the commit that follows a resolution reads: one path per line, the repository path.
+PENDING = "merge-generated-pending"
+
+
+def note_pending(path: str) -> None:
+    """Name `path` to the commit that follows, so its hook regenerates it."""
+    git_dir = subprocess.run(
+        ["git", "rev-parse", "--path-format=absolute", "--git-path", PENDING],
+        capture_output=True, text=True, check=False,
+    )
+    if git_dir.returncode != 0 or not git_dir.stdout.strip():
+        return
+    marker = git_dir.stdout.strip()
+    try:
+        with open(marker, encoding="utf-8") as f:
+            known = f.read().splitlines()
+    except OSError:
+        known = []
+    if path in known:
+        return
+    with open(marker, "a", encoding="utf-8") as f:
+        f.write(path + "\n")
 
 
 def merge_file(ours: str, base: str, theirs: str, marker: int, *extra: str) -> tuple[int, str]:
@@ -111,6 +136,7 @@ def main(argv: list[str]) -> int:
     conflicts, merged = merge_file(ours, base, theirs, marker)
     if conflicts < 0:
         return 2
+    note_pending(path)
     if conflicts == 0 and (mode != "whole" or valid(path, merged)):
         with open(ours, "w", encoding="utf-8", errors="surrogateescape") as f:
             f.write(merged)
@@ -134,7 +160,7 @@ def main(argv: list[str]) -> int:
         print(f"merge-generated: {path}: {left} conflict(s) outside its generated parts", file=sys.stderr)
         return 1
     print(f"merge-generated: {path}: took main's side where both sides changed it; "
-          "regenerate it with its generator", file=sys.stderr)
+          "the commit regenerates it", file=sys.stderr)
     return 0
 
 

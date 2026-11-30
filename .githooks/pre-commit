@@ -17,6 +17,23 @@ fail=0
 # differs from both parents even when each manifest was taken from one parent.
 lock_staged_names=$(git diff --cached --name-only)
 
+# A generated file the merge driver took main's side of (.githooks/merge-generated) may lack
+# what this commit adds. The driver names each one here; its generator runs below, on the
+# commit that follows, and stages what it wrote. The names are this worktree's, and a commit
+# that succeeds clears them.
+pending_file=$(git rev-parse --path-format=absolute --git-path merge-generated-pending 2>/dev/null || true)
+merge_pending=""
+if [ -n "$pending_file" ] && [ -f "$pending_file" ]; then
+  merge_pending=$(cat "$pending_file")
+fi
+pending() {
+  [ -n "$merge_pending" ] && grep -qxF -- "$1" <<< "$merge_pending"
+}
+# Whether a path under a directory the driver resolved is pending.
+pending_under() {
+  [ -n "$merge_pending" ] && grep -qF -- "$1" <<< "$merge_pending"
+}
+
 # This inventory compares tracked paths with the working tree's baseline.
 # Run before the merge-only index hides scripts inherited from main, or
 # those baseline entries would incorrectly look like removed scripts.
@@ -87,6 +104,31 @@ python3 "$root/tools/policy/check_words_that_go.py" --staged || fail=1
 # A wire enum keeps every variant it had, in its place: bytes already written
 # keep meaning what they meant (docs/policies.md). Judged against HEAD, so a
 # merge is charged only with what its resolution changed.
+#
+# Each crate's interface.toml schema is written from its code, so a commit that stages a crate
+# source refreshes it first (and one the merge driver took main's side of) and stages what it
+# wrote: the file is what the wire checks below and the next side read, and a commit that leaves
+# it behind is a schema nobody reviewed. Writing is not a judgement call; a schema the code no
+# longer reads fails here, and an incompatible change still fails `against main` at the push.
+interface_staged=0
+if grep -qE '^crates/[^/]+/[^/]+/interface\.toml$|^crates/.*\.rs$' \
+     <<< "$lock_staged_names" \
+   || pending_under 'interface.toml'; then
+  interface_staged=1
+fi
+if [ "$interface_staged" -eq 1 ]; then
+  if ! GIT_INDEX_FILE="$full_index" git diff --quiet -- 'crates/*/*/interface.toml'; then
+    note "interface.toml has unstaged edits: stage the whole file and commit again"
+    fail=1
+  elif ! python3 "$root/tools/policy/check_interfaces.py" write; then
+    note "interface.toml could not be written from the code: fix what it names, or run \
+'python3 tools/policy/check_interfaces.py write' and stage it, then commit again"
+    fail=1
+  elif ! GIT_INDEX_FILE="$full_index" git diff --quiet -- 'crates/*/*/interface.toml'; then
+    GIT_INDEX_FILE="$full_index" git add -- 'crates/*/*/interface.toml'
+    note "interface.toml: written from the staged code and staged"
+  fi
+fi
 python3 "$root/tools/policy/check_wire_enums.py" staged || fail=1
 # Checks whose verdict compares files across the tree are not here. App copy
 # resolution, the session loop's blocking rules, wire attributes and interface
@@ -110,14 +152,15 @@ staged_names=$(git diff --cached --name-only)
 # (.githooks/merge-generated), leaves it stale; regenerating it is not a
 # judgement call, so do it here, into the whole index even in a merge. A map
 # with unstaged edits is left alone: staging it would stage those too.
-if grep -qE '(^|/)(Cargo\.toml|lib\.rs|main\.rs)$|^docs/codemap\.md$' <<< "$lock_staged_names" \
+if { grep -qE '(^|/)(Cargo\.toml|lib\.rs|main\.rs)$|^docs/codemap\.md$' <<< "$lock_staged_names" \
+     || pending docs/codemap.md; } \
    && ! python3 "$root/tools/docs/codemap.py" --check 2>/dev/null; then
   if GIT_INDEX_FILE="$full_index" git diff --quiet -- docs/codemap.md \
      && python3 "$root/tools/docs/codemap.py" >/dev/null \
      && GIT_INDEX_FILE="$full_index" git add -- docs/codemap.md; then
     note "docs/codemap.md: regenerated and staged"
   else
-    note "docs/codemap.md is stale: run python3 tools/docs/codemap.py and stage it"
+    note "docs/codemap.md is stale: run python3 tools/docs/codemap.py, stage it and commit again"
     fail=1
   fi
 fi
@@ -132,12 +175,37 @@ if grep -qE '^(os/image/|os/Containerfile$|tools/ci/os/pieces\.py$)' <<< "$lock_
     note "os/Containerfile has unstaged edits: stage the whole file and commit again"
     fail=1
   elif ! python3 "$root/tools/ci/os/pieces.py" write; then
-    note "os/Containerfile could not be written; run python3 tools/ci/os/pieces.py write"
+    note "os/Containerfile could not be written; run python3 tools/ci/os/pieces.py write, stage it and commit again"
     fail=1
   elif ! GIT_INDEX_FILE="$full_index" git diff --quiet -- os/Containerfile; then
     GIT_INDEX_FILE="$full_index" git add -- os/Containerfile
     note "os/Containerfile: written from os/image/ and staged"
   fi
+fi
+
+# A Cargo.lock the merge driver took main's side of can lack the entries the rebased manifest
+# adds; resolving it is not a judgement call, and the relock rule below admits it because it
+# moves no version. Fill it from the merged manifests here (no version moves, so it is no
+# regeneration of the lock), then write the canonical references, and stage it.
+if pending Cargo.lock && GIT_INDEX_FILE="$full_index" git diff --quiet -- Cargo.lock; then
+  if command -v cargo >/dev/null 2>&1 \
+     && { cargo metadata --offline --format-version 1 >/dev/null 2>&1 \
+          || cargo metadata --format-version 1 >/dev/null 2>&1; } \
+     && python3 "$root/tools/ci/check_lock_update.py" --root "$root" --write >/dev/null; then
+    if ! GIT_INDEX_FILE="$full_index" git diff --quiet -- Cargo.lock; then
+      GIT_INDEX_FILE="$full_index" git add -- Cargo.lock
+      note "Cargo.lock: filled from the merged manifests and staged"
+    fi
+  else
+    note "Cargo.lock: the merged manifests need entries cargo could not resolve here: run \
+'t fix lockfile' and stage Cargo.lock"
+    fail=1
+  fi
+fi
+lock_regen=0
+if grep -qE '(^|/)Cargo\.toml$|^Cargo\.lock$' <<< "$lock_staged_names" \
+   || pending Cargo.lock || pending_under 'crates/workspace-hack/'; then
+  lock_regen=1
 fi
 
 # A manifest that names a dependency the lock does not leaves every `--locked`
@@ -149,7 +217,7 @@ fi
 # seconds, and runs only for a commit that stages a manifest or the lock. The
 # real index is read even in a merge, where the checks below see a filtered
 # copy: the lock the commit lands is the one the merge result has.
-if grep -qE '(^|/)Cargo\.toml$|^Cargo\.lock$' <<< "$lock_staged_names"; then
+if [ "$lock_regen" -eq 1 ]; then
   GIT_INDEX_FILE="$full_index" python3 "$root/tools/ci/check_lock_update.py" \
     --root "$root" --staged-consistency || fail=1
 fi
@@ -161,7 +229,7 @@ fi
 # hakari here and stage what it wrote. It edits member manifests too (manage-deps adds the
 # workspace-hack dependency), so those are staged as well; a file that already had unstaged
 # edits is left for its author and the commit fails.
-if grep -qE '(^|/)Cargo\.toml$|^Cargo\.lock$' <<< "$lock_staged_names"; then
+if [ "$lock_regen" -eq 1 ]; then
   if command -v cargo >/dev/null 2>&1 && cargo hakari --version >/dev/null 2>&1; then
     hakari_dirty=$(GIT_INDEX_FILE="$full_index" git diff --name-only)
     if cargo hakari generate >/dev/null 2>&1 && cargo hakari manage-deps --yes >/dev/null 2>&1; then
@@ -186,21 +254,44 @@ if grep -qE '(^|/)Cargo\.toml$|^Cargo\.lock$' <<< "$lock_staged_names"; then
         fail=1
       fi
     else
-      note "crates/workspace-hack could not be regenerated: run 'cargo hakari generate && cargo hakari manage-deps --yes' and stage what it wrote"
+      note "crates/workspace-hack could not be regenerated: run 'cargo hakari generate && cargo hakari manage-deps --yes', stage what it wrote and commit again"
       fail=1
     fi
   else
-    note "a Cargo manifest changed and cargo-hakari is not installed: run 'cargo hakari generate && cargo hakari manage-deps --yes' and stage what it wrote"
+    note "a Cargo manifest changed and cargo-hakari is not installed: run 'cargo hakari generate && cargo hakari manage-deps --yes', stage what it wrote and commit again"
     fail=1
+  fi
+fi
+
+# tools/workspace-unify (tools/ci/workspace_unify.py) is the manifest that makes every library a
+# cargo family builds resolve with one feature set; it is written from the workspace's manifests
+# and the lock, so a manifest change leaves it stale and the family's builds split. Writing it is
+# not a judgement call: do it here and stage what it wrote, only for a commit that stages the
+# manifests it reads. A manifest with unstaged edits would be generated into this commit, so it
+# is left alone and the commit fails.
+if [ "$lock_regen" -eq 1 ]; then
+  if ! GIT_INDEX_FILE="$full_index" git diff --quiet -- ':(glob)**/Cargo.toml' Cargo.lock \
+       tools/workspace-unify; then
+    note "tools/workspace-unify: the manifests have unstaged edits; stage the whole tree and commit again"
+    fail=1
+  elif ! command -v cargo >/dev/null 2>&1; then
+    note "a Cargo manifest changed and there is no cargo here: run 'python3 tools/ci/workspace_unify.py --write', stage tools/workspace-unify and commit again"
+    fail=1
+  elif ! python3 "$root/tools/ci/workspace_unify.py" --write; then
+    note "tools/workspace-unify could not be written: run 'python3 tools/ci/workspace_unify.py --write', stage tools/workspace-unify and commit again"
+    fail=1
+  elif ! GIT_INDEX_FILE="$full_index" git diff --quiet -- tools/workspace-unify; then
+    GIT_INDEX_FILE="$full_index" git add -- tools/workspace-unify
+    note "tools/workspace-unify: regenerated from the manifests and staged"
   fi
 fi
 
 # The component catalogue (`crates/ui/ui-graph/components.json`) is the toolkit's described
 # widgets as data: each widget's doc text and props, generated from the widget itself. The
 # crates below the toolkit read it at build time (tilolang builds its `ui` package from it), so it
-# is committed, and a widget whose description changed leaves it stale. Regenerating it is not a judgement call: do it here with this tree's own
-# generator and stage what it wrote. The toolkit's test holds the same invariant, so a tree
-# that cannot build now leaves the file as it is rather than holding up the commit.
+# is committed, and a widget whose description changed leaves it stale. Regenerating it is not a
+# judgement call: do it here with this tree's own generator and stage what it wrote. If that
+# cannot be done, the commit is refused rather than landing the stale file.
 # The crates of widgets a window builds by name: every crate whose components the window's
 # registry holds (`tilo_app_window::adapter::components`), beside the toolkit its descriptions
 # are made of. A widget described in one of them leaves the catalogue stale.
@@ -242,6 +333,7 @@ if [ -n "$widget_sources" ]; then
   if ! GIT_INDEX_FILE="$full_index" git diff --quiet -- "${widget_dirs[@]}"; then
     note "component catalogue: ${widget_dirs[*]} has unstaged edits; stage the whole tree \
 and commit again, or regenerate it with 'cargo run -p tilo-app-window --example component-catalogue > $catalogue'"
+    fail=1
   else
     # The sources and catalogue already generated in an earlier commit need no second build: a
     # fixup, or a rebase replaying a commit, is the same tree and the same answer.
@@ -251,34 +343,33 @@ and commit again, or regenerate it with 'cargo run -p tilo-app-window --example 
     verified_at="$(git rev-parse --path-format=absolute --git-dir)/component-catalogue-verified"
     if [ "$(cat "$verified_at" 2>/dev/null)" != "$sources_id $catalogue_id" ]; then
       # No binary is built for this: the generator is the window's registry itself, so the one
-      # command that writes the catalogue compiles it first.
-      cat_run=()
-      if command -v cargo >/dev/null 2>&1; then
-        cat_run=(cargo run --locked -q -p tilo-app-window --example component-catalogue)
-      fi
+      # command that writes the catalogue compiles it first. It waits for that build here, as
+      # the commit cannot land until it has the generated file.
       cat_generated=""
-      cat_timed_out=""
-      cat_garbled=""
-      if [ "${#cat_run[@]}" -gt 0 ]; then
+      cat_failed=""
+      if ! command -v cargo >/dev/null 2>&1; then
+        cat_failed="there is no cargo on PATH to build the generator with"
+      else
         # A commit lands work, so its build ranks as a person's, not behind the agents' test
-        # backlog: the same per-checkout human: session the push lint uses. A commit waits
-        # for it a minute at most: on a busy server the build can take many minutes, and the
-        # push judges the catalogue anyway (t's ui-graph). The build t keeps running after the
-        # wait ends is the one that check then reuses.
+        # backlog: the same per-checkout human: session the push lint uses.
+        cat_log=$(mktemp)
         cat_status=0
         cat_generated=$(T_SESSION="human:commit.$(hostname).$(basename "$root" | tr -c 'A-Za-z0-9_.\n-' _)" \
-          timeout 60 "${cat_run[@]}" 2>/dev/null) || cat_status=$?
+          cargo run --locked -q -p tilo-app-window --example component-catalogue 2>"$cat_log") \
+          || cat_status=$?
         if [ "$cat_status" -ne 0 ]; then
           cat_generated=""
-          [ "$cat_status" -eq 124 ] && cat_timed_out=1
+          cat_why=$(tail -n 1 "$cat_log" | cut -c1-200)
+          cat_failed="the generator failed (exit $cat_status)${cat_why:+: $cat_why}"
         fi
+        rm -f "$cat_log"
         # Only one JSON document is a catalogue: a cargo that writes its own build messages to
         # stdout before the program's (a build server's `t cargo run`) would otherwise be
         # committed as the catalogue.
         if [ -n "$cat_generated" ] && ! printf '%s' "$cat_generated" \
           | python3 -c 'import json, sys; json.load(sys.stdin)' 2>/dev/null; then
           cat_generated=""
-          cat_garbled=1
+          cat_failed="the generator's output is not one JSON document (cargo's own messages on stdout?)"
         fi
       fi
       if [ -n "$cat_generated" ]; then
@@ -298,12 +389,10 @@ and commit again, or regenerate it with 'cargo run -p tilo-app-window --example 
         if [ "$cat_generated" = "$(cat "$root/$catalogue")" ]; then
           printf '%s %s\n' "$sources_id" "$catalogue_id" > "$verified_at"
         fi
-      elif [ -n "$cat_garbled" ]; then
-        note "component catalogue: the generator's output is not one JSON document (cargo's own messages on stdout?); run 't fix ui-graph' and stage $catalogue"
-      elif [ -n "$cat_timed_out" ]; then
-        note "component catalogue: not generated within a minute; the push checks it, and 't fix ui-graph' writes $catalogue"
       else
-        note "component catalogue: no generator could be run here; run 't fix ui-graph' and stage $catalogue"
+        note "component catalogue: couldn't regenerate $catalogue: $cat_failed; run \
+'t fix ui-graph' and commit again"
+        fail=1
       fi
     fi
   fi
@@ -409,7 +498,16 @@ tl_locked_packages=$(GIT_INDEX_FILE="$full_index" git diff --cached --name-only 
         (apps/tl/*/*) printf '%s\n' "${f%/*}" ;;
       esac
     done | sort -u)
-if [ -n "$tl_packages$tl_locked_packages" ]; then
+# The apps whose committed catalogue entry this commit can leave stale, each written below with
+# the compiler this hook builds: the app a staged file belongs to, and every app that uses the
+# package it changed (tools/apps/fleet_fix.py says which).
+fleet_apps=""
+if ! fleet_apps=$(GIT_INDEX_FILE="$full_index" python3 "$root/tools/apps/fleet_fix.py" --staged); then
+  note "catalogue entries: tools/apps/fleet_fix.py could not say which apps this commit changes"
+  fail=1
+  fleet_apps=""
+fi
+if [ -n "$tl_packages$tl_locked_packages$fleet_apps" ]; then
   # The formatter and the ids generator are this tree's compiler: asking cargo
   # whether the binary it builds is fresh is the only list of inputs that stays
   # right. Cargo knows every file the binary embeds — the component catalogue
@@ -418,25 +516,11 @@ if [ -n "$tl_packages$tl_locked_packages" ]; then
   tl_fmt=""
   tl_failed=""
   tl_candidates=()
-  tl_build_state="$(git rev-parse --path-format=absolute --git-dir)/tilolang-fmt-build"
-  if [ -e "$tl_build_state" ]; then
-    # A build that fails is not retried by every commit: this worktree remembers
-    # it, and why, for an hour. It is this worktree's, never the clone's, so one
-    # tree that cannot build now does not silence the others.
-    tl_when=$(cut -d' ' -f1 "$tl_build_state")
-    case "$tl_when" in '' | *[!0-9]*) tl_when=0 ;; esac
-    tl_age=$(( $(date +%s) - tl_when ))
-    tl_ago="$((tl_age / 60)) min ago"
-    [ "$tl_age" -lt 60 ] && tl_ago="just now"
-    if [ "$tl_age" -lt 3600 ]; then
-      tl_failed="a build failed $tl_ago: $(cut -d' ' -f2- "$tl_build_state")"
-    fi
-  fi
-  if [ -z "$tl_failed" ] && [ -n "$tl_packages$tl_locked_packages" ]; then
+  if [ -n "$tl_packages$tl_locked_packages$fleet_apps" ]; then
     if ! command -v cargo >/dev/null 2>&1; then
       tl_failed="there is no cargo on PATH to build one with"
     else
-      tl_log="$tl_build_state.log"
+      tl_log=$(mktemp)
       # The target directory this tree builds into. The compiler an earlier
       # build left there embeds that tree's device surface, session and toolkit,
       # so it is taken away first: one that answers for an older surface reads a
@@ -466,8 +550,6 @@ for line in sys.stdin:
         print(message["executable"])' \
         | tail -n 1
       ) || tl_built=0
-      # A build that failed, or was cancelled, leaves no formatter: the note below says so and
-      # the commit goes on, rather than `set -e` ending the hook with no word of why.
       if [ "$tl_built" -eq 0 ]; then
         tl_fmt=""
       elif [ -z "$tl_fmt" ]; then
@@ -479,24 +561,21 @@ for line in sys.stdin:
         fi
       fi
       if [ -n "$tl_fmt" ] && [ -x "$tl_fmt" ]; then
-        rm -f "$tl_build_state"
         tl_candidates=("$tl_fmt")
       else
         tl_why=$(tail -n 1 "$tl_log" | cut -c1-200)
         tl_fmt=""
         tl_why=${tl_why:-"the build left no formatter in target/"}
-        printf '%s %s\n' "$(date +%s)" "$tl_why" >"$tl_build_state"
-        tl_failed="a build failed: $tl_why"
+        tl_failed="the compiler could not be built: $tl_why"
       fi
       rm -f "$tl_log"
     fi
   fi
   if [ -z "$tl_packages" ]; then
-    : # Only locks and catalogues are staged: nothing to format.
+    : # No .tl file is staged: nothing to format.
   elif [ -z "$tl_fmt" ]; then
-    # No binary to format with, so these are left as they are: the compiler's
-    # canonical-form tests, which CI runs, hold the invariant either way.
-    note "tilolang fmt: no formatter for the staged .tl files: $tl_failed"
+    note "tilolang fmt: cannot format the staged .tl files: $tl_failed"
+    fail=1
   else
     tl_formatted=0
     tl_unformatted=""
@@ -563,8 +642,9 @@ rest and commit again:"
   # on CI. The generated files themselves do not count as edits to guard: they
   # are whatever the sources give.
   if [ -n "$tl_locked_packages" ] && [ "${#tl_candidates[@]}" -eq 0 ]; then
-    note "tilolang ids: no generator for the staged packages; run \
-'tilolang check --write-ids <dir>' on each and stage its app.ids"
+    note "tilolang ids: couldn't build the generator to write the staged packages' app.ids: $tl_failed; \
+run 'tilolang check --write-ids <dir>' on each and commit again"
+    fail=1
   elif [ -n "$tl_locked_packages" ]; then
     tl_lock_wrote=0
     tl_lock_left=""
@@ -587,7 +667,8 @@ rest and commit again:"
       done
       if [ -n "$tl_lock_why" ]; then
         rm -rf -- "$tl_lock_dir"
-        note "tilolang ids: $d: $tl_lock_why"
+        note "tilolang ids: couldn't write $d/app.ids: $tl_lock_why; run 'tilolang check --write-ids $d' and commit again"
+        fail=1
         continue
       fi
       tl_status=0
@@ -611,6 +692,66 @@ and commit again:"
     if [ -n "$tl_lock_left" ]; then
       note "tilolang ids: cannot write the generated files of packages with unstaged changes, stage the whole package first:"
       printf '%s' "$tl_lock_left" | sed 's/^/  /' >&2
+      fail=1
+    fi
+  fi
+
+  # Each app commits its catalogue entry (`fleet.json`) beside its manifest or `app.tl`, written
+  # from what the app declares (`tilolang describe --fleet --write`). The fleet crate reads them
+  # at build time, so a stale one is a build that describes an app as it no longer is.
+  # Regenerating it is not a judgement call: write the entries of the apps this commit changes,
+  # with the compiler built above, and stage what it wrote. A package with unstaged edits is
+  # left alone, as the formatter leaves one, so an edit is never written into this commit.
+  if [ -n "$fleet_apps" ] && [ "${#tl_candidates[@]}" -eq 0 ]; then
+    note "catalogue entries: couldn't build the generator to write the staged apps' entries: $tl_failed; \
+run 'tilolang describe <app> --fleet --write' on each and commit again"
+    fail=1
+  elif [ -n "$fleet_apps" ]; then
+    fleet_wrote=0
+    fleet_left=""
+    while IFS= read -r d; do
+      [ -n "$d" ] || continue
+      [ -d "$root/$d" ] || continue
+      if ! GIT_INDEX_FILE="$full_index" git diff --quiet -- "$d"; then
+        fleet_left="$fleet_left$d"$'\n'
+        continue
+      fi
+      fleet_why=""
+      for c in "${tl_candidates[@]}"; do
+        if fleet_out=$("$c" describe "$root/$d" --fleet --write 2>&1); then
+          fleet_why=""
+          break
+        fi
+        fleet_why=$(printf '%s\n' "$fleet_out" | tail -n 1)
+      done
+      if [ -n "$fleet_why" ]; then
+        note "catalogue entries: couldn't write $d/fleet.json: $fleet_why; run \
+'tilolang describe $d --fleet --write' and commit again"
+        fail=1
+        continue
+      fi
+      f="$d/fleet.json"
+      tracked=0
+      GIT_INDEX_FILE="$full_index" git ls-files --error-unmatch -- "$f" >/dev/null 2>&1 \
+        && tracked=1
+      if [ -e "$root/$f" ]; then
+        if [ "$tracked" -eq 0 ] \
+           || ! GIT_INDEX_FILE="$full_index" git diff --quiet -- "$f"; then
+          GIT_INDEX_FILE="$full_index" git add -A -- "$f"
+          fleet_wrote=$((fleet_wrote + 1))
+        fi
+      elif [ "$tracked" -eq 1 ]; then
+        # The package declares no app any more: the entry it committed goes.
+        GIT_INDEX_FILE="$full_index" git add -A -- "$f"
+        fleet_wrote=$((fleet_wrote + 1))
+      fi
+    done <<< "$fleet_apps"
+    if [ "$fleet_wrote" -gt 0 ]; then
+      note "catalogue entries: wrote $fleet_wrote from the staged apps and staged them"
+    fi
+    if [ -n "$fleet_left" ]; then
+      note "catalogue entries: cannot write the entry of apps with unstaged changes, stage the whole app first:"
+      printf '%s' "$fleet_left" | sed 's/^/  /' >&2
       fail=1
     fi
   fi
@@ -685,6 +826,12 @@ fi
 if git diff --cached --name-only --diff-filter=d | grep -qE '^vendor/[^/]+/Cargo\.lock$'; then
   note "a vendored crate's Cargo.lock is staged; it is a build artifact"
   fail=1
+fi
+
+# A commit that passed has regenerated every file the merge driver resolved, so the names it
+# left are done. A refused commit keeps them, and the next attempt regenerates them again.
+if [ "$fail" -eq 0 ] && [ -n "$pending_file" ]; then
+  rm -f -- "$pending_file"
 fi
 
 exit "$fail"

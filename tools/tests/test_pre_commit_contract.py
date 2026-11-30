@@ -130,7 +130,8 @@ class PreCommitTilolangCompilerTests(unittest.TestCase):
     """A commit formats and locks the staged tilolang packages with this tree's compiler, and only
     with one this commit's build made: a binary an earlier build left in `target/` embeds an
     earlier device surface, so a package calling an action the tree has since gained is refused
-    as one that does not exist."""
+    as one that does not exist. A build that fails leaves no compiler, and the commit is refused
+    rather than carrying a stale generated file."""
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -160,6 +161,8 @@ class PreCommitTilolangCompilerTests(unittest.TestCase):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, path)
+        # Which apps' entries the hook writes is read from this tree's own helper, not stubbed.
+        shutil.copy2(ROOT / "tools/apps/fleet_fix.py", self.root / "tools/apps/fleet_fix.py")
         self.cargo = self.root / "fake-bin/cargo"
         self.cargo.parent.mkdir(exist_ok=True)
         self.marked = self.root / "marked"
@@ -207,26 +210,80 @@ class PreCommitTilolangCompilerTests(unittest.TestCase):
         package.write_text('app so.tilo.thing "Thing"\n', encoding="utf-8")
         self.git("add", "--", "apps/tl/thing")
 
-    def test_a_build_that_fails_uses_no_binary_an_earlier_build_left(self):
+    def test_a_build_that_fails_uses_no_binary_an_earlier_build_left_and_refuses(self):
         self.cargo_saying("printf '%s\\n' 'error: the build cannot run' >&2\nexit 1\n")
         self.stage_package()
         result = self.commit_staged()
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertFalse(self.marked.exists(),
                          "the hook ran a compiler its own build did not make")
-        self.assertIn("no formatter for the staged .tl files", result.stderr)
+        self.assertIn("cannot format the staged .tl files", result.stderr)
+        self.assertIn("couldn't build the generator to write the staged packages' app.ids",
+                      result.stderr)
 
     def test_a_build_that_names_no_binary_leaves_none_to_be_taken_for_one(self):
         # A front end may answer a cached build without artifact messages; the binary an earlier
-        # build left is not this build's, and is gone before this one runs.
+        # build left is not this build's, and is gone before this one runs. With no binary of
+        # this build's there is no generator, so the commit is refused.
         self.cargo_saying("printf '%s\\n' '{\"reason\":\"build-finished\",\"success\":true}'\n"
                           "exit 0\n")
         self.stage_package()
         result = self.commit_staged()
-        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
         self.assertFalse(self.marked.exists(),
                          "the hook ran a compiler its own build did not make")
-        self.assertIn("no formatter for the staged .tl files", result.stderr)
+        self.assertIn("the build left no formatter in target/", result.stderr)
+        self.assertIn("couldn't build the generator to write the staged packages' app.ids",
+                      result.stderr)
+
+    def test_a_catalogue_the_generator_cannot_write_refuses_the_commit(self):
+        # The catalogue is generated and committed; a commit that changes a widget source
+        # cannot land without the regenerated file, so a generator that fails refuses it.
+        self.cargo_saying("exit 1\n")
+        widget = self.root / "crates/ui/ui-base/src/a.rs"
+        widget.parent.mkdir(parents=True)
+        widget.write_text("// a widget\n", encoding="utf-8")
+        self.git("add", "--", str(widget.relative_to(self.root)))
+        result = self.commit_staged()
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("couldn't regenerate crates/ui/ui-graph/components.json", result.stderr)
+        self.assertIn("t fix ui-graph", result.stderr)
+
+    def test_a_staged_apps_entry_is_written_and_staged(self):
+        compiler = self.root / "fresh/tilolang"
+        compiler.parent.mkdir()
+        self.script(compiler, "case \"$1\" in\n"
+                              "  describe) printf '{}\\n' > \"$2/fleet.json\" ;;\n"
+                              "  *) exit 0 ;;\n"
+                              "esac\n")
+        self.cargo_saying(
+            "printf '%s\\n' '{\"reason\":\"compiler-artifact\",\"executable\":\""
+            f"{compiler}" + "\"}'\n"
+            "exit 0\n")
+        self.stage_package()
+        result = self.commit_staged()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("catalogue entries: wrote 1", result.stderr)
+        staged = self.git("diff", "--cached", "--name-only").stdout.splitlines()
+        self.assertIn("apps/tl/thing/fleet.json", staged)
+        self.assertEqual((self.root / "apps/tl/thing/fleet.json").read_text(), "{}\n")
+
+    def test_an_entry_the_compiler_cannot_write_refuses_the_commit(self):
+        compiler = self.root / "fresh/tilolang"
+        compiler.parent.mkdir()
+        self.script(compiler, "case \"$1\" in\n"
+                              "  describe) printf '%s\\n' 'the app does not compile' >&2; exit 1 ;;\n"
+                              "  *) exit 0 ;;\n"
+                              "esac\n")
+        self.cargo_saying(
+            "printf '%s\\n' '{\"reason\":\"compiler-artifact\",\"executable\":\""
+            f"{compiler}" + "\"}'\n"
+            "exit 0\n")
+        self.stage_package()
+        result = self.commit_staged()
+        self.assertNotEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("couldn't write apps/tl/thing/fleet.json", result.stderr)
+        self.assertIn("tilolang describe apps/tl/thing --fleet --write", result.stderr)
 
     def test_the_binary_the_build_names_is_the_one_that_runs(self):
         fresh = self.root / "fresh/tilolang"

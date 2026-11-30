@@ -109,6 +109,27 @@ class MergeGeneratedTest(unittest.TestCase):
         self.assertEqual(rebased.returncode, 0, rebased.stderr)
         self.assertIn('inputs = ["a", "main"]', self.read("blocks.toml"))
 
+    def test_a_resolved_file_is_named_to_the_commit_that_follows(self):
+        # The commit after the resolution regenerates what the driver took main's side of
+        # (.githooks/pre-commit reads this marker), so main's side is never the whole answer.
+        rebased = self.branches("Cargo.lock", LOCK.replace(' "serde",\n', ' "rand",\n "serde",\n'),
+                                LOCK.replace(' "serde",\n', ' "regex",\n "serde",\n'))
+        self.assertEqual(rebased.returncode, 0, rebased.stderr)
+        marker = Path(self.git("rev-parse", "--path-format=absolute", "--git-path",
+                               "merge-generated-pending").stdout.strip())
+        self.assertEqual(marker.read_text().splitlines(), ["Cargo.lock"])
+
+    def test_a_clean_merge_of_a_generated_file_is_named_too(self):
+        # Both sides change different lines, so it merges without a conflict; the result can
+        # still be stale, so the commit regenerates it as well.
+        entry = '\n[[package]]\nname = "zz"\nversion = "1.0.0"\n'
+        rebased = self.branches("Cargo.lock", LOCK + entry,
+                                LOCK.replace('version = "1.0.0"', 'version = "1.0.1"'))
+        self.assertEqual(rebased.returncode, 0, rebased.stderr)
+        marker = Path(self.git("rev-parse", "--path-format=absolute", "--git-path",
+                               "merge-generated-pending").stdout.strip())
+        self.assertIn("Cargo.lock", marker.read_text().splitlines())
+
     def test_blocks_conflict_outside_generated_blocks_stays_a_conflict(self):
         rebased = self.branches("blocks.toml", BLOCKS.replace('run = "true"', 'run = "main"'),
                                 BLOCKS.replace('run = "true"', 'run = "change"'))
