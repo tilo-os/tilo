@@ -107,6 +107,18 @@ later step), `serve` (a stand-in, and test pages on this machine's loopback),
 --discover` keeps every step's controls and the desktop's actions in `walk.json`,
 for naming the control that is really there.
 
+**A control is named by what it does, not by its words.** A step that presses,
+clicks or hovers a control, or offers one to the version, names it by the end of
+its identity — `{"doing": "<field or action id>"}`, the id the app declares in
+`app.ids` and publishes in its surface — so a change to the words a button shows
+(or the language the walk runs in) leaves the step's address alone. A step that
+checks the words a person reads says them: `wait_for`, `must`, `must_not` and
+`count` name the words, and that is the assertion. `--discover` records the
+identity of every control each op found, so the step file can be written from
+what the app offered. A control with no action or field behind it — a picture, a
+row of text — has no id to name, and a step may reach it by its words; those
+words are then what the step asserts.
+
 **Several devices of one person.** A walk naming `"devices": ["laptop", "phone"]` runs a
 headless session per device on the same host, each on its own state, device key and daemon.
 The first device is the walk's own session; each further one is added the way a person adds a
