@@ -464,5 +464,10 @@ pub fn this_computer_with_an_identity(
             },
         ),
     )));
+    // The root is this device's, as the daemon's own root-making step makes one: the daemon the
+    // test starts after this founds the person's workspace here, as it does on the computer that
+    // made the root. Without it the daemon holds no workspace of theirs, and a session's shell
+    // waits forever for the copy that is never coming.
+    tilo_runtime::device::services::root_made_here(person);
     (root, person)
 }
