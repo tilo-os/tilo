@@ -1769,7 +1769,8 @@ impl ShellClient {
 
     /// Tell the daemon the ordered launch `ticket` runs as `pid`, pinned by `process` (its pidfd),
     /// held at its launch hold: answered once the daemon bound the process to the launch, after
-    /// which the shell lets it go on.
+    /// which the shell lets it go on. `window` binds the tab it shows to a launch decided ahead
+    /// of its open ([`crate::wire::shell::ShellCall::Started`]).
     ///
     /// # Errors
     /// The daemon refused the process (no such order, one already started), or the link is down.
@@ -1777,6 +1778,7 @@ impl ShellClient {
         &self,
         ticket: u64,
         pid: u32,
+        window: Option<u64>,
         process: std::os::fd::OwnedFd,
     ) -> Result<(), NotAvailable> {
         let connection_client = self.current();
@@ -1789,6 +1791,7 @@ impl ShellClient {
                 ticket,
                 pid,
                 process,
+                window,
             })
             .await?
         {

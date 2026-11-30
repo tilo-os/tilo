@@ -1538,6 +1538,11 @@ fn the_shell_keeps_drawing_and_taking_input_while_the_daemon_decides_a_launch() 
         None,
         Some(probe.path().to_owned()),
     ));
+    // Held before the session starts: what it has decided ahead of an open waits too.
+    let held = device
+        .daemon
+        .hold_launch_decisions(tilo_test_env::hang_bound())
+        .expect("the daemon's launch decisions are held");
     let mut session = device.session_with(Options {
         collab: true,
         state: Some(device.home.state().join("session")),
@@ -1547,10 +1552,6 @@ fn the_shell_keeps_drawing_and_taking_input_while_the_daemon_decides_a_launch() 
         ..Options::default()
     });
     crate::common::kept_in_workspace(&mut session);
-    let held = device
-        .daemon
-        .hold_launch_decisions(tilo_test_env::hang_bound())
-        .expect("the daemon's launch decisions are held");
 
     open_from_the_shell(&session, PROBE);
     // Each frame comes as it would with nothing waiting: the daemon's answer is no frame's.

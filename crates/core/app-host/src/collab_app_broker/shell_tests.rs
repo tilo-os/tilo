@@ -109,6 +109,7 @@ impl crate::shell::ShellLauncher for Launched {
         &self,
         ticket: u64,
         _: u32,
+        _: Option<u64>,
         _: runtime_portal::descriptors::Owned,
     ) -> Result<(), String> {
         Err(format!("no launch {ticket} was ordered of this shell"))

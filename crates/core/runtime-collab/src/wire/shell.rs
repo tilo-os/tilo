@@ -563,8 +563,15 @@ pub enum ShellCall {
     /// The process of the ordered launch `ticket` started, held at its launch hold: `process` is
     /// the number of the descriptor pinning it (a pidfd), and `pid` its id as the shell sees it.
     /// Answered once the daemon bound it to the launch ([`ShellReply::Started`]); only then does
-    /// the shell let the process go on.
-    Started { ticket: u64, pid: u32, process: u32 },
+    /// the shell let the process go on. `window` is the tab the process shows a window in, for a
+    /// launch the daemon decided ahead of the open that took it, before that tab existed: the
+    /// daemon checks the launch may still start and binds the window to it.
+    Started {
+        ticket: u64,
+        pid: u32,
+        process: u32,
+        window: Option<u64>,
+    },
     /// What became of the launch `ticket` this shell started ([`ShellReply::Noted`]).
     LaunchEvent { ticket: u64, event: LaunchEvent },
     /// Bind a process this shell holds to a launch the daemon decides now

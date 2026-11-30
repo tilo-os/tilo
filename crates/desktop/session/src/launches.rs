@@ -140,11 +140,110 @@ pub struct Launches {
     /// The launches the device's daemon ordered of this session for a caller of its own (an
     /// app's, an agent's), waiting for the pass that starts them.
     ordered: Mutex<Vec<runtime_collab::wire::shell::LaunchOrder>>,
+    /// The launches the device's daemon decided ahead of the person's opens ([`Ahead`]).
+    ahead: Mutex<Ahead>,
     /// The id of the last decision this session asked the daemon for.
     deciding: std::sync::atomic::AtomicU64,
     /// The daemon's answers to the decisions it was asked for, by id, for the loop to take.
     pub(crate) decided:
         crate::off_loop::Pending<u64, Result<runtime_collab::wire::shell::LaunchOrder, String>>,
+}
+
+/// The launches the device's daemon decided ahead of the person's opens: one per app they can open
+/// in the workspace in front, so an open takes a decision already made instead of waiting on the
+/// daemon for one. The daemon recorded each as a launch showing a window whose tab is not known
+/// yet; the open that takes one names its tab as the process is reported ([`Launches::started_as`]),
+/// and the daemon checks again then that the app may still start there.
+#[derive(Default)]
+struct Ahead {
+    /// The app lists' number the decisions were made at: an install, an update or a removal moves
+    /// it, and every decision kept is let go then and made again.
+    grants: u64,
+    /// Each app's decision by app and workspace: `None` while it is asked for, or once it was
+    /// refused, so it is not asked again until the lists move.
+    decided: BTreeMap<(String, String), Option<runtime_collab::wire::shell::LaunchOrder>>,
+    /// A decision is being asked for: one at a time, off every open's path.
+    asking: bool,
+    /// The tab each decision an open took shows, by ticket, until its process is reported.
+    windows: BTreeMap<u64, u64>,
+}
+
+impl Ahead {
+    /// The app of `apps` to have decided next in `workspace` at the lists' number `grants`, if
+    /// none is being asked for, and the decisions let go since the lists moved.
+    fn next<'a>(
+        &mut self,
+        grants: u64,
+        workspace: &str,
+        apps: impl IntoIterator<Item = &'a str>,
+    ) -> (
+        Vec<runtime_collab::wire::shell::LaunchOrder>,
+        Option<String>,
+    ) {
+        let mut stale = Vec::new();
+        if self.grants != grants {
+            self.grants = grants;
+            stale.extend(std::mem::take(&mut self.decided).into_values().flatten());
+        }
+        if self.asking {
+            return (stale, None);
+        }
+        let next = apps
+            .into_iter()
+            .find(|app| {
+                !self
+                    .decided
+                    .contains_key(&((*app).to_owned(), workspace.to_owned()))
+            })
+            .map(str::to_owned);
+        if let Some(app) = &next {
+            self.decided
+                .insert((app.clone(), workspace.to_owned()), None);
+            self.asking = true;
+        }
+        (stale, next)
+    }
+
+    /// Keep `order`, the daemon's decision of `app` in `workspace` asked at the lists' number
+    /// `grants`; answered back when the lists moved since, to be let go.
+    fn answered(
+        &mut self,
+        grants: u64,
+        key: &(String, String),
+        order: runtime_collab::wire::shell::LaunchOrder,
+    ) -> Option<runtime_collab::wire::shell::LaunchOrder> {
+        self.asking = false;
+        match self.decided.get_mut(key) {
+            Some(slot @ None) if self.grants == grants => {
+                *slot = Some(order);
+                None
+            }
+            _ => Some(order),
+        }
+    }
+
+    /// The decision kept for `ask`, an open of a package's window that names nothing else: taken,
+    /// for the window `ask` names. The next pass has the app decided again.
+    fn take(
+        &mut self,
+        ask: &runtime_collab::wire::shell::LaunchAsk,
+    ) -> Option<runtime_collab::wire::shell::LaunchOrder> {
+        let window = ask.window?;
+        if !matches!(ask.kind, runtime_collab::wire::shell::LaunchKind::Package)
+            || ask.open.is_some()
+            || ask.visitor
+            || ask.windowless
+            || ask.member.is_some()
+        {
+            return None;
+        }
+        let key = (ask.app.clone(), ask.workspace.clone());
+        let mut order = self.decided.get(&key)?.clone()?;
+        self.decided.remove(&key);
+        order.window = Some(window);
+        self.windows.insert(order.ticket, window);
+        Some(order)
+    }
 }
 
 /// What the device's daemon made of a launch this session asked it to decide.
@@ -184,6 +283,10 @@ impl Launches {
         self: &std::sync::Arc<Self>,
         ask: runtime_collab::wire::shell::LaunchAsk,
     ) -> Result<Decision, String> {
+        let ahead = self.ahead.lock_recover().take(&ask);
+        if let Some(order) = ahead {
+            return Ok(Decision::Ordered(order));
+        }
         // A hosted run is no process the daemon could have ordered of this session.
         if !matches!(ask.kind, runtime_collab::wire::shell::LaunchKind::Hosted) {
             let mut ordered = self.ordered.lock_recover();
@@ -231,6 +334,67 @@ impl Launches {
         Ok(Decision::Deciding(id))
     }
 
+    /// Have the device's daemon decide ahead, one at a time, a launch of each app the person can
+    /// open in `workspace`, the one in front: an open there takes it and waits for no decision.
+    /// Called every pass; each answer wakes the loop for the next.
+    pub(crate) fn decide_ahead(self: &std::sync::Arc<Self>, workspace: &str) {
+        let Some(shell) = self.shell.get().cloned() else {
+            return;
+        };
+        let Some((grants, lists)) = self
+            .applications
+            .lock_recover()
+            .as_ref()
+            .map(crate::lists::Lists::snapshot)
+        else {
+            return;
+        };
+        let (stale, next) = self.ahead.lock_recover().next(
+            grants,
+            workspace,
+            lists
+                .launchable
+                .iter()
+                .filter(|app| !app.unconfined)
+                .map(|app| app.package_id.as_str()),
+        );
+        for order in stale {
+            self.never_started(order.ticket, String::new());
+        }
+        let Some(app) = next else {
+            return;
+        };
+        // Asked on the runtime that carries the link, as an open's own decision is.
+        let runtime = shell.runtime();
+        let (launches, key) = (
+            std::sync::Arc::downgrade(self),
+            (app.clone(), workspace.to_owned()),
+        );
+        let ask = runtime_collab::wire::shell::LaunchAsk::package(app, workspace.to_owned());
+        runtime.spawn(async move {
+            let answer = shell.launch(ask).await;
+            let Some(launches) = launches.upgrade() else {
+                return;
+            };
+            let stale = match answer {
+                Ok(order) => launches.ahead.lock_recover().answered(grants, &key, order),
+                Err(error) => {
+                    tilo_failure::ignored!(
+                        "an app refused ahead (one with no window) is decided when it is opened, \
+                         and asked for again once the lists move",
+                        tracing::debug!(app = %key.0, %error, "no launch was decided ahead")
+                    );
+                    launches.ahead.lock_recover().asking = false;
+                    None
+                }
+            };
+            if let Some(order) = stale {
+                launches.never_started(order.ticket, String::new());
+            }
+            launches.wake_loop();
+        });
+    }
+
     /// The launch `ticket` the device's daemon ordered runs as `pid`, started now: a connection
     /// from the process is vouched for with the ticket from now on, and the daemon is told,
     /// without this session waiting for its answer. It binds the process to the launch it
@@ -243,6 +407,8 @@ impl Launches {
         // vouched for: until it answers, a connection waits ([`Self::recorded`]).
         let (answered, waiting) = tokio::sync::watch::channel(None);
         self.recording.lock_recover().insert(ticket, waiting);
+        // A launch decided ahead of its open takes the open's tab as its process is reported.
+        let window = self.ahead.lock_recover().windows.remove(&ticket);
         self.tickets.lock_recover().insert(pid, ticket);
         let unrecorded = |why: &str| {
             tracing::error!(ticket, pid, %why, "the daemon did not record a launch's process");
@@ -269,7 +435,7 @@ impl Launches {
             return;
         };
         runtime.spawn(async move {
-            let recorded = match shell.started(ticket, pid, pinned).await {
+            let recorded = match shell.started(ticket, pid, window, pinned).await {
                 Ok(()) => true,
                 Err(error) => {
                     tracing::error!(ticket, pid, %error, "the daemon did not record a launch's process");
@@ -454,6 +620,7 @@ impl Launches {
                 .lock_recover()
                 .retain(|_, held| *held != ticket);
             self.recording.lock_recover().remove(&ticket);
+            self.ahead.lock_recover().windows.remove(&ticket);
         }
         let Some(shell) = self.shell.get().cloned() else {
             return;
@@ -1483,5 +1650,86 @@ mod tests {
             "spent by its connection"
         );
         assert_eq!(launches.take_window_shell_ui("so.tilo.code"), None);
+    }
+
+    /// An open of an app takes the launch the daemon decided ahead for it, for the open's own tab,
+    /// and nothing else does: an open naming a record, an agent's or one that shows nothing asks
+    /// the daemon itself. The lists moving lets every decision kept go, to be made again.
+    #[test]
+    fn an_open_takes_the_launch_decided_ahead_for_its_app() {
+        use runtime_collab::wire::shell::{LaunchAsk, LaunchOrder, OrderCommand};
+        let order = |ticket: u64, app: &str| LaunchOrder {
+            ticket,
+            app: app.to_owned(),
+            title: app.to_owned(),
+            workspace: "w".to_owned(),
+            window: None,
+            windowless: false,
+            command: OrderCommand::Hosted,
+        };
+        let key = |app: &str| (app.to_owned(), "w".to_owned());
+        let mut ahead = Ahead::default();
+        let apps = ["so.tilo.notes", "so.tilo.chat"];
+        assert_eq!(ahead.next(1, "w", apps).1.as_deref(), Some("so.tilo.notes"));
+        assert_eq!(
+            ahead.next(1, "w", apps).1,
+            None,
+            "one decision is asked at a time"
+        );
+        assert_eq!(
+            ahead.answered(1, &key("so.tilo.notes"), order(5, "so.tilo.notes")),
+            None
+        );
+        assert_eq!(ahead.next(1, "w", apps).1.as_deref(), Some("so.tilo.chat"));
+        assert_eq!(
+            ahead.answered(1, &key("so.tilo.chat"), order(6, "so.tilo.chat")),
+            None
+        );
+        assert_eq!(ahead.next(1, "w", apps).1, None, "every app is decided");
+
+        let mut open = LaunchAsk::package("so.tilo.notes", "w");
+        open.window = Some(42);
+        let mut record = open.clone();
+        record.open = Some("tilo://record".to_owned());
+        assert_eq!(
+            ahead.take(&record),
+            None,
+            "an open of a record asks the daemon"
+        );
+        let mut as_agent = open.clone();
+        as_agent.member = Some("agent".to_owned());
+        assert_eq!(
+            ahead.take(&as_agent),
+            None,
+            "an agent's open asks the daemon"
+        );
+        let taken = ahead.take(&open).expect("the open takes the decision");
+        assert_eq!((taken.ticket, taken.window), (5, Some(42)));
+        assert_eq!(
+            ahead.windows.get(&5),
+            Some(&42),
+            "its tab is named as it starts"
+        );
+        assert_eq!(ahead.take(&open), None, "a decision is taken once");
+        assert_eq!(
+            ahead.next(1, "w", apps).1.as_deref(),
+            Some("so.tilo.notes"),
+            "the next pass has the app decided again"
+        );
+
+        let (stale, next) = ahead.next(2, "w", apps);
+        assert_eq!(
+            stale.iter().map(|order| order.ticket).collect::<Vec<_>>(),
+            vec![6],
+            "an install, update or removal lets every kept decision go"
+        );
+        assert_eq!(next, None, "while one is asked for, no other is");
+        assert_eq!(
+            ahead
+                .answered(1, &key("so.tilo.notes"), order(7, "so.tilo.notes"))
+                .map(|order| order.ticket),
+            Some(7),
+            "a decision asked before the lists moved is let go"
+        );
     }
 }

@@ -1231,6 +1231,11 @@ impl Apps {
         self.follow_windows_programs();
         #[cfg(target_os = "linux")]
         self.keep_spares();
+        let launches = self.state.borrow().launches.clone();
+        if let Some(launches) = launches {
+            let front = self.active_workspace();
+            launches.decide_ahead(if front.is_workspace() { &front.id } else { "" });
+        }
     }
 
     /// Start what the desktop and anything waiting on a launch asked for: a launch's answer, and

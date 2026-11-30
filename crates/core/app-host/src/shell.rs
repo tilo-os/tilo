@@ -390,14 +390,16 @@ pub trait ShellLauncher: Send + Sync {
 
     /// Bind the process the shell started for the ordered launch `ticket`, which it says runs as
     /// `pid` and `process` pins, to that launch: from now on a connection the shell vouches for
-    /// with the ticket is admitted as the launch, until the process ends.
+    /// with the ticket is admitted as the launch, until the process ends. `window` is the tab of
+    /// a launch decided before its open made the tab, bound to it now if it may still start.
     ///
     /// # Errors
-    /// No order with that ticket waits for its process.
+    /// No order with that ticket waits for its process, or it may no longer start.
     fn started(
         &self,
         ticket: u64,
         pid: u32,
+        window: Option<u64>,
         process: runtime_portal::descriptors::Owned,
     ) -> Result<(), String>;
 

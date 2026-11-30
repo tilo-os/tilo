@@ -424,11 +424,12 @@ async fn launching(
             ticket,
             pid,
             process,
+            window,
         } => {
             let process = shell.received.take(process).ok_or_else(|| {
                 format!("the shell handed no started process as descriptor {process}")
             })?;
-            ShellReply::Started(launcher.started(ticket, pid, process))
+            ShellReply::Started(launcher.started(ticket, pid, window, process))
         }
         ShellCall::LaunchEvent { ticket, event } => {
             ShellReply::Noted(launcher.event(ticket, event))

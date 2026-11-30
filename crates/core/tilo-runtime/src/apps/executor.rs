@@ -259,14 +259,29 @@ impl Tickets {
         }
     }
 
-    /// The seat's shell started the ordered launch `ticket` as `pid`, pinned by `pinned`.
+    /// The app and workspace of the ordered launch `ticket` when it shows a window but was decided
+    /// before its tab existed: what is checked again before an open binds its window to it.
+    fn decided_ahead(&self, ticket: u64) -> Option<(String, String)> {
+        self.decided
+            .lock_recover()
+            .get(&ticket)
+            .filter(|launch| {
+                matches!(launch.process, Process::Ordered)
+                    && launch.window.is_none()
+                    && !launch.windowless
+            })
+            .map(|launch| (launch.app.clone(), launch.workspace.clone()))
+    }
+
+    /// The seat's shell started the ordered launch `ticket` as `pid`, pinned by `pinned`, showing
+    /// `window` when it names one: a launch decided before its tab existed takes that window.
     ///
     /// # Errors
-    /// No ordered launch with that ticket waits for its process.
+    /// No ordered launch with that ticket waits for its process, or it is another window's.
     fn seat_started(
         &self,
         ticket: u64,
-        pid: u32,
+        (pid, window): (u32, Option<u64>),
         pinned: Arc<runtime_portal::descriptors::Owned>,
     ) -> Result<(), String> {
         let mut decided = self.decided.lock_recover();
@@ -275,6 +290,14 @@ impl Tickets {
             .ok_or_else(|| format!("no launch {ticket} was ordered of this shell"))?;
         if !matches!(launch.process, Process::Ordered) {
             return Err(format!("launch {ticket} has started already"));
+        }
+        match (window, launch.window) {
+            (None, _) => {}
+            (Some(window), Some(decided)) if window == decided => {}
+            (Some(window), None) if !launch.windowless => launch.window = Some(window),
+            (Some(window), _) => {
+                return Err(format!("launch {ticket} shows no window {window}"));
+            }
         }
         launch.process = Process::Seat { pid, pinned };
         drop(decided);
@@ -542,20 +565,45 @@ impl super::Apps {
         ))
     }
 
-    /// The seat's shell started the ordered launch `ticket` as `pid`, pinned by `process`: bind
-    /// it to the launch, and forget the launch once the process ends.
+    /// The seat's shell started the ordered launch `ticket` as `pid`, pinned by `process`, showing
+    /// `window` when it names one: bind it to the launch, and forget the launch once the process
+    /// ends.
+    ///
+    /// A launch decided ahead of the open that took it (before its tab existed, so the open waits
+    /// for no decision) is checked again as it is bound: the app must still be installed and its
+    /// workspace still served here, so a decision kept since starts nothing the daemon would
+    /// refuse now.
     ///
     /// # Errors
-    /// No ordered launch with that ticket waits for its process.
+    /// No ordered launch with that ticket waits for its process, or it may no longer start.
     pub(crate) fn seat_started(
         &self,
         ticket: u64,
-        pid: u32,
+        (pid, window): (u32, Option<u64>),
         process: runtime_portal::descriptors::Owned,
     ) -> Result<(), String> {
+        if window.is_some()
+            && let Some((app, workspace)) = self.tickets.decided_ahead(ticket)
+        {
+            let refused = if self.launches_into(&workspace) {
+                match self.installed_package(&app) {
+                    Ok(Some(_)) => None,
+                    Ok(None) => Some(format!("{app} is not installed")),
+                    Err(error) => Some(error),
+                }
+            } else {
+                Some(format!(
+                    "workspace {workspace} is not served by this runtime"
+                ))
+            };
+            if let Some(why) = refused {
+                self.tickets.forget(ticket);
+                return Err(why);
+            }
+        }
         let pinned = Arc::new(process);
         self.tickets
-            .seat_started(ticket, pid, Arc::clone(&pinned))?;
+            .seat_started(ticket, (pid, window), Arc::clone(&pinned))?;
         tracing::info!(ticket, pid, "the seat's shell started a launch");
         // The launch is the daemon's on every endpoint it serves, not only by the ticket its
         // shell vouches it with: a connection the process makes to the device itself is
@@ -667,7 +715,7 @@ impl super::Apps {
                 return Err(why);
             }
         }
-        if let Err(error) = self.seat_started(ticket, adopt.pid, process) {
+        if let Err(error) = self.seat_started(ticket, (adopt.pid, None), process) {
             self.tickets.forget(ticket);
             return Err(error);
         }
@@ -804,9 +852,10 @@ impl tilo_app_host::shell::ShellLauncher for DeviceLauncher {
         &self,
         ticket: u64,
         pid: u32,
+        window: Option<u64>,
         process: runtime_portal::descriptors::Owned,
     ) -> Result<(), String> {
-        self.0.seat_started(ticket, pid, process)
+        self.0.seat_started(ticket, (pid, window), process)
     }
 
     fn admitted(&self, ticket: u64) -> Option<AdmittedLaunch> {

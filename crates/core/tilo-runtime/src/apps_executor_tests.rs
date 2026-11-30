@@ -82,7 +82,7 @@ tilo_test_env::scenario! {
         assert_eq!(command.package_hash, installed.package_id_hex);
 
         let mut child = std::process::Command::new("sleep").arg("30").spawn_locked().unwrap();
-        launcher.started(ticket, child.id(), pinned(&child)).unwrap();
+        launcher.started(ticket, child.id(), None, pinned(&child)).unwrap();
         let admitted = launcher
             .admitted(ticket)
             .expect("the started launch is admitted");
@@ -91,11 +91,11 @@ tilo_test_env::scenario! {
             (VIEWER, WORKSPACE, Some(7))
         );
         let again = launcher
-            .started(ticket, child.id(), pinned(&child))
+            .started(ticket, child.id(), None, pinned(&child))
             .unwrap_err();
         assert!(again.contains("started already"), "{again}");
         let unknown = launcher
-            .started(ticket + 100, child.id(), pinned(&child))
+            .started(ticket + 100, child.id(), None, pinned(&child))
             .unwrap_err();
         assert!(unknown.contains("was ordered"), "{unknown}");
         // The launch is the daemon's on the device's own endpoint too, not only by the ticket
@@ -552,5 +552,42 @@ tilo_test_env::scenario! {
         another.wait().unwrap();
         matching.kill().unwrap();
         matching.wait().unwrap();
+    }
+    // An open takes a launch the daemon decided before the open made its tab, so it waits for no
+    // decision: the window is bound to the launch as its process is reported, only while the daemon
+    // would still decide the launch, and never to a launch decided for another window.
+    phase a_launch_decided_ahead_takes_its_window_only_while_it_may_start;
+    {
+        let (_temp, root) = canonical_temp();
+        let mut store = Store::new(&root);
+        store.install(VIEWER, &manifest(VIEWER, "gui", ""), &[("probe", b"binary")]);
+        let apps = Arc::new(apps(&store, &root, vec![root.join("missing/tilo-launcher")]));
+        let launcher = DeviceLauncher(Arc::clone(&apps));
+        let decide = |window: Option<u64>| {
+            let mut ask = LaunchAsk::package(VIEWER, WORKSPACE);
+            ask.window = window;
+            launcher.launch(ask).unwrap().ticket
+        };
+        let (ahead, kept, for_eight) = (decide(None), decide(None), decide(Some(8)));
+        let mut child = std::process::Command::new("sleep").arg("30").spawn_locked().unwrap();
+        launcher.started(ahead, child.id(), Some(7), pinned(&child)).unwrap();
+        assert_eq!(
+            launcher.admitted(ahead).map(|launch| launch.window),
+            Some(Some(7)),
+            "the launch is the window the open bound to it"
+        );
+        let another = launcher
+            .started(for_eight, child.id(), Some(9), pinned(&child))
+            .unwrap_err();
+        assert!(another.contains("no window 9"), "{another}");
+        // The app is removed while a decision of it is kept: the decision starts nothing now.
+        std::fs::write(Layout::new(&store.root).registry(), "").unwrap();
+        let removed = launcher
+            .started(kept, child.id(), Some(10), pinned(&child))
+            .unwrap_err();
+        assert!(removed.contains("not installed"), "{removed}");
+        assert_eq!(launcher.admitted(kept), None, "a refused launch is forgotten");
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 }
