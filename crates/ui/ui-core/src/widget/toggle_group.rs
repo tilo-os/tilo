@@ -53,8 +53,13 @@ pub enum Press {
     /// An action the app published, invoked through the API.
     Action(ActionEmitter<()>),
     /// The view's own handler, and the action it named where the window could not bind one of its
-    /// own for it (the call gives the action arguments): the segment is that action's place.
-    View(Box<dyn FnMut()>, Option<crate::tilo_actions::ActionAddress>),
+    /// own for it (the call gives the action arguments): the segment is that action's place. Last,
+    /// what the host says the choice does ([`tilo_ui_base::component::Intent::identity`]).
+    View(
+        Box<dyn FnMut()>,
+        Option<crate::tilo_actions::ActionAddress>,
+        Option<String>,
+    ),
 }
 
 impl Press {
@@ -66,9 +71,11 @@ impl Press {
             tilo_ui_base::component::Event::Action(binding) => {
                 Self::Action(ActionEmitter::new(tilo_ui_controls::Bind::bound(binding)))
             }
-            tilo_ui_base::component::Event::View(intent) => {
-                Self::View(Box::new(intent.sender()), intent.names().cloned())
-            }
+            tilo_ui_base::component::Event::View(intent) => Self::View(
+                Box::new(intent.sender()),
+                intent.names().cloned(),
+                intent.identity().map(str::to_owned),
+            ),
         }
     }
 
@@ -81,7 +88,23 @@ impl Press {
                     tracing::warn!(%error, "a chosen case's action refused its arguments");
                 }
             }
-            Self::View(handler, _) => handler(),
+            Self::View(handler, ..) => handler(),
+        }
+    }
+
+    /// What the choice says it does, as the identity anyone presses it by
+    /// ([`tilo_ui_base::component::Event::identity`]): its action, else what the host said of
+    /// it, else the action the view named.
+    #[must_use]
+    pub fn said(&self) -> Option<String> {
+        match self {
+            Self::Nothing => None,
+            Self::Action(emitter) => Some(emitter.binding().identity().encode()),
+            Self::View(_, names, said) => said.clone().or_else(|| {
+                names
+                    .as_ref()
+                    .map(crate::tilo_actions::ActionAddress::encode)
+            }),
         }
     }
 }
@@ -667,10 +690,13 @@ impl ToggleGroup {
         let kinds = |presses: &[Press]| {
             presses
                 .iter()
-                .map(|press| match press {
-                    Press::Nothing => 0,
-                    Press::Action(_) => 1,
-                    Press::View(..) => 2,
+                .map(|press| {
+                    let kind = match press {
+                        Press::Nothing => 0,
+                        Press::Action(_) => 1,
+                        Press::View(..) => 2,
+                    };
+                    (kind, press.said())
                 })
                 .collect::<Vec<_>>()
         };
@@ -2648,7 +2674,7 @@ impl Widget for ToggleGroup {
                     Some(chosen) => chosen.get(i).copied().unwrap_or(false),
                     None => i == self.selected,
                 };
-                let node = AccessNode::new(Role::ToggleButton)
+                let mut node = AccessNode::new(Role::ToggleButton)
                     .with_action_target(self.segment_id(i))
                     .with_name(s.label.clone())
                     .with_state(
@@ -2657,6 +2683,10 @@ impl Widget for ToggleGroup {
                             .disabled(!self.is_enabled() || s.disabled),
                     )
                     .with_position(i.saturating_add(1), count);
+                // A choice with a press of its own says what it does, as every control does.
+                if let Some(does) = self.presses.get(i).and_then(Press::said) {
+                    node = node.with_action(does);
+                }
                 let node = match s.description.as_deref() {
                     Some(why) => node.with_description(why.to_owned()),
                     None => node,
@@ -2787,11 +2817,11 @@ impl ToggleGroup {
             .enumerate()
             .filter_map(|(index, press)| match press {
                 Press::Action(action) => Some(action.metadata(self.segment_id(index))),
-                Press::View(_, Some(address)) => Some(ControlBindingMetadata {
+                Press::View(_, Some(address), _) => Some(ControlBindingMetadata {
                     control_id: self.segment_id(index),
                     kind: tilo_ui_base::widget::ControlBindingKind::Action(address.clone()),
                 }),
-                Press::Nothing | Press::View(_, None) => None,
+                Press::Nothing | Press::View(_, None, _) => None,
             })
             .collect();
         if !per_segment.is_empty() {

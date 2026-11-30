@@ -1110,3 +1110,152 @@ fn each_rows_control_is_named_and_pressed_apart() {
         "and the first row's task is left as it was"
     );
 }
+
+impl super::Session {
+    /// What the control whose name starts with `words` says it does, among the controls the
+    /// window's view answers itself and their parts ([`tilo_app_window::adapter::VIEW_CONTROL`]).
+    fn view_control_starting(&mut self, words: &str) -> String {
+        let controls = self.controls();
+        controls
+            .iter()
+            .filter(|control| control.name.starts_with(words))
+            .find_map(|control| {
+                control
+                    .doing
+                    .clone()
+                    .filter(|doing| doing.starts_with(tilo_app_window::adapter::VIEW_CONTROL))
+            })
+            .unwrap_or_else(|| {
+                panic!(
+                    "no control the view answers itself starts with {words:?}: {:?}",
+                    controls
+                        .iter()
+                        .map(|control| (&control.name, &control.doing))
+                        .collect::<Vec<_>>()
+                )
+            })
+    }
+
+    /// What the control whose name starts with `words` says it does, whatever it does.
+    fn identity_starting(&mut self, words: &str) -> String {
+        let controls = self.controls();
+        controls
+            .iter()
+            .filter(|control| control.name.starts_with(words))
+            .find_map(|control| control.doing.clone())
+            .unwrap_or_else(|| {
+                panic!(
+                    "no control that says what it does starts with {words:?}: {:?}",
+                    controls
+                        .iter()
+                        .map(|control| (&control.name, &control.doing))
+                        .collect::<Vec<_>>()
+                )
+            })
+    }
+
+    /// Whether the control `identity` names shows itself the chosen one.
+    fn chosen(&mut self, identity: &str) -> bool {
+        let Window::Live(app) = &mut self.window else {
+            panic!("what is chosen is read off the live window");
+        };
+        app.window_controls()
+            .iter()
+            .any(|control| control.identity.as_deref() == Some(identity) && control.selected)
+    }
+
+    /// Whether the window shows a control `identity` names now.
+    fn shows_identity(&mut self, identity: &str) -> bool {
+        self.controls()
+            .iter()
+            .any(|control| control.doing.as_deref() == Some(identity))
+    }
+
+    /// Open the menu of the control `identity` names, as a right click or the Menu key does.
+    fn open_menu_of(&mut self, identity: &str) {
+        let Window::Live(app) = &mut self.window else {
+            panic!("a menu opens on the live window");
+        };
+        assert!(
+            app.press_window_control(identity, ui::window_targets::TargetAction::ShowContextMenu),
+            "the window opens the menu of {identity:?}"
+        );
+        self.settle();
+    }
+}
+
+/// The parts of a control that its owner draws — a place in the sidebar, a command in a row's
+/// menu, a row of a list — each say a key of their own, read in one language and pressed in
+/// another: the place is chosen, the row opened and the command run by its key alone.
+#[test]
+fn a_sidebar_place_a_menu_command_and_a_row_are_pressed_by_their_keys_in_another_language() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = super::Session::live_tasks();
+    let new_task = session.identity_named("New task");
+    for title in ["Water the plants", "Call the plumber"] {
+        let answered = session.invoke_doing(
+            &new_task,
+            &serde_json::json!({ "title": title, "due": today() }),
+        );
+        assert!(
+            matches!(
+                answered,
+                ui::tilo_actions::InvocationUpdate::Succeeded { .. }
+            ),
+            "the API made {title:?}: {answered:?}"
+        );
+    }
+    session.settle();
+
+    // Read in English: the place, each row, and the command in the first row's menu.
+    let upcoming = session.view_control_starting("Upcoming");
+    let water = session.view_control_starting("Water the plants");
+    let plumber = session.view_control_starting("Call the plumber");
+    assert_ne!(water, plumber, "each row says a key of its own");
+    session.open_menu_of(&water);
+    let complete = session.identity_starting("Complete");
+    assert!(
+        !session.chosen(&upcoming),
+        "the window opens on another place"
+    );
+
+    // The person reads the window in German now.
+    let german = tilolang_process::Locale {
+        formats: session.host.formats().get(),
+        language: "de-DE".to_owned(),
+        zone: None,
+    };
+    assert!(
+        session.host.set_locale(&german),
+        "another language is a change"
+    );
+    session.settle();
+    assert!(
+        session
+            .shown()
+            .iter()
+            .any(|word| word.starts_with("Neue Aufgabe")),
+        "the window reads German"
+    );
+
+    // The command, by the key it said in English: it completes the row's task.
+    if !session.shows_identity(&complete) {
+        session.open_menu_of(&water);
+    }
+    session.press_identity(&complete);
+    assert!(
+        super::task_in_workspace(&session, "Water the plants", true),
+        "the command its key names completed the task"
+    );
+
+    // The row, by its key: it opens, and stands chosen.
+    session.press_identity(&plumber);
+    assert!(session.chosen(&plumber), "the pressed row is the open one");
+
+    // The place, by its key: it is chosen.
+    session.press_identity(&upcoming);
+    assert!(
+        session.chosen(&upcoming),
+        "the pressed place is the chosen one"
+    );
+}

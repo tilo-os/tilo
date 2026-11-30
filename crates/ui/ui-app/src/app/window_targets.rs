@@ -133,6 +133,12 @@ impl App {
             if name.is_none() && identity.is_none() {
                 continue;
             }
+            // A container the view answers on (a drop target, the window's root) that has no
+            // name and takes no press is no control a person or an agent can operate: listed, it
+            // would be a nameless entry a caller has to reason around.
+            if name.is_none() && actions.is_empty() && is_container(described.role()) {
+                continue;
+            }
             // What a region says — a heading, a sentence, a place that holds nothing — is words
             // however it is reached: a region that can hold the focus is still no control, and
             // its line under the title is what a person reads there.
@@ -590,4 +596,28 @@ mod pressed_area_tests {
             None
         );
     }
+}
+
+/// Whether `role` is a container rather than a control: what holds controls and words, never
+/// pressed or edited itself.
+#[cfg(feature = "native")]
+fn is_container(role: crate::accesskit::Role) -> bool {
+    use crate::accesskit::Role;
+    matches!(
+        role,
+        Role::GenericContainer
+            | Role::Group
+            | Role::Pane
+            | Role::ScrollView
+            | Role::List
+            | Role::ListBox
+            | Role::Tree
+            | Role::Grid
+            | Role::Table
+            | Role::Document
+            | Role::Canvas
+            | Role::Section
+            | Role::Region
+            | Role::Unknown
+    )
 }

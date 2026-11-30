@@ -753,6 +753,24 @@ impl Event {
         }
     }
 
+    /// What the control the event is a press of does, as the identity anyone looks it up by
+    /// ([`crate::widget::Identified`]): the action it is bound to, else what its host said of
+    /// it ([`Intent::identity`]), else the action the window named for it. A widget that draws
+    /// the control as a part of its own (a sidebar's place, a menu's command, a strip's choice)
+    /// says this on the node it draws it as, so the part is pressed by what it does as every
+    /// control is.
+    #[must_use]
+    pub fn identity(&self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Action(binding) => Some(binding.identity().encode()),
+            Self::View(intent) => intent
+                .identity()
+                .map(str::to_owned)
+                .or_else(|| intent.names().map(tilo_action_types::ActionAddress::encode)),
+        }
+    }
+
     /// Fire a view intent now, with `value`: what a widget reports of an event it causes itself
     /// (a secret hiding itself), never a press of its control. An event bound to an action is not
     /// fired this way; a control's press is where its action runs.
@@ -799,6 +817,10 @@ pub struct Intent {
     /// The one call firing the event makes, as the host that laid the view out read it
     /// ([`crate::a11y::AccessNode::press`]).
     press: Option<String>,
+    /// What the control the event belongs to does, as the identity anyone looks it up by
+    /// ([`crate::widget::Identified`]), where the host says: a part another widget draws (a
+    /// sidebar's place, a menu's command, a strip's choice) says it on the node it is drawn as.
+    identity: Option<String>,
 }
 
 impl Intent {
@@ -815,7 +837,22 @@ impl Intent {
             },
             names: None,
             press: None,
+            identity: None,
         }
+    }
+
+    /// Say what the control the event belongs to does ([`Self::identity`]).
+    #[must_use]
+    pub fn identifying(mut self, identity: Option<String>) -> Self {
+        self.identity = identity.filter(|identity| !identity.is_empty());
+        self
+    }
+
+    /// What the control the event belongs to does, when the host said it
+    /// ([`Self::identifying`]).
+    #[must_use]
+    pub fn identity(&self) -> Option<&str> {
+        self.identity.as_deref()
     }
 
     /// Say the one call firing the event makes ([`crate::a11y::AccessNode::press`]).

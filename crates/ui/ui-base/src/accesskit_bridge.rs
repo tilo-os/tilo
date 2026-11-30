@@ -1120,6 +1120,15 @@ fn apply_semantics(
     clip: Option<vello::kurbo::Rect>,
 ) {
     apply_semantics_common(ak, access);
+    // A control that says nothing of what it does is known by the key its widget keeps across
+    // rebuilds, where it keeps one: a Rust app names its widgets (`Button::new("send", …)`), and
+    // that name is the control's address as a tilolang view's key is its control's.
+    if access.action.is_none()
+        && crate::a11y::is_control(access.role)
+        && let Some(key) = w.test_id().filter(|key| !key.is_empty())
+    {
+        ak.set_author_id(crate::a11y::part_identity(crate::a11y::VIEW_CONTROL, key));
+    }
 
     // A widget that names where its node is (the one control it
     // paints inside a larger box) is taken at its word; otherwise its box. Either is cut to

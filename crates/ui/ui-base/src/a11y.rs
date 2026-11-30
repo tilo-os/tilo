@@ -610,6 +610,93 @@ impl AccessNode {
     }
 }
 
+/// What a control the view answers itself says it does, before its key: the identity ends at the
+/// key, as an action-bound control's ends at its action.
+pub const VIEW_CONTROL: &str = "tilo.view";
+
+/// What the part `part` of a control that does `identity` says it does: a row of a list, a
+/// choice of a strip, which its owner draws and answers the press of. The part's key stands where
+/// the control's own key does, so every part is its own and keeps its address across a rebuild
+/// and in every language: after a control the view answers itself, the part's key follows the
+/// control's (`tilo.view` and `list/row`); for a control that runs an action, it stands before
+/// the action, which stays the identity's end.
+#[must_use]
+pub fn part_identity(identity: &str, part: &str) -> String {
+    let sep = tilo_action_types::KEY_SEP;
+    if part.is_empty() {
+        return identity.to_owned();
+    }
+    if identity
+        .strip_prefix(VIEW_CONTROL)
+        .is_some_and(|rest| rest.starts_with(sep))
+    {
+        return format!("{identity}/{part}");
+    }
+    match identity.rsplit_once(sep) {
+        Some((head, action)) => format!("{head}{sep}{part}{sep}{action}"),
+        None => format!("{identity}{sep}{part}"),
+    }
+}
+
+/// Whether a node of `role` is a control a person presses or edits, rather than words, a picture
+/// or what holds them.
+#[must_use]
+pub fn is_control(role: Role) -> bool {
+    matches!(
+        role,
+        Role::Button
+            | Role::ToggleButton
+            | Role::Checkbox
+            | Role::RadioButton
+            | Role::Switch
+            | Role::Slider
+            | Role::SpinButton
+            | Role::ComboBox
+            | Role::TextInput
+            | Role::MultilineTextInput
+            | Role::Link
+            | Role::Tab
+            | Role::MenuItem
+            | Role::ListBoxOption
+    )
+}
+
+/// Whether a node of `role` is a part a control's owner answers the press of by its key: a row
+/// of a list or a tree, a choice of a strip or a tab bar.
+fn is_keyed_part(role: Role) -> bool {
+    matches!(
+        role,
+        Role::ListItem
+            | Role::TreeItem
+            | Role::ListBoxOption
+            | Role::Row
+            | Role::Tab
+            | Role::ToggleButton
+            | Role::RadioButton
+    )
+}
+
+impl AccessNode {
+    /// Say on each part of this control that its owner answers the press of by key (a row of a
+    /// list, a choice of a strip) and that says nothing of its own what it does, as the control's
+    /// identity `identity` with the part's key ([`part_identity`]).
+    pub fn with_parts_identified(mut self, identity: &str) -> Self {
+        fn visit(node: &mut AccessNode, identity: &str) {
+            for part in &mut node.children {
+                if part.action.is_none()
+                    && is_keyed_part(part.role)
+                    && let Some(key) = part.semantic_key.as_deref()
+                {
+                    part.action = Some(part_identity(identity, key));
+                }
+                visit(part, identity);
+            }
+        }
+        visit(&mut self, identity);
+        self
+    }
+}
+
 /// Whether the targets `one` and `other` name the same resource: the same name, a published
 /// address and the id inside it (`tl:<app>:<id>` and `<id>`), or a row's target, which names the
 /// item it presents by its key (`key:<id>`, or `key:<widget>~<widget>/<id>` where the list chains
@@ -1149,6 +1236,42 @@ pub fn beside_stated(widget: &dyn crate::widget::Widget) -> Vec<AccessNode> {
 mod tests {
     use super::*;
     use vello::peniko::Color;
+
+    /// A list the view answers itself says each of its rows apart by the row's key, after the
+    /// list's own; a list bound to an action keeps the action at the end and the row before it;
+    /// a row that says what it does itself, and a node that is no part, keep what they say.
+    #[test]
+    fn each_part_of_an_identified_control_says_its_own_key() {
+        let sep = tilo_action_types::KEY_SEP;
+        let row = |key: &str| AccessNode::new(Role::ListItem).with_action_target(key.to_owned());
+        let list = AccessNode::new(Role::ListBox).with_children(vec![
+            row("key:a"),
+            row("key:b"),
+            row("key:c").with_action("own"),
+            AccessNode::new(Role::Button).with_action_target("delete"),
+        ]);
+        let viewed = list
+            .clone()
+            .with_parts_identified(&format!("{VIEW_CONTROL}{sep}v1.2"));
+        let said: Vec<Option<&str>> = viewed
+            .children
+            .iter()
+            .map(|part| part.action.as_deref())
+            .collect();
+        let (a, b) = (
+            format!("{VIEW_CONTROL}{sep}v1.2/key:a"),
+            format!("{VIEW_CONTROL}{sep}v1.2/key:b"),
+        );
+        assert_eq!(
+            said,
+            [Some(a.as_str()), Some(b.as_str()), Some("own"), None]
+        );
+        let bound = list.with_parts_identified(&format!("tl:tasks:list{sep}open"));
+        assert_eq!(
+            bound.children[0].action.as_deref(),
+            Some(format!("tl:tasks:list{sep}key:a{sep}open").as_str())
+        );
+    }
 
     tilo_test_env::scenario! {
         fn access_values_build_as_declared_and_contrast_follows_wcag;

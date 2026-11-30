@@ -163,6 +163,7 @@ impl InstallerPreview {
                         commands.borrow_mut().push(effect.clone());
                     }),
                     None,
+                    None,
                 )
             })
             .collect();

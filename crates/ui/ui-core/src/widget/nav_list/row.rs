@@ -487,6 +487,7 @@ impl NavRow {
                 title,
                 action: Some(_),
                 action_label,
+                action_does,
                 ..
             } => {
                 let name = match action_label {
@@ -499,6 +500,9 @@ impl NavRow {
                     .with_name(name)
                     .with_state(focusable(&target))
                     .with_action_target(target);
+                if let Some(does) = action_does {
+                    node = node.with_action(does.clone());
+                }
                 if let Some(rect) = paint.section_action_rect(&self.row, self.rect) {
                     node = node.with_bounds(rect);
                 }
@@ -786,6 +790,11 @@ impl Widget for NavRow {
             } => Some(*open),
             _ => None,
         };
+        if let NavRowKind::Item { spec, .. } = &self.row.kind
+            && let Some(does) = &spec.does
+        {
+            node = node.with_action(does.clone());
+        }
         if let NavRowKind::Item { spec, .. } = &self.row.kind {
             node.value = spec.count.map(|count| count.value().to_string());
         }

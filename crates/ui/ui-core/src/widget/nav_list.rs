@@ -158,6 +158,10 @@ pub struct NavAction {
     /// Pressing it asks for the row's menu ([`NavList::on_context_menu`])
     /// instead of reporting the action.
     pub opens_menu: bool,
+    /// What pressing it does, as the identity anyone presses it by
+    /// ([`tilo_ui_base::component::Event::identity`]): said on the button the row draws, so a
+    /// person, a screen reader and an agent reach it by what it does in every language.
+    pub does: Option<String>,
 }
 
 impl NavAction {
@@ -174,6 +178,7 @@ impl NavAction {
             icon,
             label,
             opens_menu: false,
+            does: None,
         }
     }
 
@@ -285,6 +290,10 @@ pub struct NavItem {
     /// The key assistive technology and tests address the row by; the
     /// default is `nav:item:{id}`.
     pub semantic_key: Option<String>,
+    /// What choosing the place does, as the identity anyone presses it by
+    /// ([`tilo_ui_base::component::Event::identity`]): said on the row, so a person, a screen
+    /// reader and an agent reach it by what it does in every language.
+    pub does: Option<String>,
     /// What else the row is found by when the list is filtered: the things the destination
     /// holds ("Tap to click" on a touchpad page) and the words people use for them.
     pub search_terms: Vec<NavSearchTerm>,
@@ -360,6 +369,7 @@ impl NavItem {
             level: None,
             presence: Vec::new(),
             semantic_key: None,
+            does: None,
             search_terms: Vec::new(),
         }
     }

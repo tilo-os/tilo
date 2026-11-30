@@ -359,15 +359,15 @@ impl MenuItem {
 
     /// What choosing the row does, as the window publishes it for anyone who looks the row up by
     /// what it does rather than by its words: the action on the one record it acts on
-    /// ([`tilo_actions::ActionBinding::identity`]), or — for a row that names an action it runs
-    /// no press of its own for — the action the view named ([`Self::for_action`]).
+    /// ([`tilo_actions::ActionBinding::identity`]); for a row the view answers itself, what its
+    /// host says of it (its key, the same in every language); or — for a row that names an action
+    /// it runs no press of its own for — the action the view named ([`Self::for_action`]).
     #[must_use]
     pub fn identity(&self) -> Option<String> {
         match self {
             MenuItem::Action { address, press, .. } => press
-                .identity()
-                .or_else(|| address.clone())
-                .map(|identity| identity.encode()),
+                .said()
+                .or_else(|| address.as_ref().map(tilo_actions::ActionAddress::encode)),
             MenuItem::Separator | MenuItem::Caption(_) | MenuItem::Emoji(_) => None,
         }
     }

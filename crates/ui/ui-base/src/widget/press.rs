@@ -118,6 +118,25 @@ impl Press {
             .or_else(|| self.names.clone())
     }
 
+    /// What the part says it does, as the identity anyone presses it by
+    /// ([`Event::identity`]): the action it runs, else what the host said of the control
+    /// whose event it is (a place the view answers itself says its key), else the action the
+    /// window named for it.
+    #[must_use]
+    pub fn said(&self) -> Option<String> {
+        if let Some(action) = &self.action {
+            return Some(action.borrow().binding().identity().encode());
+        }
+        self.view
+            .as_ref()
+            .and_then(|view| view.identity().map(str::to_owned))
+            .or_else(|| {
+                self.names
+                    .as_ref()
+                    .map(tilo_action_types::ActionAddress::encode)
+            })
+    }
+
     /// Press it: run the action, or report the event to the view.
     pub fn run(&self) {
         if let Some(action) = &self.action {

@@ -138,7 +138,9 @@ pub struct NavItemProps {
 
 impl From<NavItemProps> for NavItem {
     fn from(props: NavItemProps) -> Self {
+        let does = props.select.identity();
         let mut item = Self::new(props.key, props.label);
+        item.does = does;
         if let Some(item_of) = props.item {
             item = item.resource(item_of.0);
         }
@@ -357,8 +359,9 @@ fn place(key: &str, title: Option<String>, items: Vec<NavEntry>, select: Event) 
                 }
                 if let Some(add) = section.add {
                     let icon = add.icon.unwrap_or(tilo_ui_base::icons::Icon::Plus);
-                    built = built
-                        .trailing_action(crate::widget::NavAction::new("add", icon, add.label));
+                    let mut action = crate::widget::NavAction::new("add", icon, add.label);
+                    action.does = add.run.identity();
+                    built = built.trailing_action(action);
                     match add.run {
                         Event::Action(_) => bound_adds.insert(id, add.run),
                         _ => adds.insert(id, add.run),

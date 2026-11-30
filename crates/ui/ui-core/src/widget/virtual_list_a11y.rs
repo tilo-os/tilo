@@ -154,6 +154,16 @@ impl VirtualRows {
         if let Some(description) = child.as_ref().and_then(|node| node.description.clone()) {
             item.description = Some(description);
         }
+        // What the row says it does (a sidebar's place, a row the view answers itself) is said
+        // on the node a reader and an agent press, as its name is. A row that is a control of
+        // its own (a task's box) keeps what that control does on the control.
+        if let Some(action) = child
+            .as_ref()
+            .filter(|node| !tilo_ui_base::a11y::is_control(node.role))
+            .and_then(|node| node.action.clone())
+        {
+            item.action = Some(action);
+        }
         if let Some(own) = child.as_ref().filter(|node| node.level.is_some()) {
             item.role = Role::TreeItem;
             item.level = own.level;

@@ -1104,3 +1104,23 @@ fn a_header_actions_place_is_where_the_row_draws_it() {
         control.rect
     );
 }
+
+/// A Rust app's control that runs no app action is known by the key its widget keeps (`go`): it
+/// is listed by that key, and a press by it reaches the control, whatever its words say.
+#[test]
+fn a_rust_apps_control_is_listed_and_pressed_by_its_widgets_key() {
+    let (mut app, _shell, pressed) = window();
+    let key = tilo_ui_base::a11y::part_identity(tilo_ui_base::a11y::VIEW_CONTROL, "go");
+    let listed: Vec<Option<String>> = app
+        .window_controls()
+        .into_iter()
+        .filter(|control| control.name == "Go")
+        .map(|control| control.identity)
+        .collect();
+    assert_eq!(listed, [Some(key.clone())], "the button says its key");
+    assert!(
+        app.press_window_control(&key, TargetAction::Activate),
+        "the window finds the control by its key"
+    );
+    assert_eq!(pressed.get(), 1, "and the press reached it");
+}

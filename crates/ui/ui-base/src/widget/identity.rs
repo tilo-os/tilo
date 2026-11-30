@@ -737,6 +737,7 @@ impl Decorator for Identified {
                 None => node.with_action(self.identity.clone()),
             })
             .map(|node| node.with_press(self.press.clone()))
+            .map(|node| node.with_parts_identified(&self.identity))
     }
 
     fn identify(&mut self, identity: &str) -> bool {

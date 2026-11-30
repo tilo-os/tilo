@@ -34,6 +34,8 @@ pub struct NavItemSpec {
     pub person: Option<super::NavPerson>,
     pub unread: bool,
     pub shows: Option<String>,
+    /// What choosing the row does ([`NavItem::does`]).
+    pub does: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +57,8 @@ pub enum NavRowKind {
         open: bool,
         action: Option<Icon>,
         action_label: Option<String>,
+        /// What pressing the action does ([`super::NavAction::does`]).
+        action_does: Option<String>,
         first: bool,
         editable: bool,
         menu: bool,
@@ -424,6 +428,10 @@ pub(crate) fn build(sections: &[NavSection], query: &str, state: &NavState) -> N
                         .trailing_action
                         .as_ref()
                         .map(|action| action.label.clone()),
+                    action_does: section
+                        .trailing_action
+                        .as_ref()
+                        .and_then(|action| action.does.clone()),
                     first: model.rows.is_empty(),
                     editable: section.editable_title,
                     menu: section.menu,
@@ -520,6 +528,7 @@ impl NavModel {
                     presence: item.presence.clone(),
                     person: item.person.clone(),
                     unread: item.unread,
+                    does: item.does.clone(),
                 }),
                 branch,
                 open: branch && open,
