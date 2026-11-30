@@ -65,6 +65,10 @@ fn fixture() -> Fixture {
     let mut home = tilo_test_env::TestHome::new().expect("a home for this machine's session");
     home.env().set(FILE_SECRETS_ENV, "1");
     let system = home.root().join("system");
+    // Where this computer's identity is, named before it is provisioned: sealing the account's
+    // root reads the device key from here, as the daemon that provisions it does, and a process
+    // told the root only afterwards seals with a key it has not taken.
+    home.env().set("TILO_IDENTITY_ROOT", &system);
     let no_session_bus = home.root().join("no-session-bus");
     home.env().set(
         "DBUS_SESSION_BUS_ADDRESS",

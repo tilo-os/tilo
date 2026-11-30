@@ -50,6 +50,10 @@ pub fn this_computer(
 ) -> (tempfile::TempDir, SigningKey, DeviceCert) {
     let root = tempfile::tempdir().expect("an identity root");
     let paths = IdentityPaths::under(root.path());
+    // Where this computer's identity is, named before it is provisioned: sealing the account's
+    // root reads the device key from here, as the daemon that provisions it does, and a process
+    // told the root only afterwards seals with a key it has not taken.
+    env.set("TILO_IDENTITY_ROOT", root.path());
     tilo_identity::sources::test_trust::install();
     let personal =
         tilo_identity::store::account_identity_dir_from_env().expect("the test's identity store");
@@ -63,7 +67,6 @@ pub fn this_computer(
     .expect("this computer's identity");
     let device = taken.key().clone();
     drop(taken);
-    env.set("TILO_IDENTITY_ROOT", root.path());
     let cert = tilo_device_identity::persist::read_owner_cert(&paths)
         .expect("this device's certificate")
         .expect("the owner's certificate");
