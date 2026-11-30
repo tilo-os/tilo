@@ -112,6 +112,8 @@ first_frame() (
     done < "$release/failed-apps"
   fi
   for manifest in apps/*/tilo-app.toml; do
+    # Every app may be a tilolang package, and then the pattern matches no manifest.
+    [[ -e $manifest ]] || continue
     name=${manifest#apps/}
     name=${name%/tilo-app.toml}
     [[ -z ${excluded[$name]:-} ]] || continue
