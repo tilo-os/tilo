@@ -495,27 +495,41 @@ impl Surfaces {
     }
 
     /// Act on the control `name` on the surface showing it as `action` says,
-    /// as an assistive technology does: the frontmost one, which is what
-    /// [`Self::controls`] lists.
+    /// as an assistive technology does: the frontmost surface that answers
+    /// the press, which is what [`Self::controls`] lists.
+    ///
+    /// A surface that lists the name without answering the action — a line
+    /// of words a window only says, beside the row a person presses — is
+    /// passed over for the one behind it that does answer, so one name said
+    /// twice never hides the control a press reaches.
     ///
     /// # Errors
-    /// No offered surface shows it, or the surface refused.
+    /// No offered surface shows a control by that name that answers the
+    /// action: the last refusal, when one listed it and refused, else that
+    /// none does.
     pub fn press_action(
         &self,
         name: &str,
         action: ui::window_targets::TargetAction,
     ) -> Result<(), String> {
+        // The refusal of the last surface that listed it and answered nothing: a surface that
+        // never listed the name says nothing of what a press on it would have reached.
+        let mut refusal = None;
         for (_, surface) in self.offered().into_iter().rev() {
             let mut surface = surface.borrow_mut();
-            if surface
+            if !surface
                 .controls()
                 .iter()
                 .any(|control| control.name == name)
             {
-                return surface.press_action(name, action);
+                continue;
+            }
+            match surface.press_action(name, action) {
+                Ok(()) => return Ok(()),
+                Err(error) => refusal = Some(error),
             }
         }
-        Err(format!("no control named {name}"))
+        Err(refusal.unwrap_or_else(|| format!("no control named {name}")))
     }
 
     /// Press the control `name` that stands inside `area` — logical `(x, y, w, h)` of the
@@ -617,6 +631,108 @@ mod tests {
         fn revision(&self) -> Option<u64> {
             Some(self.1)
         }
+    }
+
+    /// A surface showing `shown` by name, answering a press of the names in `answers` and
+    /// refusing the rest: a window says a hint beside the row a person presses, both by one name.
+    struct Named {
+        controls: Vec<ui::window_targets::WindowControl>,
+        answers: Vec<&'static str>,
+        pressed: std::cell::RefCell<Vec<String>>,
+    }
+
+    impl Named {
+        fn showing(shown: &[&'static str], answers: &[&'static str]) -> Rc<RefCell<Self>> {
+            Rc::new(RefCell::new(Self {
+                controls: shown
+                    .iter()
+                    .map(|name| ui::window_targets::WindowControl {
+                        name: (*name).to_owned(),
+                        identity: None,
+                        rect: (0.0, 0.0, 10.0, 10.0),
+                        level: None,
+                        selected: false,
+                    })
+                    .collect(),
+                answers: answers.to_vec(),
+                pressed: std::cell::RefCell::default(),
+            }))
+        }
+    }
+
+    impl Published for Named {
+        fn resources(&mut self) -> Vec<ResourceSpec> {
+            vec![ResourceSpec::new("named", "test", "Named")]
+        }
+
+        fn invoke(
+            &mut self,
+            address: &ActionAddress,
+            _: &serde_json::Map<String, serde_json::Value>,
+            _: &mut Look<'_>,
+        ) -> Result<ResourceOperationStart, ApiError> {
+            Err(ApiError::Unknown(address.clone()))
+        }
+
+        fn accessible_labels(&mut self) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn controls(&mut self) -> Vec<ui::window_targets::WindowControl> {
+            self.controls.clone()
+        }
+
+        fn press_action(
+            &mut self,
+            name: &str,
+            action: ui::window_targets::TargetAction,
+        ) -> Result<(), String> {
+            if self.answers.contains(&name) {
+                self.pressed.borrow_mut().push(name.to_owned());
+                Ok(())
+            } else {
+                Err(format!("no control named {name} answers {action:?}"))
+            }
+        }
+    }
+
+    /// A name a line of words holds in front of the row behind it is the row's: the press
+    /// passes the surface that lists it and answers nothing for the one that answers.
+    #[test]
+    fn a_name_a_line_of_words_holds_is_pressed_on_the_row_behind_it() {
+        let row = Named::showing(&["Search YouTube"], &["Search YouTube"]);
+        let words = Named::showing(&["Search YouTube"], &[]);
+        let mut api = Surfaces::default();
+        api.add(Rc::clone(&row) as Shared);
+        // The words stand in front, as a window's hint does over the row it belongs to.
+        api.add(Rc::clone(&words) as Shared);
+        api.press_action("Search YouTube", ui::window_targets::TargetAction::Activate)
+            .expect("the row behind the words answers the press");
+        assert!(
+            words.borrow().pressed.borrow().is_empty(),
+            "the words answer no press"
+        );
+        assert_eq!(
+            row.borrow().pressed.borrow().as_slice(),
+            ["Search YouTube".to_owned()],
+            "the press reached the row"
+        );
+    }
+
+    /// A name only a line of words holds is no control a press reaches, and its refusal is what
+    /// the caller hears.
+    #[test]
+    fn a_name_only_a_line_of_words_holds_is_refused() {
+        let words = Named::showing(&["Search YouTube"], &[]);
+        let mut api = Surfaces::default();
+        api.add(words as Shared);
+        let error = api
+            .press_action("Search YouTube", ui::window_targets::TargetAction::Activate)
+            .expect_err("no control answers a press");
+        assert!(
+            error.contains("no control named Search YouTube"),
+            "the refusal says which name reached nothing: {error}"
+        );
     }
 
     #[test]
