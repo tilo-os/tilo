@@ -69,16 +69,23 @@ if [[ $mode == layers ]]; then
     || git -C "$repo" fetch -q --depth=1 --no-tags "$forge" "$base_commit" \
     || die "the base commit $base_commit is not on the forge"
   step select
-  python3 "$repo/tools/ci/server-plan-retry.py" select --base "$base_commit" > "$out/selection.json"
+  select_args=(--base "$base_commit")
+  [[ ${TILO_SERVER_PLAN_ALLOW_BASE_DRIFT:-0} != 1 ]] || select_args+=(--allow-base-drift)
+  python3 "$repo/tools/ci/server-plan-retry.py" select "${select_args[@]}" > "$out/selection.json"
   components=$(jq -r '.components | join(" ")' "$out/selection.json")
   printf 'components: %s\n' "${components:-none}"
   printf 'into the installed server: %s\n' "$(jq -r '.server | join(" ")' "$out/selection.json")"
   printf 'into the owner device: %s\n' "$(jq -r '.owner | join(" ")' "$out/selection.json")"
   printf 'from the tree as they are: %s\n' "$(jq -r '.direct | join(" ")' "$out/selection.json")"
+  if jq -e '.base_drift | length > 0' "$out/selection.json" >/dev/null; then
+    note "WARNING: TILO_SERVER_PLAN_ALLOW_BASE_DRIFT=1 — these components stay at the base commit:"
+    jq -r '.base_drift[] | "  \(.path // .component)\(if .programs then " (" + (.programs | join(", ")) + ")" else "" end): \(.reason)"' \
+      "$out/selection.json" >&2
+  fi
   if jq -e '.refused | length > 0' "$out/selection.json" >/dev/null; then
     jq -r '.refused[] | "  \(.path // .component)\(if .programs then " (" + (.programs | join(", ")) + ")" else "" end): \(.reason)"' \
       "$out/selection.json" >&2
-    die "this change needs a new base, which this retry would not test: land it, then dispatch publish-server-plan-base from the newest green commit of main (--ref main@green)"
+    die "this change needs a new base, which this retry would not test: land it, then dispatch publish-server-plan-base from the newest green commit of main (--ref main@green) (or set TILO_SERVER_PLAN_ALLOW_BASE_DRIFT=1 to swap only the layerable components against the existing base)"
   fi
   step build
   layers=$out/layers

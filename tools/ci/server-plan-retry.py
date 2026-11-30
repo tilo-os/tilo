@@ -130,7 +130,7 @@ def every_bin(names: set[str], packages: dict[str, dict], reverse: dict[str, set
     return {t["name"] for n in seen for t in packages[n]["targets"] if "bin" in t["kind"]}
 
 
-def select(root: Path, base: str) -> dict:
+def select(root: Path, base: str, allow_base_drift: bool = False) -> dict:
     metadata = cargo_metadata(root)
     packages, by_dir = package_maps(metadata, root)
     reverse = link_dependants(packages)
@@ -138,7 +138,7 @@ def select(root: Path, base: str) -> dict:
     unlisted = unlisted_host_bins(root)
 
     affected: set[str] = set()
-    direct, outside, refused = [], [], []
+    direct, outside, refused, base_drift = [], [], [], []
     for path in changed_paths(root, base):
         if path.startswith(DIRECT):
             direct.append(path)
@@ -163,8 +163,9 @@ def select(root: Path, base: str) -> dict:
 
     chosen, server, owner_side = [], [], []
     if affected & unlisted:
-        refused.append({"component": "server image", "programs": sorted(affected & unlisted),
-                        "reason": "the server image builds it outside os/components.toml, so no layer replaces it"})
+        entry = {"component": "server image", "programs": sorted(affected & unlisted),
+                 "reason": "the server image builds it outside os/components.toml, so no layer replaces it"}
+        (base_drift if allow_base_drift else refused).append(entry)
     for component in components:
         bins = set(component.get("bins", ()))
         hit = bins & affected
@@ -172,24 +173,28 @@ def select(root: Path, base: str) -> dict:
             continue
         name = component["name"]
         if name in MEDIUM_COMPONENTS or hit & MEDIUM_BINS:
-            refused.append({"component": name, "programs": sorted(hit & (MEDIUM_BINS | bins)),
-                            "reason": "the live installer runs it, and the medium is sealed"})
+            entry = {"component": name, "programs": sorted(hit & (MEDIUM_BINS | bins)),
+                     "reason": "the live installer runs it, and the medium is sealed"}
+            (base_drift if allow_base_drift else refused).append(entry)
             continue
         if component.get("kind") == "boot" or hit & EARLY_BOOT_BINS:
-            refused.append({"component": name, "programs": sorted(hit),
-                            "reason": "it runs in early boot, which no layer reaches"})
+            entry = {"component": name, "programs": sorted(hit),
+                     "reason": "it runs in early boot, which no layer reaches"}
+            (base_drift if allow_base_drift else refused).append(entry)
             continue
         if any(f.get("layer", component.get("layer", "")).startswith("dev-")
                for f in component.get("files", [])) or component.get("layer", "").startswith("dev-"):
             # The dev tools themselves: the swap mechanism, not what the proof tests.
-            refused.append({"component": name, "programs": sorted(hit),
-                            "reason": "it is the layer mechanism itself"})
+            entry = {"component": name, "programs": sorted(hit),
+                     "reason": "it is the layer mechanism itself"}
+            (base_drift if allow_base_drift else refused).append(entry)
             continue
         if component.get("scope") != "vm":
             # A session component merges through a machine's own session (the device
             # account); neither guest of this proof runs one the device's steps know.
-            refused.append({"component": name, "programs": sorted(hit),
-                            "reason": "a session component, and neither guest's session is a tilo-vm account"})
+            entry = {"component": name, "programs": sorted(hit),
+                     "reason": "a session component, and neither guest's session is a tilo-vm account"}
+            (base_drift if allow_base_drift else refused).append(entry)
             continue
         chosen.append(name)
         # Each image takes the components os/components.toml places in it (`images`): the
@@ -200,7 +205,8 @@ def select(root: Path, base: str) -> dict:
         if "os" in images:
             owner_side.append(name)
     return {"base": base, "components": chosen, "server": server, "owner": owner_side,
-            "programs": sorted(affected), "direct": direct, "outside": outside, "refused": refused}
+            "programs": sorted(affected), "direct": direct, "outside": outside,
+            "refused": refused, "base_drift": base_drift}
 
 
 def main() -> int:
@@ -209,8 +215,14 @@ def main() -> int:
     s = sub.add_parser("select")
     s.add_argument("--base", required=True)
     s.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[2])
+    s.add_argument(
+        "--allow-base-drift",
+        action="store_true",
+        help="swap the layerable components even when a shared crate also reaches "
+             "sealed/early-boot/session binaries (those stay at the base commit)",
+    )
     args = parser.parse_args()
-    print(json.dumps(select(args.root, args.base), indent=1))
+    print(json.dumps(select(args.root, args.base, allow_base_drift=args.allow_base_drift), indent=1))
     return 0
 
 
