@@ -1632,3 +1632,62 @@ fn the_wheel_zooms_about_the_pointer() {
         &after.rgba[at..at + 4]
     );
 }
+
+/// The editor a press opens arrives from the control pressed, as a view comes from the thing it
+/// opened: its first frames stand small over the card, and it comes to the whole display.
+#[test]
+fn the_editor_arrives_from_the_control_that_opened_it() {
+    // No `settled` scope: the arrival is what this test is about, so its frames are the test's
+    // own.
+    let _clock = held_clock();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+    ask_studio(
+        &mut session,
+        "screenshot",
+        &serde_json::json!({ "source": "display" }),
+    );
+    until(&mut session, "the shot's card offers to mark it up", |s| {
+        published_control(s, "Mark up").is_some()
+    });
+    let shell = quiet_shell(&mut session, "HEADLESS-1");
+    let mark = published_control(&session, "Mark up").expect("the card's Mark up");
+    input(
+        &mut session,
+        InputEvent::PointerMotion {
+            x: mark.rect.0 + mark.rect.2 / 2.0,
+            y: mark.rect.1 + mark.rect.3 / 2.0,
+        },
+    );
+    session
+        .press_action("Mark up", ui::window_targets::TargetAction::Activate)
+        .expect("the card's Mark up opens the editor");
+
+    // The far corner of the display, measured in the frame the studio is compared against.
+    let corner = |frame: &[u8]| {
+        let at = (10 * usize::try_from(WIDTH).unwrap() + 10) * 4;
+        frame[at..at + 3].to_vec()
+    };
+    let shell_corner = corner(&shell);
+    until(&mut session, "the editor draws", |s| {
+        s.compositor()
+            .screenshot("HEADLESS-1")
+            .is_ok_and(|frame| frame.rgba != shell)
+    });
+    let early = session
+        .compositor()
+        .screenshot("HEADLESS-1")
+        .expect("a picture of the display")
+        .rgba;
+    assert_eq!(
+        corner(&early),
+        shell_corner,
+        "the editor starts small over the card it opened from, not over the display"
+    );
+    until(&mut session, "the editor stands over the display", |s| {
+        s.compositor()
+            .screenshot("HEADLESS-1")
+            .is_ok_and(|frame| corner(&frame.rgba) != shell_corner)
+    });
+}

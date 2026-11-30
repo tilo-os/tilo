@@ -371,6 +371,13 @@ impl CaptureStudio {
         &self.layer
     }
 
+    /// Where the control the person pressed to mark the picture up stands, in the desktop's
+    /// logical pixels: the editor arrives from it. `None` when no control opened it (a key, an
+    /// agent's action).
+    pub(crate) fn opening_from(&self, rect: Option<(f64, f64, f64, f64)>) {
+        self.layer.borrow_mut().opening_from(rect);
+    }
+
     /// Answer what the studio asked since the last pass, feed the recorder and hand back what came
     /// of it.
     pub(crate) fn serve(&mut self, compositor: &mut Compositor) {

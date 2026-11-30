@@ -29,8 +29,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use tilo_session_core::surface::{
-    Placement, Scroll, ShellSurface, SurfaceIme, SurfaceKey, SurfaceLayer, SurfaceOutput,
-    SurfaceTextInput,
+    LayerPose, Placement, Scroll, ShellSurface, SurfaceIme, SurfaceKey, SurfaceLayer,
+    SurfaceOutput, SurfaceTextInput,
 };
 use tilo_session_core::surfaces::{Look, Published};
 use tilo_ui_base::host_operation::ResourceOperationStart;
@@ -50,6 +50,18 @@ const PART: &str = "captures";
 
 /// The markup editor's part, beside the bar's.
 const MARKUP_PART: &str = "captures-markup";
+
+/// The editor arriving from the control that opened it: the rect its layer is drawn at on its way
+/// from that control to the display, and how much of it shows.
+struct Arrival {
+    /// The rect the layer is drawn at, from the control to the display it covers.
+    rect: tilo_ui_base::motion::MotionValue<Rect>,
+    /// How much of it shows: a small card cannot be read at a control's size, so it fades in as
+    /// it grows.
+    opacity: tilo_ui_base::motion::MotionValue<f64>,
+    /// The display it comes to rest at, the pose's measure.
+    rest: Rect,
+}
 
 /// The picture the markup editor draws on, as the session read it back.
 struct MarkupPicture {
@@ -117,6 +129,11 @@ pub(crate) struct Layer {
     /// draws is in a capture or a stream. The person's own eye never sees the
     /// difference: the read happens between two frames.
     hidden: Cell<bool>,
+    /// Where the control the person pressed to mark the picture up stands, in the desktop's
+    /// logical pixels: the editor arrives from it, as a view comes from the thing it opened.
+    opening_from: Option<(f64, f64, f64, f64)>,
+    /// The editor on its way from that control to the display, while it moves.
+    arrival: Option<Arrival>,
 }
 
 std::thread_local! {
@@ -195,7 +212,15 @@ impl Layer {
             markup_shown: None,
             dirty,
             hidden: Cell::new(false),
+            opening_from: None,
+            arrival: None,
         }
+    }
+
+    /// The control the person pressed to open the editor, where one did: the editor arrives from
+    /// it. `None` (a key, an agent's action) opens it where it stands.
+    pub(crate) fn opening_from(&mut self, rect: Option<(f64, f64, f64, f64)>) {
+        self.opening_from = rect;
     }
 
     /// Draw the studio in `theme`, and the editor with it.
@@ -879,6 +904,7 @@ impl Layer {
         self.markup_path = image.path;
         self.markup_wanted = false;
         self.saving = false;
+        self.arrive();
         // The editor is the studio now: the bar stays down under it.
         self.part.close();
         let pending = std::mem::take(&mut self.pending_marks);
@@ -888,6 +914,59 @@ impl Layer {
             }
         }
         self.keep_markup_when_asked();
+    }
+
+    /// Start the editor on its way from the control that opened it: the shared zoom, as a window
+    /// comes from its place on its strip. Nothing moves for a reduced-motion person, a still
+    /// theme, or an editor a key or an agent opened with no control of its own.
+    fn arrive(&mut self) {
+        use tilo_ui_base::motion::{Direction, MotionValue, Zoom};
+        use tilo_ui_base::tokens::MotionSource;
+
+        let Some((fx, fy, fw, fh)) = self.opening_from.take() else {
+            return;
+        };
+        let (x, y) = self.placement.origin;
+        let (w, h) = self.placement.size;
+        let display = Rect::new(
+            f64::from(x),
+            f64::from(y),
+            f64::from(x) + f64::from(w),
+            f64::from(y) + f64::from(h),
+        );
+        let pressed = Rect::new(fx, fy, fx + fw, fy + fh);
+        if pressed.width() < 2.0
+            || pressed.height() < 2.0
+            || display.width() < 2.0
+            || display.height() < 2.0
+        {
+            return;
+        }
+        let motion = self.theme.motion();
+        if motion.reduced() {
+            return;
+        }
+        let now = tilo_ui_base::motion::frame_now();
+        let source = tilo_ui_base::motion::recent_input(now).unwrap_or(MotionSource::Action);
+        let mut carrying = MotionValue::new(pressed);
+        carrying.set(
+            display,
+            Zoom::timing(pressed, display, Direction::Enter, motion, source),
+            now,
+        );
+        // A card the size of a control cannot be read: it fades in as it grows, as the contents
+        // of a zooming window do.
+        let mut opacity = MotionValue::new(0.0);
+        opacity.set(
+            1.0,
+            Zoom::timing(display, display, Direction::Enter, motion, source),
+            now,
+        );
+        self.arrival = Some(Arrival {
+            rect: carrying,
+            opacity,
+            rest: display,
+        });
     }
 
     /// Run what the editor's view asked through the studio's own actions, as its buttons, a key
@@ -1024,6 +1103,7 @@ impl Layer {
         self.markup_wanted = false;
         self.markup_picture = None;
         self.markup_shown = None;
+        self.arrival = None;
         self.pending_marks.clear();
         self.keeping = false;
         self.saving = false;
@@ -1153,7 +1233,32 @@ impl ShellSurface for Layer {
             return Vec::new();
         }
         if let Some(markup) = self.markup.as_ref() {
-            return markup.layers();
+            let mut layers = markup.layers();
+            if let Some(arrival) = self.arrival.as_ref() {
+                let now = tilo_ui_base::motion::frame_now();
+                let drawn = arrival.rect.get(now);
+                let rest = arrival.rest;
+                #[allow(
+                    clippy::cast_possible_truncation,
+                    reason = "an opacity is clamped to 0..=1 before it narrows"
+                )]
+                let opacity = arrival.opacity.get(now).clamp(0.0, 1.0) as f32;
+                let scale = if rest.width() > 0.0 {
+                    drawn.width() / rest.width()
+                } else {
+                    1.0
+                };
+                let pose = LayerPose {
+                    scale,
+                    opacity,
+                    anchor: (0.0, 0.0),
+                    offset: (drawn.x0 - rest.x0, drawn.y0 - rest.y0),
+                };
+                for layer in &mut layers {
+                    layer.pose = pose;
+                }
+            }
+            return layers;
         }
         if !self.drawn() {
             return Vec::new();
@@ -1419,6 +1524,16 @@ impl ShellSurface for Layer {
     }
 
     fn next_deadline(&self) -> Option<std::time::Instant> {
+        if let Some(arrival) = self.arrival.as_ref() {
+            let now = tilo_ui_base::motion::frame_now();
+            if arrival.rect.is_moving(now) || arrival.opacity.is_moving(now) {
+                return arrival
+                    .rect
+                    .settles_at()
+                    .or_else(|| arrival.opacity.settles_at())
+                    .or(Some(now + std::time::Duration::from_millis(16)));
+            }
+        }
         if let Some(markup) = self.markup.as_ref() {
             return markup.next_deadline();
         }
