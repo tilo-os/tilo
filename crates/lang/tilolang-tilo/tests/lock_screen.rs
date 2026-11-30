@@ -356,7 +356,11 @@ tilo_test_env::scenario! {
 
     phase the_prompt_stands_once_over_every_display;
     {
-        let (_host, _asked, screen) = screen("two displays");
+        let (_host, _asked, mut screen) = screen("two displays");
+        // The screen spans the arrangement it shows: given that room it draws a display's
+        // artwork in each display's place, and the prompt once.
+        screen.set_space("", tilolang_runtime::Space::from_rem(200.0, 67.5));
+        screen.poll_patches().unwrap();
         assert_eq!(screen.tree().of_kind("ui.Backdrop").len(), 2, "the artwork on each display");
         assert_eq!(screen.tree().of_kind("ui.TextInput").len(), 1, "one prompt");
     }

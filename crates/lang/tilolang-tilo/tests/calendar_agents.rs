@@ -433,12 +433,12 @@ tilo_test_env::scenario! {
         // Removing it, even were she asked, takes nothing out.
         let why = refused(
             "removing her own entry",
-            ada.allowed(&assistant, "remove", vec![Value::resource(&ada.root), Value::resource(&board)]),
+            ada.allowed(&assistant, "remove", vec![Value::resource(&board)]),
         );
         assert!(why.contains("its person"), "{why}");
         assert!(ada.entry_under("board-7@example.org").is_some(), "the entry stays");
         // She removes it herself.
-        let hers = ada.call(&herself(), "remove", vec![Value::resource(&ada.root), Value::resource(&board)]);
+        let hers = ada.call(&herself(), "remove", vec![Value::resource(&board)]);
         assert!(matches!(hers, Ok(InvokeOutcome::Done(_))), "{hers:?}");
         assert!(ada.entry_under("board-7@example.org").is_none());
     }
@@ -695,7 +695,7 @@ tilo_test_env::scenario! {
         }
         let why = refused(
             "removing her own entry",
-            ada.call(&herself(), "remove", vec![Value::resource(&ada.root), Value::resource(&board)]),
+            ada.call(&herself(), "remove", vec![Value::resource(&board)]),
         );
         assert!(why.contains("reading only"), "{why}");
 

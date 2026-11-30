@@ -59,6 +59,7 @@ fn device(r: &Replica, all: &[serde_json::Value], sharing: &[&str], watching: &[
             json!({
                 "tab": tab, "app_id": "so.tilo.sheets", "workspace": "w1",
                 "input_allowed": false, "streaming": true, "waiting_for": "", "viewers": [],
+                "opened_from": "",
             })
         })
         .collect();

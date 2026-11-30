@@ -88,12 +88,13 @@ fn the_panels_heading_stands_under_the_bar() {
         .nodes()
         .into_iter()
         .find(|node| {
-            node.semantics
-                .as_ref()
-                .is_some_and(|semantics| semantics.name.as_deref() == Some("Quick settings"))
+            node.semantics.as_ref().is_some_and(|semantics| {
+                matches!(semantics.role, tilo_ui_base::a11y::Role::Heading { .. })
+                    && semantics.name.as_deref() == Some("Quick settings")
+            })
         })
         .map_or_else(
-            || panic!("the panel is named for assistive technology"),
+            || panic!("the panel's heading is named for assistive technology"),
             |node| node.rect,
         );
     let (y, height) = (heading[1], heading[3]);
