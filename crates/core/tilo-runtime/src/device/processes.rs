@@ -158,6 +158,9 @@ const PAGE_STORAGE: &str = ".pages";
 // with a dot.
 #[cfg(target_os = "linux")]
 use launcher::run::tilolang_process::SPARE_STORAGE;
+/// [`SPARE_STORAGE`] where no launcher keeps spares: a page session's storage is named as one.
+#[cfg(not(target_os = "linux"))]
+const SPARE_STORAGE: &str = ".spares";
 
 /// How long after a start a spare is started for the next one: the start opens its app in this
 /// time, and a spare entering its sandbox and loading its runtime at once would take the cores
@@ -199,6 +202,10 @@ struct HostKey {
     app: String,
     /// What the process runs instead of instances, for one that takes none.
     alone: Option<Alone>,
+    /// The page session of another person this process runs, apart from every other: named
+    /// afresh for each, so no process and no storage is ever shared with the device's own
+    /// person's instances or with another session's ([`Instance::apart`]).
+    session: Option<String>,
     /// The tilolang runtime and the Tilo runtime it runs on: an instance runs only in a process of
     /// the runtimes its package names.
     runtime: String,
@@ -215,6 +222,22 @@ impl HostKey {
             Some(Alone::Engines) => engines::ENGINE_STORAGE,
             None => &self.app,
         }
+    }
+
+    /// Where within the processes' storage this process keeps what it keeps: its workspace's
+    /// directory for its app or what runs alone, or for a page session a spare's own directory,
+    /// which is removed with the process ([`remove_storage`]).
+    fn storage_named(&self) -> String {
+        match &self.session {
+            Some(session) => format!("{SPARE_STORAGE}/{session}"),
+            None => format!("{}/{}", self.workspace, self.storage_name()),
+        }
+    }
+
+    /// Whether this is the process of the app's own instances in its workspace: what its
+    /// daemon line and its own secrets are for. A page session of another person is not.
+    fn own(&self) -> bool {
+        self.alone.is_none() && self.session.is_none()
     }
 }
 
@@ -284,6 +307,10 @@ pub struct Instance {
     /// the instance's host mints a resource's `share-link` under
     /// ([`runtime_portal::process_link::InstanceRequest::link_home`]).
     pub link_home: Option<String>,
+    /// The instance is a page session of another person than this device's: it runs in a
+    /// process of its own, with storage of its own that goes with it, so nothing of theirs is
+    /// in memory or on disk beside the device's own instances or past the session.
+    pub apart: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -308,6 +335,8 @@ impl Instance {
             open: instance.open,
             locale: instance.locale,
             link_home: instance.link_home,
+            // The shell hands over its own person's windows.
+            apart: false,
         }
     }
 }
@@ -1167,6 +1196,9 @@ impl Processes {
             workspace: instance.workspace.clone(),
             app: instance.app.clone(),
             alone: None,
+            session: instance
+                .apart
+                .then(|| uuid::Uuid::new_v4().simple().to_string()),
             runtime: verified.runtime,
             app_runtime: verified.app_runtime,
         };
@@ -1376,6 +1408,7 @@ impl Processes {
             workspace: key.workspace.clone(),
             app: app.to_owned(),
             alone: key.alone.clone(),
+            session: key.session.clone(),
             runtime: verified.runtime,
             app_runtime: verified.app_runtime,
         };
@@ -1525,6 +1558,7 @@ impl Processes {
             workspace: request.workspace.clone(),
             app: String::new(),
             alone: Some(Alone::Task(request.task.clone())),
+            session: None,
             runtime,
             app_runtime,
         };
@@ -1563,6 +1597,7 @@ impl Processes {
             alone: Some(Alone::Page(
                 self.generations.fetch_add(1, Ordering::Relaxed),
             )),
+            session: None,
             runtime: verified.runtime,
             app_runtime: verified.app_runtime,
         };
@@ -1586,8 +1621,7 @@ impl Processes {
         self.data_home
             .join("tilo")
             .join("tilolang-processes")
-            .join(&key.workspace)
-            .join(key.storage_name())
+            .join(key.storage_named())
     }
 
     /// Admit the process `pid` behind `socket` as `key`'s: a connection from it is the app it
@@ -1615,7 +1649,7 @@ impl Processes {
         if key.alone != Some(Alone::Engines)
             && let Some(attests) = self.attests.get()
         {
-            let own = key.alone.is_none();
+            let own = key.own();
             #[cfg(target_os = "linux")]
             match started.pin() {
                 Some(pin) => {
@@ -1642,7 +1676,7 @@ impl Processes {
         started.release()?;
         // The app's own process, and only it, is handed its daemon line, over the link alone
         // ([`OwnLines`]): recorded first, so the line answers it from its first call.
-        if key.alone.is_none()
+        if key.own()
             && let Some(lines) = self.own_lines.get()
         {
             let handed = lines(pid, &key.app, &key.workspace)
@@ -1701,10 +1735,22 @@ impl Processes {
         let started_host: Option<&Path> = None;
         // A process the app host starts keeps its storage in that account's own data
         // ([`spawn_host`]); one this daemon's account runs keeps it in the daemon's.
-        if started_host.is_none() {
+        // A page session's storage is its own, made afresh as a spare's is, and removed with the
+        // process: by this daemon when its account keeps it, by the app host's launcher when that
+        // account does.
+        let alone_storage = if started_host.is_some() {
+            None
+        } else if key.session.is_some() {
+            #[cfg(target_os = "linux")]
+            launcher::run::tilolang_process::make_storage_dir(&storage)?;
+            #[cfg(not(target_os = "linux"))]
             std::fs::create_dir_all(&storage)?;
-        }
-        let (ours, mut started) = spawn_host(
+            Some(storage.clone())
+        } else {
+            std::fs::create_dir_all(&storage)?;
+            None
+        };
+        let spawned = spawn_host(
             &self.launcher,
             started_host,
             key,
@@ -1712,7 +1758,16 @@ impl Processes {
             page,
             sandbox,
             &revoked,
-        )?;
+        );
+        let (ours, mut started) = match spawned {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                if let Some(storage) = &alone_storage {
+                    remove_storage(storage);
+                }
+                return Err(error);
+            }
+        };
         let tag = format!("{} {}", key.workspace, key.app);
         let said = started.stderr.take().map(|stderr| {
             std::thread::Builder::new()
@@ -1722,7 +1777,7 @@ impl Processes {
         let generation = self.generations.fetch_add(1, Ordering::Relaxed);
         let socket = Arc::new(ours);
         let pid = started.pid;
-        self.admit(key, &socket, generation, (started, said), None)?;
+        self.admit(key, &socket, generation, (started, said), alone_storage)?;
         tracing::info!(
             workspace = %key.workspace,
             app = %key.app,
@@ -1820,6 +1875,7 @@ impl Processes {
             workspace: SPARE_STORAGE.to_owned(),
             app: uuid::Uuid::new_v4().simple().to_string(),
             alone: None,
+            session: None,
             runtime: runtime.clone(),
             app_runtime: app_runtime.clone(),
         };
@@ -2068,7 +2124,16 @@ impl Processes {
             if idle {
                 process.idle_since = Some(Instant::now());
             }
+            // A page session ends with its last instance: what it held goes with it now, not
+            // once an idle process would be let go of.
+            let ended = (idle && key.session.is_some())
+                .then(|| processes.remove(key))
+                .flatten();
             drop(processes);
+            if let Some(ended) = ended {
+                let _ = ToProcess::Finish.send(&ended.socket);
+                return;
+            }
             idle
         };
         if idle {
@@ -2217,7 +2282,7 @@ fn spawn_host(
         // too.
         command
             .arg(launcher::run::tilolang_process::OWN_STORAGE_FLAG)
-            .arg(format!("{}/{}", key.workspace, key.storage_name()));
+            .arg(key.storage_named());
         return hosted(host, &command, page);
     }
     // Its storage is a directory this daemon opened, handed down as a descriptor.
@@ -2667,6 +2732,7 @@ mod tests {
             workspace: workspace.to_owned(),
             app: app.to_owned(),
             alone: None,
+            session: None,
             runtime: "tilolang@1".to_owned(),
             app_runtime: "tilo@1".to_owned(),
         }
@@ -3339,6 +3405,7 @@ mod tests {
                 workspace: WORKSPACE.to_owned(),
                 app: NOTES.to_owned(),
                 alone: None,
+                session: None,
                 runtime: "tilolang@1".to_owned(),
                 app_runtime: "tilo@1".to_owned(),
             };
@@ -3378,6 +3445,98 @@ mod tests {
             );
         }
 
+        /// A page of `NOTES` that `person` opened on this device, as instance `instance`: apart
+        /// when they are another person than the device's. With the far ends of its connections.
+        fn page_of(instance: u64, person: &str, apart: bool) -> (Instance, Vec<OwnedFd>) {
+            let (patch, patch_peer) = connection();
+            let (collaboration, collaboration_peer) = connection();
+            let (identity, identity_peer) = connection();
+            let page = Instance {
+                app: NOTES.to_owned(),
+                workspace: WORKSPACE.to_owned(),
+                instance,
+                person: person.to_owned(),
+                patch: Some(patch),
+                collaboration,
+                identity,
+                origin: None,
+                content: None,
+                chooser: None,
+                clipboard: None,
+                tools: None,
+                document: None,
+                reveal: None,
+                open: None,
+                locale: runtime_portal::process_link::Locale::default(),
+                link_home: None,
+                apart,
+            };
+            (page, vec![patch_peer, collaboration_peer, identity_peer])
+        }
+
+        /// Another person's page runs in a process of its own, never the one the device's own
+        /// person's windows of the app run in: with storage of its own, which goes when the
+        /// process does, and without the app's own line to its secrets here.
+        #[test]
+        fn another_persons_page_runs_apart_and_keeps_nothing_past_it() {
+            let device = Device::new();
+            let (own, _own) = page_of(7, "ada", false);
+            device.processes.hand_over_now(own).unwrap();
+            let owners = device.handed();
+            let (theirs, _theirs) = page_of(8, "b0", true);
+            assert!(
+                device.processes.hand_over_now(theirs).unwrap(),
+                "another person's page starts a process of its own"
+            );
+            let session = device.handed();
+            assert_eq!(session.request.instance, 8, "the session runs their page");
+            let spares = device
+                .dir
+                .path()
+                .join("data/tilo/tilolang-processes")
+                .join(SPARE_STORAGE);
+            let apart = format!("{}/", spares.display());
+            assert!(
+                session.storage.starts_with(&apart) && session.storage.len() > apart.len(),
+                "the session keeps what it keeps in storage of its own: {}",
+                session.storage
+            );
+            assert!(
+                !owners.storage.starts_with(&apart),
+                "the device's own person's windows keep the app's storage: {}",
+                owners.storage
+            );
+            assert!(
+                owners.daemon_line && !session.daemon_line,
+                "the app's own line reaches its own process alone, never another person's session"
+            );
+            // Its page closes, as the process says once the session's window ended: the process
+            // ends at once, never kept idle as the device's own are, and what it kept is gone.
+            let (key, generation) = device
+                .processes
+                .running()
+                .iter()
+                .find(|(key, _)| key.session.is_some())
+                .map(|(key, process)| (key.clone(), process.generation))
+                .expect("the session runs");
+            device.processes.ended(&key, generation, 8);
+            assert!(
+                !device.processes.running().contains_key(&key),
+                "the session's process is let go of with its last window"
+            );
+            let until = Instant::now()
+                .checked_add(std::time::Duration::from_secs(60))
+                .expect("a minute from now is a time");
+            while Path::new(&session.storage).exists() {
+                assert!(
+                    Instant::now() < until,
+                    "the session's storage goes with its process: {}",
+                    session.storage
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+
         /// A daemon no desktop session asks starts a process the same way: a call that shows nothing
         /// runs in the process of its workspace and app.
         #[test]
@@ -3405,6 +3564,7 @@ mod tests {
                     open: None,
                     locale: runtime_portal::process_link::Locale::default(),
                     link_home: None,
+                    apart: false,
                 })
                 .unwrap();
             assert!(started, "the daemon starts the process itself");

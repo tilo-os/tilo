@@ -204,6 +204,7 @@ impl Processes {
             workspace: String::new(),
             app: String::new(),
             alone: Some(Alone::Engines),
+            session: None,
             runtime: from.runtime.clone(),
             app_runtime: from.app_runtime.clone(),
         };

@@ -114,6 +114,7 @@ fn run_app(processes: &Processes, app: &str) -> (HostKey, u64, Descriptor) {
         workspace: WORKSPACE.to_owned(),
         app: app.to_owned(),
         alone: None,
+        session: None,
         runtime: "tilolang@1".to_owned(),
         app_runtime: "tilo@1".to_owned(),
     };
@@ -366,6 +367,7 @@ fn a_stop_reaches_the_engine_running_the_job() {
         workspace: String::new(),
         app: String::new(),
         alone: Some(Alone::Engines),
+        session: None,
         runtime: app.runtime.clone(),
         app_runtime: app.app_runtime.clone(),
     };

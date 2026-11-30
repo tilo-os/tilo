@@ -789,6 +789,10 @@ impl Instances {
         }
         let processes = Arc::clone(self.processes()?);
         let instance = self.next.fetch_add(1, Ordering::Relaxed);
+        // A page another person opened on this device is their session, not this device's
+        // person's: it runs apart from the device's own instances, and keeps nothing past itself.
+        let apart =
+            matches!(shows, Shows::View(_)) && self.person().map_or(true, |own| own != person);
         // A run that holds the app's connection for its holder keeps its line while it runs.
         if let Shows::Nothing(Some(caller)) = &shows
             && let Some((_, line)) = caller.launch_attestation()
@@ -833,6 +837,7 @@ impl Instances {
                 open: None,
                 locale: self.locale.lock_recover().clone(),
                 link_home: self.link_home(workspace),
+                apart,
             })
             .map(|_| instance)
             .map_err(|error| {
