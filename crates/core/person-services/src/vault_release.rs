@@ -445,9 +445,8 @@ impl crate::PersonServices {
         let caller = Caller::local_app(app)
             .acting_for(person)
             .in_workspace(workspace);
-        let route: Arc<dyn ActionProvider + Send + Sync> = Arc::new(Ended(
-            tilo_actions::remote::InvocationState::new(invocation, update),
-        ));
+        let state = tilo_actions::remote::InvocationState::new(invocation, update);
+        let route: Arc<dyn ActionProvider + Send + Sync> = Arc::new(Ended(state.clone()));
         records.record(
             &caller,
             &caller,
@@ -458,6 +457,9 @@ impl crate::PersonServices {
         if answers_a_secret {
             records.keep_secret(&invocation);
         }
+        // The call ended as it was answered: its record says so now, not once a later read asked
+        // the route how it stands.
+        records.answered(state);
     }
 
     /// The item of `workspace`'s vault tagged for `app` and `purpose`, the newest such: what an
