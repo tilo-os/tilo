@@ -131,15 +131,12 @@ pub use {
     primitives::FactsProps, primitives::FloatingPanel, primitives::FloatingPanelFace,
     primitives::FloatingPanelLayout, primitives::FloatingPanelProps, primitives::IconButton,
     primitives::KeyHint, primitives::KeyHintProps, primitives::KeyHints, primitives::KeyHintsFace,
-    primitives::KeyHintsProps, primitives::LinkKind, primitives::LinkStatus,
-    primitives::ModalProps, primitives::PopoverProps, primitives::StatusCluster,
-    primitives::StatusClusterFace, primitives::StatusClusterLayout, primitives::StatusPart,
+    primitives::KeyHintsProps, primitives::ModalProps, primitives::PopoverProps,
     primitives::Surface, primitives::SurfaceLevel, primitives::TextLineAlign,
     primitives::TextLineFace, primitives::TextStack, primitives::TextStackFace,
-    primitives::TextStackProps, primitives::badge_label, primitives::badge_size,
-    primitives::control_fill, primitives::control_radius, primitives::paint_control_row,
-    primitives::paint_see_through, primitives::paint_severity_rail, primitives::paint_surface,
-    primitives::paint_unread_badge, primitives::paint_window_card,
+    primitives::TextStackProps, primitives::control_fill, primitives::control_radius,
+    primitives::paint_control_row, primitives::paint_see_through, primitives::paint_severity_rail,
+    primitives::paint_surface, primitives::paint_window_card,
 };
 pub mod context_menu_area;
 pub use {context_menu_area::ContextMenuArea, context_menu_area::MenuEntry};

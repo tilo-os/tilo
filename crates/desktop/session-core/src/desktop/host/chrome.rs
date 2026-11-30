@@ -2,9 +2,32 @@
 //! of it: portable readings (the machine's status, who views a shared window, a wave, an arrival,
 //! the displays' labels) and the typed requests only the host carries out. No system probing or
 //! effects.
-/// The machine's link, as the toolkits' surfaces draw it: the bar's status cluster and the lock
-/// screen's footer share the one reading.
-pub use ui::widget::{LinkKind, LinkStatus};
+/// The kind of connection a machine's traffic leaves on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LinkKind {
+    /// Nothing is connected.
+    #[default]
+    Offline,
+    /// A cable.
+    Wired,
+    /// Wi-Fi.
+    Wifi,
+}
+
+/// The machine's link as a surface draws it: what it is, what it is called, and how strong its
+/// signal is.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LinkStatus {
+    pub kind: LinkKind,
+    /// What the connection is called: the network's name on Wi-Fi, the profile's on a cable.
+    /// `None` while nothing is connected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Signal strength from 0 to 4 on Wi-Fi, `0` on a cable and offline.
+    pub signal: u8,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VolumeState {
     pub level: f32,

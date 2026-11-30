@@ -36,7 +36,7 @@ file with one visible surface and several helpers is one row.
 
 | # | Surface | Files | What it draws by hand | Replace with | Exists? |
 | --- | --- | --- | --- | --- | --- |
-| 1 | **Top bar: status cluster (tray pill, badges, media indicator)** | `crates/session/desktop/src/topbar/tray.rs` | — (`StatusCluster` for the pill, badge and critical battery; `BarChipFace` for the media indicator; `BarControlFace::paint_lift` for a tray icon) | `StatusCluster`, `BarChip` | yes |
+| 1 | **Top bar: status cluster (tray pill, badges, media indicator)** | `apps/tl/shell/app.tl` | — (the bar's status, connection, charge and notices as `ui.Button` bar controls) | — | yes |
 | 2 | **Top bar: clock area** | `crates/session/desktop/src/topbar/clock.rs` | — (`TextLineFace` for the time and the live activity, `BarControlFace::paint_lift` for the activity's pill) | `TextLineFace` | yes |
 | 3 | **Top bar: people, sharing and invite chips** | `topbar/people.rs`, `topbar/sharing.rs`, `topbar/avatar_ask.rs`, `topbar/workspace.rs`, `topbar/controls.rs` | — (`BarChipFace` for the people, invite, watching and sharing chips, `BarControlFace::paint_lift` for the Tilo mark, `FloatingPanelFace` for the ask pill, `FactsFace` for its words, `paint_focus_ring` for the bar's ring) | `BarChip`, `paint_focus_ring` | yes |
 | 4 | **Top bar: strips and workspace name** | `topbar/strips.rs`, `topbar.rs` | — (`BarChipFace` for the strip's name, `TextInput` for the naming field, `paint_bar_body` for the bar's own body) | `BarChip`, `TextInput`, `paint_bar_body` | yes |
@@ -106,9 +106,9 @@ draw a glyph grid), one component serves both.
    one bar control that holds a face stack, a label and a press, on
    `BarControlFace`; `BarChip` is its described, retained form. Replaces the
    people, invite, watching, sharing and strip-name pills.
-4. **Bar status cluster** — **built:** `StatusClusterFace::new(&slots, StatusCluster::new().battery(..)).paint(..)`,
-   the tray pill as one control with square slots, a badge and the
-   critical-battery highlight. Replaces `topbar/tray.rs`.
+4. **Bar status cluster** — **built:** the bar's status (sound, connection,
+   charge and notices) is drawn in the tilolang shell (`apps/tl/shell/app.tl`)
+   as shared `ui.Button(role: .bar)` controls.
 5. **Window picture card** — `PreviewCard::new(window_id).title(..).app_mark(..).chosen(bool).hint(&[KeyHint])`:
    the well, its edge, its title, its app mark and its lift, shared by the
    window switcher, the overview's tiles and the people peek (which needs

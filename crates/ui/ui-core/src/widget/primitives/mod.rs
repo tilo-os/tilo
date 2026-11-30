@@ -10,7 +10,6 @@ mod disclosure_row;
 mod facts;
 mod floating_panel;
 mod key_hint;
-mod status_cluster;
 mod surface;
 #[path = "surfaces_component.rs"]
 #[cfg(not(feature = "test-support"))]
@@ -32,10 +31,6 @@ pub use surfaces_component::{
 
 pub use floating_panel::{FloatingPanel, FloatingPanelFace, FloatingPanelLayout, snap_to_edges};
 pub use key_hint::{KeyHint, KeyHintProps, KeyHints, KeyHintsFace, KeyHintsProps};
-pub use status_cluster::{
-    LinkKind, LinkStatus, StatusCluster, StatusClusterFace, StatusClusterLayout, StatusPart,
-    badge_label, badge_size, paint_unread_badge,
-};
 pub use surface::{
     DensityRegion, Surface, SurfaceLevel, paint_document_sheet, paint_floating_window_card,
     paint_see_through, paint_surface, paint_window_card,

@@ -81,24 +81,6 @@ impl ChargeFace {
     }
 }
 
-/// The ink a charge is drawn in, from the four tiers a surface reads it in: danger, warning,
-/// success while charging, and the quiet tier at rest.
-pub(crate) fn battery_ink(
-    percent: u8,
-    charging: bool,
-    (low, danger, success, dim): (Color, Color, Color, Color),
-) -> Color {
-    if percent <= CRITICAL {
-        danger
-    } else if percent <= LOW {
-        low
-    } else if charging {
-        success
-    } else {
-        dim
-    }
-}
-
 /// The battery gauge: lucide's `battery` body and its terminal nub, with a
 /// charge fill inset one stroke inside the body, and a bolt while charging.
 pub(crate) fn paint_battery_gauge(

@@ -16,6 +16,7 @@ use tilo_compositor::Error;
 use tilo_device_surfaces::lock::{
     BatteryStatus, LinkKind, LinkStatus, Lock, LockDisplay, LockEffect, Status,
 };
+use tilo_session_core::desktop::host::chrome::LinkKind as BarLinkKind;
 use tilo_session_core::surface::{Scroll, ShellSurface, SurfaceLayer};
 use tilo_session_core::surface::{SurfaceIme, SurfaceKey, SurfaceTextInput};
 use tilo_session_core::surfaces::Published;
@@ -510,16 +511,16 @@ impl crate::Session {
         Status {
             link: readings.link().map(|link| LinkStatus {
                 kind: match link.kind {
-                    ui::widget::LinkKind::Wired => LinkKind::Wired,
-                    ui::widget::LinkKind::Wifi => LinkKind::Wifi,
-                    ui::widget::LinkKind::Offline => LinkKind::Offline,
+                    BarLinkKind::Wired => LinkKind::Wired,
+                    BarLinkKind::Wifi => LinkKind::Wifi,
+                    BarLinkKind::Offline => LinkKind::Offline,
                 },
                 name: link.name,
             }),
             battery: readings.charge().map(|(percent, charging)| BatteryStatus {
                 percent: Some(i64::from(percent)),
                 charging,
-                failing: percent <= ui::widget::StatusCluster::CRITICAL && !charging,
+                failing: percent <= crate::status::CRITICAL_PERCENT && !charging,
             }),
             layout: self.lock_layout(self.shared.lock_layout.get()),
             next_layout: self.next_lock_layout(),

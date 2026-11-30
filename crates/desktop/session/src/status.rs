@@ -17,7 +17,7 @@ use crate::platform::readings::{Handover, Machine, Reading};
 const LOW_PERCENT: u8 = 20;
 
 /// A charge at or below this percentage is critical while the pack drains.
-const CRITICAL_PERCENT: u8 = 5;
+pub(crate) const CRITICAL_PERCENT: u8 = 5;
 
 /// The machine as its host last read it, kept between passes so a frame reads nothing.
 #[derive(Clone, Default)]
