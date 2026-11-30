@@ -175,3 +175,54 @@ fn a_task_typed_into_todays_entry_in_german_stands_in_today() {
         "the task typed in Today stands in Today's list: {titles:?}"
     );
 }
+
+/// The toolkit's own controls a hosted window draws read as words, in the language the window
+/// speaks: the bar's overflow button, the sidebar's hide and resize controls, and the
+/// conversation's unread divider. The toolkit's catalogue is what says them, and one message it
+/// cannot read refuses the whole catalogue: every one of them then shows its message key
+/// (`window-toolbar-more`, `conversation-new-messages`) where a person expects the words.
+#[test]
+fn a_hosted_windows_toolkit_controls_read_in_words() {
+    for (language, more, hide, resize, unread) in [
+        (
+            "en-US",
+            "More actions",
+            "Hide sidebar",
+            "Resize sidebar",
+            "New messages",
+        ),
+        (
+            "de-DE",
+            "Weitere Aktionen",
+            "Seitenleiste ausblenden",
+            "Breite der Seitenleiste ändern",
+            "Neue Nachrichten",
+        ),
+    ] {
+        // What the window's process does before its first frame: it installs the toolkit's own
+        // words and speaks the language its package ships for the person
+        // (`tilolang_process::window::i18n::ensure`).
+        let catalogues = package(package_of(NOTES)).catalogues();
+        let _ = ui::i18n::set_person_locale(Some(language));
+        tilo_app_window::i18n::ensure();
+        ui::i18n::speak_window_language(&catalogues);
+        let mut session = Session::new(NOTES, "ada");
+        let names: Vec<String> = session
+            .window
+            .a11y()
+            .into_iter()
+            .filter_map(|(_, node)| node.label().map(str::to_owned))
+            .collect();
+        for word in [more, hide, resize] {
+            assert!(
+                names.iter().any(|name| name == word),
+                "the {language} window's toolkit control reads {word:?}: {names:?}"
+            );
+        }
+        assert_eq!(
+            ui::widget::section_divider::unread_label(),
+            unread,
+            "the {language} window's unread divider says its words"
+        );
+    }
+}
