@@ -19,7 +19,12 @@ feature that no default build enables is compiled).
 
 A package that builds directly on one of those through a path dependency is compiled
 too, a dev-dependency's test included: a type a push changes breaks the package that
-constructs it while the package that declares it compiles clean. A dependant is compiled,
+constructs it while the package that declares it compiles clean. That compile is made only for a
+package whose change can reach what its dependants compile against (tools/ci/rust_surface.py): a
+public item's declaration, a public type's fields or variants, a public trait's items, an impl, a
+macro, an attribute, the manifest or the build script. A change to function bodies, private
+items, tests or binaries leaves every dependant's compile as it was, and rebuilding forty of them
+for it took most of a push's lint. A dependant is compiled,
 never linted: only a compile error there refuses the push. Its lints are its own authors'
 and main's, and a push that refused on them refused for code it never touched, which sent
 pushes out with `--no-verify` and left their own lints unchecked. A changed package the page
@@ -140,7 +145,7 @@ from typing import Callable, Iterable, NamedTuple
 TOOLS = Path(__file__).resolve().parents[1]
 if str(TOOLS) not in sys.path:
     sys.path.append(str(TOOLS))
-from ci import suites
+from ci import rust_surface, suites
 from ci.workspace_graph import file_at, lockfile_change, package_maps, reverse_dependencies
 
 # A changed file is Rust or Cargo when it can change what a package compiles.
@@ -637,6 +642,9 @@ def select(root: Path, push: Push, files: set[str]) -> Selection | None:
     by_directory = {directory.as_posix(): name for directory, name in by_dir.items()}
     owned = {path: owner_of(path, by_directory) for path in files}
     owners = {owner for owner in owned.values() if owner} & members
+    # The packages whose change reaches their dependants however its lines read: what a reader,
+    # the lockfile or the workspace manifest seeds.
+    reaching: set[str] = set()
     unowned = sorted(path for path, owner in owned.items()
                      if owner is None and path.endswith(RUST_SUFFIXES))
     if unowned:
@@ -647,6 +655,7 @@ def select(root: Path, push: Push, files: set[str]) -> Selection | None:
             say(f"pre-push: no workspace package reads {', '.join(unowned[:3])}"
                 f"{' and more' if len(unowned) > 3 else ''}, so CI builds them outside the check; "
                 "they are not linted here")
+        reaching |= readers & members
         owners |= readers & members
     seeds = set(owners)
     if WORKSPACE_LOCK in files:
@@ -656,6 +665,7 @@ def select(root: Path, push: Push, files: set[str]) -> Selection | None:
                 "reaches, so the whole workspace is linted")
             return whole_workspace(members, metadata)
         seeds |= reached
+        reaching |= reached
     if WORKSPACE_MANIFEST in files:
         reached = manifest_seeds(root, push, metadata)
         if reached is None:
@@ -663,13 +673,28 @@ def select(root: Path, push: Push, files: set[str]) -> Selection | None:
                 "the whole workspace is linted")
             return whole_workspace(members, metadata)
         seeds |= reached
+        reaching |= reached
     # workspace-unify's manifest is generated from the members' manifests, and a push that
     # regenerates it changes one of those, whose lint it gets. Its own lint compiles the whole
     # workspace with every feature unified (for the page, every crate for wasm32 besides),
     # which is t's clippy families' work on main, not a push's: a push adding a crate spent half
     # an hour of every attempt on it.
     seeds.discard(UNIFY)
-    built_on = dependants(seeds, packages, root)
+    directories = {name: directory for directory, name in by_directory.items()}
+    quiet = []
+    for owner in sorted(seeds - reaching):
+        own = sorted(path for path, name in owned.items() if name == owner)
+        if not push.comparisons or any(rust_surface.change_reaches(root, base, head, directories.get(owner, ""), own)
+               for base, head in push.comparisons):
+            reaching.add(owner)
+        else:
+            quiet.append(owner)
+    if quiet:
+        say(f"pre-push: {', '.join(quiet)} keep{'s' if len(quiet) == 1 else ''} every public item "
+            "as it was (bodies, private items and tests changed), so nothing built on "
+            f"{'it' if len(quiet) == 1 else 'them'} is compiled here; t's check families compile "
+            "the dependants on main")
+    built_on = dependants(reaching & seeds, packages, root)
     return Selection(sorted(seeds | built_on), metadata, sorted(built_on))
 
 

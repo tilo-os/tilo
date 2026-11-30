@@ -18,6 +18,7 @@ HOOK_SOURCES = [
     # How the hook finds Python.
     ".githooks/python.sh",
     "tools/ci/pre_push_lint.py",
+    "tools/ci/rust_surface.py",
     "tools/ci/package_features.py",
     "tools/ci/package_sets.py",
     "tools/ci/wasm_clippy_conf.py",
@@ -83,6 +84,9 @@ LIB = """pub fn answer() -> u32 {{
     {answer}
 }}
 """
+# A public item the host crate adds: a change its dependants compile against, where a new answer
+# in the body of `answer` is one they never see.
+MORE = "pub fn more() {}\n"
 # Cargo without a toolchain: metadata comes from the workspace this test
 # describes, rustfmt is always happy, and Clippy takes a moment and then answers
 # with the status the test asked for. Each compiling call records when it
@@ -759,6 +763,18 @@ class PrePushLintTests(unittest.TestCase):
         self.assertIn("linting 1 package and compiling 1 direct dependant(s) of what changed",
                       result.stderr)
 
+    def test_a_change_inside_function_bodies_compiles_no_dependant(self):
+        # A dependant compiles against the changed package's public items; a body, a private
+        # item or a test leaves them as they were, so no dependant's compile can break on it.
+        self.with_t()
+        self.add_dependent("user", "pub fn uses() -> u32 { fixture_native::answer() }\n")
+        self.write("native/src/lib.rs", LIB.format(answer=63) + "fn private() {}\n")
+        self.commit("feat: answer 63")
+        result = self.push()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.calls(), ["t test clippy/fixture-native --json"])
+        self.assertIn("fixture-native keeps every public item as it was", result.stderr)
+
     def test_a_cargo_drop_in_compiles_instead_of_the_local_cargo(self):
         self.write("web/src/lib.rs", LIB.format(answer=13))
         self.commit("feat: answer 13 in the page")
@@ -984,7 +1000,7 @@ class PrePushLintTests(unittest.TestCase):
     def test_a_compile_failure_in_a_package_the_push_does_not_change_passes(self):
         self.with_t()
         self.add_dependent("user", "pub fn uses() -> u32 { fixture_native::answer() }\n")
-        self.write("native/src/lib.rs", LIB.format(answer=61))
+        self.write("native/src/lib.rs", LIB.format(answer=61) + MORE)
         self.commit("feat: answer 61")
         result = self.push(t_cargo_exit=1,
                            t_excerpt="error: could not compile `wasm-bindgen` (lib)")
@@ -994,7 +1010,7 @@ class PrePushLintTests(unittest.TestCase):
     def test_a_compile_failure_in_what_the_push_changes_is_refused(self):
         self.with_t()
         self.add_dependent("user", "pub fn uses() -> u32 { fixture_native::answer() }\n")
-        self.write("native/src/lib.rs", LIB.format(answer=62))
+        self.write("native/src/lib.rs", LIB.format(answer=62) + MORE)
         self.commit("feat: answer 62")
         result = self.push(t_cargo_exit=1,
                            t_excerpt="error: could not compile `fixture-native` (lib)")
@@ -1016,7 +1032,7 @@ class PrePushLintTests(unittest.TestCase):
         self.with_t()
         self.add_dependent("user", "pub fn uses() -> u32 { fixture_native::answer() }\n")
         self.add_dependent("other", "pub fn uses() -> u32 { fixture_native::answer() + 1 }\n")
-        self.write("native/src/lib.rs", LIB.format(answer=24))
+        self.write("native/src/lib.rs", LIB.format(answer=24) + MORE)
         self.commit("feat: answer 24")
         result = self.push()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1040,7 +1056,7 @@ class PrePushLintTests(unittest.TestCase):
         # wasm32 build is t's page family's on main.
         self.with_t()
         self.add_dependent("page-user", "pub fn uses() -> u32 { fixture_native::answer() }\n")
-        self.write("native/src/lib.rs", LIB.format(answer=25))
+        self.write("native/src/lib.rs", LIB.format(answer=25) + MORE)
         self.commit("feat: answer 25")
         result = self.push()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1635,7 +1651,7 @@ class PrePushLintTests(unittest.TestCase):
         # says which packages are there for that.
         self.with_t()
         self.add_dependent("user", "pub fn uses() -> u32 { fixture_native::answer() }\n")
-        self.write("native/src/lib.rs", LIB.format(answer=26))
+        self.write("native/src/lib.rs", LIB.format(answer=26) + MORE)
         self.commit("feat: answer 26")
         result = subprocess.run(
             ["python3", str(self.root / "tools/ci/pre_push_lint.py"), "origin", "--plan"],
