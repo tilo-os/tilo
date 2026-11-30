@@ -77,5 +77,43 @@ test('the worker opens a namespace, writes its commits and hands back what it ke
     await assert.rejects(ask({type:'commit',namespace:'other',packed:commit([])}),{name:'InvalidStateError'});
     await ask({type:'close',namespace:'n'});
     assert.deepEqual(rows(await ask({type:'open',namespace:'n'})),{'state/peer/ab/record':{0:[5,6]}});
+    await ask({type:'closeAll'});
+    await assert.rejects(ask({type:'commit',namespace:'n',packed:commit([])}),{name:'InvalidStateError'});
   }finally{channel.port1.close();channel.port2.close();}
+});
+
+test('createProfileStorage flushes and closes its worker on non-persisted pagehide, keeping it on bfcache', async () => {
+  const {createProfileStorage}=await import('./peer-files.mjs');
+  const events=new EventTarget();
+  const calls=[];
+  let terminated=0;
+  const createWorker=()=>{
+    const listeners=new Set();
+    return {
+      postMessage(msg){
+        calls.push(msg.type);
+        const result=msg.type==='open'?new Uint8Array():undefined;
+        queueMicrotask(()=>{for(const fn of listeners)fn({data:{id:msg.id,ok:true,result}});});
+      },
+      addEventListener(type,fn){if(type==='message')listeners.add(fn);},
+      terminate(){terminated+=1;},
+    };
+  };
+  let flushes=0;
+  const runtime={
+    open_peer_store(){},
+    async flush_peer_store(){flushes+=1;},
+    close_peer_store(){},
+  };
+  const storage=createProfileStorage({runtime,events,createWorker});
+  await storage.open('p','d');
+  events.dispatchEvent(Object.assign(new Event('pagehide'),{persisted:true}));
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(flushes,1);
+  assert.equal(terminated,0,'bfcache pagehide keeps the worker open');
+  events.dispatchEvent(Object.assign(new Event('pagehide'),{persisted:false}));
+  await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(flushes,2);
+  assert.ok(calls.includes('closeAll'));
+  assert.equal(terminated,1,'non-persisted pagehide closes IDB handles and terminates the worker');
 });

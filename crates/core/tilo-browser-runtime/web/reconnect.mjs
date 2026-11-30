@@ -17,6 +17,7 @@
  * certificate) folded below, to copy.
  */
 import {localized} from './arrival.mjs';
+import {deviceRemoved, permanentRefusal} from './session-refusal.mjs';
 
 /** The first wait, the factor each next one grows by, the longest wait and
  * the share of a wait that is random either way. */
@@ -43,6 +44,7 @@ export function backoffDelay(attempt, random = Math.random, start = BACKOFF) {
 /** Why the page waits, from the last `error` and whether the browser is
  * `online`: `offline`, `refused`, `busy` or `unreachable`. */
 export function reconnectReason(error, {online = true} = {}) {
+  if (deviceRemoved(error)) return 'device-revoked';
   if (online === false) return 'offline';
   if (error?.code === 'refused') return 'refused';
   if (['full', 'too-many'].includes(error?.code) || error?.status === 429) return 'busy';
@@ -171,12 +173,24 @@ export function createReconnect({view, window = globalThis, document = globalThi
      * for. Rejects when `signal` aborts. */
     wait({reason, error, attempt = 0, since = now(), origin, build, retryAfterMs = 0, signal} = {}) {
       if (current) cancel(current.timer);
+      // Never wait or retry after a deliberate revocation or permanent refusal.
+      if (permanentRefusal(error) || ['device-revoked', 'device_revoked', 'workspace-deleted'].includes(reason)) {
+        current = null;
+        view.hide();
+        return Promise.reject(error ?? Object.assign(new Error('This device was removed from your devices.'), {code: reason ?? 'device-revoked'}));
+      }
       return new Promise((resolve, reject) => {
         signal?.throwIfAborted();
+        const self = {};
         const delay = Math.max(backoffDelay(attempt, random), retryAfterMs ?? 0);
         current = {info: {reason: reason ?? reconnectReason(error, {online: online()}), error, attempt, since, origin, build},
-          deadline: now() + delay, trying: false, resolve, timer: null};
-        signal?.addEventListener('abort', () => { cancel(current?.timer); reject(signal.reason); }, {once: true});
+          deadline: now() + delay, trying: false, resolve, timer: null, self};
+        signal?.addEventListener('abort', () => {
+          if (current?.self !== self) return;
+          cancel(current.timer);
+          current = null;
+          reject(signal.reason);
+        }, {once: true});
         tick();
       });
     },

@@ -3,6 +3,8 @@
 import {retryableMemo} from './asset-recovery.mjs';
 import init,* as runtime from './pkg/tilo_browser_runtime.js';
 import {createProfileStorage} from './peer-files.mjs';
+import {installWebTransportGuard} from './webtransport-guard.mjs';
+installWebTransportGuard();
 // The entry page started compiling the start module as it parsed its head
 // (compile.inline.js), while it downloaded and the page's modules loaded:
 // init takes that, once. A page without it, or whose compile failed, has

@@ -230,3 +230,14 @@ test('the screen says each change once to screen readers, and holds Try now whil
   view.hide();
   assert.equal(document.documentElement.dataset.reconnect, undefined);
 });
+
+test('a revoked device stops reconnecting at once without scheduling a retry', async () => {
+  const {reconnect, view} = harness();
+  const revoked = Object.assign(new Error('peer protocol violation: authenticated device was revoked'), {code: 'device-revoked'});
+  assert.equal(reconnectReason(revoked), 'device-revoked');
+  await assert.rejects(reconnect.wait({error: revoked, attempt: 0}), err => err === revoked);
+  assert.equal(view.shown.length, 0);
+  assert.equal(view.hidden, 1);
+  await assert.rejects(reconnect.wait({reason: 'device-revoked', attempt: 0}), {code: 'device-revoked'});
+  assert.equal(view.shown.length, 0);
+});

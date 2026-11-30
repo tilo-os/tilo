@@ -26,6 +26,10 @@ export function servePeerFiles(port,{indexedDB=globalThis.indexedDB,IDBKeyRange=
       }else if(type==='close'){
         open.get(namespace)?.close();open.delete(namespace);
         port.postMessage({id,ok:true});
+      }else if(type==='closeAll'){
+        for(const db of open.values())db.close();
+        open.clear();
+        port.postMessage({id,ok:true});
       }else throw Error(`no request ${type}`);
     }catch(error){
       port.postMessage({id,ok:false,error:{name:error?.name??'Error',message:String(error?.message??error)}});

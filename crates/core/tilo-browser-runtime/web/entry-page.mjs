@@ -23,7 +23,9 @@ import {mountWaitList} from './wait-list.mjs';
 import {boot, grammar} from './entry.mjs';
 import {readEntry} from './entry.mjs';
 import {loadRuntime} from './host.mjs';
-import {connectPeer, httpsPost, identityProfile, inspectInvitation, invitedServer, joinWorkspace, openInvitation, profileDevice, withDeviceKey} from './peer.mjs';
+import {connectPeer, forgetDeviceCertificate, httpsPost, identityProfile, inspectInvitation, invitedServer, joinWorkspace, openInvitation, profileDevice, withDeviceKey} from './peer.mjs';
+import {attachNativeHost, nativeHostPresent} from './native-host.mjs';
+import {webTransportGuard} from './webtransport-guard.mjs';
 import {readBrowserAccounts} from './browser-accounts.mjs';
 import {idbStorage, openDeviceKey} from './device-key.mjs';
 import {setupOrigin} from './identity-actions.mjs';
@@ -38,7 +40,7 @@ import {hostUnreachable, refusalText, rejoinedName, retryUnreachable} from './se
 import {deviceRemoved} from './session-refusal.mjs';
 import {sameEntry} from './entered-workspaces.mjs';
 import {isInvitedServer, invitedOrigin, nameInvitedServer, siteNames, siteServer} from './site-host.mjs';
-import {chooseWorkspace, chosenDisplayName, chosenWorkspace, entryWorkspace, enteredWorkspaces, hostDeviceOf, joinViaHost, keepJoinedHost, keptMembership, listedWorkspaces, publicListings, membershipOrigins, ownDesktopOpen, pairViaHost, rememberEntered, settleFailedWorkspace, unmarkOwnPairing, workspaceAt, workspaceChoices} from './workspaces.mjs';
+import {chooseWorkspace, chosenDisplayName, chosenWorkspace, entryWorkspace, enteredWorkspaces, forgetGoneWorkspaces, forgetMembership, hostDeviceOf, joinViaHost, keepJoinedHost, keptMembership, listedWorkspaces, publicListings, membershipOrigins, ownDesktopOpen, pairViaHost, reconcileHostMembership, rememberEntered, settleFailedWorkspace, unmarkOwnPairing, workspaceAt, workspaceChoices} from './workspaces.mjs';
 import {initial, shownName} from './person.mjs';
 import {hex} from './hex.mjs';
 import {memberText} from './json-text.mjs';
@@ -635,6 +637,17 @@ export async function startEntryPage({mode}) {
     },
     onAdmitted: async peer => {
       admitted = peer;
+      // The host that answers at the peer's origin now: workspaces remembered there
+      // under another host went with that host's state, and a stale membership is reconciled.
+      const hostDevice = hostDeviceOf(peer?.host?.hostCert);
+      if (hostDevice && peer?.origin) {
+        const homeOrigin = admitting?.entry?.home?.host?.origin ? new URL(admitting.entry.home.host.origin).origin : null;
+        const homeWorkspace = homeOrigin === new URL(peer.origin).origin ? homeAdmissionWorkspace(admitting?.entry) : null;
+        remembering(() => {
+          if (runtime?.forgetGoneWorkspaces) forgetGoneWorkspaces(runtime, {origin: peer.origin, hostDevice});
+          reconcileHostMembership({origin: peer.origin, hostDevice, workspace: peer.workspace ?? null, homeWorkspace});
+        });
+      }
       // Their own workspace opened in place of the invitation's: named as itself.
       if (ownFirst && peer?.workspace === ownFirst.id) workspaceName = ownFirst.name ?? workspaceName;
       letIn(peer);
@@ -655,12 +668,30 @@ export async function startEntryPage({mode}) {
       rememberEnteredWorkspace(peer);
       if (embed && enteredViaEntry) tell('joined');
     },
-    // A first visit sets itself up before it is in any workspace: the entry
+    // A native host (`TiloLive`) holds this page directly on `/app/` via `tiloNativeHost`,
+    // `tiloChannels`, and `tiloMount` rather than handing off to the server-rendered `/w/` page.
+    // Otherwise a first visit sets itself up before it is in any workspace: the entry
     // keeps the browser on its first screen, holding the page it would have
     // handed over (`url`), until the person is done or skips, then opens the
     // person's own workspace — or, where the host keeps none, the page it
-    // held. `page` is `{url, workspace, entry, peer}`.
-    holdFirstScreen: page => passkeyHome(page) || holdFirstScreen(page),
+    // held. `page` is `{url, workspace, entry, peer, route}`.
+    holdFirstScreen: page => {
+      if (page?.peer && nativeHostPresent()) {
+        attachNativeHost({
+          peer: page.peer,
+          ownWorkspace: () => ensureOwnWorkspace(page.peer),
+          route: page.route ?? null,
+          onRefused: code => {
+            if (code === 'device-revoked') {
+              remembering(() => forgetMembership(page.peer?.origin));
+              firstScreen?.close();
+            }
+          },
+        });
+        return true;
+      }
+      return passkeyHome(page) || holdFirstScreen(page);
+    },
     // An embed always shows the workspace the embedding site names.
     chosenWorkspace: () => (embed ? null : remembering(() => chosenWorkspace())),
     onScope: next => {
@@ -789,7 +820,8 @@ export async function startEntryPage({mode}) {
       displayName = options.displayName || chosenDisplayName(identity?.userPublicKey);
       const peer = await joinWorkspace({...options, identity, runtime, displayName});
       // Kept, so the next visit reconnects as the person let in.
-      keepJoinedHost({origin: options.origin, workspace: peer.workspace, userPublicKey: identity.userPublicKey});
+      keepJoinedHost({origin: options.origin, workspace: peer.workspace, userPublicKey: identity.userPublicKey,
+        hostDevice: hostDeviceOf(peer.host?.hostCert)});
       return peer;
     },
     reconnect: async ({origin, workspace}) => {
@@ -801,8 +833,20 @@ export async function startEntryPage({mode}) {
         const profile = identityProfile(paired, paired.origin);
         const deviceKey = await openDeviceKey({profile, storage: idbStorage(), requireExisting: true});
         displayName = chosenDisplayName(paired.userPublicKey);
-        return withDeviceKey(deviceKey, () => connectPeer({origin, workspace, userPublicKey: paired.userPublicKey,
+        const opened = () => withDeviceKey(deviceKey, () => connectPeer({origin, workspace, userPublicKey: paired.userPublicKey,
           profile, deviceKey, displayName, runtime, requireExistingCertificate: true}));
+        try {
+          return await opened();
+        } catch (error) {
+          if (deviceRemoved(error)) {
+            remembering(() => forgetMembership(origin));
+            try { await deviceKey.destroy?.(); } catch {}
+            throw error;
+          }
+          if (error?.code !== 'certificate-rejected') throw error;
+          await forgetDeviceCertificate({profile, device: profileDevice(profile, globalThis.localStorage, deviceKey.slot ?? 0), runtime});
+          return opened();
+        }
       }
       const identity = currentIdentity() ?? await browserIdentity({create: false});
       if (!identity) {
@@ -825,7 +869,7 @@ export async function startEntryPage({mode}) {
       const deviceKey = await openDeviceKey({profile: identityProfile(identity, origin), storage: idbStorage()});
       const entry = new URL(`directory/${workspace}/`, `${origin}/`).href;
       const entered = await withDeviceKey(deviceKey, () => joinWorkspace({origin, entry, identity, runtime, displayName, deviceKey}));
-      keepJoinedHost({origin, workspace, userPublicKey: identity.userPublicKey});
+      keepJoinedHost({origin, workspace, userPublicKey: identity.userPublicKey, hostDevice: hostDeviceOf(entered.host?.hostCert)});
       return entered;
     },
     // An embed lists no host actions, so it has nothing to invite with:
@@ -957,8 +1001,10 @@ export async function startEntryPage({mode}) {
     const named = (typeof admitted?.workspaceName === 'string' && admitted.workspaceName) || workspaceName;
     const messages = await localeMessagesSoon();
     // This browser was removed from its person's devices: its server's own word at the
-    // handshake, which nothing here undoes. Said in the words an open page says it in.
+    // handshake, which nothing here undoes. Clear its binding and stop background polling.
     if (deviceRemoved(error)) {
+      remembering(() => forgetMembership(failingHost(error)));
+      firstScreen?.close();
       error = Object.assign(new AdmissionError('device-revoked', refusalText('device-revoked', named || null)), {cause: error});
       document.documentElement.dataset.refusal = 'device-revoked';
     }
@@ -1629,6 +1675,9 @@ function ticketCodes({origin, identity}) {
   };
   // The answer as the host wrote it: a certificate in it has times more than a number holds.
   const callText = async (action, body, deviceKey = undefined) => {
+    const webOrigin = siteServer(origin)?.info?.address?.web?.origin;
+    if (webOrigin) webTransportGuard().allowOrigin(webOrigin);
+    webTransportGuard().allowOrigin(origin);
     // A ticket is issued and followed over the host's action link, whose code
     // is the tickets module's (`../src/split.rs`).
     const runtime = await loadRuntime('tickets');

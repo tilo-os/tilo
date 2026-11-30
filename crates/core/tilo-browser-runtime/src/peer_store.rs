@@ -239,3 +239,19 @@ pub fn saved_peer_certificate(
     peer_files::saved_certificate(&opened(profile, device)?.backend, user_public_key_hex)
         .map_err(error)
 }
+
+/// Remove the saved peer record and kept page certificate in `(profile, device)`
+/// for `user_public_key_hex`.
+///
+/// # Errors
+///
+/// Rejects an unknown namespace or a refused write.
+#[wasm_bindgen(js_name = clearPeerCertificate)]
+pub fn clear_peer_certificate(
+    profile: &str,
+    device: &str,
+    user_public_key_hex: &str,
+) -> Result<(), JsValue> {
+    let files = opened(profile, device)?;
+    peer_files::clear_certificate(&files.backend, &files.store, user_public_key_hex).map_err(error)
+}

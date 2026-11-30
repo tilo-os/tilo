@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {connectPeer, httpsPost, inspectInvitation, joinWorkspace, pairDevice, HOST_CHANGED, PROFILE_DEVICE, profileDevice, REFUSED_JOIN, renewDevice, UNUSABLE_INVITATION, storageFailureCode, withDeviceKey, withStartFields} from './peer.mjs';
+import {connectPeer, forgetRevokedDevice, httpsPost, inspectInvitation, joinWorkspace, pairDevice, HOST_CHANGED, PROFILE_DEVICE, PROFILE_DEVICES, profileDevice, REFUSED_JOIN, renewDevice, UNUSABLE_INVITATION, storageFailureCode, withDeviceKey, withStartFields} from './peer.mjs';
 import {runtimeFake} from './runtime-surface.mjs';
 import {memberText} from './json-text.mjs';
 import {deviceCodeOf} from './pairing.mjs';
@@ -1509,4 +1509,96 @@ test('a paired device entering a workspace derives the person key from its certi
   opened.add(peer);
   assert.equal(peer.userPublicKey, expectedKey);
   assert.equal(runtime.peer.workspace, WORKSPACE);
+});
+
+test('actions handle lowercase tagged updates, long-polled status, and content put/link', async () => {
+  const runtime = certifiedBySite(fakeRuntime());
+  runtime.hostInfo = async () => siteNamed();
+  const peer = await connect(options(runtime, memoryStore(), {voice: false, live: false}));
+  const sent = [];
+  const answers = [];
+  runtime.peer.actionMessage = async (workspace, person, message) => {
+    sent.push({workspace, person, asked: JSON.parse(message)});
+    return JSON.stringify(answers.shift());
+  };
+  const target = {provider: 'tilo.files', address: {resource: 'files', action: 'upload'}};
+  answers.push({Receipt: {invocation: 'inv-l1', status: 'Accepted'}});
+  assert.equal((await peer.actions.invoke(target, {name: 'a.txt'}, {invocation: 'inv-l1'}).done).state, 'accepted');
+  answers.push({Update: {state: {update: {state: 'succeeded', invocation: 'inv-l1', output: {value: {committed: 60}}}}}});
+  const finished = await peer.actions.status('inv-l1');
+  assert.deepEqual([finished.state, finished.terminal, finished.output, sent.at(-1).asked],
+    ['succeeded', true, {value: {committed: 60}, resources: []}, {Observe: {invocation: 'inv-l1', wait_ms: 10_000}}]);
+  answers.push({Update: {state: {update: {state: 'failed', error: {code: 'invalid_argument', message: 'bad path', retryable: false}}}}});
+  assert.deepEqual(await peer.actions.observe('inv-l2', {waitMs: 5000}),
+    {invocation: 'inv-l2', state: 'failed', error: {code: 'invalid_argument', message: 'bad path', retryable: false}});
+  assert.deepEqual(sent.at(-1).asked, {Observe: {invocation: 'inv-l2', wait_ms: 5000}});
+
+  // Content put and content link round-trips.
+  answers.push({ContentPutResponse: {correlation: 1, result: {Ok: {begun: {upload: 7}}}}});
+  assert.deepEqual(await peer.actions.put.begin(12), {upload: 7});
+  assert.deepEqual(sent.at(-1).asked.ContentPutRequest.step, {begin: {size: 12}});
+  answers.push({ContentPutResponse: {correlation: 2, result: {Ok: {appended: {written: 3}}}}});
+  assert.deepEqual(await peer.actions.put.append(7, 0, btoa('abc')), {written: 3});
+  assert.deepEqual(sent.at(-1).asked.ContentPutRequest.step, {append: {upload: 7, offset: 0, bytes: '616263'}});
+  answers.push({ContentPutResponse: {correlation: 3, result: {Ok: {finished: {content: 'deadbeef'}}}}});
+  assert.deepEqual(await peer.actions.put.finish(7), {content: 'deadbeef'});
+  answers.push({ContentLinkResponse: {correlation: 4, result: {Ok: {path: '/dl/1', expires_in_secs: 60}}}});
+  assert.deepEqual(await peer.actions.link('deadbeef', 'a.txt'), {path: '/dl/1', expiresInSecs: 60});
+  assert.deepEqual(sent.at(-1).asked.ContentLinkRequest.link, {name: 'a.txt', files: [{path: 'a.txt', hash: 'deadbeef'}], zip: false});
+  await peer.dispose();
+});
+
+test('mid-session authenticated device was revoked halts the session, rejects reconnect, and clears the revoked key and binding', async () => {
+  const runtime = fakeRuntime({phase: 'ready'}), store = memoryStore(), namespaces = new Map();
+  let destroyed = 0;
+  const customKey = {
+    kind: 'webcrypto-ed25519', publicKey: new Uint8Array(32).fill(0x55),
+    sign: async () => new Uint8Array(64), close() {}, async destroy() { destroyed += 1; },
+  };
+  const peer = await connect(options(runtime, store, {
+    deviceKey: customKey, live: false, voice: false,
+    namespaces: {getItem: k => namespaces.get(k) ?? null, setItem: (k, v) => { namespaces.set(k, String(v)); }},
+  }));
+  assert.ok(await store.get('certificate'));
+  Object.assign(runtime.peer, {transport: 'reconnecting', error: 'peer protocol violation: authenticated device was revoked', errorCode: 'transport-ended'});
+  runtime.peer.emit('incomplete');
+  await settle();
+  assert.deepEqual([peer.getSnapshot().phase, peer.getSnapshot().errorCode, runtime.peer.disposed, destroyed, await store.get('certificate')],
+    ['failed', 'device-revoked', true, 1, undefined]);
+  for (const op of [() => peer.reconnect(), () => peer.recover({kind: 'retry-connection'}), () => peer.recover({kind: 'reauthenticate'})]) {
+    await assert.rejects(op(), TypeError);
+  }
+  await peer.dispose();
+});
+
+test('channelDiagnostics advances on durable landings even without live, and stays still on idle publishes', async () => {
+  const runtime = fakeRuntime();
+  const peer = await connect(options(runtime, memoryStore(), {voice: false, live: false}));
+  runtime.peer.channelDiagnostics = () => 'route so.tilo.chat/: ready;';
+  const ev = {kind: 'durable', record: {app: 'so.tilo.chat', record: ''}};
+  assert.equal(peer.channelDiagnostics(), 'route so.tilo.chat/: ready;');
+  runtime.peer.emit('ready', []);
+  assert.equal(peer.channelDiagnostics(), 'route so.tilo.chat/: ready;');
+  runtime.peer.emit('ready', [ev]);
+  assert.equal(peer.channelDiagnostics(), 'route so.tilo.chat/: ready;\ndurable landed 1');
+  runtime.peer.emit('ready', [ev, ev]);
+  assert.equal(peer.channelDiagnostics(), 'route so.tilo.chat/: ready;\ndurable landed 3');
+  await peer.dispose();
+});
+
+test('forgetRevokedDevice rotates the profile namespace, removes browser device certs, and destroys the key', async () => {
+  const map = new Map();
+  const namespaces = {getItem: k => map.get(k) ?? null, setItem: (k, v) => { map.set(k, String(v)); }};
+  const pub = new Uint8Array(32).fill(0x42);
+  const keyHex = '42'.repeat(32);
+  map.set('tilo-browser-devices', JSON.stringify({id: 'b1', certs: [{device_public_key: [...pub]}], exact: {[keyHex]: '{"cert":1}'}}));
+  let destroyed = 0;
+  const fakeKey = {slot: 0, publicKey: pub, async destroy() { destroyed += 1; }};
+  await forgetRevokedDevice({profile: 'tilo-identity:test', deviceKey: fakeKey, namespaces});
+  assert.equal(destroyed, 1);
+  const kept = JSON.parse(map.get('tilo-browser-devices'));
+  assert.deepEqual(kept.certs, []);
+  assert.deepEqual(kept.exact, {});
+  const rotated = JSON.parse(map.get(PROFILE_DEVICES));
+  assert.match(rotated['tilo-identity:test'], /^tilo-browser-device:[0-9a-f]{32}$/);
 });

@@ -1149,6 +1149,7 @@ fn encode_live_preview_end(record_json: &str) -> Result<Vec<u8>, JsError> {
 
 #[path = "peer_js_state.rs"]
 mod js_state;
+use crate::peer_revocation::RevocationState;
 use js_state::{
     JsVoiceEvent, JsWanted, is_durable, is_live, is_voice, js_channels, js_layer, js_source,
     layer_of_name, own_revocations, source_of_name, workspace_of,
@@ -1175,6 +1176,8 @@ pub struct WasmPeer {
     /// The workspace the person takes part in through this page, once joined
     /// as a person: the one that names them.
     speaking_workspace: RefCell<Option<String>>,
+    /// Latched revocation state: closes the handle and halts retries once revoked.
+    revocation: RevocationState,
 }
 
 /// Where a page's peer keeps its record: the profile `namespace`'s peer store, sealed under
@@ -1378,6 +1381,7 @@ impl WasmPeer {
         // page's person.
         crate::page_person::claim(id);
         let listeners: Rc<RefCell<Vec<Function>>> = Rc::default();
+        let revocation = RevocationState::new();
         let changed = Arc::new(tokio::sync::Notify::new());
         handle.on_change({
             let changed = changed.clone();
@@ -1385,9 +1389,12 @@ impl WasmPeer {
         });
         wasm_bindgen_futures::spawn_local({
             let listeners = Rc::downgrade(&listeners);
+            let revocation = revocation.clone();
+            let handle = handle.clone();
             async move {
                 loop {
                     changed.notified().await;
+                    revocation.observe(&handle);
                     let Some(listeners) = listeners.upgrade() else {
                         return;
                     };
@@ -1411,12 +1418,13 @@ impl WasmPeer {
             device,
             listeners,
             speaking_workspace: RefCell::default(),
+            revocation,
         })
     }
 
     /// `PeerSnapshot` JSON.
     pub fn snapshot(&self) -> String {
-        serde_json::to_string(&self.handle.snapshot()).unwrap_or_default()
+        self.revocation.snapshot_json(&self.handle)
     }
 
     /// This page's channel state as text: whom each workspace follows, which
@@ -2052,6 +2060,31 @@ impl WasmPeer {
             .ok_or_else(|| js_error("this page holds no session with a host"))?;
         let caller =
             tilo_actions::remote::Caller::local_person(person.to_owned()).in_workspace(workspace);
+        if let Ok(decoded) =
+            serde_json::from_str::<tilo_actions::remote::RemoteActionMessage>(message)
+        {
+            use tilo_actions::remote::RemoteActionMessage as Msg;
+            let reply = match decoded {
+                Msg::ContentPutRequest { correlation, step } => Some(Msg::ContentPutResponse {
+                    correlation,
+                    result: api
+                        .put_step(step)
+                        .await
+                        .ok_or_else(|| js_error("the answer was abandoned"))?,
+                }),
+                Msg::ContentLinkRequest { correlation, link } => Some(Msg::ContentLinkResponse {
+                    correlation,
+                    result: api
+                        .content_link(link)
+                        .await
+                        .ok_or_else(|| js_error("the answer was abandoned"))?,
+                }),
+                _ => None,
+            };
+            if let Some(answer) = reply {
+                return serde_json::to_string(&answer).map_err(js_error);
+            }
+        }
         tilo_session_actions::ask(&api, &caller, message)
             .await
             .map_err(js_error)
@@ -2269,6 +2302,7 @@ impl WasmPeer {
 
     /// Reconnect now (also after a failure).
     pub fn reconnect(&self) -> Result<(), JsError> {
+        self.revocation.ensure_active().map_err(js_error)?;
         self.handle.send(Cmd::Reconnect).map_err(js_error)
     }
 
@@ -2276,11 +2310,13 @@ impl WasmPeer {
     /// connected one stays as it is.
     #[wasm_bindgen(js_name = retryNow)]
     pub fn retry_now(&self) -> Result<(), JsError> {
+        self.revocation.ensure_active().map_err(js_error)?;
         self.handle.send(Cmd::Retry).map_err(js_error)
     }
 
     /// Ask the host for the joined workspaces' shared state again.
     pub fn refresh(&self) -> Result<(), JsError> {
+        self.revocation.ensure_active().map_err(js_error)?;
         self.handle.send(Cmd::Refresh).map_err(js_error)
     }
 

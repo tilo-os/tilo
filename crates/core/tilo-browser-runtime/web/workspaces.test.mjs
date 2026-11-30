@@ -4,7 +4,7 @@ import {chooseDisplayName, chooseWorkspace, chosenDisplayName, chosenWorkspace, 
 import {DeviceKeyError} from './device-key.mjs';
 import {HOST_CHANGED} from './peer.mjs';
 import {PAIRING_SAME_PERSON} from './pairing.mjs';
-import {publicListings, unmarkOwnPairing} from './workspaces.mjs';
+import {forgetMembership, publicListings, reconcileHostMembership, unmarkOwnPairing} from './workspaces.mjs';
 
 /** A pairing link's ticket, as a page shows it. */
 const TICKET = `tilo1${'ab'.repeat(40)}`;
@@ -1173,4 +1173,39 @@ test('a server’s public directory is read as each workspace’s own entry, whe
       waitList: {contact: 'hi@ada.example', mail: true}},
   ]);
   await assert.rejects(publicListings('https://ada.tilo.cloud', {fetch: async () => ({ok: false, status: 404})}), /404/);
+});
+
+test('forgetMembership and reconcileHostMembership update or clear stale bindings when the host changes', () => {
+  const store = new Map();
+  const memberships = {getItem: k => store.get(k) ?? null, setItem: (k, v) => { store.set(k, String(v)); }};
+  keepJoinedHost({origin: 'https://workspaces.example', workspace: 'W1', userPublicKey: '11'.repeat(32), hostDevice: 'aa'.repeat(32)}, memberships);
+  assert.equal(keptMembership(commons, memberships).hostDevice, 'aa'.repeat(32));
+  reconcileHostMembership({origin: 'https://workspaces.example', hostDevice: 'aa'.repeat(32), workspace: 'W1'}, memberships);
+  assert.equal(keptMembership(commons, memberships).workspace, 'W1');
+  reconcileHostMembership({origin: 'https://workspaces.example', hostDevice: 'bb'.repeat(32), homeWorkspace: 'W2'}, memberships);
+  assert.deepEqual(keptMembership(commons, memberships), {
+    origin: 'https://workspaces.example', workspace: 'W2', userPublicKey: '11'.repeat(32), hostDevice: 'bb'.repeat(32),
+  });
+  forgetMembership('https://workspaces.example', memberships);
+  assert.equal(keptMembership(commons, memberships), null);
+});
+
+test('joinViaHost halts immediately on device-revoked without renewing the key or retrying, and forgets membership', async () => {
+  const membership = {origin: 'https://workspaces.example', workspace: 'WORKSPACE', userPublicKey: '11'.repeat(32), paired: true};
+  const {calls, options, store} = harness({person: identity(0x11), membership});
+  options.connect = async connected => {
+    calls.connected.push(connected);
+    return {
+      workspace: connected.workspace,
+      dispose: async () => {},
+      whenReady: async () => { throw Object.assign(new Error('authenticated device was revoked'), {code: 'device-revoked'}); },
+    };
+  };
+  await assert.rejects(joinViaHost(options), {code: 'device-revoked'});
+  assert.equal(calls.connected.length, 1);
+  assert.equal(calls.joined.length, 0);
+  assert.equal(calls.renewed.length, 0, 'never silently renews a revoked device key');
+  assert.equal(calls.waited.length, 0, 'never schedules reconnect backoff after revocation');
+  assert.equal(calls.deviceKeys[0].destroyed, true, 'destroys the revoked key');
+  assert.equal(keptMembership(commons, {getItem: k => store.get(k) ?? null}), null, 'forgets the revoked host membership');
 });

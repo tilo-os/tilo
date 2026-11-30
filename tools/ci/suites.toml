@@ -666,6 +666,8 @@ suites = [
   "crates/core/tilo-browser-runtime/web/voice.test.mjs",
   "crates/core/tilo-browser-runtime/web/runtime-surface.test.mjs",
   "crates/core/tilo-browser-runtime/web/page-calls.test.mjs",
+  "crates/core/tilo-browser-runtime/web/native-host.test.mjs",
+  "crates/core/tilo-browser-runtime/web/webtransport-guard.test.mjs",
 ]
 
 [[group]]

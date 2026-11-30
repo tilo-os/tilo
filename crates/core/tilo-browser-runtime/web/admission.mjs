@@ -123,7 +123,14 @@ async function viaInvitation({origin, invitation, offered = null, id = null, dee
 
 /** `{peer}` once the host admitted `peer` to its workspace. */
 async function ready(peer) {
-  await peer?.whenReady?.();
+  try {
+    await peer?.whenReady?.();
+  } catch (error) {
+    // A peer that never opened still holds its device key and storage lease.
+    // Release them before the page reports the failure and another try starts.
+    try { await peer?.dispose?.(); } catch (closeError) { console.warn('admission: closing the failed connection', closeError); }
+    throw error;
+  }
   return {peer};
 }
 
@@ -281,7 +288,7 @@ export async function admit({scope, deep = false, secrets = {}, tickets, home = 
         return ready(await deps.redeemTicket({origin, workspace: id, ticket: secrets.ticket, tickets}));
       case 'pair':
         onProgress({phase: 'pairing'});
-        return ready(await deps.pairDevice({origin, workspace: id, ...pairing, listed}));
+        return ready(await deps.pairDevice({origin, workspace: id, ...pairing, listed: entryUrl(listed, id)}));
       case 'entry':
         // An entry admits into its own workspace. A link naming another
         // workspace of that host asks at that workspace's entry: the listed

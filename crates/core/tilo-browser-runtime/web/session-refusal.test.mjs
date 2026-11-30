@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 
 import {followRefusal, hostUnreachable, reachedHost, REJOIN_WINDOW_MS, REJOINED, refusalText, rejoinedName, rejoinedRecently, retryUnreachable, UNREACHED} from './session-refusal.mjs';
-import {deviceRemoved} from './session-refusal.mjs';
+import {deviceRemoved, permanentRefusal, snapshotRevoked} from './session-refusal.mjs';
 
 /** A peer whose snapshots the test sends; records recover requests. */
 function fakePeer({recover = async () => {}} = {}) {
@@ -157,4 +157,20 @@ test('a browser removed from its person’s devices is known by its session’s 
   assert.ok(!deviceRemoved(new Error('This device was removed from your devices.')), 'its code says it, never its words');
   assert.ok(!deviceRemoved(null));
   assert.equal(refusalText('device-revoked', 'Lounge'), 'This browser was removed from your devices, so it can’t open Lounge anymore.');
+});
+
+test('revocation is detected from underscore code, protocol violation text, snapshots, and permanentRefusal', () => {
+  assert.ok(deviceRemoved(Object.assign(new Error('revoked'), {code: 'device_revoked'})));
+  assert.ok(deviceRemoved(new Error('peer protocol violation: authenticated device was revoked')));
+  assert.ok(permanentRefusal(Object.assign(new Error('revoked'), {code: 'device-revoked'})));
+  assert.ok(!permanentRefusal(new Error('network blip')));
+  assert.ok(snapshotRevoked({phase: 'incomplete', error: 'peer protocol violation: authenticated device was revoked'}));
+  assert.ok(snapshotRevoked({phase: 'admitting', entry: {outcome: 'refused', code: 'device_revoked'}}));
+  assert.ok(!snapshotRevoked({phase: 'incomplete', error: 'connection reset'}));
+  const peer = fakePeer();
+  const {seen, stop} = follow({peer});
+  peer.send({phase: 'incomplete', error: 'peer protocol violation: authenticated device was revoked', errorCode: 'transport-ended'});
+  assert.deepEqual(seen.refused, ['device-revoked']);
+  assert.equal(peer.recovered.length, 0);
+  stop();
 });

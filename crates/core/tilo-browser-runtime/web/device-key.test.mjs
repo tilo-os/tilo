@@ -541,3 +541,54 @@ test('a root this page writes and a root a computer keeps are the same record', 
   }), null, 2);
   assert.equal(written.trimEnd(), fixture.trimEnd());
 });
+
+test('destroying a device key clears its remembered slot in sessionStorage', async () => {
+  const storage = memoryStorage();
+  const locks = fakeLocks();
+  const session = memorySession();
+  const first = await openDeviceKey({profile: 'p', storage, ...tab(locks, 'tab-1', session)});
+  assert.equal(session.getItem('tilo-device-slot:p'), '0');
+  await first.destroy();
+  assert.equal(session.getItem('tilo-device-slot:p'), null);
+  const second = await openDeviceKey({profile: 'p', storage, ...tab(locks, 'tab-2', session)});
+  assert.equal(second.created, true);
+  assert.notDeepEqual(second.publicKey, first.publicKey);
+  await second.close();
+});
+
+test('a non-persisted pagehide releases held Web Locks at once so same-webview reloads do not stall', async () => {
+  const storage = memoryStorage();
+  const locks = fakeLocks();
+  const events = new EventTarget();
+  const first = await openDeviceKey({profile: 'p', storage, locks: locks.manager('tab-1'), session: memorySession(), broadcast: null, events});
+  assert.equal(locks.holder('tilo-device-key:p'), 'tab-1');
+  // A persisted (bfcache) pagehide keeps the lock; a real unload releases it immediately.
+  events.dispatchEvent(Object.assign(new Event('pagehide'), {persisted: true}));
+  assert.equal(locks.holder('tilo-device-key:p'), 'tab-1');
+  events.dispatchEvent(Object.assign(new Event('pagehide'), {persisted: false}));
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(locks.holder('tilo-device-key:p'), undefined);
+  const reloaded = await openDeviceKey({profile: 'p', storage, locks: locks.manager('tab-2'), session: memorySession(), broadcast: null, events: new EventTarget()});
+  assert.deepEqual([reloaded.slot, reloaded.created], [0, false]);
+  assert.deepEqual(reloaded.publicKey, first.publicKey);
+  await first.close();
+  await reloaded.close();
+});
+
+test('takeSlot retries transient lock contention on reload and stops immediately when a live tab answers', async () => {
+  const {takeSlot} = await import('./device-key.mjs');
+  const storage = memoryStorage();
+  const locks = fakeLocks();
+  const first = await openDeviceKey({profile: 'p', storage, ...tab(locks, 'tab-1')});
+  // Transient contention with no live tab answering: releasing mid-retry lets takeSlot succeed.
+  let retries = 0;
+  const taken = await takeSlot({
+    profile: 'p', storage, locks: locks.manager('tab-2'), requireExisting: true, session: memorySession(),
+    broadcast: null, lockRetries: 3, lockRetryMs: 1,
+    delay: async () => { retries += 1; if (retries === 2) await first.close(); },
+  });
+  assert.equal(taken.slot, 0);
+  assert.equal(retries, 2);
+  taken.release();
+});

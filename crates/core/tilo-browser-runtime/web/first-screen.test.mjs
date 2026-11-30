@@ -1449,3 +1449,22 @@ test('a prompt only shown after an invitation keeps the setup for later, even wh
   await fire(SHOWN_FOLLOW_MS);
   assert.ok(code.asked > asked, 'still followed');
 });
+
+test('first-screen stops polling on device-revoked and retire() halts timers without closing the view', async () => {
+  const {screen, names, state, tick} = fixture();
+  const code = fakeCode();
+  screen.offerSetup(maker(code).make);
+  await settle();
+  await screen.copy();
+  await settle();
+  code.follow = async () => {
+    code.asked += 1;
+    throw Object.assign(new Error('authenticated device was revoked'), {code: 'device-revoked'});
+  };
+  await tick();
+  assert.equal(state.ticks, null, 'revocation halts follow polling immediately');
+  const before = names().length;
+  screen.retire();
+  assert.equal(screen.closed, true);
+  assert.equal(names().slice(before).includes('close'), false, 'retire does not tear down the visible view');
+});

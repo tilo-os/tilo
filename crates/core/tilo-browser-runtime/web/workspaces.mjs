@@ -58,11 +58,11 @@
 import {AdmissionError} from './admission.mjs';
 import {connectPeer, fitDisplayName, identityProfile, joinWorkspace, pairDevice, renewDevice, withDeviceKey} from './peer.mjs';
 import {idbStorage, openDeviceKey} from './device-key.mjs';
-import {forgetEnteredAt, originOf} from './entered-workspaces.mjs';
+import {forgetEnteredAt, hostDeviceOf, originOf} from './entered-workspaces.mjs';
 import {fetchProfile} from './identity.mjs';
 import {PAIRING_SAME_PERSON, PAIRING_STOPPED, shownName} from './pairing.mjs';
 import {backoffDelay} from './reconnect.mjs';
-import {hostUnreachable} from './session-refusal.mjs';
+import {deviceRemoved, hostUnreachable, permanentRefusal} from './session-refusal.mjs';
 
 // The workspaces this browser entered are its own store (`entered-workspaces.mjs`):
 // offered here as the choices a person switches between.
@@ -440,6 +440,9 @@ export function entryWorkspace(workspace) {
  * ban and a removal alike are `removed`; an entry not reached is `unavailable`.
  * Anything else stands. */
 function entryRefused(error) {
+  if (deviceRemoved(error)) {
+    return Object.assign(new HostAdmissionError('device-revoked', error.message ?? 'This device was removed from your devices.'), {cause: error});
+  }
   if (error?.name !== 'DeviceRefusal') return error;
   const code = {banned: 'removed', removed: 'removed', 'invitation-only': 'invitation-only', full: 'full', unanswered: 'unavailable'}[error.code] ?? 'refused';
   // A workspace taking people by invitation may keep a wait list, and name
@@ -637,6 +640,17 @@ function keepMembership(memberships, workspace, value) {
   memberships?.setItem(MEMBERSHIPS, JSON.stringify(all));
 }
 
+/** Forget any kept membership at `origin` (for example after device revocation). */
+export function forgetMembership(origin, memberships = globalThis.localStorage) {
+  if (!origin) return;
+  const all = readMemberships(memberships);
+  const key = originOf(origin);
+  if (key in all) {
+    delete all[key];
+    memberships?.setItem(MEMBERSHIPS, JSON.stringify(all));
+  }
+}
+
 /**
  * Remember the host at `origin` as one `userPublicKey` owns: a machine this
  * browser set up for that person (`machine-setup.mjs`). Like a joined host,
@@ -660,12 +674,32 @@ export function keepOwnedHost({origin, userPublicKey}, memberships = globalThis.
  * invitation or by making one, adds that one to the entered workspaces
  * (`rememberEntered`) and leaves it as it is.
  */
-export function keepJoinedHost({origin, workspace, userPublicKey}, memberships = globalThis.localStorage) {
+export function keepJoinedHost({origin, workspace, userPublicKey, hostDevice = null}, memberships = globalThis.localStorage) {
   const host = {host: {origin}};
   const kept = keptMembership(host, memberships);
   const same = kept?.userPublicKey === userPublicKey;
+  const sameServer = !hostDevice || !kept?.hostDevice || kept.hostDevice === hostDevice;
+  const device = hostDevice ?? (same && sameServer ? kept?.hostDevice : null);
   const owner = Boolean(kept?.owner && same);
-  keepMembership(memberships, host, {origin: originOf(origin), workspace: (same && kept.workspace) || workspace, userPublicKey, ...(owner ? {owner} : {})});
+  keepMembership(memberships, host, {
+    origin: originOf(origin), workspace: (same && sameServer && kept.workspace) || workspace, userPublicKey,
+    ...(device ? {hostDevice: device} : {}), ...(owner ? {owner} : {}),
+  });
+}
+
+/** Reconcile a kept membership at `origin` once the server answered as `hostDevice`:
+ * if the server was reset (different `hostDevice`) or a legacy entry without `hostDevice`
+ * points to another workspace than the site's current `homeWorkspace`, update it. */
+export function reconcileHostMembership({origin, hostDevice, workspace = null, homeWorkspace = null}, memberships = globalThis.localStorage) {
+  if (!origin || !hostDevice) return;
+  const host = {host: {origin}};
+  const kept = keptMembership(host, memberships);
+  if (!kept) return;
+  const replaced = Boolean(kept.hostDevice && kept.hostDevice !== hostDevice);
+  const stalePrevious = Boolean(!kept.hostDevice && homeWorkspace && kept.workspace && kept.workspace !== homeWorkspace);
+  if (replaced || stalePrevious) {
+    keepMembership(memberships, host, {...kept, workspace: homeWorkspace ?? workspace ?? kept.workspace, hostDevice});
+  }
 }
 
 /** The origins of the hosts this browser set up for `userPublicKey`. */
@@ -747,17 +781,33 @@ export async function joinViaHost({
   // an entry that names none is the membership's workspace.
   const asking = entryWorkspace({...workspace, admission: entry});
   const forThisWorkspace = !asking || known?.workspace === asking;
+  const revokeError = async (error, key) => {
+    keepMembership(memberships, workspace, null);
+    try { await key.destroy?.(); } catch {}
+    return Object.assign(new Error(error?.message ?? 'This device was removed from your devices.'), {code: 'device-revoked', cause: error});
+  };
   if (known?.paired) {
     // A device paired to a person kept elsewhere: only that person's
     // devices can let it in again, so a failure is the page's to show.
     const profile = identityProfile(known, known.origin);
     const deviceKey = await openDeviceKey(profile);
     const common = {...connectOptions, origin: known.origin, workspace: asking ?? known.workspace, userPublicKey: known.userPublicKey, profile, deviceKey, displayName};
-    return withDeviceKey(deviceKey, () => (deviceKey.created
-      // A tab with a key of its own: a new device of that person, which
-      // only their root can certify. It pairs as a new browser would.
-      ? pair({...common, entry}).catch(error => { throw entryRefused(error); })
-      : connect(common)), connectOptions.signal);
+    return withDeviceKey(deviceKey, async () => {
+      let peer;
+      try {
+        peer = await (deviceKey.created
+          // A tab with a key of its own: a new device of that person, which
+          // only their root can certify. It pairs as a new browser would.
+          ? pair({...common, entry}).catch(error => { throw entryRefused(error); })
+          : connect(common));
+        await peer?.whenReady?.();
+        return peer;
+      } catch (error) {
+        await peer?.dispose?.().catch(() => {});
+        if (deviceRemoved(error)) throw await revokeError(error, deviceKey);
+        throw error;
+      }
+    }, connectOptions.signal);
   }
   if (!identity?.userPublicKey) throw new TypeError("joining through a host needs the person's identity");
   /** Ask the entry to admit the person, then join with what it hands out.
@@ -792,11 +842,19 @@ export async function joinViaHost({
       throw said;
     }
     // The membership names the workspace the host's entry first let this
-    // browser into: entering another of the host's workspaces leaves it.
+    // browser into: entering another of the host's workspaces leaves it,
+    // unless the server at this origin was set up again.
     const held = keptMembership(workspace, memberships);
     const same = held?.userPublicKey === identity.userPublicKey;
-    keepMembership(memberships, workspace, {origin, workspace: (same && held.workspace) || admittedAt || peer.workspace,
-      userPublicKey: identity.userPublicKey});
+    const serverDevice = hostDeviceOf(peer?.host?.hostCert);
+    const sameServer = !serverDevice || !held?.hostDevice || held.hostDevice === serverDevice;
+    const keptDevice = serverDevice ?? (same && sameServer ? held?.hostDevice : null);
+    keepMembership(memberships, workspace, {
+      origin,
+      workspace: (same && sameServer && held.workspace) || admittedAt || peer.workspace,
+      userPublicKey: identity.userPublicKey,
+      ...(keptDevice ? {hostDevice: keptDevice} : {}),
+    });
     return peer;
   };
   /** Join through the entry until the host lets the person in. The entry
@@ -821,6 +879,9 @@ export async function joinViaHost({
       try {
         return await throughEntry(held, refused, renewals > 0);
       } catch (error) {
+        // A deliberately revoked device or permanent refusal must stop at once
+        // without silent key renewal or retry.
+        if (deviceRemoved(error) || permanentRefusal(error)) throw error;
         if (error?.name === 'AdmissionError' && error.code === 'refused') {
           // The first new device took this tab's key in place of the old one.
           if (renewals > 0) held = null;
@@ -855,6 +916,7 @@ export async function joinViaHost({
       return peer;
     } catch (error) {
       await peer?.dispose?.().catch(() => {});
+      if (deviceRemoved(error)) throw await revokeError(error, deviceKey);
       // The host has not answered yet, or is not answering at all (it is
       // restarting): nothing the host refused, so the membership stays, and
       // joining again would spend an admission and a join to fail the same way.
@@ -913,13 +975,16 @@ export async function joinViaHost({
 export async function pairViaHost({
   origin, workspace, userPublicKey, listed = null, label = 'Browser', displayName = null,
   memberships = globalThis.localStorage, fetch = globalThis.fetch, pair = pairDevice, holds = null,
-  agree, findProfile = fetchProfile, ofSite = false, stopped = () => false, ...connectOptions
+  agree, findProfile = fetchProfile, ofSite = false, stopped = () => false,
+  heldProfile = null, ...connectOptions
 }) {
   if (!/^[0-9a-f]{64}$/.test(userPublicKey ?? '')) throw new HostAdmissionError('invalid', 'This pairing link names no person');
   if (connectOptions.ticket != null && !/^tilo1[0-9a-f]+$/.test(connectOptions.ticket)) {
     throw new HostAdmissionError('invalid', 'This pairing link is damaged');
   }
-  if (holds && holds === userPublicKey) throw new HostAdmissionError('same-person', PAIRING_SAME_PERSON);
+  if ((holds && holds === userPublicKey) || (typeof heldProfile === 'function' && heldProfile(userPublicKey))) {
+    throw new HostAdmissionError('same-person', PAIRING_SAME_PERSON);
+  }
   if (typeof agree !== 'function') throw new TypeError('a device is paired only once it said whose it becomes: pairViaHost needs agree');
   const own = ofSite === true;
   const kept = own
@@ -934,7 +999,11 @@ export async function pairViaHost({
     throw stop();
   }
   const was = keptMembership({host: {origin}}, memberships);
-  keepMembership(memberships, {host: {origin}}, {origin, workspace: peer.workspace ?? workspace, userPublicKey, paired: true});
+  const hostDevice = hostDeviceOf(peer?.host?.hostCert);
+  keepMembership(memberships, {host: {origin}}, {
+    origin, workspace: peer.workspace ?? workspace, userPublicKey, paired: true,
+    ...(hostDevice ? {hostDevice} : {}),
+  });
   // A browser that becomes another person here entered the workspaces it remembers
   // at this server as the other one: they are not this person's, so they are forgotten.
   // The own workspace a tab asked for as the person it was before this pairing is

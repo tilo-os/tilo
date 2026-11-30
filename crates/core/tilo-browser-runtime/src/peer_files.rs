@@ -37,6 +37,29 @@ pub(crate) fn saved_certificate<B: Backend + 'static>(
         .map_err(|error| error.to_string())
 }
 
+/// Remove the saved peer record for `user_hex` and the page's kept certificate so
+/// a revoked device cannot reuse a stale binding.
+///
+/// # Errors
+///
+/// The backend or store refused the deletion.
+pub(crate) fn clear_certificate<B: Backend + 'static>(
+    backend: &Arc<B>,
+    store: &Store,
+    user_hex: &str,
+) -> Result<(), String> {
+    let record = std::path::PathBuf::from(format!(
+        "state/peer/{}/record",
+        user_hex.to_ascii_lowercase()
+    ));
+    if let Err(error) = backend.remove(&record)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(error.to_string());
+    }
+    keep_value(store, "certificate", None).map_err(|error| error.to_string())
+}
+
 /// Where the page keeps its value `name`.
 fn page_value(name: &str) -> String {
     format!("page/{name}")
@@ -156,5 +179,35 @@ mod tests {
             Some(b"hello".to_vec())
         );
         assert_eq!(value(&reopened, "gone").unwrap(), None);
+    }
+
+    #[test]
+    fn clear_certificate_removes_record_and_page_certificate() {
+        let database = Database::default();
+        let (backend, kept) = store(&database);
+        let user = [0xab; 32];
+        let peer = PeerFiles::new(
+            Arc::clone(&backend) as Arc<dyn Backend>,
+            format!("state/peer/{}", hex::encode(user)),
+        );
+        let record = PeerEntry {
+            cert: Some(certificate(1)),
+            server_cert: Some(certificate(3)),
+        };
+        peer.save_record(&record).unwrap();
+        keep_value(&kept, "certificate", Some(br#"{"cert":1}"#)).unwrap();
+        now(backend.durable()).unwrap();
+
+        clear_certificate(&backend, &kept, &hex::encode_upper(user)).unwrap();
+        now(backend.durable()).unwrap();
+
+        let (reopened_backend, reopened_store) = store(&database);
+        assert_eq!(
+            saved_certificate(&reopened_backend, &hex::encode(user)).unwrap(),
+            None
+        );
+        assert_eq!(value(&reopened_store, "certificate").unwrap(), None);
+        // Clearing when already absent is a no-op.
+        clear_certificate(&reopened_backend, &reopened_store, &hex::encode(user)).unwrap();
     }
 }

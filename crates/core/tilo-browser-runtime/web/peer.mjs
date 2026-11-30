@@ -30,11 +30,29 @@ import {hex} from './hex.mjs';
 import {memberText} from './json-text.mjs';
 import {changed as pageChanged} from './changes.mjs';
 import {AdmissionError} from './admission.mjs';
-import {adoptDeviceKey, idbStorage, openDeviceKey, rememberBrowserDevice} from './device-key.mjs';
+import {adoptDeviceKey, BROWSER_DEVICES, idbStorage, openDeviceKey, rememberBrowserDevice} from './device-key.mjs';
 import {identityProfile} from './identity-profile.mjs';
 import {currentIdentity, fitDisplayName, IdentityError} from './identity.mjs';
 import {isInvitedServer, siteServer, STALE_SITE_SERVER, staleSiteServer, staleSiteServerReport} from './site-host.mjs';
 import {deviceLabel, deviceCodeOf} from './pairing.mjs';
+import {deviceRemoved, snapshotRevoked} from './session-refusal.mjs';
+import {transportOrigin, webTransportGuard} from './webtransport-guard.mjs';
+
+webTransportGuard();
+
+const activePeersByOrigin = new Map();
+const trackOriginPeer = origin => {
+  const key = transportOrigin(origin);
+  activePeersByOrigin.set(key, (activePeersByOrigin.get(key) ?? 0) + 1);
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const next = (activePeersByOrigin.get(key) ?? 1) - 1;
+    if (next <= 0) { activePeersByOrigin.delete(key); webTransportGuard().closeOrigin(key); }
+    else activePeersByOrigin.set(key, next);
+  };
+};
 
 export {
   addPasskey, browserIdentity, browserPerson, certifyDevice, createIdentity, currentIdentity, fetchEnvelope, fetchProfile, fitDisplayName, IdentityError, installNode,
@@ -107,7 +125,7 @@ const forSlot = (namespace, slot) => (slot ? `${namespace}#${slot}` : namespace)
 /** Which namespace each profile (and each slot past the first, as
  * `profile#slot`) keeps its peer in now (`localStorage`): absent for one
  * still in its first namespace. */
-const PROFILE_DEVICES = 'tilo-profile-devices';
+export const PROFILE_DEVICES = 'tilo-profile-devices';
 const readProfileDevices = namespaces => {
   try {
     const all = JSON.parse(namespaces?.getItem(PROFILE_DEVICES) ?? '{}');
@@ -124,6 +142,42 @@ function keepProfileDevice(profile, slot, device, namespaces) {
   const all = readProfileDevices(namespaces);
   all[forSlot(profile, slot)] = device;
   namespaces?.setItem(PROFILE_DEVICES, JSON.stringify(all));
+}
+function forgetBrowserDevice(publicKey, namespaces) {
+  if (!publicKey || !namespaces) return;
+  try {
+    const kept = JSON.parse(namespaces.getItem?.(BROWSER_DEVICES) || 'null');
+    if (!Array.isArray(kept?.certs)) return;
+    const wanted = JSON.stringify(Array.from(publicKey));
+    const certs = kept.certs.filter(cert => JSON.stringify(cert?.device_public_key) !== wanted);
+    const exact = kept.exact && typeof kept.exact === 'object' ? {...kept.exact} : undefined;
+    const keyHex = hexKey(publicKey);
+    const hadExact = Boolean(exact && keyHex in exact);
+    if (hadExact) delete exact[keyHex];
+    if (certs.length !== kept.certs.length || hadExact) {
+      namespaces.setItem?.(BROWSER_DEVICES, JSON.stringify({...kept, certs, ...(exact ? {exact} : {})}));
+    }
+  } catch {}
+}
+/** Remove a revoked device's key, certificate, peer record and browser-device
+ * entry, rotating its profile namespace so stale state is never reused. */
+export async function forgetRevokedDevice({
+  deviceKey, profile, device, store, storage, runtime, userPublicKey,
+  slot = 0, namespaces = globalThis.localStorage, random = bytes => globalThis.crypto.getRandomValues(bytes),
+} = {}) {
+  const quietly = async fn => { try { await fn(); } catch {} };
+  if (typeof deviceKey?.destroy === 'function') await quietly(() => deviceKey.destroy());
+  if (typeof store?.delete === 'function') await quietly(() => store.delete(CERTIFICATE));
+  if (profile && device && userPublicKey && typeof runtime?.clearPeerCertificate === 'function') {
+    await quietly(() => runtime.clearPeerCertificate(profile, device, userPublicKey));
+  }
+  if (typeof storage?.flush === 'function') await quietly(() => storage.flush());
+  if (profile && namespaces) {
+    try {
+      keepProfileDevice(profile, slot, forSlot(`${PROFILE_DEVICE}:${hexKey(random(new Uint8Array(16)))}`, slot), namespaces);
+    } catch {}
+  }
+  if (deviceKey?.publicKey) forgetBrowserDevice(deviceKey.publicKey, namespaces);
 }
 /**
  * Replace the device key `device key` holds for `profile` with a new one, in a
@@ -415,12 +469,15 @@ export async function withDeviceKey(deviceKey, connecting, signal) {
     deviceKey.close();
     throw error;
   }
+  const onAbort = () => deviceKey.close();
   const dispose = peer.dispose;
   peer.dispose = async () => {
+    signal?.removeEventListener('abort', onAbort);
     // The page may connect again once this resolves: the device key is free by then.
     try { await dispose(); } finally { await deviceKey.close(); }
   };
-  signal?.addEventListener('abort', () => deviceKey.close(), {once: true});
+  signal?.addEventListener('abort', onAbort, {once: true});
+  if (signal?.aborted) deviceKey.close();
   return peer;
 }
 
@@ -506,6 +563,7 @@ async function connect({
   const statusListeners = new Set();
   const pendingRecordWaits = new Set();
   let peer;
+  let current;
   /** The id the page's mounts know it by, kept while a session under it is
    * replaced (`recover({kind: 'reauthenticate'})`). */
   let pageId;
@@ -517,6 +575,16 @@ async function connect({
   let actions;
   let voice;
   let disposed = false;
+  let revoked = false;
+  let haltedPeer = false;
+  let forgotRevoked = null;
+  let durableLandings = 0;
+  const releaseOriginPeer = trackOriginPeer(origin);
+  // A fresh device key or freshly issued certificate lifts any prior halt/backoff on this origin.
+  if (deviceKey?.created || deviceCertificate) {
+    webTransportGuard().allowOrigin(origin);
+    if (host.address?.web?.origin) webTransportGuard().allowOrigin(host.address.web.origin);
+  }
   // When the person last changed their profile, as this page knows it: their
   // presence says it, so everyone here fetches it again when it moves.
   let profileMs = 0;
@@ -572,36 +640,60 @@ async function connect({
       checked();
     });
   };
+  const haltForRevocation = () => {
+    if (haltedPeer) return;
+    haltedPeer = revoked = true;
+    clearTimeout(siteServerCheck);
+    webTransportGuard().haltOrigin(origin);
+    if (host.address?.web?.origin) webTransportGuard().haltOrigin(host.address.web.origin);
+    actions?.dispose();
+    voice?.dispose();
+    stopLive();
+    try { peer?.dispose?.(); } catch {}
+    forgotRevoked ??= forgetRevokedDevice({
+      deviceKey, profile, device, store, storage, runtime, userPublicKey, slot, namespaces,
+    }).catch(() => {});
+  };
   let siteServerCheck;
   const publish = () => {
-    if (!peer) return;
-    snapshot = JSON.parse(peer.snapshot());
-    if (!reached) {
+    if (!peer || peer !== current) return;
+    const raw = JSON.parse(peer.snapshot());
+    if (revoked || snapshotRevoked(raw)) {
+      snapshot = {...raw, phase: 'failed', errorCode: 'device-revoked',
+        error: raw.error ?? 'This device was removed from your devices.'};
+      haltForRevocation();
+    } else {
+      snapshot = raw;
       const transport = snapshot.health?.transport?.phase;
-      if (transport === 'connected') {
-        reached = true;
-        clearTimeout(siteServerCheck);
-      } else if (stale) {
-        snapshot = {...snapshot, phase: 'failed', error: stale.message, errorCode: stale.code};
-      } else if (['reconnecting', 'offline', 'failed'].includes(transport)) {
-        checkSiteServer();
+      if (!reached) {
+        if (transport === 'connected') {
+          reached = true;
+          clearTimeout(siteServerCheck);
+        } else if (stale) {
+          snapshot = {...snapshot, phase: 'failed', error: stale.message, errorCode: stale.code};
+        } else if (['reconnecting', 'offline', 'failed'].includes(transport)) {
+          checkSiteServer();
+        }
       }
+      if (transport === 'connected') connectedOnce = true;
+      if (!connectedOnce && !stale) {
+        if ((reached || siteChecked) && transport === 'offline') unreached = true;
+        if (unreached) snapshot = {...snapshot, ...hostUnreached(origin, snapshot)};
+      }
+      // Once in, a session started again (a recovery) is a member's and enters no more.
+      if (snapshot.entry?.outcome === 'admitted') entering = undefined;
+      if (snapshot.phase === 'ready') admitted();
+      let durable = [];
+      try { durable = JSON.parse(peer.takeDurableEvents?.() ?? '[]'); } catch {}
+      if (durable.length) durableLandings += durable.length;
+      if (live) {
+        // The session's next frame carries both: the durable changes this page
+        // reads, and what the members said (presence, pointers, previews).
+        live.pump(durable);
+        live.pump(JSON.parse(peer.takeLiveEvents()));
+      }
+      voice?.pump(peer.takeVoiceEvents?.() ?? '[]');
     }
-    if (snapshot.health?.transport?.phase === 'connected') connectedOnce = true;
-    if (!connectedOnce && !stale) {
-      if ((reached || siteChecked) && snapshot.health?.transport?.phase === 'offline') unreached = true;
-      if (unreached) snapshot = {...snapshot, ...hostUnreached(origin, snapshot)};
-    }
-    // Once in, a session started again (a recovery) is a member's and enters no more.
-    if (snapshot.entry?.outcome === 'admitted') entering = undefined;
-    if (snapshot.phase === 'ready') admitted();
-    if (live) {
-      // The session's next frame carries both: the durable changes this page
-      // reads, and what the members said (presence, pointers, previews).
-      live.pump(JSON.parse(peer.takeDurableEvents()));
-      live.pump(JSON.parse(peer.takeLiveEvents()));
-    }
-    voice?.pump(peer.takeVoiceEvents?.() ?? '[]');
     announce();
   };
   /** Tell everyone who follows the page's state what it is now. */
@@ -773,6 +865,7 @@ async function connect({
       channelVault,
       keep,
     );
+    current = peer;
     pageId = peer.id;
     // Settings lists this browser's tabs' device keys as one entry.
     if (profile) rememberBrowserDevice(certified, namespaces);
@@ -865,16 +958,29 @@ async function connect({
 
     /** The state an `InvocationUpdate` says, as a ticket reports it. */
     function stateOf(update) {
-      const [variant, body] = Object.entries(update ?? {})[0] ?? [];
+      if (!update || typeof update !== 'object') return null;
+      const [variant, inner] = typeof update.state === 'string'
+        ? [update.state, update]
+        : (Object.entries(update)[0] ?? []);
       if (!variant) return null;
-      switch (variant) {
-        case 'Accepted': return {state: 'accepted'};
-        case 'Progress': return {state: 'progress', sequence: String(body.sequence), phase: body.phase,
+      const body = inner ?? {};
+      switch (variant.toLowerCase()) {
+        case 'accepted': return {state: 'accepted'};
+        case 'progress': return {state: 'progress', sequence: String(body.sequence), phase: body.phase,
           completed: body.completed ?? null, total: body.total ?? null, message: body.message ?? null};
-        case 'Item': return {state: 'item', sequence: String(body.sequence), value: body.value};
-        case 'Succeeded': return {state: 'succeeded', output: {value: body.output?.value, resources: body.output?.resources ?? []}};
-        case 'Failed': return {state: 'failed', error: body.error};
-        case 'Cancelled': return {state: 'cancelled', message: body.message ?? null};
+        case 'item': return {state: 'item', sequence: String(body.sequence), value: body.value};
+        case 'succeeded': return {state: 'succeeded', output: {value: body.output?.value, resources: body.output?.resources ?? []}};
+        case 'failed': {
+          const raw = body.error;
+          if (raw && typeof raw.code === 'string') {
+            return {state: 'failed', error: {code: raw.code, message: String(raw.message ?? ''),
+              ...(raw.details !== undefined ? {details: raw.details} : {}),
+              ...(typeof raw.retryable === 'boolean' ? {retryable: raw.retryable} : {})}};
+          }
+          const error = failure(raw);
+          return {state: 'failed', error: {code: error.code, message: error.message}};
+        }
+        case 'cancelled': return {state: 'cancelled', message: body.message ?? null};
         default: return null;
       }
     }
@@ -986,10 +1092,15 @@ async function connect({
       return {invocation: id, ...(receiptState(receipt.status) ?? {state: 'unknown'})};
     }
 
+    const observeReq = (id, waitMs = 0) => {
+      const wait = Number.isFinite(waitMs) && waitMs > 0 ? Math.min(Math.trunc(waitMs), 30_000) : 0;
+      return {Observe: wait > 0 ? {invocation: id, wait_ms: wait} : {invocation: id}};
+    };
+
     /** What became of an invocation the host accepted, asked of the host and kept nowhere here. */
-    async function observe(id) {
-      const update = (await ask({Observe: {invocation: id}})).Update?.state?.update;
-      return {invocation: id, ...(update ? stateOf(update) : {state: 'unknown'})};
+    async function observe(id, {waitMs = 0} = {}) {
+      const update = (await ask(observeReq(id, waitMs))).Update?.state?.update;
+      return {invocation: id, ...((update ? stateOf(update) : null) ?? {state: 'unknown'})};
     }
 
     /**
@@ -1035,12 +1146,13 @@ async function connect({
       return {woke, release() { clearTimeout(timer); over(); }};
     }
 
-    async function status(id) {
+    async function status(id, {waitMs = 10_000} = {}) {
       const held = entries.get(id);
       if (!held) throw new ActionsError('unknown_invocation', 'no such invocation in this page');
-      const answer = await ask({Observe: {invocation: id}});
+      const answer = await ask(observeReq(id, waitMs));
       const update = answer.Update?.state?.update;
-      if (update) return keep(id, stateOf(update));
+      const parsed = update ? stateOf(update) : null;
+      if (parsed) return keep(id, parsed);
       // The host never admitted it (lost on the way, or refused and forgotten): send it again
       // under the same id.
       if (held.state === 'unknown') return send(held).catch(() => entries.get(id));
@@ -1054,7 +1166,32 @@ async function connect({
       const result = (await ask({Cancel: {invocation: id}})).CancelResponse?.result;
       if (result && !('Ok' in result)) throw failure(result.Err);
       keep(id, null, {cancellationRequested: true});
-      return status(id);
+      return status(id, {waitMs: 0});
+    }
+
+    const base64ToHex = b64 => Array.from(atob(String(b64 ?? '')), c => c.charCodeAt(0).toString(16).padStart(2, '0')).join('');
+    async function contentPut(step) {
+      correlation += 1;
+      const result = (await ask({ContentPutRequest: {correlation, step}})).ContentPutResponse?.result;
+      if (result?.Ok) return result.Ok;
+      if (!result?.Err) throw new ActionsError('unavailable', 'the server did not answer');
+      throw failure(result.Err);
+    }
+    const nonNegInt = n => Math.max(0, Math.floor(Number(n) || 0));
+    const put = Object.freeze({
+      begin: async size => ({upload: (await contentPut({begin: {size: nonNegInt(size)}})).begun?.upload ?? null}),
+      append: async (upload, offset, piece) => ({written: (await contentPut({append: {upload: Math.floor(Number(upload)), offset: nonNegInt(offset), bytes: base64ToHex(piece)}})).appended?.written ?? null}),
+      finish: async upload => ({content: (await contentPut({finish: {upload: Math.floor(Number(upload))}})).finished?.content ?? null}),
+      many: async pieces => ({contents: (await contentPut({many: {files: (Array.isArray(pieces) ? pieces : []).map(base64ToHex)}})).many?.contents ?? []}),
+      have: async hashes => ({present: (await contentPut({have: {hashes: (Array.isArray(hashes) ? hashes : []).map(String)}})).have?.present ?? []}),
+    });
+    async function link(content, name) {
+      correlation += 1;
+      const asked = {name: String(name ?? ''), files: [{path: String(name ?? ''), hash: String(content ?? '')}], zip: false};
+      const result = (await ask({ContentLinkRequest: {correlation, link: asked}})).ContentLinkResponse?.result;
+      if (result?.Ok) return {path: String(result.Ok.path ?? ''), expiresInSecs: Number(result.Ok.expires_in_secs) || 0};
+      if (!result?.Err) throw new ActionsError('unavailable', 'the server did not answer');
+      throw failure(result.Err);
     }
 
     return {
@@ -1066,6 +1203,8 @@ async function connect({
       landed,
       status,
       cancel,
+      put,
+      link,
       dispose() { entries.clear(); },
     };
   }
@@ -1073,6 +1212,7 @@ async function connect({
   try {
     await start();
   } catch (error) {
+    releaseOriginPeer();
     await storage?.release().catch(() => {});
     throw error;
   }
@@ -1090,13 +1230,14 @@ async function connect({
   page?.addEventListener('pagehide', leavePage);
   // Back online, the session reconnects now rather than when its backoff
   // (up to half a minute after a long outage) runs out: a call waits on it
-  // for its fresh grant.
-  const online = () => { if (!disposed) { try { peer?.retryNow?.(); } catch {} } };
+  // for its fresh grant. A revoked device never retries.
+  const online = () => { if (!disposed && !revoked) { try { peer?.retryNow?.(); } catch {} } };
   page?.addEventListener('online', online);
 
   let disposal;
   function dispose() {
     if (disposal) return disposal;
+    signal?.removeEventListener('abort', dispose);
     page?.removeEventListener('pagehide', leavePage);
     page?.removeEventListener('online', online);
     let resolve, reject;
@@ -1111,7 +1252,9 @@ async function connect({
       actions?.dispose();
       voice?.dispose();
       stopLive();
-      peer?.dispose();
+      if (!haltedPeer) peer?.dispose();
+      if (forgotRevoked) await forgotRevoked;
+      releaseOriginPeer();
       listeners.clear();
       statusListeners.clear();
       await storage?.release();
@@ -1119,6 +1262,7 @@ async function connect({
     return disposal;
   }
   signal?.addEventListener('abort', dispose, {once: true});
+  if (signal?.aborted) dispose();
 
   /** One workspace request, in the shape the page draws (`workspaces.rs`). */
   const ask = async (op, args) => JSON.parse(await peer.workspaces(op, JSON.stringify(args ?? {})));
@@ -1223,7 +1367,10 @@ async function connect({
     personalWorkspaces: async () => (await ask('personal')).workspaces ?? [],
     getSnapshot: () => snapshot,
     /** Diagnostic text of the page's channel membership (not a contract). */
-    channelDiagnostics: () => peer?.channelDiagnostics?.() ?? '',
+    channelDiagnostics: () => {
+      const text = peer?.channelDiagnostics?.() ?? '';
+      return durableLandings > 0 ? `${text}${text ? '\n' : ''}durable landed ${durableLandings}` : text;
+    },
     subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
     /** Read the session's own status after every change to it (`onStatus`),
      * so a page can follow it rather than only its first snapshot. */
@@ -1294,7 +1441,9 @@ async function connect({
         };
         const check = current => {
           if (disposed) finish(new Error('Shared resource connection closed'));
-          else if (current.phase === 'ready') finish(undefined, current);
+          else if (revoked || snapshotRevoked(current)) {
+            finish(Object.assign(new Error(current.error ?? 'This device was removed from your devices.'), {code: 'device-revoked'}));
+          } else if (current.phase === 'ready') finish(undefined, current);
           // The session stopped: its code says why (a host never reached,
           // `hostUnreached`; the host's refusal, `not-admitted`,
           // `device-revoked`, `workspace-deleted` and the rest), for the page
@@ -1326,11 +1475,19 @@ async function connect({
     /** Resolves once every published change is durable on the host and the
      * peer's own state is durable in the profile. */
     flush: async () => { await peer.flush(); await storage?.flush(); },
-    async reconnect() { peer.reconnect(); },
+    async reconnect() {
+      if (revoked || snapshot.errorCode === 'device-revoked') {
+        throw new TypeError("this browser is no longer one of this person's devices");
+      }
+      peer.reconnect();
+    },
     /** `SessionHealth` v1 recovery: `retry-connection`, `reauthenticate`,
      * `retry-saving` or `refresh-checkpoint`. Resolves once the recovery
      * took effect. */
     async recover(request) {
+      if (revoked || snapshot.errorCode === 'device-revoked') {
+        throw new TypeError("this browser is no longer one of this person's devices");
+      }
       if (request?.kind === 'retry-connection') { peer.reconnect(); return {operationId: 'retry-connection'}; }
       if (request?.kind === 'retry-saving') { await retrySaving(); return {operationId: 'retry-saving'}; }
       if (request?.kind === 'refresh-checkpoint') { await refreshCheckpoint(); return {operationId: 'refresh-checkpoint'}; }
@@ -1358,6 +1515,7 @@ async function connect({
         // The page stays the same page while the session under it is replaced:
         // its mounts' windows, documents and server all name it by this id.
         const page = peer?.id ?? pageId;
+        current = undefined;
         peer?.dispose();
         // Until the new session says otherwise, the page holds none: it is
         // never "ready" on a session it let go.
@@ -1526,26 +1684,50 @@ export async function ticketCertificate({
 export async function pairDevice(options) {
   const {origin, userPublicKey, label = deviceLabel(), entry, signal, signedIn} = options;
   if (!origin || !userPublicKey) throw new TypeError('origin and userPublicKey are required');
+  // Intentional fresh pairing lifts any prior revocation halt or backoff on this origin.
+  const allowHost = () => {
+    const webOrigin = siteServer(origin)?.info?.address?.web?.origin;
+    if (webOrigin) webTransportGuard().allowOrigin(webOrigin);
+    webTransportGuard().allowOrigin(origin);
+  };
+  allowHost();
   const profile = options.profile ?? identityProfile({userPublicKey}, origin);
   if (signedIn && !options.deviceKey) {
     await adoptDeviceKey({from: signedIn.key.profile, slot: signedIn.key.slot, to: profile, storage: idbStorage()});
   }
   // A caller's device key (`options.device key`, of `profile`) stays the
   // caller's to let go.
-  const own = options.deviceKey ?? await openDeviceKey({profile, storage: idbStorage()});
+  let own = options.deviceKey ?? await openDeviceKey({profile, storage: idbStorage()});
+  const managed = {close: () => own.close()};
   const pairing = async () => {
     const runtime = options.runtime ?? await pageRuntime(options.desktop);
-    const deviceKeyForWasm = own.kind === 'sealed-seed' ? await own.unseal() : own;
     const post = httpsPost(origin, options.fetch);
+    const certify = async key => ticketCertificate({
+      runtime, post, userPublicKey, label,
+      deviceKey: key.kind === 'sealed-seed' ? await key.unseal() : key,
+      ticket: options.ticket ?? null, onPairingCode: options.onPairingCode, signal,
+    });
+    allowHost();
     // The person's root names this device: the name asked for.
-    const certified = signedIn?.certified ?? await ticketCertificate({runtime, post, userPublicKey, label,
-      deviceKey: deviceKeyForWasm, ticket: options.ticket ?? null, onPairingCode: options.onPairingCode, signal});
+    let certified;
+    if (signedIn?.certified) {
+      certified = signedIn.certified;
+    } else {
+      try {
+        certified = await certify(own);
+      } catch (error) {
+        if (options.deviceKey || !/device is revoked/i.test(String(error?.message ?? error))) throw error;
+        own = await renewDevice(own, profile, {namespaces: options.namespaces});
+        certified = await certify(own);
+      }
+    }
+    allowHost();
     const enrolled = JSON.parse(certified).label ?? label;
     const common = {...options, identity: undefined, label: enrolled, profile, deviceKey: own, runtime};
     if (!entry) return connect({...common, deviceCertificate: certified});
     return join({...common, origin, entry, certified});
   };
-  return options.deviceKey ? pairing() : withDeviceKey(own, pairing, signal);
+  return options.deviceKey ? pairing() : withDeviceKey(managed, pairing, signal);
 }
 
 /**
@@ -1588,6 +1770,25 @@ async function keptDeviceCertificate({runtime, profile, slot = 0, store, desktop
   } catch (error) {
     console.warn('join: the device\'s certificate could not be read', error);
     return null;
+  } finally {
+    await opened?.release?.();
+  }
+}
+
+/** Remove the kept device certificate for `(profile, device)` from storage. */
+export async function forgetDeviceCertificate({store, runtime, profile, device, slot = 0, desktop, namespaces = globalThis.localStorage}) {
+  let opened;
+  try {
+    if (!store) {
+      const surface = desktop ?? await import('./host.mjs');
+      if (!profile || typeof surface.openProfileStorage !== 'function') return;
+      const target = device ?? profileDevice(profile, namespaces, slot);
+      runtime ??= await pageRuntime(desktop);
+      opened = await surface.openProfileStorage(profile, target);
+      store = profileStore(runtime, profile, target);
+    }
+    await store.delete(CERTIFICATE);
+    await opened?.flush?.();
   } finally {
     await opened?.release?.();
   }
@@ -1655,7 +1856,8 @@ function entryAnswered(peer, timeoutMs = ENTRY_TIMEOUT_MS) {
     }
     const check = snapshot => {
       const entry = snapshot?.entry;
-      if (entry?.outcome === 'admitted') finish(undefined, entry);
+      if (snapshotRevoked(snapshot)) finish(hostRefusal('device-revoked', snapshot?.error ?? 'This device was removed from your devices.'));
+      else if (entry?.outcome === 'admitted') finish(undefined, entry);
       else if (entry?.outcome === 'refused') finish(hostRefusal(entry.code, entry.message, entry.retryAfterSecs, entry.entry ?? null));
       else if (snapshot?.phase === 'failed') finish(hostRefusal(snapshot.errorCode ?? 'refused', snapshot.error ?? 'The host refused this device.'));
     };
@@ -1682,6 +1884,7 @@ async function enterOnSession({
     hostText ??= await runtime.hostInfo(httpsPost(origin, fetcher));
     entered = await entry(memberText(hostText, 'hostCert'));
   } catch (error) {
+    if (deviceRemoved(error)) throw hostRefusal('device-revoked', error?.message ?? 'This device was removed from your devices.');
     if (ENTRY_CODES.has(error?.code)) throw error;
     console.warn('join refused:', error?.code ?? error?.name, error?.message ?? error);
     throw Object.assign(new AdmissionError('refused', REFUSED_JOIN), {reason: error?.message ?? String(error), code: 'refused'});
@@ -1707,6 +1910,8 @@ async function enterOnSession({
     return peer;
   } catch (error) {
     await peer.dispose?.().catch(() => {});
+    // A revoked device must stop immediately without silent key renewal or retry.
+    if (deviceRemoved(error)) throw hostRefusal('device-revoked', error?.message ?? 'This device was removed from your devices.');
     // The site names the host as it was before it was set up again: the site's to fix.
     if (error?.code === 'stale-entry') throw new AdmissionError('stale-entry', STALE_SITE_SERVER);
     // An entry's own refusal (its code, and the wait it asked for) is the caller's to show:

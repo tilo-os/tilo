@@ -39,9 +39,12 @@ export const REJOINED = 'tilo-rejoined';
 /** How long a join again by itself keeps the next one from happening. */
 export const REJOIN_WINDOW_MS = 2 * 60 * 1000;
 /** The failure codes a host's refusal ends a session with. */
-export const REFUSALS = new Set(['not-admitted', 'host-changed', 'device-revoked', 'certificate-rejected', 'workspace-deleted']);
+export const REFUSALS = new Set(['not-admitted', 'host-changed', 'device-revoked', 'device_revoked', 'certificate-rejected', 'workspace-deleted']);
 /** The refusals nothing brings back: joining again would be turned away too. */
-const FINAL = new Set(['device-revoked', 'certificate-rejected', 'workspace-deleted']);
+const FINAL = new Set(['device-revoked', 'device_revoked', 'certificate-rejected', 'workspace-deleted']);
+const REVOKED_CODES = new Set(['device-revoked', 'device_revoked']);
+const REVOKED_TEXT = /\b(?:authenticated\s+)?device\s+(?:was|is)\s+revoked\b|\bdevice[-_]revoked\b/i;
+const PERMANENT_REFUSALS = new Set([...FINAL, 'banned', 'removed', 'invitation-only']);
 
 function recentRejoin({storage = globalThis.sessionStorage, now = Date.now()} = {}) {
   let kept;
@@ -112,7 +115,23 @@ export function reachedHost({storage = globalThis.sessionStorage} = {}) {
  * a session that stopped for it before the page got in (`whenReady` in
  * peer.mjs) and an entry that met it (`entryAnswered`) carry as their code.
  * Nothing joins such a browser again: the person is told (`refusalText`). */
-export const deviceRemoved = error => error?.code === 'device-revoked';
+export const deviceRemoved = error => Boolean(error) && (
+  [error.code, error.errorCode, error.sessionErrorCode].some(code => REVOKED_CODES.has(code))
+  || [error.message, error.reason, error.error, error.sessionError].some(text => REVOKED_TEXT.test(String(text ?? '')))
+);
+
+/** Whether a `PeerSnapshot` carries a device revocation in its code, error, entry, or failures. */
+export const snapshotRevoked = snapshot => Boolean(snapshot && typeof snapshot === 'object') && (
+  deviceRemoved({code: snapshot.errorCode, error: snapshot.error})
+  || (snapshot.entry?.outcome === 'refused' && deviceRemoved({code: snapshot.entry.code, message: snapshot.entry.message}))
+  || (Array.isArray(snapshot.health?.failures) && snapshot.health.failures.some(f => deviceRemoved({code: f?.code, message: f?.message})))
+);
+
+/** Whether `value` (error or snapshot) is a permanent refusal that retries cannot undo. */
+export const permanentRefusal = value => Boolean(value && typeof value === 'object') && (
+  deviceRemoved(value) || snapshotRevoked(value)
+  || [value.code, value.errorCode, value.sessionErrorCode].some(code => PERMANENT_REFUSALS.has(code))
+);
 
 /** What the person is told when the host's refusal `code` cannot be undone
  * here, about the workspace `name` (or `null`). */
@@ -147,8 +166,10 @@ export function followRefusal({
   let reauthenticated = false;
   let stopped = false;
   const act = async snapshot => {
-    if (stopped || acting || snapshot?.phase !== 'failed' || !REFUSALS.has(snapshot.errorCode)) return;
-    const code = snapshot.errorCode;
+    if (stopped || acting) return;
+    const revoked = snapshotRevoked(snapshot);
+    if (!revoked && (snapshot?.phase !== 'failed' || !REFUSALS.has(snapshot.errorCode))) return;
+    const code = revoked || REVOKED_CODES.has(snapshot?.errorCode) ? 'device-revoked' : snapshot.errorCode;
     acting = true;
     try {
       if (code === 'certificate-rejected' && !reauthenticated) {

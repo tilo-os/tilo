@@ -26,6 +26,7 @@ peer flush_peer_store
 peer profile_value
 peer set_profile_value
 peer savedPeerCertificate
+peer clearPeerCertificate
 peer certifyWithRoot
 peer channelVault
 peer hostRefusal

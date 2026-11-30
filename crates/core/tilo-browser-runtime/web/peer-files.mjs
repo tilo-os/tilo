@@ -21,13 +21,13 @@ function pause(){
 
 /** Requests to the worker, or where no worker runs, to the same requests served on the page. */
 function connect(createWorker,{indexedDB,IDBKeyRange}){
-  let port=createWorker?.();
+  let port=createWorker?.(),inlineChannel=null;
   if(!port){
-    const channel=new MessageChannel();
-    servePeerFiles(channel.port2,{indexedDB,IDBKeyRange});
-    port=channel.port1;
+    inlineChannel=new MessageChannel();
+    servePeerFiles(inlineChannel.port2,{indexedDB,IDBKeyRange});
+    port=inlineChannel.port1;
   }
-  const pending=new Map();let next=0;
+  const pending=new Map();let next=0,dead=false;
   const failAll=error=>{for(const {reject} of pending.values())reject(error);pending.clear();};
   port.addEventListener('message',({data:{id,ok,result,error}})=>{
     const waiting=pending.get(id);if(!waiting)return;pending.delete(id);
@@ -37,11 +37,19 @@ function connect(createWorker,{indexedDB,IDBKeyRange}){
   port.start?.();
   return {
     request(message,transfer=[]){
+      if(dead)return Promise.reject(Object.assign(Error('the profile\'s storage worker closed'),{name:'AbortError'}));
       const id=++next;
       return new Promise((resolve,reject)=>{
         pending.set(id,{resolve,reject});
         try{port.postMessage({...message,id},transfer);}catch(error){pending.delete(id);reject(error);}
       });
+    },
+    close(){
+      if(dead)return;
+      dead=true;
+      failAll(Object.assign(Error('the profile\'s storage worker closed'),{name:'AbortError'}));
+      try{port.terminate?.();}catch{}
+      try{inlineChannel?.port1.close();inlineChannel?.port2.close();}catch{}
     },
   };
 }
@@ -54,10 +62,29 @@ function connect(createWorker,{indexedDB,IDBKeyRange}){
  * `runtime` is the wasm module. */
 export function createProfileStorage({runtime,indexedDB=globalThis.indexedDB,IDBKeyRange=globalThis.IDBKeyRange,events=globalThis,createWorker=defaultCreateWorker}){
   const opened=new Map();
-  let connection;
+  let connection,pageHidden=false;
   const files=()=>connection??=connect(createWorker,{indexedDB,IDBKeyRange});
   const flushAll=()=>Promise.allSettled([...opened.values()].map(async pending=>(await pending).flush()));
-  events?.addEventListener?.('pagehide',()=>void flushAll());
+  const onPageShow=()=>{pageHidden=false;};
+  const onPageHide=event=>{
+    const flushing=flushAll();
+    if(event?.persisted)return;
+    pageHidden=true;
+    const current=connection;
+    if(!current)return;
+    const tearDown=()=>{
+      if(!pageHidden||connection!==current)return;
+      connection=undefined;
+      current.close();
+    };
+    if(opened.size===0){
+      void current.request({type:'closeAll'}).catch(()=>{}).finally(tearDown);
+    }else{
+      void flushing.then(()=>current.request({type:'closeAll'}).catch(()=>{})).finally(tearDown);
+    }
+  };
+  events?.addEventListener?.('pagehide',onPageHide);
+  events?.addEventListener?.('pageshow',onPageShow);
   events?.document?.addEventListener?.('visibilitychange',()=>{if(events.document.visibilityState!=='visible')void flushAll();});
   async function start(profile,device,namespace){
     const rows=await files().request({type:'open',namespace});

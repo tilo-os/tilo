@@ -446,4 +446,21 @@ test('a guest ticket is redeemed where the web host says, and a pairing link pai
   assert.deepEqual(await admit({scope: target, secrets: {pair: `${person}${login}`}, runtime: rules(['pair']).runtime, deps: pair.deps}),
     {peer: {admission: 'paired'}});
   assert.deepEqual(pair.calls, [['pairDevice', {origin: target.host, workspace: target.workspace, userPublicKey: person, ticket: login, listed: null}]]);
+  const pairedListed = entries({workspaceAt: () => ({...commons, workspace: 'other', admission: 'https://workspaces.example/directory/other/'})});
+  await admit({scope: target, secrets: {pair: `${person}${login}`}, runtime: rules(['pair']).runtime, deps: pairedListed.deps});
+  assert.equal(pairedListed.calls[0][1].listed.admission, `https://workspaces.example/directory/${target.workspace}/`);
+});
+
+test('a peer whose whenReady fails is disposed before admission reports the failure', async () => {
+  let disposed = 0;
+  const revoked = Object.assign(new Error('authenticated device was revoked'), {code: 'device-revoked'});
+  const {deps} = entries({
+    reconnect: async () => ({
+      workspace: target.workspace,
+      whenReady: async () => { throw revoked; },
+      dispose: async () => { disposed += 1; },
+    }),
+  });
+  await assert.rejects(admit({scope: target, runtime: rules(['reconnect']).runtime, deps}), error => error === revoked);
+  assert.equal(disposed, 1);
 });

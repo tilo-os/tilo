@@ -132,7 +132,26 @@ async function takeBoth(locks, name, signal) {
 
 /** The slots this page's deviceKeys hold, which it answers for while it lives. */
 const holding = new Set();
+/** Active Web Lock release callbacks for keys held by this page, keyed by target `events`. */
+const pageReleases = new WeakMap();
 let answering = null;
+/** Release every device key lock held on `events` when the page unloads (`!event?.persisted`),
+ * so WebKit same-webview reloads do not stall waiting on unloading document locks. */
+function releaseOnPageHide(events, release) {
+  if (!events || typeof events.addEventListener !== 'function') return () => {};
+  let set = pageReleases.get(events);
+  if (!set) {
+    set = new Set();
+    pageReleases.set(events, set);
+    events.addEventListener('pagehide', event => {
+      holding.clear();
+      if (event?.persisted) return;
+      for (const fn of [...set]) { set.delete(fn); try { fn(); } catch {} }
+    });
+  }
+  set.add(release);
+  return () => { set.delete(release); };
+}
 /** Answer other tabs asking whether a live tab holds a slot this page holds,
  * until the page goes (`pagehide`): a page on its way out answers nothing, so
  * the reload after it waits for its slot instead of taking another. */
@@ -251,7 +270,11 @@ const keepFirstSlot = (session, profile, slot) => {
  * `requireExisting`, only a slot that already has a key counts.
  * Resolves to `{slot, release, held}`.
  */
-export async function takeSlot({profile, storage, locks, requireExisting = false, session, broadcast}) {
+export async function takeSlot({
+  profile, storage, locks, requireExisting = false, session, broadcast,
+  lockRetries = broadcast ? 20 : 0, lockRetryMs = 50,
+  delay = ms => new Promise(resolve => setTimeout(resolve, ms)),
+}) {
   const remembered = readSlot(session, profile);
   if (remembered !== null && (!requireExisting || await storage.get(keyRecord(profile, remembered)))) {
     const name = slotName(profile, remembered);
@@ -260,16 +283,31 @@ export async function takeSlot({profile, storage, locks, requireExisting = false
   }
   const keyed = [];
   for (let slot = 0; slot < MAX_SLOTS; slot++) keyed.push(Boolean(await storage.get(keyRecord(profile, slot))));
-  let busy = false;
   // Slots with a key first, so a key is reused before another is made.
   const order = [...keyed.keys()].sort((a, b) => Number(keyed[b]) - Number(keyed[a]) || a - b);
-  for (const slot of order) {
-    if (requireExisting && !keyed[slot]) continue;
-    const lock = await takeBoth(locks, slotName(profile, slot));
-    if (lock) return {slot, ...lock};
-    busy = true;
+  const candidates = requireExisting ? order.filter(slot => keyed[slot]) : order;
+  if (requireExisting && candidates.length === 0) {
+    throw new DeviceKeyError('device-key-missing', 'This account has no existing browser device');
   }
-  if (requireExisting && !busy) throw new DeviceKeyError('device-key-missing', 'This account has no existing browser device');
+  for (let attempt = 0; ; attempt++) {
+    for (const slot of candidates) {
+      const lock = await takeBoth(locks, slotName(profile, slot));
+      if (lock) return {slot, ...lock};
+    }
+    if (attempt >= lockRetries) break;
+    // On same-webview reload (iOS/WebKit), the unloading page may still be releasing its Web Lock
+    // even when sessionStorage had no remembered slot. Check whether a live tab claims the first
+    // candidate before retrying; stop immediately if a live tab owns it.
+    if (attempt === 0 && broadcast && candidates.length === 1) {
+      const asked = askLiveTabs(broadcast, slotName(profile, candidates[0]));
+      try {
+        if (asked.asking && await settledWithin(asked.live, LIVE_ASK_MS)) break;
+      } finally {
+        asked.close();
+      }
+    }
+    await delay(lockRetryMs);
+  }
   throw new DeviceKeyError('device-key-busy', requireExisting
     ? 'Every device key this browser has for this account is held by another tab'
     : `Every one of this browser's ${MAX_SLOTS} device keys for this profile is held by another tab`);
@@ -309,7 +347,16 @@ export async function openDeviceKey({
   holding.add(taken);
   answerForSlots(broadcast, events);
   keepFirstSlot(session, profile, slot);
-  const release = () => { holding.delete(taken); letGo(); };
+  let releasedLock = false;
+  let unbindPageHide = () => {};
+  const release = () => {
+    if (releasedLock) return;
+    releasedLock = true;
+    unbindPageHide();
+    holding.delete(taken);
+    letGo();
+  };
+  unbindPageHide = releaseOnPageHide(events, release);
   try {
     let record = await storage.get(keyRecord(profile, slot));
     const created = !record;
@@ -329,7 +376,13 @@ export async function openDeviceKey({
       /** Lets go of the device key; resolves once another holder may take it. */
       close() { if (!closed) { closed = true; release(); } return held.then(() => undefined, () => undefined); },
       /** Forget the key (after revocation): the next open creates a new device. */
-      async destroy() { live(); await storage.delete(keyRecord(profile, slot)); this.close(); },
+      async destroy() {
+        live();
+        await storage.delete(keyRecord(profile, slot));
+        try { session?.removeItem?.(SLOT_MEMORY + profile); } catch { /* Best-effort cleanup. */ }
+        if (session && typeof session === 'object') kept.get(session)?.delete(profile);
+        this.close();
+      },
     };
     if (record.kind === 'webcrypto-ed25519') {
       return {

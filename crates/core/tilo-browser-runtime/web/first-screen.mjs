@@ -66,6 +66,8 @@
  *   once the page can (a click before then waits, for a while).
  */
 
+import {deviceRemoved, permanentRefusal} from './session-refusal.mjs';
+
 /**
  * Where this browser keeps the person's setup (`readSetup`): the step the
  * first screen is at, the codes it shows and follows, and what the agent did
@@ -462,14 +464,17 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
   let opened = false;
   let leaveTimer = null;
   let slowTimer = null;
-  const close = () => {
-    if (closed) return;
+  const halt = () => {
     stop();
     stopWatch();
     for (const kind of Object.keys(codes)) clear(codes[kind].renew);
     clear(offerTimer);
     clear(leaveTimer);
     clear(slowTimer);
+  };
+  const close = () => {
+    if (closed) return;
+    halt();
     closed = true;
     heldBack = false;
     view.close();
@@ -616,7 +621,9 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
         } catch (error) {
           // A page that cannot follow codes yet looks again once it can; a
           // host that did not answer, too (asking for the prompt says so).
+          // A revoked device or permanent refusal stops polling at once.
           if (round !== watchRound || closed) return;
+          if (deviceRemoved(error) || permanentRefusal(error)) { stopWatch(); return; }
           if (error?.code === 'not-loaded' && made.early) lost = true;
           continue;
         }
@@ -772,6 +779,14 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
         if (mine !== attempt || closed || finished) return;
         if (error?.status === 404) { forgotten(); return; }
         if (error?.code === 'not-loaded') return;
+        if (deviceRemoved(error) || permanentRefusal(error)) {
+          console.warn('first screen: stopped following after permanent refusal', error);
+          finished = true;
+          stop();
+          save({step: 'start', code: null, polled: null});
+          view.failed(setupFailure(error, {site}), mode);
+          return;
+        }
         console.warn('first screen: follow', error);
         misses += 1;
         if (!online()) view.net('You’re offline.');
@@ -1167,6 +1182,13 @@ export function createFirstScreen({view: drawn, clipboard, storage = null, now =
       toStart(true);
     },
     close,
+    /** Stop polling and timers without tearing down the visible view (e.g. superseded by a new controller). */
+    retire() {
+      if (closed) return;
+      halt();
+      closed = true;
+      heldBack = false;
+    },
     get closed() { return closed; },
   };
   apply(state);
@@ -1462,11 +1484,39 @@ export function openSignIn(document = globalThis.document, {onBack = () => {}, p
   return screen;
 }
 
+let shownController = null;
+const watchedDocs = new WeakSet();
+let watchedGlobal = false;
+function watchFirstScreenPage(document) {
+  if (document && !watchedDocs.has(document)) {
+    watchedDocs.add(document);
+    // A prompt selected and copied by hand is copied all the same.
+    document.addEventListener('copy', () => {
+      const offer = document.getElementById('first-screen-offer');
+      const selection = document.getSelection?.();
+      if (offer?.textContent && selection && !selection.isCollapsed && offer.contains(selection.anchorNode)) {
+        shownController?.copiedByHand();
+      }
+    });
+  }
+  if (!watchedGlobal) {
+    watchedGlobal = true;
+    // Another tab's step is this one's: the setup is one, whichever tab shows it.
+    globalThis.addEventListener?.('storage', event => { if (event.key === SETUP || event.key === null) shownController?.sync(); });
+    globalThis.addEventListener?.('online', () => shownController?.online());
+    // A page back from the back/forward cache missed what other tabs did meanwhile.
+    globalThis.addEventListener?.('pageshow', event => { if (event.persisted) shownController?.sync(); });
+  }
+}
+
 /** The screen's buttons wired to a controller of its own. A sign-in from the
  * wait list (`signInOnly`) keeps nothing in `storage`. */
 function wireFirstScreenScreen(document, storage, {held = false, signInOnly = false, onBack} = {}) {
   const screen = createFirstScreen({view: domView(document), clipboard: pageClipboard(),
     storage: signInOnly ? null : storage ?? globalThis.localStorage, site: globalThis.location?.origin, held, signInOnly, onBack});
+  const before = shownController;
+  shownController = screen;
+  if (before !== screen) before?.retire?.();
   const on = (id, handler) => document.getElementById(id)?.addEventListener('click', handler);
   const text = id => document.getElementById(id).textContent;
   on('first-screen-agent', () => screen.copy());
@@ -1482,17 +1532,7 @@ function wireFirstScreenScreen(document, storage, {held = false, signInOnly = fa
   on('first-screen-passkey', () => screen.passkey());
   on('first-screen-passkey-sign-in', () => screen.passkey());
   on('first-screen-copy-sign-in-command', () => screen.again(text('first-screen-sign-in-command'), 'sign-in-command'));
-  // A prompt selected and copied by hand is copied all the same.
-  document.addEventListener('copy', () => {
-    const offer = document.getElementById('first-screen-offer');
-    const selection = document.getSelection?.();
-    if (offer?.textContent && selection && !selection.isCollapsed && offer.contains(selection.anchorNode)) screen.copiedByHand();
-  });
-  // Another tab's step is this one's: the setup is one, whichever tab shows it.
-  globalThis.addEventListener?.('storage', event => { if (event.key === SETUP || event.key === null) screen.sync(); });
-  globalThis.addEventListener?.('online', () => screen.online());
-  // A page back from the back/forward cache missed what other tabs did meanwhile.
-  globalThis.addEventListener?.('pageshow', event => { if (event.persisted) screen.sync(); });
+  watchFirstScreenPage(document);
   pressEarly(document);
   return screen;
 }
