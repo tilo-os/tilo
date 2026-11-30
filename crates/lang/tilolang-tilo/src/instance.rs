@@ -2469,6 +2469,12 @@ impl Instance {
         }
         let pressed = matches!(message, ToApp::Fire { .. });
         self.carried(message);
+        // A press may have run one of the app's actions in the view: what it wrote is a change
+        // of the store, and what the window shows of the records it changed is read again on the
+        // next frame.
+        if pressed {
+            self.store_moved();
+        }
         if pressed {
             let _phase = tilo_resource::profiling::Phase::start("instance.event.pressed");
             // What the press made opens now, and the window hears right after it that the press
@@ -3328,8 +3334,9 @@ impl Instance {
             self.send_open(level, None);
             // The edit is in the store now, as any write is: the next frame reads again what the
             // instance publishes of it (a note's label, while its title has none, is what its
-            // body says) and what the rest of the window shows of it.
-            self.moved = true;
+            // body says) and what the rest of the window shows of it, which reads the record
+            // this edit changed.
+            self.store_moved();
             return Ok(());
         }
         let view = place.into_view();
@@ -3346,7 +3353,9 @@ impl Instance {
             }
             self.shown_by_window(level, key);
         }
-        self.moved = true;
+        // Every edit is a write of the store: what the window shows of the record it changed —
+        // a head's "unsaved", a list's line — reads it again on the next frame.
+        self.store_moved();
         Ok(())
     }
 

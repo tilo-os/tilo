@@ -105,6 +105,8 @@ mod books;
 mod code_editor;
 #[path = "hosted/calculator.rs"]
 mod calculator;
+#[path = "hosted/shortcuts.rs"]
+mod shortcuts;
 #[path = "hosted/counter.rs"]
 mod counter;
 #[path = "hosted/history.rs"]

@@ -5773,6 +5773,12 @@ impl Hosted {
             );
         }
         let ran = self.invoke(&address, argument.as_deref(), &invoker, None);
+        // The press ran: what it wrote is a change of the store, and what the window shows of
+        // the records it changed — a picker that closes, a row that appears beside it — is read
+        // again on the next frame, as after any other write.
+        if ran.is_ok() {
+            self.store_moved();
+        }
         if call.is_some() {
             self.press_line().end();
         }
