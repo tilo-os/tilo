@@ -281,6 +281,9 @@ pub struct FileArea {
     /// before the next sync keeps them; `None` for an ephemeral area. Its lock is held across
     /// each commit, so the log's order is the database's.
     log: Mutex<Option<CommitLog>>,
+    /// The index database's file, for a durable area: flushed before a commit that waits for the
+    /// disk takes the database ([`Self::flush_index`]).
+    index: Option<PathBuf>,
     /// Entries whose files were written since the last sync of a window, in the order they were
     /// written: the data half of that barrier. Only a store syncing on a window adds to it;
     /// [`Self::sync_written`] fsyncs them before the index that names them.
@@ -418,7 +421,7 @@ impl FileArea {
     /// entries.
     pub fn open(dir: &Path, budget: u64) -> io::Result<Self> {
         std::fs::create_dir_all(dir)?;
-        let db = crate::redb_open::open(&dir.join("area.redb"), |builder| {
+        let db = crate::redb_open::open(&dir.join(INDEX_FILE), |builder| {
             builder.set_cache_size(META_CACHE_BYTES);
         })?;
         Self::open_with(dir, db, budget, Some(CommitLog::open(dir)?))
@@ -477,6 +480,7 @@ impl FileArea {
             durable,
             sync_writes: AtomicBool::new(true),
             log: Mutex::new(log),
+            index: durable.then(|| dir.join(INDEX_FILE)),
             written: Mutex::new(Vec::new()),
         };
         area.load()?;
@@ -591,6 +595,7 @@ impl FileArea {
         reason = "the log's lock is held across the commit, so the log's order is the database's"
     )]
     pub fn sync_db(&self) -> io::Result<()> {
+        self.flush_index()?;
         let mut log = self.log.lock_recover();
         let mut txn = self.database()?.begin_write().map_err(db_error)?;
         txn.set_durability(redb::Durability::Immediate)
@@ -600,6 +605,17 @@ impl FileArea {
             log.clear()?;
         }
         Ok(())
+    }
+
+    /// Write what the commits that did not wait for the disk left in the index's file to the disk,
+    /// with no lock held: the commit that waits for the disk after it then holds the database,
+    /// which every write into the area waits for, only for what was committed meanwhile and its
+    /// header, rather than for a window of a copy's content.
+    fn flush_index(&self) -> io::Result<()> {
+        let Some(index) = &self.index else {
+            return Ok(());
+        };
+        std::fs::File::open(index)?.sync_data()
     }
 
     /// Whether a commit that did not wait for the disk is in the log, not yet synced
@@ -1404,6 +1420,7 @@ impl FileArea {
             return Err(error);
         }
         // The bytes are on the disk before any record naming them is made durable.
+        self.flush_index()?;
         self.commit_at(&Write::Entries(Vec::new()), true)
             .map(drop)?;
         Ok(true)
@@ -1902,6 +1919,9 @@ fn parse_hex(name: &str) -> Option<AreaKey> {
     hex::decode_to_slice(name, &mut key).ok()?;
     Some(key)
 }
+
+/// The index database's file under an area's directory.
+const INDEX_FILE: &str = "area.redb";
 
 fn data_dir(dir: &Path) -> PathBuf {
     dir.join("data")
