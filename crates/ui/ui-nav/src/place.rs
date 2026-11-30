@@ -189,6 +189,17 @@ fn place_header(
         Rect::new(x0, cy - h / 2.0, x0 + w.max(0.0), cy + h / 2.0)
     };
 
+    // What the title says, measured once here (which also finds the least width its words read
+    // in), since whether the row gives it room decides which of its actions stand beside it.
+    let measured_title = match index_of(Part::Title(column)) {
+        Some(index) => {
+            let (tw, th) = measure(ctx, index, None)?;
+            Some((index, tw, th))
+        }
+        None => None,
+    };
+    let title_whole = measured_title.map_or(0.0, |(_, tw, _)| tw);
+
     let count = inputs.actions.get(ci).copied().unwrap_or(0);
     let mut items: Vec<(usize, f64, f64)> = Vec::with_capacity(count);
     let mut strips: Vec<bool> = Vec::with_capacity(count);
@@ -197,7 +208,8 @@ fn place_header(
             let widget = ctx.widget(index);
             let strip = widget.is_some_and(super::hosted_toolbar);
             let control = widget.is_some_and(|action| {
-                super::button_of(action).is_none() || super::change_mark(action)
+                (super::button_of(action).is_none() || super::change_mark(action))
+                    && !super::link_action(action)
             });
             let (w, h) = measure(ctx, index, Some(avail))?;
             // A control the row cannot fold (a File menu) stands at least the row's own square: a
@@ -256,13 +268,15 @@ fn place_header(
         None => 0.0,
     };
     // The primary action keeps its words whatever room the row has: where they and the view
-    // switch's whole width do not fit together, the switch stands on the line under the row.
+    // switch's whole width do not fit together — with the title the row would otherwise name —
+    // the switch stands on the line under the row.
     let worded = fit.words;
     let tabs_line = if !inputs.actions_listed
         && let (Some(tabs), Some(worded)) = (tabs, worded)
     {
-        full.get(worded).copied().unwrap_or(0.0) + full.get(tabs).copied().unwrap_or(0.0) + gap
-            > avail + 0.5
+        let pair =
+            full.get(worded).copied().unwrap_or(0.0) + full.get(tabs).copied().unwrap_or(0.0) + gap;
+        pair > avail + 0.5 || (title_whole > 0.0 && pair + gap + title_whole > avail + 0.5)
     } else {
         false
     };
@@ -299,15 +313,15 @@ fn place_header(
     // What gives way, first to last: the primary action takes the line under the row before the
     // column loses its title. A title stands whole beside the primary while the two fit; where
     // they do not, the primary moves down, and only a title the row cannot hold whole even alone
-    // goes away.
-    let title_whole = match index_of(Part::Title(column)) {
-        Some(index) => measure(ctx, index, None)?.0,
-        None => 0.0,
-    };
+    // goes away. An action the row merely stands first is no primary: a mark or a control keeps
+    // its place in the row, narrowed to its face, rather than taking a line of its own. Where the
+    // view switch already gave way to the line under the row, the title is what the row sheds:
+    // moving the primary down too would crowd the switch's line without naming the column.
     let primary_line = !inputs.actions_listed
-        && main_action.is_some_and(|main| {
+        && worded.is_some_and(|main| {
             let beside = full.get(main).copied().unwrap_or(0.0) + controls_width + menu_beside;
-            beside > avail + 0.5 || (title_whole > 0.0 && beside + gap + title_whole > avail + 0.5)
+            beside > avail + 0.5
+                || (!tabs_line && title_whole > 0.0 && beside + gap + title_whole > avail + 0.5)
         });
     fit.primary_line = primary_line;
     // The row's menu stands beside the primary where the two fit the row together; else it
@@ -427,14 +441,6 @@ fn place_header(
     // column goes unnamed there, as it does where the page shows its own title.
     let mut start = lead;
     let mut title: Option<(usize, f64, f64, f64)> = None;
-    // What the title says, measured (which also finds the least width its words read in).
-    let measured_title = match index_of(Part::Title(column)) {
-        Some(index) => {
-            let (tw, th) = measure(ctx, index, None)?;
-            Some((index, tw, th))
-        }
-        None => None,
-    };
     let least = measured_title.map_or(0.0, |(index, _, _)| {
         ctx.widget(index)
             .and_then(|widget| widget.as_any())
@@ -500,14 +506,14 @@ fn place_header(
         // The primary and the controls stand, the primary at its icon: every other button waits
         // in the menu.
         (true, false, primary_keep)
-    } else if !title_starved && trailing(&full, kept) <= band {
+    } else if (!title_starved || tabs_line) && trailing(&full, kept) <= band {
         (false, false, kept)
-    } else if !title_starved
+    } else if (!title_starved || tabs_line)
         && let Some(words) = words
         && trailing(&compact, kept) + full[words] - compact[words] <= band
     {
         (true, true, kept)
-    } else if !title_starved
+    } else if (!title_starved || tabs_line)
         && let Some(words) = words
         && trailing(&full, (words + 1).max(must)) <= band
     {
@@ -584,9 +590,24 @@ fn place_header(
     standing.retain(|index| in_row(*index));
     standing.sort_unstable();
     let overflow = (0..items.len()).any(|index| in_row(index) && !standing.contains(&index));
+    // A view switch on the line under the row that cannot hold every view whole in the room the
+    // line leaves it names the rest in the row's one overflow: that button must stand for them
+    // even where every action of the row itself fits, and it takes the room the line leaves.
+    let line_avail = (g.line_trail(column, m) - lead).max(0.0);
+    let main_on_line = main_action.filter(|_| primary_line);
+    let line_kept = if let Some(main) = main_on_line {
+        full.get(main).copied().unwrap_or(0.0) + gap
+    } else if menu_below {
+        gap + more_w
+    } else {
+        0.0
+    };
+    let line_room = (line_avail - line_kept).max(0.0);
+    let tabs_wide = tabs_line
+        && tabs.is_some_and(|tabs| full.get(tabs).copied().unwrap_or(0.0) > line_room + 0.5);
     // The app's own rows keep the More standing even where every action fits: one More per
     // window, the app's rows behind it.
-    let more_size = match (overflow || inputs.app_menu, more_control) {
+    let more_size = match (overflow || inputs.app_menu || tabs_wide, more_control) {
         (true, Some(index)) => Some((index, measure(ctx, index, None)?)),
         _ => None,
     };
@@ -698,7 +719,9 @@ fn place_header(
     if let Some((index, width, tw, th)) = title {
         let end = if total > 0.0 { actions_x0 - gap } else { trail };
         let spare = (end - lead).clamp(0.0, avail);
-        let opens = width > 0.0 || spare + 0.5 >= tw;
+        // A title that says nothing — the page shows its own heading, or edits it in a field —
+        // takes no room at all: the row keeps none of it, and the page names itself.
+        let opens = tw > 0.5 && (width > 0.0 || spare + 0.5 >= tw);
         if opens && spare > width + 0.5 {
             let takes = if status_row { tw.min(spare) } else { spare };
             if let Some(slot) = placed.get_mut(index) {
@@ -860,10 +883,16 @@ fn place_header(
                         && widths.get(index).copied().unwrap_or(0.0)
                             > compact.get(index).copied().unwrap_or(0.0) + 0.5
                 }),
-                // The primary stands in the row, or on the line under it where the row could
-                // not hold its words: either way the row did not drop it into its menu.
+                // The primary stands in the row, on the line under it, or in the row's menu,
+                // which runs it: either way the row did not drop it. A control stands wherever
+                // the row keeps it (the menu could run none), so one that does not stand was
+                // dropped, and a strip the app hosts stands wherever the row's buttons do.
                 primary_shown: words.or(primary).is_none_or(|names| {
-                    standing.contains(&names) || (primary_line && Some(names) == main_action)
+                    standing.contains(&names)
+                        || (primary_line && Some(names) == main_action)
+                        || (tabs_line && Some(names) == tabs)
+                        || (!controls.contains(&names)
+                            && !strips.get(names).copied().unwrap_or(false))
                 }),
             }),
         );

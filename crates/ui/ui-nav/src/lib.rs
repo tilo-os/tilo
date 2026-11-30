@@ -2137,8 +2137,10 @@ impl NavShell {
         match part {
             Part::Action(column, i) => self.action_in_menu(column, i),
             Part::More(column) => {
+                let merged = at(&self.inputs.borrow().fit.borrow(), column).tabs_merged;
                 self.inputs.borrow().actions_listed
                     || (!self.inputs.borrow().app_menu
+                        && !merged
                         && self.shown_actions(column) >= at(&self.headers, column).actions.len())
             }
             _ => false,
@@ -2753,9 +2755,9 @@ impl NavShell {
                 Some(_) => 1,
                 None => shown.min(count),
             };
-            header
-                .more
-                .set_shown((!listed && standing < count) || self.menu.is_some());
+            header.more.set_shown(
+                (!listed && (standing < count || part.tabs_merged)) || self.menu.is_some(),
+            );
             for (i, action) in header.actions.iter_mut().enumerate() {
                 if !part.capable.get(i).copied().unwrap_or(false) {
                     continue;
@@ -3951,7 +3953,8 @@ fn fit_of(header: &Header) -> HeaderFit {
         .iter()
         .enumerate()
         .filter_map(|(index, action)| {
-            (button_of(&**action).is_none() || change_mark(&**action)).then_some(index)
+            ((button_of(&**action).is_none() || change_mark(&**action)) && !link_action(&**action))
+                .then_some(index)
         })
         .collect();
     HeaderFit {
@@ -4110,6 +4113,26 @@ pub fn change_mark(action: &dyn Widget) -> bool {
     let mut children = action.children().into_iter();
     match (children.next(), children.next()) {
         (Some(only), None) => change_mark(only),
+        _ => false,
+    }
+}
+
+/// Whether a header action is a link: it names what it opens and opens it, so a row that cannot
+/// stand it names it in its menu, which runs it. A link is no control the row must keep: two of
+/// them standing in a narrow row would leave the row's one overflow no room to stand without
+/// covering one.
+pub fn link_action(action: &dyn Widget) -> bool {
+    if action.name() == "Link" {
+        return true;
+    }
+    if tilo_ui_base::widget::capability::capability::<dyn tilo_ui_base::widget::Decorated>(action)
+        .is_some_and(|inner| link_action(inner.decorated()))
+    {
+        return true;
+    }
+    let mut children = action.children().into_iter();
+    match (children.next(), children.next()) {
+        (Some(only), None) => link_action(only),
         _ => false,
     }
 }
