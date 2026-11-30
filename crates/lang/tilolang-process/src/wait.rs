@@ -193,6 +193,29 @@ pub(crate) fn signalled(event: std::os::windows::io::BorrowedHandle<'_>) -> bool
     }
 }
 
+/// Whether `api` has something for the host now, without waiting and without taking it: what
+/// lets the host take up an instance it was handed while another instance's turns go on.
+#[must_use]
+#[cfg(unix)]
+pub fn api_ready(api: &Descriptor) -> bool {
+    let mut fds = [libc::pollfd {
+        fd: api.as_fd().as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    }];
+    // SAFETY: `fds` is one valid pollfd for the duration of the call.
+    unsafe { libc::poll(fds.as_mut_ptr(), 1, 0) != 0 }
+}
+
+/// Whether `api` has something for the host now, without waiting and without taking it.
+#[must_use]
+#[cfg(windows)]
+pub fn api_ready(api: &Descriptor) -> bool {
+    api.stream()
+        .ok()
+        .is_some_and(|stream| stream.ready().unwrap_or(true))
+}
+
 /// What ended a wait.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[allow(

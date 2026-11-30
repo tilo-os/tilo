@@ -18,7 +18,7 @@ use std::sync::{Arc, OnceLock};
 use runtime_portal::process_link::{Descriptor, FromProcess, Packet as _, ToProcess};
 use tilolang_process::TilolangProcess;
 use tilolang_process::stop::Stop;
-use tilolang_process::wait::{Wake, wait};
+use tilolang_process::wait::{Wake, api_ready, wait};
 
 /// The API, for the panic hook to say why the host ends.
 static API: OnceLock<Arc<Descriptor>> = OnceLock::new();
@@ -107,12 +107,17 @@ fn read_compiled() {
 }
 
 /// Run the host's frames until nothing changes: what a frame changed may ask for another (a view
-/// that read what it changed), so it settles.
-fn run_frames(host: &mut TilolangProcess) {
+/// that read what it changed), so it settles. An instance the session handed over meanwhile is
+/// taken up next instead: one instance's long turns never keep another's window waiting behind
+/// them.
+fn run_frames(host: &mut TilolangProcess, api: Option<&Descriptor>) {
     let began = std::time::Instant::now();
     let mut frames = 1_u32;
     while host.turn() {
         frames = frames.saturating_add(1);
+        if api.is_some_and(api_ready) {
+            break;
+        }
     }
     tracing::debug!(
         frames,
@@ -154,7 +159,7 @@ fn run(api: Arc<Descriptor>) -> (Exit, Option<Arc<Descriptor>>) {
     // Why the API closed, when the session did not close it.
     let mut api_failed: Option<String> = None;
     loop {
-        run_frames(&mut host);
+        run_frames(&mut host, api.as_deref());
         // What each instance plays, as the system's media controls show it: said when it moved.
         for (instance, view) in host.take_media() {
             if let Some(open) = api.as_ref()
@@ -230,6 +235,15 @@ fn take(host: &mut TilolangProcess, open: &Descriptor, message: ToProcess) {
     match message {
         ToProcess::Instance { request, fds } => {
             let (app, instance) = (request.app.clone(), request.instance);
+            // Said before it is admitted: an instance that never opens says whether its hand-over
+            // reached this host at all.
+            tracing::info!(
+                target: tilo_startup_metrics::LAUNCH_LATENCY_TARGET,
+                %app,
+                instance,
+                shows = ?request.shows,
+                "a tilolang instance was handed to its host"
+            );
             if let Err(error) = host.admit(*request, fds) {
                 tracing::error!(app, %error, "an instance did not start");
                 if let Err(error) = FromProcess::Ended(instance).send(open) {

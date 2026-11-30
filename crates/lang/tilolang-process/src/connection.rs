@@ -125,10 +125,21 @@ pub struct Connection {
     route: RouteSpec,
     /// Whether there is no broker: an instance on this device alone.
     local: bool,
+    /// The wake this connection's deliveries write for its ports, for a connection joined in a
+    /// wake scope of its own ([`Self::join`]): the session hands a connection to a process it
+    /// joined, outside the wake scope the host waits on, so the connection carries its own.
+    /// `None` for a connection joined inside its host's scope, whose ports are given that host's
+    /// wake.
+    own_wake: Option<Rc<Wake>>,
+    /// The scope [`Self::own_wake`] is bound in, kept open while the connection's deliveries
+    /// write it.
+    _scope: Option<tilo_wake::WakeScope>,
 }
 
 impl Connection {
-    /// The connection `manager`, joined on its primary route.
+    /// The connection `manager`, joined on its primary route. For a manager this process joins
+    /// itself, inside its host's wake scope, whose wake its ports are given; one the session
+    /// joined and handed over joins in a scope of its own ([`Self::join`]).
     ///
     /// # Errors
     /// When the connection joined no route.
@@ -144,6 +155,50 @@ impl Connection {
             next: Rc::new(Cell::new(1)),
             route,
             local: false,
+            own_wake: None,
+            _scope: None,
+        })
+    }
+
+    /// The connection `join` makes, joined inside a wake scope of its own that every delivery
+    /// writes: what a connection the session joined and handed to this process needs, since no
+    /// wake scope the host waits on was entered where it joined. Its ports wait on that wake
+    /// ([`Self::port`]), so an answer wakes the command that asked for it at once.
+    ///
+    /// # Errors
+    /// The wake did not open, `join` failed, or the connection joined no route.
+    pub fn join(
+        join: impl FnOnce() -> Result<CollaborationManager, String>,
+    ) -> Result<Self, String> {
+        // Whatever wake scope runs here (a phone's window, a capture) is woken as it was before:
+        // this connection adds a wake of its own rather than taking that one's place.
+        let beside = tilo_wake::WakeHandle::new();
+        let mut scope = tilo_wake::WakeScope::new();
+        let arrived = Rc::new(Wake::new().map_err(|error| error.to_string())?);
+        let also = arrived.waker();
+        scope
+            .bind(move |_| {
+                beside.notify_events();
+                also();
+            })
+            .map_err(|error| error.to_string())?;
+        let manager = {
+            let _in_scope = scope.enter();
+            join()?
+        };
+        let route = manager
+            .primary_route()
+            .map(|joined| joined.route().clone())
+            .ok_or_else(|| "the connection joined no route".to_owned())?;
+        Ok(Self {
+            manager: Rc::new(RefCell::new(manager)),
+            held: Rc::default(),
+            answers: Rc::default(),
+            next: Rc::new(Cell::new(1)),
+            route,
+            local: false,
+            own_wake: Some(arrived),
+            _scope: Some(scope),
         })
     }
 
@@ -157,6 +212,8 @@ impl Connection {
             next: Rc::new(Cell::new(1)),
             route,
             local: true,
+            own_wake: None,
+            _scope: None,
         }
     }
 
@@ -214,14 +271,16 @@ impl Connection {
     }
 
     /// The port the store sends its commands on. `arrived` is written whenever the connection
-    /// has something new; without it the port looks again every millisecond.
+    /// has something new; without it, the connection's own wake ([`Self::join`]) is waited on,
+    /// and for a connection joined inside its host's scope, the port looks again every
+    /// millisecond.
     #[must_use]
     pub fn port(&self, arrived: Option<Rc<Wake>>) -> CallPort {
         CallPort {
             manager: Rc::clone(&self.manager),
             held: Rc::clone(&self.held),
             answers: Rc::clone(&self.answers),
-            arrived,
+            arrived: arrived.or_else(|| self.own_wake.clone()),
             next: Rc::clone(&self.next),
             unwoken: Cell::new(false),
             stalled: Cell::new(false),
@@ -276,6 +335,12 @@ impl CallPort {
             }
             self.held.borrow_mut().push_back(event);
         }
+    }
+
+    /// Whether this port waits on a wake rather than looking again every millisecond.
+    #[cfg(test)]
+    pub fn waits_on_a_wake(&self) -> bool {
+        self.arrived.is_some()
     }
 }
 
@@ -449,6 +514,40 @@ mod cost_tests {
                 .unwrap_or_default()
         };
         (at(50), at(95), samples.last().copied().unwrap_or_default())
+    }
+
+    #[test]
+    fn a_session_joined_connections_answer_wakes_its_port() {
+        let app = "so.tilo.handed";
+        let workspace = uuid::Uuid::new_v4();
+        let (fd, _captures, _broker) = collaboration::test_support::stand_up_fake_broker(
+            collaboration::test_support::FakeBroker::default(),
+        );
+        // The session joined this connection and handed it over: no wake scope the host waits
+        // on was entered where it joined, so the connection carries a wake of its own.
+        let connection =
+            Connection::join(|| Ok(collaboration::test_support::manager_on(fd, app, workspace)))
+                .expect("the handed connection joined its route");
+        let port = connection.port(None);
+        assert!(
+            port.waits_on_a_wake(),
+            "the handed connection's port looks again every millisecond instead of waiting on \
+             the wake its delivery writes"
+        );
+        let command = collab_types::store::wire::Command::RecordChanges {
+            record: None,
+            after: Vec::new(),
+            from: 0,
+        };
+        let began = Instant::now();
+        port.command(command)
+            .expect("the store answers the handed connection's first command");
+        assert!(
+            began.elapsed() < Duration::from_secs(2),
+            "the answer was found after {:?}: the connection's delivery did not wake the port \
+             that waited for it",
+            began.elapsed()
+        );
     }
 
     #[test]

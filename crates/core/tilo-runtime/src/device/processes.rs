@@ -1512,6 +1512,14 @@ impl Processes {
                         .insert(request.instance, request.app.clone());
                     // Its other windows run the build handed last; a later one reaches them all.
                     process.builds.entry(request.app.clone()).or_insert(build);
+                    // No process was started for it: this one takes it, and how soon it runs is
+                    // its own loop's to say.
+                    tracing::info!(
+                        workspace = %key.workspace,
+                        app = %key.app,
+                        instance = request.instance,
+                        "an existing tilolang process took the instance"
+                    );
                     return Ok(false);
                 }
                 // The process is ending: start another.

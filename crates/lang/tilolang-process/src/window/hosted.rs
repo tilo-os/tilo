@@ -462,12 +462,15 @@ pub fn joined(
     // Receivers decide each change against the app's surface: its package's own.
     let surface = bundle.surface().map_err(|error| error.to_string())?;
     collab_types::app_surface::register_package(&bundle.meta.app, &surface);
-    let manager =
+    // The session joined this connection and handed it over, outside any wake scope this
+    // process waits on: the connection joins in a scope of its own, and every store answer it
+    // delivers wakes the port that asked.
+    crate::connection::Connection::join(|| {
         collaboration::CollaborationManager::join_instance(kind, collaboration, identity, route)
             .map_err(|error| format!("{error:?}"))?
             .finish_join()
-            .map_err(|error| error.to_string())?;
-    crate::connection::Connection::new(manager)
+            .map_err(|error| error.to_string())
+    })
 }
 
 /// The port a device carrying the documents it kept before anyone signed in writes them into the
