@@ -75,6 +75,25 @@ fn laptop_and_its_copy() -> (Site, Person, Device, Device) {
         std::fs::read(laptop.identity().device_privkey).unwrap(),
         "the copy holds no key of its source's"
     );
+    // The laptop's group state came along on the disk, sealed under the laptop's key and naming
+    // the laptop as the member: the boot's re-key drops it, so the copy joins the workspace's
+    // key groups as itself.
+    let groups = tilo_device_identity::branch::DeviceGroups::of_device(
+        &tilo_device_identity::login::daemon::profile_device_dir(copy.directory()),
+    );
+    assert!(
+        branched.stores.contains(&(
+            tilo_device_identity::branch::SealedStore::name(&groups),
+            tilo_device_identity::branch::Resealed::Reset
+        )),
+        "the copy's boot drops the group state its source left: {:?}",
+        branched.stores
+    );
+    assert_eq!(
+        std::fs::read_dir(groups.dir()).map_or(0, Iterator::count),
+        0,
+        "the copy holds none of its source's group state"
+    );
     start(&mut laptop, &site);
     start(&mut copy, &site);
     (site, ada, laptop, copy)
@@ -160,23 +179,21 @@ fn a_workspace_made_on_another_device_arrives_without_taking_the_front() {
 }
 
 /// The copy takes the workspace up again as Ada's own further device: the
-/// group state it was copied with names its source, and is dropped once the
-/// copy is admitted; the site admits the copy as a device of Ada's without an
-/// invitation; the copy keeps the workspace on its shell throughout; and Ada
-/// stays the member she was, her laptop holding the workspace too.
+/// group state it was copied with names its source, and its boot drops it;
+/// the site admits the copy as a device of Ada's without an invitation; the
+/// copy keeps the workspace on its shell throughout; and Ada stays the member
+/// she was, her laptop holding the workspace too.
 #[test]
 fn a_machine_copied_from_a_device_rejoins_as_a_device_of_its_own() {
     let (site, ada, laptop, copy) = laptop_and_its_copy();
-    // The group state on the copied disk names the device it was made for: once the workspace
-    // admits the copy, the copy drops it and joins the workspace's key group as itself.
-    let dropped = "group state named the device this machine was copied from";
+    // The copy's boot dropped the group state its disk carried, which named the device it was
+    // made for ([`laptop_and_its_copy`]): it never opens its source's state, and joins the
+    // workspace's key groups as itself once the workspace admits it.
+    let opened_its_sources = "state authentication failed";
     // The copy joins as it starts, and the product gives that join its own patience before it says
     // the join did not happen: the wait spans that and the suite's hang bound after it, and a wait
     // that runs out reports what the copy's session said instead of only that it did not.
-    let rejoined = || {
-        (copy.log().contains(dropped) && names_device(&site, &copy.cert.device_public_key))
-            .then_some(())
-    };
+    let rejoined = || names_device(&site, &copy.cert.device_public_key).then_some(());
     let deadline = Instant::now()
         .checked_add(joined_within())
         .expect("the wait's bound fits in an Instant");
@@ -191,6 +208,11 @@ fn a_machine_copied_from_a_device_rejoins_as_a_device_of_its_own() {
     }
     copy.wait_holding(&site.workspace);
     laptop.wait_holding(&site.workspace);
+    assert!(
+        !copy.log().contains(opened_its_sources),
+        "the copy tried to open group state sealed for its source:\n{}",
+        copy.diagnostic()
+    );
     // Nobody was removed, and a member is a person: Ada, the owner, is the one member, and the
     // copy adds none.
     let members = site.members();
