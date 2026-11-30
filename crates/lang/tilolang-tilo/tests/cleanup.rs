@@ -104,9 +104,8 @@ mod cases {
 
     tilo_test_env::scenario! {
         fn the_cleanup_asks_is_declined_or_is_trusted;
-        // How many removals ran is read from the list's history. The device's store records a
-        // removal on the item it took away and names no change of the document it was taken
-        // from, so the phase that counts them there is not here yet.
+        // How many removals ran is read from the list's history: the removal is a change of the
+        // document the list's items are in, so it stands among the list's versions.
 
         phase a_declined_removal_leaves_the_item_and_ends_the_run;
         {

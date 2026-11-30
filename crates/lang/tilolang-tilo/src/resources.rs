@@ -2527,27 +2527,7 @@ impl ResourceStore {
             return Ok(());
         }
         let heard = std::mem::take(&mut *self.inner.heard.borrow_mut());
-        let alone = self.inner.held_all.get() && self.inner.sample.borrow().is_none();
-        let stepping = if alone {
-            let mut collections: BTreeMap<DocId, BTreeSet<FieldKey>> = BTreeMap::new();
-            let mut order: Vec<String> = Vec::new();
-            for heard in &heard {
-                for (doc, keys) in &heard.collections {
-                    collections
-                        .entry(doc.clone())
-                        .or_default()
-                        .extend(keys.iter().cloned());
-                }
-                for id in &heard.order {
-                    if !order.contains(id) {
-                        order.push(id.clone());
-                    }
-                }
-            }
-            self.steps_before(&collections, &order)
-        } else {
-            Vec::new()
-        };
+        let stepping = self.stepping_of(&heard);
         let flushed = self.flush();
         self.tell(
             heard,
@@ -2601,6 +2581,38 @@ impl ResourceStore {
         {
             return Ok(());
         }
+        self.send()
+    }
+
+    /// The steps the listings `heard` changed took, as [`Self::settle`] tells them: read before
+    /// the write reaches the store, when nothing else written here is unsent.
+    fn stepping_of(&self, heard: &[steps::Heard]) -> Vec<steps::Stepping> {
+        let alone = self.inner.held_all.get() && self.inner.sample.borrow().is_none();
+        if !alone {
+            return Vec::new();
+        }
+        let mut collections: BTreeMap<DocId, BTreeSet<FieldKey>> = BTreeMap::new();
+        let mut order: Vec<String> = Vec::new();
+        for heard in heard {
+            for (doc, keys) in &heard.collections {
+                collections
+                    .entry(doc.clone())
+                    .or_default()
+                    .extend(keys.iter().cloned());
+            }
+            for id in &heard.order {
+                if !order.contains(id) {
+                    order.push(id.clone());
+                }
+            }
+        }
+        self.steps_before(&collections, &order)
+    }
+
+    /// Sends what was committed, as one batch, whatever runs are open: an action another app
+    /// answered ends in its own run while the run that called it waits, and what it wrote is
+    /// final then, so it reaches the store before that caller ends.
+    fn send(&self) -> Result<(), StoreError> {
         let commands = std::mem::take(&mut *self.inner.unsent.borrow_mut());
         let local = std::mem::take(&mut *self.inner.local.borrow_mut());
         if commands.is_empty() {
@@ -6381,21 +6393,50 @@ impl Store for ResourceStore {
     }
 
     fn end_run(&mut self, run: &str) -> Result<(), StoreError> {
-        {
+        let answered = {
             let mut runs = self.inner.runs.borrow_mut();
             let Some(at) = runs.iter().rposition(|(open, _, _)| open == run) else {
                 return Ok(());
             };
             let mut finished = self.inner.finished.borrow_mut();
             finished.retain(|(depth, _)| *depth <= at);
+            // A run past the outermost one started while that one waited on a call another app
+            // answered: what it wrote is final once it ends. Nothing was waiting to be sent when
+            // it began, so it is sent now, in order, though the run that called it has not ended.
+            let answered = at > 0
+                && runs.get(at).is_some_and(|(_, saved, _)| saved.unsent == 0)
+                && self.inner.trials.borrow().is_empty()
+                && self.inner.sample.borrow().is_none();
             if let Some((_, saved, _)) = runs.get(at).filter(|_| at > 0) {
                 let unsent = self.inner.unsent.borrow();
                 finished.push((at, unsent.get(saved.unsent..).unwrap_or_default().to_vec()));
             }
             runs.truncate(at);
-        }
+            answered.then_some(at)
+        };
         if self.inner.runs.borrow().is_empty() {
             self.inner.keys.borrow_mut().clear();
+        }
+        if let Some(at) = answered {
+            let heard: Vec<steps::Heard> = {
+                let mut heard = self.inner.heard.borrow_mut();
+                let (answered, rest) = std::mem::take(&mut *heard)
+                    .into_iter()
+                    .partition(|heard| heard.depth >= at);
+                *heard = rest;
+                answered
+            };
+            let stepping = self.stepping_of(&heard);
+            let flushed = self.send();
+            self.tell(
+                heard,
+                if flushed.is_ok() {
+                    stepping
+                } else {
+                    Vec::new()
+                },
+            );
+            return flushed;
         }
         self.settle()
     }

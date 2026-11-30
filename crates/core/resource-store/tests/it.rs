@@ -5606,6 +5606,110 @@ mod store {
         );
     }
 
+    /// A removal is a change of the document the item was in, so it is a version of the list the
+    /// item left, naming who took it out and what it was; undo read from that version puts the
+    /// item back.
+    #[test]
+    fn a_removal_is_a_version_of_the_list_it_left_and_undoing_it_there_brings_it_back() {
+        use collab_types::store::wire::{Command, Reply};
+        use tilo_resource_store::wire::{read, write};
+
+        let mut store = issues();
+        let at = |verb: &str, invocation: &str, moment: u64| Stamp {
+            moment,
+            ..stamp(verb, invocation)
+        };
+        let part = |title: &str| Resource {
+            readers: MEMBERS.to_owned(),
+            parent: None,
+            order: None,
+            fields: fields(title, "open"),
+        };
+        for command in [
+            Command::Put {
+                kind: ISSUE.to_owned(),
+                id: "board".to_owned(),
+                resource: part("Board"),
+                stamp: at("make", "make", 1),
+            },
+            Command::Put {
+                kind: ISSUE.to_owned(),
+                id: "board/a".to_owned(),
+                resource: resource("board", "a", "Plan", "open"),
+                stamp: at("add", "add", 2),
+            },
+            Command::Remove {
+                kind: ISSUE.to_owned(),
+                id: "board/a".to_owned(),
+                stamp: at("take out", "take out", 3),
+            },
+        ] {
+            write(&mut store, command).unwrap();
+        }
+        // What the list took out, read as its own: the removed item, nested in it.
+        let removed = Command::Removed {
+            kind: ISSUE.to_owned(),
+            parent: Some("board".to_owned()),
+        };
+        assert!(
+            matches!(read(&store, &removed, &anyone), Some(Reply::Ids(ids)) if ids == ["board/a"]),
+            "the list names what left it"
+        );
+        // The removal is a version of the list, with the actor and what it took out.
+        let versions = match read(
+            &store,
+            &Command::Versions {
+                kind: ISSUE.to_owned(),
+                id: "board".to_owned(),
+            },
+            &anyone,
+        ) {
+            Some(Reply::Versions(versions)) => versions,
+            other => panic!("the list's history is read: {other:?}"),
+        };
+        let removal = versions
+            .iter()
+            .find(|version| {
+                version
+                    .stamp
+                    .as_ref()
+                    .is_some_and(|stamp| stamp.invocation == "take out")
+            })
+            .expect("the removal is a version of the list it left");
+        assert_eq!(
+            removal.stamp.as_ref().map(|stamp| stamp.invoker.as_str()),
+            Some("ada"),
+            "the version names who took it out"
+        );
+        assert!(
+            removal
+                .nested
+                .iter()
+                .any(|nested| nested.id == "board/a" && !nested.made),
+            "naming the item it took out"
+        );
+        // Undo from that version: it names the invocation, which puts the item back.
+        write(
+            &mut store,
+            Command::Undo {
+                invocation: "take out".to_owned(),
+                stamp: Stamp {
+                    undoes: Some("take out".to_owned()),
+                    ..at("undo", "undo", 4)
+                },
+            },
+        )
+        .unwrap();
+        let back = Command::Get {
+            kind: ISSUE.to_owned(),
+            id: "board/a".to_owned(),
+        };
+        assert!(
+            matches!(read(&store, &back, &anyone), Some(Reply::Resource(Some(_)))),
+            "undoing the list's removal brings the item back"
+        );
+    }
+
     /// A picture placed in a document's words, or kept in a map of its content, is named by the
     /// document as each write leaves it: a local edit and a peer's change name it, its readers
     /// alone find it, an edit that takes it out of the words names it no more, the snapshot a
