@@ -1376,10 +1376,12 @@ fn carried_packages(
     }
     if path.join("app.tl").is_file() && !path.join("Cargo.toml").is_file() {
         anyhow::bail!(
-            "{} is a tilolang package, and a tilolang package does not run on Android by itself: \
-             it rides inside an Android app. List its directory under \
-             `[package.metadata.tilo-app] tilolang = [...]` in that app's Cargo.toml, then build \
-             the app with `tilolang build --platform android <app>`.",
+            "{} is a tilolang package, which needs no Android build: it is wasm, and Tilo on a phone \
+             runs the same package a laptop does. Make its .tapp (`tilolang package`), install it \
+             into the workspace (`app install FILE`, or publish it to the Store), and the phone \
+             fetches and runs it. `--platform android` builds an Android app's own crate; one \
+             that should carry this package lists its directory under \
+             `[package.metadata.tilo-app] tilolang = [...]` in its Cargo.toml.",
             path.display()
         );
     }

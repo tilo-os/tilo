@@ -628,6 +628,8 @@ fn a_tilolang_package_is_told_how_it_reaches_android() {
     assert!(!output.status.success());
     let said = stderr(&output);
     assert!(said.contains("is a tilolang package"), "{said}");
+    // The package itself runs on a phone: installed into the workspace, the phone fetches it.
+    assert!(said.contains("app install FILE"), "{said}");
     assert!(
         said.contains("[package.metadata.tilo-app] tilolang"),
         "{said}"
