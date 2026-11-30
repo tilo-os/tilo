@@ -803,7 +803,7 @@ impl TestDaemon {
         }));
         for workspace in workspaces {
             let route = tilo_peer_state::document_frame::DocumentRoute {
-                app_id: crate::references::REFERENCES_APP.into(),
+                app_id: tilo_session_search::references::REFERENCES_APP.into(),
                 cluster_id: (*workspace).to_owned(),
                 document: String::new(),
             };

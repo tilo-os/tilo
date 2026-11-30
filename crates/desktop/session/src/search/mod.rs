@@ -220,7 +220,7 @@ pub struct SearchOptions {
     /// The references the workspaces on this device hold to records of other workspaces, and
     /// the bringing that puts one there; `None` where the session reaches no workspace store.
     #[cfg(target_os = "linux")]
-    pub references: Option<crate::references::References>,
+    pub references: Option<tilo_session_search::references::References>,
 }
 
 /// The sources the session keeps between searches, each indexed once per reading of the apps they
@@ -300,7 +300,7 @@ pub struct SessionSearch {
     extra_sources: Vec<Held>,
     /// The references the workspaces on this device hold ([`SearchOptions::references`]).
     #[cfg(target_os = "linux")]
-    references: Option<crate::references::References>,
+    references: Option<tilo_session_search::references::References>,
     /// What the session itself publishes, as of the last frame: the shell cannot read its own tree
     /// while it opens search.
     own: RefCell<Vec<tilo_actions::ActionDescriptor>>,
@@ -1600,8 +1600,8 @@ impl SessionSearch {
                     text(&reference_rows::RECORD_PARAM)?,
                 )
                 .map_err(|refused| match refused {
-                    crate::references::Bring::Unreadable => unreadable(),
-                    crate::references::Bring::Refused(why) => ApiError::Failed(why),
+                    tilo_session_search::references::Bring::Unreadable => unreadable(),
+                    tilo_session_search::references::Bring::Refused(why) => ApiError::Failed(why),
                 })
         }
         #[cfg(not(target_os = "linux"))]
@@ -2245,7 +2245,7 @@ mod tests {
                     ))
                         as std::sync::Arc<dyn tilo_workspace_records::search::Answers>
                 }),
-                references: Some(crate::references::References::over(
+                references: Some(crate::references::over(
                     daemon.shell(),
                     daemon.changes(),
                     crate::references::held(None, daemon.reads()),
@@ -2363,7 +2363,7 @@ mod tests {
             crate::references::testing::command(
                 &daemon,
                 STUDIO,
-                crate::references::REFERENCES_APP,
+                tilo_session_search::references::REFERENCES_APP,
                 collab_types::store::wire::Command::Put {
                     kind: reference::KIND.to_owned(),
                     id: note.id(),
@@ -2379,7 +2379,7 @@ mod tests {
             .expect("another member's reference reaches Studio");
             daemon
                 .changes()
-                .note(STUDIO, crate::references::REFERENCES_APP, &note.id(), false);
+                .note(STUDIO, tilo_session_search::references::REFERENCES_APP, &note.id(), false);
             tilo_test_env::wait_until("search reads the reference", || {
                 !reference_hits(&search, STUDIO, "").is_empty()
             });

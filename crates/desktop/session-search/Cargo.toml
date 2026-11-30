@@ -9,6 +9,13 @@ license.workspace = true
 [dependencies]
 # The search the shell opens: its sources, results and providers.
 tilo-desktop-search = { path = "../desktop-search" }
+# The stores' commands a reference is written and read with, and the workspace's references.
+collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../../core/collab-types" }
+tilo-resource-store = { version = "0.1.0", path = "../../core/resource-store" }
+# The app a workspace's references are kept under.
+tilo-desktop-model = { path = "../desktop-model" }
+tracing.workspace = true
+uuid.workspace = true
 # The model capability a question asked in search runs on.
 ui = { package = "tilo-ui-app", path = "../../ui/ui-app", default-features = false, features = ["model"] }
 

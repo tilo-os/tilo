@@ -9,6 +9,9 @@ pub mod apps;
 /// What the person's files say, as a host indexes them.
 pub mod indexes;
 
+/// The references the workspaces on this device hold to records of other workspaces.
+pub mod references;
+
 /// Where a session's own question is answered: the model gateway its host runs. The capability it
 /// names is built where the question runs — on the answering thread on a desktop, on the page's
 /// own turn on the web — so a host whose models hold its one thread's handles answers too.

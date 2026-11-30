@@ -21238,8 +21238,13 @@ dependencies = [
 name = "tilo-session-search"
 version = "0.1.0"
 dependencies = [
+ "tilo-collab-types",
+ "tilo-desktop-model",
  "tilo-desktop-search",
+ "tilo-resource-store",
  "tilo-ui-app",
+ "tracing",
+ "uuid",
  "workspace-hack",
 ]
 
@@ -29257,6 +29262,7 @@ dependencies = [
  "tilo-session-core",
  "tilo-session-logging",
  "tilo-session-power",
+ "tilo-session-search",
  "tilo-settings-model",
  "tilo-settings-store",
  "tilo-sheet",

@@ -1,49 +1,14 @@
-//! The references the workspaces on this device hold to records of other workspaces, and the
-//! bringing that puts one there.
-//!
-//! Bringing a record here is one write through the store of the workspace in front: a reference
-//! ([`tilo_resource_store::reference`]) naming the record's workspace, app and id. No bytes move
-//! between the two workspaces and no id is minted. The reference grants nothing: the record
-//! opens where it lives, for whoever may read it there, and a member who may not finds the
-//! reference unavailable. Moving a record is the store's `move`.
+//! The references the workspaces on this device hold, read and written through the daemon's
+//! stores ([`tilo_session_search::references`]).
 //!
 //! The references are read away from the session's loop, and again whenever the change stream
 //! says a record of this device moved; search takes what was last read.
 
 use std::sync::Arc;
 
-use collab_types::store::wire::{Command, Reply};
-use tilo_desktop_search::providers::references::{Opens, Reference};
-use tilo_resource_store::reference::{self, Named};
+use tilo_session_search::references::{self, References, Store};
 
 use crate::platform::records::{Changes, Reading, Watch};
-
-/// A command on the store of a workspace this device holds, run at the device's daemon as its
-/// person: `(workspace, app, command)`.
-type Store = dyn Fn(&str, &str, &Command) -> Result<Reply, String> + Send + Sync;
-
-/// The app the shell keeps a workspace's references under: one for every app's records, since
-/// the store places every reference of a workspace together.
-pub(crate) const REFERENCES_APP: &str = tilo_desktop_model::ownership::DESKTOP_APP;
-
-/// Why a record was not brought here.
-#[derive(Debug)]
-pub enum Bring {
-    /// The person may not read it where it lives, or this device holds nothing of it.
-    Unreadable,
-    /// The workspace refused the reference, saying why.
-    Refused(String),
-}
-
-/// A stamp of one invocation of the verb `verb`.
-pub(crate) fn stamp(verb: &str) -> tilo_resource_store::Stamp {
-    tilo_resource_store::Stamp {
-        invoked: String::new(),
-        verb: verb.to_owned(),
-        invocation: uuid::Uuid::new_v4().to_string(),
-        ..tilo_resource_store::Stamp::default()
-    }
-}
 
 /// The workspaces this device holds, as `view` reads them where the session has one, else as the
 /// daemon's documents `reads` answer.
@@ -64,137 +29,34 @@ pub fn held(
     })
 }
 
-/// The references the workspaces on this device hold, each by the workspace holding it.
-pub struct References {
-    changes: Changes,
-    store: Arc<Store>,
-    read: Reading<Vec<(String, Reference)>>,
-}
-
 /// The workspaces this device holds, by their ids: what the references are read from.
 pub type Held = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
-impl References {
-    /// The references the workspaces this device holds hold, read through the stores at `daemon`
-    /// as the device's person, again whenever `changes` says a record moved. `held` names those
-    /// workspaces, as the session knows them: a read does not ask the daemon that again.
-    #[must_use]
-    pub fn over(
-        daemon: tilo_session_client::daemon_documents::DaemonShell,
-        changes: Changes,
-        held: Held,
-    ) -> Self {
-        let store = store_at(daemon);
-        let reading = Arc::clone(&store);
-        let read = Reading::start(
-            "tilo-search-references",
-            changes.clone(),
-            Watch::Any,
-            move || read_references(&held(), reading.as_ref()),
-            || {},
-        );
-        Self {
-            changes,
-            store,
-            read,
-        }
-    }
-
-    /// Bring the record `record` that the app `app` keeps in the workspace `from` into the
-    /// workspace `here`: a reference to it there, put through that workspace's store under the
-    /// verb that brings, as the device's person. The record is named by the kind its app keeps
-    /// it as, which only someone who may read it there learns.
-    ///
-    /// # Errors
-    /// [`Bring::Unreadable`] where the person may not read the record where it lives, else
-    /// [`Bring::Refused`] with why the workspace refused the reference.
-    pub fn bring(&self, here: &str, from: &str, app: &str, record: &str) -> Result<(), Bring> {
-        let kind = collab_types::app_surface::Surfaces::process()
-            .kinds_of(app)
-            .into_iter()
-            .find(|kind| {
-                matches!(
-                    (self.store)(
-                        from,
-                        app,
-                        &Command::Get {
-                            kind: kind.clone(),
-                            id: record.to_owned(),
-                        },
-                    ),
-                    Ok(Reply::Resource(Some(_)))
-                )
-            })
-            .ok_or(Bring::Unreadable)?;
-        let named = Named {
-            workspace: from.to_owned(),
-            app: app.to_owned(),
-            record: record.to_owned(),
-            kind,
-        };
-        self.write(
-            here,
-            &named.id(),
-            &Command::Put {
-                kind: reference::KIND.to_owned(),
-                id: named.id(),
-                resource: collab_types::store::Resource {
-                    readers: collab_types::EVERY_MEMBER.to_owned(),
-                    parent: None,
-                    order: None,
-                    fields: named.fields(),
-                },
-                stamp: stamp(reference::BRING),
-            },
-        )
-        .map_err(Bring::Refused)
-    }
-
-    /// Take the reference `id` out of the workspace `here` again, under the verb that removes
-    /// one: the record it names stays as it is where it lives.
-    ///
-    /// # Errors
-    /// The workspace refused the removal.
-    pub fn remove(&self, here: &str, id: &str) -> Result<(), String> {
-        self.write(
-            here,
-            id,
-            &Command::Remove {
-                kind: reference::KIND.to_owned(),
-                id: id.to_owned(),
-                stamp: stamp(reference::REMOVE),
-            },
-        )
-    }
-
-    /// Run `command` on the reference `id` of the workspace `here`, and tell the roles following
-    /// the records of the write the workspace took.
-    fn write(&self, here: &str, id: &str, command: &Command) -> Result<(), String> {
-        (self.store)(here, REFERENCES_APP, command)?;
-        self.changes.note(here, REFERENCES_APP, id, false);
-        Ok(())
-    }
-
-    /// The rows search shows of the references `workspace` holds, as last read, each saying the
-    /// workspace its record lives in by its name in `names` (id, name).
-    #[must_use]
-    pub fn rows(&self, workspace: &str, names: &[(String, String)]) -> Vec<Reference> {
-        self.read
-            .get()
-            .iter()
-            .filter(|(here, _)| here == workspace)
-            .map(|(_, row)| {
-                let mut row = row.clone();
-                if let Some(opens) = &mut row.opens {
-                    opens.from = names
-                        .iter()
-                        .find(|(id, _)| *id == opens.workspace)
-                        .map(|(_, name)| name.clone());
-                }
-                row
-            })
-            .collect()
-    }
+/// The references the workspaces this device holds hold, read through the stores at `daemon` as
+/// the device's person, again whenever `changes` says a record moved. `held` names those
+/// workspaces, as the session knows them: a read does not ask the daemon that again.
+#[must_use]
+pub fn over(
+    daemon: tilo_session_client::daemon_documents::DaemonShell,
+    changes: Changes,
+    held: Held,
+) -> References {
+    let store = store_at(daemon);
+    let reading = Arc::clone(&store);
+    let read = Reading::start(
+        "tilo-search-references",
+        changes.clone(),
+        Watch::Any,
+        move || references::read(&held(), reading.as_ref()),
+        || {},
+    );
+    References::new(
+        store,
+        Arc::new(move || read.get()),
+        Arc::new(move |here, id| {
+            changes.note(here, references::REFERENCES_APP, id, false);
+        }),
+    )
 }
 
 /// The stores of the workspaces the daemon `daemon` holds, asked on the session's link to it.
@@ -216,73 +78,6 @@ fn store_at(daemon: tilo_session_client::daemon_documents::DaemonShell) -> Arc<S
     })
 }
 
-/// Every reference the workspaces `held` hold, each with what the person may read of its record.
-fn read_references(held: &[String], store: &Store) -> Vec<(String, Reference)> {
-    let mut rows = Vec::new();
-    for workspace in held {
-        let mut query = collab_types::store::Query::of(reference::KIND, 200);
-        loop {
-            let page = match store(workspace, REFERENCES_APP, &Command::Query(query.clone())) {
-                Ok(Reply::Page(page)) => page,
-                Ok(other) => {
-                    tracing::warn!(?other, workspace, "a workspace's references are not read");
-                    break;
-                }
-                Err(error) => {
-                    tracing::warn!(%error, workspace, "a workspace's references are not read");
-                    break;
-                }
-            };
-            for (id, indexed) in page.resources {
-                if let Some(named) = Named::of(&indexed.fields) {
-                    rows.push((
-                        workspace.clone(),
-                        Reference {
-                            id,
-                            opens: opens(named, store),
-                        },
-                    ));
-                }
-            }
-            match page.next {
-                Some(next) => query.after = Some(next),
-                None => break,
-            }
-        }
-    }
-    rows
-}
-
-/// What a reference to `named` opens, where the person may read the record where it lives, as
-/// that workspace's store decides for them, called by its name, else its kind; nothing where
-/// they may not, or this device holds nothing of that workspace.
-fn opens(named: Named, store: &Store) -> Option<Opens> {
-    let read = store(
-        &named.workspace,
-        &named.app,
-        &Command::Get {
-            kind: named.kind.clone(),
-            id: named.record.clone(),
-        },
-    );
-    let Ok(Reply::Resource(Some(record))) = read else {
-        return None;
-    };
-    Some(Opens {
-        title: ["title", "name"]
-            .iter()
-            .find_map(|field| match record.scalar(field) {
-                collab_types::store::Value::Text(name) if !name.trim().is_empty() => Some(name),
-                _ => None,
-            })
-            .unwrap_or_else(|| named.kind.clone()),
-        workspace: named.workspace,
-        app: named.app,
-        record: named.record,
-        from: None,
-    })
-}
-
 /// What a test brings: a note of a Rust app's records in a workspace the daemon holds, written as
 /// the app's window writes it.
 #[cfg(test)]
@@ -293,7 +88,7 @@ pub(crate) mod testing {
 
     use crate::daemon_fixture::TestDaemon;
 
-    pub(crate) use super::stamp;
+    pub(crate) use tilo_session_search::references::stamp;
 
     pub(crate) const NOTES: &str = "so.tilo.notes";
 
@@ -375,8 +170,10 @@ mod tests {
     use collab_types::store::wire::{Command, Reply};
     use tilo_resource_store::reference;
 
+    use tilo_session_search::references::{Bring, REFERENCES_APP};
+
     use super::testing::{NOTES, command, groceries, stamp};
-    use super::{Bring, REFERENCES_APP, References, held};
+    use super::{held, over};
     use crate::daemon_fixture::TestDaemon;
 
     const KITCHEN: &str = "6d1c1f36-0000-4000-8000-000000000001";
@@ -388,8 +185,7 @@ mod tests {
     fn a_brought_record_is_a_reference_whose_removal_leaves_the_record() {
         let daemon = TestDaemon::writing(&[KITCHEN, STUDIO]);
         let note = groceries(&daemon, KITCHEN);
-        let references =
-            References::over(daemon.shell(), daemon.changes(), held(None, daemon.reads()));
+        let references = over(daemon.shell(), daemon.changes(), held(None, daemon.reads()));
         let names = [
             (KITCHEN.to_owned(), "Kitchen".to_owned()),
             (STUDIO.to_owned(), "Studio".to_owned()),

@@ -1888,7 +1888,7 @@ impl Session {
             // References to records of other workspaces are read and written through the same
             // link, in the stores of the workspaces this device holds.
             let held = crate::references::held(view.as_ref(), document_reads.clone());
-            search_options.references = Some(crate::references::References::over(
+            search_options.references = Some(crate::references::over(
                 daemon.clone(),
                 changes.clone(),
                 held,
