@@ -189,6 +189,39 @@ fn open_menu(session: &mut Session, key: &str) -> String {
     shown
 }
 
+/// Escape takes a window's menu away and gives the keyboard back to the window it belongs to:
+/// the menu stands over the windows, but the key a person presses to leave it is still theirs to
+/// press on the window they were in.
+#[test]
+fn escape_closes_the_windows_menu_and_returns_the_keyboard() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut session, notes) = session();
+    until(&mut session, "the strips", |session| {
+        on_screen(session, "Showing Strips").is_some()
+    });
+    let note = notes.first().expect("a note").clone();
+    let key = place(&mut session, &note).to_string();
+    let shown = open_menu(&mut session, &key);
+    until(&mut session, "the menu's rows", |session| {
+        on_screen(session, "Close this window").is_some()
+    });
+    crate::common::key(&mut session, KEY_ESCAPE);
+    until(&mut session, "the menu closed", |session| {
+        on_screen(session, "Close this window").is_none()
+    });
+    // The keyboard is the window's again: it still stands, and a second Escape is the window's
+    // to answer, not the menu's or the shell's.
+    assert!(
+        window_frame(&session, &shown).is_some(),
+        "the window the menu belonged to still stands"
+    );
+    crate::common::key(&mut session, KEY_ESCAPE);
+    assert!(
+        crate::common::place(&session, crate::common::number(&key)).is_some(),
+        "a second Escape leaves the window open"
+    );
+}
+
 #[test]
 fn the_window_menu_offers_every_row_a_window_can_choose() {
     let _settled = tilo_ui_base::motion::testing::settled();

@@ -172,6 +172,13 @@ impl ShellSurface for ShellPart {
             self.input = true;
             return KeyClaim::Take;
         }
+        // A menu of the part's own view stands over the windows, its first row on the keyboard:
+        // Escape is its way out, and the part takes it so the key reaches the menu rather than
+        // the window behind it. The menu closes itself and lets the keyboard go back.
+        if !locked && key.pressed && key.keysym == super::XKB_ESCAPE && self.menu_up() {
+            self.input = true;
+            return KeyClaim::Take;
+        }
         if locked || self.up_keeps_typing() || self.switcher_key(key).is_none() {
             return KeyClaim::Pass;
         }
@@ -516,6 +523,15 @@ impl ShellSurface for ShellPart {
 }
 
 impl super::ShellPart {
+    /// Whether a menu the part's own view shows is open over the windows.
+    fn menu_up(&mut self) -> bool {
+        self.widgets
+            .host_mut()
+            .root_widget()
+            .modal_capture()
+            .is_some()
+    }
+
     /// Present what the person's wheel or fingers asked of the row in front: a bound scroll
     /// reports the offset it was taken to, and that is the pan the desktop keeps for the strip, so
     /// the row the person sees and the pan beside the tree are one state.
