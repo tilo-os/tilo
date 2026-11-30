@@ -737,7 +737,7 @@ action repeat_rule(
     weekdays: List<Text> = [],
     until: Option<Date> = .none,
     count: Option<Int> = .none,
-) (icon: .repeat, label: "Repeat") {
+) (group: "Repeat", icon: .repeat, label: "Custom repeat") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     e.repeat = how
@@ -1056,6 +1056,57 @@ action move_following(e: Event, at: Time, start: Time, end: Time) uses time (gro
     skip_date(e, at.day())
 }
 
+/// Repeats an event every day, week, month or year from the day it stands on, on the days
+/// chosen of a week, and no longer on the days it named before.
+action repeat(e: Event, how: Repeat) (group: "Repeat", icon: .repeat, label: "Repeat", settles: e.repeat) {
+    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
+    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
+    repeat_rule(e, how)
+}
+
+/// How often it repeats, in the unit it repeats in: every two weeks is 2.
+action repeat_every(e: Event, every: Int) (group: "Repeat", icon: .repeat, label: "How often") {
+    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
+    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
+    require every >= 1 "It repeats at least once"
+    repeat_rule(e, e.repeat, every: every)
+}
+
+/// The last day it repeats by, or none for a series that does not end.
+action repeat_until(e: Event, until: Option<Date>) (group: "Repeat",
+    icon: .calendar,
+    label: "Repeat until",
+    settles: e.recurrence_until,
+) {
+    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
+    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
+    repeat_rule(e, e.repeat, until: until)
+}
+
+/// The last day it repeats by, as the day a moment names.
+action repeat_until_at(e: Event, at: Time) uses time (group: "Repeat", icon: .calendar, label: "Repeat until") {
+    repeat_until(e, .some(at.day()))
+}
+
+/// How many times it repeats in all, or none for a series that does not end.
+action repeat_count(e: Event, count: Option<Int>) (group: "Repeat", icon: .hash, label: "Times") {
+    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
+    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
+    repeat_rule(e, e.repeat, count: count)
+}
+
+/// Repeats an event as many times as the person typed.
+action repeat_count_text(e: Event, typed: Text) (group: "Repeat", icon: .hash, label: "Times") {
+    require typed.trim().to_int() != .none "How many times it repeats is a number"
+    repeat_count(e, .some(typed.trim().to_int() ?? 1))
+}
+
+/// Repeats an event how often the person typed, in the unit it repeats in: 2 for every other.
+action repeat_every_text(e: Event, typed: Text) (group: "Repeat", icon: .repeat, label: "How often") {
+    require typed.trim().to_int() != .none "How often it repeats is a number: 2 for every other"
+    repeat_every(e, typed.trim().to_int() ?? 1)
+}
+
 /// Stands the window on the day a moment names.
 action go_to_day(c: Calendars, at: Time) uses time (icon: .calendar, label: "Show this day") {
     c.anchor_at = at
@@ -1349,57 +1400,6 @@ action end_on_day(e: Event, end_day: Date) uses time (group: "Days", settles: e.
     let ends_on = if e.all_day { end_day + 1d } else { end_day }
     e.end = wall_moved(e.end, zone_of(e), ends_on)
     e.end_day = end_day_of(e.all_day, ends_on)
-}
-
-/// Repeats an event every day, week, month or year from the day it stands on, on the days
-/// chosen of a week, and no longer on the days it named before.
-action repeat(e: Event, how: Repeat) (group: "Recurrence", icon: .repeat, label: "Repeat", settles: e.repeat) {
-    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
-    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
-    repeat_rule(e, how)
-}
-
-/// How often it repeats, in the unit it repeats in: every two weeks is 2.
-action repeat_every(e: Event, every: Int) (group: "Recurrence", icon: .repeat, label: "How often") {
-    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
-    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
-    require every >= 1 "It repeats at least once"
-    repeat_rule(e, e.repeat, every: every)
-}
-
-/// The last day it repeats by, or none for a series that does not end.
-action repeat_until(e: Event, until: Option<Date>) (group: "Recurrence",
-    icon: .calendar,
-    label: "Repeat until",
-    settles: e.recurrence_until,
-) {
-    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
-    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
-    repeat_rule(e, e.repeat, until: until)
-}
-
-/// The last day it repeats by, as the day a moment names.
-action repeat_until_at(e: Event, at: Time) uses time (group: "Recurrence", icon: .calendar, label: "Repeat until") {
-    repeat_until(e, .some(at.day()))
-}
-
-/// How many times it repeats in all, or none for a series that does not end.
-action repeat_count(e: Event, count: Option<Int>) (group: "Recurrence", icon: .hash, label: "Times") {
-    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
-    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
-    repeat_rule(e, e.repeat, count: count)
-}
-
-/// Repeats an event as many times as the person typed.
-action repeat_count_text(e: Event, typed: Text) (group: "Recurrence", icon: .hash, label: "Times") {
-    require typed.trim().to_int() != .none "How many times it repeats is a number"
-    repeat_count(e, .some(typed.trim().to_int() ?? 1))
-}
-
-/// Repeats an event how often the person typed, in the unit it repeats in: 2 for every other.
-action repeat_every_text(e: Event, typed: Text) (group: "Recurrence", icon: .repeat, label: "How often") {
-    require typed.trim().to_int() != .none "How often it repeats is a number: 2 for every other"
-    repeat_every(e, typed.trim().to_int() ?? 1)
 }
 
 /// Files an event under a calendar the person picks.

@@ -1112,6 +1112,14 @@ impl Core {
                 .map(str::to_owned);
             let menu = self.more_menu(&format!("{key}~more"), about.as_deref());
             let at = self.push(menu)?;
+            // What destroys the record stands last, after the system's own offers: a person
+            // finds it at the menu's end and never reaches it on the way to anything else.
+            let rest: Vec<Value> = rest
+                .iter()
+                .filter(|action| !flag(action, DESTRUCTIVE))
+                .chain(rest.iter().filter(|action| flag(action, DESTRUCTIVE)))
+                .cloned()
+                .collect();
             for (index, action) in rest.iter().enumerate() {
                 let item = Self::menu_item(action, &format!("{key}~more-{index}"));
                 let child = self.push(item)?;

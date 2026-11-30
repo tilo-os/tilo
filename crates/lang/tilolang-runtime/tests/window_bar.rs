@@ -757,6 +757,38 @@ view shelf(s: Shelf) {
             );
         }
 
+        phase a_pages_destructive_command_stands_last;
+        // A page's "…" ends with what destroys the record, after the system's own offers: a person
+        // finds it at the menu's end and never reaches it on the way to anything else.
+        {
+            let w = tasks();
+            let root = w.root("Tasks");
+            let project = w.project(&root, "Website launch");
+            let window = w.window("project_page", &project);
+            let tree = window.tree();
+            let labels: Vec<String> = of_kind(tree, "ui.MenuButton")
+                .into_iter()
+                .filter(|button| button.key.ends_with("~more"))
+                .flat_map(|more| more.children.iter())
+                .filter(|item| item.kind == "ui.MenuItem")
+                .filter_map(|item| {
+                    item.props
+                        .get("label")
+                        .and_then(Value::as_text)
+                        .map(str::to_owned)
+                })
+                .collect();
+            assert_eq!(
+                labels.last().map(String::as_str),
+                Some("Delete project"),
+                "the page's commands end with the one that destroys it: {labels:?}"
+            );
+            assert!(
+                labels.len() >= 2,
+                "the rule says nothing of a menu with one row: {labels:?}"
+            );
+        }
+
         phase a_pages_own_bar_control_stands_once;
         // A page that draws its own control for an action in the bar has that control alone: the
         // action it applies is not placed beside it as a second button of the same words.
