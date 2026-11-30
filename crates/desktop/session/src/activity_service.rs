@@ -143,6 +143,9 @@ pub(crate) struct Served {
     keyed: std::cell::RefCell<Keyed>,
     /// The resources whose readings moved since the last [`Served::moved`].
     moved: Vec<String>,
+    /// The model's [`ActivityRequests::served_revision`] the reads were last taken in at: a pass
+    /// in which the model served nothing new copies none of what it read.
+    taken: Option<u64>,
 }
 
 /// The readings a view asked for by a key — a range of changes, a filtered feed — each
@@ -311,6 +314,7 @@ impl Served {
             json: empty(),
             keyed: std::cell::RefCell::new(Keyed::default()),
             moved: Vec::new(),
+            taken: None,
         }
     }
 
@@ -346,8 +350,15 @@ impl Served {
     /// an app gets of them all. Whether the reading changed.
     fn take(&mut self) -> bool {
         self.start();
+        // Every value the model reads lands with its served revision moved, so a pass in which it
+        // did not move has nothing to take in. Each read's value is copied out to be compared,
+        // and the feed's is the whole activity: copying it on every pass of the session's loop
+        // kept that loop busy for as long as the session ran.
+        let served = self.requests.served_revision();
+        let fresh = self.taken != Some(served);
+        self.taken = Some(served);
         let mut changed = false;
-        if let Some(followed) = self.followed.as_mut() {
+        if let Some(followed) = self.followed.as_mut().filter(|_| fresh) {
             for entry in followed.values_mut() {
                 let Some(Ok(value)) = self.requests.served(&entry.invocation) else {
                     continue;
@@ -360,17 +371,17 @@ impl Served {
         }
         if !changed {
             // Nothing of the whole moved; a keyed reading a view asked for since still may.
-            return self.take_keyed();
+            return self.take_keyed(fresh);
         }
         self.build();
         self.moved.push(RESOURCE.to_owned());
-        let _ = self.take_keyed();
+        let _ = self.take_keyed(fresh);
         true
     }
 
     /// Follow the keyed readings views asked for since the last call, and take in what the model
-    /// read of them. Whether one changed.
-    fn take_keyed(&mut self) -> bool {
+    /// read of them, when it served anything new (`fresh`). Whether one changed.
+    fn take_keyed(&mut self, fresh: bool) -> bool {
         let mut keyed = self.keyed.borrow_mut();
         let caller = tilo_actions::remote::Caller::local_app(wire::APP_ID);
         for id in std::mem::take(&mut keyed.asked) {
@@ -395,6 +406,9 @@ impl Served {
                     last: None,
                 },
             );
+        }
+        if !fresh {
+            return false;
         }
         let mut changed: Vec<(String, Value)> = Vec::new();
         for (id, entry) in &mut keyed.followed {
