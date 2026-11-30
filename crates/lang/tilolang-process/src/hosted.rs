@@ -2188,14 +2188,20 @@ struct Child {
     /// The call the served invocation's caller signed, which what the run writes once it goes
     /// on keeps, as what it wrote before it waited did.
     signed: Option<Box<tilo_actions::remote::SignedCall>>,
+    /// The served invocation's caller, when the broker delivered it: an agent's run goes on
+    /// acting for its person, so what it writes once it goes on is that person's, as what it
+    /// wrote before it waited was.
+    caller: Option<Caller>,
 }
 
 /// What a run waiting on a call goes on as once it is answered: the person the served invocation
-/// acts for, the action the run is a run of, and the call its caller signed.
+/// acts for, the action the run is a run of, the call its caller signed, and the caller as the
+/// broker admitted it, whose person what the run writes from there is made for.
 type Waits = (
     Option<String>,
     Option<ServedAction>,
     Option<Box<tilo_actions::remote::SignedCall>>,
+    Option<Caller>,
 );
 
 /// The wake scope an instance's code runs in, the device's content store registered for it: an
@@ -3195,7 +3201,7 @@ impl Hosted {
             self.job_ended(
                 &run,
                 child.served,
-                (child.person, child.action, child.signed),
+                (child.person, child.action, child.signed, child.caller),
             );
         }
     }
@@ -3846,11 +3852,16 @@ impl Hosted {
             // another app or on a person, which answers nobody here.
             Ok(InvokeOutcome::Done(_) | InvokeOutcome::Asked(_)) => None,
             Ok(InvokeOutcome::Waits { run, call }) => {
-                self.waiting(Awaits::Call(call), Some(run), None, (None, None, None));
+                self.waiting(
+                    Awaits::Call(call),
+                    Some(run),
+                    None,
+                    (None, None, None, None),
+                );
                 None
             }
             Ok(InvokeOutcome::WaitsJob { run, job }) => {
-                self.waiting(Awaits::Job(job), Some(run), None, (None, None, None));
+                self.waiting(Awaits::Job(job), Some(run), None, (None, None, None, None));
                 None
             }
             Ok(other) => {
@@ -4361,7 +4372,12 @@ impl Hosted {
             }
             // What it calls answers later: the invocation ends with the run, not now.
             Ok(Ran::Waits { on, run, action }) => {
-                let waits = (person.map(str::to_owned), action, signed);
+                let waits = (
+                    person.map(str::to_owned),
+                    action,
+                    signed,
+                    Some(Caller::from(&invoker)),
+                );
                 self.waiting(on, run, Some(served), waits);
                 None
             }
@@ -4473,7 +4489,7 @@ impl Hosted {
         on: Awaits,
         run: Option<tilolang_tilo::runtime::ids::RunId>,
         served: Option<Served>,
-        (person, action, signed): Waits,
+        (person, action, signed, caller): Waits,
     ) {
         // The invocation this run serves outlives this host: it is recorded with the run, so a
         // host starting over the store answers it if the run cannot go on. A press ends with
@@ -4491,6 +4507,7 @@ impl Hosted {
             asked: None,
             action,
             signed,
+            caller,
         };
         match on {
             Awaits::Call(call) => {
@@ -4790,7 +4807,7 @@ impl Hosted {
         };
         match (child.run, child.served) {
             (Some(run), served) => {
-                let waits = (child.person, child.action, child.signed);
+                let waits = (child.person, child.action, child.signed, child.caller);
                 self.resume(&run, served, waits, answer);
             }
             // The call itself is the served invocation's work: its answer ends it.
@@ -4857,7 +4874,7 @@ impl Hosted {
         &mut self,
         run: &tilolang_tilo::runtime::ids::RunId,
         served: Option<Served>,
-        (person, action, signed): Waits,
+        (person, action, signed, caller): Waits,
         step: impl FnOnce(
             &tilolang_tilo::runtime::Runtime,
             &tilolang_tilo::runtime::ids::RunId,
@@ -4882,7 +4899,14 @@ impl Hosted {
                 });
             });
         }
+        // What it writes from here is made for the person its caller acts for, as what it wrote
+        // before it waited was: an agent's record under `readers: author` is its person's.
+        let acting = caller.as_ref().map(|caller| {
+            self.store
+                .acting_for(caller.on_behalf_of.clone(), caller.acting_for())
+        });
         let outcome = step(host.runtime(), run);
+        drop(acting);
         SERVING.with(|slot| *slot.borrow_mut() = None);
         self.store.serve(None);
         self.store.serve_signed(None);
@@ -4923,7 +4947,7 @@ impl Hosted {
                     Awaits::Call(call),
                     Some(run),
                     served,
-                    (person, action, signed),
+                    (person, action, signed, caller),
                 );
             }
             Ok(RunOutcome::WaitsJob { run, job }) => {
@@ -4931,7 +4955,7 @@ impl Hosted {
                     Awaits::Job(job),
                     Some(run),
                     served,
-                    (person, action, signed),
+                    (person, action, signed, caller),
                 );
             }
             Err(error) => {
@@ -5035,7 +5059,7 @@ impl Hosted {
             }
             PressRan::Waits { on, run, action } => {
                 let person = Some(self.spec.person.clone());
-                self.waiting(on, run, Some(served), (person, action, None));
+                self.waiting(on, run, Some(served), (person, action, None, None));
             }
             PressRan::Failed(refused) => self.answer_served(served, failed(invocation, refused)),
         }
@@ -5771,7 +5795,7 @@ impl Hosted {
             }
             // It calls another app and waits on the answer: the run goes on when it comes. A
             // press answers nobody, so nothing is answered for it.
-            Ok(Ran::Waits { on, run, .. }) => self.waiting(on, run, None, (None, None, None)),
+            Ok(Ran::Waits { on, run, .. }) => self.waiting(on, run, None, (None, None, None, None)),
             Err(refused) => self.instance.failed(refused.message),
         }
         // What the press queued outside the workspace waits as a declared effect, and the

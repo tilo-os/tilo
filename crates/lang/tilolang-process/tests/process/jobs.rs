@@ -833,3 +833,177 @@ fn a_job_in_the_apps_process_answers_its_call_and_runs_its_done() {
         "and the app still leaves the call to the device"
     );
 }
+
+const TALLY: &str = "so.tilo.tally";
+
+/// A desk whose work runs on the device, and what is kept once it ended: a record only its
+/// author reads, made after the run waited on its job.
+const TALLY_SOURCE: &str = r#"app so.tilo.tally "Tally" (icon: .hash, category: .utility)
+
+op "page.paint"
+
+/// What the work left, read by whoever it was made for alone.
+type Kept (title: what, readers: author) {
+    what: Text = ""
+}
+
+type Desk {
+    kept: Collection<Kept>
+    said: Text = ""
+}
+
+root Desk
+
+default view desk for Desk
+
+view desk(d: Desk) {
+    std.page(d) {
+        ui.Text("{d.kept.len()} kept")
+    }
+}
+
+/// Keep what the work did, once its job ended.
+action kept(d: Desk, j: host.Job) {
+    require j.state == .done "{j.error}"
+    d.kept.insert(Kept(what: "the work ended"))
+}
+
+/// Run the work on the device, and keep what it did once it ended.
+action work(d: Desk) {
+    match engine.start("page.paint", "") {
+        .ok(job) => kept(d, engine.wait(job)),
+        .err(why) => {
+            d.said = why
+        }
+    }
+}
+"#;
+
+/// The tally's window, as `ada`'s device opens it, and the agent `by` asking it to run its work
+/// as invocation 7: the work starts on the device and the run waits on its job, which then ends.
+/// What the connection sent, and the instance's host.
+fn work_waited_on(
+    by: (
+        tilo_actions::Actor,
+        Option<Box<tilo_actions::ActionContext>>,
+    ),
+) -> (TilolangProcess, Sent) {
+    let device = device();
+    tilolang_engine::register(TALLY, Arc::new(Painter));
+    let compiled = compile(TALLY_SOURCE, &tilolang::IdsLock::new(), &[])
+        .unwrap_or_else(|diagnostics| panic!("the tally compiles: {diagnostics:?}"));
+    let bundle = Bundle::new(&compiled, []);
+    let bus = Rc::<Bus>::default();
+    bus.wake_on_answers(wake());
+    let route = RouteSpec::app(TALLY, uuid::Uuid::new_v4());
+    let mut process = TilolangProcess::new(wake());
+    let (mut window, sent, inbox) = instance_on(
+        &mut process,
+        spec(1, "ada", &route),
+        bundle,
+        &route,
+        Rc::default(),
+        &bus,
+    );
+    settle(&mut process, &mut window);
+    let work = process
+        .instances()
+        .next()
+        .expect("the app runs")
+        .published()
+        .iter()
+        .find(|action| action.action_label == "Work")
+        .unwrap_or_else(|| panic!("the app publishes Work"))
+        .address
+        .clone();
+    let (actor, context) = by;
+    inbox.borrow_mut().push_back(CollabEvent::Invocation {
+        role: None,
+        id: 7,
+        invocation: tilo_actions::InvocationId::new(),
+        resource: work.resource,
+        action: work.action,
+        argument: None,
+        actor,
+        context,
+    });
+    settle(&mut process, &mut window);
+    let FromProcess::EngineStart(job) = said(&device) else {
+        panic!("the device is asked to run the work");
+    };
+    drop(device);
+    assert!(
+        answered(&sent, 7).is_none(),
+        "the call waits on its job: {:?}",
+        sent.borrow()
+    );
+    let (_, id) = tilo_actions::remote::parse_job_path(&job.job).expect("a job's path");
+    bus.publish_device_record(
+        &tilo_actions::remote::device_record_space(&DEVICE),
+        tilo_actions::remote::DEVICE_JOBS,
+        &id,
+        serde_json::json!({ "id": id, "app": TALLY, "op": "page.paint", "state": "done" }),
+    );
+    settle(&mut process, &mut window);
+    (process, sent)
+}
+
+/// An agent's run that waited on its job goes on acting for its person: what it keeps once the
+/// job ended is that person's, read by them and nobody else, as what it wrote before it waited
+/// would have been. An agent acting for nobody still makes no such record.
+#[test]
+fn an_agents_run_that_waited_on_its_job_keeps_its_record_for_its_person() {
+    let _ = tracing_subscriber::fmt().with_test_writer().try_init();
+    let (process, sent) = work_waited_on(agent_step("helper", "ada"));
+    assert!(
+        matches!(
+            answered(&sent, 7),
+            Some(tilo_actions::InvocationUpdate::Succeeded { .. })
+        ),
+        "the call ends with the run: {:?}",
+        answered(&sent, 7)
+    );
+    let hosted = process.instances().next().expect("the app runs");
+    let running = hosted.instance().host().expect("the instance runs");
+    let root = running.root_of(&hosted.spec().app).expect("the app's root");
+    let Ok(Value::List(kept)) = running.runtime().read(&root, "kept") else {
+        panic!("the desk keeps a list");
+    };
+    let [Value::Ref(kept)] = kept.as_slice() else {
+        panic!("the run kept one record: {kept:?}");
+    };
+    let person = |who: &str| {
+        tilolang_tilo::runtime::Actor::Member(tilolang_tilo::runtime::ids::MemberId::person(who))
+    };
+    assert!(
+        running
+            .runtime()
+            .readers_admit(&person("ada"), &kept.target),
+        "the agent's person reads what it kept"
+    );
+    assert!(
+        !running
+            .runtime()
+            .readers_admit(&person("ben"), &kept.target),
+        "another member does not"
+    );
+
+    // Acting for nobody, the same run's record is no person's: the store refuses it, and the
+    // call ends saying so.
+    let nobody = tilo_actions::ActionInvoker::agent("helper", "ada");
+    let actor = tilo_actions::Actor::Member(
+        nobody
+            .acting
+            .by
+            .member_id()
+            .cloned()
+            .expect("an agent is a member"),
+    );
+    let context = tilo_actions::ActionContext {
+        invoker: Some(nobody),
+        ..tilo_actions::ActionContext::default()
+    };
+    let (_, sent) = work_waited_on((actor, Some(Box::new(context))));
+    let refused = format!("{:?}", answered(&sent, 7));
+    assert!(refused.contains("no person made it"), "{refused}");
+}
