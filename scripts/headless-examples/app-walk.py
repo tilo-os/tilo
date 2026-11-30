@@ -821,7 +821,11 @@ class MachineDaemon:
         catalogue.chmod(0o644)
         logs = self.out / "logs"
         logs.mkdir(parents=True, exist_ok=True)
-        system, publishers, user = self._own_store()
+        # The device's image, made empty before the daemon starts and filled after it: the daemon
+        # binds its own endpoint from its profile and its identity, and reads the store only when
+        # an app asks. Installing and copying the person's apps is the walk's heaviest I/O, and
+        # waiting for the daemon behind it made a daemon a slow machine kept from its endpoint.
+        system, publishers, user = self._image_paths()
         env = {**OFFLINE, **os.environ,
                # The unit's own environment, over the walk's identity root.
                "HOME": str(self.PROFILE),
@@ -855,6 +859,14 @@ class MachineDaemon:
                                      # it, as it reads a package's files: the session replaces
                                      # it by renaming over it in its own directory.
                                      umask=0o022)
+        # What the session's login needs is the store, not the daemon's endpoint: the apps are
+        # installed and the image filled while the daemon binds. A store that cannot be made ends
+        # the daemon with it, rather than leaving it serving nothing.
+        try:
+            self._own_store(system, publishers, user)
+        except BaseException:
+            self.stop()
+            raise
         until("the machine's device daemon",
               lambda: self.NATIVE.exists()
               or (self.proc.poll() is not None and self._died()), self.START_WITHIN, 0.1)
@@ -909,7 +921,23 @@ class MachineDaemon:
     #: each start begins anew.
     IMAGE = Path("/var/lib/tilo/walk-image")
 
-    def _own_store(self) -> tuple[Path, Path, Path]:
+    def _image_paths(self) -> tuple[Path, Path, Path]:
+        """Where the device's image keeps its stores, made empty: the system store, the
+        publishers file and the user store, in the paths the daemon is started over and
+        [`Self::_own_store`] fills. The daemon binds its endpoint without reading them, so the
+        image may be empty while it starts and be filled under the session's login."""
+        if self.IMAGE.exists():
+            shutil.rmtree(self.IMAGE)
+        user, system = self.IMAGE / "user", self.IMAGE / "system"
+        publishers = self.IMAGE / "keys/runtime-publishers.txt"
+        self.IMAGE.mkdir(parents=True, exist_ok=True)
+        publishers.parent.mkdir(parents=True, exist_ok=True)
+        user.mkdir(parents=True, exist_ok=True)
+        system.mkdir(parents=True, exist_ok=True)
+        publishers.touch()
+        return system, publishers, user
+
+    def _own_store(self, system: Path, publishers: Path, user: Path) -> None:
         """Put what the session prepared into the device's stores, as a device's image and the
         daemon's own installs put them: the installed apps and runtimes in the user store both
         the session and the daemon write, the system store and the trusted publishers where every
@@ -917,8 +945,7 @@ class MachineDaemon:
         person's alone (0700); a device's login and daemon share the user store, so what the
         session installs is what the daemon publishes (`$TILO_APPS_DATA_DIR`). The store's
         directories are the person's, and the daemon runs with the umask that leaves what it
-        writes there readable to them. Answers the system store, the
-        publishers file and the user store."""
+        writes there readable to them."""
         # Everything the session will run installed first, as its own start installs it, so the
         # copy below holds every app the person has, not only those an earlier step prepared.
         argv = [str(real_apps.SESSION), "--no-build", "--prepare-only", "--headless",
@@ -926,22 +953,16 @@ class MachineDaemon:
         for tapp in self.tapps:
             argv += ["--install-tapp", str(tapp)]
         run(argv, cwd=real_apps.REPO)
-        if self.IMAGE.exists():
-            shutil.rmtree(self.IMAGE)
-        user, system = self.IMAGE / "user", self.IMAGE / "system"
-        publishers = self.IMAGE / "keys/runtime-publishers.txt"
-        self.IMAGE.mkdir(parents=True, exist_ok=True)
         for source, target in ((self.state / "apps", user),
                                (self.state / "system", system)):
             if source.is_dir():
+                # The empty directory the daemon was started over: the copy replaces it whole.
+                shutil.rmtree(target, ignore_errors=True)
                 shutil.copytree(source, target, symlinks=True)
             else:
                 target.mkdir(parents=True, exist_ok=True)
-        publishers.parent.mkdir(parents=True, exist_ok=True)
         if (self.state / "keys/runtime-publishers.txt").is_file():
             shutil.copyfile(self.state / "keys/runtime-publishers.txt", publishers)
-        else:
-            publishers.touch()
         # The person's store is the person's: the session installs there, and the store chmods
         # what it makes. Every account reads the system store and the publishers file, as every
         # account reads /usr/share/tilo-apps and /etc/tilo on a device, and what the image ships
@@ -980,7 +1001,6 @@ class MachineDaemon:
         with contextlib.suppress(OSError):
             parent = self.IMAGE.parent
             parent.chmod(parent.stat().st_mode | 0o055)
-        return system, publishers, user
 
     def _died(self):
         said = self.log_path().read_text(errors="replace") if self.log_path().is_file() else ""
