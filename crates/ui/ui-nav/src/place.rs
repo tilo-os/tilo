@@ -686,25 +686,28 @@ fn place_header(
     // leading fill stands there to take it. It takes all of that gap, not just the width its
     // words measure: a box sized to the measure itself cuts the last glyph as soon as the
     // renderer that paints the words shapes them a hair wider than the measure that sized the
-    // box. The column a status message stands beside is the exception: the message starts where
-    // the title ends, so that title keeps to what it says and leaves the rest of the row to the message.
+    // box.
     // A title the row first gave no width at all — its actions asked for words the row could not
     // hold — takes that room back once the actions stand as icons: the words beside them read
-    // again, rather than the column going unnamed with room left empty in its row.
+    // again, rather than the column going unnamed with room left empty in its row. A leading
+    // control does not stand in its way: the title starts after it, so the room it takes is its
+    // own.
+    // A column whose row holds a line of status keeps to what it says, and leaves the rest of
+    // the row to the message: its title takes its words, never the message's room.
     let status_row = column == g.status_column() && inputs.status_action;
-    if let Some((index, width, tw, th)) = title
-        && index_of(Part::Leading(column)).is_none()
-        && !status_row
-    {
+    if let Some((index, width, tw, th)) = title {
         let end = if total > 0.0 { actions_x0 - gap } else { trail };
         let spare = (end - lead).clamp(0.0, avail);
         let opens = width > 0.0 || spare + 0.5 >= tw;
         if opens && spare > width + 0.5 {
+            let takes = if status_row { tw.min(spare) } else { spare };
             if let Some(slot) = placed.get_mut(index) {
-                *slot = Some(centred(lead, spare, th));
+                *slot = Some(centred(lead, takes, th));
             }
-            start = lead + spare + gap;
-            title = Some((index, spare, tw, th));
+            if !status_row {
+                start = lead + takes + gap;
+            }
+            title = Some((index, takes, tw, th));
         }
     }
     for (k, (index, _, h)) in items.iter().enumerate() {
