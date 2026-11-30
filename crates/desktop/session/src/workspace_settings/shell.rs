@@ -607,24 +607,22 @@ fn workspace_in_front(fed: &Feeding<'_>) -> Option<Workspace> {
 }
 
 impl Feeding<'_> {
-    /// Make an agent called `name` in the workspace `workspace_id` names (the
-    /// one in front when it names none), kept by the person: the record is
-    /// the agent's admission, and Chat's grants decide who may make one. It
-    /// answers the member made: the agent, of the person.
+    /// The request that makes `name` an agent in `workspace_id`, for a caller that asks the daemon
+    /// on the link and takes the answer on the pass it arrives in: making an agent must never hold
+    /// the session's loop while the daemon answers.
     ///
     /// # Errors
-    /// The workspace is not open here, or Chat's grants refuse the record.
-    pub(crate) fn make_agent(
+    /// The workspace is not open here, or no name was typed.
+    pub(crate) fn agent_create_request(
         &self,
         workspace_id: Option<&str>,
         name: &str,
         model: &str,
-    ) -> Result<tilo_member_types::MemberId, String> {
+    ) -> Result<tilo_actions::remote::RemoteActionMessage, String> {
         let workspace = self.workspace(workspace_id)?;
         self.tabs
             .agents
-            .create(Some(&workspace), self.person, (name, None), model)
-            .map(|(id, _)| tilo_member_types::MemberId::agent(id, self.person))
+            .create_request(&workspace, self.person, name, model)
     }
 
     /// The answers the workspace `workspace_id` names keeps for the person's agent `agent`, one

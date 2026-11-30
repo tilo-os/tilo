@@ -446,14 +446,17 @@ impl Served {
             change,
             Some(invoker.clone()),
         );
-        self.agents
-            .daemon
-            .dispatch_blocking(
-                None,
-                &tilo_actions::remote::RemoteActionMessage::Invoke(request),
-            )
-            .map_err(ApiError::Failed)?;
+        // Asked of the workspace's service on the link, never from the session's loop: the tab
+        // reads the change on the pass the follow next sees it, and a refusal is said in the log.
+        let daemon = self.agents.daemon.clone();
+        let runtime = daemon.runtime().clone();
+        let message = tilo_actions::remote::RemoteActionMessage::Invoke(request);
         record.changed();
+        runtime.spawn(async move {
+            if let Err(refusal) = daemon.dispatch(None, &message).await {
+                tracing::warn!(%refusal, "an agent's change was refused");
+            }
+        });
         Ok(Started::Done(tilo_actions::ActionOutput::default()))
     }
 }

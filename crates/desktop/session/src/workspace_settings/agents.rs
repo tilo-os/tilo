@@ -114,7 +114,7 @@ pub(crate) fn governance_request(
 
 /// The agent's id a change answered, for one made: the action's own value, which the daemon's
 /// dispatch hands its callers.
-fn made(answer: &serde_json::Value) -> String {
+pub(crate) fn made(answer: &serde_json::Value) -> String {
     answer
         .get("agent")
         .and_then(serde_json::Value::as_str)
@@ -736,6 +736,36 @@ impl Agents {
             }
             _ => return None,
         })
+    }
+
+    /// The request that makes `name` an agent in `workspace`, as `person`, with the id the record
+    /// frees for it: for a caller that asks the daemon on the link and takes the answer on the
+    /// pass it arrives in, rather than holding the session's loop for it.
+    ///
+    /// # Errors
+    /// No name was typed.
+    pub(crate) fn create_request(
+        &self,
+        workspace: &Workspace,
+        person: &str,
+        name: &str,
+        model: &str,
+    ) -> Result<tilo_actions::remote::RemoteActionMessage, String> {
+        let name = tilo_resource::NonBlank::parse(name.trim())
+            .ok_or_else(|| t("workspace-settings-agent-name-needed"))?;
+        let id = self
+            .record(Some(workspace), person)
+            .map(|record| record.get().free_id(name.as_str()));
+        Ok(tilo_actions::remote::RemoteActionMessage::Invoke(
+            AgentsChange::Create(actions::CreateAgent {
+                avatar: None,
+                name,
+                id,
+                model: (!model.is_empty()).then(|| model.to_owned()),
+                mcp_client: None,
+            })
+            .request(&workspace.id().to_string()),
+        ))
     }
 
     /// Make an agent called `name` as the workspace lets the person, and answer its id and the

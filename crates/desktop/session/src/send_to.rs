@@ -126,7 +126,27 @@ pub(crate) struct Sends {
     /// What Chat answered each send, by its number: written on the thread its answer lands on,
     /// read by the pass.
     settled: Settled,
+    /// The agent each new-agent recipient was made as, by the workspace and the name it asked:
+    /// the recipient id as a box addresses it, written by the ask's own answer and read by the
+    /// pass that carries the send.
+    made_agents: AgentMades,
+    /// Why making the agent a send named failed, by the same key: taken by the pass that refuses
+    /// the send, so the next send of that name asks again.
+    failed_agents: AgentFailures,
+    /// The agents the sends asked for whose answer the daemon has not given yet.
+    pending_agents: AgentPending,
 }
+
+/// The recipient id a new agent was made as, by the workspace and the name it asked.
+type AgentMades =
+    std::sync::Arc<std::sync::Mutex<std::collections::HashMap<(String, String), String>>>;
+
+/// Why a new agent could not be made, by the workspace and the name it asked.
+type AgentFailures =
+    std::sync::Arc<std::sync::Mutex<std::collections::HashMap<(String, String), String>>>;
+
+/// The new agents the daemon has not answered for yet, by the workspace and the name asked.
+type AgentPending = std::sync::Arc<std::sync::Mutex<std::collections::HashSet<(String, String)>>>;
 
 /// What Chat answered each send, by its number: one answer for each conversation it went to,
 /// the message that landed (when the answer names it) or why it did not.
@@ -303,20 +323,119 @@ pub(crate) const SEND: &str = "send";
 pub(crate) use tilo_actions::send_to::{TEXT, TO, WORKSPACE};
 
 impl Shared {
+    /// Make the agents `sending` names as new, each on the link, and say whether the send waits
+    /// for an answer: a recipient whose agent was made is resolved here, and the send is carried
+    /// out by the pass the answer wakes. An agent that could not be made is the send's refusal,
+    /// taken once so the next send of that name asks again.
+    fn begin_new_agents(
+        &self,
+        workspace: &str,
+        sending: &mut Sending,
+        asked: &str,
+    ) -> Result<bool, String> {
+        let mut waiting = false;
+        for recipient in &mut sending.to {
+            if recipient.kind != RecipientKind::NewAgent {
+                continue;
+            }
+            let name = match recipient.name.trim() {
+                "" => asked.to_owned(),
+                named => named.to_owned(),
+            };
+            let key = (workspace.to_owned(), name.clone());
+            if let Some(reason) = self
+                .sends
+                .failed_agents
+                .lock()
+                .ok()
+                .and_then(|mut failed| failed.remove(&key))
+            {
+                return Err(reason);
+            }
+            if let Some(made) = self
+                .sends
+                .made_agents
+                .lock()
+                .ok()
+                .and_then(|made| made.get(&key).cloned())
+            {
+                *recipient = Recipient::found(RecipientKind::Agent, made, name);
+                continue;
+            }
+            let asked_now = self
+                .sends
+                .pending_agents
+                .lock()
+                .is_ok_and(|mut pending| pending.insert(key.clone()));
+            if asked_now && let Err(reason) = self.spawn_new_agent(&key) {
+                if let Ok(mut pending) = self.sends.pending_agents.lock() {
+                    pending.remove(&key);
+                }
+                return Err(reason);
+            }
+            waiting = true;
+        }
+        Ok(waiting)
+    }
+
+    /// Ask the workspace to make `key`'s agent, on the link: its answer is kept for the pass that
+    /// carries the send it is for, which wakes when it lands.
+    fn spawn_new_agent(&self, (workspace, name): &(String, String)) -> Result<(), String> {
+        let feed = self.workspace_settings_feed();
+        let message = feed.agent_create_request(Some(workspace.as_str()), name, "")?;
+        let daemon = self.daemon.clone();
+        let runtime = daemon.runtime().clone();
+        let made = std::sync::Arc::clone(&self.sends.made_agents);
+        let failed = std::sync::Arc::clone(&self.sends.failed_agents);
+        let pending = std::sync::Arc::clone(&self.sends.pending_agents);
+        let wake = std::sync::Arc::clone(&self.wake_handle);
+        let key = (workspace.clone(), name.clone());
+        let person = self.person.clone();
+        runtime.spawn(async move {
+            match daemon.dispatch(None, &message).await {
+                Ok(answer) => {
+                    let agent = crate::workspace_settings::agents::made(&answer);
+                    let member = tilo_member_types::MemberId::agent(agent, person);
+                    if let Ok(mut made) = made.lock() {
+                        made.insert(key.clone(), crate::search::recipient_id(&member));
+                    }
+                }
+                Err(reason) => {
+                    if let Ok(mut failed) = failed.lock() {
+                        failed.insert(key.clone(), reason);
+                    }
+                }
+            }
+            if let Ok(mut pending) = pending.lock() {
+                pending.remove(&key);
+            }
+            wake();
+        });
+        Ok(())
+    }
+
     /// Carry out the sends taken since the last pass ([`SendToService`]): each item named by its
     /// id is carried as the record it is, and the send goes as one action, for Chat to find whom
     /// it names. A send is settled once Chat answered it: its caller is told whether the message
     /// landed, and a send of the person's own that did not is told them, with why.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass over the sends taken, each carried out, deferred for its agent, or settled"
+    )]
     pub(crate) fn deliver_sends(&self, content: Option<&crate::record_content::RecordContent>) {
         let waiting = std::mem::take(&mut *self.sends.waiting.borrow_mut());
-        for sending in waiting {
+        // The sends that name an agent the workspace does not have yet: each is made on the link
+        // and the send waits for that answer, carried out on the pass it arrives in rather than
+        // holding this one while the daemon is asked.
+        let mut deferred: Vec<Sending> = Vec::new();
+        for mut sending in waiting {
             let workspace = sending
                 .workspace
                 .clone()
                 .unwrap_or_else(|| self.active_workspace_id());
-            let mut attached = sending.attached;
+            let mut attached = sending.attached.clone();
             let found = sending.item.as_deref().map(|item| self.carried(item));
-            let refused = match found {
+            let item_refusal = match found {
                 Some(Err(missing)) => Some(missing),
                 Some(Ok(item)) => {
                     attached.push(item);
@@ -324,6 +443,16 @@ impl Shared {
                 }
                 None => None,
             };
+            let new_agent =
+                match self.begin_new_agents(&workspace, &mut sending, &agent_name(&attached)) {
+                    Ok(true) => {
+                        deferred.push(sending);
+                        continue;
+                    }
+                    Ok(false) => None,
+                    Err(reason) => Some(reason),
+                };
+            let refused = new_agent.or(item_refusal);
             let number = self.sends.sent_count.get();
             self.sends.sent_count.set(number.wrapping_add(1));
             let started = match refused {
@@ -373,6 +502,10 @@ impl Shared {
                 }
                 Err(reason) => self.settle_send(number, flying, Err(reason)),
             }
+        }
+        if !deferred.is_empty() {
+            // The answers that came since: the pass that took them carries their sends.
+            self.sends.waiting.borrow_mut().extend(deferred);
         }
         let settled = self
             .sends
@@ -538,7 +671,7 @@ impl Shared {
         let (workspace, targets, message) = match addressed(self.feedback.as_ref(), workspace, to)?
         {
             Addressed::Message { workspace, to } => {
-                let resolved = self.recipients_of(&workspace, &to, &agent_name(attached))?;
+                let resolved = self.recipients_of(&workspace, &to)?;
                 let files = self.files_kept(&workspace, attached, content)?;
                 let targets = send_targets(&workspace, &resolved, (attached, &files), text)?;
                 (workspace, targets, true)
@@ -632,29 +765,14 @@ impl Shared {
     /// # Errors
     /// A new agent could not be made or admitted, the workspace lists nobody under a name a
     /// recipient gives, or nobody is left to go to.
-    fn recipients_of(
-        &self,
-        workspace: &str,
-        to: &[Recipient],
-        asked: &str,
-    ) -> Result<Vec<Recipient>, String> {
-        let feed = self.workspace_settings_feed();
+    fn recipients_of(&self, workspace: &str, to: &[Recipient]) -> Result<Vec<Recipient>, String> {
         let mut resolved: Vec<Recipient> = Vec::with_capacity(to.len());
         for recipient in to {
             match recipient.kind {
+                // Made on the link before the pass that carries the send, never here: this pass
+                // turns it into the agent it was made as ([`Self::begin_new_agents`]).
                 RecipientKind::NewAgent => {
-                    // A new agent takes the workspace's default model and the colour its identity
-                    // gives it.
-                    let name = match recipient.name.trim() {
-                        "" => asked,
-                        named => named,
-                    };
-                    let made = feed.make_agent(Some(workspace), name, "")?;
-                    resolved.push(Recipient::found(
-                        RecipientKind::Agent,
-                        crate::search::recipient_id(&made),
-                        name,
-                    ));
+                    return Err("a new agent is made before its send is carried out".to_owned());
                 }
                 RecipientKind::Feedback => resolved.push(recipient.clone()),
                 RecipientKind::Agent | RecipientKind::Person | RecipientKind::Conversation => {
