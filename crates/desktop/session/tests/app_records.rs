@@ -111,9 +111,11 @@ fn bundle(app: &str) -> Bundle {
 }
 
 /// Whether `node` is drawn whole: no part of it stands in its waiting state for a read the store
-/// has not answered yet.
+/// has not answered yet. A waiting part is keyed by the call it stands in, or alone at the root.
 fn drawn(node: &tilolang_tilo::runtime::UiNode) -> bool {
-    !(node.kind == "ui.Skeleton" && node.key == "waiting") && node.children.iter().all(drawn)
+    let waiting =
+        node.kind == "ui.Skeleton" && (node.key == "waiting" || node.key.ends_with("/waiting"));
+    !waiting && node.children.iter().all(drawn)
 }
 
 /// Every text `node` and the nodes inside it show.
