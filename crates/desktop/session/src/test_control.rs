@@ -1978,10 +1978,16 @@ fn named_key(name: &str) -> Option<u32> {
 }
 
 /// Type `text` as the keyboard attached to the machine would: each character by the key this seat's
-/// layout puts it on, or, where the layout has no key for it, written as text into the field that
-/// takes it.
+/// layout puts it on, a line break as Return, or, where the layout has no key for it, written as
+/// text into the field that takes it.
 fn type_text(compositor: &mut Compositor, text: &str) -> Result<(), String> {
-    for ch in text.chars() {
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        // A carriage return before its newline is half of one line break, which the layout types
+        // as one Return.
+        if ch == '\r' && chars.peek() == Some(&'\n') {
+            continue;
+        }
         let typed = compositor
             .type_char(ch)
             .map_err(|error| error.to_string())?;

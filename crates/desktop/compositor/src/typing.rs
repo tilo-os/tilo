@@ -6,8 +6,9 @@
 //! that type that character on that keymap: `y` is evdev 21 on a US keymap
 //! and evdev 44 on a German one, `@` is Shift+2 on one and `AltGr`+Q on the
 //! other. [`stroke_for`] asks the keymap itself, the way a person finds the
-//! key on their keyboard. A character no key types on the keymap (`€` on a
-//! US keymap) has no stroke; the caller delivers it as text instead.
+//! key on their keyboard, and a line break is the Return key, which no layout
+//! has to carry. A character no key types on the keymap (`€` on a US keymap)
+//! has no stroke; the caller delivers it as text instead.
 
 use smithay::input::keyboard::{Keysym, xkb};
 
@@ -53,7 +54,11 @@ pub fn stroke_for(
     ch: char,
     carries: impl Fn(u32) -> bool,
 ) -> Option<Stroke> {
-    let wanted = xkb::utf32_to_keysym(u32::from(ch));
+    // A line break is no character of a layout's: the Return key is where a person's finger goes.
+    let wanted = match ch {
+        '\n' | '\r' => Keysym::new(xkb::keysyms::KEY_Return),
+        _ => xkb::utf32_to_keysym(u32::from(ch)),
+    };
     if wanted.raw() == 0 {
         return None;
     }
@@ -216,6 +221,16 @@ mod tests {
             assert_eq!(stroke(&de, 'ä'), Some((vec![], 40)));
             assert_eq!(stroke(&de, 'Ö'), Some((vec![SHIFT], 39)));
             assert_eq!(stroke(&us, ' '), Some((vec![], 57)));
+            assert_eq!(
+                stroke(&us, '\n'),
+                Some((vec![], 28)),
+                "Return types a line break"
+            );
+            assert_eq!(
+                stroke(&de, '\r'),
+                Some((vec![], 28)),
+                "a carriage return is the same line break"
+            );
         }
 
         phase a_mark_is_the_key_that_types_it_with_its_levels;
