@@ -1,5 +1,5 @@
+use crate::banners::Banners as _;
 use std::sync::{Arc, Mutex};
-use tilo_session_core::desktop::state::banners::Banners as _;
 
 use settings_store::notification_policy::AppNotificationRule;
 use settings_store::system_sounds::{SystemSoundEvent, SystemSoundPrefs, should_play};
@@ -132,7 +132,7 @@ impl Rig {
     }
 
     /// The banners the shell reads now: the desktop's live banners.
-    fn feed(&self) -> tilo_session_core::desktop::state::banners::BannerFeed {
+    fn feed(&self) -> crate::banners::BannerFeed {
         self.desktop.feed()
     }
 

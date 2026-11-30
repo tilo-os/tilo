@@ -5,8 +5,8 @@ use super::*;
 
 use super::shell::held_clock;
 use tilo_notifications_service::centre::Notification;
+use tilo_session::banners::CORNER_INSET;
 use tilo_session_core::desktop::overlays::TOPBAR_HEIGHT_PX;
-use tilo_session_core::desktop::state::banners::CORNER_INSET;
 
 /// A banner's card is a banner's width, not the display's: the body inside the panel's inset,
 /// within a pixel of it.

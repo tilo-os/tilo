@@ -26,8 +26,8 @@ use tilo_desktop_model::{
 };
 use tilo_desktop_policy::Window;
 use tilo_session::apps::Apps;
+use tilo_session::banners::Banners as _;
 use tilo_session::{AppActions, Options, Session};
-use tilo_session_core::desktop::state::banners::Banners as _;
 use tilo_session_core::desktop::state::window_menu::move_to_workspace_id;
 
 /// The app a test installs: a Tilo package whose window is a tab of the layout.

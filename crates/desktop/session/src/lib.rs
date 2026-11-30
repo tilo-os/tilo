@@ -311,6 +311,8 @@ mod off_loop;
 // The workspaces' layouts as a device's workspace service holds them. A page never had this
 // path: it keeps the layout of the workspace it shows in its own layout document.
 #[cfg(target_os = "linux")]
+pub mod banners;
+#[cfg(target_os = "linux")]
 mod layout;
 #[cfg(target_os = "linux")]
 mod lists;

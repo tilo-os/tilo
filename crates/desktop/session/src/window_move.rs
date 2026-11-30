@@ -1468,12 +1468,12 @@ mod tests {
     use std::fs;
     use std::path::{Path, PathBuf};
 
+    use crate::banners::Banners as _;
     use collab_types::store::wire::{Command, Edit, Reply};
     use tilo_action_policy::Role;
     use tilo_compositor::OutputConfig;
     use tilo_desktop_model::{Strip, StripId};
     use tilo_desktop_policy::Window;
-    use tilo_session_core::desktop::state::banners::Banners as _;
     use tilo_session_core::desktop::state::window_menu::{
         copy_to_workspace_id, move_to_workspace_id,
     };
@@ -2471,7 +2471,7 @@ verbs = [
         }
 
         /// The sheet the person is shown about the window, once it is up.
-        fn sheet(&mut self) -> tilo_session_core::desktop::state::banners::Banner {
+        fn sheet(&mut self) -> crate::banners::Banner {
             wait(&mut self.session, "the person is asked", |session| {
                 session
                     .notifications()
@@ -2484,7 +2484,7 @@ verbs = [
     }
 
     /// The keys a sheet offers, in its order.
-    fn offered(sheet: &tilo_session_core::desktop::state::banners::Banner) -> Vec<&str> {
+    fn offered(sheet: &crate::banners::Banner) -> Vec<&str> {
         sheet.actions.iter().map(|(key, _)| key.as_str()).collect()
     }
 

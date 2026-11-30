@@ -6,13 +6,14 @@
 mod across;
 pub(crate) mod telling;
 
+use crate::banners::Banners as _;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tilo_session_core::desktop::state::banners::Banners as _;
 
+use crate::banners::BannerAsk;
 use crate::hosted::NotificationCentre;
 use serde_json::{Map, Value};
 use settings_store::notification_policy::{EffectiveNotificationPolicy, NotificationPolicy};
@@ -31,7 +32,6 @@ use tilo_notifications_service::{
 use tilo_resource::Effect as _;
 use tilo_service::{Service, Started, decode, offer, reading};
 use tilo_session_client::device_records::{Arrived, DeviceRecord};
-use tilo_session_core::desktop::state::banners::BannerAsk;
 use tilo_session_power::PowerLink;
 use tilo_workspace_service::workspaces::person_workspace::devices::SharedNotice;
 
@@ -1015,8 +1015,7 @@ impl SessionNotifications {
             .any(|(key, _)| key == tilo_notifications_service::INLINE_REPLY);
         if let (Some(sender), true) = (banner.sender_id, takes_reply) {
             self.daemon.replied(sender, text);
-            self.desktop
-                .answer(tilo_session_core::desktop::state::banners::BannerAsk::Dismiss(id));
+            self.desktop.answer(crate::banners::BannerAsk::Dismiss(id));
         }
     }
 

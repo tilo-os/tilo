@@ -35,7 +35,6 @@ pub mod apply;
 pub use apply::RowOp;
 pub mod arrivals;
 pub mod artwork;
-pub mod banners;
 pub mod displays;
 pub mod floats;
 pub use floats::AskedFloat;
