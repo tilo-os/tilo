@@ -19,13 +19,15 @@ use automerge::transaction::Transactable as _;
 /// stored bumps this: a build refuses state of another version by name
 /// rather than reading it as this one's, except the versions from 10 on,
 /// which it brings up ([`brought_up`]).
-pub const DURABLE_VERSION: u32 = 27;
+pub const DURABLE_VERSION: u32 = 28;
 
-/// The version before [`DURABLE_VERSION`]: this build's layout under another number, a
-/// document's bytes and its coverage snapshot read as one byte string rather than a sequence,
-/// which changes no byte a state holds, so a state of version 26 reads as this one's once
-/// relabelled ([`brought_up`]).
-pub(super) const PREVIOUS: u32 = 26;
+/// The version before [`DURABLE_VERSION`]: this build's layout under another number, whose
+/// waiting writes may not be a write asked to be made again
+/// ([`NeighbourMsg::WriteRemakeWanted`]), which this build appends, so a state of version 27
+/// reads as this one's once relabelled ([`brought_up`]). Version 26 before it is this build's
+/// layout under another number too: a document's bytes and its coverage snapshot are read as one
+/// byte string rather than a sequence, which changes no byte a state holds.
+pub(super) const PREVIOUS: u32 = 27;
 
 /// The oldest version before [`PREVIOUS`] that reads as this build's layout once its version is
 /// relabelled and its exact admission index put in runs: version 25 differs from version 26 only
@@ -45,13 +47,15 @@ pub(super) const RELABELLED: u32 = 14;
 /// ([`exact_index_in_runs`]).
 pub(super) const RUNS: u32 = 25;
 
-/// `bytes`, a durable state, in this build's layout: versions 26 ([`PREVIOUS`]) to 14
+/// `bytes`, a durable state, in this build's layout: versions 27 ([`PREVIOUS`]) to 14
 /// ([`RELABELLED`]) relabelled, the exact admission index of a version before 25 made its one
 /// run, any other as it is, for [`Durable::read`] to read or refuse.
 ///
-/// Version 26 is this build's layout under another number: a document's bytes and its coverage
-/// snapshot are read as one byte string rather than a sequence, which changes no byte a state
-/// holds. Version 25 is this build's layout under another number: a piece's bytes are written as one
+/// Version 27 is this build's layout under another number: a waiting write may not be a write
+/// asked to be made again ([`NeighbourMsg::WriteRemakeWanted`]), which this build appends, and a
+/// state version 27 wrote reads the same here. Version 26 is this build's layout under another
+/// number: a document's bytes and its coverage snapshot are read as one byte string rather than a
+/// sequence, which changes no byte a state holds. Version 25 is this build's layout under another number: a piece's bytes are written as one
 /// byte string rather than a sequence, which changes no byte a state holds. Version 24 differs
 /// from version 25 only in its exact admission index, which keeps its settled
 /// entries in one map ([`exact_index_in_runs`]). Version 23 differs from version 24 only in

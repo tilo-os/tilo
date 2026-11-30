@@ -2232,9 +2232,12 @@ const WORKSPACES: &str = "workspaces";
 /// The layout of the frames a store keeps: segments of records, each frame one
 /// [`NeighbourMsg`] whose claims carry the caller's signed call, which the claim's signature
 /// covers, and whose identity hello may name a placed device's certificate or a placement grant
+/// The layout of the frames a store keeps: segments of records, each frame one
+/// [`NeighbourMsg`] whose claims carry the caller's signed call, which the claim's signature
+/// covers, and whose identity hello may name a placed device's certificate or a placement grant
 /// ([`tilo_user_identity::DeviceCapabilities::records`]). A store of another version is refused
 /// as it opens, by its version, and left as it is.
-pub(crate) const FRAMES_VERSION: u32 = 16;
+pub(crate) const FRAMES_VERSION: u32 = 17;
 /// Where a store records the version of the frames it keeps: no file is version 1, kept before
 /// a store recorded one.
 const FRAMES_VERSION_FILE: &str = "frames-version";
