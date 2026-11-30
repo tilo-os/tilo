@@ -2111,7 +2111,7 @@ view channel_page(c: Channel) {
         }
         if c.description != "" {
             ui.Section("About") {
-                text(c.description, role: .reading)
+                text(c.description)
             }
         }
         ui.Section("Videos") {
