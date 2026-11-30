@@ -52,8 +52,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "vm-acceptance"))
 
-from acceptance.vm import (Invoked, TiloVm, VmError, address, completed, first_json,  # noqa: E402
-                           label, opens, wait_until)
+from acceptance.vm import (APPROVE, DEVICE_YES, Invoked, TiloVm, VmError, address, completed,  # noqa: E402
+                           first_json, label, opens, wait_until)
 
 ACCOUNT = "me"
 SOURCE, BRANCHES = "box", ("a", "b")
@@ -913,12 +913,13 @@ def edit_shows_on(run: Run, ws: dict, writer: str, reader: str, label: str, time
 
 
 def device_ticket(run: Run, name: str) -> str:
-    """A ticket `name` gives another computer: `tilo device add` asks the person, whose card is
-    answered here with the call the card makes, and prints the ticket."""
+    """A ticket `name` gives another computer: `tilo device add` asks the person, who says yes on
+    the asking card their own shell there shows (pressed through its control socket, as their
+    click is: only the person's own shell answers it), and prints the ticket."""
     vm, state = run.vm(name), "/tmp/tilo-device-add.json"
     vm.exec(f"rm -f {state}.err; setsid sh -c 'tilo device add --json >{state} "
             f"2>{state}.err' </dev/null >/dev/null 2>&1 & echo started", check=False)
-    answered = [False]
+    pressed: list[str] = []
 
     def made():
         try:
@@ -927,21 +928,19 @@ def device_ticket(run: Run, name: str) -> str:
             answer = None
         if isinstance(answer, dict) and answer.get("ticket"):
             return answer["ticket"]
-        if not answered[0]:
-            try:
-                items = as_list((first_json(vm.exec("tilo read invocations/workspace --json "
-                                                    "2>/dev/null || true", check=False))
-                                 or {}).get("items"))
-            except (VmError, AttributeError):
-                items = []
-            for item in items:
-                ask = item.get("asked") or {}
-                call = str(ask.get("action") or item.get("action") or "")
-                if item.get("status") == "waiting" and ask.get("workspace") and (
-                        item.get("title") == "Add a device" or call.endswith("#issue")):
-                    vm.exec("tilo do 'invocations/workspace/{}#resolve' resolution=approve -w {}"
-                            .format(item["id"], shlex.quote(ask["workspace"])), timeout=180)
-                    answered[0] = True
+        try:
+            listed = first_json(vm.run("control", "raw",
+                                       json.dumps({"op": "list_targets", "doing": "resolve"}),
+                                       timeout=60, check=False)) or {}
+        except VmError:
+            listed = {}
+        targets = (listed.get("answer") or listed).get("targets") or []
+        yes = next((t["identity"] for t in targets
+                    if t.get("name") == DEVICE_YES
+                    and t.get("identity", "").split("\x1f")[-2:-1] == [APPROVE]), None)
+        if yes and yes not in pressed:
+            vm.run("control", "raw", json.dumps({"op": "click_named", "identity": yes}), timeout=60)
+            pressed.append(yes)
         return None
 
     ticket = wait_until(made, 240, interval=3.0)
