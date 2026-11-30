@@ -220,3 +220,64 @@ fn a_folded_strip_keeps_its_picker_width_in_a_crowded_row() {
         "the folded picker took the crowded row's room instead of its own width"
     );
 }
+
+/// The picker a crowded row lays out is the press a person meets: a strip whose measure asks for
+/// its picker's width is placed at it, never clamped down to the few pixels the row offered, and
+/// the ComboBox a reader meets carries the same width.
+#[test]
+fn a_folding_strip_is_placed_at_its_picker_s_width() {
+    let theme = Theme::dark();
+    let minimum = f64::from(theme.tokens.metrics.min_pointer_target);
+    let mut g = ToggleGroup::new(
+        vec![
+            Segment::new("Shelf"),
+            Segment::new("Settings"),
+            Segment::new("Found online"),
+        ],
+        0,
+    );
+    let mut taffy = TaffyTree::<()>::new();
+    let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
+    let node = g.build_layout(&mut taffy, &theme, &mut node_map);
+    let root = taffy.parent_node(
+        Style {
+            size: Size::from_lengths(20.0, 48.0),
+            ..Style::default()
+        },
+        &[node],
+    );
+    let mut tr = TextRenderer::new();
+    taffy
+        .compute_layout_with_measure(
+            root,
+            Size {
+                width: taffy::AvailableSpace::Definite(20.0),
+                height: taffy::AvailableSpace::Definite(48.0),
+            },
+            |known, available, id, _, _| {
+                node_map.get(&id).map_or(
+                    taffy::Size::ZERO,
+                    // SAFETY: the tree owns each widget once, and the map is alive for the pass.
+                    |ptr| unsafe { (**ptr).measure(known, available, &mut tr) },
+                )
+            },
+        )
+        .unwrap();
+    g.apply_layout(&taffy, node, Point::ZERO);
+    assert!(g.is_folded(), "a strip of three words folds in a row of 20");
+    let bounds = g
+        .accessibility()
+        .expect("the folded strip is one picker")
+        .bounds
+        .expect("the picker has bounds")
+        .to_rect();
+    assert!(
+        bounds.width() + 0.5 >= minimum,
+        "the picker laid out is {} wide, under the {minimum} point target",
+        bounds.width()
+    );
+    assert!(
+        (bounds.width() - g.rect.width()).abs() < 0.5,
+        "the picker a reader meets is the one laid out"
+    );
+}

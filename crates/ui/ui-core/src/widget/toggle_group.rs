@@ -2263,6 +2263,13 @@ impl Widget for ToggleGroup {
                 width: Dimension::percent(1.0),
                 height: Dimension::auto(),
             },
+            // The press a person hits is never smaller than the toolkit's smallest, whatever room
+            // a row offers: a strip measured into its picker is laid out at that picker's width,
+            // and a layout asked to fit it into fewer points keeps it at the size a press takes.
+            min_size: Size {
+                width: Dimension::length(f32_of_f64(self.metrics.min_target)),
+                height: Dimension::auto(),
+            },
             flex_shrink: if self.style == SegmentedStyle::Tabs {
                 1.0
             } else {
