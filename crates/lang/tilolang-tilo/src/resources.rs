@@ -6497,7 +6497,14 @@ impl Store for ResourceStore {
             // A run past the outermost one started while that one waited on a call another app
             // answered: what it wrote is final once it ends. Nothing was waiting to be sent when
             // it began, so it is sent now, in order, though the run that called it has not ended.
+            // A rehearsal sends nothing: what a call it made wrote is the rehearsal's to take back
+            // whole, so an answered call inside it keeps its writes held until the rehearsal ends.
+            let rehearsing = runs
+                .iter()
+                .take(at)
+                .any(|(open, ..)| open.starts_with("rehearsal:"));
             let answered = at > 0
+                && !rehearsing
                 && runs.get(at).is_some_and(|(_, saved, _)| saved.unsent == 0)
                 && self.inner.trials.borrow().is_empty()
                 && self.inner.sample.borrow().is_none();
