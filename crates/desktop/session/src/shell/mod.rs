@@ -73,6 +73,11 @@ pub fn shell_packages() -> Result<(Vec<tilolang_tilo::tilolang::Compiled>, bool)
 /// A style that replaces the shell draws the same control, named as this one is.
 pub const WINDOW_MENU_CONTROL: &str = "This window";
 
+/// The field of the shell's record that names the style the person shows (`Viewing.style`, the
+/// root `viewing`): what the session publishes as the style the shell draws, and what a person's
+/// own call of the shell names to set (`apps/tl/shell/layout.tl`, `show_style`).
+const STYLE_FIELD: &str = "style";
+
 /// A window the compositor holds, as it stands on its display: its id and `x, y, width, height`.
 pub(crate) type WindowPlace = (u64, (i32, i32, i32, i32));
 
@@ -147,6 +152,14 @@ pub(crate) struct Shell {
     /// A read of the style the person's record names went out unanswered: the store's answer
     /// reads it again ([`Self::follow_chosen_style`]).
     chosen_style_owed: std::cell::Cell<bool>,
+    /// The style the person's own call of the shell named, shown from the pass the press is made
+    /// in until the record names it too or the call settles ([`Self::own_calls`],
+    /// [`Self::follow_chosen_style`]).
+    pressed_style: std::cell::RefCell<Option<String>>,
+    /// The pressed styles whose own call settled since the last pass, filled off the loop by the
+    /// task that ran it: the record is read again for each, so a press it refused draws as the
+    /// record has it.
+    style_calls_settled: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     /// What moved in the shell's record since the pass last read the person's style from it: a
     /// press of the shell's own views writes it here, and so does a change the daemon brings.
     record_watch: tilolang_tilo::resources::Watch,
@@ -440,6 +453,8 @@ impl Shell {
             record: record.clone(),
             record_state: RecordState::Here,
             chosen_style_owed: std::cell::Cell::new(false),
+            pressed_style: std::cell::RefCell::new(None),
+            style_calls_settled: std::sync::Arc::default(),
             record_watch: record.watch(),
             parts: Vec::new(),
             steps: Rc::new(RefCell::new(Vec::new())),
@@ -728,8 +743,17 @@ impl Shell {
     /// A read that answered nothing here is no answer: the style read last stands, so a preference
     /// is never dropped for a daemon that could not answer this pass, and the store's answer reads
     /// it again ([`Self::store_answered`]).
+    ///
+    /// A style the person's own call named ([`Self::own_calls`]) is the one shown until the record
+    /// names it too: the device that keeps the record may take a second to answer, and the press
+    /// reaches the screen the pass it is made in. A record that still names another style has not
+    /// taken the call yet, and the call's settling ([`Self::own_calls`]) ends the wait.
     fn follow_chosen_style(&self) {
-        let read = self.read_record_setting("style");
+        let pressed = self.pressed_style.borrow().clone();
+        if let Some(style) = &pressed {
+            self.publish_chosen_style(style);
+        }
+        let read = self.read_record_setting(STYLE_FIELD);
         self.chosen_style_owed.set(read.is_err());
         let Ok(Some(style)) = read else {
             return;
@@ -738,10 +762,78 @@ impl Shell {
             serde_json::Value::String(style) => style,
             _ => String::new(),
         };
+        if pressed.as_deref().is_some_and(|pressed| pressed != style) {
+            return;
+        }
+        *self.pressed_style.borrow_mut() = None;
+        self.publish_chosen_style(&style);
+    }
+
+    /// Publish `style` as the one the shell shows, with the styles the device offers: a style that
+    /// moved bumps the reading's revision, so the parts draw it in this pass's frame.
+    fn publish_chosen_style(&self, style: &str) {
         let mut chosen = self.lists.chosen_style.borrow_mut();
         if chosen.1 != style {
-            chosen.1 = style;
+            chosen.1.clear();
+            chosen.1.push_str(style);
             chosen.0 = chosen.0.wrapping_add(1);
+        }
+    }
+
+    /// The pressed styles whose own call settled since the last pass: the record is the one that
+    /// names the style again, wherever it stands now, so a call the device's dispatch refused is
+    /// drawn as the record has it.
+    fn follow_settled_styles(&self) {
+        let settled = std::mem::take(
+            &mut *self
+                .style_calls_settled
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        let mut reread = false;
+        {
+            let mut pressed = self.pressed_style.borrow_mut();
+            for style in settled {
+                if pressed.as_deref() == Some(style.as_str()) {
+                    *pressed = None;
+                    reread = true;
+                }
+            }
+        }
+        if reread {
+            self.follow_chosen_style();
+        }
+    }
+
+    /// The style the person's own call `(address, arguments)` names, when it changes the root
+    /// whose field the shell shows ([`STYLE_FIELD`]): the value the call gives that field, as the
+    /// shell's `show_style` does (`apps/tl/shell/layout.tl`). A person's press of the style
+    /// switch is drawn in the pass it is made in, before the device that keeps the record
+    /// answers. `None` for a call of anything else.
+    fn style_own_call_names(
+        &self,
+        address: &ActionAddress,
+        arguments: &serde_json::Map<String, serde_json::Value>,
+    ) -> Option<String> {
+        let compiled = self.packages.last()?;
+        let meta = &compiled.meta;
+        let root = meta.named_roots.iter().find(|root| {
+            meta.types
+                .iter()
+                .find(|ty| ty.id == root.ty)
+                .is_some_and(|ty| ty.fields.iter().any(|held| held.name == STYLE_FIELD))
+        })?;
+        // The root's resource, as the shell publishes its actions on it: named where the package
+        // names it, or by the root's type where it does not, as the call is addressed.
+        let resource = root.published.clone().unwrap_or_else(|| {
+            tilolang_tilo::naming::resource_id(&self.app, &format!("root-{}", root.ty))
+        });
+        if address.resource != resource {
+            return None;
+        }
+        match arguments.get(STYLE_FIELD)? {
+            serde_json::Value::String(style) => Some(style.clone()),
+            _ => None,
         }
     }
 
@@ -1734,6 +1826,11 @@ impl Shell {
     /// workspace and keeps who made it; the shell draws the change as it takes the record back
     /// in ([`Self::record_moved`]). Nothing waits for the answer; what the dispatch refuses is
     /// said with the shell's refusals.
+    ///
+    /// A call that names the style the shell shows draws it in this pass's frame, before the
+    /// device that keeps the record has answered: everything else the call changes is drawn as
+    /// the record comes back, and the style it named stands until then
+    /// ([`Self::follow_chosen_style`]).
     pub(crate) fn own_calls(
         &self,
         daemon: &tilo_session_client::daemon_documents::DaemonShell,
@@ -1748,6 +1845,7 @@ impl Shell {
         for why in refused {
             self.link.refuse(why);
         }
+        self.follow_settled_styles();
         for (address, arguments) in self.link.take_own_calls() {
             if workspace.is_empty() {
                 self.link.refuse(format!(
@@ -1755,6 +1853,12 @@ impl Shell {
                     address.action, address.resource
                 ));
                 continue;
+            }
+            // The style the person's press names, shown before the record answers it.
+            let pressed = self.style_own_call_names(&address, &arguments);
+            if let Some(style) = &pressed {
+                *self.pressed_style.borrow_mut() = Some(style.clone());
+                self.publish_chosen_style(style);
             }
             let request = tilo_actions::remote::InvokeRequest {
                 argument: tilo_actions::remote::InvokeArgument::Json(arguments),
@@ -1773,8 +1877,16 @@ impl Shell {
             };
             let (daemon_at, workspace) = (daemon.clone(), workspace.to_owned());
             let refusals = std::sync::Arc::clone(&self.dispatch_refusals);
+            let settled = std::sync::Arc::clone(&self.style_calls_settled);
             daemon.runtime().spawn(async move {
-                if let Err(why) = own_call_made(&daemon_at, &workspace, request).await {
+                let made = own_call_made(&daemon_at, &workspace, request).await;
+                if let Some(style) = pressed {
+                    settled
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .push(style);
+                }
+                if let Err(why) = made {
                     tracing::warn!(
                         action = %address.action,
                         %why,
@@ -2840,6 +2952,16 @@ impl crate::Session {
                 .map(|workspace| workspace.id().to_string())
                 .unwrap_or_default()
         });
+        // What the person changed of the shell's own records: their calls of its actions where
+        // their workspace keeps them. A shell the daemon runs keeps its record in the person's
+        // own workspace, whichever is in front, and its instance publishes its actions there.
+        // Taken before the parts are told this pass's readings, so a call that names the style
+        // the shell shows is drawn in this pass's frame, never after the daemon answers it.
+        let keeps = match &self.shared.shell_home {
+            Some((home, _)) if shell.kept_elsewhere => home.as_str(),
+            _ => front.as_str(),
+        };
+        shell.own_calls(&self.shared.daemon, keeps);
         {
             let mut services = self.shared.services.borrow_mut();
             shell.publish_members(self.shared.view.as_ref(), &services, &front);
@@ -2878,22 +3000,9 @@ impl crate::Session {
         // note the block each card keeps this pass, whether or not the shell asked anything of
         // the session, and one the shell shows none for has its app draw the activity itself.
         self.shared.live.place_drawn(|name| shell.control(name));
-        let workspace = self.shared.handle.read(|tree| {
-            tree.active_workspace()
-                .map(|workspace| workspace.id().to_string())
-                .unwrap_or_default()
-        });
-        // What the person changed of the shell's own records: their calls of its actions where
-        // their workspace keeps them. A shell the daemon runs keeps its record in the person's
-        // own workspace, whichever is in front, and its instance publishes its actions there.
-        let keeps = match &self.shared.shell_home {
-            Some((home, _)) if shell.kept_elsewhere => home.as_str(),
-            _ => workspace.as_str(),
-        };
-        shell.own_calls(&self.shared.daemon, keeps);
         let asks = shell.has_asks();
         if asks {
-            serve_shell(&self.shared, shell, &workspace);
+            serve_shell(&self.shared, shell, &front);
             // What ran may have asked the session in turn (a menu, a sheet).
             self.settle()?;
             if let Some(shell) = self.shell.as_mut() {
