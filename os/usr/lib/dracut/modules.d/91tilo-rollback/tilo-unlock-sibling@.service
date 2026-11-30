@@ -12,5 +12,10 @@ Type=simple
 # Stopping it (tilo-root-discover does once the volume is open) wipes the
 # material, the network profiles and the links.
 ExecStart=/usr/bin/tilo-auth sibling unlock %f
+# What the attempt says (the network, the device it asks, the answer) also
+# goes to the console: the serial line is where a machine with nobody at its
+# screen says why its disk did not open, and the journal of this boot is gone
+# once it fails. The local display keeps the boot splash.
+StandardError=journal+console
 KillMode=mixed
 TimeoutStopSec=15

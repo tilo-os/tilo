@@ -31,6 +31,9 @@ Type=oneshot
 # starts discovery again after the root is already mounted, and it fails.
 RemainAfterExit=yes
 ExecStart=/usr/libexec/tilo-root-discover
+# How the root was found and which ways to open it were tried also go to the
+# console, the serial line a headless machine is diagnosed by.
+StandardError=journal+console
 EOF
 cat >"$out/sysroot.mount" <<'EOF'
 [Unit]
