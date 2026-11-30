@@ -20,6 +20,21 @@ fn settle(session: &mut Session) {
     }
 }
 
+/// Wait until this device's daemon has said how the workspace in front stands, as the shell reads
+/// it: the shell asks the person about a workspace only once it stands as this device's to delete,
+/// so a session still waiting on that reading refuses before the person is asked.
+#[track_caller]
+fn until_the_standing_is_read(session: &mut Session) {
+    let stood = crate::common::wait_maybe(session, |session| {
+        session.workspace_deletable().filter(Result::is_ok)
+    });
+    assert!(
+        stood.is_some(),
+        "the daemon says the workspace in front is this device's to delete: it says {:?}",
+        session.workspace_deletable()
+    );
+}
+
 /// The workspace shown on the shell, by id.
 fn front(session: &Session) -> String {
     session
@@ -48,6 +63,7 @@ fn asked_session() -> (
     workspace_held_here(state.path(), WORKSPACE, &cert, &key);
     let mut session = hosted_session_asked(state.path(), &cert.user_public_key);
     settle(&mut session);
+    until_the_standing_is_read(&mut session);
     (session, state, home)
 }
 
@@ -136,14 +152,22 @@ fn the_persons_yes_deletes_the_workspace() {
         "the workspace is gone from the shell"
     );
     assert!(person_asked_now().is_empty(), "the question is answered");
-    let centre = session.notifications();
-    let log = centre.log();
-    let told = log
-        .history()
-        .iter()
-        .chain(log.active().iter())
-        .any(|notice| notice.title.contains(SHARED_NAME));
-    assert!(told, "the person is told the workspace is deleted");
+    // The device's daemon deletes it where it is kept, and the person hears of it when it
+    // answers: waiting for that answer, never a frame count.
+    crate::common::wait_for(
+        &mut session,
+        "the person is told the workspace is deleted",
+        |session| {
+            let centre = session.notifications();
+            let log = centre.log();
+            let told = log
+                .history()
+                .iter()
+                .chain(log.active().iter())
+                .any(|notice| notice.title.contains(SHARED_NAME));
+            told.then_some(())
+        },
+    );
 }
 
 /// The workspace settings of a workspace the person is alone in offer deleting it, and say why
@@ -158,6 +182,7 @@ fn the_settings_of_a_sole_members_workspace_offer_deleting_it() {
     workspace_held_here(state.path(), WORKSPACE, &cert, &key);
     let mut session = hosted_session(state.path(), &cert.user_public_key);
     settle(&mut session);
+    until_the_standing_is_read(&mut session);
 
     session
         .invoke(
@@ -176,8 +201,8 @@ fn the_settings_of_a_sole_members_workspace_offer_deleting_it() {
         general.delete.is_some(),
         "a workspace the person is alone in can be deleted"
     );
-    assert!(
-        general.delete_note.is_none(),
+    assert_eq!(
+        general.delete_note, None,
         "and nothing says why it could not be done here"
     );
     assert!(!general.leavable, "leaving says nothing with nobody in it");

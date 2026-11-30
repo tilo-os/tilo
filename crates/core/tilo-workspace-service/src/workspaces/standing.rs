@@ -54,13 +54,25 @@ pub fn reading(
         .iter()
         .all(|member| member.removed || member.id.person_id() == Some(person.as_str()));
     let is_owner = owner.as_deref() == Some(person.as_str());
+    // The devices this workspace stands for: the ones its membership admits, and the ones that
+    // keep a copy of it. A device keeping the workspace for its own person is not a member's
+    // device, and its person's own workspace may be kept by it alone, so deleting here has to
+    // read both lists: another device of theirs holding it is what makes it not this device's to
+    // delete.
+    let mut holding: Vec<[u8; 32]> = roster_devices.clone();
+    holding.extend(holders.iter().filter_map(|holder| {
+        let device = hex::decode(&holder.device).ok()?;
+        <[u8; 32]>::try_from(device.as_slice()).ok()
+    }));
+    holding.sort_unstable();
+    holding.dedup();
     let not_deletable = if workspace.to_string()
         == tilo_server_protocol::servers::person_workspace_id(&reader.person)
     {
         Some(NotDeletable::PersonsWorkspace)
     } else if !alone {
         Some(NotDeletable::OthersInIt)
-    } else if roster_devices != [reader.device] {
+    } else if holding != [reader.device] {
         Some(NotDeletable::OtherDevice)
     } else if !is_owner {
         Some(NotDeletable::NotOwner)

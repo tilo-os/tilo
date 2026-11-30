@@ -36,4 +36,21 @@ impl crate::Session {
     pub fn super_peek(&self) -> &tilo_session_core::desktop::super_peek::SuperPeek {
         &self.shared.super_peek
     }
+
+    /// How the workspace in front stands as this device's to delete, as the device's daemon
+    /// publishes it: `Some(Ok(()))` when it is, `Some(Err(why))` when it is not, and `None` while
+    /// the daemon has said nothing of that workspace yet. The shell answers deleting on this
+    /// standing, so a person's ask reaches them once it is here, never before.
+    #[cfg(target_os = "linux")]
+    #[must_use]
+    pub fn workspace_deletable(&self) -> Option<Result<(), crate::workspace_view::NotDeletable>> {
+        let workspace = self.shared.handle.read(|tree| {
+            tree.active_workspace()
+                .map(tilo_desktop_model::Workspace::id)
+        })?;
+        self.shared
+            .view
+            .as_ref()
+            .map(|view| view.not_deletable(workspace).map_or(Ok(()), Err))
+    }
 }
