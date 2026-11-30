@@ -70,6 +70,7 @@ class WrapperTests(unittest.TestCase):
             for file in ("nextest.sh", "handed.sh", "test_selection.py", "nextest_filters.py"):
                 shutil.copy(REPO / "tools" / "ci" / file, tree / "tools" / "ci" / file)
             shutil.copy(REPO / ".config" / "nextest-filters.toml", tree / ".config" / "nextest-filters.toml")
+            shutil.copy(REPO / ".config" / "nextest.toml", tree / ".config" / "nextest.toml")
             argv = Path(work) / "argv"
             (programs / "cargo").write_text('#!/bin/sh\nprintf "%s\\n" "$*" >>"$GIVEN"\n')
             (programs / "cargo").chmod(0o755)
