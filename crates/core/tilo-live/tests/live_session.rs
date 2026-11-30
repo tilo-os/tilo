@@ -68,6 +68,9 @@ struct Authority {
     /// What a session waits for before it is judged, in an authority that holds them
     /// ([`Self::holding`]): one permit lets one session through.
     held: Option<tokio::sync::Semaphore>,
+    /// Whether a session is offered every device of the scope by its prefix, as a device's own
+    /// relay offers them, rather than the devices named when it was admitted.
+    prefixed: bool,
 }
 
 impl Authority {
@@ -78,12 +81,24 @@ impl Authority {
             changed: tokio::sync::watch::channel(0).0,
             asked: AtomicUsize::new(0),
             held: None,
+            prefixed: false,
         })
     }
 
     /// An authority that holds every session asking to be admitted until the test lets it through
     /// ([`Self::let_through`]): a workspace whose governance another task is changing, which an
     /// admission waits for. A session it holds is one the relay is still admitting.
+    fn prefixed() -> Arc<Self> {
+        Arc::new(Self {
+            epoch: 1,
+            mates: Arc::default(),
+            changed: tokio::sync::watch::channel(0).0,
+            asked: AtomicUsize::new(0),
+            held: None,
+            prefixed: true,
+        })
+    }
+
     fn holding() -> Arc<Self> {
         Arc::new(Self {
             epoch: 1,
@@ -91,6 +106,7 @@ impl Authority {
             changed: tokio::sync::watch::channel(0).0,
             asked: AtomicUsize::new(0),
             held: Some(tokio::sync::Semaphore::new(0)),
+            prefixed: false,
         })
     }
 
@@ -170,9 +186,10 @@ impl Authority {
         if certificate != &grant.certificate {
             return Err(Denied);
         }
+        // A session offered the scope's devices by their prefix names none of them.
         let subscriptions = mates
             .keys()
-            .filter(|key| **key != device)
+            .filter(|key| **key != device && !self.prefixed)
             .map(|key| Namespace::new(&scope(), *key).path())
             .collect();
         drop(mates);
@@ -182,6 +199,7 @@ impl Authority {
             device,
             publication: Namespace::new(&scope(), device).path(),
             subscriptions,
+            prefix: self.prefixed.then(|| live::devices(&scope())),
         }))
     }
 }
@@ -194,6 +212,7 @@ struct Permit {
     device: [u8; 32],
     publication: String,
     subscriptions: Vec<String>,
+    prefix: Option<String>,
 }
 
 impl SessionAuthorization for Permit {
@@ -203,10 +222,17 @@ impl SessionAuthorization for Permit {
     fn subscriptions(&self) -> &[String] {
         &self.subscriptions
     }
+    fn subscription_prefix(&self) -> Option<&str> {
+        self.prefix.as_deref()
+    }
     fn current(&self, _direction: Direction, namespace: &str) -> bool {
         self.mates.lock().unwrap().contains_key(&self.device)
             && (namespace == self.publication
-                || self.subscriptions.iter().any(|name| name == namespace))
+                || self.subscriptions.iter().any(|name| name == namespace)
+                || self
+                    .prefix
+                    .as_deref()
+                    .is_some_and(|prefix| namespace.starts_with(prefix)))
     }
     fn status(&self, direction: Direction, namespace: &str) -> AuthorizationStatus {
         if self.current(direction, namespace) {
@@ -492,6 +518,48 @@ async fn three_native_devices_exchange_sealed_presence_and_audio_through_a_relay
             .any(|object| object.body == b"relay=moved")
     });
     assert_eq!(live_session::TRACKS.len(), 4);
+}
+
+/// The device that relays a workspace's live session takes part in it like any other: what its own
+/// session publishes reaches a device that dialled the relay, as what that device publishes reaches
+/// it.
+/// The device that relays a workspace's live session takes part in it like any other: what its own
+/// session publishes reaches a device that dialled the relay, as what that device publishes reaches
+/// it, whether the relay offers the dialled device the scope's devices by name or by their prefix.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dialled_device_hears_what_the_relays_own_device_publishes() {
+    dialled_device_hears_the_relays_own(Authority::new()).await;
+    dialled_device_hears_the_relays_own(Authority::prefixed()).await;
+}
+
+async fn dialled_device_hears_the_relays_own(authority: Arc<Authority>) {
+    let (relay_endpoint, a_endpoint) = (endpoint().await, endpoint().await);
+    let a_key = *a_endpoint.id().as_bytes();
+    let a_cert = authority.admit_device(a_key);
+    let relay = Relay::new(authority.clone());
+    let _router = serve(&relay, &relay_endpoint);
+    let relay_key = *relay_endpoint.id().as_bytes();
+    authority.admit_device(relay_key);
+    let keys = keys();
+    let own =
+        LiveSession::local(&relay, &join(relay_key, authority.roster(), keys.clone())).unwrap();
+    let a = LiveSession::join(
+        Arc::new(native::Iroh::new(a_endpoint, addr(&relay_endpoint))),
+        &grant_for(&a_cert),
+        join(a_key, authority.roster(), keys),
+    )
+    .await
+    .unwrap();
+    wait_until("the relay admits the device", || relay.counters().accepted == 1);
+    // Presence repeats: one sent before the dialled device's reader attached is not owed.
+    let mut sequence = 1;
+    wait_until("the relay's own device is heard by the dialled one", || {
+        own.publish(Track::Presence, sequence, b"relay=own").unwrap();
+        sequence = sequence.saturating_add(1);
+        heard(&a, Track::Presence)
+            .iter()
+            .any(|object| object.body == b"relay=own" && object.sender == relay_key)
+    });
 }
 
 #[tokio::test(flavor = "multi_thread")]
