@@ -617,3 +617,23 @@ fn run_names_what_to_connect_when_no_device_is_ready() {
         "nothing is built without a device"
     );
 }
+
+#[test]
+fn a_tilolang_package_is_told_how_it_reaches_android() {
+    let fixture = Fixture::new();
+    let package = fixture.root().join("tally");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("app.tl"), "").unwrap();
+    let output = fixture.tilo_app(&package, &["build", "--platform", "android"]);
+    assert!(!output.status.success());
+    let said = stderr(&output);
+    assert!(said.contains("is a tilolang package"), "{said}");
+    assert!(
+        said.contains("[package.metadata.tilo-app] tilolang"),
+        "{said}"
+    );
+    assert!(
+        fixture.log("cargo-args").is_empty(),
+        "nothing is built for a package that cannot run alone"
+    );
+}

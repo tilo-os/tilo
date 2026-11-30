@@ -1374,6 +1374,15 @@ fn carried_packages(
     if platform != tilo_app_builder::PackagePlatform::Android {
         return Ok(None);
     }
+    if path.join("app.tl").is_file() && !path.join("Cargo.toml").is_file() {
+        anyhow::bail!(
+            "{} is a tilolang package, and a tilolang package does not run on Android by itself: \
+             it rides inside an Android app. List its directory under \
+             `[package.metadata.tilo-app] tilolang = [...]` in that app's Cargo.toml, then build \
+             the app with `tilolang build --platform android <app>`.",
+            path.display()
+        );
+    }
     let folder = tempfile::tempdir()?;
     let packed =
         crate::package::carried_apps(path, identity, folder.path()).map_err(anyhow::Error::msg)?;
