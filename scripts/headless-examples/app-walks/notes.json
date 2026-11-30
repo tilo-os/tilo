@@ -56,7 +56,9 @@
         "tl": [
           {
             "press_any": [
-              "New note"
+              {
+                "doing": "new_note"
+              }
             ]
           },
           {
@@ -140,7 +142,7 @@
           {
             "press_any": [
               {
-                "menuitem": "New sub-note"
+                "doing": "new_child"
               }
             ]
           }

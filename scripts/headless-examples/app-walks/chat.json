@@ -50,7 +50,7 @@
             }
           },
           {
-            "press": "New channel"
+            "press": "tl:so.tilo.chat:root-lmdoxbnn\u001fnew_channel"
           },
           {
             "must": {
@@ -112,7 +112,7 @@
           {
             "click_any": [
               {
-                "prefix": "Message"
+                "doing": "rxmavdj2"
               }
             ]
           },
@@ -155,7 +155,7 @@
           {
             "click_any": [
               {
-                "prefix": "Message"
+                "doing": "rxmavdj2"
               }
             ]
           },
@@ -192,7 +192,7 @@
         {
           "press_any": [
             {
-              "prefix": "\ud83c\udf89"
+              "prefix": "🎉"
             },
             {
               "prefix": "Choose party"
@@ -294,7 +294,7 @@
             ]
           },
           {
-            "click": "Create assistant"
+            "click": "tl:so.tilo.chat:root-lmdoxbnn\u001fcreate_assistant"
           },
           {
             "must": {
