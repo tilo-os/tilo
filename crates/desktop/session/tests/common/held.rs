@@ -298,6 +298,12 @@ impl Hosted {
         self._kept.push(directory);
         self
     }
+
+    /// The daemon this session runs as the shell of, started in this process: what founds a
+    /// workspace of the person's own here, as another of their devices' daemons does.
+    pub fn daemon(&self) -> &Running {
+        &self._daemon
+    }
 }
 
 impl std::ops::Deref for Hosted {

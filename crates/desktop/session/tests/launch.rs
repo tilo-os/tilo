@@ -1392,17 +1392,21 @@ fn an_app_opened_in_a_joined_workspace_opens_there() {
         "the app's tab stands in the workspace the person opened it in"
     );
 
-    // What a join hands the shell, through the shell's own verb: the workspace's id, and nothing
-    // else of this session's.
-    for (joined, name) in [
-        ("0b6a8f2c-3d4e-4f5a-8b9c-0d1e2f3a4b5c", "Studio"),
-        ("7d3b6c1e-2f4a-4c8e-9d1b-5a6e7f8c9d0e", "Garden"),
-    ] {
+    // A workspace of the person's this device's daemon keeps, founded there as another of their
+    // devices' daemons founds one: it reaches this shell through the person's list, and the
+    // person goes to it through the shell's own verb.
+    let person = crate::common::person_shell_on(session.daemon());
+    for name in ["Studio", "Garden"] {
+        let joined = tilo_desktop_model::WorkspaceId::new().to_string();
+        crate::common::found_workspace(&person, &joined, name);
+        until(&mut session, "the daemon holds the workspace", |session| {
+            session.held_workspaces().contains(&joined)
+        });
         invoke(
             &mut session,
             CHROME_RESOURCE,
-            "new-workspace",
-            serde_json::json!({"workspace": joined, "name": name}),
+            "switch-workspace",
+            serde_json::json!({"workspace": joined.clone()}),
         );
         until(
             &mut session,
@@ -1424,7 +1428,7 @@ fn an_app_opened_in_a_joined_workspace_opens_there() {
             "the app runs in the workspace the person stands in"
         );
         until(&mut session, "the window's tab stands there", |session| {
-            apps_in(session, joined).contains(&PROBE.to_owned())
+            apps_in(session, &joined).contains(&PROBE.to_owned())
         });
         assert_eq!(
             front_workspace(&session).0,

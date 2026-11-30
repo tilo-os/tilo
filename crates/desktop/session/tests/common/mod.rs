@@ -1154,10 +1154,22 @@ impl Device {
 #[cfg(target_os = "linux")]
 #[track_caller]
 pub fn person_shell(device: &Device) -> tilo_session_client::daemon_documents::DaemonShell {
+    person_shell_on(&device.daemon)
+}
+
+/// A link to `daemon` as its person, beside the session's: what a test reads and runs as the
+/// person where the session itself is not the caller.
+///
+/// # Panics
+/// The person's services do not start, or the daemon makes no link.
+#[cfg(target_os = "linux")]
+#[track_caller]
+pub fn person_shell_on(
+    daemon: &tilo_runtime::daemon::Running,
+) -> tilo_session_client::daemon_documents::DaemonShell {
     use tilo_session_client::daemon_documents::{DaemonShell, inherited_link};
     let runtime = tilo_rt::app().handle().clone();
-    let link = device
-        .daemon
+    let link = daemon
         .link_person(tilo_test_env::hang_bound())
         .expect("the daemon makes the person's link");
     DaemonShell::new(
@@ -1210,6 +1222,45 @@ pub fn admit(
             tilo_actions::remote::ReceiptStatus::Completed { .. }
         ),
         "the workspace took the admission: {receipt:?}"
+    );
+}
+
+/// Found the workspace `id` called `name` on the daemon behind `shell`, as the person: another of
+/// their devices' daemon founds a workspace that reaches this shell through their list, and this
+/// device's daemon keeps the one it holds.
+///
+/// # Panics
+/// The daemon refuses.
+#[cfg(target_os = "linux")]
+#[track_caller]
+pub fn found_workspace(
+    shell: &tilo_session_client::daemon_documents::DaemonShell,
+    id: &str,
+    name: &str,
+) {
+    let target = RemoteActionTarget {
+        provider: tilo_action_policy::agent_answers::ACCOUNT_APP.to_owned(),
+        address: tilo_actions::ActionAddress::new(
+            tilo_peer_state::workspace_view::LIST.to_owned(),
+            tilo_peer_state::workspace_view::CREATE.to_owned(),
+        ),
+    };
+    let arguments = Map::from_iter([
+        ("name".to_owned(), name.into()),
+        ("id".to_owned(), id.into()),
+    ]);
+    let receipt = shell
+        .invoke_receipt_blocking(
+            None,
+            tilo_session_client::workspace_view::request(target, arguments),
+        )
+        .expect("the daemon founds the workspace");
+    assert!(
+        matches!(
+            receipt.status,
+            tilo_actions::remote::ReceiptStatus::Completed { .. }
+        ),
+        "the daemon founds {name}: {receipt:?}"
     );
 }
 
