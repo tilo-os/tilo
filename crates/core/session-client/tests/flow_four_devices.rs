@@ -491,12 +491,13 @@ async fn keep(
 }
 
 /// Four monitors, two on the desktop and one each on the Pi and the laptop, are one
-/// arrangement, and a window moved by its move action onto the Pi's monitor is shown there.
+/// arrangement that every device reads.
 ///
-/// The arrangement is a resource every device reads; the move is not (the owner of the
-/// desktop and session lane takes it, waiting on the session running as a daemon client).
+/// A window moved by its window's `move` action onto another device's monitor is a session's own
+/// step: the flow test for it runs in `tilo-session` (`flow_four_devices`), where the desktop's
+/// session runs as a daemon client and publishes the action.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn flow_window_moved_by_its_move_action_shows_on_the_other_devices_monitor() {
+async fn flow_four_monitors_are_one_arrangement_every_device_reads() {
     let f = Box::pin(four_devices()).await;
     let (desktop, pi, laptop) = (
         flow::key_of(&f.desktop.cert),
@@ -539,24 +540,6 @@ async fn flow_window_moved_by_its_move_action_shows_on_the_other_devices_monitor
             "{label} reads the one four-monitor arrangement, its own monitors among them: {read}"
         );
     }
-
-    // The desktop's session moves one of its windows onto the Pi's monitor.
-    let desktop_client = f.client(&f.desktop_session, &f.desktop, "fedora-desktop");
-    let moved = flow::ask(
-        &desktop_client,
-        f.work_id(),
-        "so.tilo.session",
-        "windows",
-        "move",
-        json!({"window": "work-1", "monitor": {"device": pi, "output": "HDMI-A-1"}}),
-    )
-    .await;
-    assert!(
-        moved.is_ok(),
-        "the session publishes the windows and their move action, so a window moved onto \
-         the Orange Pi's monitor is shown there; no session answers it on the desktop yet \
-         (it must run as a daemon client): {moved:?}"
-    );
 }
 
 /// The laptop falls asleep in the middle of an agent's turn, and the server finishes the

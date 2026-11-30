@@ -73,6 +73,13 @@ pub trait Published {
     /// What it publishes now: its resources, with their actions.
     fn resources(&mut self) -> Vec<ResourceSpec>;
 
+    /// Whether it is this surface that answers `address`, even when none of what it publishes
+    /// now carries it: a window the desktop no longer holds is still the shell's to refuse, by
+    /// name, rather than an address no surface knows.
+    fn claims(&self, _address: &ActionAddress) -> bool {
+        false
+    }
+
     /// What the actions on the row `row` are like now, when they differ from
     /// their declaration: a window only a foreign reader may look at, an app
     /// of an unresponsive window that may be force quit. Read for every
@@ -458,6 +465,7 @@ impl Surfaces {
                     ui::tilo_actions::api::resolve(&kept.resources, address).is_some()
                 })
                 .unwrap_or_default()
+                    || surface.borrow().claims(address)
             })
             .map(|(_, surface)| Rc::clone(surface))
             .ok_or_else(|| ApiError::Unknown(address.clone()))

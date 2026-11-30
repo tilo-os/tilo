@@ -2360,6 +2360,11 @@ impl tilo_session_core::surfaces::Published for ShellLists {
         tilo_session_core::surfaces::Published::resources(&mut self.desktop)
     }
 
+    /// A window's own address is the desktop's to answer, gone or not.
+    fn claims(&self, address: &ActionAddress) -> bool {
+        tilo_session_core::surfaces::Published::claims(&self.desktop, address)
+    }
+
     fn invoke(
         &mut self,
         address: &ActionAddress,

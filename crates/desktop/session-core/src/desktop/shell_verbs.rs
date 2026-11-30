@@ -117,6 +117,15 @@ impl ShellVerbs {
         let published = self.resources();
         let encoded = match tilo_actions::api::encode_json(&published, address, arguments) {
             Ok(encoded) => encoded,
+            // A window's own address names a window the desktop does not hold: refused by name,
+            // rather than as an address nothing publishes.
+            Err(ApiError::Unknown(_))
+                if crate::desktop::window::resource_tab(&address.resource).is_some() =>
+            {
+                return Err(ApiError::Failed(crate::desktop::i18n::t(
+                    "desktop-window-unavailable",
+                )));
+            }
             Err(ApiError::Unknown(_)) => return Ok(None),
             Err(error) => return Err(error),
         };
@@ -125,22 +134,37 @@ impl ShellVerbs {
             Ok(Verb::Chrome(_)) => return Ok(None),
             Err(error) => return Err(ApiError::InvalidArguments(error)),
         };
-        if self.perform(&verb) {
-            Ok(Some(tilo_actions::ActionOutput::default()))
-        } else {
-            Err(ApiError::Failed(crate::desktop::i18n::t(
+        match self.perform(&verb) {
+            Ok(true) => Ok(Some(tilo_actions::ActionOutput::default())),
+            Ok(false) => Err(ApiError::Failed(crate::desktop::i18n::t(
                 "desktop-verb-names-nothing",
-            )))
+            ))),
+            // The window or the place it goes to is not the desktop's: what the refusal says is
+            // what the caller reads.
+            Err(refusal) => Err(ApiError::Failed(refusal)),
         }
     }
 
-    /// Carry out `verb` on the desktop. Whether it named what the desktop holds.
-    pub fn perform(&self, verb: &LayoutEffect) -> bool {
+    /// Carry out `verb` on the desktop: whether it named what the desktop holds, or why it could
+    /// not be carried out.
+    ///
+    /// # Errors
+    /// The verb names a window, a display or a device the desktop does not hold, or the move or
+    /// resize was refused.
+    pub fn perform(&self, verb: &LayoutEffect) -> Result<bool, String> {
         match verb {
             LayoutEffect::Focus { tab } => {
-                return tab.parse().is_ok_and(|tab| self.handle.focus_tab(tab));
+                return Ok(tab.parse().is_ok_and(|tab| self.handle.focus_tab(tab)));
             }
-            LayoutEffect::CloseTab { .. } => return self.handle.dispatch(verb.clone()).is_ok(),
+            LayoutEffect::CloseTab { .. } => {
+                return self.handle.dispatch(verb.clone()).map(|()| true);
+            }
+            // A window's move and resize are admitted against the tree and carried out on the
+            // pass, as the tab's own move is: a window or place the desktop does not hold is
+            // refused by name.
+            LayoutEffect::Move { .. } | LayoutEffect::Resize { .. } => {
+                return self.handle.dispatch(verb.clone()).map(|()| true);
+            }
             // With nothing typed and no scope, the effect is the search key itself: it opens
             // search, and a press over the open search closes it. A query is typed into the
             // search already open, which keeps what it reaches; a scope says what a search opened
@@ -202,7 +226,7 @@ impl ShellVerbs {
                         DesktopAsk::HostAction(card.host_id()),
                     );
                 } else {
-                    return false;
+                    return Ok(false);
                 }
             }
             LayoutEffect::StepFocus { steps } => {
@@ -211,7 +235,7 @@ impl ShellVerbs {
             }
             LayoutEffect::FocusDisplay { display } => {
                 let Ok(display) = display.parse::<u32>() else {
-                    return false;
+                    return Ok(false);
                 };
                 self.handle.focus_display(display);
             }
@@ -221,17 +245,17 @@ impl ShellVerbs {
             }
             LayoutEffect::WaitWindow { tab } => {
                 let Ok(tab) = tab.parse() else {
-                    return false;
+                    return Ok(false);
                 };
                 ask(&self.handle, &self.asks, DesktopAsk::WaitWindow(tab));
             }
             LayoutEffect::ForceQuitApp { tab } => {
                 let Ok(tab) = tab.parse() else {
-                    return false;
+                    return Ok(false);
                 };
                 ask(&self.handle, &self.asks, DesktopAsk::ForceQuitApp(tab));
             }
         }
-        true
+        Ok(true)
     }
 }

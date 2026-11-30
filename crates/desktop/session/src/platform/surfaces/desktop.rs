@@ -515,6 +515,12 @@ impl tilo_session_core::surfaces::Published for ShellDesktop {
         resources
     }
 
+    /// A window's own address is the shell's to answer, whether or not the window it names is on
+    /// the desktop now: one that is gone is refused by name, never as an address nobody knows.
+    fn claims(&self, address: &ui::tilo_actions::ActionAddress) -> bool {
+        tilo_session_core::desktop::window::resource_tab(&address.resource).is_some()
+    }
+
     fn revision(&self) -> Option<u64> {
         // What the desktop publishes moves with its passes and with its search, which the bar
         // above the windows moves as the person types there and the rows come in; and the shell's

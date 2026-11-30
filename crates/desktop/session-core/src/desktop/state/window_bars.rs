@@ -1030,13 +1030,17 @@ mod tests {
         let asks = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
         let cards: StartCards = std::rc::Rc::new(Vec::new);
         let verbs = ShellVerbs::new(handle.clone(), asks, cards);
-        assert!(verbs.perform(&LayoutEffect::Search {
-            query: Some("relay".into()),
-            scope: Some("window".into()),
-            app: Some("so.tilo.app0".into()),
-            resource: Some("notes:note-3".into()),
-            label: Some("Release planning".into()),
-        }));
+        assert!(
+            verbs
+                .perform(&LayoutEffect::Search {
+                    query: Some("relay".into()),
+                    scope: Some("window".into()),
+                    app: Some("so.tilo.app0".into()),
+                    resource: Some("notes:note-3".into()),
+                    label: Some("Release planning".into()),
+                })
+                .is_ok_and(|done| done)
+        );
         assert_eq!(
             handle.shared.borrow().search_request,
             Some(SearchRequest::Open {
@@ -1051,13 +1055,17 @@ mod tests {
             }),
             "the note the window shows is what the search reaches"
         );
-        assert!(verbs.perform(&LayoutEffect::Search {
-            query: Some("relay".into()),
-            scope: Some("app".into()),
-            app: Some("so.tilo.app0".into()),
-            resource: Some("notes:note-3".into()),
-            label: Some("Release planning".into()),
-        }));
+        assert!(
+            verbs
+                .perform(&LayoutEffect::Search {
+                    query: Some("relay".into()),
+                    scope: Some("app".into()),
+                    app: Some("so.tilo.app0".into()),
+                    resource: Some("notes:note-3".into()),
+                    label: Some("Release planning".into()),
+                })
+                .is_ok_and(|done| done)
+        );
         assert_eq!(
             handle.shared.borrow().search_request,
             Some(SearchRequest::Open {
@@ -1069,13 +1077,17 @@ mod tests {
             }),
             "the app in the window is what the search reaches"
         );
-        assert!(verbs.perform(&LayoutEffect::Search {
-            query: Some("relay".into()),
-            scope: Some("everywhere".into()),
-            app: None,
-            resource: None,
-            label: None,
-        }));
+        assert!(
+            verbs
+                .perform(&LayoutEffect::Search {
+                    query: Some("relay".into()),
+                    scope: Some("everywhere".into()),
+                    app: None,
+                    resource: None,
+                    label: None,
+                })
+                .is_ok_and(|done| done)
+        );
         assert_eq!(
             handle.shared.borrow().search_request,
             Some(SearchRequest::Open {

@@ -361,3 +361,71 @@ fn a_verb_naming_nothing_here_is_refused() {
     assert_eq!(windows(&session), before);
     assert_eq!(focused(&session), Some(shown[0].0));
 }
+
+/// A window resizes by its own action, as its edge drag does: the window named, not only the one
+/// in front, takes a share of its strip; a window the desktop does not hold, and one someone else
+/// keeps, are refused by name.
+#[test]
+fn a_windows_own_resize_action_sizes_any_window() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (mut session, notes) = session();
+    let shown = open(&mut session, &notes, 2);
+    // The window behind, not the one in front.
+    let (behind, tab) = shown[0];
+    let width = |session: &Session| group(session, behind, |group| group.width.permille());
+    let before = width(&session);
+    let resize = |session: &mut Session, arguments: Value| {
+        session.invoke(
+            &tilo_session_core::desktop::window::resource(tab),
+            "resize",
+            arguments.as_object().expect("arguments"),
+        )
+    };
+    resize(&mut session, json!({ "permille": 700 }))
+        .unwrap_or_else(|error| panic!("the window behind takes 70%: {error:?}"));
+    until(&mut session, "the window behind takes 70%", |session| {
+        width(session) == 700
+    });
+    assert_ne!(before, 700, "the share it took is not the one it had");
+    resize(&mut session, json!({ "preset": "narrow" }))
+        .unwrap_or_else(|error| panic!("the window behind narrows: {error:?}"));
+    until(&mut session, "the window behind narrows", |session| {
+        width(session) < 700
+    });
+
+    // A window the desktop does not hold is refused by name.
+    let missing = session.invoke(
+        &tilo_session_core::desktop::window::resource(u64::MAX),
+        "resize",
+        json!({ "permille": 600 }).as_object().expect("arguments"),
+    );
+    assert!(
+        matches!(&missing, Err(error) if format!("{error:?}").contains("not on this desktop")),
+        "a window the desktop does not hold is refused by name: {missing:?}"
+    );
+
+    // A window someone else keeps is theirs to size, and the caller reads why not.
+    let narrowed = width(&session);
+    assert!(
+        session
+            .handle()
+            .set_holders(std::collections::HashMap::from([(
+                tab,
+                ui::widget::TabHolder {
+                    name: "Ben".into(),
+                    rgb: (200, 120, 40),
+                    keeps: true,
+                },
+            )]))
+    );
+    let kept = resize(&mut session, json!({ "permille": 900 }));
+    assert!(
+        matches!(&kept, Err(error) if format!("{error:?}").contains("Only Ben")),
+        "a window someone else keeps is refused by name: {kept:?}"
+    );
+    assert_eq!(
+        width(&session),
+        narrowed,
+        "the kept window keeps the share it had"
+    );
+}

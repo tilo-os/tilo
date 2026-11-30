@@ -128,6 +128,8 @@ mod first_app;
 mod firstboot;
 #[path = "float_windows.rs"]
 mod float_windows;
+#[path = "flow_four_devices.rs"]
+mod flow_four_devices;
 #[path = "german_surfaces.rs"]
 mod german_surfaces;
 #[path = "hosted_browser.rs"]

@@ -318,6 +318,38 @@ pub enum LayoutEffect {
         #[param(decimal, "The tab whose app to end")]
         tab: String,
     },
+
+    /// Move its window to another display or device
+    /// Carry the window onto another of this device's screens, or onto a screen of another of the
+    /// person's devices, where its app opens on the same record and the window here closes once it
+    /// did. The destination names one place, as the tab's own move does.
+    #[effect(on = Window, kind = "outside")]
+    #[effect(own_device)]
+    Move {
+        /// The tab whose window moves.
+        #[param(decimal, "The tab to move")]
+        tab: String,
+        /// Where it goes.
+        #[param("Where the window goes")]
+        to: Destination,
+    },
+
+    /// Resize its window
+    /// Give the window a share of its strip, as dragging the window's edge does: a preset, or an
+    /// exact share in permille.
+    #[effect(on = Window, kind = "outside")]
+    #[effect(own_device, idempotent)]
+    Resize {
+        /// The tab whose window resizes.
+        #[param(decimal, "The tab to resize")]
+        tab: String,
+        /// The share of the strip, in permille.
+        #[param("The share of the strip in permille")]
+        permille: Option<u32>,
+        /// A preset share.
+        #[param("A preset share: half, narrow, normal or wide")]
+        preset: Option<WidthPreset>,
+    },
 }
 
 /// A window the shell shows, as a declared type: what its own verbs act on.
@@ -1442,6 +1474,24 @@ fn admit_layout(verb: &LayoutEffect, tree: &Layout) -> Result<Admitted, String> 
                     Ok(Admitted::Search(Some(query.clone())))
                 }
                 Some(_) => Err("Search query too long".into()),
+            }
+        }
+        LayoutEffect::Move { tab, to } => admit_move(tab_route(tree, tab)?, to, tree),
+        LayoutEffect::Resize {
+            tab,
+            permille,
+            preset,
+        } => {
+            let ids = tab_route(tree, tab)?;
+            match (preset, permille) {
+                (Some(preset), _) => Ok(Admitted::WidthPreset(ids, (*preset).into())),
+                (None, permille) => {
+                    let permille = permille.unwrap_or(500).clamp(
+                        ui::widget::WIDTH_MIN_PERMILLE,
+                        ui::widget::WIDTH_MAX_PERMILLE,
+                    );
+                    Ok(Admitted::Width(ids, permille))
+                }
             }
         }
         LayoutEffect::StepFocus { .. }

@@ -160,7 +160,7 @@ view frame_buttons(a: Layout, p: LayoutPlace, lists: Bool) {
                 for r in a.rows {
                     if r.key != strip_row(a, p.strip) {
                         ui.MenuItem(r.name, icon: .navigation) {
-                            on choose: session.move(place: the_place(p.key), row: the_row(r.key))
+                            on choose: session.move(the_place(p.key), row: the_row(r.key))
                         }
                     }
                 }
@@ -258,7 +258,7 @@ view window_commands(a: Layout, p: LayoutPlace, room: BarRoom) {
         for r in a.rows {
             if r.key != strip_row(a, p.strip) {
                 ui.MenuItem(r.name, icon: .navigation) {
-                    on choose: session.move(place: the_place(p.key), row: the_row(r.key))
+                    on choose: session.move(the_place(p.key), row: the_row(r.key))
                 }
             }
         }

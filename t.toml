@@ -320,7 +320,7 @@ run = "export CARGO_TARGET_DIR=\"${CARGO_TARGET_DIR:-/target}\"\ntarget=\"$CARGO
 
 [[check.matrix.set]]
 when = { flow = "four-devices" }
-run = "bash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session-client --test it -E 'test(flow_four_devices::)'\n"
+run = "bash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session-client --test it -E 'test(flow_four_devices::)'\nbash tools/ci/nextest.sh cargo nextest run --locked --profile ci --no-tests=pass -p tilo-session --test it -E 'test(flow_four_devices::)'\n"
 
 [[check.matrix.set]]
 when = { flow = "laptop-phone-server" }

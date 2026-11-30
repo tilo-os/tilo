@@ -1312,3 +1312,70 @@ fn a_window_that_opened_before_any_display_stands_on_the_first_one_that_comes() 
         "the display that came has the window, at a whole place: {placed:?}"
     );
 }
+
+/// A window moves by its own action: the window named, not only the one in front, is carried to
+/// another display, and a window the desktop does not hold or a display it does not have is
+/// refused by name.
+#[test]
+fn a_windows_own_move_action_carries_any_window_to_another_display() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let (notebook, titles) = notebook(&TITLES[..2]);
+    let mut session = shell_on(&[(0, 0), (WIDTH, 0)], vec![Box::new(notebook)]);
+    until(&mut session, |session| session.shell_parts().len() == 2);
+    until(&mut session, |session| partitioned(session));
+    let behind = place_note(&mut session, &titles[0]);
+    let front = place_note(&mut session, &titles[1]);
+    until(&mut session, |session| homed(session, 2));
+    // Both windows stand on the display in use; the second placed is in front.
+    let here = shown_on(&session, front).expect("the window in front is on a display");
+    let other = session
+        .handle()
+        .read(|tree| {
+            tree.outputs
+                .displays
+                .iter()
+                .map(|display| i64::from(display.id))
+                .find(|id| *id != here)
+        })
+        .expect("a second display");
+
+    // The window behind moves, by its own resource, while the one in front stays.
+    let moved = json!({ "to": { "display": other.to_string() } });
+    session
+        .invoke(
+            &tilo_session_core::desktop::window::resource(behind),
+            "move",
+            moved.as_object().expect("arguments"),
+        )
+        .unwrap_or_else(|error| panic!("the window behind moves: {error:?}"));
+    until(&mut session, |session| {
+        shown_on(session, behind) == Some(other)
+    });
+    assert_eq!(
+        shown_on(&session, front),
+        Some(here),
+        "the window in front stays where it was"
+    );
+
+    // A window the desktop does not hold is refused by name, and so is a display it does not
+    // have.
+    let missing = session.invoke(
+        &tilo_session_core::desktop::window::resource(u64::MAX),
+        "move",
+        moved.as_object().expect("arguments"),
+    );
+    assert!(
+        matches!(&missing, Err(error) if format!("{error:?}").contains("not on this desktop")),
+        "a window the desktop does not hold is refused by name: {missing:?}"
+    );
+    let unknown = json!({ "to": { "display": "9999" } });
+    let refused = session.invoke(
+        &tilo_session_core::desktop::window::resource(behind),
+        "move",
+        unknown.as_object().expect("arguments"),
+    );
+    assert!(
+        matches!(&refused, Err(error) if format!("{error:?}").contains("Display unavailable")),
+        "a display the desktop does not have is refused by name: {refused:?}"
+    );
+}

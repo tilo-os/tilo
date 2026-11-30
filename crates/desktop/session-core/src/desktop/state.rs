@@ -628,9 +628,16 @@ impl DesktopHandle {
                 }
                 .into());
             }
-            // A window someone else holds is theirs (or a moderator's) to close: refused here, said
-            // at once, and nothing moves.
-            (Admitted::Close(ids), _) if keeps(&shared.holders, ids.tab) => {
+            // A window someone else holds is theirs (or a moderator's) to close, carry to another
+            // screen, or size: refused here, said at once, and nothing moves.
+            (
+                Admitted::Close(ids)
+                | Admitted::MoveToDisplay(ids, _)
+                | Admitted::MoveToDevice(ids, ..)
+                | Admitted::Width(ids, _)
+                | Admitted::WidthPreset(ids, _),
+                _,
+            ) if keeps(&shared.holders, ids.tab) => {
                 let refusal = holder_refusal(&shared.holders, ids.tab);
                 shared.say(ui::window_toolbar::ToolbarNotice::new(
                     refusal.clone(),
@@ -980,16 +987,16 @@ pub fn keeps<S: std::hash::BuildHasher>(
     holders.get(&tab).is_some_and(|holder| holder.keeps)
 }
 
-/// Why the window `tab` someone else keeps cannot be closed here.
+/// Why the window `tab` someone else keeps cannot be closed or moved here.
 pub fn holder_refusal<S: std::hash::BuildHasher>(
     holders: &HashMap<TabId, ui::widget::TabHolder, S>,
     tab: TabId,
 ) -> String {
     holders.get(&tab).map_or_else(
-        || "Only whoever opened this window, a member of the workspace or a moderator can close it".to_owned(),
+        || "Only whoever opened this window, a member of the workspace or a moderator can close or move it".to_owned(),
         |holder| {
             format!(
-                "Only {}, who opened this window, a member of the workspace or a moderator can close it",
+                "Only {}, who opened this window, a member of the workspace or a moderator can close or move it",
                 holder.name
             )
         },

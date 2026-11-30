@@ -181,7 +181,9 @@ fn window_row(shown: &Shown, not_responding: &[u64]) -> ResourceSpec {
     let hung = not_responding.contains(&shown.tab);
     let mut bindings = RowBindings::new()
         .bind(LayoutEffect::FOCUS, [("tab", tab.clone().into())])
-        .bind(LayoutEffect::CLOSE_TAB, [("tab", tab.clone().into())]);
+        .bind(LayoutEffect::CLOSE_TAB, [("tab", tab.clone().into())])
+        .bind(LayoutEffect::MOVE, [("tab", tab.clone().into())])
+        .bind(LayoutEffect::RESIZE, [("tab", tab.clone().into())]);
     if hung {
         bindings = bindings
             .bind(LayoutEffect::WAIT_WINDOW, [("tab", tab.clone().into())])
@@ -190,7 +192,9 @@ fn window_row(shown: &Shown, not_responding: &[u64]) -> ResourceSpec {
     let mut row =
         LiveRow::typed_with::<Window>(tab_resource_id(shown.tab), shown.title.clone(), &bindings)
             .labelled(LayoutEffect::FOCUS, t_args("shell-focus-window", names))
-            .labelled(LayoutEffect::CLOSE_TAB, t_args("shell-close-window", names));
+            .labelled(LayoutEffect::CLOSE_TAB, t_args("shell-close-window", names))
+            .labelled(LayoutEffect::MOVE, t_args("shell-move-window", names))
+            .labelled(LayoutEffect::RESIZE, t_args("shell-resize-window", names));
     if hung {
         row = row
             .labelled(

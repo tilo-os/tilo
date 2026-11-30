@@ -409,7 +409,7 @@ action drop_place_here(a: Layout, next: LayoutStrip, target: host.Resource) (
     let q = strip_place(a, next)
     let carried = if let p = p { the_place(p.key) } else { the_place("") }
     let before = if let q = q { the_place(q.key) } else { the_place("") }
-    session.move(place: carried, row: the_row(next.row), strip: .none, before: before, window: true)
+    session.move(carried, row: the_row(next.row), strip: .none, before: before, window: true)
 }
 
 /// One strip's window as its row stands it: its share of the shell, the per-mille width the person
@@ -665,7 +665,7 @@ action tab_place_here(a: Layout, s: LayoutStrip, target: host.Resource) (
     if let p = place_showing(target.id()) {
         if p.strip != s.key {
             session.move(
-                place: the_place(p.key),
+                the_place(p.key),
                 row: the_row(s.row),
                 strip: the_strip(s.key),
                 before: .none,
@@ -696,18 +696,13 @@ action reorder_place(a: Layout, s: LayoutStrip, place: session.Place, at: Int) (
     let rest = placed.filter(p -> p.key != key)
     if let b = rest.at(at) {
         session.move(
-            place: the_place(key),
+            the_place(key),
             row: the_row(s.row),
             strip: the_strip(s.key),
             before: the_place(b.key),
         )
     } else {
-        session.move(
-            place: the_place(key),
-            row: the_row(s.row),
-            strip: the_strip(s.key),
-            before: .none,
-        )
+        session.move(the_place(key), row: the_row(s.row), strip: the_strip(s.key), before: .none)
     }
 }
 
@@ -1429,7 +1424,7 @@ view place_controls(a: Layout, p: LayoutPlace, listed: Bool) {
                 for r in a.rows {
                     if r.key != strip_row(a, p.strip) {
                         ui.MenuItem(r.name) {
-                            on choose: session.move(place: the_place(p.key), row: the_row(r.key))
+                            on choose: session.move(the_place(p.key), row: the_row(r.key))
                         }
                     }
                 }
@@ -1639,23 +1634,23 @@ view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool
         // The share of its strip the window takes, and the steps between the shares. A window at
         // the widest or the narrowest says so rather than stepping past.
         ui.MenuItem("Half the strip", checked: strip_width(w) == 500) {
-            on choose: session.resize(strip: the_strip(layout_strip(w)), permille: 500)
+            on choose: session.resize(the_strip(layout_strip(w)), permille: 500)
         }
         ui.MenuItem("Narrow", checked: strip_width(w) == 333) {
-            on choose: session.resize(strip: the_strip(layout_strip(w)), permille: 333)
+            on choose: session.resize(the_strip(layout_strip(w)), permille: 333)
         }
         ui.MenuItem("Normal", checked: strip_width(w) == 667) {
-            on choose: session.resize(strip: the_strip(layout_strip(w)), permille: 667)
+            on choose: session.resize(the_strip(layout_strip(w)), permille: 667)
         }
         ui.MenuItem("Wide", checked: strip_width(w) == 1000) {
-            on choose: session.resize(strip: the_strip(layout_strip(w)), permille: 1000)
+            on choose: session.resize(the_strip(layout_strip(w)), permille: 1000)
         }
         ui.MenuItem("Every window the same") {
             on choose: equal_widths(w)
         }
         ui.MenuItem("Wider", disabled: strip_width(w) >= 1000, description: "As wide as it gets") {
             on choose: session.resize(
-                strip: the_strip(layout_strip(w)),
+                the_strip(layout_strip(w)),
                 permille: wider_than(strip_width(w)),
             )
         }
@@ -1665,7 +1660,7 @@ view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool
             description: "As narrow as it gets",
         ) {
             on choose: session.resize(
-                strip: the_strip(layout_strip(w)),
+                the_strip(layout_strip(w)),
                 permille: narrower_than(strip_width(w)),
             )
         }
@@ -1721,7 +1716,7 @@ view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool
         }
         for r in layout.rows.filter(r -> r.workspace == w.workspace_key and r.key != row_of(w)) {
             ui.MenuItem("Move to {r.name}") {
-                on choose: session.move(place: the_place(w.key), row: the_row(r.key))
+                on choose: session.move(the_place(w.key), row: the_row(r.key))
             }
         }
         // A window sharing its band with another moves into a strip of its own, leaving the band
@@ -1896,11 +1891,11 @@ action resize_strip(a: Layout, s: LayoutStrip, at: List<Int>) (
                     let new_left = (left_px + travel).clamp(least, (pair - least).max(least))
                     let new_right = pair - new_left
                     session.resize(
-                        strip: the_strip(l.key),
+                        the_strip(l.key),
                         permille: weight_for_width(new_left, total, row_px),
                     )
                     session.resize(
-                        strip: the_strip(r.key),
+                        the_strip(r.key),
                         permille: weight_for_width(new_right, total, row_px),
                     )
                 }
@@ -1911,12 +1906,12 @@ action resize_strip(a: Layout, s: LayoutStrip, at: List<Int>) (
             if let prev = previous {
                 let prev_px = was * strip_weight(prev) / own
                 session.resize(
-                    strip: the_strip(prev.key),
+                    the_strip(prev.key),
                     permille: share_for_width(a, prev, prev_px + (was - to), prev_px),
                 )
             }
         } else {
-            session.resize(strip: the_strip(s.key), permille: share_for_width(a, s, to, was))
+            session.resize(the_strip(s.key), permille: share_for_width(a, s, to, was))
         }
     }
 }
@@ -2059,7 +2054,7 @@ action equal_widths(w: device.Window (label: "The window")) (
     if strips.len() > 0 {
         let share = 1000 / strips.len()
         for s in strips {
-            session.resize(strip: the_strip(s.key), permille: share)
+            session.resize(the_strip(s.key), permille: share)
         }
     }
 }

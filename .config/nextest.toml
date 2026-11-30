@@ -148,6 +148,19 @@ platform = { host = 'cfg(target_os = "linux")' }
 filter = "package(tilo-session) and binary(it) and test(lounge_e2e::)"
 setup = "lounge-siblings"
 
+# The four-devices flow's window step runs on the session crate's own fixture: two real sessions,
+# each on its device's daemon, so the run builds the programs a session starts as the session
+# package's own tests do.
+[[profile.default.scripts]]
+platform = { host = 'cfg(target_os = "linux")' }
+filter = "package(tilo-session) and binary(it) and test(flow_four_devices::)"
+setup = "session-siblings"
+
+[[profile.ci.scripts]]
+platform = { host = 'cfg(target_os = "linux")' }
+filter = "package(tilo-session) and binary(it) and test(flow_four_devices::)"
+setup = "session-siblings"
+
 # The browser peer's Lounge test starts the same workspace service the deployment
 # runs, so it is built the same way: a program of another package, with the
 # feature `agents` that gives it the `workspace` subcommand. The flows' person's
@@ -343,3 +356,11 @@ threads-required = "num-cpus"
 [[profile.default.overrides]]
 filter = '(package(tilo-fs) and (test(/^fs::checked_restore::tests::/) or (binary(it) and test(collab_release_matrix::)))) or (package(tilo-media) and test(/::real::/)) or (package(imager) and test(/^setup::staging::fake::tests::/)) or (package(tilo-rollback) and binary(mechanism)) or (package(tilo-automerge) and binary(it) and test(patch_log_memory::)) or (package(tilo-runtime) and test(/^device::keep::server::tests::/)) or (package(tilo-ui-app) and test(/^incremental_render_regressions::/)) or (package(tilo-ui) and (binary(held-memory) or test(/^app::large_document_tests::/) or test(/^app::semantic_tree_app_tests::/) or test(/^presence::render::tests::/)))'
 priority = 50
+
+# A flow step that starts two real sessions, each on its device's daemon, reaches the workspace
+# through a real site and waits for an app to open on the other device: the bring-up costs a
+# daemon, a shell and the collaboration endpoints, which a loaded node can take minutes as
+# `idle_pass` does, so the bound only has to catch a run that stopped.
+[[profile.default.overrides]]
+filter = 'package(tilo-session) and binary(it) and test(flow_four_devices::)'
+slow-timeout = { period = "60s", terminate-after = 15 }
