@@ -2385,6 +2385,14 @@ impl App {
         tilo_startup_metrics::span("init-layout-focus-order", || {
             self.update_focusable_order();
         });
+        // The tree laid out here hears how the person reaches the window, as every build tells
+        // it: an app whose environment was set before its tree stood (an embedded app told the
+        // host's, one built between frames by [`Self::surface_build_tree`]) would otherwise keep
+        // the default target each control was built with.
+        self.root_widget
+            .set_interaction_environment(self.input.interaction);
+        self.layout.layout_dirty |=
+            self.root_widget.is_layout_dirty() || self.root_widget.layout_needs_measure();
         #[cfg(feature = "model")]
         let dev_view = self.continuation.pending_view.take().or(dev_view);
         if let Some(view) = dev_view {
