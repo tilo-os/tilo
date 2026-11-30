@@ -967,3 +967,76 @@ async fn a_turn_is_decided_at_once_where_the_persons_root_is_away() {
     hosted.bea.shutdown().await;
     hosted.ada.shutdown().await;
 }
+
+/// A server the person left their workspaces' compute to after one of their agents was already
+/// made there asks their root for that agent's key once the offer arrives: the offer is a change
+/// of the record that says which devices offer compute, and the engine reads it too.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_offer_that_comes_after_the_agent_asks_for_its_key() {
+    let hosted = hosted().await;
+    let adas = hosted.ada.workspaces();
+    let workspace = hosted.workspace.clone();
+    let ada_device = hex::encode(hosted.ada_cert.device_public_key);
+    let entry = Id::from_raw(ada_device.clone());
+
+    // The server keeps none of the person's root: it asks their root to certify the key it would
+    // sign their agent with.
+    let away = Arc::new(AwayRoot);
+    let roots: Arc<dyn AgentKeys> =
+        Arc::new(DeviceMadeKeys::of(Arc::clone(&away) as Arc<dyn AgentGrants>));
+    let _ = server_engine_with(adas, dispatch_of(adas), Some(roots));
+
+    // Their own agent is made while the server offers nobody their compute.
+    servers::apply(
+        adas,
+        Servers::SET_APPETITE.with((entry.clone(), 0, false, 0)),
+    )
+    .await
+    .unwrap();
+    let made = govern(
+        adas,
+        &workspace,
+        &hosted.ada_cert,
+        WORKSPACE_AGENT_CREATE,
+        json!({ "name": "Herald", "id": "herald" }),
+    )
+    .await
+    .expect("the person makes their own agent");
+    assert_eq!(made["agent"], "herald", "{made}");
+
+    // They offer the server their workspaces' compute: the engine reads the offer and asks their
+    // root for Herald's key.
+    servers::apply(adas, Servers::SET_APPETITE.with((entry, 0, true, 0)))
+        .await
+        .unwrap();
+    let deadline = tilo_test_env::hang_deadline();
+    loop {
+        let asked = servers::read(adas).await.ok().and_then(|servers| {
+            servers
+                .servers
+                .get(&Id::from_raw(ada_device.clone()))
+                .and_then(|server| {
+                    server
+                        .agent_keys
+                        .iter()
+                        .find(|ask| ask.workspace == workspace && ask.agent == "herald")
+                        .cloned()
+                })
+        });
+        if let Some(ask) = asked {
+            assert!(
+                ask.certificate.is_none(),
+                "the root has not answered yet: {ask:?}"
+            );
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the server offered the person's compute never asked their root for Herald's key"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+
+    hosted.bea.shutdown().await;
+    hosted.ada.shutdown().await;
+}
