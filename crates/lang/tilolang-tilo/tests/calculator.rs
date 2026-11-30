@@ -137,7 +137,18 @@ mod cases {
 
         /// The calculator's window, every row of its lists built.
         fn window(&self) -> ViewInstance {
-            self.views("calculator", Value::resource(&self.root))
+            let mut window = self.views("calculator", Value::resource(&self.root));
+            // A desktop's calculator pane: wide enough that the functions and the keypad stand
+            // side by side, as they do in a window rather than a phone's one pad behind a switch.
+            // Every boundary the window measures for the view reads it, the keypad's own included.
+            window.poll_patches().unwrap();
+            let wide = tilolang_runtime::Space::from_rem(90.0, 40.0);
+            window.set_space("", wide);
+            for reader in window.space_readers() {
+                window.set_space(&reader, wide);
+            }
+            window.poll_patches().unwrap();
+            window
         }
 
         /// A past calculation opened.
@@ -415,10 +426,10 @@ mod cases {
                 "the result's control copies the result"
             );
             selection.clear();
-            let (copy_expression, expression_key) =
-                keyed(&view, "ui.Button", "Copy expression");
-            assert_eq!(expression_key, "Ctrl+Shift+C");
-            view.fire(&copy_expression, "press").unwrap();
+            let (copy_calculation, calculation_key) =
+                keyed(&view, "ui.Button", "Copy calculation");
+            assert_eq!(calculation_key, "Ctrl+Shift+C");
+            view.fire(&copy_calculation, "press").unwrap();
             view.poll_patches().unwrap();
             assert_eq!(
                 selection.held(),

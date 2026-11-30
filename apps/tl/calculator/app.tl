@@ -434,7 +434,14 @@ view display(
 
 /// The keys that put what is shown on the clipboard, each the same small square.
 template view copy_keys(out: Text, typed: Text, valid: Bool, answer: Float) {
-    ui.Button("Copy calculation", icon: .copy, icon_only: true, role: .secondary, size: .small) {
+    ui.Button(
+        "Copy calculation",
+        icon: .copy,
+        icon_only: true,
+        key: "Ctrl+Shift+C",
+        role: .secondary,
+        size: .small,
+    ) {
         on press: copy_text(typed)
     }
     if valid {
@@ -442,6 +449,7 @@ template view copy_keys(out: Text, typed: Text, valid: Bool, answer: Float) {
             "Copy result",
             icon: .clipboard,
             icon_only: true,
+            key: "Ctrl+C",
             role: .secondary,
             size: .small,
         ) {
