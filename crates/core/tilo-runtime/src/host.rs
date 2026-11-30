@@ -133,10 +133,13 @@ impl ServiceConnections {
             .transpose()?;
         let mut identity = tilo_files::native::socket::connect(sockets.identity)?;
         identity.set_write_timeout(Some(std::time::Duration::from_secs(5)))?;
-        let handshake = serde_json::to_vec(&tilo_identity_client::wire::Handshake {
-            workspace_id: workspace.into(),
-            app_id: app_id.into(),
-            surface: started_surface(),
+        let handshake = serde_json::to_vec(&tilo_identity_client::wire::PresentationHandshake {
+            handshake: tilo_identity_client::wire::Handshake {
+                workspace_id: workspace.into(),
+                app_id: app_id.into(),
+                surface: started_surface(),
+            },
+            presentation_version: tilo_identity_client::wire::PRESENTATION_VERSION,
         })?;
         tilo_identity_client::wire::HANDSHAKE_FRAMING.write(&mut identity, &handshake)?;
         identity.set_write_timeout(None)?;
@@ -296,6 +299,38 @@ mod tests {
         std::fs::hard_link(&lock, &other).unwrap();
         let refused = super::private_file(&lock).expect_err("a file with another link");
         assert!(refused.to_string().contains("singly linked"), "{refused}");
+    }
+
+    #[test]
+    fn an_apps_identity_connection_presents_the_version_the_broker_answers() {
+        let root = tempfile::tempdir().unwrap();
+        let collab_path = root.path().join("collab.sock");
+        let identity_path = root.path().join("identity.sock");
+        let _collab = std::os::unix::net::UnixListener::bind(&collab_path).unwrap();
+        let identity = std::os::unix::net::UnixListener::bind(&identity_path).unwrap();
+        let _connections = super::ServiceConnections::connect(
+            "dev.tilo.child",
+            "workspace",
+            &super::ServiceSockets {
+                collab: &collab_path,
+                identity: &identity_path,
+                blobs: &root.path().join("blobs.sock"),
+            },
+        )
+        .unwrap();
+        let (mut broker, _) = identity.accept().unwrap();
+        let frame = tilo_identity_client::wire::HANDSHAKE_FRAMING
+            .read(&mut broker)
+            .unwrap()
+            .unwrap();
+        let presented: tilo_identity_client::wire::PresentationHandshake =
+            serde_json::from_slice(&frame).unwrap();
+        assert_eq!(
+            presented.presentation_version,
+            tilo_identity_client::wire::PRESENTATION_VERSION
+        );
+        assert_eq!(presented.handshake.app_id, "dev.tilo.child");
+        assert_eq!(presented.handshake.workspace_id, "workspace");
     }
 
     #[test]
