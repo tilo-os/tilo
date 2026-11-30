@@ -129,6 +129,8 @@ web-time = { version = "1", features = ["serde"] }
 tempfile.workspace = true
 # The host a test asks through the page's entry, as a session's device answers it.
 tilo-actions = { path = "../actions", features = ["test-support"] }
+# The daemon's end of a shell link a test stands up itself.
+tilo-action-line-serve = { path = "../action-line-serve" }
 # A test that must hold the wall clock of its whole process (and the
 # helper threads reading it) takes the process to itself.
 tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock", features = ["test-support"] }
@@ -185,7 +187,7 @@ iroh.workspace = true
 # The person's relays, which a session's endpoint wakes while its server is unreachable.
 tilo-endpoint-reachability = { path = "../endpoint-reachability" }
 # The shell's connection to the device's daemon, which keeps the person's workspaces.
-runtime-collab = { package = "tilo-runtime-collab", path = "../runtime-collab" }
+runtime-collab = { package = "tilo-runtime-collab", path = "../runtime-collab", features = ["shell"] }
 runtime-portal = { package = "tilo-runtime-portal", path = "../runtime-portal" }
 # The workspace-hack's native feature set does not build for wasm32.
 workspace-hack = { version = "0.1" }

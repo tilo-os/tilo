@@ -450,78 +450,78 @@ fn a_desktop_the_daemon_did_not_start_frames_no_write_of_its_own() {
     );
 }
 
-/// The press the shell next tells the daemon on `reader`: the call's id and the serial it names.
-async fn press_on(reader: &mut tokio::net::unix::OwnedReadHalf) -> (u64, u32) {
-    use runtime_collab::wire::shell::ShellCall;
-    use runtime_collab::wire::{Call, FRAMING, Operation};
-    let Call { id, request } = FRAMING
-        .read_value_async::<_, Call>(reader)
-        .await
-        .expect("the link delivers a call")
-        .expect("the link delivers a call");
-    let Operation::Shell(ShellCall::Press { serial, .. }) = request else {
-        panic!("the shell told the daemon something else: {request:?}");
-    };
-    (id, serial)
-}
-
 /// A shell over a link of its own whose far end takes the person's presses: the shell, the serials
-/// the daemon took in the order it took them, and the daemon's thread. With `hold`, the daemon
-/// leaves the earlier press unanswered while it waits for the later one: what a daemon stalled over
-/// its first answer does. Its answers are matched by the calls' ids as they return.
+/// the daemon took in the order it took them, and the daemon's end of the link. With `hold`, the
+/// daemon leaves the earlier press unanswered until the later one arrived: what a daemon stalled
+/// over its first answer does. Its answers are matched by the calls as they return.
 fn pressing_shell(
     runtime: &tokio::runtime::Runtime,
     hold: bool,
 ) -> (
     DaemonShell,
     std::sync::mpsc::Receiver<u32>,
-    std::thread::JoinHandle<()>,
+    tilo_action_line_serve::link::Link,
 ) {
-    use runtime_collab::wire::shell::ShellReply;
-    use runtime_collab::wire::{FRAMING, HostFrame, Reply};
+    use runtime_collab::wire::shell::{ShellCall, ShellReply, call_of, reply_value};
+    use tilo_actions::remote::{
+        InvocationReceipt, InvokeArgument, ReceiptStatus, RemoteActionFrame, RemoteActionMessage,
+    };
 
     let (near, far) = std::os::unix::net::UnixStream::pair().unwrap();
     let (arrived, presses) = std::sync::mpsc::channel();
-    let receiving = std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async move {
-            far.set_nonblocking(true).unwrap();
-            let far = tokio::net::UnixStream::from_std(far).unwrap();
-            let (mut reader, mut writer) = far.into_split();
-            let answered = |id| HostFrame::Reply {
-                id,
-                result: Ok(Reply::Shell(ShellReply::Pressed)),
+    let arrived = Mutex::new(arrived);
+    let stalled = Mutex::new(None);
+    let daemon_answers: tilo_action_line_serve::link::Answers =
+        Arc::new(move |frame: RemoteActionFrame| {
+            let (done, reply) = tilo_actions::remote::pending();
+            let RemoteActionMessage::Invoke(request) = frame.message else {
+                panic!(
+                    "the shell told the daemon something else: {:?}",
+                    frame.message
+                );
             };
-            let (earlier, serial) = press_on(&mut reader).await;
-            arrived.send(serial).unwrap();
-            if !hold {
-                FRAMING
-                    .write_value_async(&mut writer, &answered(earlier))
-                    .await
-                    .unwrap();
+            let input = match request.argument {
+                InvokeArgument::Json(input) => input,
+                _ => serde_json::Map::new(),
+            };
+            let call = call_of(&request.target.address.action, input).unwrap();
+            let ShellCall::Press { serial, .. } = call else {
+                panic!("the shell told the daemon something else: {call:?}");
+            };
+            arrived.lock().unwrap().send(serial).unwrap();
+            let receipt = RemoteActionMessage::Receipt(InvocationReceipt {
+                invocation: request.invocation,
+                status: ReceiptStatus::Completed {
+                    output: tilo_actions::ActionOutput {
+                        value: Some(reply_value(&ShellReply::Pressed).unwrap()),
+                        ..tilo_actions::ActionOutput::default()
+                    },
+                },
+            });
+            let earlier = {
+                let mut earlier = stalled.lock().unwrap();
+                if hold && earlier.is_none() {
+                    // The earlier press waits for the later one.
+                    *earlier = Some((done, receipt));
+                    return reply;
+                }
+                earlier.take()
+            };
+            if let Some((earlier, answered)) = earlier {
+                earlier.complete(answered);
             }
-            let (later, serial) =
-                tokio::time::timeout(std::time::Duration::from_secs(10), press_on(&mut reader))
-                    .await
-                    .expect("the later press reaches the daemon");
-            arrived.send(serial).unwrap();
-            for id in [earlier, later] {
-                FRAMING
-                    .write_value_async(&mut writer, &answered(id))
-                    .await
-                    .unwrap();
-            }
+            done.complete(receipt);
+            reply
         });
-    });
+    let daemon =
+        tilo_action_line_serve::link::Link::answering(far, daemon_answers, Box::new(|| {}))
+            .unwrap();
     let near = runtime.block_on(async move {
         near.set_nonblocking(true).unwrap();
         runtime_collab::ShellClient::open(tokio::net::UnixStream::from_std(near).unwrap()).0
     });
     let shell = DaemonShell::new(Ok(near), runtime.handle().clone());
-    (shell, presses, receiving)
+    (shell, presses, daemon)
 }
 
 /// Two presses pressed back to back reach the daemon in the order the compositor issued them: the
@@ -547,8 +547,7 @@ fn two_presses_reach_the_daemon_in_the_order_they_were_pressed() {
         42,
         "the later press follows it"
     );
-    drop(shell);
-    receiving.join().unwrap();
+    drop((shell, receiving));
 }
 
 /// A daemon stalled over the first press's answer makes no later press wait for it: the shell
@@ -574,8 +573,7 @@ fn a_later_press_is_on_the_wire_before_the_earlier_one_is_answered() {
         42,
         "the later press reaches it while the earlier one is unanswered"
     );
-    drop(shell);
-    receiving.join().unwrap();
+    drop((shell, receiving));
 }
 
 #[test]

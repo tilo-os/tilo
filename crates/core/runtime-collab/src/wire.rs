@@ -78,8 +78,12 @@ pub enum Operation {
     /// A retired word of the app's person: presence is said on the connection the launcher
     /// handed the app ([`tilo_actions::remote::RemoteActionMessage::PresenceSaid`]) and reaches
     /// its views as the workspace's live session hears it. Kept in its place so every later
-    /// call reads as the call those builds wrote; a host refuses it.
-    RetiredSay { record: Record, frame: Presence },
+    /// call reads as the call those builds wrote; a host refuses it. Boxed: a presence is large,
+    /// and every call would be as large.
+    RetiredSay {
+        record: Record,
+        frame: Box<Presence>,
+    },
     /// Start receiving one of a record's topics. The call's id names the
     /// subscription in every event it delivers.
     Subscribe { record: Record, topic: Topic },
@@ -153,9 +157,6 @@ pub enum Operation {
         action: String,
         arguments: Vec<u8>,
     },
-    /// What the person's shell asks of the device, on a connection the host admitted as that
-    /// shell by its account ([`shell`]), answered as [`Reply::Shell`].
-    Shell(shell::ShellCall),
 }
 
 /// What an app says, or asks, of an invocation it was handed.
@@ -258,18 +259,6 @@ pub enum Ask {
         action: String,
         local_document: bool,
     },
-    /// A call of the provider the endpoint serves on `channel` ([`shell::ShellCall::Provide`]):
-    /// a `tilo_actions::remote::RemoteActionFrame` request, as the device's dispatch admitted it,
-    /// answered as [`Answer::Action`]. `caller` is who the dispatch admitted it for, which only
-    /// the device's daemon says, on the link it made for its own shell. What the person typed into the ask an approved call
-    /// answers travels beside the frame in `typed`, on this local connection alone, never in it.
-    Action {
-        channel: Handle,
-        frame: Vec<u8>,
-        /// Boxed: who a call is for is large, and every frame carrying one would be as large.
-        caller: Box<tilo_actions::remote::KeptCaller>,
-        typed: shell::Typed,
-    },
 }
 
 /// An endpoint's answer to an [`Ask`].
@@ -280,8 +269,6 @@ pub enum Answer {
     Page(String),
     /// An `ActionDirectoryResolution`, as JSON.
     Resolution(String),
-    /// The `tilo_actions::remote::RemoteActionFrame` answering an [`Ask::Action`].
-    Action(Vec<u8>),
 }
 
 /// What a [`Operation::Changed`] waits on. Each wait says only that
@@ -416,8 +403,6 @@ pub enum Reply {
     },
     /// What a [`Operation::Invoke`] did.
     Receipt(Receipt),
-    /// The answer to a [`Operation::Shell`].
-    Shell(shell::ShellReply),
 }
 
 /// What invoking an action of one of the session's published resources did.
@@ -523,12 +508,12 @@ mod tests {
                 id: 7,
                 request: Operation::RetiredSay {
                     record: Record::new("app/workspace", ""),
-                    frame: Presence::app(
+                    frame: Box::new(Presence::app(
                         "app",
                         "workspace",
                         PresenceKey::pointer_default(),
                         Payload::Caret { pos: 9 },
-                    ),
+                    )),
                 },
             };
             let bytes = FRAMING.encode_value(&call).unwrap();
@@ -589,27 +574,6 @@ mod tests {
             let bytes = FRAMING.encode_value(&receipt).unwrap();
             let read: HostFrame = FRAMING.read_value(&mut bytes.as_slice()).unwrap().unwrap();
             assert_eq!(read, receipt);
-        }
-
-        phase a_call_of_a_shell_provider_carries_typed_answers_beside_its_frame_and_never_shows_them;
-        // What a person typed into an ask travels to the shell's provider on the local link, and
-        // no log of the frame shows it.
-        {
-            let typed = shell::Typed(vec![zeroize::Zeroizing::new("hunter2".to_owned())]);
-            let ask = HostFrame::Ask {
-                id: 3,
-                ask: Ask::Action {
-                    channel: Handle(2),
-                    frame: br#"{"version":1}"#.to_vec(),
-                    caller: Box::new(tilo_actions::remote::Caller::local_person("someone").kept()),
-                    typed,
-                },
-            };
-            let bytes = FRAMING.encode_value(&ask).unwrap();
-            let read: HostFrame = FRAMING.read_value(&mut bytes.as_slice()).unwrap().unwrap();
-            assert_eq!(read, ask);
-            let shown = format!("{read:?}");
-            assert!(!shown.contains("hunter2"), "a log shows no typed answer: {shown}");
         }
 
         phase a_context_snapshot_carries_permissions_and_app_names;

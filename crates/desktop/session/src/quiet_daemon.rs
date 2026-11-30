@@ -16,11 +16,13 @@
 )]
 
 use std::collections::HashSet;
+use std::io::{BufRead as _, Write as _};
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use runtime_collab::wire::shell::ShellCall;
-use runtime_collab::wire::{Call, FRAMING, HostFrame, Operation};
+use runtime_collab::wire::shell::{SHELL_ACTIONS, ShellCall, call_of};
+use tilo_actions::InvocationId;
+use tilo_actions::remote::{InvokeArgument, RemoteActionFrame, RemoteActionMessage};
 
 use crate::daemon_fixture::TestDaemon;
 
@@ -38,8 +40,8 @@ pub struct QuietDaemon {
 struct Quiet {
     /// The calls that go unanswered from now on: `None` while every call is answered.
     unanswered: Option<Unanswered>,
-    /// The session's ids of the calls asked while they went unanswered.
-    asked: HashSet<u64>,
+    /// The session's calls asked while they went unanswered.
+    asked: HashSet<InvocationId>,
     /// The daemon's answers to those calls, each as it framed it, in the order it gave them.
     kept: Vec<Vec<u8>>,
     /// How many calls went unanswered in all.
@@ -59,9 +61,9 @@ impl QuietDaemon {
         let state: Arc<Mutex<Quiet>> = Arc::default();
         let to_session = Arc::new(Mutex::new(relay.try_clone().expect("the relay's end")));
 
-        // The session's calls, each passed on to the daemon as it was framed; a call the test
+        // The session's frames, each passed on to the daemon as it was written; a call the test
         // names is noted, so its answer is kept back.
-        let (mut asks, mut asked, noting) = (
+        let (asks, mut asked, noting) = (
             relay,
             to_daemon.try_clone().expect("the daemon's end"),
             Arc::clone(&state),
@@ -69,45 +71,38 @@ impl QuietDaemon {
         std::thread::Builder::new()
             .name("quiet-daemon-asks".into())
             .spawn(move || {
-                while let Ok(Some(frame)) = FRAMING.read(&mut asks) {
-                    if let Ok(call) = tilo_failure::ignored!(
-                        "a frame that does not read as a call is passed on as it came",
-                        wire_frame::decode_value::<Call>(&frame)
-                    ) {
-                        note(&noting, &call);
-                    }
-                    if FRAMING.write(&mut asked, &frame).is_err() {
+                let mut asks = std::io::BufReader::new(asks);
+                let mut line = Vec::new();
+                while matches!(asks.read_until(b'\n', &mut line), Ok(read) if read > 0) {
+                    note(&noting, &line);
+                    if asked.write_all(&line).is_err() {
                         return;
                     }
+                    line.clear();
                 }
             })
             .expect("the relay's thread starts");
 
-        // The daemon's frames, each passed on to the session as it was framed, but for the
+        // The daemon's frames, each passed on to the session as it was written, but for the
         // answers to the calls noted above: those wait for the test.
-        let (mut answers, answering, keeping) =
+        let (answers, answering, keeping) =
             (to_daemon, Arc::clone(&to_session), Arc::clone(&state));
         std::thread::Builder::new()
             .name("quiet-daemon-answers".into())
             .spawn(move || {
-                while let Ok(Some(frame)) = FRAMING.read(&mut answers) {
-                    let answered = match tilo_failure::ignored!(
-                        "a frame that does not read as an answer is passed on as it came",
-                        wire_frame::decode_value::<HostFrame>(&frame)
-                    ) {
-                        Ok(HostFrame::Reply { id, .. }) => Some(id),
-                        _ => None,
-                    };
-                    if answered.is_some_and(|id| keep_back(&keeping, id, &frame)) {
-                        continue;
+                let mut answers = std::io::BufReader::new(answers);
+                let mut line = Vec::new();
+                while matches!(answers.read_until(b'\n', &mut line), Ok(read) if read > 0) {
+                    if !keep_back(&keeping, &line) {
+                        let written = answering
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .write_all(&line);
+                        if written.is_err() {
+                            return;
+                        }
                     }
-                    let written = FRAMING.write(
-                        &mut *answering.lock().unwrap_or_else(PoisonError::into_inner),
-                        &frame,
-                    );
-                    if written.is_err() {
-                        return;
-                    }
+                    line.clear();
                 }
             })
             .expect("the relay's thread starts");
@@ -147,7 +142,7 @@ impl QuietDaemon {
             std::mem::take(&mut quiet.kept)
         };
         for frame in kept {
-            if FRAMING.write(&mut *session, &frame).is_err() {
+            if session.write_all(&frame).is_err() {
                 return;
             }
         }
@@ -158,27 +153,54 @@ impl QuietDaemon {
     }
 }
 
-/// Note `call` as one whose answer is kept back, when the test names it.
-fn note(state: &Mutex<Quiet>, call: &Call) {
-    let mut quiet = state.lock().unwrap_or_else(PoisonError::into_inner);
-    let named = match (&quiet.unanswered, &call.request) {
-        (Some(unanswered), Operation::Shell(shell)) => unanswered(shell),
-        _ => false,
+/// The frame `line` carries, where it reads as one.
+fn frame_of(line: &[u8]) -> Option<RemoteActionFrame> {
+    tilo_failure::ignored!(
+        "a line that does not read as a frame is passed on as it came",
+        RemoteActionFrame::decode(line.strip_suffix(b"\n").unwrap_or(line))
+    )
+    .ok()
+}
+
+/// Note the call `line` asks as one whose answer is kept back, when the test names it.
+fn note(state: &Mutex<Quiet>, line: &[u8]) {
+    let Some(RemoteActionMessage::Invoke(request)) = frame_of(line).map(|frame| frame.message)
+    else {
+        return;
     };
-    if named {
-        quiet.asked.insert(call.id);
+    if request.target.provider != SHELL_ACTIONS {
+        return;
+    }
+    let input = match request.argument {
+        InvokeArgument::Json(input) => input,
+        _ => serde_json::Map::new(),
+    };
+    let Ok(call) = call_of(&request.target.address.action, input) else {
+        return;
+    };
+    let mut quiet = state.lock().unwrap_or_else(PoisonError::into_inner);
+    if quiet
+        .unanswered
+        .as_ref()
+        .is_some_and(|unanswered| unanswered(&call))
+    {
+        quiet.asked.insert(request.invocation);
         quiet.count = quiet.count.saturating_add(1);
     }
 }
 
-/// Keep back `frame`, the daemon's answer to the call `id`, when that call was asked while it went
+/// Keep back `line`, the daemon's answer to a call, when that call was asked while it went
 /// unanswered. Whether it was.
-fn keep_back(state: &Mutex<Quiet>, id: u64, frame: &[u8]) -> bool {
+fn keep_back(state: &Mutex<Quiet>, line: &[u8]) -> bool {
+    let Some(RemoteActionMessage::Receipt(receipt)) = frame_of(line).map(|frame| frame.message)
+    else {
+        return false;
+    };
     let mut quiet = state.lock().unwrap_or_else(PoisonError::into_inner);
-    if !quiet.asked.remove(&id) {
+    if !quiet.asked.remove(&receipt.invocation) {
         return false;
     }
-    quiet.kept.push(frame.to_vec());
+    quiet.kept.push(line.to_vec());
     true
 }
 

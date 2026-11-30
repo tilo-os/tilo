@@ -418,6 +418,8 @@ fn button_in_window(html: &str, words: &str, label: &str) -> Option<u32> {
 struct Computer {
     shell: runtime_collab::ShellClient,
     workspace: String,
+    /// Where the shell's follow of the device's writes read up to.
+    written: std::sync::Mutex<Option<runtime_collab::wire::shell::WritesCursor>>,
 }
 
 impl Computer {
@@ -429,6 +431,7 @@ impl Computer {
         Self {
             shell,
             workspace: workspace.to_owned(),
+            written: std::sync::Mutex::default(),
         }
     }
 
@@ -448,9 +451,7 @@ impl Computer {
         own: &str,
         after: Option<String>,
     ) -> (Option<String>, tilo_workspace_service::styles::StyleList) {
-        use tilo_actions::remote::{
-            ReadAnswer, RemoteActionFrame, RemoteActionMessage, ResourceReadRequest,
-        };
+        use tilo_actions::remote::{ReadAnswer, RemoteActionMessage, ResourceReadRequest};
         let wait_ms = after.is_some().then_some(5_000);
         let message = RemoteActionMessage::ResourceRead {
             correlation: 0,
@@ -465,23 +466,12 @@ impl Computer {
                 answer: ReadAnswer::Reading,
             },
         };
-        let reply = self
-            .shell
-            .call(ShellCall::Action {
-                workspace: None,
-                frame: RemoteActionFrame::new(message).encode().unwrap(),
-                caller: None,
-                pressed: None,
-            })
-            .await
-            .unwrap();
-        let ShellReply::Action(frame) = reply else {
-            panic!("the daemon answers the shell's read: {reply:?}");
-        };
+        let reply = self.shell.act(None, message).await.unwrap();
+        let frame = reply;
         let RemoteActionMessage::ResourceReading {
             result: Ok(readings),
             ..
-        } = RemoteActionFrame::decode(&frame).unwrap().message
+        } = frame
         else {
             panic!("the person's shell reads the device's styles");
         };
@@ -495,12 +485,19 @@ impl Computer {
     /// The documents of `app` in `workspace` the device took a write to since the computer last
     /// asked, as the computer's shell is told of them to merge them.
     async fn writes(&self, workspace: &str, app: &str) -> Vec<String> {
-        match self.shell.call(ShellCall::Writes).await.unwrap() {
-            ShellReply::Writes(Some(written)) => written
-                .into_iter()
-                .filter(|written| written.workspace == workspace && written.app == app)
-                .map(|written| written.record)
-                .collect(),
+        let after = *self.written.lock().unwrap();
+        match self.shell.call(ShellCall::Writes { after }).await.unwrap() {
+            ShellReply::Writes(runtime_collab::wire::shell::WritesPage {
+                writes: Some(written),
+                cursor,
+            }) => {
+                *self.written.lock().unwrap() = Some(cursor);
+                written
+                    .into_iter()
+                    .filter(|written| written.workspace == workspace && written.app == app)
+                    .map(|written| written.record)
+                    .collect()
+            }
             other => panic!("the daemon tells the shell what it wrote: {other:?}"),
         }
     }
@@ -1890,9 +1887,7 @@ async fn shell_document(
     app: &str,
     document: &str,
 ) -> Option<Vec<u8>> {
-    use tilo_actions::remote::{
-        ReadAnswer, RemoteActionFrame, RemoteActionMessage, ResourceReadRequest,
-    };
+    use tilo_actions::remote::{ReadAnswer, RemoteActionMessage, ResourceReadRequest};
     let message = RemoteActionMessage::ResourceRead {
         correlation: 0,
         on_behalf_of: None,
@@ -1906,22 +1901,12 @@ async fn shell_document(
             answer: ReadAnswer::Document,
         },
     };
-    let reply = shell
-        .call(ShellCall::Action {
-            workspace: None,
-            frame: RemoteActionFrame::new(message).encode().unwrap(),
-            caller: None,
-            pressed: None,
-        })
-        .await
-        .unwrap();
-    let ShellReply::Action(frame) = reply else {
-        panic!("the daemon answers the shell's read: {reply:?}");
-    };
+    let reply = shell.act(None, message).await.unwrap();
+    let frame = reply;
     let RemoteActionMessage::ResourceReading {
         result: Ok(readings),
         ..
-    } = RemoteActionFrame::decode(&frame).unwrap().message
+    } = frame
     else {
         return None;
     };

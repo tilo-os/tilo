@@ -190,7 +190,7 @@ const ASKING_SHOWN: usize = 200;
 
 /// The start of `call`, as a wait says what it asked: written no further than it is shown, so a
 /// call that carries a document costs no more than one that does not.
-fn shown(call: &ShellCall) -> String {
+fn shown(call: &impl std::fmt::Debug) -> String {
     use std::fmt::Write as _;
     /// Takes what is written up to [`ASKING_SHOWN`] bytes, and refuses the rest.
     struct Start(String);
@@ -329,6 +329,39 @@ impl DaemonShell {
     pub fn ask_blocking(&self, call: ShellCall) -> Result<ShellReply, String> {
         // What the call asks, for a wait that has to say so: its kind and the start of its fields.
         let asking = shown(&call);
+        self.blocking(&asking, move |inner| async move { inner.ask(call).await })
+    }
+
+    /// [`Self::act`] from a thread that is not the runtime's: what a synchronous reader waits
+    /// with.
+    ///
+    /// # Errors
+    /// As [`Self::act`].
+    pub fn act_blocking(&self, call: ActionCall) -> Result<RemoteActionMessage, String> {
+        let asking = shown(&call);
+        self.blocking(&asking, move |inner| async move { inner.act(call).await })
+    }
+
+    /// Ask the device's one dispatch `call`, a frame as an app's connection carries it, as the
+    /// person: the frame that answers it.
+    ///
+    /// # Errors
+    /// The desktop has no link, the dispatch refused it, or the link ended.
+    pub async fn act(&self, call: ActionCall) -> Result<RemoteActionMessage, String> {
+        let inner = Arc::clone(&self.inner);
+        self.inner
+            .runtime
+            .spawn(async move { inner.act(call).await })
+            .await
+            .map_err(|_| "the daemon's connection stopped before it answered".to_owned())?
+    }
+
+    /// `ask` run on the link's runtime, waited for here, saying `asking` while it waits long.
+    fn blocking<T: Send + 'static, F: Future<Output = Result<T, String>> + Send + 'static>(
+        &self,
+        asking: &str,
+        ask: impl FnOnce(Arc<Inner>) -> F,
+    ) -> Result<T, String> {
         // The thread that carries the link's frames would wait for itself, and every other ask of
         // the desktop's after it: it is refused at once, saying where it was asked from.
         if self.inner.driver.get() == Some(&std::thread::current().id()) {
@@ -345,9 +378,10 @@ impl DaemonShell {
         // held by something else, and the daemon was never asked.
         let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let running = Arc::clone(&ran);
+        let asked = ask(inner);
         self.inner.runtime.spawn(async move {
             running.store(true, std::sync::atomic::Ordering::Release);
-            let _ = answered.send(inner.ask(call).await);
+            let _ = answered.send(asked.await);
         });
         let asked = tilo_clock::now();
         // A thread that waits here waits on the daemon: one that waits long says what it asked
@@ -361,7 +395,7 @@ impl DaemonShell {
                     let waited = tilo_clock::now().saturating_duration_since(asked);
                     if waited >= self.inner.deadline {
                         return Err(unanswered(
-                            &asking,
+                            asking,
                             waited,
                             ran.load(std::sync::atomic::Ordering::Acquire),
                         ));
@@ -433,8 +467,7 @@ impl DaemonShell {
         workspace: Option<&str>,
         message: &RemoteActionMessage,
     ) -> Result<serde_json::Value, String> {
-        let call = action_call(workspace, message)?;
-        action_value(self.ask(call).await?)
+        action_value(self.act(action_call(workspace, message)?).await?)
     }
 
     /// Run `request`, a typed action of a resource of `workspace`, as the person, saying where
@@ -449,12 +482,12 @@ impl DaemonShell {
         request: InvokeRequest,
         pressed: runtime_collab::wire::shell::ShellPress,
     ) -> Result<serde_json::Value, String> {
-        let call = action_call_pressed(
-            workspace,
-            &RemoteActionMessage::Invoke(request),
-            Some(pressed),
-        )?;
-        action_value(self.ask(call).await?)
+        let call = ActionCall {
+            workspace: workspace.map(str::to_owned),
+            message: RemoteActionMessage::Invoke(request),
+            pressed: Some(pressed),
+        };
+        action_value(self.act(call).await?)
     }
 
     /// Run `request`, a typed action of a resource of `workspace`, as the person, and answer its
@@ -470,13 +503,7 @@ impl DaemonShell {
         request: InvokeRequest,
     ) -> Result<tilo_actions::remote::InvocationReceipt, String> {
         let call = action_call(workspace, &RemoteActionMessage::Invoke(request))?;
-        let ShellReply::Action(frame) = self.ask(call).await? else {
-            return Err("the daemon answered something else".to_owned());
-        };
-        let message = RemoteActionFrame::decode(&frame)
-            .map_err(|error| error.to_string())?
-            .message;
-        match message {
+        match self.act(call).await? {
             RemoteActionMessage::Receipt(receipt) => Ok(receipt),
             other => Err(format!("the dispatch answered something else: {other:?}")),
         }
@@ -492,13 +519,7 @@ impl DaemonShell {
         request: InvokeRequest,
     ) -> Result<tilo_actions::remote::InvocationReceipt, String> {
         let call = action_call(workspace, &RemoteActionMessage::Invoke(request))?;
-        let ShellReply::Action(frame) = self.ask_blocking(call)? else {
-            return Err("the daemon answered something else".to_owned());
-        };
-        let message = RemoteActionFrame::decode(&frame)
-            .map_err(|error| error.to_string())?
-            .message;
-        match message {
+        match self.act_blocking(call)? {
             RemoteActionMessage::Receipt(receipt) => Ok(receipt),
             other => Err(format!("the dispatch answered something else: {other:?}")),
         }
@@ -526,13 +547,7 @@ impl DaemonShell {
             seen: None,
         };
         let call = action_call(workspace, &message)?;
-        let ShellReply::Action(frame) = self.ask(call).await? else {
-            return Err("the daemon answered something else".to_owned());
-        };
-        let message = RemoteActionFrame::decode(&frame)
-            .map_err(|error| error.to_string())?
-            .message;
-        match message {
+        match self.act(call).await? {
             RemoteActionMessage::Update { state, .. } => Ok(state),
             other => Err(format!("the dispatch answered something else: {other:?}")),
         }
@@ -567,13 +582,18 @@ impl DaemonShell {
             .map_err(|error| format!("the device's verdicts do not read: {error}"))
     }
 
-    /// The documents the device took a write to since this connection last asked, waited for
-    /// until there is one; `None` when it took more than it kept told.
+    /// The documents the device took a write to after `after`, waited for until there is one,
+    /// and the cursor to read on from; with no cursor, those after the link opened. Their
+    /// writes are `None` when the daemon cannot read on from `after` (it restarted, or took more
+    /// than it keeps told).
     ///
     /// # Errors
     /// As [`Self::ask`].
-    pub async fn next_writes(&self) -> Result<Option<Vec<DocumentWritten>>, String> {
-        match self.ask(ShellCall::Writes).await? {
+    pub async fn next_writes(
+        &self,
+        after: Option<runtime_collab::wire::shell::WritesCursor>,
+    ) -> Result<runtime_collab::wire::shell::WritesPage, String> {
+        match self.ask(ShellCall::Writes { after }).await? {
             ShellReply::Writes(writes) => Ok(writes),
             other => Err(unexpected(&other)),
         }
@@ -600,7 +620,7 @@ async fn serving_presses(
             at: press.at,
         };
         match inner.link.as_ref() {
-            Ok(link) => link.tell(call),
+            Ok(link) => link.tell(&call),
             Err(error) => {
                 tracing::debug!(%error, "the device's daemon was not told of the person's press");
             }
@@ -609,6 +629,33 @@ async fn serving_presses(
 }
 
 impl Inner {
+    async fn act(&self, call: ActionCall) -> Result<RemoteActionMessage, String> {
+        let link = self.link.as_ref().map_err(Clone::clone)?;
+        let mut frame = RemoteActionFrame::new(call.message);
+        frame.workspace = call.workspace;
+        if call.pressed.is_some() {
+            frame = frame.named(tilo_actions::remote::Named {
+                caller: None,
+                pressed: call.pressed,
+                typed: Vec::new(),
+            });
+        }
+        match link.ask_frame(frame).await {
+            Some(Ok(answer)) => Ok(answer),
+            // The link ended under the ask: the session asks its daemon for another, and the ask
+            // fails now saying so rather than waiting on a link that is gone.
+            Some(Err(tilo_actions::remote::ActionCallError::Unanswered)) | None => {
+                Err(reconnecting(&link.link_status()))
+            }
+            Some(Err(tilo_actions::remote::ActionCallError::Unavailable { .. }))
+                if link.link_status() != runtime_collab::ShellLink::Linked =>
+            {
+                Err(reconnecting(&link.link_status()))
+            }
+            Some(Err(error)) => Err(error.to_string()),
+        }
+    }
+
     async fn ask(&self, call: ShellCall) -> Result<ShellReply, String> {
         #[cfg(any(test, feature = "test-support"))]
         holds::wait(&call).await?;
@@ -734,32 +781,35 @@ pub fn unreached(why: &str) -> bool {
     why.contains("reconnecting") || why.contains("is not answering")
 }
 
+/// A frame for the device's one dispatch, asked as the person in `workspace` where it is an
+/// action of one of its resources: what [`DaemonShell::act`] carries.
+#[derive(Clone, Debug)]
+pub struct ActionCall {
+    workspace: Option<String>,
+    message: RemoteActionMessage,
+    /// Where on this shell's screen the person pressed the call, when they did.
+    pressed: Option<runtime_collab::wire::shell::ShellPress>,
+}
+
 /// `message` as the shell link carries it, in `workspace` where it is one of its resources': the
-/// call a thread that cannot await asks the daemon with ([`DaemonShell::ask_blocking`]), and the
+/// call a thread that cannot await asks the daemon with ([`DaemonShell::act_blocking`]), and the
 /// async calls build for themselves.
 ///
 /// # Errors
-/// The message does not encode.
+/// None: a frame always goes as it is. Kept fallible for the callers that build one beside other
+/// fallible steps.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "every caller asks it beside the reads and writes that may fail"
+)]
 pub fn action_call(
     workspace: Option<&str>,
     message: &RemoteActionMessage,
-) -> Result<ShellCall, String> {
-    action_call_pressed(workspace, message, None)
-}
-
-/// [`action_call`] with the window the person pressed the call in, where they did.
-fn action_call_pressed(
-    workspace: Option<&str>,
-    message: &RemoteActionMessage,
-    pressed: Option<runtime_collab::wire::shell::ShellPress>,
-) -> Result<ShellCall, String> {
-    Ok(ShellCall::Action {
+) -> Result<ActionCall, String> {
+    Ok(ActionCall {
         workspace: workspace.map(str::to_owned),
-        frame: RemoteActionFrame::new(message.clone())
-            .encode()
-            .map_err(|error| format!("a call does not encode: {error}"))?,
-        caller: None,
-        pressed,
+        message: message.clone(),
+        pressed: None,
     })
 }
 
@@ -768,14 +818,8 @@ fn action_call_pressed(
 /// and what [`DaemonShell::dispatch`] and the calls on it answer is the value itself.
 ///
 /// # Errors
-/// The reply carries no action, its answer does not read, or the action did not settle.
-pub fn action_value(reply: ShellReply) -> Result<serde_json::Value, String> {
-    let ShellReply::Action(frame) = reply else {
-        return Err(unexpected(&reply));
-    };
-    let message = RemoteActionFrame::decode(&frame)
-        .map_err(|error| format!("the dispatch's answer does not read: {error}"))?
-        .message;
+/// The answer does not read, or the action did not settle.
+pub fn action_value(message: RemoteActionMessage) -> Result<serde_json::Value, String> {
     match message {
         RemoteActionMessage::ResourceReading { result, .. } => {
             serde_json::from_str(&result.map_err(|error| error.to_string())?)
@@ -799,7 +843,7 @@ pub fn action_value(reply: ShellReply) -> Result<serde_json::Value, String> {
 ///
 /// # Errors
 /// The message does not encode.
-pub fn read_call(read: ResourceReadRequest) -> Result<ShellCall, String> {
+pub fn read_call(read: ResourceReadRequest) -> Result<ActionCall, String> {
     action_call(None, &read_message(read))
 }
 
@@ -908,7 +952,7 @@ impl DeviceDocuments for DaemonDocuments {
         // A read answers the document whole, whatever the reader holds of it already.
         let _ = since;
         let call = read_call(whole(workspace, app, resource))?;
-        document_read(&action_value(self.0.ask_blocking(call)?)?)
+        document_read(&action_value(self.0.act_blocking(call)?)?)
     }
 
     fn readable(&self, workspace: &str, app: &str, resource: &str) -> bool {
@@ -931,7 +975,7 @@ impl DeviceDocuments for DaemonDocuments {
         let mut listed = tilo_actions::remote::ListedResource::read_listing(
             workspace,
             "",
-            &action_value(self.0.ask_blocking(call)?)?,
+            &action_value(self.0.act_blocking(call)?)?,
         );
         listed.retain(|listed| {
             ![
@@ -1250,24 +1294,33 @@ impl DaemonWritesFeed {
         let shell = shell.clone();
         let kept = std::sync::Arc::downgrade(&feed.kept);
         shell.inner.runtime.clone().spawn(async move {
+            // Where the follow read up to: asked on from there on every link, so a link that ended
+            // and came back to the same daemon misses no write, and one to a daemon that restarted
+            // reads everything again.
+            let mut after = None;
             loop {
-                let answer = shell.next_writes().await;
+                let answer = shell.next_writes(after).await;
                 // Nobody follows the writes any more, and nobody can start to.
                 if told.receiver_count() == 0 && kept.strong_count() == 0 {
                     return;
                 }
                 match answer {
-                    Ok(Some(writes)) => {
-                        for write in writes {
-                            let _ = told.send(write);
+                    Ok(page) => {
+                        match page.writes {
+                            // The first answer only says where the follow starts.
+                            Some(writes) => {
+                                for write in writes {
+                                    let _ = told.send(write);
+                                }
+                            }
+                            None => behind(&told),
                         }
+                        after = Some(page.cursor);
                     }
-                    Ok(None) => behind(&told),
-                    // Whatever the daemon took while it did not answer is missed here too.
+                    // Asked again from where it read up to once the daemon answers.
                     Err(error) => {
                         tracing::warn!(%error, "the device's writes are not followed now");
                         tokio::time::sleep(ASK_AGAIN).await;
-                        behind(&told);
                     }
                 }
             }

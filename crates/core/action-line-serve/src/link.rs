@@ -30,7 +30,7 @@ use rustix::net::{
 use tilo_action_line::LineClient;
 use tilo_actions::outcome::{ActionOutput, InvocationId};
 use tilo_actions::remote::{
-    ActionCallError, ActionProvider, Caller, Completer, HostedContentPuts,
+    ActionCallError, ActionProvider, Caller, Completer,
     MAX_REMOTE_ACTION_FRAME_BYTES, Pending, ReceiptStatus, RemoteActionFrame, RemoteActionMessage,
     UpdateMark, pending, refuse,
 };
@@ -48,6 +48,10 @@ pub const MAX_HANDED: usize = 256;
 /// caller it is asked as, decided per frame.
 pub type Tree<H> =
     Box<dyn FnMut(&RemoteActionFrame) -> Result<(H, Caller), ActionCallError> + Send>;
+
+/// What answers each frame the other end asks on a link served whole ([`Link::answering`]): the
+/// message that answers it, once it does.
+pub type Answers = Arc<dyn Fn(RemoteActionFrame) -> Pending<RemoteActionMessage> + Send + Sync>;
 
 /// One end of a connection that asks and answers ([`self`]). Cheap to clone: every clone is the
 /// same end, and the connection closes once [`Link::end`] is called or the other end leaves.
@@ -107,16 +111,184 @@ struct Received {
     held: std::collections::BTreeMap<u32, OwnedFd>,
 }
 
+/// The calls one end of a link took ([`Link::open`]): who made each, so a look at it or its stop
+/// is answered as that caller, and which still run, cancelled once the link ends.
+struct Calls<H> {
+    made: Mutex<std::collections::HashMap<InvocationId, (H, Caller)>>,
+    order: Mutex<VecDeque<InvocationId>>,
+    running: Mutex<std::collections::HashSet<InvocationId>>,
+}
+
+impl<H> Default for Calls<H> {
+    fn default() -> Self {
+        Self {
+            made: Mutex::default(),
+            order: Mutex::default(),
+            running: Mutex::default(),
+        }
+    }
+}
+
+/// How many calls one end of a link remembers taking: a look at one further behind is answered
+/// as a call it knows nothing of.
+const CALLS_KEPT: usize = 1024;
+
+impl<H: ActionProvider + Clone + Send + Sync + 'static> Calls<H> {
+    fn answer(
+        self: &Arc<Self>,
+        tree: &Mutex<Tree<H>>,
+        frame: RemoteActionFrame,
+    ) -> Pending<RemoteActionMessage> {
+        let followed = match &frame.message {
+            RemoteActionMessage::Observe { invocation, .. }
+            | RemoteActionMessage::Cancel { invocation } => Some(*invocation),
+            _ => None,
+        };
+        let served = match followed {
+            Some(invocation) => self
+                .made
+                .lock_recover()
+                .get(&invocation)
+                .cloned()
+                .ok_or(ActionCallError::UnknownInvocation),
+            None => (tree.lock_recover())(&frame),
+        };
+        let (provider, caller) = match served {
+            Ok(served) => served,
+            Err(refusal) => return refused(&frame.message, refusal),
+        };
+        let invoked = match &frame.message {
+            RemoteActionMessage::Invoke(request) => Some(request.invocation),
+            _ => None,
+        };
+        if let Some(invocation) = invoked {
+            self.took(invocation, (provider.clone(), caller.clone()));
+        }
+        let message = frame.message;
+        let unanswered = refuse(&message, ActionCallError::Unanswered);
+        let Some(answer) = tilo_action_calls::serve(&provider, &caller, message) else {
+            return match unanswered {
+                Some(unanswered) => Pending::ready(unanswered),
+                None => pending().1,
+            };
+        };
+        let Some(invocation) = invoked else {
+            return answer;
+        };
+        let calls = Arc::clone(self);
+        answer.map(move |answer| {
+            if let RemoteActionMessage::Receipt(receipt) = &answer
+                && receipt.status.is_terminal()
+            {
+                calls.running.lock_recover().remove(&invocation);
+            }
+            answer
+        })
+    }
+
+    fn took(&self, invocation: InvocationId, served: (H, Caller)) {
+        self.running.lock_recover().insert(invocation);
+        if self.made.lock_recover().insert(invocation, served).is_some() {
+            return;
+        }
+        let mut order = self.order.lock_recover();
+        order.push_back(invocation);
+        while order.len() > CALLS_KEPT {
+            if let Some(oldest) = order.pop_front() {
+                self.made.lock_recover().remove(&oldest);
+                self.running.lock_recover().remove(&oldest);
+            }
+        }
+    }
+
+    /// The link ended: each call still running is cancelled, as the caller that made it.
+    fn cancel_running(&self) {
+        let running: Vec<InvocationId> = self.running.lock_recover().drain().collect();
+        for invocation in running {
+            let made = self.made.lock_recover().get(&invocation).cloned();
+            if let Some((provider, caller)) = made {
+                let _cancelling = provider.cancel(&caller, &invocation);
+            }
+        }
+    }
+}
+
+/// `message` refused with `refusal`, or never answered when it asks nothing.
+fn refused(message: &RemoteActionMessage, refusal: ActionCallError) -> Pending<RemoteActionMessage> {
+    match refuse(message, refusal) {
+        Some(answer) => Pending::ready(answer),
+        None => pending().1,
+    }
+}
+
 impl Link {
     /// Open `stream` as one end of a link: its frames that ask are answered as `tree` decides,
-    /// its uploads kept in `uploads`, and [`Self::client`] asks the other end.
+    /// each as its answer comes, so a call that takes long holds up no frame after it, and
+    /// [`Self::client`] asks the other end. A look at a call or its stop is answered as the caller
+    /// that made it, and a call still running when the link ends is cancelled.
     ///
     /// # Errors
     /// The stream cannot be cloned, or no thread could be started to carry it.
     pub fn open<H: ActionProvider + Clone + Send + Sync + 'static>(
         stream: UnixStream,
         tree: Tree<H>,
-        uploads: HostedContentPuts,
+    ) -> io::Result<Self> {
+        let calls = Arc::new(Calls::<H>::default());
+        let ended = Arc::clone(&calls);
+        let tree = Mutex::new(tree);
+        Self::answering(
+            stream,
+            Arc::new(move |frame: RemoteActionFrame| calls.answer(&tree, frame)),
+            Box::new(move || ended.cancel_running()),
+        )
+    }
+
+    /// Open `stream` as one end of a link whose frames that ask are each answered by `answers`,
+    /// which decides itself who asks and what answers: the end that serves the other one whole
+    /// rather than as providers. `ended` is told once the link ended, after the last frame.
+    ///
+    /// # Errors
+    /// The stream cannot be cloned, or no thread could be started to carry it.
+    pub fn answering(
+        stream: UnixStream,
+        answers: Answers,
+        ended: Box<dyn FnOnce() + Send>,
+    ) -> io::Result<Self> {
+        Self::serving(stream, move |lines, writer| {
+            let outbound = Arc::clone(&writer.outbound);
+            let mut lines = io::BufReader::new(lines);
+            let mut line = Vec::new();
+            loop {
+                line.clear();
+                match io::BufRead::read_until(&mut lines, b'\n', &mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                let bytes = line.strip_suffix(b"\n").unwrap_or(&line);
+                let frame = match RemoteActionFrame::decode(bytes) {
+                    Ok(frame) => frame,
+                    Err(error) => {
+                        write_answer(
+                            &outbound,
+                            tilo_action_line::line_refusal("parse_error", &error.to_string()),
+                        );
+                        continue;
+                    }
+                };
+                let outbound = Arc::clone(&outbound);
+                answers(frame).then(move |answer| {
+                    if let Some(answer) = answer {
+                        write_answer(&outbound, tilo_action_line::frame_line(answer));
+                    }
+                });
+            }
+            ended();
+        })
+    }
+
+    fn serving(
+        stream: UnixStream,
+        serve: impl FnOnce(Lines, Writer) + Send + 'static,
     ) -> io::Result<Self> {
         stream.set_nonblocking(false)?;
         let outbound = Arc::new(Outbound {
@@ -132,18 +304,7 @@ impl Link {
         let writer = Writer::new(Arc::clone(&outbound));
         std::thread::Builder::new()
             .name("tilo-link-serve".into())
-            .spawn(move || {
-                let mut tree = tree;
-                crate::serve_lines_with(
-                    |frame| tree(frame),
-                    &uploads,
-                    None,
-                    io::BufReader::new(Lines::new(serve_lines)),
-                    writer,
-                    None,
-                    None,
-                );
-            })?;
+            .spawn(move || serve(Lines::new(serve_lines), writer))?;
         let routed = (Arc::clone(&received), Arc::clone(&ended));
         let reading = stream;
         let shut = outbound.socket.try_clone()?;
@@ -492,6 +653,14 @@ impl Write for Writer {
         }
         send_all(&self.outbound.socket, &bytes, &mut queue.fds)
     }
+}
+
+/// Write `line`, an answer, whole on the link, with the descriptors handed before it.
+fn write_answer(outbound: &Arc<Outbound>, line: String) {
+    let mut writer = Writer::new(Arc::clone(outbound));
+    let mut line = line.into_bytes();
+    line.push(b'\n');
+    let _ = writer.write_all(&line).and_then(|()| writer.flush());
 }
 
 /// Write all of `bytes`, the first piece carrying `fds` (at most one batch of them).

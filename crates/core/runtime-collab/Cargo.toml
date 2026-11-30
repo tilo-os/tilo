@@ -26,6 +26,9 @@ client = ["dep:runtime-portal", "dep:tokio", "dep:ed25519-dalek", "wire-frame/to
 # An app's settings calls answered from a `settings_store::SettingsSource`, for
 # the hosts that hand one to each app.
 settings-host = ["client", "dep:settings-store"]
+# The person's shell's one connection to its daemon (`ShellClient`): the desktop's, never an app's,
+# so the app runtime carries none of it.
+shell = ["client", "dep:tilo-action-line", "dep:tilo-action-line-serve"]
 # Explicit root-only kernel/certificate qualification fixtures.
 native-retained-qualification = ["client"]
 
@@ -76,6 +79,8 @@ postcard = { workspace = true, features = ["use-std"] }
 wire-frame = { package = "tilo-wire-frame", version = "0.1.0", path = "../../platform/wire-frame", features = ["postcard", "serde_json"] }
 
 [dev-dependencies]
+# The shell link's tests stand a daemon's end of it up themselves.
+tilo-runtime-collab = { path = ".", features = ["shell"] }
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "net", "io-util", "macros", "sync", "time"] }
 # What a provider the shell serves answers with, as a serving process passes it in.
 tilo-action-calls = { path = "../action-calls", features = ["answer-reads"] }
@@ -98,6 +103,10 @@ rustix = { workspace = true }
 # The daemon's native socket, reached at its path whatever its length: where the shell asks
 # for its link and hands the device's processes an instance.
 tilo-socket = { version = "0.1.0", path = "../../platform/tilo-socket" }
+# The shell's one connection to its daemon: actions asked and answered both ways on it, with the
+# descriptors its calls name.
+tilo-action-line = { version = "0.1.0", path = "../action-line", optional = true }
+tilo-action-line-serve = { version = "0.1.0", path = "../action-line-serve", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true

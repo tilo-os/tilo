@@ -2326,6 +2326,41 @@ pub struct RemoteActionFrame {
     /// transport only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub press_control: Option<asked::PressRect>,
+    /// What the asking end says of who asks, on a link whose answering end takes its word for it
+    /// ([`Named`]): the desktop's link to its daemon, either way. Every other transport answers
+    /// a frame that names one as it would one that does not, since it decides who asks itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub named: Option<Box<Named>>,
+}
+
+/// Who asks a frame on the desktop's link to its daemon, as the asking end says: the daemon names
+/// the caller it admitted a call of the desktop's provider for and what its person typed answering
+/// that call's record; the desktop names the app or agent acting for its person that a call is
+/// for, and where on its screen the person pressed it. The link was made for one desktop by its
+/// daemon, which is why either end takes the other's word here, and only here.
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Named {
+    /// The caller, where it is not the person the link was made for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub caller: Option<Box<KeptCaller>>,
+    /// Where on the desktop's screen the person pressed the call, when they did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pressed: Option<asked::ShellPress>,
+    /// What the person typed answering the call's record, wiped when dropped and never printed:
+    /// it goes back into the approval it answers, on this device alone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub typed: Vec<zeroize::Zeroizing<String>>,
+}
+
+impl std::fmt::Debug for Named {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Named")
+            .field("caller", &self.caller)
+            .field("pressed", &self.pressed)
+            .field("typed", &format_args!("{} withheld", self.typed.len()))
+            .finish()
+    }
 }
 
 /// Why bytes are not a usable [`RemoteActionFrame`].
@@ -2349,7 +2384,15 @@ impl RemoteActionFrame {
             workspace: None,
             press: None,
             press_control: None,
+            named: None,
         }
+    }
+
+    /// The same request, saying who asks it ([`Named`]); nothing said for an empty one.
+    #[must_use]
+    pub fn named(mut self, named: Named) -> Self {
+        self.named = (named != Named::default()).then(|| Box::new(named));
+        self
     }
 
     /// The same request, asked by the person's press the compositor issued `serial` with, and

@@ -7,32 +7,24 @@
 //! daemon's own socket. A shell whose link ended asks for another for the same seat, proved by
 //! the account and process the kernel names and the link the daemon admitted before, so a daemon
 //! restart leaves no dead desktop. A process the daemon admitted no link for, whatever account it
-//! runs as, is not the shell. A shell connection asks six things of the daemon:
+//! runs as, is not the shell.
 //!
-//! - the documents of the workspaces the device holds, read for the device itself and written as
-//!   it: [`ShellCall`] carries what the device's document service and
-//!   `DeviceWrites` ask, and the daemon signs and seals each write with the device's key, so the
-//!   shell holds no key of any workspace;
-//! - any action, as the person, as a `tilo_actions::remote::RemoteActionFrame` the daemon's one
-//!   dispatch answers ([`ShellCall::Action`]), the frame an app's connection carries
-//!   (`Service::RemoteAction`): a workspace's key access and membership and the host's own
-//!   operations among them, answered from a workspace the daemon keeps and forwarded to the
-//!   workspace's keeping device over tilo-actions/1 otherwise;
-//! - the device's tilolang processes, to which the shell hands each of its windows' instances
-//!   ([`ShellCall::Processes`]);
-//! - the links of the workspaces' live sessions, which the daemon carries into the relay it runs
-//!   or on to another device's: each a connection the shell hands over ([`HandedTo::Live`]);
-//! - the person's own programs' connections to Tilo's API, which the shell takes at the socket
-//!   they have always reached in the login's private directory and the daemon serves as the
-//!   person ([`HandedTo::Api`]);
-//! - how each workspace stands (its people, its policy, its hosts and what this device may do
-//!   there): resources the daemon publishes and the shell watches on the same connection
-//!   ([`super::Operation::Services`], [`super::Operation::Watch`]).
+//! The link is the action wire both ways (`tilo_action_line_serve::link`): each end calls the
+//! providers the other serves with the frames an app's connection carries, and descriptors travel
+//! on it beside them. The shell asks:
+//!
+//! - the daemon's own actions of the shell ([`SHELL_ACTIONS`]), each one [`ShellCall`] kind
+//!   answered with its [`ShellReply`] ([`action_of`], [`call_of`]): the documents of the
+//!   workspaces the device holds, read for the device itself and written as it (the daemon signs
+//!   and seals each write with the device's key, so the shell holds no key of any workspace), the
+//!   device's tilolang processes ([`ShellCall::Processes`]), the connections it hands over
+//!   ([`HandedTo`]), its launches, and how each workspace stands ([`ShellCall::Standing`]);
+//! - any other action, as the person or as the app or agent acting for them it names
+//!   (`tilo_actions::remote::Named`): the device's one dispatch answers it, a workspace's key
+//!   access and membership and the host's own operations among them.
 //!
 //! The other way, the shell serves providers on the daemon's dispatch ([`ShellCall::Provide`]):
-//! a call of one reaches the shell as [`super::Ask::Action`] on the handle its registration was
-//! answered with, carrying the same frames, and the registration goes when the shell closes that
-//! handle or its link.
+//! the daemon calls one on the same link, naming the caller it admitted the call for.
 
 use serde::{Deserialize, Serialize};
 
@@ -463,25 +455,7 @@ pub const SHELL_SURFACES: u64 = u64::MAX;
 /// the person pressed wherever the shell is (`so.tilo.shell`'s `asked_over_shell` reads it).
 pub const SHELL_SCREEN: &str = "screen";
 
-/// Where on the shell's screen the person pressed an action: the window's tab key and the
-/// resource the action is on, as the shell names them. Only the window key and the resource
-/// travel: the daemon fills the device with itself and the app with the action's own, so a shell
-/// cannot claim another app's window or another device.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ShellPress {
-    /// The window's tab key, as the session publishes it (`device.Window.key`), or
-    /// [`SHELL_SCREEN`] for the shell's own surfaces.
-    pub instance: String,
-    /// The resource the action acts on.
-    pub resource: String,
-    /// Where in that window the person pressed, in the window's logical pixels, as the shell
-    /// drew the control: what the question stands at. `None` where the shell knows no point.
-    /// Always written: the link's encoding is positional.
-    pub at: Option<tilo_actions::remote::asked::PressPoint>,
-    /// The control the press answered, where the shell knew it: the question stands beside it,
-    /// never over it. Always written: the link's encoding is positional.
-    pub control: Option<tilo_actions::remote::asked::PressRect>,
-}
+pub use tilo_actions::remote::asked::ShellPress;
 
 /// What a shell asks of the device's documents and actions.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -511,23 +485,6 @@ pub enum ShellCall {
         workspace: String,
         documents: Vec<(String, String)>,
     },
-    /// A `tilo_actions::remote::RemoteActionFrame` request the shell makes as its person, answered
-    /// by the daemon's dispatch as [`ShellReply::Action`]: a call in `workspace`, or, in none, one
-    /// of the person's workspace list, of a workspace's key access and membership
-    /// (`RemoteActionTarget::workspace_governance`) or of the host's own operations. With
-    /// `caller`, the request is that caller's, an app or an agent acting for the person, and the
-    /// daemon decides it as that caller.
-    Action {
-        workspace: Option<String>,
-        frame: Vec<u8>,
-        /// Boxed: who a call is for is large, and every call carrying one would be as large.
-        caller: Option<Box<tilo_actions::remote::KeptCaller>>,
-        /// Where on this shell's screen the person pressed the call, when they did: what the
-        /// daemon keeps as the question's `pressed`. Only the shell connection may set it; any
-        /// other connection that sends one is refused whole.
-        #[serde(default)]
-        pressed: Option<ShellPress>,
-    },
     /// The person pressed in `window` on this shell's screen, delivered with the input serial
     /// `serial` the compositor issued to that window while it had focus and did not send
     /// elsewhere: what lets a call an app's window makes that names `serial` run as the person,
@@ -543,9 +500,24 @@ pub enum ShellCall {
         /// the call it proves raises stands. Always written: the wire reads by position.
         at: Option<tilo_actions::remote::asked::PressPoint>,
     },
-    /// The documents the device took a write to since this connection last asked, waited for
-    /// until there is one: the device's own writes, its apps' and every other device's alike.
-    Writes,
+    /// The documents the device took a write to after `after`, the cursor an earlier answer
+    /// gave, waited for until there is one: the device's own writes, its apps' and every other
+    /// device's alike. With no cursor, the writes after the link opened.
+    Writes { after: Option<WritesCursor> },
+    /// How the workspaces stand: the reading of `resource`, one of
+    /// `tilo_peer_state::workspace_view`'s, once it stands elsewhere than `after` (at once with
+    /// none), waiting at most `wait_ms`.
+    Standing {
+        resource: String,
+        after: Option<StandingAt>,
+        wait_ms: u32,
+    },
+    /// Invoke `action` of `resource`, one of the standing's resources, with `arguments`.
+    StandingInvoke {
+        resource: String,
+        action: String,
+        arguments: serde_json::Map<String, serde_json::Value>,
+    },
     /// Run a resource store command (`collab_types::store::wire::Command` JSON) on `app`'s
     /// resources in `workspace`, as the device's person: what an app the shell runs in its own
     /// process reads and writes its resources with.
@@ -577,14 +549,18 @@ pub enum ShellCall {
         resource: String,
         certificate: String,
     },
-    /// Serve `provider` on the device's dispatch from now on, offering what `catalogue` lists
-    /// (a `tilo_actions::remote::CataloguePage` as JSON): answered with the handle each call of it
-    /// arrives on ([`ShellReply::Providing`], [`super::Ask::Action`]). Only a provider of the
-    /// shell's own ([`serves`]) that nothing else serves. Asked again for a provider it serves
-    /// already, the shell's catalogue of it is what `catalogue` lists from then on. It goes when
-    /// the shell closes the handle ([`super::Operation::Close`]) or its link, and a call it had not
-    /// answered fails.
-    Provide { provider: String, catalogue: String },
+    /// Serve `provider` on the device's dispatch from now on, offering what `catalogue` lists:
+    /// each call of it reaches the shell on its link. Only a provider of the shell's own
+    /// ([`serves`]) that nothing else serves. Asked again for a provider it serves already, the
+    /// shell's catalogue of it is what `catalogue` lists from then on. It goes when the shell
+    /// withdraws it ([`ShellCall::Withdraw`]) or its link ends, and a call it had not answered
+    /// fails.
+    Provide {
+        provider: String,
+        catalogue: tilo_actions::remote::CataloguePage,
+    },
+    /// Serve `provider` no more: the dispatch finds no such provider from now on.
+    Withdraw { provider: String },
     /// Admit one hand-over to the device's tilolang processes: answered with the daemon's native
     /// socket and the one-use secret the hand-over is made with there ([`SHELL_PROCESSES`]).
     Processes,
@@ -971,12 +947,12 @@ pub enum ShellReply {
     /// refused one. `None` when the workspace has no serving device to ask: one the device keeps
     /// itself.
     Served(Option<Result<(), String>>),
-    /// The `tilo_actions::remote::RemoteActionFrame` answering a [`ShellCall::Action`].
-    Action(Vec<u8>),
-    /// A [`ShellCall::Writes`]: each document written, as its workspace, app and record (`""` for
-    /// the app's primary). `None` when the device took more than it kept told, so the shell reads
-    /// everything it follows again.
-    Writes(Option<Vec<DocumentWritten>>),
+    /// A [`ShellCall::Writes`].
+    Writes(WritesPage),
+    /// A [`ShellCall::Standing`].
+    Standing(StandingReading),
+    /// A [`ShellCall::StandingInvoke`]: what the action did.
+    StandingInvoked(super::Receipt),
     /// A [`ShellCall::Press`]: the press is recorded, and proves one call.
     Pressed,
     /// A [`ShellCall::Say`]: the daemon says it from now on.
@@ -995,8 +971,8 @@ pub enum ShellReply {
     Receipted(Result<(), String>),
     /// A [`ShellCall::Authorizes`]: allowed, or why not.
     Authorized(Result<(), String>),
-    /// A [`ShellCall::Provide`]: the handle the provider's calls arrive on.
-    Providing(super::Handle),
+    /// A [`ShellCall::Provide`] or a [`ShellCall::Withdraw`]: done.
+    Providing,
     /// A [`ShellCall::Processes`]: the daemon's native socket the hand-over is made on
     /// ([`SHELL_PROCESSES`]), and the secret it is made with.
     Processes {
@@ -1044,4 +1020,259 @@ pub struct DocumentWritten {
     pub app: String,
     /// The record's id on the wire, `""` for the app's primary.
     pub record: String,
+}
+
+/// How far a follower of the device's writes read: how many writes it was told of, as the daemon
+/// that told it counts them. A daemon that restarted counts anew (another `epoch`), and a
+/// follower whose cursor it cannot read on from is told to read everything again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WritesCursor {
+    /// Which daemon counted: a new one for each start of it.
+    pub epoch: u64,
+    /// How many writes the follower was told of.
+    pub told: u64,
+}
+
+/// What a [`ShellCall::Writes`] answers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WritesPage {
+    /// Each document written after the cursor, oldest first. `None` when the daemon cannot say
+    /// what was written after it (it restarted, or more was written than it keeps), so the
+    /// follower reads everything it follows again: nothing written is ever missed.
+    pub writes: Option<Vec<DocumentWritten>>,
+    /// The cursor to follow on from.
+    pub cursor: WritesCursor,
+}
+
+/// Where one of the standing's resources stands, as the daemon that read it counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StandingAt {
+    /// Which daemon read it: a new one for each start of it.
+    pub epoch: u64,
+    /// The revision of the daemon's published resources it was read at.
+    pub revision: u64,
+}
+
+/// What a [`ShellCall::Standing`] answers: the reading as JSON, `None` when nothing publishes
+/// the resource, and where it stands.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StandingReading {
+    pub at: StandingAt,
+    pub reading: Option<String>,
+}
+
+/// The provider the daemon serves the shell's own actions under, one per [`ShellCall`] kind.
+pub const SHELL_ACTIONS: &str = "device.shell";
+
+/// The action of [`SHELL_ACTIONS`] that asks `call`, and its input.
+///
+/// # Errors
+/// The call does not encode.
+pub fn action_of(
+    call: &ShellCall,
+) -> Result<(String, serde_json::Map<String, serde_json::Value>), String> {
+    let (kind, input) = match serde_json::to_value(call).map_err(|error| error.to_string())? {
+        serde_json::Value::String(kind) => (kind, serde_json::Map::new()),
+        serde_json::Value::Object(tagged) if tagged.len() == 1 => {
+            let Some((kind, input)) = tagged.into_iter().next() else {
+                return Err("a shell call names its kind".to_owned());
+            };
+            match input {
+                serde_json::Value::Object(input) => (kind, input),
+                other => (
+                    kind,
+                    serde_json::Map::from_iter([("value".to_owned(), other)]),
+                ),
+            }
+        }
+        other => return Err(format!("a shell call encodes as {other}")),
+    };
+    Ok((kebab(&kind), input))
+}
+
+/// The [`ShellCall`] `action` of [`SHELL_ACTIONS`] asks with `input`.
+///
+/// # Errors
+/// No shell call is that action, or the input is not its.
+pub fn call_of(
+    action: &str,
+    input: serde_json::Map<String, serde_json::Value>,
+) -> Result<ShellCall, String> {
+    let kind = camel(action);
+    let tagged = if input.is_empty() {
+        serde_json::Value::String(kind.clone())
+    } else {
+        match input.get("value") {
+            Some(value) if input.len() == 1 => serde_json::Value::Object(
+                serde_json::Map::from_iter([(kind.clone(), value.clone())]),
+            ),
+            _ => serde_json::Value::Object(serde_json::Map::from_iter([(
+                kind.clone(),
+                serde_json::Value::Object(input.clone()),
+            )])),
+        }
+    };
+    serde_json::from_value(tagged)
+        .or_else(|_| {
+            serde_json::from_value(serde_json::Value::Object(serde_json::Map::from_iter([(
+                kind,
+                serde_json::Value::Object(input),
+            )])))
+        })
+        .map_err(|error| format!("{action} is no call of the shell's: {error}"))
+}
+
+/// Every action of [`SHELL_ACTIONS`], by name, with what it does: the catalogue the daemon lists.
+pub const SHELL_ACTION_NAMES: &[(&str, &str)] = &[
+    ("readable", "Whether a record of a workspace reads now"),
+    ("workspaces", "The workspaces this device holds"),
+    (
+        "write",
+        "Write changes to a record, signed and sealed as this device",
+    ),
+    (
+        "served",
+        "Wait until the serving device holds this device's writes",
+    ),
+    ("press", "Record the person's press in a window"),
+    ("writes", "The documents written after a cursor"),
+    ("standing", "How a workspace stands"),
+    (
+        "standing-invoke",
+        "Invoke an action of how a workspace stands",
+    ),
+    (
+        "resources",
+        "Run a record command of an app the shell runs itself",
+    ),
+    (
+        "vault",
+        "Keep or release an account's sign-in in a workspace's vault",
+    ),
+    ("vouch", "Hand the daemon a connection to serve"),
+    ("receipt", "Record the receipt of an effect"),
+    (
+        "keeps-receipts",
+        "Whether this device records receipts in a workspace",
+    ),
+    ("authorizes", "Whether a device may read a record"),
+    (
+        "provide",
+        "Serve a provider of the shell's on the device's dispatch",
+    ),
+    ("withdraw", "Serve a provider of the shell's no more"),
+    (
+        "processes",
+        "Admit one hand-over to the device's tilolang processes",
+    ),
+    ("say", "What the person says of themselves in a workspace"),
+    ("join", "Join a call"),
+    ("leave", "Leave a call"),
+    ("member-changes", "Every change of a workspace's members"),
+    ("agent-key", "The key of an agent the person admitted"),
+    ("launch", "Launch an app as the person"),
+    (
+        "orders",
+        "The launches the daemon ordered this shell to start",
+    ),
+    ("started", "The process of an ordered launch started"),
+    ("launch-event", "What became of a launch"),
+    ("adopt", "Bind a process to a launch"),
+    ("agent", "One request of an agent the device runs"),
+    (
+        "dispatch-state",
+        "The device's dispatch of the person's calls, as a counter",
+    ),
+];
+
+/// The daemon's answer `reply`, as the output value of the action that asked it.
+///
+/// # Errors
+/// The reply does not encode.
+pub fn reply_value(reply: &ShellReply) -> Result<serde_json::Value, String> {
+    serde_json::to_value(reply).map_err(|error| error.to_string())
+}
+
+/// The [`ShellReply`] an action of [`SHELL_ACTIONS`] answered as `value`.
+///
+/// # Errors
+/// The value is no reply.
+pub fn reply_of(value: serde_json::Value) -> Result<ShellReply, String> {
+    serde_json::from_value(value)
+        .map_err(|error| format!("the daemon's answer does not read: {error}"))
+}
+
+/// `UpperCamel` as `kebab-case`.
+fn kebab(kind: &str) -> String {
+    let mut kebab = String::with_capacity(kind.len().saturating_add(4));
+    for (at, letter) in kind.chars().enumerate() {
+        if letter.is_ascii_uppercase() {
+            if at > 0 {
+                kebab.push('-');
+            }
+            kebab.push(letter.to_ascii_lowercase());
+        } else {
+            kebab.push(letter);
+        }
+    }
+    kebab
+}
+
+/// `kebab-case` as `UpperCamel`.
+fn camel(action: &str) -> String {
+    action
+        .split('-')
+        .map(|word| {
+            let mut letters = word.chars();
+            letters.next().map_or_else(String::new, |first| {
+                first.to_ascii_uppercase().to_string() + letters.as_str()
+            })
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod actions_tests {
+    use super::*;
+
+    /// Every kind of call is one action of the shell's, by the name the catalogue lists, and
+    /// reads back as the call it was.
+    #[test]
+    fn each_call_is_an_action_and_back() {
+        let calls = [
+            ShellCall::Workspaces,
+            ShellCall::Orders,
+            ShellCall::Writes { after: None },
+            ShellCall::MemberChanges {
+                workspace: "w".into(),
+            },
+            ShellCall::DispatchState {
+                after: Some(3),
+                wait_ms: 10,
+            },
+            ShellCall::Write {
+                workspace: "w".into(),
+                app: "a".into(),
+                kind: None,
+                record: String::new(),
+                changes: vec![1, 2, 3],
+            },
+            ShellCall::Vault(VaultCall::Release {
+                workspace: "w".into(),
+                person: [1; 32],
+                device: [2; 32],
+                app: "a".into(),
+                item: "vault.item:1".into(),
+            }),
+        ];
+        for call in calls {
+            let (action, input) = action_of(&call).unwrap();
+            assert!(
+                SHELL_ACTION_NAMES.iter().any(|(name, _)| *name == action),
+                "{action} is listed"
+            );
+            assert_eq!(call_of(&action, input).unwrap(), call);
+        }
+        assert!(call_of("no-such", serde_json::Map::new()).is_err());
+    }
 }

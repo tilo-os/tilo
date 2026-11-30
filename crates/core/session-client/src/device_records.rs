@@ -369,7 +369,7 @@ impl DeviceRecord {
             Keeper::Daemon { shell, place, .. } => {
                 let call =
                     crate::daemon_documents::read_call(place.read_request(&self.name, None))?;
-                crate::daemon_documents::action_value(shell.ask_blocking(call)?)
+                crate::daemon_documents::action_value(shell.act_blocking(call)?)
                     .map(|readings| place.value_of(&self.name, &readings))
             }
             #[cfg(any(test, feature = "test-support"))]
@@ -402,7 +402,7 @@ impl DeviceRecord {
                 // record before this session's own writes is never heard as news.
                 let call =
                     crate::daemon_documents::read_call(place.read_request(&self.name, None))?;
-                let readings = crate::daemon_documents::action_value(shell.ask_blocking(call)?)?;
+                let readings = crate::daemon_documents::action_value(shell.act_blocking(call)?)?;
                 let followed = from_now(place.value_of(&self.name, &readings));
                 let after = readings
                     .get("revision")

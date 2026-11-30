@@ -764,7 +764,7 @@ impl Core {
             None,
         ))?;
         let answer = tilo_session_client::daemon_documents::action_value(
-            self.daemon.ask_blocking(call).map_err(&said)?,
+            self.daemon.act_blocking(call).map_err(&said)?,
         )
         .map_err(&said)?;
         self.readings.take(&answer);

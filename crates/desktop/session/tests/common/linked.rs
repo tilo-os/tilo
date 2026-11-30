@@ -428,8 +428,7 @@ impl Fixture {
         needle: &str,
         provider: Option<&str>,
     ) -> Result<Vec<tilo_actions::remote::CatalogueRow>, String> {
-        use runtime_collab::wire::shell::{ShellCall, ShellReply};
-        use tilo_actions::remote::{CatalogueQuery, RemoteActionFrame, RemoteActionMessage};
+        use tilo_actions::remote::{CatalogueQuery, RemoteActionMessage};
         let mut rows = Vec::new();
         let mut query = CatalogueQuery {
             needle: needle.to_owned(),
@@ -438,30 +437,18 @@ impl Fixture {
             ..CatalogueQuery::default()
         };
         loop {
-            let frame = RemoteActionFrame::new(RemoteActionMessage::CatalogueRequest {
-                correlation: 0,
-                query: query.clone(),
-            })
-            .encode()
-            .expect("a listing encodes");
-            let call = ShellCall::Action {
-                workspace: Some(self.workspace.clone()),
-                frame,
-                caller: None,
-                pressed: None,
-            };
+            let call = tilo_session_client::daemon_documents::action_call(
+                Some(&self.workspace),
+                &RemoteActionMessage::CatalogueRequest {
+                    correlation: 0,
+                    query: query.clone(),
+                },
+            )?;
             let shell = self.shell.clone();
             let reply = self
-                .answered(async move { shell.ask(call).await })
+                .answered(async move { shell.act(call).await })
                 .map_err(|why| format!("the person's listing: {why}"))?;
-            let ShellReply::Action(frame) = reply else {
-                return Err(format!("the listing answered {reply:?}"));
-            };
-            let RemoteActionMessage::CatalogueResponse { result, .. } =
-                RemoteActionFrame::decode(&frame)
-                    .expect("the listing's answer reads")
-                    .message
-            else {
+            let RemoteActionMessage::CatalogueResponse { result, .. } = reply else {
                 return Err("the listing answered another frame".to_owned());
             };
             let page = result.map_err(|why| format!("the listing is refused: {why}"))?;

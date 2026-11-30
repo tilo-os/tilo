@@ -195,7 +195,7 @@ async fn follow(
 
 /// Follow `named`'s standing into `view` until the daemon publishes it no more.
 async fn follow_one(
-    standing: &runtime_collab::ServicesHandle,
+    standing: &runtime_collab::Standing,
     named: &str,
     view: &WorkspaceView,
     wake: &Arc<dyn Fn() + Send + Sync>,

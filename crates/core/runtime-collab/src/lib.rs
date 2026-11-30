@@ -59,10 +59,16 @@ pub mod settings;
 pub mod wire;
 #[cfg(feature = "client")]
 pub use client::*;
+#[cfg(all(feature = "shell", unix))]
+mod shell_dispatch;
+#[cfg(all(feature = "shell", unix))]
+mod shell_link;
 #[cfg(feature = "client")]
 pub use live_activity::{LiveActivities, LiveActivityHandle};
 #[cfg(feature = "client")]
 pub use settings::{AppSettingsHandle, MAX_SETTINGS_WIRE_BYTES, SettingsView};
+#[cfg(all(feature = "shell", unix))]
+pub use shell_link::*;
 
 mod workspace_status;
 pub use workspace_status::WorkspaceStatus;

@@ -947,7 +947,7 @@ impl Agents {
             &Self::message(workspace, change),
         )?;
         let answer =
-            tilo_session_client::daemon_documents::action_value(self.daemon.ask_blocking(call)?)?;
+            tilo_session_client::daemon_documents::action_value(self.daemon.act_blocking(call)?)?;
         self.refreshed();
         Ok(made(&answer))
     }

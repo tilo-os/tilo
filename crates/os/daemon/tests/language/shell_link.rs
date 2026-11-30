@@ -243,7 +243,6 @@ fn the_shell_and_the_daemon_call_each_other_through_the_one_dispatch() {
                 ASKS,
                 &offered(ASKS, "so.tilo.shell", "asks/one", "answer"),
                 Arc::clone(&asks) as _,
-                tilo_action_calls::serve,
             )
             .await
             .unwrap();
@@ -292,24 +291,14 @@ fn the_shell_and_the_daemon_call_each_other_through_the_one_dispatch() {
 
         // Another provider by the same name is refused; so is one that is not the shell's own.
         let taken = shell
-            .provide(
-                ASKS,
-                &CataloguePage::default(),
-                Arc::clone(&asks) as _,
-                tilo_action_calls::serve,
-            )
+            .provide(ASKS, &CataloguePage::default(), Arc::clone(&asks) as _)
             .await;
         assert!(
             taken.is_err(),
             "a provider served already is not taken over"
         );
         let foreign = shell
-            .provide(
-                PROBE,
-                &CataloguePage::default(),
-                Arc::clone(&asks) as _,
-                tilo_action_calls::serve,
-            )
+            .provide(PROBE, &CataloguePage::default(), Arc::clone(&asks) as _)
             .await;
         assert!(foreign.is_err(), "the shell serves its own providers alone");
     });
@@ -325,12 +314,7 @@ fn the_seats_model_providers_answer_the_persons_shell() {
         let page = offered(MODELS, "so.tilo.settings", "models", "list");
         let models = echoing(page.clone());
         let _served = shell
-            .provide(
-                MODELS,
-                &page,
-                Arc::clone(&models) as _,
-                tilo_action_calls::serve,
-            )
+            .provide(MODELS, &page, Arc::clone(&models) as _)
             .await
             .unwrap();
         let answered = shell
@@ -357,12 +341,7 @@ fn an_agent_sets_the_persons_appearance_until_they_refuse_it_settings() {
         let page = offered(SETTINGS, ui::apps::SETTINGS, APPEARANCE, "set-mode");
         let settings = echoing(page.clone());
         let _served = shell
-            .provide(
-                SETTINGS,
-                &page,
-                Arc::clone(&settings) as _,
-                tilo_action_calls::serve,
-            )
+            .provide(SETTINGS, &page, Arc::clone(&settings) as _)
             .await
             .unwrap();
         let agent = host.agent();
@@ -436,7 +415,6 @@ fn a_closed_link_takes_the_shells_providers_and_fails_their_calls() {
                 WAITS,
                 &offered(WAITS, "so.tilo.shell", "waits/one", "answer"),
                 Arc::clone(&waits) as _,
-                tilo_action_calls::serve,
             )
             .await
             .unwrap();
@@ -501,7 +479,6 @@ fn the_sessions_own_actions_are_answered_through_the_daemons_dispatch() {
                 SESSION,
                 &offered(SESSION, SESSION, "shell:layout", "place"),
                 Arc::clone(&layout) as _,
-                tilo_action_calls::serve,
             )
             .await
             .unwrap();
@@ -781,7 +758,6 @@ fn tilo_do_and_an_agent_reach_what_the_session_serves_at_the_daemons_socket() {
                 BOARD,
                 &offered(BOARD, "so.tilo.shell", "board/notes", "pin-note"),
                 Arc::clone(&board) as _,
-                tilo_action_calls::serve,
             ))
             .unwrap();
         // The account this computer is signed in to, as their desktop's seat serves it.
@@ -801,7 +777,6 @@ fn tilo_do_and_an_agent_reach_what_the_session_serves_at_the_daemons_socket() {
                     "reveal-token",
                 ),
                 Arc::clone(&account) as _,
-                tilo_action_calls::serve,
             ))
             .unwrap();
 
@@ -809,12 +784,7 @@ fn tilo_do_and_an_agent_reach_what_the_session_serves_at_the_daemons_socket() {
         let page = offered(SETTINGS, ui::apps::SETTINGS, APPEARANCE, "set-mode");
         let settings = echoing(page.clone());
         let _settings = runtime
-            .block_on(shell.provide(
-                SETTINGS,
-                &page,
-                Arc::clone(&settings) as _,
-                tilo_action_calls::serve,
-            ))
+            .block_on(shell.provide(SETTINGS, &page, Arc::clone(&settings) as _))
             .unwrap();
 
         // `tilo do`, as the person types it, with no desktop's socket anywhere: a call of the

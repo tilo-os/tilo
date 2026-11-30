@@ -102,7 +102,7 @@ registry-types = { package = "tilo-registry-types", path = "../registry-types" }
 reqwest = { workspace = true, features = ["blocking", "json"] }
 tilo-rt.workspace = true
 futures = { workspace = true, default-features = true }
-runtime-collab = { package = "tilo-runtime-collab", path = "../runtime-collab", features = ["settings-host"] }
+runtime-collab = { package = "tilo-runtime-collab", path = "../runtime-collab", features = ["settings-host", "shell"] }
 tilo-identity = { path = "../tilo-identity" }
 tilo-broker-core = { path = "../broker-core" }
 tilo-workspace-keys = { path = "../workspace-keys" }
@@ -169,6 +169,9 @@ jiff = { workspace = true }
 rustix = { workspace = true, features = ["process"] }
 # Who is on the other end of a launcher's handoff: the kernel's account of the caller.
 tilo-peer-facts = { path = "../peer-facts" }
+# The person's shell's one connection to the daemon: its calls and the providers it serves, both
+# ways on one link.
+tilo-action-line-serve = { version = "0.1.0", path = "../action-line-serve" }
 
 [dev-dependencies]
 tilo-automerge-isolate.workspace = true

@@ -1,7 +1,7 @@
 //! A provider the person's shell serves on the device's dispatch
 //! ([`runtime_collab::wire::shell::ShellCall::Provide`]), as the dispatch reaches it: each call
-//! goes to the shell over its link as [`Ask::Action`], carrying the frame an app's connection
-//! carries, and what the shell answers is what the dispatch is answered. The registration is the
+//! goes to the shell over its link as the frame an app's connection carries, naming the caller the
+//! dispatch admitted it for, and what the shell answers is what the dispatch is answered. The registration is the
 //! shell's for as long as its link lasts ([`Served::close`]): from then on a call finds no
 //! provider, and one still under way ends failed, saying the shell closed. The session's own
 //! actions ([`session_actions::PROVIDER`]) are served this way too, as a turn's steps: the layout,
@@ -11,23 +11,18 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
-use runtime_collab::wire::shell::Typed;
-use runtime_collab::wire::{Answer, Ask, Handle};
+use tilo_action_line_serve::link::Link;
 use tilo_action_services::session_actions;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Admitted, Caller, CataloguePage, CatalogueQuery, Completer,
-    InvocationReceipt, InvocationState, InvokeRequest, MAX_REMOTE_WAIT, Pending, ReceiptStatus,
-    RemoteActionFrame, RemoteActionMessage, ResourceReads, UpdateMark,
+    InvocationReceipt, InvocationState, InvokeRequest, MAX_REMOTE_WAIT, Named, Pending,
+    ReceiptStatus, RemoteActionFrame, RemoteActionMessage, ResourceReads, UpdateMark,
 };
 use tilo_actions::{ActionAddress, ActionFailure, InvocationId, InvocationUpdate};
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 use tilo_remote_actions::asked::AskedStore;
-use tokio::sync::{mpsc, oneshot};
 
 use tilo_workspace_service::workspaces::providers::{Providers, Reach};
-
-/// One ask of the shell, and where its answer goes.
-pub(super) type Asking = (Ask, oneshot::Sender<Result<Answer, String>>);
 
 /// The code a call ends failed with once the shell that served its provider closed.
 pub const SHELL_CLOSED: &str = "shell_closed";
@@ -40,15 +35,13 @@ pub(super) struct Served {
 }
 
 impl Served {
-    /// Register `provider`, offering `catalogue`, in `providers` for the shell whose asks
-    /// `asks` carries on `channel`: a provider of the shell's own alone, and one nothing else
-    /// serves. `hand_over` hands that shell a file on its link, for the seat's calls that name
+    /// Register `provider`, offering `catalogue`, in `providers` for the shell at the other end
+    /// of `link`: a provider of the shell's own alone, and one nothing else serves. `hand_over` hands that shell a file on its link, for the seat's calls that name
     /// one.
     pub(super) fn register(
         providers: &Providers,
-        (provider, catalogue): (String, &str),
-        channel: Handle,
-        asks: mpsc::UnboundedSender<Asking>,
+        (provider, catalogue): (String, CataloguePage),
+        link: Link,
         asked_in: Option<Arc<AskedStore>>,
         hand_over: Option<tilo_workspace_service::workspaces::providers::HandOver>,
         seat: Option<u64>,
@@ -58,7 +51,7 @@ impl Served {
                 "the shell serves its own providers, not {provider}"
             ));
         }
-        let catalogue = read(&provider, catalogue)?;
+        let shell = link;
         let link = Arc::new_cyclic(|me| LinkProvider {
             me: me.clone(),
             reads: (provider == crate::seat::PROVIDER).then(|| {
@@ -84,8 +77,7 @@ impl Served {
             }),
             provider: provider.clone(),
             catalogue: RwLock::new(catalogue),
-            channel,
-            asks,
+            link: shell,
             runtime: tokio::runtime::Handle::current(),
             calls: std::sync::Mutex::default(),
             asked: std::sync::Mutex::default(),
@@ -142,15 +134,9 @@ impl Served {
         })
     }
 
-    /// The provider's name.
-    pub(super) fn provider(&self) -> &str {
-        &self.provider
-    }
-
     /// The shell offers what `catalogue` lists from now on.
-    pub(super) fn publish(&self, catalogue: &str) -> Result<(), String> {
-        *self.link.catalogue.write_recover() = read(&self.provider, catalogue)?;
-        Ok(())
+    pub(super) fn publish(&self, catalogue: CataloguePage) {
+        *self.link.catalogue.write_recover() = catalogue;
     }
 
     /// The shell let go of the provider, or its link closed: no call reaches it any more, and
@@ -164,12 +150,6 @@ impl Served {
         }
         self.link.close();
     }
-}
-
-/// `catalogue`, what the shell says `provider` offers.
-fn read(provider: &str, catalogue: &str) -> Result<CataloguePage, String> {
-    serde_json::from_str(catalogue)
-        .map_err(|error| format!("the catalogue of {provider} does not read: {error}"))
 }
 
 /// What the dispatch calls for a provider the shell serves.
@@ -188,9 +168,8 @@ struct LinkProvider {
     published: Vec<tilo_actions::ResourceSpec>,
     /// What the shell last said the provider offers.
     catalogue: RwLock<CataloguePage>,
-    /// The handle the shell answers this provider's calls on.
-    channel: Handle,
-    asks: mpsc::UnboundedSender<Asking>,
+    /// The shell's link, which carries this provider's calls to it.
+    link: Link,
     /// Where a call under way is followed.
     runtime: tokio::runtime::Handle,
     /// The calls taken, as they last stood, and who waits for them to move.
@@ -258,48 +237,36 @@ impl LinkProvider {
     }
 
     /// Ask the shell `message` of `caller`'s, answered with the frame it answers. `typed`, what
-    /// the person typed answering a call's record, goes beside the frame, which never carries it.
+    /// the person typed answering a call's record, goes beside the message, never in it.
     fn ask(
         &self,
         caller: &Caller,
         message: RemoteActionMessage,
-        typed: Typed,
+        typed: Vec<zeroize::Zeroizing<String>>,
     ) -> impl Future<Output = Result<RemoteActionMessage, ActionCallError>> + Send + 'static {
         let gone = self.gone();
-        let sent = if self.closed.load(Ordering::Acquire) {
-            Err(gone.clone())
-        } else {
-            RemoteActionFrame::new(message)
-                .encode()
-                .map_err(|error| error.to_string())
-                .and_then(|frame| {
-                    let (answer, answered) = oneshot::channel();
-                    let ask = Ask::Action {
-                        channel: self.channel,
-                        frame,
-                        caller: Box::new(caller.kept()),
-                        typed,
-                    };
-                    self.asks
-                        .send((ask, answer))
-                        .map(|()| answered)
-                        .map_err(|_| gone.clone())
-                })
-        };
+        let asked = (!self.closed.load(Ordering::Acquire)).then(|| {
+            self.link
+                .client()
+                .ask_frame(RemoteActionFrame::new(message).named(Named {
+                    caller: Some(Box::new(caller.kept())),
+                    pressed: None,
+                    typed,
+                }))
+        });
         async move {
-            let unavailable = |reason: String| ActionCallError::Unavailable { reason };
-            let answered = sent
-                .map_err(unavailable)?
+            let unavailable = || ActionCallError::Unavailable {
+                reason: gone.clone(),
+            };
+            asked
+                .ok_or_else(unavailable)?
                 .await
-                .map_err(|_| unavailable(gone))?;
-            match answered.map_err(unavailable)? {
-                Answer::Action(frame) => RemoteActionFrame::decode(&frame)
-                    .map(|frame| frame.message)
-                    .map_err(|error| unavailable(error.to_string())),
-                _ => Err(unavailable(
-                    "the shell answered a call with something else".to_owned(),
-                )),
-            }
+                .unwrap_or_else(|| Err(unavailable()))
+                // The shell's link ended under the call: the shell that served it is gone.
+                .map_err(|error| match error {
+                    ActionCallError::Unanswered => unavailable(),
+                    error => error,
+                })
         }
     }
 
@@ -367,7 +334,7 @@ async fn follow(link: Arc<LinkProvider>, caller: Caller, invocation: InvocationI
                 wait_ms: u32::try_from(MAX_REMOTE_WAIT.as_millis()).ok(),
                 seen,
             },
-            Typed::default(),
+            Vec::new(),
         );
         let Some(answered) = tilo_failure::ignored!(
             "the shell closed: LinkProvider::close already ended the call and told its caller",
@@ -486,9 +453,9 @@ impl ActionProvider for LinkProvider {
         let (done, answer) = tilo_actions::remote::pending();
         let invocation = request.invocation;
         // The person's answer to the call's record comes back as the same call: it asks no more.
-        let typed = request.approval().map_or_else(Typed::default, |approval| {
+        let typed = request.approval().map_or_else(Vec::new, |approval| {
             self.asked.lock_recover().remove(&invocation);
-            Typed(approval.typed.clone())
+            approval.typed.clone()
         });
         let asked = self.ask(
             caller,
@@ -610,7 +577,7 @@ impl ActionProvider for LinkProvider {
         let asked = self.ask(
             caller,
             RemoteActionMessage::Cancel { invocation: *id },
-            Typed::default(),
+            Vec::new(),
         );
         self.runtime.spawn(async move {
             done.complete(match asked.await {
@@ -622,27 +589,6 @@ impl ActionProvider for LinkProvider {
             });
         });
         answer
-    }
-}
-
-/// Carry the asks the providers of one shell make to it over `ask`, its connection's, and their
-/// answers back, until the providers are gone. Runs on the connection's `LocalSet`.
-pub(super) async fn carry(
-    mut asks: mpsc::UnboundedReceiver<Asking>,
-    ask: impl Fn(Ask) -> Option<oneshot::Receiver<Result<Answer, String>>>,
-) {
-    while let Some((asked, reply)) = asks.recv().await {
-        let Some(answered) = ask(asked) else {
-            let _ = reply.send(Err("the shell's link has closed".to_owned()));
-            continue;
-        };
-        tokio::task::spawn_local(async move {
-            let _ = reply.send(
-                answered
-                    .await
-                    .unwrap_or_else(|_| Err("the shell's link has closed".to_owned())),
-            );
-        });
     }
 }
 
@@ -660,18 +606,19 @@ mod tests {
     #[tokio::test]
     async fn a_program_another_seat_handed_over_never_reaches_this_seats_providers() {
         let providers = Providers::default();
-        let (asks, _asked) = tokio::sync::mpsc::unbounded_channel();
-        let catalogue = serde_json::to_string(&CataloguePage::from_rows(
-            String::new(),
-            Vec::new(),
-            &CatalogueQuery::default(),
-        ))
+        let (ours, _theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let link = tilo_action_line_serve::link::Link::answering(
+            ours,
+            std::sync::Arc::new(|_| tilo_actions::remote::pending().1),
+            Box::new(|| {}),
+        )
         .unwrap();
+        let catalogue =
+            CataloguePage::from_rows(String::new(), Vec::new(), &CatalogueQuery::default());
         let _served = super::Served::register(
             &providers,
-            (settings_resources::PROVIDER.to_owned(), &catalogue),
-            runtime_collab::wire::Handle(1),
-            asks,
+            (settings_resources::PROVIDER.to_owned(), catalogue),
+            link,
             None,
             None,
             Some(1),

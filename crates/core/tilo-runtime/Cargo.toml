@@ -126,7 +126,7 @@ app-catalogue = { path = "../app-catalogue" }
 # with no Linux's data beside it.
 fleet-catalogue = { package = "tilo-fleet-catalogue", version = "0.1.0", path = "../fleet-catalogue", features = ["surfaces"] }
 # Existing certified Join encoder; no new wire schema or credential.
-runtime-collab = { package = "tilo-runtime-collab", path = "../runtime-collab", default-features = false }
+runtime-collab = { package = "tilo-runtime-collab", path = "../runtime-collab", default-features = false, features = ["shell"] }
 runtime-fs = { package = "tilo-runtime-fs", path = "../runtime-fs" }
 tilo-fs-client = { path = "../tilo-fs-client" }
 tilo-identity-client = { path = "../tilo-identity-client" }

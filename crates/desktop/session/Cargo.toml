@@ -444,7 +444,7 @@ runtime-portal = { package = "tilo-runtime-portal", path = "../../core/runtime-p
 runtime-interface = { package = "tilo-runtime-interface", version = "0.1.0", path = "../../core/runtime-interface" }
 # The wire the apps speak to the session's services, and where the launcher
 # hands out its socket.
-runtime-collab = { package = "tilo-runtime-collab", path = "../../core/runtime-collab" }
+runtime-collab = { package = "tilo-runtime-collab", path = "../../core/runtime-collab", features = ["shell"] }
 launcher = { path = "../../core/launcher" }
 # The machine's power: the idle, lid, key and battery policy and the service
 # over logind that acts on it.

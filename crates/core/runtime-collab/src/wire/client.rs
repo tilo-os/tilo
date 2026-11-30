@@ -56,12 +56,10 @@ pub enum Delivery {
 pub type Answerer =
     Arc<dyn Fn(Ask) -> Pin<Box<dyn Future<Output = Result<Answer, String>> + Send>> + Send + Sync>;
 
-/// What the host's asks are about: a record the endpoint published a directory about, or a
-/// provider it serves under a handle.
+/// What the host's asks are about: a record the endpoint published a directory about.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Answering {
     Record(String),
-    Served(Handle),
 }
 
 #[derive(Default)]
@@ -284,12 +282,8 @@ impl Client {
         self.shared.routes().answerers.insert(about, answerer);
     }
 
-    /// Stop answering for the handle `handle`, and close it on the host.
+    /// Close the handle `handle` on the host.
     pub fn close(&self, handle: Handle) {
-        self.shared
-            .routes()
-            .answerers
-            .remove(&Answering::Served(handle));
         self.shared.notify(Operation::Close { handle });
     }
 
@@ -415,7 +409,6 @@ fn route(shared: &Arc<Shared>, frame: HostFrame) {
                 Ask::Query { record, .. } | Ask::Resolve { record, .. } => {
                     Answering::Record(record.clone())
                 }
-                Ask::Action { channel, .. } => Answering::Served(*channel),
             };
             let answerer = routes.answerers.get(&about).cloned();
             drop(routes);

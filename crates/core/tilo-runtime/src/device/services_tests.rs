@@ -1277,33 +1277,18 @@ async fn shell_reads(
     app: &str,
     resource: &str,
 ) -> Option<Vec<u8>> {
-    use runtime_collab::wire::shell::{ShellCall, ShellReply};
     let message = tilo_actions::remote::RemoteActionMessage::ResourceRead {
         correlation: 0,
         on_behalf_of: None,
         read: resource_read(workspace, app, resource),
     };
-    let ShellReply::Action(frame) = shell_asks(
-        shell,
-        ShellCall::Action {
-            workspace: None,
-            frame: tilo_actions::remote::RemoteActionFrame::new(message)
-                .encode()
-                .unwrap(),
-            caller: None,
-            pressed: None,
-        },
-    )
-    .await
-    else {
-        panic!("the daemon answers the shell's read");
-    };
     let tilo_actions::remote::RemoteActionMessage::ResourceReading {
         result: Ok(readings),
         ..
-    } = tilo_actions::remote::RemoteActionFrame::decode(&frame)
-        .unwrap()
-        .message
+    } = shell
+        .act(None, message)
+        .await
+        .unwrap_or_else(|error| panic!("the daemon answers its shell: {error:?}"))
     else {
         panic!("the daemon answers the shell's read with its readings");
     };
@@ -1465,35 +1450,23 @@ fn the_shell_the_daemon_starts_reaches_its_workspaces_and_no_other_process_of_th
                         answer: tilo_actions::remote::ReadAnswer::Reading,
                     },
                 },
-            )
-            .encode()
-            .unwrap();
-            ShellCall::Action {
-                workspace: None,
-                frame,
-                caller: None,
-                pressed: None,
-            }
+            );
+            frame.message
         };
         let (invocations, layout) = tokio::time::timeout(Duration::from_secs(10), async {
             tokio::join!(
-                shell_asks(
-                    &shell,
+                shell.act(
+                    None,
                     ask(tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER)
                 ),
-                shell_asks(&shell, ask(DESKTOP_APP)),
+                shell.act(None, ask(DESKTOP_APP)),
             )
         })
         .await
         .expect("the daemon answers both of the shell's reads: one holds nothing of the other");
         for (app, reply) in [("invocations", invocations), (DESKTOP_APP, layout)] {
-            let ShellReply::Action(frame) = reply else {
-                panic!("the daemon answers the shell's read of {app}: {reply:?}");
-            };
-            let tilo_actions::remote::RemoteActionMessage::ResourceReading { result, .. } =
-                tilo_actions::remote::RemoteActionFrame::decode(&frame)
-                    .expect("a read's answer decodes")
-                    .message
+            let Ok(tilo_actions::remote::RemoteActionMessage::ResourceReading { result, .. }) =
+                reply
             else {
                 panic!("the daemon answers the shell's read of {app} with its readings");
             };
@@ -2009,7 +1982,7 @@ async fn shell_helper(role: &str) {
     if role == "shell" {
         the_started_shell_is_answered().await;
     } else {
-        another_roles_asks_are_refused(role).await;
+        Box::pin(another_roles_asks_are_refused(role)).await;
     }
 }
 
@@ -2072,21 +2045,15 @@ async fn another_roles_asks_are_refused(role: &str) {
         appearance: None,
         signed: None,
     };
-    let asks = [
-        ShellCall::Action {
-            workspace: None,
-            frame: tilo_actions::remote::RemoteActionFrame::new(
-                tilo_actions::remote::RemoteActionMessage::ResourceRead {
-                    correlation: 0,
-                    on_behalf_of: None,
-                    read: resource_read(&workspace, "so.tilo.desktop", ""),
-                },
-            )
-            .encode()
-            .unwrap(),
-            caller: None,
-            pressed: None,
+    let frames = [
+        tilo_actions::remote::RemoteActionMessage::ResourceRead {
+            correlation: 0,
+            on_behalf_of: None,
+            read: resource_read(&workspace, "so.tilo.desktop", ""),
         },
+        tilo_actions::remote::RemoteActionMessage::Invoke(membership),
+    ];
+    let asks = [
         ShellCall::Write {
             workspace: workspace.clone(),
             app: "so.tilo.desktop".to_owned(),
@@ -2094,20 +2061,10 @@ async fn another_roles_asks_are_refused(role: &str) {
             record: String::new(),
             changes: automerge::AutoCommit::new().save(),
         },
-        ShellCall::Action {
-            workspace: None,
-            frame: tilo_actions::remote::RemoteActionFrame::new(
-                tilo_actions::remote::RemoteActionMessage::Invoke(membership),
-            )
-            .encode()
-            .unwrap(),
-            caller: None,
-            pressed: None,
-        },
         // Nor does it serve a provider on the device's dispatch.
         ShellCall::Provide {
             provider: "session.asks".to_owned(),
-            catalogue: "{}".to_owned(),
+            catalogue: tilo_actions::remote::CataloguePage::default(),
         },
     ];
     for ask in asks {
@@ -2120,6 +2077,17 @@ async fn another_roles_asks_are_refused(role: &str) {
         assert!(
             answer.is_err(),
             "a process the daemon did not start as the shell is refused {ask:?}, not answered {answer:?}"
+        );
+    }
+    for frame in frames {
+        let mut stream = tokio::net::UnixStream::connect(socket).await.unwrap();
+        stream.write_all(SHELL_MAGIC).await.unwrap();
+        stream.write_all(&[7; SHELL_SECRET_BYTES]).await.unwrap();
+        let (shell, _) = runtime_collab::ShellClient::open(stream);
+        let answer = shell.act(None, frame.clone()).await;
+        assert!(
+            answer.is_err(),
+            "a process the daemon did not start as the shell is refused {frame:?}, not answered {answer:?}"
         );
     }
 }

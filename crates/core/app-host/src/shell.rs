@@ -7,7 +7,7 @@
 //! and written as it (the daemon signs and seals them with the device's key), every action through
 //! the device's one dispatch as its person ([`ShellActions`]), and the workspaces' standing as
 //! published resources ([`runtime_collab::wire::shell`]). The providers the shell serves are
-//! registered with that dispatch for as long as its link lasts.
+//! registered with that dispatch for as long as its link lasts, and called on the same link.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -59,9 +59,31 @@ pub struct ShellLinks {
     /// What is told each seat whose shell link ended ([`Self::when_seat_ends`]): what the daemon
     /// ends with the session that served it.
     endings: std::sync::Mutex<Vec<SeatEnding>>,
+    /// Which start of the daemon this is, as a shell's cursors name it: a cursor of another start
+    /// reads nothing on from here.
+    epoch: std::sync::OnceLock<u64>,
+    /// The device's writes as every shell follows them ([`Self::writes`]).
+    writes: std::sync::OnceLock<Arc<WritesLog>>,
 }
 
 impl ShellLinks {
+    /// Which start of the daemon this is: what a shell's cursor of the writes and the standing
+    /// names, so one from another start is never read on from.
+    #[must_use]
+    pub fn epoch(&self) -> u64 {
+        *self.epoch.get_or_init(rand::random)
+    }
+
+    /// The device's writes as every shell link follows them, kept from the first follow on
+    /// (`follow` subscribes to them) so a shell that links again reads on from where it was.
+    #[must_use]
+    pub fn writes(&self, follow: impl FnOnce() -> DocumentWrites) -> Arc<WritesLog> {
+        Arc::clone(
+            self.writes
+                .get_or_init(|| WritesLog::start(self.epoch(), follow())),
+        )
+    }
+
     /// A new link's secret, admitting one connection as `caller`'s shell, for no seat in
     /// particular: what a test's link and a shell with no seat by it are made with.
     #[must_use]
@@ -359,8 +381,8 @@ pub type ShellDispatch = Pin<
 /// The device's one dispatch, as a shell's person reaches it.
 pub trait ShellActions: Send + Sync {
     /// The dispatch `caller`'s calls in `workspace` reach, as their person on this device, and
-    /// the caller they are made as: what answers every frame a shell sends
-    /// ([`runtime_collab::wire::shell::ShellCall::Action`]). In no workspace, the person's
+    /// the caller they are made as: what answers every frame a shell sends on its link for the
+    /// dispatch. In no workspace, the person's
     /// workspace list, a workspace's key access and membership
     /// (`RemoteActionTarget::workspace_governance`) and the host's own operations.
     ///
@@ -478,6 +500,146 @@ pub struct AdmittedLaunch {
 /// The writes a device takes to its workspaces' documents, as they come.
 pub type DocumentWrites =
     tokio::sync::broadcast::Receiver<tilo_workspace_service::workspaces::ResourceWrite>;
+
+/// The most writes the daemon keeps told: a shell that falls further behind reads everything it
+/// follows again.
+const KEPT_WRITES: usize = 4096;
+
+/// The device's writes, counted from the daemon's start and the last [`KEPT_WRITES`] of them
+/// kept, so a shell's follow names where it read up to and reads on from there, on any link.
+pub struct WritesLog {
+    epoch: u64,
+    kept: std::sync::Mutex<KeptWrites>,
+    /// The count of writes told so far: woken on each.
+    counted: tokio::sync::watch::Sender<u64>,
+}
+
+#[derive(Default)]
+struct KeptWrites {
+    /// The count of the first write kept.
+    first: u64,
+    writes: std::collections::VecDeque<runtime_collab::wire::shell::DocumentWritten>,
+}
+
+impl WritesLog {
+    /// Count and keep each write `writes` tells from now on.
+    fn start(epoch: u64, mut writes: DocumentWrites) -> Arc<Self> {
+        let log = Arc::new(Self {
+            epoch,
+            kept: std::sync::Mutex::default(),
+            counted: tokio::sync::watch::channel(0).0,
+        });
+        let kept = Arc::downgrade(&log);
+        tokio::spawn(async move {
+            use tokio::sync::broadcast::error::RecvError;
+            loop {
+                let written = writes.recv().await;
+                let Some(log) = kept.upgrade() else {
+                    return;
+                };
+                match written {
+                    Ok(write) => log.told(runtime_collab::wire::shell::DocumentWritten {
+                        workspace: write.workspace,
+                        app: write.app,
+                        record: write.record,
+                    }),
+                    Err(RecvError::Lagged(_)) => log.lost(),
+                    // The device's service closed: nothing is written any more.
+                    Err(RecvError::Closed) => return,
+                }
+            }
+        });
+        log
+    }
+
+    fn told(&self, write: runtime_collab::wire::shell::DocumentWritten) {
+        let mut kept = lock(&self.kept);
+        if kept.writes.len() >= KEPT_WRITES {
+            kept.writes.pop_front();
+            kept.first = kept.first.saturating_add(1);
+        }
+        kept.writes.push_back(write);
+        let count = kept.first.saturating_add(kept.writes.len() as u64);
+        drop(kept);
+        self.counted.send_replace(count);
+    }
+
+    /// Writes went by untold: they count as one, kept by nobody, so every follower from before
+    /// them reads everything again and one from after them reads on.
+    fn lost(&self) {
+        let mut kept = lock(&self.kept);
+        let count = kept
+            .first
+            .saturating_add(kept.writes.len() as u64)
+            .saturating_add(1);
+        kept.writes.clear();
+        kept.first = count;
+        drop(kept);
+        self.counted.send_replace(count);
+    }
+
+    /// Where the writes stand now: a follow from here is told each write after this one.
+    #[must_use]
+    pub fn now(&self) -> runtime_collab::wire::shell::WritesCursor {
+        let kept = lock(&self.kept);
+        runtime_collab::wire::shell::WritesCursor {
+            epoch: self.epoch,
+            told: kept.first.saturating_add(kept.writes.len() as u64),
+        }
+    }
+
+    /// The writes after `after`, waited for until there is one: with no cursor, none and the
+    /// cursor to follow on from; `None` for writes when this log cannot read on from it.
+    pub async fn next(
+        &self,
+        after: Option<runtime_collab::wire::shell::WritesCursor>,
+    ) -> runtime_collab::wire::shell::WritesPage {
+        use runtime_collab::wire::shell::{WritesCursor, WritesPage};
+        let mut counted = self.counted.subscribe();
+        loop {
+            let page = {
+                let kept = lock(&self.kept);
+                let count = kept.first.saturating_add(kept.writes.len() as u64);
+                let now = WritesCursor {
+                    epoch: self.epoch,
+                    told: count,
+                };
+                match after {
+                    None => Some(WritesPage {
+                        writes: Some(Vec::new()),
+                        cursor: now,
+                    }),
+                    // Writes before the first one kept, from another daemon, or not written yet:
+                    // this log cannot read on from there.
+                    Some(after)
+                        if after.epoch != self.epoch
+                            || !(kept.first..=count).contains(&after.told) =>
+                    {
+                        Some(WritesPage {
+                            writes: None,
+                            cursor: now,
+                        })
+                    }
+                    Some(after) if after.told < count => {
+                        let skip =
+                            usize::try_from(after.told.saturating_sub(kept.first)).unwrap_or(0);
+                        Some(WritesPage {
+                            writes: Some(kept.writes.iter().skip(skip).cloned().collect()),
+                            cursor: now,
+                        })
+                    }
+                    Some(_) => None,
+                }
+            };
+            if let Some(page) = page {
+                return page;
+            }
+            if counted.changed().await.is_err() {
+                return std::future::pending().await;
+            }
+        }
+    }
+}
 
 /// What the daemon's dispatch answers a person's shell with.
 #[derive(Clone)]
@@ -629,6 +791,87 @@ pub type LiveLinks = Arc<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn written(record: &str) -> tilo_workspace_service::workspaces::ResourceWrite {
+        tilo_workspace_service::workspaces::ResourceWrite {
+            workspace: "w".to_owned(),
+            app: "so.tilo.notes".to_owned(),
+            record: record.to_owned(),
+            together: Arc::default(),
+        }
+    }
+
+    /// Each write a follow is told, in order.
+    fn records(page: &runtime_collab::wire::shell::WritesPage) -> Vec<String> {
+        page.writes
+            .iter()
+            .flatten()
+            .map(|write| write.record.clone())
+            .collect()
+    }
+
+    /// A shell that follows the device's writes from a cursor reads on from it on any link to the
+    /// same daemon, every write taken meanwhile; a cursor from another start of the daemon, or one
+    /// the daemon no longer keeps writes back to, is told to read everything again, never handed
+    /// a gap.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_follow_reads_on_from_its_cursor_and_hears_when_it_cannot() {
+        let links = ShellLinks::default();
+        let (writes, _) = tokio::sync::broadcast::channel(4);
+        let log = links.writes(|| writes.subscribe());
+        let from = log.now();
+        writes.send(written("one")).unwrap();
+        writes.send(written("two")).unwrap();
+        let page = log.next(Some(from)).await;
+        assert_eq!(
+            records(&page),
+            ["one", "two"],
+            "both writes are told, in order"
+        );
+        // The link ended here; the shell follows on from its cursor on the next one.
+        writes.send(written("three")).unwrap();
+        let again = links
+            .writes(|| unreachable!("the log is kept across links"))
+            .next(Some(page.cursor))
+            .await;
+        assert_eq!(
+            records(&again),
+            ["three"],
+            "the write taken between links is told"
+        );
+        // A follow already at the head waits for the next write.
+        let waiting = log.next(Some(again.cursor));
+        tokio::pin!(waiting);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(20), &mut waiting)
+                .await
+                .is_err(),
+            "nothing written, nothing told"
+        );
+        writes.send(written("four")).unwrap();
+        let four = waiting.await;
+        assert_eq!(records(&four), ["four"]);
+        // A cursor of another start of the daemon reads everything again.
+        let restarted = runtime_collab::wire::shell::WritesCursor {
+            epoch: from.epoch.wrapping_add(1),
+            told: 0,
+        };
+        assert_eq!(log.next(Some(restarted)).await.writes, None);
+        // So does one from before writes the daemon missed itself; it reads on from the cursor it
+        // is handed then.
+        for record in ["a", "b", "c", "d", "e", "f"] {
+            writes.send(written(record)).unwrap();
+        }
+        let behind = log.next(Some(four.cursor)).await;
+        assert_eq!(behind.writes, None, "a gap is never handed as writes");
+        writes.send(written("g")).unwrap();
+        let after = log.next(Some(behind.cursor)).await;
+        assert_eq!(
+            records(&after).last().map(String::as_str),
+            Some("g"),
+            "a follow from after the gap reads on"
+        );
+    }
 
     /// A shell's call that has not been answered for long tells who watches the stalls once, not
     /// on every wait it says it still runs through: one stall is one thread dump. The dump is

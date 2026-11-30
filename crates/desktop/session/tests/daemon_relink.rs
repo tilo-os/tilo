@@ -5,6 +5,7 @@
 #![cfg(target_os = "linux")]
 #![allow(
     clippy::expect_used,
+    clippy::panic,
     reason = "test fixtures: a failed step is the assertion"
 )]
 
@@ -45,6 +46,9 @@ fn a_session_relinks_to_its_daemon_after_it_restarts() {
         );
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+    let target = device
+        .offered("settings/appearance", "set-dark-mode")
+        .expect("the settings action is listed");
     // The daemon goes away: the session keeps running and answering, saying it reconnects.
     device.stop_daemon();
     let windows = device.ask(&json!({"op": "windows"}));
@@ -69,6 +73,13 @@ fn a_session_relinks_to_its_daemon_after_it_restarts() {
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+    // A call made while it is away is refused where its caller sees it, never kept waiting on a
+    // link that is gone nor lost.
+    let refused = device.act(&target, &json!({"on": true}));
+    assert!(
+        refused.get("err").is_some(),
+        "a call made while the daemon is away is refused, saying so: {refused}"
+    );
     // It comes back over the state it kept; the session asks it for a new link for the same seat,
     // and the seat's providers are served on it again.
     device.restart_daemon();
@@ -111,5 +122,43 @@ fn a_session_relinks_to_its_daemon_after_it_restarts() {
         answer.get("err").is_none(),
         "the person's action runs on the link they were reconnected on: {answer}\n{}",
         device.diagnostic()
+    );
+}
+
+/// What the person changes on their other device while this one's daemon is away is on this
+/// desktop once the daemon is back: the new daemon's writes are read again from the start, never
+/// taken for nothing new.
+#[test]
+fn what_changed_while_the_daemon_was_away_is_read_after_it_returns() {
+    use crate::common::people::{set_setting, two_devices_of_one_person, waited};
+    let mode = |device: &crate::common::people::Device| {
+        let serde_json::Value::Object(document) = device.settings() else {
+            panic!("{} answers its settings as an object", device.label)
+        };
+        settings_store::appearance::MODE
+            .get_in(&settings_store::HostDocument::new(document, |_| Ok(())))
+    };
+    let (site, _ada, mut laptop, phone) = two_devices_of_one_person();
+    set_setting(&phone, "appearance", "mode", &json!("light"));
+    waited(
+        "the phone's light mode is on the laptop",
+        &site,
+        &[&laptop, &phone],
+        || mode(&laptop).as_deref() == Some("light"),
+    );
+    laptop.stop_daemon();
+    set_setting(&phone, "appearance", "mode", &json!("dark"));
+    // The laptop keeps drawing what it last read while its daemon is away.
+    assert_eq!(
+        mode(&laptop).as_deref(),
+        Some("light"),
+        "the laptop keeps its last reading while its daemon is away"
+    );
+    laptop.restart_daemon();
+    waited(
+        "the dark mode chosen while the laptop's daemon was away is on the laptop",
+        &site,
+        &[&laptop, &phone],
+        || mode(&laptop).as_deref() == Some("dark"),
     );
 }

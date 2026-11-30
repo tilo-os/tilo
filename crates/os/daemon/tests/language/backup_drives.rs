@@ -193,12 +193,7 @@ fn a_drive_plan_runs_through_the_persons_session_and_says_why_while_it_cannot() 
         let drives = session_drives(Arc::clone(&plugged));
         let shell = shell_of(&host);
         let _served = shell
-            .provide(
-                remote::PROVIDER,
-                &offered(),
-                Arc::clone(&drives) as _,
-                tilo_action_calls::serve,
-            )
+            .provide(remote::PROVIDER, &offered(), Arc::clone(&drives) as _)
             .await
             .unwrap();
         once(&host, "the plan says the drive is away", |plan| {

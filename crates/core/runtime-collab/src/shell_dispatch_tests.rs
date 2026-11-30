@@ -11,78 +11,53 @@ use tilo_actions::remote::{
 use tilo_actions::{ActionAddress, ActionOutput, InvocationId, InvocationUpdate};
 
 use crate::ShellClient;
-use crate::wire::shell::{ShellCall, ShellReply};
-use crate::wire::{Call, FRAMING, HostFrame, Operation, Reply};
 
 /// How long the daemon takes to finish a call it took up.
 const RUNNING: Duration = Duration::from_millis(50);
 
-/// A daemon on a thread of its own: it takes every call up, finishes it [`RUNNING`] later, and
-/// holds a wait for a call until it finished.
+/// A daemon at the other end of the link: it takes every call up, finishes it [`RUNNING`] later,
+/// and holds a wait for a call until it finished.
 fn daemon(link: std::os::unix::net::UnixStream) {
-    std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async move {
-            link.set_nonblocking(true).unwrap();
-            let link = tokio::net::UnixStream::from_std(link).unwrap();
-            let (mut reader, writer) = link.into_split();
-            let writer = Arc::new(tokio::sync::Mutex::new(writer));
-            while let Ok(Some(Call { id, request })) =
-                FRAMING.read_value_async::<_, Call>(&mut reader).await
-            {
-                let Operation::Shell(ShellCall::Action { frame, .. }) = request else {
-                    panic!("the dispatch asked the daemon something else: {request:?}");
-                };
-                let message = RemoteActionFrame::decode(&frame).unwrap().message;
-                let writer = Arc::clone(&writer);
-                tokio::spawn(async move {
-                    let answer = match message {
-                        RemoteActionMessage::Invoke(request) => {
-                            RemoteActionMessage::Receipt(InvocationReceipt {
-                                invocation: request.invocation,
-                                status: ReceiptStatus::Accepted,
-                            })
-                        }
-                        RemoteActionMessage::Observe {
-                            correlation,
+    let answers: tilo_action_line_serve::link::Answers = Arc::new(|frame: RemoteActionFrame| {
+        let (answered, answer) = tilo_actions::remote::pending();
+        match frame.message {
+            RemoteActionMessage::Invoke(request) => {
+                answered.complete(RemoteActionMessage::Receipt(InvocationReceipt {
+                    invocation: request.invocation,
+                    status: ReceiptStatus::Accepted,
+                }));
+            }
+            RemoteActionMessage::Observe {
+                correlation,
+                invocation,
+                ..
+            } => {
+                std::thread::spawn(move || {
+                    std::thread::sleep(RUNNING);
+                    answered.complete(RemoteActionMessage::Update {
+                        invocation,
+                        state: Some(InvocationState::new(
                             invocation,
-                            ..
-                        } => {
-                            tokio::time::sleep(RUNNING).await;
-                            RemoteActionMessage::Update {
+                            InvocationUpdate::Succeeded {
                                 invocation,
-                                state: Some(InvocationState::new(
-                                    invocation,
-                                    InvocationUpdate::Succeeded {
-                                        invocation,
-                                        output: ActionOutput {
-                                            value: Some(serde_json::json!("done")),
-                                            ..ActionOutput::default()
-                                        },
-                                    },
-                                )),
-                                correlation: Some(correlation),
-                            }
-                        }
-                        other => panic!("the daemon is asked nothing like {other:?}"),
-                    };
-                    let reply = HostFrame::Reply {
-                        id,
-                        result: Ok(Reply::Shell(ShellReply::Action(
-                            RemoteActionFrame::new(answer).encode().unwrap(),
-                        ))),
-                    };
-                    FRAMING
-                        .write_value_async(&mut *writer.lock().await, &reply)
-                        .await
-                        .unwrap();
+                                output: ActionOutput {
+                                    value: Some(serde_json::json!("done")),
+                                    ..ActionOutput::default()
+                                },
+                            },
+                        )),
+                        correlation: Some(correlation),
+                    });
                 });
             }
-        });
+            other => panic!("the daemon is asked nothing like {other:?}"),
+        }
+        answer
     });
+    let daemon =
+        tilo_action_line_serve::link::Link::answering(link, answers, Box::new(|| {})).unwrap();
+    // The daemon's end stands as long as the test runs.
+    std::mem::forget(daemon);
 }
 
 /// The shell's dispatch over a link carried by one thread of its own, as a desktop's is.

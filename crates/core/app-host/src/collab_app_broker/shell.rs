@@ -1,16 +1,25 @@
-//! A shell connection's calls ([`runtime_collab::wire::shell`]), answered from the dispatch's
-//! [`ShellServices`] as the person it admitted.
+//! A person's shell's link to the daemon ([`runtime_collab::wire::shell`]), served as one
+//! action-wire connection both ways (`tilo_action_line_serve::link`): the shell's own calls are
+//! actions of [`SHELL_ACTIONS`], answered from the dispatch's [`ShellServices`] as the person it
+//! admitted; every other frame it sends is asked of the device's one dispatch; and the providers
+//! it serves there are called back on the same connection.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::future::Future;
 use std::rc::Rc;
 use std::sync::Arc;
 use tilo_person_services::PersonServices;
 
-use runtime_collab::wire::Reply;
 use runtime_collab::wire::shell::{
-    DocumentWritten, SHELL_MAGIC, ShellCall, ShellMemberChange, ShellReply,
+    SHELL_ACTIONS, SHELL_MAGIC, ShellCall, ShellMemberChange, ShellReply,
 };
-use tilo_actions::remote::{Caller, ReceiptStatus, RemoteActionMessage, ResourceReadRequest};
+use tilo_action_line_serve::link::{Answers, Link};
+use tilo_actions::InvocationId;
+use tilo_actions::remote::{
+    ActionCallError, Caller, Completer, InvocationReceipt, InvokeArgument, ReceiptStatus,
+    RemoteActionFrame, RemoteActionMessage, ResourceReadRequest,
+};
 use tilo_peer_state::workspace_documents::DocumentWriting;
 
 use crate::services::{Caller as ServiceCaller, PublishedResources};
@@ -24,30 +33,38 @@ pub(super) struct Shell {
     /// when the link was asked for. `None` for a link made for no seat.
     pub(super) seat: Option<u64>,
     pub(super) services: Arc<ShellServices>,
-    /// The writes the device took since the shell last asked, followed from the moment it
-    /// connected, so none falls between two asks.
-    pub(super) writes: Arc<tokio::sync::Mutex<crate::shell::DocumentWrites>>,
-    /// The descriptors the shell handed over on its link: the connections of the apps it vouches
-    /// for, and the processes they run in.
-    received: runtime_portal::descriptors::ReceivedDescriptors,
-    /// Where the daemon hands the shell descriptors on its link: the open objects a call of the
-    /// seat names, which only this device's broker forwards.
-    sending: runtime_portal::descriptors::DescriptorSender,
+    /// The link itself: the descriptors the shell handed over on it (the connections of the apps
+    /// it vouches for, and the processes they run in), and where the daemon hands the shell the
+    /// open objects a call of the seat names.
+    link: Link,
     /// Where a connection the shell hands over is served: the dispatch's own broker.
     broker: Rc<Broker>,
     /// The launches the device's launcher answered on this link whose process the shell has not
     /// reported yet: forgotten when the link ends ([`LinkLaunches`]).
     unstarted: Arc<std::sync::Mutex<Vec<u64>>>,
+    /// The providers the shell serves on the device's dispatch, by name, for as long as the link
+    /// lasts.
+    served: Rc<RefCell<HashMap<String, super::shell_served::Served>>>,
+    /// The shell's own calls under way, by invocation: what its cancel of one ends.
+    running: Rc<RefCell<HashMap<InvocationId, tokio::task::AbortHandle>>>,
+    /// Where the device's writes stood when the link opened: what a follow that names no cursor
+    /// reads on from, so no write taken after the link opened is missed.
+    writes_from: runtime_collab::wire::shell::WritesCursor,
 }
 
 impl Shell {
     /// How a call of the seat this shell serves hands it a file: queued on the link, ahead of
     /// the call that names it by the number answered.
     pub(super) fn hand_over(&self) -> tilo_workspace_service::workspaces::providers::HandOver {
-        let sending = self.sending.clone();
-        Arc::new(move |file: std::fs::File| {
-            sending.send(runtime_portal::descriptors::Owned::from(file))
-        })
+        let link = self.link.clone();
+        Arc::new(move |file: std::fs::File| link.hand(std::os::fd::OwnedFd::from(file)))
+    }
+
+    /// The descriptor the shell handed as `number`, taken.
+    fn taken(&self, number: u32, what: &str) -> Result<std::os::fd::OwnedFd, String> {
+        self.link
+            .take(number)
+            .ok_or_else(|| format!("the shell handed no {what} as descriptor {number}"))
     }
 }
 
@@ -57,9 +74,8 @@ pub(super) struct Broker {
     pub(super) directories: Rc<super::LocalActionDirectoryRegistry>,
 }
 
-/// The most descriptors a shell link holds that no vouch named yet: a vouch hands three at most,
-/// and a shell vouches for one app at a time per launch.
-const MAX_HANDED: usize = 64;
+/// One frame the shell sent, and where its answer goes.
+type Asked = (RemoteActionFrame, Completer<RemoteActionMessage>);
 
 /// Serve `stream`, which opened with the shell's marker, as the shell its link's secret was made
 /// for; a connection whose secret is no link's is refused before its first call.
@@ -102,30 +118,210 @@ pub(super) async fn serve(
         launcher: services.launcher.clone(),
         unstarted: Arc::clone(&unstarted),
     };
-    let followed = Arc::new(tokio::sync::Mutex::new((services.document_writes)()));
-    let received = runtime_portal::descriptors::ReceivedDescriptors::new(MAX_HANDED);
-    let sending = runtime_portal::descriptors::DescriptorSender::new();
     // Held across the connection: a shell that ends says nothing of its person any more, and is
     // in no call.
     let speaking = services.speaking.clone();
-    let (connection, outgoing) = super::wire::WireConnection::shell(Shell {
+    // Each frame the shell sends is answered here, on the dispatch's own thread: the link's
+    // thread hands it over and writes the answer once it comes.
+    let (frames, mut asked) = tokio::sync::mpsc::unbounded_channel::<Asked>();
+    let answers: Answers = Arc::new(move |frame: RemoteActionFrame| {
+        let (done, answer) = tilo_actions::remote::pending();
+        if let Err(unsent) = frames.send((frame, done)) {
+            let (frame, done) = unsent.0;
+            if let Some(refused) = tilo_actions::remote::refuse(
+                &frame.message,
+                ActionCallError::Unavailable {
+                    reason: "this shell's link to its daemon has ended".to_owned(),
+                },
+            ) {
+                done.complete(refused);
+            }
+        }
+        answer
+    });
+    let link = stream
+        .into_std()
+        .and_then(|stream| Link::answering(stream, answers, Box::new(|| {})))
+        .map_err(|error| {
+            crate::BrokerError::failed(format!("a shell link does not open: {error}"))
+        })?;
+    let writes_from = services.links.writes(|| (services.document_writes)()).now();
+    let shell = Shell {
         caller,
         seat,
+        writes_from,
         services,
-        writes: followed,
-        received: received.clone(),
-        sending: sending.clone(),
+        link,
         broker: Rc::new(broker),
         unstarted,
-    });
-    let (reader, writer) = tokio::io::split(runtime_portal::descriptors::DescriptorStream::duplex(
-        stream, sending, received,
-    ));
-    let served = super::wire::serve(connection, outgoing, reader, writer).await;
+        served: Rc::default(),
+        running: Rc::default(),
+    };
+    let mut answering = tokio::task::JoinSet::new();
+    while let Some((frame, done)) = asked.recv().await {
+        while answering.try_join_next().is_some() {}
+        // The shell let go of one of its own calls: it ends here, and nothing answers it.
+        if let RemoteActionMessage::Cancel { invocation } = &frame.message
+            && let Some(running) = shell.running.borrow_mut().remove(invocation)
+        {
+            running.abort();
+            done.complete(RemoteActionMessage::CancelResponse {
+                invocation: *invocation,
+                result: Ok(()),
+            });
+            continue;
+        }
+        let own = match &frame.message {
+            RemoteActionMessage::Invoke(request) if request.target.provider == SHELL_ACTIONS => {
+                Some(request.invocation)
+            }
+            _ => None,
+        };
+        let answered = answering.spawn_local(answer_frame(shell.clone(), frame, done));
+        if let Some(invocation) = own {
+            shell.running.borrow_mut().insert(invocation, answered);
+        }
+    }
+    // The link ended: what still runs for it stops, and its providers go, a call of one under
+    // way failing.
+    answering.abort_all();
+    for (_, served) in shell.served.borrow_mut().drain() {
+        served.close();
+    }
     if let Some(speaking) = &speaking {
         speaking.gone();
     }
-    served.map_err(|error| crate::BrokerError::failed(error.to_string()))
+    Ok(())
+}
+
+/// Answer `frame`, which the shell sent, into `done`: one of its own calls, or a frame for the
+/// device's dispatch.
+#[allow(
+    clippy::future_not_send,
+    reason = "a shell's frames are answered on the dispatch's LocalSet"
+)]
+async fn answer_frame(
+    shell: Shell,
+    frame: RemoteActionFrame,
+    done: Completer<RemoteActionMessage>,
+) {
+    let answer = match frame.message {
+        RemoteActionMessage::Invoke(request) if request.target.provider == SHELL_ACTIONS => {
+            let invocation = request.invocation;
+            let status = match own_call(&shell, request).await {
+                Ok(output) => ReceiptStatus::Completed { output },
+                Err(reason) => ReceiptStatus::Rejected {
+                    error: ActionCallError::Refused { reason },
+                },
+            };
+            shell.running.borrow_mut().remove(&invocation);
+            RemoteActionMessage::Receipt(InvocationReceipt { invocation, status })
+        }
+        message => {
+            let asked = message.clone();
+            let named = frame.named.map(|named| *named).unwrap_or_default();
+            let answered = dispatched(
+                &shell,
+                frame.workspace,
+                (named.caller, named.pressed, frame.press),
+                message,
+            )
+            .await;
+            match answered {
+                Ok(answer) => answer,
+                Err(reason) => {
+                    let Some(refused) = tilo_actions::remote::refuse(
+                        &asked,
+                        ActionCallError::Unavailable { reason },
+                    ) else {
+                        return;
+                    };
+                    refused
+                }
+            }
+        }
+    };
+    done.complete(answer);
+}
+
+/// One of the shell's own calls ([`SHELL_ACTIONS`]), answered with what it replies.
+#[allow(
+    clippy::future_not_send,
+    reason = "a shell's frames are answered on the dispatch's LocalSet"
+)]
+async fn own_call(
+    shell: &Shell,
+    request: tilo_actions::remote::InvokeRequest,
+) -> Result<tilo_actions::ActionOutput, String> {
+    let input = match request.argument {
+        InvokeArgument::None => serde_json::Map::new(),
+        InvokeArgument::Json(input) => input,
+        InvokeArgument::Text(_) => {
+            return Err("the shell's own calls take named input".to_owned());
+        }
+    };
+    let call = runtime_collab::wire::shell::call_of(&request.target.address.action, input)?;
+    // Counted as the broker counts every message it answers: which call held its thread.
+    let kind = format!("shell {}", super::load::variant(&call));
+    let reply = super::load::timed(
+        kind,
+        std::time::Duration::ZERO,
+        Box::pin(answer(shell.clone(), call)),
+    )
+    .await?;
+    Ok(tilo_actions::ActionOutput {
+        value: Some(runtime_collab::wire::shell::reply_value(&reply)?),
+        ..tilo_actions::ActionOutput::default()
+    })
+}
+
+/// A frame the shell sent for the device's dispatch, in `workspace`: the person's own call, made
+/// by the press it names on the shell's own surfaces (a palette's row, a menu's item, a
+/// shortcut's key), runs as their act once the compositor's record of that press proves it, as a
+/// window's press proves its app's call. A call for an app or an agent the shell names follows no
+/// press of theirs.
+#[allow(
+    clippy::future_not_send,
+    reason = "a shell's frames are answered on the dispatch's LocalSet"
+)]
+async fn dispatched(
+    shell: &Shell,
+    workspace: Option<String>,
+    (named, pressed, press): (
+        Option<Box<tilo_actions::remote::KeptCaller>>,
+        Option<runtime_collab::wire::shell::ShellPress>,
+        Option<u32>,
+    ),
+    message: RemoteActionMessage,
+) -> Result<RemoteActionMessage, String> {
+    if named.is_none()
+        && let RemoteActionMessage::Invoke(request) = &message
+    {
+        shell
+            .broker
+            .state
+            .shell_pressed((request.invocation, shell.caller.person), press)
+            .await;
+    }
+    let asking = shown(format_args!("{message:?}"));
+    let patience = if message.waits() {
+        SLOW_CALL.saturating_add(tilo_actions::remote::MAX_REMOTE_WAIT)
+    } else {
+        SLOW_CALL
+    };
+    watched(
+        Box::pin(dispatch(
+            &shell.services,
+            &shell.caller,
+            workspace,
+            named,
+            pressed,
+            message,
+        )),
+        asking,
+        patience,
+    )
+    .await
 }
 
 /// A shell link's hold on its seat: the seat takes no new link until this one ends.
@@ -248,10 +444,7 @@ impl Handed {
 
 /// Carry `connection`, which the shell handed over as a link of its live session, into the
 /// device's live session until it ends.
-fn carry_live(
-    shell: &Shell,
-    connection: runtime_portal::descriptors::Owned,
-) -> Result<ShellReply, String> {
+fn carry_live(shell: &Shell, connection: std::os::fd::OwnedFd) -> Result<ShellReply, String> {
     let live = shell
         .services
         .live
@@ -268,7 +461,7 @@ fn carry_live(
 /// the person said yes to, which the shell names.
 fn serve_api(
     shell: &Shell,
-    connection: runtime_portal::descriptors::Owned,
+    connection: std::os::fd::OwnedFd,
     to: runtime_collab::wire::shell::HandedTo,
     program: Option<runtime_collab::wire::shell::VouchedProgram>,
 ) -> Result<ShellReply, String> {
@@ -284,12 +477,7 @@ fn serve_api(
     let seat = shell
         .seat
         .ok_or("a shell made for no seat hands over no program's API connection")?;
-    let process = shell.received.take(program.process).ok_or_else(|| {
-        format!(
-            "the shell handed no process as descriptor {}",
-            program.process
-        )
-    })?;
+    let process = shell.taken(program.process, "process")?;
     let run = pinned_program(process)?;
     api(
         &shell.caller,
@@ -312,9 +500,7 @@ fn pinned_program(process: std::os::fd::OwnedFd) -> Result<tilo_socket::peer::Pi
 
 /// Only Linux's shells hand the daemon a program's pinned process.
 #[cfg(not(target_os = "linux"))]
-fn pinned_program(
-    _: runtime_portal::descriptors::Owned,
-) -> Result<tilo_socket::peer::Pinned, String> {
+fn pinned_program(_: std::os::fd::OwnedFd) -> Result<tilo_socket::peer::Pinned, String> {
     Err("a program's process is handed over on Linux alone".to_owned())
 }
 
@@ -329,12 +515,7 @@ fn vouch_for(
         program,
     }: runtime_collab::wire::shell::Vouch,
 ) -> Result<ShellReply, String> {
-    let taken = |number: u32, what: &str| {
-        shell
-            .received
-            .take(number)
-            .ok_or_else(|| format!("the shell handed no {what} as descriptor {number}"))
-    };
+    let taken = |number: u32, what: &str| shell.taken(number, what);
     let connection = taken(connection, "connection")?;
     if to == runtime_collab::wire::shell::HandedTo::Live {
         if app.is_some() {
@@ -483,9 +664,7 @@ async fn launching(
             process,
             window,
         } => {
-            let process = shell.received.take(process).ok_or_else(|| {
-                format!("the shell handed no started process as descriptor {process}")
-            })?;
+            let process = shell.taken(process, "started process")?;
             shell
                 .unstarted
                 .lock()
@@ -498,9 +677,7 @@ async fn launching(
         }
         ShellCall::Adopt(adopt) => {
             let number = adopt.process;
-            let process = shell.received.take(number).ok_or_else(|| {
-                format!("the shell handed no adopted process as descriptor {number}")
-            })?;
+            let process = shell.taken(number, "adopted process")?;
             ShellReply::Adopted(launcher.adopt(adopt, process))
         }
         other => return Err(format!("{other:?} is no launch")),
@@ -516,30 +693,13 @@ fn launcher(services: &ShellServices) -> Result<Arc<dyn crate::shell::ShellLaunc
 }
 
 /// The connection a shell handed over as a descriptor.
-#[cfg(unix)]
 #[allow(
     clippy::unnecessary_wraps,
-    reason = "a handle handed on Windows may be no pipe"
+    reason = "every hand-over is answered as one that may be refused"
 )]
-fn handed_stream(
-    connection: runtime_portal::descriptors::Owned,
-) -> Result<tilo_socket::Stream, String> {
+fn handed_stream(connection: std::os::fd::OwnedFd) -> Result<tilo_socket::Stream, String> {
     Ok(tilo_socket::Stream::from(connection))
 }
-
-/// The connection a shell handed over as a handle: refused when it is no pipe.
-#[cfg(windows)]
-fn handed_stream(
-    connection: runtime_portal::descriptors::Owned,
-) -> Result<tilo_socket::Stream, String> {
-    tilo_socket::Stream::try_from(connection)
-        .map_err(|error| format!("what the shell handed is no connection: {error}"))
-}
-
-/// What a shell's call answers, driven on the broker's local set: a shell holds the broker's
-/// handles, which stay on it.
-pub(super) type ShellAnswer =
-    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Reply, String>>>>;
 
 /// How long a shell's call runs before the daemon says it still does, and the wait doubles each
 /// time it says so again.
@@ -548,45 +708,37 @@ const SLOW_CALL: std::time::Duration = std::time::Duration::from_secs(5);
 /// How much of a call a slow one says it asked.
 const ASKING_SHOWN: usize = 300;
 
-/// Answer `call` for `shell`; a connection that is no shell is refused. A call that runs long
-/// says what it asked while it runs: every other ask of the shell's that waits on it, and the
-/// desktop that waits on those, is found from it.
-pub(super) fn answer(shell: Option<Shell>, call: ShellCall) -> ShellAnswer {
+/// Answer `call` for `shell`. A call that runs long says what it asked while it runs: every other
+/// ask of the shell's that waits on it, and the desktop that waits on those, is found from it.
+#[allow(
+    clippy::future_not_send,
+    reason = "a shell's calls are answered on the dispatch's LocalSet"
+)]
+async fn answer(shell: Shell, call: ShellCall) -> Result<ShellReply, String> {
     // The shell's follow of the writes it took waits for the next one, however long that is.
-    if matches!(call, ShellCall::Writes | ShellCall::Orders) {
-        return answered(shell, call);
+    if matches!(call, ShellCall::Writes { .. } | ShellCall::Orders) {
+        return answered(shell, call).await;
     }
-    // A read or an observe that asked to be held until something moves is held at most
-    // `MAX_REMOTE_WAIT`: only past that is it slow, so a follow never reads as a stuck call.
-    let patience = if asks_to_wait(&call) {
-        SLOW_CALL.saturating_add(tilo_actions::remote::MAX_REMOTE_WAIT)
-    } else {
-        SLOW_CALL
+    // A follow of the standing that asked to be held until it moves is held at most its wait:
+    // only past that is it slow.
+    let patience = match &call {
+        ShellCall::Standing { wait_ms, .. } | ShellCall::DispatchState { wait_ms, .. } => {
+            SLOW_CALL.saturating_add(std::time::Duration::from_millis(u64::from(*wait_ms)))
+        }
+        _ => SLOW_CALL,
     };
     let asking = asking(&call);
-    Box::pin(watched(answered(shell, call), asking, patience))
-}
-
-/// Whether `call` is an action that asked its provider to hold the answer until something moves.
-fn asks_to_wait(call: &ShellCall) -> bool {
-    match call {
-        ShellCall::Action { frame, .. } => tilo_actions::remote::RemoteActionFrame::decode(frame)
-            .is_ok_and(|frame| frame.message.waits()),
-        _ => false,
-    }
+    watched(answered(shell, call), asking, patience).await
 }
 
 /// `answer`, saying what it asked once it ran past `first`, and every time it ran as long
 /// again as it had.
-#[expect(
-    clippy::future_not_send,
-    reason = "a shell's answer runs on the broker's local set, as `ShellAnswer` says"
-)]
-async fn watched(
-    mut answer: ShellAnswer,
+async fn watched<T>(
+    answer: impl Future<Output = T>,
     asking: String,
     first: std::time::Duration,
-) -> Result<Reply, String> {
+) -> T {
+    let mut answer = std::pin::pin!(answer);
     let started = tilo_clock::now();
     let mut patience = first;
     loop {
@@ -616,9 +768,22 @@ fn running_ms(started: tilo_clock::time::Instant) -> u64 {
     u64::try_from(running.as_millis()).unwrap_or(u64::MAX)
 }
 
-/// What `call` asks, as a slow one says it: an action's message rather than its frame's bytes,
-/// a write's document rather than its changes, and no more of either than is shown.
+/// What `call` asks, as a slow one says it: a write's document rather than its changes, and no
+/// more of any than is shown.
 fn asking(call: &ShellCall) -> String {
+    match call {
+        ShellCall::Write {
+            workspace,
+            app,
+            record,
+            ..
+        } => shown(format_args!("Write of {app} {record} in {workspace}")),
+        other => shown(format_args!("{other:?}")),
+    }
+}
+
+/// `what`, as much of it as a slow call shows.
+fn shown(what: std::fmt::Arguments<'_>) -> String {
     use std::fmt::Write as _;
     /// Takes what is written up to [`ASKING_SHOWN`] bytes, and refuses the rest.
     struct Start(String);
@@ -637,26 +802,8 @@ fn asking(call: &ShellCall) -> String {
         }
     }
     let mut start = Start(String::new());
-    let written = match call {
-        ShellCall::Action {
-            workspace, frame, ..
-        } => match tilo_actions::remote::RemoteActionFrame::decode(frame) {
-            Ok(frame) => write!(start, "Action in {workspace:?}: {:?}", frame.message),
-            Err(error) => write!(
-                start,
-                "Action in {workspace:?}: a frame that does not decode: {error}"
-            ),
-        },
-        ShellCall::Write {
-            workspace,
-            app,
-            record,
-            ..
-        } => write!(start, "Write of {app} {record} in {workspace}"),
-        other => write!(start, "{other:?}"),
-    };
     // A call longer than what is shown stops the writing there, and says it goes on.
-    if written.is_err() {
+    if start.write_fmt(what).is_err() {
         start.0.push('…');
     }
     start.0
@@ -667,9 +814,12 @@ fn asking(call: &ShellCall) -> String {
     clippy::too_many_lines,
     reason = "one arm per call the person's shell makes, each answered where it is decided"
 )]
-fn answered(shell: Option<Shell>, call: ShellCall) -> ShellAnswer {
-    Box::pin(async move {
-        let shell = shell.ok_or("this connection is not the person's shell")?;
+#[allow(
+    clippy::future_not_send,
+    reason = "a shell's calls are answered on the dispatch's LocalSet"
+)]
+async fn answered(shell: Shell, call: ShellCall) -> Result<ShellReply, String> {
+    {
         let services = Arc::clone(&shell.services);
         let reply = match call {
             ShellCall::Readable {
@@ -694,7 +844,32 @@ fn answered(shell: Option<Shell>, call: ShellCall) -> ShellAnswer {
                 shell.broker.state.note_press(window, serial, at);
                 ShellReply::Pressed
             }
-            ShellCall::Writes => ShellReply::Writes(next_writes(&shell.writes).await),
+            ShellCall::Writes { after } => ShellReply::Writes(
+                services
+                    .links
+                    .writes(|| (services.document_writes)())
+                    .next(Some(after.unwrap_or(shell.writes_from)))
+                    .await,
+            ),
+            ShellCall::Standing {
+                resource,
+                after,
+                wait_ms,
+            } => ShellReply::Standing(standing(&services, resource, after, wait_ms).await?),
+            ShellCall::StandingInvoke {
+                resource,
+                action,
+                arguments,
+            } => {
+                let arguments = serde_json::to_vec(&arguments)
+                    .map_err(|error| format!("the action's arguments do not encode: {error}"))?;
+                let receipt = services
+                    .standing
+                    .invoke(&standing_caller(), &resource, &action, arguments)
+                    .await
+                    .map_err(|_| "the standing dropped the call".to_owned())?;
+                ShellReply::StandingInvoked(receipt)
+            }
             ShellCall::Say {
                 workspace,
                 word,
@@ -739,46 +914,108 @@ fn answered(shell: Option<Shell>, call: ShellCall) -> ShellAnswer {
                 dispatch_state_reply(&services, after, wait_ms).await?
             }
             ShellCall::Agent(asked) => agent_mcp(&shell, asked).await?,
-            ShellCall::Action {
-                workspace,
-                frame,
-                caller,
-                pressed,
-            } => {
-                let frame = tilo_actions::remote::RemoteActionFrame::decode(&frame)
-                    .map_err(|error| error.to_string())?;
-                // The person's own call, made by the press it names on the shell's own surfaces (a
-                // palette's row, a menu's item, a shortcut's key): it runs as their act once the
-                // compositor's record of that press proves it, as a window's press proves its app's
-                // call. A call for an app or an agent the shell names follows no press of theirs.
-                if caller.is_none()
-                    && let RemoteActionMessage::Invoke(request) = &frame.message
-                {
-                    shell
-                        .broker
-                        .state
-                        .shell_pressed((request.invocation, shell.caller.person), frame.press)
-                        .await;
+            ShellCall::Provide {
+                provider,
+                catalogue,
+            } => provide(&shell, provider, catalogue)?,
+            ShellCall::Withdraw { provider } => {
+                if let Some(served) = shell.served.borrow_mut().remove(&provider) {
+                    served.close();
+                    services.actions.moved();
                 }
-                ShellReply::Action(
-                    dispatch(
-                        &services,
-                        &shell.caller,
-                        workspace,
-                        caller,
-                        pressed,
-                        frame.message,
-                    )
-                    .await?,
-                )
-            }
-            // The connection registers what its shell serves itself (`WireConnection::provide`).
-            ShellCall::Provide { .. } => {
-                return Err("a provider is served on the shell's own connection".to_owned());
+                ShellReply::Providing
             }
         };
-        Ok(Reply::Shell(reply))
+        Ok(reply)
+    }
+}
+
+/// Serve `provider` on the device's dispatch for `shell`, offering `catalogue`; a provider it
+/// serves already offers what it lists now.
+fn provide(
+    shell: &Shell,
+    provider: String,
+    catalogue: tilo_actions::remote::CataloguePage,
+) -> Result<ShellReply, String> {
+    let services = &shell.services;
+    if let Some(served) = shell.served.borrow().get(&provider) {
+        served.publish(catalogue);
+        services.actions.moved();
+        return Ok(ShellReply::Providing);
+    }
+    let served = super::shell_served::Served::register(
+        &services.workspaces.providers(),
+        (provider.clone(), catalogue),
+        shell.link.clone(),
+        services.workspaces.asked_store(),
+        Some(shell.hand_over()),
+        shell.seat,
+    )?;
+    shell.served.borrow_mut().insert(provider, served);
+    services.actions.moved();
+    Ok(ShellReply::Providing)
+}
+
+/// Who the shell reads the workspaces' standing as.
+fn standing_caller() -> ServiceCaller {
+    ServiceCaller {
+        app_id: crate::shell::SHELL_APP.to_owned(),
+        workspace: String::new(),
+        opened_for: None,
+    }
+}
+
+/// `resource` of the workspaces' standing, once it stands elsewhere than `after`, waiting at most
+/// `wait_ms` for it to move.
+async fn standing(
+    services: &ShellServices,
+    resource: String,
+    after: Option<runtime_collab::wire::shell::StandingAt>,
+    wait_ms: u32,
+) -> Result<runtime_collab::wire::shell::StandingReading, String> {
+    use runtime_collab::wire::shell::{StandingAt, StandingReading};
+    let epoch = services.links.epoch();
+    let caller = standing_caller();
+    let read = |services: &ShellServices| {
+        let snapshot = services.standing.snapshot(&caller, &resource);
+        async move {
+            let (revision, reading) = snapshot
+                .await
+                .map_err(|_| "the standing dropped the read".to_owned())??;
+            let reading = reading
+                .map(String::from_utf8)
+                .transpose()
+                .map_err(|error| format!("a reading is not JSON text: {error}"))?;
+            Ok::<_, String>(StandingReading {
+                at: StandingAt { epoch, revision },
+                reading,
+            })
+        }
+    };
+    let Some(after) = after else {
+        return read(services).await;
+    };
+    // Watched from before it is read, so a move between the two is not missed.
+    let (tell, mut moves) = tokio::sync::mpsc::unbounded_channel();
+    let watch = services.standing.watch(&caller, &resource, tell)?;
+    let wait = std::time::Duration::from_millis(u64::from(wait_ms));
+    let changed = tokio::time::timeout(wait, async {
+        loop {
+            let now = read(services).await;
+            if !matches!(&now, Ok(now) if now.at == after) {
+                return Some(now);
+            }
+            moves.recv().await?;
+        }
     })
+    .await;
+    // Past its wait, or nothing watches any more: it stands where it stood.
+    let answer = match changed.ok().flatten() {
+        Some(answer) => answer,
+        None => read(services).await,
+    };
+    services.standing.unwatch(watch);
+    answer
 }
 
 /// What [`ShellCall::DispatchState`] answers: the device's dispatch counter, held until it differs
@@ -927,8 +1164,7 @@ async fn published_invoke_answer(
     services: &ShellServices,
     workspace: Option<String>,
     request: &tilo_actions::remote::InvokeRequest,
-) -> Result<Option<Vec<u8>>, String> {
-    use tilo_actions::remote::{InvokeArgument, RemoteActionFrame, RemoteActionMessage};
+) -> Result<Option<RemoteActionMessage>, String> {
     let Some(published) = &services.published else {
         return Ok(None);
     };
@@ -960,7 +1196,7 @@ async fn published_invoke_answer(
             return Err("a published resource's action takes named arguments".into());
         }
     };
-    RemoteActionFrame::new(RemoteActionMessage::Receipt(receipt_of(
+    Ok(Some(RemoteActionMessage::Receipt(receipt_of(
         request.invocation,
         published_action(
             published,
@@ -974,10 +1210,7 @@ async fn published_invoke_answer(
             arguments,
         )
         .await,
-    )))
-    .encode()
-    .map(Some)
-    .map_err(|error| error.to_string())
+    ))))
 }
 
 /// `frame`, a `tilo_actions::remote::RemoteActionFrame` request the shell made in `workspace`,
@@ -992,8 +1225,7 @@ async fn dispatch(
     named: Option<Box<tilo_actions::remote::KeptCaller>>,
     pressed: Option<runtime_collab::wire::shell::ShellPress>,
     message: RemoteActionMessage,
-) -> Result<Vec<u8>, String> {
-    use tilo_actions::remote::RemoteActionFrame;
+) -> Result<RemoteActionMessage, String> {
     let workspaces = &services.workspaces;
     let device = workspaces.device_cert();
     if caller.person != device.user_public_key {
@@ -1047,9 +1279,7 @@ async fn dispatch(
                 .ok_or("the dispatch dropped the request")?
         }
     };
-    RemoteActionFrame::new(answer)
-        .encode()
-        .map_err(|error| error.to_string())
+    Ok(answer)
 }
 
 /// The frame the device's services publish `read` as, where they publish it (this device's
@@ -1059,8 +1289,7 @@ async fn published_read_answer(
     services: &ShellServices,
     correlation: u64,
     read: &ResourceReadRequest,
-) -> Result<Option<Vec<u8>>, String> {
-    use tilo_actions::remote::{ActionCallError, RemoteActionFrame, RemoteActionMessage};
+) -> Result<Option<RemoteActionMessage>, String> {
     if read.app == tilo_actions::remote::DEVICE_SETTINGS {
         return Ok(None);
     }
@@ -1070,15 +1299,12 @@ async fn published_read_answer(
     let Some(revision) = published_revision(published, read).await? else {
         return Ok(None);
     };
-    RemoteActionFrame::new(RemoteActionMessage::ResourceReading {
+    Ok(Some(RemoteActionMessage::ResourceReading {
         correlation,
         result: published_read(published, read, revision)
             .await
             .map_err(|reason| ActionCallError::Unavailable { reason }),
-    })
-    .encode()
-    .map(Some)
-    .map_err(|error| error.to_string())
+    }))
 }
 
 /// The answer to reading `read` as `person`: by the device's reader of its workspaces, or the
@@ -1326,34 +1552,6 @@ async fn write(services: &ShellServices, call: ShellCall) -> Result<ShellReply, 
         Err(refusal) => Err(serde_json::to_string(&refusal)
             .map_err(|error| format!("a refusal does not encode: {error}"))?),
     }))
-}
-
-/// The writes `writes` took since it was last asked, waiting for the first; `None` once it missed
-/// some, so the shell reads again everything it follows.
-async fn next_writes(
-    writes: &tokio::sync::Mutex<crate::shell::DocumentWrites>,
-) -> Option<Vec<DocumentWritten>> {
-    use tokio::sync::broadcast::error::{RecvError, TryRecvError};
-    let told = |write: tilo_workspace_service::workspaces::ResourceWrite| DocumentWritten {
-        workspace: write.workspace,
-        app: write.app,
-        record: write.record,
-    };
-    let mut writes = writes.lock().await;
-    let mut written = match writes.recv().await {
-        Ok(write) => vec![told(write)],
-        Err(RecvError::Lagged(_)) => return None,
-        // The device's service closed: nothing is written any more, and the shell's connection
-        // ends with it.
-        Err(RecvError::Closed) => return std::future::pending().await,
-    };
-    loop {
-        match writes.try_recv() {
-            Ok(write) => written.push(told(write)),
-            Err(TryRecvError::Lagged(_)) => return None,
-            Err(TryRecvError::Empty | TryRecvError::Closed) => return Some(written),
-        }
-    }
 }
 
 /// `call`, a resource command, a vault ask, a receipt or a read to decide, answered from the

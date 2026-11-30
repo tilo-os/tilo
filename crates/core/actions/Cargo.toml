@@ -84,8 +84,9 @@ tilo-app-id = { version = "0.1.0", path = "../tilo-app-id" }
 tilo-canonical-json = { version = "0.1.0", path = "../../platform/tilo-canonical-json" }
 # The typed answers of a walk describe themselves (`walk`).
 schemars = { version = "1.2", features = ["derive"], optional = true }
-# What a person types for a secret take is wiped from memory once handed over.
-zeroize.workspace = true
+# What a person types for a secret take is wiped from memory once handed over, and crosses the
+# desktop's link to its daemon only inside a frame's [`Named`] answer.
+zeroize = { workspace = true, features = ["serde"] }
 
 [dev-dependencies]
 # The tests read documents as JSON (`document-read`), and answer reads on a runtime, with the

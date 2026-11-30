@@ -510,7 +510,6 @@ fn the_home_folder_is_asked_with_the_callers_grant_and_a_caller_without_one_find
                 tilo_app_host::seat::PROVIDER,
                 &page,
                 Arc::clone(&seat) as _,
-                tilo_action_calls::serve,
             )
             .await
             .expect("the seat is served over the shell's link");

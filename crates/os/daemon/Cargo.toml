@@ -183,7 +183,7 @@ device-vpn = { package = "tilo-device-vpn", path = "../device-vpn", default-feat
 test-server = { path = "../../../tools/test-server", features = ["apps"] }
 runtime-bundle = { package = "tilo-runtime-bundle", path = "../../core/runtime-bundle" }
 # The collaboration wire the refusal is read on, as a program that attaches by hand speaks it.
-runtime-collab = { package = "tilo-runtime-collab", path = "../../core/runtime-collab", default-features = false }
+runtime-collab = { package = "tilo-runtime-collab", path = "../../core/runtime-collab", default-features = false, features = ["shell"] }
 # The calendar bridge the daemon runs, and the calendar server a test keeps on loopback.
 tilolang-calendar = { path = "../../integrations/tilolang-calendar", features = ["test-support"] }
 # The mail bridge the daemon runs, and the mail server a test keeps on loopback.

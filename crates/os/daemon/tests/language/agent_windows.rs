@@ -291,10 +291,7 @@ async fn view_of(agent: &host::Agent, path: &str) -> String {
 #[cfg(unix)]
 #[test]
 fn a_view_an_agent_opens_stands_on_the_layout_the_persons_shell_reads() {
-    use runtime_collab::wire::shell::{ShellCall, ShellReply};
-    use tilo_actions::remote::{
-        ReadAnswer, RemoteActionFrame, RemoteActionMessage, ResourceReadRequest,
-    };
+    use tilo_actions::remote::{ReadAnswer, RemoteActionMessage, ResourceReadRequest};
     use tilo_desktop_model::ownership::{DESKTOP_APP, DESKTOP_DOCUMENT};
     host::run_with(&["sheets"], |host| async move {
         let agent = host.agent();
@@ -322,20 +319,10 @@ fn a_view_an_agent_opens_stands_on_the_layout_the_persons_shell_reads() {
                     answer: ReadAnswer::Document,
                 },
             };
-            let read = shell
-                .call(ShellCall::Action {
-                    workspace: None,
-                    frame: RemoteActionFrame::new(message).encode().unwrap(),
-                    caller: None,
-                    pressed: None,
-                })
-                .await
-                .unwrap();
-            let ShellReply::Action(frame) = read else {
-                panic!("the daemon answers the shell's read: {read:?}");
-            };
+            let read = shell.act(None, message).await.unwrap();
+            let frame = read;
             let layout =
-                match RemoteActionFrame::decode(&frame).unwrap().message {
+                match frame {
                     RemoteActionMessage::ResourceReading {
                         result: Ok(readings),
                         ..

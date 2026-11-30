@@ -1530,14 +1530,15 @@ impl FileClipboardServices for SeatFileClipboard {
 }
 
 /// The handed files a call of the seat names (its `handed` pairs: the number the caller knows each
-/// by, and the one it arrived under on the link), taken from `received`, by the caller's numbers.
+/// by, and the one it arrived under on the link), taken off the link by `take`, by the caller's
+/// numbers.
 /// Every one named is taken, so none outlives the call.
 ///
 /// # Errors
 /// The call names its files unreadably.
 #[cfg(unix)]
 pub fn handed_files(
-    received: &runtime_portal::descriptors::ReceivedDescriptors,
+    take: &dyn Fn(u32) -> Option<std::os::fd::OwnedFd>,
     arguments: &Value,
 ) -> Result<HashMap<u32, std::fs::File>, String> {
     let handed = match arguments.get("handed") {
@@ -1547,11 +1548,7 @@ pub fn handed_files(
     };
     Ok(handed
         .into_iter()
-        .filter_map(|(named, number)| {
-            received
-                .take(number)
-                .map(|fd| (named, std::fs::File::from(fd)))
-        })
+        .filter_map(|(named, number)| take(number).map(|fd| (named, std::fs::File::from(fd))))
         .collect())
 }
 

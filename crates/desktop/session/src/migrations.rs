@@ -72,7 +72,6 @@ pub(crate) fn serve(shell: &ShellClient, view: Option<&WorkspaceView>) {
                     PROVIDER,
                     &catalogue,
                     migrations as Arc<dyn ActionProvider + Send + Sync>,
-                    tilo_action_calls::serve,
                 )
                 .await
         );

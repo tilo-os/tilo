@@ -573,27 +573,22 @@ fn resolve(
     record: &str,
     resolution: &str,
 ) {
-    use runtime_collab::wire::shell::{ShellCall, ShellReply};
-    use tilo_actions::remote::{RemoteActionFrame, RemoteActionMessage};
+    use tilo_actions::remote::RemoteActionMessage;
     let target = tilo_actions::remote::RemoteActionTarget {
         provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
         address: tilo_actions::ActionAddress::new(record, tilo_actions::remote::asked::RESOLVE),
     };
     let request =
         crate::common::invocation(&target, &json!({"resolution": resolution}), None, None);
-    let frame = RemoteActionFrame::new(RemoteActionMessage::Invoke(request))
-        .encode()
-        .expect("an invocation encodes");
-    let call = ShellCall::Action {
-        workspace: Some(workspace.to_owned()),
-        frame,
-        caller: None,
-        pressed: None,
-    };
+    let call = tilo_session_client::daemon_documents::action_call(
+        Some(workspace),
+        &RemoteActionMessage::Invoke(request),
+    )
+    .expect("an invocation goes as it is");
     let shell = person.clone();
-    let reply = answered(session, person, async move { shell.ask(call).await });
+    let reply = answered(session, person, async move { shell.act(call).await });
     assert!(
-        matches!(reply, ShellReply::Action(_)),
+        matches!(reply, RemoteActionMessage::Receipt(_)),
         "the person's answer reached the asked record: {reply:?}"
     );
 }

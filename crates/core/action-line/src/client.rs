@@ -275,6 +275,17 @@ impl LineClient {
         workspace: Option<&str>,
         body: &[u8],
     ) -> Pending<Answered<RemoteActionMessage>> {
+        let frame = RemoteActionFrame::new(message).in_workspace(workspace.map(str::to_owned));
+        self.send(key, &frame, body)
+    }
+
+    /// Send `frame`, `body` after it as one write of the connection, its answer found by `key`.
+    fn send(
+        &self,
+        key: Key,
+        frame: &RemoteActionFrame,
+        body: &[u8],
+    ) -> Pending<Answered<RemoteActionMessage>> {
         let (asked, answer) = pending();
         {
             let mut waiting = self.0.waiting.lock_recover();
@@ -294,7 +305,10 @@ impl LineClient {
                 }
             }
         }
-        let line = frame_line_in(message, workspace);
+        let line = match frame.encode() {
+            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Err(error) => super::line_refusal("unavailable", &error.to_string()),
+        };
         let sent = {
             let mut writer = self.0.writer.lock_recover();
             writeln!(writer, "{line}")
@@ -396,6 +410,41 @@ impl LineClient {
         }
     }
 
+    /// Ask the other end `frame` as it stands (its workspace, the press and who it names), and
+    /// hear what answers it: a request's correlation is this connection's own on the way, and
+    /// the caller's again in the answer.
+    #[must_use]
+    pub fn ask_frame(
+        &self,
+        mut frame: RemoteActionFrame,
+    ) -> Pending<Answered<RemoteActionMessage>> {
+        let key = match &frame.message {
+            RemoteActionMessage::Invoke(request) => Key::Receipt(request.invocation),
+            RemoteActionMessage::Cancel { invocation } => Key::Cancel(*invocation),
+            _ => {
+                let ours = self.correlation();
+                let Some(theirs) = correlation_mut(&mut frame.message)
+                    .map(|correlation| std::mem::replace(correlation, ours))
+                else {
+                    return Pending::ready(Err(ActionCallError::InvalidRequest {
+                        reason: format!("{:?} asks nothing of the other end", frame.message),
+                    }));
+                };
+                return self
+                    .send(Key::Correlation(ours), &frame, &[])
+                    .map(move |answer| {
+                        answer.map(|mut answer| {
+                            if let Some(correlation) = correlation_mut(&mut answer) {
+                                *correlation = theirs;
+                            }
+                            answer
+                        })
+                    });
+            }
+        };
+        self.send(key, &frame, &[])
+    }
+
     /// How `id` stands, asked of the other end without blocking: with `wait` (milliseconds, and
     /// how far the caller saw it get), held there until it moves past that or the wait passes.
     ///
@@ -472,6 +521,33 @@ impl ResourceReads for LineClient {
                 result: Err(ActionCallError::Unanswered),
             })
         })
+    }
+}
+
+/// The correlation `message` names its ask or its answer by, where it names one.
+fn correlation_mut(message: &mut RemoteActionMessage) -> Option<&mut u64> {
+    match message {
+        RemoteActionMessage::CatalogueRequest { correlation, .. }
+        | RemoteActionMessage::CatalogueResponse { correlation, .. }
+        | RemoteActionMessage::Observe { correlation, .. }
+        | RemoteActionMessage::ResourceRead { correlation, .. }
+        | RemoteActionMessage::ResourceReading { correlation, .. }
+        | RemoteActionMessage::ConfirmationRequest { correlation, .. }
+        | RemoteActionMessage::ConfirmationResponse { correlation, .. }
+        | RemoteActionMessage::ChangesRequest { correlation, .. }
+        | RemoteActionMessage::ChangesResponse { correlation, .. }
+        | RemoteActionMessage::ChangedRequest { correlation, .. }
+        | RemoteActionMessage::ChangedResponse { correlation, .. }
+        | RemoteActionMessage::ShownActionsRequest { correlation, .. }
+        | RemoteActionMessage::ShownActionsResponse { correlation, .. }
+        | RemoteActionMessage::SurfaceRequest { correlation, .. }
+        | RemoteActionMessage::SurfaceResponse { correlation, .. }
+        | RemoteActionMessage::ContentLinkRequest { correlation, .. }
+        | RemoteActionMessage::ContentLinkResponse { correlation, .. }
+        | RemoteActionMessage::StoreRequest { correlation, .. }
+        | RemoteActionMessage::StoreResponse { correlation, .. } => Some(correlation),
+        RemoteActionMessage::Update { correlation, .. } => correlation.as_mut(),
+        _ => None,
     }
 }
 

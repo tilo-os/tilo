@@ -813,3 +813,13 @@ reason = "serialized only into the digest that names a membership request, never
 file = "crates/ui/tilo-render-protocol/src/patch.rs"
 enum = "ToUi"
 reason = "a window and the app it presents exchange it on their own connection, both taken from one runtime bundle the launcher picks for the session's build, so both ends are the same code and no bytes of another build are read by position; the retired one-bit save status it drops was sent by no build"
+
+[[break]]
+file = "tilo-runtime-collab/src/wire.rs"
+enum = "Ask"
+reason = "postcard frames on the socket between a runtime and the apps it started, both from one build and live only as long as that connection; the ask the person's shell forwarded went with the shell's connection, which is an action line now, so no frame written with it is read back"
+
+[[break]]
+file = "tilo-runtime-collab/src/wire.rs"
+enum = "Answer"
+reason = "the app's half of the same asks: postcard frames between a runtime and the apps it started, one build at both ends and live only as long as that connection; the answer to the shell's forwarded ask went with that ask"

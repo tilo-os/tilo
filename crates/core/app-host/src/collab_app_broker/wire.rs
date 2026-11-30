@@ -236,13 +236,12 @@ fn asked_of(request: &Operation) -> &'static str {
         Operation::Snapshot { .. } => "snapshot",
         Operation::Watch { .. } => "watch",
         Operation::Invoke { .. } => "invoke",
-        Operation::Shell(_) => "shell",
         _ => "other",
     }
 }
 
 /// What `request` asks, as the broker counts the time it takes ([`super::load`]): what it asks
-/// (`asked`), and for a command or a shell's call which one.
+/// (`asked`), and for a command which one.
 fn kind_of(asked: &'static str, request: &Operation) -> String {
     match request {
         Operation::Command {
@@ -251,7 +250,6 @@ fn kind_of(asked: &'static str, request: &Operation) -> String {
             ..
         } => format!("{asked} {}", super::load::store_command(body)),
         Operation::Command { service, .. } => format!("{asked} {}", super::load::variant(service)),
-        Operation::Shell(call) => format!("{asked} {}", super::load::variant(call)),
         _ => asked.to_owned(),
     }
 }
@@ -1490,8 +1488,6 @@ pub(super) struct WireConnection {
     /// The app this connection was admitted as, which opens the records it names. A connection
     /// without one holds only the records opened for it.
     service: Option<Rc<AppConnection>>,
-    /// The person this connection is the shell of, when the daemon's dispatch admitted it as one.
-    shell: Option<super::shell::Shell>,
     /// What the connection holds on each record its calls named, by the record's key.
     records: RefCell<HashMap<String, Opened>>,
     /// The handle this connection opened on the session's published
@@ -1505,19 +1501,10 @@ pub(super) struct WireConnection {
     asks: RefCell<HashMap<u64, tokio::sync::oneshot::Sender<Result<Answered, String>>>>,
     next_ask: Cell<u64>,
     frames: mpsc::UnboundedSender<HostFrame>,
-    /// The providers the shell this connection is serves on the device's dispatch, by the handle
-    /// their calls arrive on.
-    served: RefCell<HashMap<Handle, super::shell_served::Served>>,
-    /// Where those providers' asks of the shell go, once it serves one.
-    serving: RefCell<Option<mpsc::UnboundedSender<super::shell_served::Asking>>>,
 }
 
 impl Drop for WireConnection {
     fn drop(&mut self) {
-        // The shell's link closed: its providers go, and a call of one under way fails.
-        for (_, served) in self.served.get_mut().drain() {
-            served.close();
-        }
         for (_, (_, task)) in self.subscriptions.get_mut().drain() {
             task.abort();
         }
@@ -1536,24 +1523,15 @@ impl WireConnection {
     pub(super) fn new(
         service: Option<Rc<AppConnection>>,
     ) -> (Rc<Self>, mpsc::UnboundedReceiver<HostFrame>) {
-        Self::opened(service, None)
-    }
-
-    /// A connection the daemon's dispatch admitted as `shell`, and the queue of the frames it sends.
-    pub(super) fn shell(
-        shell: super::shell::Shell,
-    ) -> (Rc<Self>, mpsc::UnboundedReceiver<HostFrame>) {
-        Self::opened(None, Some(shell))
+        Self::opened(service)
     }
 
     fn opened(
         service: Option<Rc<AppConnection>>,
-        shell: Option<super::shell::Shell>,
     ) -> (Rc<Self>, mpsc::UnboundedReceiver<HostFrame>) {
         let (frames, outgoing) = mpsc::unbounded_channel();
         let connection = Rc::new(Self {
             service,
-            shell,
             records: RefCell::default(),
             published: Cell::default(),
             next_handle: Cell::new(1),
@@ -1562,57 +1540,8 @@ impl WireConnection {
             asks: RefCell::default(),
             next_ask: Cell::new(1),
             frames,
-            served: RefCell::default(),
-            serving: RefCell::default(),
         });
         (connection, outgoing)
-    }
-
-    /// Serve `provider` on the device's dispatch for the shell this connection is, offering
-    /// `catalogue`: answered with the handle its calls arrive on.
-    fn provide(self: &Rc<Self>, provider: String, catalogue: &str) -> Result<Handle, String> {
-        let shell = self
-            .shell
-            .as_ref()
-            .ok_or("this connection is not the person's shell")?;
-        // A provider this shell serves already offers what it lists now.
-        let served = self.served.borrow();
-        let found = served
-            .iter()
-            .find(|(_, served)| served.provider() == provider);
-        if let Some((handle, served)) = found {
-            served.publish(catalogue)?;
-            shell.services.actions.moved();
-            return Ok(*handle);
-        }
-        drop(served);
-        let providers = shell.services.workspaces.providers();
-        let asks = self
-            .serving
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                let (asks, asked) = mpsc::unbounded_channel();
-                let connection = Rc::downgrade(self);
-                tokio::task::spawn_local(super::shell_served::carry(asked, move |ask| {
-                    connection.upgrade().map(|connection| connection.ask(ask))
-                }));
-                asks
-            })
-            .clone();
-        let handle = Handle(self.next_handle.get());
-        let served = super::shell_served::Served::register(
-            &providers,
-            (provider, catalogue),
-            handle,
-            asks,
-            shell.services.workspaces.asked_store(),
-            Some(shell.hand_over()),
-            shell.seat,
-        )?;
-        self.next_handle.set(handle.0.wrapping_add(1));
-        self.served.borrow_mut().insert(handle, served);
-        shell.services.actions.moved();
-        Ok(handle)
     }
 
     /// Ask the endpoint `ask`; its answer arrives as a
@@ -1707,17 +1636,6 @@ impl WireConnection {
     /// host publishes anything at all, and the broker state a granted
     /// reading is decided from.
     fn publishing(&self) -> Result<Publishing, String> {
-        // The person's shell reads how their workspaces stand.
-        if let Some(shell) = &self.shell {
-            return Ok(Publishing {
-                published: Arc::clone(&shell.services.standing),
-                caller: crate::services::Caller {
-                    app_id: crate::shell::SHELL_APP.to_owned(),
-                    workspace: String::new(),
-                    opened_for: None,
-                },
-            });
-        }
         let unlaunched = || "this connection speaks for no launched app".to_owned();
         let service = self.service.as_ref().ok_or_else(unlaunched)?;
         let published = service
@@ -1917,13 +1835,6 @@ impl WireConnection {
                         )
                     }),
             )),
-            Operation::Shell(runtime_collab::wire::shell::ShellCall::Provide {
-                provider,
-                catalogue,
-            }) => Box::pin(std::future::ready(self.provide(provider, &catalogue).map(
-                |handle| Reply::Shell(runtime_collab::wire::shell::ShellReply::Providing(handle)),
-            ))),
-            Operation::Shell(call) => super::shell::answer(self.shell.clone(), call),
             request => {
                 let result = self.dispatch(id, request);
                 super::load::noted(&kind, tilo_clock::now().saturating_duration_since(started));
@@ -1937,9 +1848,8 @@ impl WireConnection {
             let began = tilo_clock::now();
             let result = super::load::timed(kind, before, answer).await;
             let took = tilo_clock::now().saturating_duration_since(began);
-            // A wait for what changes answers when it changes, however long that takes, and a
-            // shell call says its own long waits.
-            if took >= SLOW_CALL && !matches!(asked, "changed" | "workspace" | "shell") {
+            // A wait for what changes answers when it changes, however long that takes.
+            if took >= SLOW_CALL && !matches!(asked, "changed" | "workspace") {
                 tracing::info!(
                     id,
                     asked,
@@ -1978,8 +1888,7 @@ impl WireConnection {
             | Operation::Invocation { .. }
             | Operation::Settings { .. }
             | Operation::LiveActivity { .. }
-            | Operation::Admit { .. }
-            | Operation::Shell(_) => Err("answered when done".into()),
+            | Operation::Admit { .. } => Err("answered when done".into()),
             // Both are answered by `call`, which waits for the session.
             Operation::Snapshot { .. } | Operation::Invoke { .. } => {
                 Err("answered when done".into())
@@ -2134,13 +2043,7 @@ impl WireConnection {
                     self.close_published();
                     return Ok(Reply::Done);
                 }
-                let served = self
-                    .served
-                    .borrow_mut()
-                    .remove(&handle)
-                    .ok_or_else(|| format!("no handle {} on this connection", handle.0))?;
-                served.close();
-                Ok(Reply::Done)
+                Err(format!("no handle {} on this connection", handle.0))
             }
             Operation::Leave { record } => {
                 self.leave(&record);

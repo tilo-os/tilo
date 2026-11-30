@@ -8,7 +8,7 @@ use tilo_actions::api::ActionAddress;
 use tilo_actions::outcome::{ActionOutput, InvocationId};
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, Completer,
-    HostedContentPuts, InvocationReceipt, InvocationState, InvokeRequest, Pending, ReceiptStatus,
+    InvocationReceipt, InvocationState, InvokeRequest, Pending, ReceiptStatus,
     RemoteActionTarget, TestProvider, pending,
 };
 use tilo_lock::MutexRecover as _;
@@ -46,7 +46,6 @@ fn end<H: ActionProvider + Clone + Send + Sync + 'static>(
     Link::open(
         stream,
         Box::new(move |_| Ok((provider.clone(), caller.clone()))),
-        HostedContentPuts::default(),
     )
     .unwrap()
 }
@@ -104,7 +103,6 @@ fn a_refused_call_is_refused_through_the_connection() {
             }),
             _ => Ok((Arc::clone(&provider), Caller::local_person("ada"))),
         }),
-        HostedContentPuts::default(),
     )
     .unwrap();
     let session = end(session, named("session"), Caller::local_system());
@@ -361,7 +359,6 @@ fn a_call_in_flight_when_the_daemon_restarts_is_refused_or_asked_once_more() {
         Link::open(
             stream,
             Box::new(|_| Ok((named("session"), Caller::local_system()))),
-            HostedContentPuts::default(),
         )
     };
     let first = open(daemon.dial().unwrap()).unwrap();
@@ -445,4 +442,54 @@ fn a_call_waiting_for_a_link_that_does_not_come_is_refused() {
     relink.stop();
     let refused = block_on(relink.call(None, ask("shell", "readable", json!({})), Again::Once));
     assert!(matches!(refused, Err(ActionCallError::Unavailable { .. })));
+}
+
+/// A call the other end takes long to answer holds up none after it: a provider there that asks
+/// back in turn, or waits on its own loop, never stalls the link's other calls.
+#[test]
+fn a_slow_call_holds_up_no_call_after_it() {
+    let (daemon, session) = UnixStream::pair().unwrap();
+    let parked = Parked::default();
+    let quick = named("session");
+    let _session = Link::open(
+        session,
+        Box::new({
+            let parked = parked.clone();
+            move |frame| match &frame.message {
+                tilo_actions::remote::RemoteActionMessage::Invoke(request)
+                    if request.target.address.action == "slow" =>
+                {
+                    Ok((
+                        Arc::new(parked.clone()) as Arc<dyn ActionProvider + Send + Sync>,
+                        Caller::local_system(),
+                    ))
+                }
+                _ => Ok((
+                    Arc::clone(&quick) as Arc<dyn ActionProvider + Send + Sync>,
+                    Caller::local_system(),
+                )),
+            }
+        }),
+    )
+    .unwrap();
+    let daemon = end(daemon, named("daemon"), Caller::local_person("ada"));
+    let slow = daemon.call(None, ask("settings", "slow", json!({})));
+    let waiting = std::thread::spawn(move || block_on(slow));
+    until("the slow call reaches the session", || {
+        !parked.asked.lock_recover().is_empty()
+    });
+    let answered = block_on(daemon.call(None, ask("settings", "quick", json!({}))));
+    assert_eq!(
+        answered.unwrap().value,
+        Some(json!({ "end": "session", "asked": "quick" })),
+        "the call after a slow one is answered while the slow one runs"
+    );
+    daemon.end();
+    assert!(
+        waiting.join().unwrap().is_err(),
+        "the slow call is refused once the link ends"
+    );
+    until("the session cancels the slow call it still ran", || {
+        !parked.cancelled.lock_recover().is_empty()
+    });
 }

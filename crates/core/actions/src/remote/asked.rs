@@ -1164,3 +1164,22 @@ mod tests {
         assert!(!always(AskedBy::Agent(Named::default())));
     }
 }
+
+/// Where on the shell's screen the person pressed an action: the window's tab key and the
+/// resource the action is on, as the shell names them. Only the window key and the resource
+/// travel: the daemon fills the device with itself and the app with the action's own, so a shell
+/// cannot claim another app's window or another device.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShellPress {
+    /// The window's tab key, as the session publishes it (`device.Window.key`), or
+    /// `runtime_collab::wire::shell::SHELL_SCREEN` for the shell's own surfaces.
+    pub instance: String,
+    /// The resource the action acts on.
+    pub resource: String,
+    /// Where in that window the person pressed, in the window's logical pixels, as the shell
+    /// drew the control: what the question stands at. `None` where the shell knows no point.
+    pub at: Option<PressPoint>,
+    /// The control the press answered, where the shell knew it: the question stands beside it,
+    /// never over it.
+    pub control: Option<PressRect>,
+}

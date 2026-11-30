@@ -1,26 +1,21 @@
 //! The device's one dispatch as the person's shell reaches it over its link
-//! ([`crate::wire::shell`]), both ways: [`ShellDispatch`] carries the shell's own calls to it as
-//! the person, and [`ShellClient::provide`] serves a provider of the shell's on it. Each carries
-//! the `tilo_actions::remote::RemoteActionFrame`s an app's connection carries.
+//! ([`crate::wire::shell`]): [`ShellDispatch`] carries the shell's own calls to it as the person,
+//! as the `tilo_actions::remote::RemoteActionFrame`s an app's connection carries.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use runtime_portal::NotAvailable;
 use tilo_actions::InvocationId;
 use tilo_actions::remote::{
-    ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, Confirmation,
-    InvocationReceipt, InvocationState, InvokeRequest, MAX_REMOTE_WAIT, Pending, ReadAnswer,
-    ReadsAnswer, ReceiptStatus, RemoteActionFrame, RemoteActionMessage, ResourceAddress,
-    ResourceCopy, ResourceReadRequest, ResourceReads, ResourceWake, Serve, UpdateMark,
+    ActionCallError, ActionProvider, Caller, CataloguePage, CatalogueQuery, InvocationReceipt,
+    InvocationState, InvokeRequest, MAX_REMOTE_WAIT, Pending, ReadAnswer, ReadsAnswer,
+    ReceiptStatus, RemoteActionFrame, RemoteActionMessage, ResourceAddress, ResourceCopy,
+    ResourceReadRequest, ResourceReads, ResourceWake, UpdateMark,
 };
 
-use super::Served;
 use crate::ShellClient;
-use crate::wire::shell::{ShellCall, ShellReply};
-use crate::wire::{Answer, Ask, Handle};
 
 /// How long a look at where a call stands waits for the daemon's answer.
 const LOOK: Duration = Duration::from_secs(10);
@@ -30,8 +25,8 @@ fn held() -> Option<u32> {
     u32::try_from(MAX_REMOTE_WAIT.as_millis()).ok()
 }
 
-/// The device's one dispatch, as the shell's person: every call goes on the shell's link
-/// ([`ShellCall::Action`]), in the workspace its caller names. Cheap to clone.
+/// The device's one dispatch, as the shell's person: every call goes on the shell's link as the
+/// frame it is, in the workspace its caller names. Cheap to clone.
 #[derive(Clone)]
 pub struct ShellDispatch(Arc<Inner>);
 
@@ -142,28 +137,19 @@ impl ShellDispatch {
         message: RemoteActionMessage,
         (pressed, press): (Option<crate::wire::shell::ShellPress>, Option<u32>),
     ) -> Result<RemoteActionMessage, ActionCallError> {
-        let unavailable = |reason: String| ActionCallError::Unavailable { reason };
-        let frame = RemoteActionFrame::new(message)
-            .pressed(press)
-            .encode()
-            .map_err(|error| unavailable(error.to_string()))?;
-        match shell
-            .call(ShellCall::Action {
-                workspace,
-                frame,
+        let mut frame = RemoteActionFrame::new(message).pressed(press);
+        frame.workspace = workspace;
+        if caller.is_some() || pressed.is_some() {
+            frame = frame.named(tilo_actions::remote::Named {
                 caller,
                 pressed,
-            })
-            .await
-            .map_err(|error| unavailable(error.to_string()))?
-        {
-            ShellReply::Action(frame) => RemoteActionFrame::decode(&frame)
-                .map(|frame| frame.message)
-                .map_err(|error| unavailable(error.to_string())),
-            other => Err(unavailable(format!(
-                "the daemon answered an action with {other:?}"
-            ))),
+                typed: Vec::new(),
+            });
         }
+        shell
+            .ask_frame(frame)
+            .await
+            .unwrap_or(Err(ActionCallError::Unanswered))
     }
 
     /// The place a call the person's press on the shell's own surfaces made stands for: the
@@ -758,225 +744,6 @@ impl ActionProvider for ShellDispatch {
             },
         )
     }
-}
-
-/// A provider the shell serves on the device's dispatch ([`ShellClient::provide`]). Dropping it
-/// leaves it served until the link closes; [`Self::withdraw`] ends it sooner.
-pub struct Provided {
-    shell: ShellClient,
-    provider: String,
-}
-
-impl Provided {
-    /// Offer what `catalogue` lists from now on: what the dispatch lists, and admits calls of.
-    /// The daemon is handed it again on a new link, so a link that ended is no error here.
-    ///
-    /// # Errors
-    /// The daemon refused the catalogue.
-    pub async fn publish(&self, catalogue: &CataloguePage) -> Result<(), NotAvailable> {
-        self.shell.publish_provider(&self.provider, catalogue).await
-    }
-
-    /// Serve it no more: the dispatch finds no such provider from now on.
-    pub fn withdraw(self) {
-        let Ok(mut served) = self.shell.served.try_lock() else {
-            return;
-        };
-        if let Some(entry) = served.remove(&self.provider)
-            && let Some(handle) = entry.handle
-        {
-            self.shell.current().client.close(handle);
-        }
-    }
-}
-
-impl ShellClient {
-    /// The device's one dispatch, as this shell's person, on this link.
-    #[must_use]
-    pub fn dispatch(&self) -> ShellDispatch {
-        ShellDispatch::new(self.clone())
-    }
-
-    /// Serve `provider`, a provider of the shell's own ([`crate::wire::shell::serves`]), on the
-    /// device's dispatch with `answers`, offering what `catalogue` lists: each call the dispatch
-    /// admits reaches `answers` as the caller it admitted it for, answered by `serve` (the
-    /// serving process's `tilo_action_calls::serve`), until the link closes or the shell
-    /// withdraws it. It is offered again on each new link.
-    ///
-    /// # Errors
-    /// The daemon refused the provider: not the shell's own, or served by another already.
-    pub async fn provide(
-        &self,
-        provider: &str,
-        catalogue: &CataloguePage,
-        answers: Arc<dyn ActionProvider + Send + Sync>,
-        serve: Serve,
-    ) -> Result<Provided, NotAvailable> {
-        // A provider this shell served already is its own: it is not taken over in its place,
-        // and the handle it has offers what it lists from now on.
-        if self.served.lock().await.contains_key(provider) {
-            return Err(NotAvailable::Refused(format!(
-                "{provider} is served on this shell already"
-            )));
-        }
-        let handle = match self.offer(provider, catalogue).await {
-            Ok(handle) => handle,
-            Err(refused) => return Err(refused),
-        };
-        answer_provider(&self.current(), handle, Arc::clone(&answers), serve);
-        self.served.lock().await.insert(
-            provider.to_owned(),
-            Served {
-                catalogue: catalogue.clone(),
-                answers,
-                serve,
-                handle: Some(handle),
-            },
-        );
-        Ok(Provided {
-            shell: self.clone(),
-            provider: provider.to_owned(),
-        })
-    }
-
-    /// Offer what `catalogue` lists for `provider` from now on, on the link that stands now: what
-    /// the daemon lists, and admits calls of. A link that ended keeps it for the next one.
-    async fn publish_provider(
-        &self,
-        provider: &str,
-        catalogue: &CataloguePage,
-    ) -> Result<(), NotAvailable> {
-        let (answers, serve) = {
-            let mut served = self.served.lock().await;
-            let Some(entry) = served.get_mut(provider) else {
-                return Err(NotAvailable::Refused(format!(
-                    "{provider} is served on this shell no more"
-                )));
-            };
-            entry.catalogue = catalogue.clone();
-            let answered = (Arc::clone(&entry.answers), entry.serve);
-            drop(served);
-            answered
-        };
-        // A link that ended offers it again when it comes back, with what this last said.
-        if !matches!(self.link_status(), super::ShellLink::Linked) {
-            return Ok(());
-        }
-        let handle = match offer_on(&self.current(), provider, catalogue).await {
-            Ok(handle) => handle,
-            Err(NotAvailable::ConnectionFailed(_)) => return Ok(()),
-            Err(refused) => return Err(refused),
-        };
-        let renewed = {
-            let mut served = self.served.lock().await;
-            let renewed = match served.get_mut(provider) {
-                Some(entry) if entry.handle != Some(handle) => {
-                    entry.handle = Some(handle);
-                    true
-                }
-                _ => false,
-            };
-            drop(served);
-            renewed
-        };
-        if renewed {
-            answer_provider(&self.current(), handle, answers, serve);
-        }
-        Ok(())
-    }
-
-    /// Tell the daemon `provider` offers what `catalogue` lists, answered with the handle its
-    /// calls arrive on.
-    async fn offer(
-        &self,
-        provider: &str,
-        catalogue: &CataloguePage,
-    ) -> Result<Handle, NotAvailable> {
-        offer_on(&self.current(), provider, catalogue).await
-    }
-}
-
-/// Hand `client` the answers of `provider`, which the daemon reaches under `handle`: each call
-/// the dispatch admits reaches `answers` as the caller it admitted it for, answered by `serve`.
-pub(crate) fn answer_provider(
-    client: &crate::CollabClient,
-    handle: Handle,
-    answers: Arc<dyn ActionProvider + Send + Sync>,
-    serve: Serve,
-) {
-    client.client.answer(
-        crate::wire::client::Answering::Served(handle),
-        Arc::new(move |ask| {
-            let answers = Arc::clone(&answers);
-            Box::pin(async move { answered(&answers, serve, ask).await })
-        }),
-    );
-}
-
-/// Offer `provider` with `catalogue` on `client`, answered with the handle its calls arrive on.
-pub(crate) async fn offer_on(
-    client: &crate::CollabClient,
-    provider: &str,
-    catalogue: &CataloguePage,
-) -> Result<Handle, NotAvailable> {
-    let catalogue = serde_json::to_string(catalogue)
-        .map_err(|error| NotAvailable::Refused(error.to_string()))?;
-    match client
-        .client
-        .call(crate::wire::Operation::Shell(ShellCall::Provide {
-            provider: provider.to_owned(),
-            catalogue,
-        }))
-        .await
-        .map_err(super::failure)?
-    {
-        crate::wire::Reply::Shell(ShellReply::Providing(handle)) => Ok(handle),
-        other => Err(NotAvailable::Refused(format!(
-            "the daemon answered a provider with {other:?}"
-        ))),
-    }
-}
-
-/// `ask`, a call of a provider the shell serves, answered by `answers` as the caller it names.
-async fn answered(
-    answers: &Arc<dyn ActionProvider + Send + Sync>,
-    serve: Serve,
-    ask: Ask,
-) -> Result<Answer, String> {
-    let Ask::Action {
-        frame,
-        caller,
-        typed,
-        ..
-    } = ask
-    else {
-        return Err("a provider the shell serves answers calls alone".to_owned());
-    };
-    // Who the call is the daemon's word, on the link it made for this shell alone.
-    let caller = caller.carried();
-    let mut message = RemoteActionFrame::decode(&frame)
-        .map_err(|error| error.to_string())?
-        .message;
-    // What the person typed answering the call's record travels beside the frame, never in it,
-    // and goes back into the approve it answers: to the one call, on this device alone.
-    if !typed.0.is_empty() {
-        let RemoteActionMessage::Invoke(InvokeRequest {
-            confirmation: Some(Confirmation::Asked(approval)),
-            ..
-        }) = &mut message
-        else {
-            return Err("typed answers go with the approve of a call's record alone".to_owned());
-        };
-        approval.typed = typed.0;
-    }
-    let answer = serve(answers, &caller, message)
-        .ok_or("a provider answers requests, and that frame is none")?
-        .await
-        .ok_or("the provider dropped the call")?;
-    RemoteActionFrame::new(answer)
-        .encode()
-        .map(Answer::Action)
-        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

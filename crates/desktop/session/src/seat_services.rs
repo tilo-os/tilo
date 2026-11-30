@@ -128,12 +128,7 @@ pub(crate) fn serve_on(shell: runtime_collab::ShellClient, parts: SeatParts) {
     });
     runtime.spawn(async move {
         if let Err(error) = shell
-            .provide(
-                seat::PROVIDER,
-                &CataloguePage::default(),
-                provider,
-                tilo_action_calls::serve,
-            )
+            .provide(seat::PROVIDER, &CataloguePage::default(), provider)
             .await
         {
             tracing::warn!(%error, "the device's daemon reaches none of this session's seat");
@@ -543,7 +538,8 @@ impl SeatProvider {
             (calls::BROWSER_SERVICE_SESSIONS, call) => self.service_sessions(call, &arguments),
             (calls::FILE_CLIPBOARD, calls::COMMAND) => {
                 // Every file the call names is taken now, so none outlives it.
-                let selected = seat::handed_files(&self.shell.handed(), &arguments);
+                let selected =
+                    seat::handed_files(&|number| self.shell.handed().take(number), &arguments);
                 let Some(clipboard) = parts.file_clipboard.clone() else {
                     return unserved("Files clipboard");
                 };
