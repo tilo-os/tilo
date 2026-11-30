@@ -2779,7 +2779,9 @@ impl Instance {
             // An event that chains more than one action (`add(d).then(set(open, false))`) runs
             // them as one act of the person's: the call is the chained action's, so what that
             // action starts answers it and its writes are the person's step.
-            let aref = action.as_ref()?;
+            // The press is given what the person typed up to it: the action with the view's
+            // state read now, as it runs, not the slot it names (a view state is no argument).
+            let aref = fired_action.as_ref().or(action.as_ref())?;
             press::begin(self.press_calls.as_deref(), &host, &self.app, aref.acting())
         });
         // The dispatch is told of the call before the action runs: a job the action starts names
