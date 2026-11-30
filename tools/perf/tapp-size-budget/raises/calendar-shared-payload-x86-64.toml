@@ -1,4 +1,4 @@
-reason = "A tilolang tapp is one architecture-independent wasm payload carrying the shared dependency modules and the std views. The aarch64 raise covers the same bytes; the x86_64 budget moved for neither, and Calendar's own source has not changed since that raise."
+reason = "A tilolang tapp is one architecture-independent wasm payload carrying the shared dependency modules and the std views. The aarch64 raise covers the same bytes; the x86_64 budget moved for neither, and Calendar's own source has not changed since that raise. This goes when tapps load their embedded imports from the store instead of carrying them."
 run = "r5ac715a88e"
 
 [apps."so.tilo.calendar"]
