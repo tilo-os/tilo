@@ -15,8 +15,8 @@
 //! beside the value), and [`Measured::is_stale`] dimming the provenance rather than the value.
 //!
 //! ```
-//! use crate::fact::{Measure, Measured};
-//! use crate::time::{Duration, UNIX_EPOCH};
+//! use tilo_ui_base::fact::{Measure, Measured};
+//! use tilo_ui_base::time::{Duration, UNIX_EPOCH};
 //!
 //! let at = UNIX_EPOCH + Duration::from_secs(120);
 //! let memory = Measured::known(

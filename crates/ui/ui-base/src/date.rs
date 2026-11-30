@@ -15,7 +15,7 @@ fn days_since_epoch(date: Date) -> i64 {
 /// [`days_in_month`] never produce.
 ///
 /// ```
-/// use crate::date::days_from_civil;
+/// use tilo_ui_base::date::days_from_civil;
 /// assert_eq!(days_from_civil(1970, 1, 1), 0);
 /// assert_eq!(days_from_civil(2000, 1, 1), 10_957);
 /// assert_eq!(days_from_civil(1969, 12, 31), -1);
@@ -40,7 +40,7 @@ pub fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
 /// since 1970-01-01, with `month` in 1..=12 and `day` in 1..=31.
 ///
 /// ```
-/// use crate::date::civil_from_days;
+/// use tilo_ui_base::date::civil_from_days;
 /// assert_eq!(civil_from_days(0), (1970, 1, 1));
 /// assert_eq!(civil_from_days(-1), (1969, 12, 31));
 /// assert_eq!(civil_from_days(11_016), (2000, 2, 29));
@@ -63,7 +63,7 @@ pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
 /// `6` = Saturday.
 ///
 /// ```
-/// use crate::date::weekday;
+/// use tilo_ui_base::date::weekday;
 /// assert_eq!(weekday(0), 4); // 1970-01-01 was a Thursday
 /// assert_eq!(weekday(-1), 3);
 /// ```
@@ -79,7 +79,7 @@ pub fn weekday(days: i64) -> u32 {
 /// reads as 30 rather than panicking.
 ///
 /// ```
-/// use crate::date::days_in_month;
+/// use tilo_ui_base::date::days_in_month;
 /// assert_eq!(days_in_month(2024, 2), 29);
 /// assert_eq!(days_in_month(1900, 2), 28);
 /// assert_eq!(days_in_month(2023, 12), 31);

@@ -894,7 +894,7 @@ pub trait CompleteContentProvider {
 ///
 /// ```compile_fail
 /// use automerge::{ROOT, transaction::Transactable};
-/// use crate::widget::Edits;
+/// use tilo_ui_base::widget::Edits;
 /// fn bypass(edits: &mut Edits<'_>) {
 ///     edits.put(ROOT, "bypass", true).unwrap();
 /// }

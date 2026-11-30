@@ -195,8 +195,8 @@ mod phrase {
 /// position-in-set and hierarchy level. Empty segments are dropped.
 ///
 /// ```
-/// use crate::a11y::{AccessNode, AccessState, Role};
-/// use crate::screen_reader::describe;
+/// use tilo_ui_base::a11y::{AccessNode, AccessState, Role};
+/// use tilo_ui_base::screen_reader::describe;
 ///
 /// let node = AccessNode::new(Role::Checkbox)
 ///     .with_name("Accept")

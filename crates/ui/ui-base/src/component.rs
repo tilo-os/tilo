@@ -17,11 +17,21 @@
 //! fails while the shipped one is not the one the toolkit generates.
 //!
 //! ```
-//! use crate::component::{Component, Type};
-//! use crate::widget::ListRowProps;
+//! use tilo_ui_base::component::{Component, Event, Type};
 //!
-//! let row = ListRowProps::describe();
-//! assert_eq!(row.name, "ListRow");
+//! /// A row.
+//! #[derive(Component, Default)]
+//! #[component(name = "Row", role = "ListItem")]
+//! struct RowProps {
+//!     /// What the row says.
+//!     title: String,
+//!     /// What runs when the row is activated.
+//!     #[component(event)]
+//!     activate: Event,
+//! }
+//!
+//! let row = RowProps::describe();
+//! assert_eq!(row.name, "Row");
 //! assert_eq!(row.prop("title").map(|p| &p.ty), Some(&Type::Text));
 //! assert!(row.event("activate").is_some());
 //! ```
@@ -29,7 +39,7 @@
 //! A prop whose type has no description does not compile, so a closure cannot be one:
 //!
 //! ```compile_fail,E0277
-//! use crate::component::Component;
+//! use tilo_ui_base::component::Component;
 //!
 //! /// A row.
 //! #[derive(Component, Default)]
@@ -43,7 +53,7 @@
 //! nor can an event, which is an [`Event`]:
 //!
 //! ```compile_fail,E0308
-//! use crate::component::Component;
+//! use tilo_ui_base::component::Component;
 //!
 //! /// A row.
 //! #[derive(Component, Default)]
@@ -58,7 +68,7 @@
 //! and every part is documented, since its doc text is what an author is shown:
 //!
 //! ```compile_fail
-//! use crate::component::Component;
+//! use tilo_ui_base::component::Component;
 //!
 //! /// A row.
 //! #[derive(Component, Default)]

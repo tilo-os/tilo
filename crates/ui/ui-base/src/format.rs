@@ -693,7 +693,7 @@ pub fn first_weekday() -> Weekday {
 /// The **size** style: `1.5 MB`. See [`Formats::size`].
 ///
 /// ```
-/// use crate::format::size;
+/// use tilo_ui_base::format::size;
 /// assert_eq!(size(999), "999 B");
 /// assert_eq!(size(1000), "1 kB");
 /// assert_eq!(size(1_500_000), "1.5 MB");
@@ -706,7 +706,7 @@ pub fn size(n: u64) -> String {
 /// The **memory** style: `5 MiB`. See [`Formats::memory`].
 ///
 /// ```
-/// use crate::format::memory;
+/// use tilo_ui_base::format::memory;
 /// assert_eq!(memory(1023), "1,023 B");
 /// assert_eq!(memory(1024), "1 KiB");
 /// assert_eq!(memory(5 * 1024 * 1024), "5 MiB");
@@ -719,7 +719,7 @@ pub fn memory(n: u64) -> String {
 /// A transfer rate: `6.7 MB/s`. See [`Formats::rate`].
 ///
 /// ```
-/// use crate::format::rate;
+/// use tilo_ui_base::format::rate;
 /// assert_eq!(rate(0.0), "0 B/s");
 /// assert_eq!(rate(6_710_886.0), "6.7 MB/s");
 /// ```
@@ -738,7 +738,7 @@ pub fn count(n: u64) -> String {
 /// [`Formats::money`].
 ///
 /// ```
-/// use crate::format::money;
+/// use tilo_ui_base::format::money;
 /// assert_eq!(money(5_000_000), "$5");
 /// assert_eq!(money(420_000), "$0.42");
 /// ```
@@ -754,7 +754,7 @@ pub fn money(micros: u64) -> String {
 /// instead of taking a guess.
 ///
 /// ```
-/// use crate::format::parse_money;
+/// use tilo_ui_base::format::parse_money;
 /// assert_eq!(parse_money("5"), Some(5_000_000));
 /// assert_eq!(parse_money("0.50"), Some(500_000));
 /// assert_eq!(parse_money("twelve"), None);
@@ -818,7 +818,7 @@ pub fn duration(duration: std::time::Duration) -> String {
 /// hour, `h:mm:ss` from one hour.
 ///
 /// ```
-/// use crate::format::timecode;
+/// use tilo_ui_base::format::timecode;
 /// assert_eq!(timecode(0), "0:00");
 /// assert_eq!(timecode(9), "0:09");
 /// assert_eq!(timecode(75), "1:15");
@@ -850,7 +850,7 @@ const YEAR: i64 = 365 * DAY;
 /// plurals, so each language words its singular and plural forms.
 ///
 /// ```
-/// use crate::format::relative;
+/// use tilo_ui_base::format::relative;
 /// assert_eq!(relative(0), "just now");
 /// assert_eq!(relative(180), "3 min ago");
 /// assert_eq!(relative(90_000), "yesterday");
@@ -867,7 +867,7 @@ pub fn relative(secs_ago: i64) -> String {
 /// and negative deltas read `in a moment`.
 ///
 /// ```
-/// use crate::format::relative_ahead;
+/// use tilo_ui_base::format::relative_ahead;
 /// assert_eq!(relative_ahead(10), "in a moment");
 /// assert_eq!(relative_ahead(180), "in 3 min");
 /// assert_eq!(relative_ahead(3 * 86_400), "in 3 days");
@@ -909,7 +909,7 @@ pub fn relative_ahead(secs_ahead: i64) -> String {
 /// deltas (clock skew) read `now`.
 ///
 /// ```
-/// use crate::format::relative_compact;
+/// use tilo_ui_base::format::relative_compact;
 /// assert_eq!(relative_compact(30), "now");
 /// assert_eq!(relative_compact(180), "3m");
 /// assert_eq!(relative_compact(3 * 3600), "3h");
@@ -940,7 +940,7 @@ pub fn relative_compact(secs_ago: i64) -> String {
 /// own date. `days_from_today` is negative for the past.
 ///
 /// ```
-/// use crate::format::near_day;
+/// use tilo_ui_base::format::near_day;
 /// assert_eq!(near_day(0).as_deref(), Some("Today"));
 /// assert_eq!(near_day(-1).as_deref(), Some("Yesterday"));
 /// assert_eq!(near_day(2), None);
@@ -1004,7 +1004,7 @@ pub fn day_done_today(day: Date) -> String {
 /// never `1000.0K`). Values below 1000 print in full.
 ///
 /// ```
-/// use crate::format::compact_count;
+/// use tilo_ui_base::format::compact_count;
 /// assert_eq!(compact_count(0), "0");
 /// assert_eq!(compact_count(999), "999");
 /// assert_eq!(compact_count(12_300), "12.3K");
@@ -1032,7 +1032,7 @@ pub fn compact_count(n: u64) -> String {
 /// `SS`) and keep the rest unchanged.
 ///
 /// ```
-/// use crate::format::capitalize_first;
+/// use tilo_ui_base::format::capitalize_first;
 /// assert_eq!(capitalize_first("ada lovelace"), "Ada lovelace");
 /// assert_eq!(capitalize_first(""), "");
 /// ```

@@ -18,7 +18,7 @@
 //! boundaries (`#[cfg(test)]`, the `testing` module), never the product path.
 //!
 //! ```
-//! use crate::capability::{Capability, Resolved};
+//! use tilo_ui_base::capability::{Capability, Resolved};
 //!
 //! let resolved = Resolved::grantable(Capability::FIREWALL, "Tilo needs your permission to change firewall rules");
 //! let shown: Option<&str> = resolved.control(|| "the Apply button");
