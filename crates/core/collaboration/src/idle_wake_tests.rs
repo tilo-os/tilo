@@ -39,10 +39,34 @@ fn wakes_while_held(tid: &str) -> u64 {
 #[test]
 #[cfg(unix)]
 fn an_idle_connection_wakes_nothing() {
-    let manager = connected_manager();
+    let (fd, captures, _thread) = stand_up_fake_broker(FakeBroker::default());
+    let manager =
+        CollaborationManager::from_sdk_fd_for_test(fd, "lifecycle-test", Uuid::new_v4());
     let tid = shovel_thread(&manager);
-    // The join's own traffic (the route, its streams) settles first.
-    eventually("the shovel sleeps", || blocked(&tid));
+    // The route is ready before its streams and its live activity are: those are asked after it,
+    // and their answers wake the shovel once more. The connection is idle once its last stream
+    // is asked, the host has answered every call, and the shovel took the answers in and sleeps.
+    eventually("the connection's last stream to be asked", || {
+        captures
+            .lock()
+            .unwrap()
+            .subscribed
+            .iter()
+            .any(|(_, topic)| matches!(topic, Topic::Invocations { .. }))
+    });
+    // Still: between two looks nothing was asked, nothing is unanswered, and the shovel did not
+    // run and sleeps.
+    let mut seen = None;
+    eventually("the shovel to take in every answer and sleep", || {
+        let (calls, answered) = {
+            let captures = captures.lock().unwrap();
+            (captures.calls, captures.unanswered == 0)
+        };
+        let now = (calls, asleep_runs(&tid));
+        let still = answered && blocked(&tid) && seen == Some(now);
+        seen = Some(now);
+        still
+    });
     assert_eq!(
         wakes_while_held(&tid),
         0,

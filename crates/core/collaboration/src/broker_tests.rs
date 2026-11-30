@@ -223,6 +223,9 @@ pub struct Captures {
     /// with a write is: its answer waits, and nothing else need.
     pub surface_holds: std::collections::VecDeque<tokio::sync::oneshot::Receiver<()>>,
     pub surfaces_held: usize,
+    /// Calls the connection made that the host answers, and those it has not answered yet.
+    pub calls: usize,
+    pub unanswered: usize,
     /// Calls the workspace is slow over: each next call of a kind is answered once the test lets
     /// it go, and says when it arrives.
     pub slow_calls: Vec<SlowCall>,
@@ -504,6 +507,7 @@ where
     let (frames, mut outgoing) = tokio_mpsc::unbounded_channel();
     let peer_changes = broker.peer_changes.take();
     let history_updates = broker.history_updates.take();
+    let captures = SharedCaptures::clone(&broker.captures);
     let seed = RefCell::new(broker.record.clone());
     let host = Rc::new(FakeHost {
         broker,
@@ -516,6 +520,10 @@ where
     });
     let write = async {
         while let Some(frame) = outgoing.recv().await {
+            if matches!(frame, HostFrame::Reply { .. }) {
+                let mut captures = captures.lock().unwrap();
+                captures.unanswered = captures.unanswered.saturating_sub(1);
+            }
             if wire::FRAMING
                 .write_value_async(&mut writer, &frame)
                 .await
@@ -528,6 +536,14 @@ where
     };
     let read = async {
         while let Ok(Some(call)) = wire::FRAMING.read_value_async::<_, Call>(&mut reader).await {
+            if !matches!(
+                call.request,
+                Operation::Answer { .. } | Operation::Unsubscribe { .. } | Operation::Leave { .. }
+            ) {
+                let mut captures = captures.lock().unwrap();
+                captures.calls += 1;
+                captures.unanswered += 1;
+            }
             host.accept(call);
         }
     };
