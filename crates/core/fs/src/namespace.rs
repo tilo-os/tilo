@@ -663,15 +663,23 @@ impl Namespace {
         )?;
         // Name the making of the tree's root folder now: a merge made later settles a pending
         // change without its name, and a device signs only the changes that name what made them.
-        let ambient = ns.acting();
+        // A tree whose workspace has not said whose device it is cannot name the person: an entry
+        // naming nobody is refused by every holder, so the record would never go out. It is the
+        // record's founding instead, which every holder decides as the signing device's.
+        let named = ns.person.is_some();
+        let ambient = if named { ns.acting() } else { None };
         let index = ns.doc.index_mut();
-        index.name_as(
-            &fs_protocol::tree::document_id(),
-            fs_protocol::file_action::did(fs_protocol::file_action::verbs::NEW_FOLDER),
-            ROOT_ID,
-            ambient.as_ref(),
-        );
-        index.commit_named();
+        if named {
+            index.name_as(
+                &fs_protocol::tree::document_id(),
+                fs_protocol::file_action::did(fs_protocol::file_action::verbs::NEW_FOLDER),
+                ROOT_ID,
+                ambient.as_ref(),
+            );
+            index.commit_named();
+        } else {
+            index.commit_founding();
+        }
         ns.rebuild_document_index();
         Ok(ns)
     }

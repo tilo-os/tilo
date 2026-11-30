@@ -189,12 +189,28 @@ impl ChangeTrackedDoc {
         self.changes.subscribe()
     }
 
-    /// Write as `person`, under `actor`, from now on: what was written before is named as it
-    /// was written.
+    /// Write as `person`, under `actor`, from now on: what was committed before is named as it
+    /// was written, and what the mount changed since is committed naming `person` — it was
+    /// nobody's yet, and a change committed under the name the tree is leaving is refused by
+    /// every holder that knows the device as `person`.
     pub(super) fn act_as(&mut self, person: tilo_actions::MemberId, actor: automerge::ActorId) {
+        self.person = Some(person);
         self.commit_named();
         self.doc.set_actor(actor);
-        self.person = Some(person);
+    }
+
+    /// Commit what the document changed as its own founding, naming nobody: the one change a
+    /// mount may make before its workspace says whose device it is. Every holder decides it as
+    /// the signing device's person ([`tilo_actions::FrameworkChange::Genesis`] that is not the
+    /// derived founding is `Maker::Signer`), where a file action's entry naming no invoker is
+    /// refused.
+    pub(super) fn commit_founding(&mut self) {
+        self.naming = None;
+        if self.doc.pending_ops() > 0 {
+            self.doc.commit_with(
+                CommitOptions::default().with_message(FrameworkChange::Genesis.change_message()),
+            );
+        }
     }
 
     /// Take `doc` in place of this document, what it holds beyond its last change committed as
@@ -226,13 +242,22 @@ impl ChangeTrackedDoc {
     /// change names what produced it, which no app action may have, as every change a device
     /// signs must ([`collab_types::check_claimed`]). What no file action named is the mount's
     /// person's own edit of the document; a bare mount is no person's and names nobody.
+    ///
+    /// A file action done before the mount learned whose device it is names no one in its
+    /// ambient, and is committed as the person the mount knows now: a change that names nobody
+    /// is refused wherever it is read, and the record it belongs to never goes out.
     pub(super) fn commit_named(&mut self) {
         let naming = self.naming.take();
         if self.doc.pending_ops() == 0 {
             return;
         }
+        let mut naming = naming.and_then(|naming| naming.context());
+        if let Some(context) = naming.as_mut()
+            && context.invoker.is_none()
+        {
+            context.invoker = self.person.clone().map(tilo_actions::ActionInvoker::member);
+        }
         let message = naming
-            .and_then(|naming| naming.context())
             .and_then(|context| context.entry_in(&self.doc))
             .unwrap_or_else(|| match &self.person {
                 Some(person) => tilo_actions::ActionContext::whole_edit_by(

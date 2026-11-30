@@ -690,15 +690,14 @@ fn a_write_names_its_file_actions_and_the_invoker_that_made_it() {
         named,
         "every change of the tree's own document names what it was part of"
     );
+    // The root folder is the record's founding, which names nobody and is decided as the
+    // signing device's: a mount names no person here.
     assert_eq!(
         entries_of(&index),
-        vec![
-            (vec!["new-folder".to_owned()], None),
-            (
-                vec!["new-file".to_owned()],
-                Some("Tidy the notes".to_owned())
-            ),
-        ]
+        vec![(
+            vec!["new-file".to_owned()],
+            Some("Tidy the notes".to_owned())
+        )]
     );
 }
 
@@ -888,4 +887,38 @@ fn byte_names_survive_load_save_rename_and_replication_exactly() {
         assert!(peer.lookup(ROOT_INO, name).is_none());
         assert!(peer.lookup(ROOT_INO, renamed).is_some());
     }
+}
+
+/// A tree changes while its workspace has not said whose device holds it yet. When the workspace
+/// does say, the change made in between is committed naming that person: a change committed
+/// under a guess the workspace then corrects is refused wherever it is read, and the tree it
+/// belongs to never goes out.
+#[test]
+fn a_change_made_before_the_tree_learns_who_it_writes_as_names_them() {
+    let person = tilo_actions::MemberId::person(tilo_actions::PersonId::from_root([7; 32]));
+    let mut namespace = Namespace::new("a").unwrap();
+    namespace.create_dir(ROOT_INO, "notes", 1).unwrap();
+    namespace.act_as(person.clone());
+    let mut named = Vec::new();
+    for write in namespace.document_writes(&std::collections::BTreeMap::new()) {
+        for change in tilo_automerge_isolate::parse_changes(&write.changes).unwrap() {
+            if let Some(context) = change
+                .message()
+                .and_then(tilo_actions::ActionContext::from_change_message)
+            {
+                named.push(
+                    context
+                        .invoker
+                        .and_then(|invoker| invoker.acting.member_id().cloned()),
+                );
+            }
+        }
+    }
+    assert!(
+        named
+            .iter()
+            .all(|invoker| invoker.as_ref() == Some(&person)),
+        "every change the mount made names the person its workspace said: {named:?}"
+    );
+    assert!(!named.is_empty(), "the mount's change is committed");
 }

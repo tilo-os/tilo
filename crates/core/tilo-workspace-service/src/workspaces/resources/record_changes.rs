@@ -471,6 +471,9 @@ impl Workspaces {
                 (kind.to_owned(), true)
             }
         };
+        // The person the workspace knows this device as, where it said: what a change this device
+        // founds a record with names, whichever person its certificate carries now.
+        let known_as = hosted.peer().person_of_device(&device.device());
         let held = hosted.held_action_documents();
         let (writes, action) = {
             let mut store = self.store_of(&mut hosted);
@@ -494,7 +497,9 @@ impl Workspaces {
                 stamp.device_name.clone_from(&device.cert.device_label);
                 // The placement is this device's own write of the record, and names the person
                 // it is for: a store's change that names no invoker is refused wherever it is
-                // read.
+                // read. That is the person the workspace knows this device as, which can differ
+                // from the one its certificate names: a device certified again for another
+                // person stays in the workspaces it joined under the first.
                 // A record a person founds with a press they signed is theirs, whichever device
                 // writes it: its founding keeps the press, which every holder checks.
                 if let Some((person, call)) = pressed {
@@ -508,12 +513,10 @@ impl Workspaces {
                         })
                         .map(Box::new);
                 } else if stamp.invoker.is_empty() {
-                    stamp.invoker = Stamp::by(
-                        &tilo_member_types::Acting::person(hex::encode(
-                            device.cert.user_public_key,
-                        ))
-                        .by,
-                    );
+                    let person = known_as
+                        .map(hex::encode)
+                        .unwrap_or_else(|| hex::encode(device.cert.user_public_key));
+                    stamp.invoker = Stamp::by(&tilo_member_types::Acting::person(person).by);
                 }
                 // Read by whom its type names, when it names anyone; else by every member.
                 let readers = if store.reads_by_rule(&kind) {

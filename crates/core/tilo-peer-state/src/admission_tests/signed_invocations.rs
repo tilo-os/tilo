@@ -943,6 +943,24 @@ tilo_test_env::scenario! {
         );
     }
 
+    phase a_sealed_change_naming_the_signers_own_person_without_a_call_is_admitted;
+    {
+        // The device's own sync writes for its person with no invocation it signed: background
+        // work the device does as they are, admitted as theirs.
+        let (mut receiver, _a, _ac, b, bc, now) = seeded_with(RevocationList::new());
+        let stamp = collab_types::Stamp {
+            verb: "set".into(),
+            invoker: collab_types::Stamp::by(&tilo_member_types::Actor::Member(
+                tilo_member_types::MemberId::person(hex::encode(bc.user_public_key)),
+            )),
+            invocation: "i1".into(),
+            ..collab_types::Stamp::default()
+        };
+        let (message, _) = sealed(&receiver, &b, &stamp.message(), "own", now);
+        // The write is kept, not opened here: what is decided is whose it is.
+        take(&mut receiver, message, now).expect("the device's own write names its person");
+    }
+
     phase placed_work_syncs_through_a_device_without_the_records_keys;
     {
         // A host device runs a caller's action and writes the change; a server
