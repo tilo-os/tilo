@@ -1006,8 +1006,13 @@ impl Surfaces {
             // What the app is of this session: the launch the session records for the process it
             // starts here, and the connection to the session's services it makes for itself, as any
             // app of the session does.
-            .env(APP_ID_ENV, &surface.app_id)
-            .env(WORKSPACE_ENV, workspace);
+            .env(APP_ID_ENV, &surface.app_id);
+        // A surface the session starts with no workspace in front — its own view before one is
+        // there — belongs to none: it is told so by naming none, and connects as the session's
+        // view rather than as an app of a workspace id that is no workspace.
+        if !workspace.is_empty() {
+            command.env(WORKSPACE_ENV, workspace);
+        }
         if let Some(display) = &display {
             command.env("WAYLAND_DISPLAY", display.path());
         }
