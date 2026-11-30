@@ -79,6 +79,7 @@ async fn write_record(
             parent: None,
             order: None,
             fields: BTreeMap::from([("text".to_owned(), Cell::One(Value::from(text)))]),
+            read: None,
         },
         stamp: tilo_resource_store::Stamp {
             verb: "type".to_owned(),
