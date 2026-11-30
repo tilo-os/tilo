@@ -87,7 +87,9 @@ impl crate::Shared {
         };
         for (reached, first) in apps.answered_reach() {
             if matches!(reached, Reached::Declined) {
-                if !apps.refuse_reached(&first) {
+                // A window that stands already says why itself: only a launch the decline
+                // stopped is told, in the window it would have had or as a notice.
+                if !first.opened && !apps.refuse_reached(&first) {
                     self.tell_refused(&first);
                 }
                 continue;

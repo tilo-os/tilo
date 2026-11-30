@@ -45,6 +45,9 @@ pub(crate) struct ReachFirst {
     /// that asked, and every one that came while the question waited (its background program
     /// first, then the window the person opened).
     launches: Vec<Held>,
+    /// A tilolang app's window stands already, drawing while the question waits: a decline says
+    /// why in it, never that the app did not open.
+    pub(crate) opened: bool,
 }
 
 /// One launch a question holds.
@@ -133,6 +136,7 @@ impl Apps {
             hosts: declared.hosts,
             calls: declared.calls,
             launches: if hosted { Vec::new() } else { vec![held] },
+            opened: hosted,
         };
         let asked = crate::network_reach::ask(&questions, &first);
         self.reach.waiting.borrow_mut().push((asked, first));
