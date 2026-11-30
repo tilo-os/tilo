@@ -132,7 +132,7 @@ view conversation(a: Assistant, who: Actor) {
                 for m in said {
                     let made = created(m)
                     ui.ListItem(item: m, author: chat.writer_of(m), time: made?.at) {
-                        answer(m)
+                        answer(m, said)
                     }
                 }
             }
@@ -141,14 +141,17 @@ view conversation(a: Assistant, who: Actor) {
 }
 
 /// One message of the conversation: what it says, and for one of the assistant's answers the steps
-/// it took, each with what it touched, and what it asks the person before it goes on.
-view answer(m: chat.Message) {
+/// it took, each with what it touched, and what it asks the person before it goes on. What links to
+/// it that the conversation shows already, as the answer to a question does, is not shown again
+/// under it.
+view answer(m: chat.Message, said: List<chat.Message>) {
     chat.reasoning(m)
     chat.said(m)
     if m.turn != "" {
         chat.turn_steps(m)
     }
-    std.linked(m, compact: true)
+    let listed = linked(m).filter(l -> said.any(x -> l.of == x)).map(l -> l.of)
+    std.linked(m, compact: true, without: listed)
 }
 
 /// Whether the assistant is working, in a line over the composer: while its turn runs, and from the
