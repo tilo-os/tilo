@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import scope  # noqa: E402
 from judged import add_staged_argument, judged  # noqa: E402
 from rust_source import line_number, production_source  # noqa: E402
 
@@ -22,12 +23,12 @@ from rust_source import line_number, production_source  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 
 PUBLIC_COPY_FILES = (
-    "crates/desktop/session-core/src/desktop/people.rs",
-    "crates/desktop/session-core/src/desktop/workspace_settings.rs",
-    "crates/desktop/session-core/src/desktop/workspace_settings/people.rs",
-    "crates/desktop/session/src/device_lists.rs",
-    "crates/desktop/session/src/people.rs",
-    "crates/desktop/session/src/workspace_settings.rs",
+    scope("crates/desktop/session-core/src/desktop/people.rs"),
+    scope("crates/desktop/session-core/src/desktop/workspace_settings.rs"),
+    scope("crates/desktop/session-core/src/desktop/workspace_settings/people.rs"),
+    scope("crates/desktop/session/src/device_lists.rs"),
+    scope("crates/desktop/session/src/people.rs"),
+    scope("crates/desktop/session/src/workspace_settings.rs"),
 )
 
 FORBIDDEN = re.compile(

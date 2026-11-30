@@ -37,6 +37,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import scope  # noqa: E402
 import rust_source  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -50,33 +51,32 @@ SAMPLES = ("templates", "examples")
 UNREAD = ("crates/session",)
 # Crates of the same kind that live in other groups.
 UNREAD += (
-    "crates/services/media-controls",
+    scope("crates/services/media-controls"),
 )
 # Crates of the same kind that live in other groups.
 UNREAD += (
-    "crates/desktop",
-    "crates/os/audio-service",
-    "crates/os/bluetooth-agent",
-    "crates/core/session-client",
-    "crates/os/connectivity-service",
-    "crates/services/crash-reports",
-    "crates/os/network-secret-agent",
-    "crates/os/polkit-agent",
-    "crates/os/power-service",
-    "crates/os/prepared-setup-model",
-    "crates/core/session-actions",
-    "crates/os/system-service",
-    "crates/services/vision-service",
-    "crates/core/workspace-directory",
+    scope("crates/desktop"),
+    scope("crates/os/audio-service"),
+    scope("crates/os/bluetooth-agent"),
+    scope("crates/core/session-client"),
+    scope("crates/os/connectivity-service"),
+    scope("crates/services/crash-reports"),
+    scope("crates/os/network-secret-agent"),
+    scope("crates/os/polkit-agent"),
+    scope("crates/os/power-service"),
+    scope("crates/core/session-actions"),
+    scope("crates/os/system-service"),
+    scope("crates/services/vision/"),
+    scope("crates/core/workspace-directory"),
 )
 # Crates of the same kind that live in other groups.
 UNREAD += (
-    "crates/os/console-control",
-    "crates/os/greetd-client",
-    "crates/os/greeter",
-    "crates/os/install-plan",
-    "crates/os/install-profile-model",
-    "crates/integrations/messaging-service",
+    scope("crates/os/console-control"),
+    scope("crates/os/greetd-client"),
+    scope("crates/os/greeter"),
+    scope("crates/os/install-plan"),
+    scope("crates/os/install-profile-model"),
+    scope("crates/integrations/messaging-service"),
 )
 
 DECLARATION = re.compile(r"#\[resource\(")

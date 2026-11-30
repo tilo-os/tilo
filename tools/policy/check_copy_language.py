@@ -194,7 +194,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import derived_catalogue  # noqa: E402
 import rust_source  # noqa: E402
-from crate_paths import crate, group, tree_path  # noqa: E402
+from crate_paths import crate, group, tree_path, scope  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -736,63 +736,63 @@ SURFACE_ROOTS += (
 LIBRARY_SKIP = ("crates/sdk/", "crates/session/")
 # Crates of the same kind that live in other groups.
 LIBRARY_SKIP += (
-    "crates/core/tilo-resource/",
-    "crates/core/tilo-resource-macros/",
+    scope("crates/core/tilo-resource/"),
+    scope("crates/core/tilo-resource-macros/"),
 )
 # Crates of the same kind that live in other groups.
 LIBRARY_SKIP += (
-    "crates/platform/font-catalog/",
-    "crates/ui/theme-painter-wasm/",
-    "crates/ui/theme-sdk/",
-    "crates/ui/themes/",
-    "crates/ui/tilo-component-scan/",
-    "crates/ui/tilo-cpu-raster/",
-    "crates/ui/tilo-formats/",
-    "crates/ui/tilo-rich-edit/",
-    "crates/ui/ui-base/",
-    "crates/ui/ui-assistant/",
-    "crates/ui/ui-charts/",
-    "crates/ui/ui-choosers/",
-    "crates/ui/ui-drawing/",
-    "crates/ui/ui-input-widgets/",
-    "crates/ui/ui-media-widgets/",
-    "crates/ui/ui-window-widgets/",
-    "crates/ui/ui-webview/",
-    "crates/ui/ui-conversation/",
-    "crates/ui/ui-keypad/",
-    "crates/ui/ui-timeline/",
-    "crates/ui/ui-capture/",
-    "crates/ui/ui-video/",
-    "crates/ui/ui-secret/",
-    "crates/ui/ui-search/",
-    "crates/ui/ui-file-picker/",
-    "crates/ui/ui-nav/",
-    "crates/ui/ui-map/",
-    "crates/ui/ui-model/",
-    "crates/ui/ui-controls/",
-    "crates/ui/ui-chrome/",
-    "crates/ui/ui-core/",
-    "crates/ui/ui-render/",
-    "crates/ui/ui-math/",
-    "crates/ui/ui-kms/",
-    "crates/ui/ui-macros/",
-    "crates/ui/ui-paint/",
-    "crates/ui/winit-x11/",
+    scope("crates/platform/font-catalog/"),
+    scope("crates/ui/theme-painter-wasm/"),
+    scope("crates/ui/theme-sdk/"),
+    group("ui").as_posix() + "/themes/",
+    scope("crates/ui/tilo-component-scan/"),
+    scope("crates/ui/tilo-cpu-raster/"),
+    scope("crates/ui/tilo-formats/"),
+    scope("crates/ui/tilo-rich-edit/"),
+    scope("crates/ui/ui-base/"),
+    scope("crates/ui/ui-assistant/"),
+    scope("crates/ui/ui-charts/"),
+    scope("crates/ui/ui-choosers/"),
+    scope("crates/ui/ui-drawing/"),
+    scope("crates/ui/ui-input-widgets/"),
+    scope("crates/ui/ui-media-widgets/"),
+    scope("crates/ui/ui-window-widgets/"),
+    scope("crates/ui/ui-webview/"),
+    scope("crates/ui/ui-conversation/"),
+    scope("crates/ui/ui-keypad/"),
+    scope("crates/ui/ui-timeline/"),
+    scope("crates/ui/ui-capture/"),
+    scope("crates/ui/ui-video/"),
+    scope("crates/ui/ui-secret/"),
+    scope("crates/ui/ui-search/"),
+    scope("crates/ui/ui-file-picker/"),
+    scope("crates/ui/ui-nav/"),
+    scope("crates/ui/ui-map/"),
+    scope("crates/ui/ui-model/"),
+    scope("crates/ui/ui-controls/"),
+    scope("crates/ui/ui-chrome/"),
+    scope("crates/ui/ui-core/"),
+    scope("crates/ui/ui-render/"),
+    scope("crates/ui/ui-math/"),
+    scope("crates/ui/ui-kms/"),
+    scope("crates/ui/ui-macros/"),
+    scope("crates/ui/ui-paint/"),
+    scope("crates/ui/winit-x11/"),
 )
 # Crates of the same kind that live in other groups.
 LIBRARY_SKIP += (
-    "crates/platform/search/",
-    "crates/engines/tilo-recurrence/",
-    "crates/engines/tilo-webview/",
+    scope("crates/platform/search/"),
+    scope("crates/engines/tilo-recurrence/"),
+    scope("crates/engines/tilo-webview/"),
 )
 # Crates of the same kind that live in other groups.
 LIBRARY_SKIP += (
-    "crates/os/console-control/",
-    "crates/os/greetd-client/",
-    "crates/os/greeter/",
-    "crates/os/install-plan/",
-    "crates/os/install-profile-model/",
-    "crates/integrations/messaging-service/",
+    scope("crates/os/console-control/"),
+    scope("crates/os/greetd-client/"),
+    scope("crates/os/greeter/"),
+    scope("crates/os/install-plan/"),
+    scope("crates/os/install-profile-model/"),
+    scope("crates/integrations/messaging-service/"),
 )
 
 

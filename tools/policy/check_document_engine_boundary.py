@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import scope  # noqa: E402
 from rust_source import is_test_file, production_source  # noqa: E402
 
 
@@ -36,49 +37,49 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # Crates that own a CRDT engine or the document layer itself.
 ENGINE_OWNERS = (
-    "crates/core/tilo-automerge/src/lib.rs",
-    "crates/sdk/tilo-doc/",
-    "crates/engines/tilo-doc-codecs/",
+    scope("crates/core/tilo-automerge/src/lib.rs"),
+    scope("crates/sdk/tilo-doc/"),
+    scope("crates/engines/tilo-doc-codecs/"),
     # The rich-text resource: tilo-doc's rich text as a tilo-resource resource,
     # which places changes by tilo-doc's storage keys.
-    "crates/sdk/tilo-document/",
+    scope("crates/sdk/tilo-document/"),
     # The resource layer stores every resource type on the engine; its
     # generic machinery (history, recordings) copies any document's text
     # and marks.
-    "crates/core/tilo-resource/",
-    "crates/ui/ui-core/",
-    "crates/ui/ui-assistant/",
-    "crates/ui/ui-charts/",
-    "crates/ui/ui-choosers/",
-    "crates/ui/ui-drawing/",
-    "crates/ui/ui-input-widgets/",
-    "crates/ui/ui-media-widgets/",
-    "crates/ui/ui-window-widgets/",
-    "crates/ui/ui-webview/",
-    "crates/ui/ui-conversation/",
-    "crates/ui/ui-keypad/",
-    "crates/ui/ui-timeline/",
-    "crates/ui/ui-capture/",
-    "crates/ui/ui-video/",
-    "crates/ui/ui-secret/",
-    "crates/ui/ui-search/",
-    "crates/ui/ui-file-picker/",
-    "crates/ui/ui-nav/",
-    "crates/ui/ui-map/",
-    "crates/ui/ui-model/",
-    "crates/ui/ui-controls/",
-    "crates/ui/ui-chrome/",
-    "crates/ui/ui-math/",
+    scope("crates/core/tilo-resource/"),
+    scope("crates/ui/ui-core/"),
+    scope("crates/ui/ui-assistant/"),
+    scope("crates/ui/ui-charts/"),
+    scope("crates/ui/ui-choosers/"),
+    scope("crates/ui/ui-drawing/"),
+    scope("crates/ui/ui-input-widgets/"),
+    scope("crates/ui/ui-media-widgets/"),
+    scope("crates/ui/ui-window-widgets/"),
+    scope("crates/ui/ui-webview/"),
+    scope("crates/ui/ui-conversation/"),
+    scope("crates/ui/ui-keypad/"),
+    scope("crates/ui/ui-timeline/"),
+    scope("crates/ui/ui-capture/"),
+    scope("crates/ui/ui-video/"),
+    scope("crates/ui/ui-secret/"),
+    scope("crates/ui/ui-search/"),
+    scope("crates/ui/ui-file-picker/"),
+    scope("crates/ui/ui-nav/"),
+    scope("crates/ui/ui-map/"),
+    scope("crates/ui/ui-model/"),
+    scope("crates/ui/ui-controls/"),
+    scope("crates/ui/ui-chrome/"),
+    scope("crates/ui/ui-math/"),
     # Toolkit lab/shots scenarios: lived under ui-core (an owner) until moved
     # into this non-default member; they still exercise the same surfaces.
     "tools/ui-examples/",
-    "crates/core/actions/",
+    scope("crates/core/actions/"),
     # A document's history, revert and undo log, moved below the toolkit: a
     # revert writes any document's text and marks back as they were.
-    "crates/core/collab-types/src/history/",
+    scope("crates/core/collab-types/src/history/"),
     # The one store for every app's resources: it places resources and their
     # content documents itself, so it writes their text and marks.
-    "crates/core/resource-store/",
+    scope("crates/core/resource-store/"),
 )
 SCANNED_ROOTS = ("apps", "crates", "tools", "examples")
 

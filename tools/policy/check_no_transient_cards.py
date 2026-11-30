@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import scope  # noqa: E402
 from rust_source import code_only, line_number  # noqa: E402
 
 
@@ -29,9 +30,9 @@ TREES = ("apps", "crates", "tools", "examples")
 
 # Where the card may be painted: its own module and tests, and the desktop clock.
 ALLOWED = (
-    "crates/ui/ui-core/src/widget/toast.rs",
-    "crates/ui/ui-core/src/widget/toast_tests.rs",
-    "crates/ui/ui-app/tests/toast_test.rs",
+    scope("crates/ui/ui-core/src/widget/toast.rs"),
+    scope("crates/ui/ui-core/src/widget/toast_tests.rs"),
+    scope("crates/ui/ui-app/tests/toast_test.rs"),
 )
 
 # What painting the card reads like.

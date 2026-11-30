@@ -48,7 +48,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from crate_paths import crate  # noqa: E402
+from crate_paths import crate, scope  # noqa: E402
 from clock_imports import CLOCK_PATTERN, clock_imports  # noqa: E402
 from judged import Judged, add_staged_argument, judged  # noqa: E402
 from rust_source import code_only, is_test_file, line_number, production_source  # noqa: E402
@@ -97,16 +97,16 @@ TIMER_REASON = (
 # admits, expires or signs anything by that reading.
 TIMERS = {
     Path(
-        "crates/core/app-host/src/collab_app_broker.rs"
+        scope("crates/core/app-host/src/collab_app_broker.rs")
     ): TIMER_REASON,
     Path(
-        "crates/core/app-host/src/collab_app_broker/socket.rs"
+        scope("crates/core/app-host/src/collab_app_broker/socket.rs")
     ): TIMER_REASON,
     Path(
-        "crates/core/app-host/src/collab_app_broker/action_provider.rs"
+        scope("crates/core/app-host/src/collab_app_broker/action_provider.rs")
     ): TIMER_REASON,
     Path(
-        "crates/core/app-host/src/collab_app_broker/committed_document.rs"
+        scope("crates/core/app-host/src/collab_app_broker/committed_document.rs")
     ): TIMER_REASON,
     crate("tilo-workspace-service") / "src/peer/arriving.rs": TIMER_REASON,
     crate("tilo-workspace-service") / "src/peer/access_audit.rs": TIMER_REASON,
