@@ -305,7 +305,7 @@ view speed_test(st: SpeedTest) {
     if phase == "idle" and st.results.is_empty() {
         ready_page(st, run)
     } else {
-        std.page(st, canvas: true, fill: true) {
+        std.page(st, canvas: true) {
             if let r = run {
                 if r.phase == "error" {
                     ui.Banner("Test interrupted", message: r.error, kind: .error)
@@ -350,7 +350,11 @@ view ready_page(st: SpeedTest, run: Option<Run>) {
 /// The dial, what it is doing, the one action, and the three stages the device measures in.
 view test_column(st: SpeedTest, run: Option<Run>, phase: Text) {
     stack(gap: .section, align: .center) {
-        dial(st, run, phase)
+        // The dial keeps the column's width, so a phone's dial is the phone's and never draws
+        // past its edge.
+        stack(fill, align: .stretch) {
+            dial(st, run, phase)
+        }
         text(
             if phase == "ping" {
                 "Measuring latency"
