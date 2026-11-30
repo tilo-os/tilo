@@ -17,7 +17,16 @@ mod cases {
         ViewInstance,
     };
 
-    const SOURCE: &str = include_str!("../../../../apps/tl/terminal/app.tl");
+    /// The Terminal package: its app and the scenarios staged beside it.
+    const SOURCE: &str = concat!(
+        include_str!("../../../../apps/tl/terminal/app.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/terminal/0001-a-build-that-failed.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/terminal/0002-a-shell-that-could-not-start.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/terminal/0003-a-command-waits-for-a-card.scenario.tl"),
+    );
 
     /// The relay session a carried terminal re-attaches to: a relay session's id is 32 hex
     /// characters.
@@ -285,13 +294,16 @@ mod cases {
         /// The workspace's policy for the app.
         authority: TestAuthority,
         /// The runs that wait for a job they started to end, with the job's path.
-        waiting: RefCell<Vec<(String, tilolang_runtime::ids::RunId)>>,
+        waiting: RefCell<Vec<(String, tilolang_runtime::ids::RunId, Actor)>>,
+        /// The device's store the runtime writes to.
+        store: ResourceStore,
     }
 
     impl Term {
         fn new() -> Self {
             let authority = TestAuthority::new();
-            let rt = Runtime::new(ResourceStore::in_memory(), authority.clone()).unwrap();
+            let store = ResourceStore::in_memory();
+            let rt = Runtime::new(store.clone(), authority.clone()).unwrap();
             rt.set_clock(|| "2026-11-26T09:00:00Z".to_owned());
             let engine = Engine::default();
             rt.set_engine(engine.clone());
@@ -326,6 +338,7 @@ mod cases {
                 dispatch,
                 authority,
                 waiting: RefCell::default(),
+                store,
             }
         }
 
@@ -381,15 +394,19 @@ mod cases {
         ) -> Result<InvokeOutcome, String> {
             let args = self.app.args(&self.rt, action, given);
             let id = self.app.action(action);
-            let outcome = self
-                .rt
-                .invoke_action(who, (id.as_str(), args))
-                .map_err(|why| why.to_string())?;
+            let outcome = {
+                let _acting = self.acting(who);
+                self.rt
+                    .invoke_action(who, (id.as_str(), args))
+                    .map_err(|why| why.to_string())?
+            };
             match outcome {
                 InvokeOutcome::Done(_) => Ok(outcome),
                 // A run waits on its shell's job, and answers once the job ends.
                 InvokeOutcome::WaitsJob { ref run, ref job } => {
-                    self.waiting.borrow_mut().push((job.clone(), run.clone()));
+                    self.waiting
+                        .borrow_mut()
+                        .push((job.clone(), run.clone(), who.clone()));
                     Ok(outcome)
                 }
                 other => Err(format!("{other:?}")),
@@ -505,12 +522,16 @@ mod cases {
                 .records
                 .borrow_mut()
                 .insert(job.to_owned(), record);
-            let waiting = self
+            let (waiting, who) = self
                 .waiting
                 .borrow()
                 .iter()
-                .find(|(of, _)| of == job)
-                .map_or_else(|| panic!("no run waits on `{job}`"), |(_, run)| run.clone());
+                .find(|(of, ..)| of == job)
+                .map_or_else(
+                    || panic!("no run waits on `{job}`"),
+                    |(_, run, who)| (run.clone(), who.clone()),
+                );
+            let _acting = self.acting(&who);
             let ended = self
                 .rt
                 .job_ended(&waiting)
@@ -519,6 +540,21 @@ mod cases {
                 matches!(ended, tilolang_runtime::RunOutcome::Done(_)),
                 "the run answers once its job ended: {ended:?}"
             );
+        }
+
+        /// What `who` writes is made for the person it acts for, as the host that serves its call
+        /// sets it: an agent's records are its person's, while history names the agent.
+        fn acting(&self, who: &Actor) -> tilolang_tilo::resources::ActingFor {
+            let person = who
+                .member_id()
+                .and_then(tilolang_runtime::ids::MemberId::agent_person)
+                .cloned();
+            let acting = person.clone().map(|person| {
+                tilo_actions::Acting::from(who.clone())
+                    .acting_for(tilo_actions::Acting::person(person))
+            });
+            self.store
+                .acting_for(person.map(|person| person.as_str().to_owned()), acting)
         }
 
         /// Another window's session, as the system opens one: a document of its own.
