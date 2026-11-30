@@ -572,6 +572,10 @@ pub(crate) struct DeviceLists {
     /// person's own workspace (shell.md §6): what the person's switch offers. It moves when a
     /// package is installed or taken away.
     pub(crate) styles: Followed<tilo_workspace_service::styles::StyleList>,
+    /// The styles the shell this session runs offers, from its own package: what the switch lists
+    /// beside the device's even where no daemon published them yet, so a session the device does
+    /// not serve still offers a layout to pick (`shell.md` §6, "Nothing can lock a person out").
+    pub(crate) shell_styles: Rc<std::cell::RefCell<Vec<tilo_workspace_service::styles::Style>>>,
     /// The styles that failed in this session's shell, marked on what it shows of them.
     pub(crate) failed_styles: Rc<std::cell::RefCell<crate::styles::Failed>>,
     /// The style the person's record names, as the session last read it, and the revision of
@@ -609,6 +613,8 @@ pub(crate) struct Shared {
         Rc<std::cell::RefCell<Vec<tilo_session_core::desktop::host::contract::DesktopAsk>>>,
     pub(crate) folders: Followed<tilo_workspace_service::files::FolderList>,
     pub(crate) styles: Followed<tilo_workspace_service::styles::StyleList>,
+    /// The styles the shell this session runs offers, filled once the shell's package is read.
+    pub(crate) shell_styles: Rc<std::cell::RefCell<Vec<tilo_workspace_service::styles::Style>>>,
     /// The style the person's record names, as the session last read it, with the revision of
     /// that reading ([`Shell::follow_chosen_style`]): what the styles reading publishes and what
     /// a failed read of the record never drops.
@@ -638,6 +644,7 @@ pub(crate) fn device_lists_from(shared: Shared) -> impl Fn() -> DeviceLists {
         view: shared.view.clone(),
         asks: Rc::clone(&shared.asks),
         styles: shared.styles.clone(),
+        shell_styles: Rc::clone(&shared.shell_styles),
         failed_styles: Rc::clone(&failed_styles),
         chosen_style: Rc::clone(&shared.chosen_style),
         pair_ticket: Arc::clone(&shared.pair_ticket),
@@ -649,6 +656,23 @@ pub(crate) fn device_lists_from(shared: Shared) -> impl Fn() -> DeviceLists {
         lists: None,
         notice_seen: None,
     }
+}
+
+/// The styles `offered` with the styles the shell this session runs offers beside them: the
+/// device's list from its daemon, and the layout's own styles from the package the shell draws,
+/// each style listed once. A session the device's daemon does not serve — a headless one, or one
+/// whose daemon has not published yet — still offers the layout's own styles, so nothing locks a
+/// person out of them (`shell.md` §6).
+fn with_shell_styles(
+    mut offered: Vec<tilo_workspace_service::styles::Style>,
+    shell: &[tilo_workspace_service::styles::Style],
+) -> Vec<tilo_workspace_service::styles::Style> {
+    for style in shell {
+        if !offered.iter().any(|held| held.style == style.style) {
+            offered.push(style.clone());
+        }
+    }
+    offered
 }
 
 impl DeviceLists {
@@ -746,10 +770,12 @@ impl DeviceLists {
                 sessions: self.agent_sessions.readings(),
             })),
             STYLES_RESOURCE => Some(reading(&tilo_workspace_service::styles::StyleList {
-                offered: self
-                    .failed_styles
-                    .borrow()
-                    .marked(self.styles.get().offered),
+                offered: with_shell_styles(
+                    self.failed_styles
+                        .borrow()
+                        .marked(self.styles.get().offered),
+                    &self.shell_styles.borrow(),
+                ),
                 current: self.chosen_style.borrow().1.clone(),
             })),
             FOLDERS_RESOURCE => Some(reading(&Folders {

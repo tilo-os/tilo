@@ -366,6 +366,9 @@ tilolang-engine = { path = "../../lang/tilolang-engine" }
 tilolang-tilo = { path = "../../lang/tilolang-tilo" }
 # Each workspace's tilolang records, served to the session as its service, and their notices.
 tilolang-service = { path = "../../lang/tilolang-service" }
+# The rule that finds a package's styles, for the layout's own styles a session offers even
+# where the device's daemon serves it none.
+tilolang-workspace = { path = "../../lang/tilolang-workspace" }
 tilo-store-engine = { path = "../../engines/store-engine" }
 # The database engine the Database Client asks by name: the drivers, kept off the app's side.
 tilo-db = { version = "0.1.0", path = "../../engines/tilo-db" }
@@ -638,9 +641,6 @@ tilo-copy-lint = { path = "../../../tools/copy-lint" }
 tilo-audio-service = { path = "../../os/audio-service" }
 # The tilolang shell's parts are tested over the instance's test support.
 tilolang-tilo = { path = "../../lang/tilolang-tilo", features = ["test-support"] }
-# The styles the shell's switch lists when no daemon serves a session: the language reads the
-# store's packages, and the shell names its own styles as a daemon would offer them.
-tilolang-workspace = { path = "../../lang/tilolang-workspace" }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }
 ui = { package = "tilo-ui-app", path = "../../ui/ui-app", features = ["test-support", "model", "host"] }
 # The sheets' apps mounted for a person, so a test presses a control of one

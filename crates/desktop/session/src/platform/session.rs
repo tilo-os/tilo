@@ -1109,6 +1109,7 @@ impl Session {
             asks: Rc::clone(&asks),
             folders,
             styles,
+            shell_styles: Rc::default(),
             chosen_style: Rc::default(),
             lists: options.lists.clone(),
             pair_ticket,
