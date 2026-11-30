@@ -2981,8 +2981,9 @@ impl Widget for Button {
     fn is_default_keyboard_focus(&self) -> bool {
         self.default_focus
     }
-    fn is_main_answer(&self) -> bool {
-        self.main_answer
+    fn marks(&self) -> tilo_ui_base::widget::Marks {
+        tilo_ui_base::widget::Marks::NONE
+            .with(tilo_ui_base::widget::Marks::MAIN_ANSWER, self.main_answer)
     }
     fn set_focus(&mut self, focused: bool) {
         self.pressed_into_focus &= focused;

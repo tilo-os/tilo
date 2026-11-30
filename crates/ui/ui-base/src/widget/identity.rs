@@ -487,8 +487,7 @@ decorator_trait! {
     ref {
         fn focus_reveal_context() -> Option<vello::kurbo::Rect>;
         fn own_actions() -> Vec<::tilo_ui_base::widget::OwnAction>;
-        #[doc(hidden)]
-        fn resets_binding_inheritance() -> bool;
+        fn marks() -> ::tilo_ui_base::widget::Marks;
         #[doc(hidden)]
         fn paints_ground() -> bool;
         #[doc(hidden)]
@@ -512,8 +511,6 @@ decorator_trait! {
         fn appears_from() -> Option<vello::kurbo::Point>;
         fn overlay_surface() -> Option<&dyn Widget>;
         fn own_page_title() -> Option<String>;
-        fn is_item_opened_in_place() -> bool;
-        fn page_title_is_heading() -> bool;
         fn snap_points(axis: ::tilo_ui_base::widget::ScrollAxis, out: &mut Vec<f32>);
         fn cursor_shape(point: vello::kurbo::Point) -> Option<winit::window::CursorIcon>;
         fn claims_raw_touch(point: vello::kurbo::Point) -> bool;
@@ -523,12 +520,10 @@ decorator_trait! {
         fn tooltip_target_at(point: vello::kurbo::Point) -> Option<(vello::kurbo::Rect, String)>;
         fn is_focusable() -> bool;
         fn is_focused() -> bool;
-        fn is_keyboard_entry() -> bool;
         fn context_menu_anchor() -> Option<vello::kurbo::Rect>;
         fn wants_tab_input() -> bool;
         fn ime_cursor_rect() -> Option<vello::kurbo::Rect>;
         fn traps_focus() -> bool;
-        fn scopes_keyboard_focus() -> bool;
         fn accessibility() -> Option<::tilo_ui_base::a11y::AccessNode>;
         fn live_picture() -> Option<String>;
         fn pressable_child() -> Option<usize>;
@@ -562,9 +557,6 @@ decorator_trait! {
         fn needs_idle_sync() -> bool;
         fn wants_pointer_capture() -> bool;
         fn disclosing() -> Option<::tilo_ui_base::widget::Disclosing>;
-        fn is_band() -> bool;
-        fn keeps_its_words() -> bool;
-        fn keeps_its_items() -> bool;
         fn animation_detail() -> Option<String>;
         fn needs_animation_frame() -> bool;
         fn next_wake_deadline() -> Option<Instant>;
@@ -581,7 +573,6 @@ decorator_trait! {
         #[doc(hidden)]
         fn relaid_layout_node() -> Option<NodeId>;
         fn is_default_keyboard_focus() -> bool;
-        fn is_main_answer() -> bool;
         fn primary_vertical_scroll() -> Option<PrimaryScrollRegion>;
     }
 

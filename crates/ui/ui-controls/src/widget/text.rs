@@ -3,6 +3,7 @@ use taffy::{NodeId, Size, Style, TaffyTree};
 use tilo_ui_base::i18n::ArgValue;
 use tilo_ui_base::i18n::widget_text;
 use tilo_ui_base::theme::Theme;
+use tilo_ui_base::widget::Marks;
 use tilo_ui_base::widget::TaffyTreeExt;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::{presence::PathSegment, presence::PresenceKey};
@@ -962,8 +963,18 @@ impl Widget for Text {
             .filter(|shown| !shown.is_empty())
     }
 
-    fn page_title_is_heading(&self) -> bool {
-        self.accessible_heading_level() == Some(1)
+    /// A first-level heading is the page's title as a screen reader names it. Words that wrap
+    /// keep their words whole: given less room than its longest word, a wrapping text breaks that
+    /// word inside itself, so a row must give it the room. A text that takes one line and does not
+    /// elide keeps that whole line, so a row gives it the room its words need and never squeezes
+    /// it between them. A text that elides says less instead and fits any width.
+    fn marks(&self) -> Marks {
+        Marks::NONE
+            .with(
+                Marks::PAGE_TITLE_IS_HEADING,
+                self.accessible_heading_level() == Some(1),
+            )
+            .with(Marks::KEEPS_ITS_WORDS, !self.truncates())
     }
 
     /// A secret hides behind dots when the window loses the person's focus, and stays hidden
@@ -1331,15 +1342,6 @@ impl Widget for Text {
 
     fn name(&self) -> &'static str {
         "Text"
-    }
-
-    /// Words that wrap keep their words whole: given less room than its longest word, a wrapping
-    /// text breaks that word inside itself, so a row must give it the room. A text that takes one
-    /// line and does not elide keeps that whole line, so a row gives it the room its words need
-    /// and never squeezes it between them. A text that elides says less instead and fits any
-    /// width.
-    fn keeps_its_words(&self) -> bool {
-        !self.truncates()
     }
 
     fn test_id(&self) -> Option<&str> {

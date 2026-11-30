@@ -334,15 +334,19 @@ impl AppTree<'_> {
     }
 
     /// `order` kept inside the keyboard scope: the focused shell window
-    /// ([`tilo_ui_base::widget::Widget::scopes_keyboard_focus`]).
+    /// ([`tilo_ui_base::widget::Marks::SCOPES_KEYBOARD_FOCUS`]).
     pub(crate) fn within_keyboard_scope(&self, order: Vec<NodeId>) -> Vec<NodeId> {
         let scopes: Vec<NodeId> = self
             .node_map
             .keys()
             .copied()
             .filter(|&node| {
-                self.inspect_node(node, |widget| widget.scopes_keyboard_focus())
-                    .unwrap_or(false)
+                self.inspect_node(node, |widget| {
+                    widget
+                        .marks()
+                        .contains(tilo_ui_base::widget::Marks::SCOPES_KEYBOARD_FOCUS)
+                })
+                .unwrap_or(false)
             })
             .collect();
         crate::focus_navigation::within_keyboard_scope(order, &scopes, self.taffy)

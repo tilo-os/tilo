@@ -29,7 +29,10 @@ fn root_scope(root: &dyn Widget) -> Scope {
 
 /// The scope `widget` is admitted under, below a node admitted under `inherited`.
 fn widget_scope(widget: &dyn Widget, inherited: Scope) -> Scope {
-    if widget.resets_binding_inheritance() {
+    if widget
+        .marks()
+        .contains(crate::widget::Marks::RESETS_BINDING_INHERITANCE)
+    {
         None
     } else {
         binding_of(widget).or(inherited)

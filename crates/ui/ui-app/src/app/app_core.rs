@@ -371,7 +371,7 @@ impl App {
     }
 
     /// The focus order, kept inside the keyboard scope (the focused shell
-    /// window, [`tilo_ui_base::widget::Widget::scopes_keyboard_focus`])
+    /// window, [`tilo_ui_base::widget::Marks::SCOPES_KEYBOARD_FOCUS`])
     /// unless a trap owns the keyboard.
     pub(crate) fn keyboard_travel_order(&self) -> Vec<taffy::NodeId> {
         if self.accessibility.focus_trap_active {

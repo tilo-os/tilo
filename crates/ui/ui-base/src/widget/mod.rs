@@ -3,11 +3,11 @@ mod contract;
 pub use contract::AppActivation;
 pub use {
     contract::COMPACT_BELOW, contract::Cursor, contract::EXPANDED_BELOW, contract::FIT_EPS,
-    contract::HYSTERESIS, contract::Length, contract::MEDIUM_BELOW, contract::MediaAspect,
-    contract::PAGE_FRACTION, contract::PrimaryScrollAction, contract::PrimaryScrollRegion,
-    contract::PrimaryScrollResult, contract::RowLeadingShape, contract::RowShape,
-    contract::ScrollAxis, contract::ScrollMetrics, contract::SkeletonShape, contract::TooltipSide,
-    contract::Widget, contract::WidthClass,
+    contract::HYSTERESIS, contract::Length, contract::MEDIUM_BELOW, contract::Marks,
+    contract::MediaAspect, contract::PAGE_FRACTION, contract::PrimaryScrollAction,
+    contract::PrimaryScrollRegion, contract::PrimaryScrollResult, contract::RowLeadingShape,
+    contract::RowShape, contract::ScrollAxis, contract::ScrollMetrics, contract::SkeletonShape,
+    contract::TooltipSide, contract::Widget, contract::WidthClass,
 };
 mod action_directory_identity;
 pub mod bound_nodes;
@@ -211,13 +211,14 @@ pub fn keyboard_entry_rank(widget: &dyn Widget) -> Option<u8> {
     // A field a person types a list's next item into is not where the window starts: opening it
     // leaves the keyboard free for the window's shortcuts, and the field takes it only when the
     // app asks (a primary action, an autofocus).
-    if !widget.is_keyboard_entry() {
+    let marks = widget.marks();
+    if marks.contains(Marks::LIST_ENTRY) {
         return None;
     }
     if widget.is_default_keyboard_focus() {
         return Some(0);
     }
-    if widget.is_main_answer() {
+    if marks.contains(Marks::MAIN_ANSWER) {
         return Some(1);
     }
     // The widget's own node is enough to read its role: the whole subtree of a

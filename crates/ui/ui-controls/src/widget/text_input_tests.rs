@@ -434,11 +434,11 @@ fn a_field_left_told_goes_so_an_empty_entry_is_taken_away() {
 #[test]
 fn a_list_entry_is_not_the_window_s_keyboard_entry() {
     assert!(
-        !Widget::is_keyboard_entry(&TextInput::local().with_entry(true)),
+        tilo_ui_base::widget::keyboard_entry_rank(&TextInput::local().with_entry(true)).is_none(),
         "an entry waits for the app to put the keyboard in it"
     );
     assert!(
-        Widget::is_keyboard_entry(&TextInput::local()),
+        tilo_ui_base::widget::keyboard_entry_rank(&TextInput::local()).is_some(),
         "an ordinary field may be the window's starting field"
     );
 }

@@ -88,6 +88,7 @@ use tilo_ui_base::local_state::LocalBinding;
 use tilo_ui_base::text_render::TextRenderer;
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::BreakpointTracker;
+use tilo_ui_base::widget::Marks;
 use tilo_ui_base::{platform::HostShortcut, platform::PlatformConventions};
 use tilo_ui_base::{
     widget::AppModel, widget::Element, widget::ModelPath, widget::StructureChange,
@@ -4263,7 +4264,7 @@ fn page_title_shown(body: &dyn Widget, region: Rect) -> Option<TitleShown> {
     fn walk(widget: &dyn Widget, clip: Rect) -> Option<TitleShown> {
         // An item opened in place among its list's rows titles that item, never the page: the
         // column keeps its own title.
-        if widget.is_item_opened_in_place() {
+        if widget.marks().contains(Marks::ITEM_OPENED_IN_PLACE) {
             return None;
         }
         let clip = widget
@@ -4276,7 +4277,7 @@ fn page_title_shown(body: &dyn Widget, region: Rect) -> Option<TitleShown> {
                 return Some(TitleShown {
                     rect,
                     words: own,
-                    heading: widget.page_title_is_heading(),
+                    heading: widget.marks().contains(Marks::PAGE_TITLE_IS_HEADING),
                 });
             }
         }

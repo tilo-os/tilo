@@ -1145,7 +1145,9 @@ impl CompositionFocus {
             let Ok(_entry) = crate::widget::bound_nodes::enter_widget(widget) else {
                 return;
             };
-            let reset = widget.resets_binding_inheritance();
+            let reset = widget
+                .marks()
+                .contains(crate::widget::Marks::RESETS_BINDING_INHERITANCE);
             let own_binding = crate::widget::component_walk::binding_of(widget);
             let binding = if reset {
                 own_binding

@@ -215,8 +215,8 @@ impl Decorator for RowOpen {
         "RowOpen"
     }
 
-    fn is_item_opened_in_place(&self) -> bool {
-        true
+    fn marks(&self) -> tilo_ui_base::widget::Marks {
+        tilo_ui_base::widget::Marks::ITEM_OPENED_IN_PLACE
     }
 
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {

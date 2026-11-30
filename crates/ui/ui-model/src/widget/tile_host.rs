@@ -1413,8 +1413,11 @@ impl Widget for TileHost {
         }
     }
 
-    fn resets_binding_inheritance(&self) -> bool {
-        self.has_history()
+    fn marks(&self) -> tilo_ui_base::widget::Marks {
+        tilo_ui_base::widget::Marks::NONE.with(
+            tilo_ui_base::widget::Marks::RESETS_BINDING_INHERITANCE,
+            self.has_history(),
+        )
     }
     fn inactive_bound_dispatch_boundary(&self) -> Option<NodeId> {
         self.history

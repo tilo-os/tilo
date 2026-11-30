@@ -628,7 +628,7 @@ impl Ghosts {
         let parent = placement_parent(kind, content, children.iter().map(|child| &**child));
         let mut index = 0;
         for (position, child) in children.iter_mut().enumerate() {
-            if child.is_band() {
+            if child.marks().contains(super::Marks::BAND) {
                 child.note_placement(Placement {
                     parent,
                     index,
@@ -662,7 +662,7 @@ impl Ghosts {
             let mut at = children.len();
             let mut bottom: Option<f64> = None;
             for (position, child) in children.iter().enumerate() {
-                if !child.is_band() {
+                if !child.marks().contains(super::Marks::BAND) {
                     if others == placement.index {
                         at = position;
                         break;
@@ -750,7 +750,7 @@ fn placement_parent<'a>(
     kind.hash(&mut hasher);
     (at(content.x0), at(content.x1), at(content.y0)).hash(&mut hasher);
     for child in children {
-        if !child.is_band() {
+        if !child.marks().contains(super::Marks::BAND) {
             child.concrete_type_name().hash(&mut hasher);
         }
     }

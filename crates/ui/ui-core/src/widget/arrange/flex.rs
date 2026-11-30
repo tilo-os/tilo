@@ -108,7 +108,10 @@ impl Layout for FlexLayout {
         // given less room says less and keeps the zero minimum, as does one that takes a share of
         // the room (`fill`): what does not fit inside such a part scrolls, overflows or elides.
         if self.axis == Axis::Inline
-            && part.element.keeps_its_words()
+            && part
+                .element
+                .marks()
+                .contains(tilo_ui_base::widget::Marks::KEEPS_ITS_WORDS)
             && !along.is_some_and(|weight| weight > 0.0)
             && part.fit.width.min.is_none()
         {
@@ -118,7 +121,10 @@ impl Layout for FlexLayout {
         // them, even when it shares the row's room with parts beside it: those take the room it
         // leaves, and the run never draws its items over each other.
         if self.axis == Axis::Inline
-            && part.element.keeps_its_items()
+            && part
+                .element
+                .marks()
+                .contains(tilo_ui_base::widget::Marks::KEEPS_ITS_ITEMS)
             && part.fit.width.min.is_none()
         {
             style.min_size.width = taffy::Dimension::auto();

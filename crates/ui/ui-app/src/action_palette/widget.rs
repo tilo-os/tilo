@@ -40,8 +40,8 @@ impl Widget for ActionPalette {
         }
         Some("action-palette")
     }
-    fn resets_binding_inheritance(&self) -> bool {
-        true
+    fn marks(&self) -> tilo_ui_base::widget::Marks {
+        tilo_ui_base::widget::Marks::RESETS_BINDING_INHERITANCE
     }
     fn is_focusable(&self) -> bool {
         self.is_presented()

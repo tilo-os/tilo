@@ -196,7 +196,7 @@ impl tilo_ui_base::widget::Decorator for ListRow {
         &mut self.0
     }
 
-    fn is_item_opened_in_place(&self) -> bool {
-        true
+    fn marks(&self) -> tilo_ui_base::widget::Marks {
+        tilo_ui_base::widget::Marks::ITEM_OPENED_IN_PLACE
     }
 }

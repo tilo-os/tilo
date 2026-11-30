@@ -1185,8 +1185,11 @@ impl Widget for DragRun {
 
     /// Each item keeps the width its view takes: a row gives the run at least its items, so
     /// they never stand over each other.
-    fn keeps_its_items(&self) -> bool {
-        !self.is_list()
+    fn marks(&self) -> tilo_ui_base::widget::Marks {
+        tilo_ui_base::widget::Marks::NONE.with(
+            tilo_ui_base::widget::Marks::KEEPS_ITS_ITEMS,
+            !self.is_list(),
+        )
     }
 
     fn set_interaction_environment(

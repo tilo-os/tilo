@@ -217,8 +217,9 @@ pub fn reconcile_trap(
     change
 }
 /// Keyboard travel (Tab, Shift+Tab, directional focus) outside a trap stays inside the laid-out
-/// keyboard scope ([`Widget::scopes_keyboard_focus`]): `order` narrowed to the scope's subtree, empty
-/// when the scope has no control (travel then moves nowhere rather than onto the chrome around it).
+/// keyboard scope ([`tilo_ui_base::widget::Marks::SCOPES_KEYBOARD_FOCUS`]): `order` narrowed to
+/// the scope's subtree, empty when the scope has no control (travel then moves nowhere rather than
+/// onto the chrome around it).
 pub fn within_keyboard_scope(
     order: Vec<NodeId>,
     scopes: &[NodeId],

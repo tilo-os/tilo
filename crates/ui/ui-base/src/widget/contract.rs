@@ -426,6 +426,71 @@ impl SkeletonShape {
     }
 }
 
+/// What a widget is marked as, for the passes that read it from outside (binding, layout, focus
+/// and the page's title): answers a widget gives about itself, one [`Widget::marks`] for all of
+/// them. One method keeps every widget type's table of methods one entry wide for all these
+/// marks, where a method each would add an entry to every widget type's table.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Marks(u16);
+
+impl Marks {
+    /// No marks: what a widget is unless it says otherwise.
+    pub const NONE: Self = Self(0);
+    /// Structural chrome that opts out of the component binding it would otherwise inherit from
+    /// its parent.
+    pub const RESETS_BINDING_INHERITANCE: Self = Self(1);
+    /// An item of a list opened where its row stands, among the list's other rows: what it shows
+    /// is that item's, never the page's, so its title is not the page's own.
+    pub const ITEM_OPENED_IN_PLACE: Self = Self(1 << 1);
+    /// Its [`own_page_title`](Widget::own_page_title) is a heading a screen reader reads as the
+    /// page's name, not only the field the person types it in, which names itself.
+    pub const PAGE_TITLE_IS_HEADING: Self = Self(1 << 2);
+    /// A field a person types an item into at a list's end: not the window's starting field, so
+    /// opening the window leaves the keyboard free for its shortcuts
+    /// ([`super::keyboard_entry_rank`]).
+    pub const LIST_ENTRY: Self = Self(1 << 3);
+    /// The main answer of the panel this control stands in, as that panel marks it: an opening
+    /// panel's keyboard starts here, after a control marked
+    /// [`Widget::is_default_keyboard_focus`].
+    pub const MAIN_ANSWER: Self = Self(1 << 4);
+    /// Tab and directional focus travel stay inside this subtree while no trap holds focus: the
+    /// focused window, so keyboard travel cycles through the window the person is in (its bar and
+    /// its app) and never wanders onto other windows or the shell's chrome, which the keyboard
+    /// reaches through its own shortcuts.
+    pub const SCOPES_KEYBOARD_FOCUS: Self = Self(1 << 5);
+    /// A band that comes and goes (an in-window banner): when its view stops building it, its
+    /// column draws it leaving ([`Disclosing`]).
+    pub const BAND: Self = Self(1 << 6);
+    /// Given less room than it needs, it keeps its words whole, wrapping between them rather than
+    /// breaking one, where a control that elides fits any width. A row lays such a part out at no
+    /// less than the room its longest word needs, and moves it down a line rather than break it.
+    pub const KEEPS_ITS_WORDS: Self = Self(1 << 7);
+    /// Its items keep their own width whatever room it is given: a run of tiles that neither
+    /// wraps, elides nor scrolls. A row never lays such a part out narrower than its items, even
+    /// where it takes a share of the row's room beside other parts that do: squeezed, its items
+    /// would stand over each other.
+    pub const KEEPS_ITS_ITEMS: Self = Self(1 << 8);
+
+    /// Whether every mark of `other` is among these.
+    #[must_use]
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// These marks, with `other`'s too when `on`.
+    #[must_use]
+    pub const fn with(self, other: Self, on: bool) -> Self {
+        if on { Self(self.0 | other.0) } else { self }
+    }
+}
+
+impl std::ops::BitOr for Marks {
+    type Output = Self;
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
 pub trait Widget {
     /// Concrete identity for host-side frame maps that must distinguish a wrapper from its first field
     /// even when they share a data address.
@@ -434,12 +499,11 @@ pub trait Widget {
         std::any::type_name::<Self>()
     }
 
-    /// Structural chrome can opt out of the component binding it would otherwise inherit from its
-    /// parent.
-    #[doc(hidden)]
-    fn resets_binding_inheritance(&self) -> bool {
-        false
+    /// What this widget is marked as ([`Marks`]).
+    fn marks(&self) -> Marks {
+        Marks::NONE
     }
+
     /// Whether the window this widget fills is cleared to the theme's content colour behind it.
     #[doc(hidden)]
     fn paints_ground(&self) -> bool {
@@ -821,18 +885,6 @@ pub trait Widget {
         None
     }
 
-    /// Whether this is an item of a list opened where its row stands, among the list's other rows: what
-    /// it shows is that item's, never the page's, so its title is not the page's own.
-    fn is_item_opened_in_place(&self) -> bool {
-        false
-    }
-
-    /// Whether `own_page_title` is a heading a screen reader reads as the page's name, or only the
-    /// field the person types it in, which names itself.
-    fn page_title_is_heading(&self) -> bool {
-        false
-    }
-
     /// Offsets along `axis` that this widget, as a scroll view's content, offers it to settle on,
     /// measured from its own leading edge: a board's lists ([`tilo_ui_window_widgets::Board`]).
     fn snap_points(&self, axis: ScrollAxis, out: &mut Vec<f32>) {
@@ -902,20 +954,6 @@ pub trait Widget {
         false
     }
 
-    /// Whether the window may put the keyboard here when its app does without a control of its
-    /// own choosing ([`super::keyboard_entry_rank`]): a field a person types an item into at a
-    /// list's end is not the window's starting field, so opening the window leaves the keyboard
-    /// free for its shortcuts.
-    fn is_keyboard_entry(&self) -> bool {
-        true
-    }
-
-    /// The main answer of the panel this control stands in, as that panel marks it: an opening
-    /// panel's keyboard starts here, after a control marked [`Self::is_default_keyboard_focus`].
-    fn is_main_answer(&self) -> bool {
-        false
-    }
-
     fn set_focus(&mut self, _focused: bool) {}
 
     /// The window holding this content fills its display (a maximized window): it has nothing beside it
@@ -955,14 +993,6 @@ pub trait Widget {
     /// While any widget answers `true`, the host restricts Tab/directional focus to this subtree
     /// (wrapping at the ends) and restores the prior focus once it goes back to `false`.
     fn traps_focus(&self) -> bool {
-        false
-    }
-
-    /// Whether Tab and directional focus travel stay inside this subtree while no trap holds focus: the
-    /// focused shell window, so keyboard travel cycles through the window the person is in (its bar
-    /// and its app) and never wanders onto the other windows or the shell's chrome (top bar, menus),
-    /// which the keyboard reaches through its own shortcuts.
-    fn scopes_keyboard_focus(&self) -> bool {
         false
     }
 
@@ -1352,28 +1382,6 @@ pub trait Widget {
     /// Where a band on its way ([`Disclosing::Band`]) stands while it is out of the layout: its slot's
     /// top and width (`slot`'s height is zero), set by its container after each layout.
     fn place_disclosing(&mut self, _slot: vello::kurbo::Rect) {}
-
-    /// A band that comes and goes (an in-window banner): when its view stops building it, its column
-    /// draws it leaving (`widget::Disclosing`).
-    fn is_band(&self) -> bool {
-        false
-    }
-
-    /// Whether, given less room than it needs, this widget keeps its words whole — wrapping
-    /// between them rather than breaking one — or says less instead: a control that elides fits
-    /// any width, while a run of text does not. A row lays a part that keeps its words out at no
-    /// less than the room its longest word needs, and moves it down a line rather than break it.
-    fn keeps_its_words(&self) -> bool {
-        false
-    }
-
-    /// Whether this widget's items keep their own width whatever room it is given: a run of tiles
-    /// that neither wraps, elides nor scrolls. A row never lays such a part out narrower than its
-    /// items, even where it takes a share of the row's room beside other parts that do: squeezed,
-    /// its items would stand over each other.
-    fn keeps_its_items(&self) -> bool {
-        false
-    }
 
     /// Where a band stands in its column, set by the column after each layout: what it leaves when
     /// dropped, so the column a rebuild makes can draw it leaving.

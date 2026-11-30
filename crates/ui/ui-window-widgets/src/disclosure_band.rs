@@ -235,8 +235,8 @@ impl Widget for DisclosureBand {
         }
     }
 
-    fn is_band(&self) -> bool {
-        true
+    fn marks(&self) -> tilo_ui_base::widget::Marks {
+        tilo_ui_base::widget::Marks::BAND
     }
 
     fn note_placement(&mut self, placement: tilo_ui_base::widget::Placement) {
