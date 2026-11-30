@@ -1,24 +1,31 @@
-//! The area's commits not yet on disk, kept in a log beside the index so a killed process loses
-//! none of them.
+//! The area's write-ahead log: every commit of the area is a frame appended to `area.log`, with
+//! one `write`, and nothing else is written for it until a checkpoint. The index database holds
+//! what was committed up to the last checkpoint; the log holds every commit since, and the
+//! area's [`super::overlay`] answers for them in memory meanwhile.
 //!
-//! A commit that does not wait for the disk (`Durability::None`) lives only in the process: the
-//! index database names it in a header it keeps in memory until the next commit that does wait. A
-//! process killed before that comes back without it. So each such commit's writes are added to
-//! `area.log` with one `write` before the commit is made, and a commit that waits for the disk
-//! empties the log: the database then holds everything the log held. Opening the area applies
-//! what the log holds, in order, and empties it.
+//! What a commit promises:
+//! - once it answers, a process killed at any instant keeps it: the frame is in the kernel's
+//!   hands, and opening the area applies the log again;
+//! - a commit that waits for the disk, and every commit before a barrier ([`super::FileArea::sync_db`]),
+//!   survives a power loss too: the barrier syncs the log, one sequential flush for all the
+//!   commits since the last;
+//! - a commit that does not wait (a store syncing on a window) can be lost to a power loss until
+//!   the next barrier, which a window runs every [`crate::fs::SYNC_WINDOW`].
 //!
-//! The log is never synced on its own: what it adds over the database is that a process killed at
-//! any instant keeps what it committed. Against a power loss, the barrier that syncs the database
-//! ([`super::FileArea::sync_db`]) is what makes writes durable, as before.
+//! A checkpoint renames the log to `area.old.log`, so commits go on into a new `area.log`
+//! meanwhile, writes what the old one held into the database in one transaction that waits for
+//! the disk, and removes it. Opening the area applies `area.old.log` and then `area.log`, and
+//! checkpoints them.
 //!
 //! A frame is the length of its writes, a checksum of them and the writes: a frame cut off by a
-//! kill in the middle of its `write`, or not whole on disk, ends the log there.
+//! kill in the middle of its `write`, or not whole on disk, ends the log there. An append that
+//! fails is cut off again before the next one, so it never hides the frames after it.
 
 use std::borrow::Cow;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::AreaKey;
 
@@ -55,22 +62,41 @@ const BATCH: u8 = 9;
 const HEADER: usize = 8;
 
 impl Write<'_> {
-    fn encode(&self, out: &mut Vec<u8>) {
+    /// The inline blobs this write removes.
+    pub(super) fn removes_inline(&self) -> Vec<AreaKey> {
+        match self {
+            Self::RemoveInline(key) => vec![*key],
+            Self::Batch(writes) => writes.iter().flat_map(Write::removes_inline).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Encode the write onto `out`, noting in `inline_at` where in `out` each inline blob's
+    /// bytes are, in the order the write lists them.
+    fn encode(&self, out: &mut Vec<u8>, inline_at: &mut Vec<usize>) {
         fn bytes(out: &mut Vec<u8>, bytes: &[u8]) {
             out.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
             out.extend_from_slice(bytes);
         }
-        fn blobs(out: &mut Vec<u8>, tag: u8, blobs: &[(AreaKey, Cow<'_, [u8]>)]) {
+        fn blobs(
+            out: &mut Vec<u8>,
+            tag: u8,
+            blobs: &[(AreaKey, Cow<'_, [u8]>)],
+            mut at: Option<&mut Vec<usize>>,
+        ) {
             out.push(tag);
             out.extend_from_slice(&(blobs.len() as u64).to_le_bytes());
             for (key, value) in blobs {
                 out.extend_from_slice(key);
+                if let Some(at) = at.as_deref_mut() {
+                    at.push(out.len().saturating_add(8));
+                }
                 bytes(out, value);
             }
         }
         match self {
-            Self::Inline(list) => blobs(out, INLINE, list),
-            Self::Entries(list) => blobs(out, ENTRIES, list),
+            Self::Inline(list) => blobs(out, INLINE, list, Some(inline_at)),
+            Self::Entries(list) => blobs(out, ENTRIES, list, None),
             Self::RemoveInline(key) => {
                 out.push(REMOVE_INLINE);
                 out.extend_from_slice(key);
@@ -108,7 +134,7 @@ impl Write<'_> {
                 out.push(BATCH);
                 out.extend_from_slice(&(writes.len() as u64).to_le_bytes());
                 for write in writes {
-                    write.encode(out);
+                    write.encode(out, inline_at);
                 }
             }
         }
@@ -208,65 +234,176 @@ fn checksum(writes: &[u8]) -> [u8; 4] {
     *sum
 }
 
+/// The log a commit is appended to.
+const LOG: &str = "area.log";
+/// The log a checkpoint is writing into the database.
+const OLD: &str = "area.old.log";
+
 /// The log of an area kept under one directory.
 pub(super) struct CommitLog {
-    path: PathBuf,
-    file: File,
+    dir: PathBuf,
+    file: Arc<File>,
     /// Bytes the log holds.
     len: u64,
+    /// Bytes of it known to be on the disk.
+    synced: u64,
+    /// How many times the log was set aside for a checkpoint: a sync of an earlier one says
+    /// nothing of this one.
+    generation: u64,
+}
+
+/// What a sync of the log flushes: its file as it stood, and how far it reached then.
+pub(super) struct ToSync {
+    file: Arc<File>,
+    len: u64,
+    generation: u64,
+}
+
+impl ToSync {
+    /// Flush the log up to where it reached. No lock is held meanwhile: commits go on, and a
+    /// sync that began after them covers them.
+    pub(super) fn sync(&self) -> io::Result<()> {
+        self.file.sync_data()
+    }
+}
+
+fn open_log(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)
 }
 
 impl CommitLog {
     pub(super) fn open(dir: &Path) -> io::Result<Self> {
-        let path = dir.join("area.log");
-        let file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .append(true)
-            .open(&path)?;
+        let file = open_log(&dir.join(LOG))?;
+        // The log's name is on the disk before a sync of the log answers for what it holds.
+        tilo_files::native::atomic::sync_directory(dir)?;
         let len = file.metadata()?.len();
-        Ok(Self { path, file, len })
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            file: Arc::new(file),
+            len,
+            synced: 0,
+            generation: 0,
+        })
     }
 
-    /// The writes the log holds, in the order they were committed, up to the first frame that
-    /// is not whole.
+    /// The writes the logs hold, the one a checkpoint was writing first, in the order they were
+    /// committed, each up to its first frame that is not whole.
     pub(super) fn read(&self) -> io::Result<Vec<Write<'static>>> {
-        let mut bytes = Vec::new();
-        File::open(&self.path)?.read_to_end(&mut bytes)?;
-        let mut writes = Vec::new();
-        let mut rest = bytes.as_slice();
-        while let Some((header, after)) = rest.split_first_chunk::<HEADER>() {
-            let (len, sum) = header.split_at(4);
-            let len = u32::from_le_bytes(len.try_into().unwrap_or_default()) as usize;
-            let Some((frame, after)) = after.split_at_checked(len) else {
-                break;
-            };
-            if checksum(frame) != sum {
-                break;
-            }
-            let mut reader = Reader(frame);
-            let Some(write) = Write::decode(&mut reader) else {
-                break;
-            };
-            writes.push(write);
-            rest = after;
-        }
+        let mut writes = read_frames(&self.dir.join(OLD))?;
+        writes.extend(read_frames(&self.dir.join(LOG))?);
         Ok(writes)
     }
 
-    /// Adds `write` to the log, in one `write` of the file.
-    pub(super) fn append(&mut self, write: &Write<'_>) -> io::Result<()> {
+    /// What a sync flushes now; `None` when the disk holds all of it already.
+    pub(super) fn to_sync(&self) -> Option<ToSync> {
+        (self.synced < self.len).then(|| ToSync {
+            file: Arc::clone(&self.file),
+            len: self.len,
+            generation: self.generation,
+        })
+    }
+
+    /// `synced` reached the disk.
+    pub(super) fn synced(&mut self, synced: &ToSync) {
+        if synced.generation == self.generation {
+            self.synced = self.synced.max(synced.len);
+        }
+    }
+
+    /// Whether frames wait for a sync.
+    pub(super) const fn has_unsynced(&self) -> bool {
+        self.synced < self.len
+    }
+
+    /// Set the log aside for a checkpoint, and go on in a new one.
+    pub(super) fn set_aside(&mut self) -> io::Result<()> {
+        std::fs::rename(self.dir.join(LOG), self.dir.join(OLD))?;
+        self.file = Arc::new(open_log(&self.dir.join(LOG))?);
+        // Both names are on the disk before a sync of the new log answers for what it holds: a
+        // power loss never brings back the old log under the new one's name.
+        tilo_files::native::atomic::sync_directory(&self.dir)?;
+        self.len = 0;
+        self.synced = 0;
+        self.generation = self.generation.wrapping_add(1);
+        Ok(())
+    }
+
+    /// The database holds what the log set aside held: it goes.
+    pub(super) fn checkpointed(&self) -> io::Result<()> {
+        match std::fs::remove_file(self.dir.join(OLD)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The writes the log at `path` holds, up to its first frame that is not whole; none when there
+/// is no such log.
+fn read_frames(path: &Path) -> io::Result<Vec<Write<'static>>> {
+    let mut bytes = Vec::new();
+    match File::open(path) {
+        Ok(mut file) => drop(file.read_to_end(&mut bytes)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+    let mut writes = Vec::new();
+    let mut at = 0;
+    while let Some((header, after)) = bytes
+        .get(at..)
+        .and_then(<[u8]>::split_first_chunk::<HEADER>)
+    {
+        let (len, sum) = header.split_at(4);
+        let len = u32::from_le_bytes(len.try_into().unwrap_or_default()) as usize;
+        let Some(frame) = after.get(..len) else {
+            break;
+        };
+        if checksum(frame) != sum {
+            break;
+        }
+        let mut reader = Reader(frame);
+        let Some(write) = Write::decode(&mut reader) else {
+            break;
+        };
+        writes.push(write);
+        at = at.saturating_add(HEADER).saturating_add(len);
+    }
+    Ok(writes)
+}
+
+impl CommitLog {
+    /// Adds `write` to the log, in one `write` of the file. Where in the log each inline blob's
+    /// bytes are, in the order the write lists them.
+    pub(super) fn append(&mut self, write: &Write<'_>) -> io::Result<Vec<u64>> {
         let mut writes = Vec::new();
-        write.encode(&mut writes);
+        let mut inline_at = Vec::new();
+        write.encode(&mut writes, &mut inline_at);
         let len = u32::try_from(writes.len())
             .map_err(|_| io::Error::other("a commit too large for the log"))?;
         let mut frame = Vec::with_capacity(writes.len().saturating_add(HEADER));
         frame.extend_from_slice(&len.to_le_bytes());
         frame.extend_from_slice(&checksum(&writes));
         frame.extend_from_slice(&writes);
-        self.file.write_all(&frame)?;
+        if let Err(error) = (&*self.file).write_all(&frame) {
+            // Whatever part of the frame got out is cut off again: a frame after it would read as
+            // the end of the log.
+            let _ = self.file.set_len(self.len);
+            return Err(error);
+        }
+        let base = self.len.saturating_add(HEADER as u64);
         self.len = self.len.saturating_add(frame.len() as u64);
-        Ok(())
+        Ok(inline_at
+            .into_iter()
+            .map(|at| base.saturating_add(at as u64))
+            .collect())
+    }
+
+    /// The file the log appends to now.
+    pub(super) fn file(&self) -> Arc<File> {
+        Arc::clone(&self.file)
     }
 
     /// Bytes the log holds.
@@ -279,8 +416,9 @@ impl CommitLog {
         if self.len > 0 {
             self.file.set_len(0)?;
             self.len = 0;
+            self.synced = 0;
         }
-        Ok(())
+        self.checkpointed()
     }
 }
 
@@ -324,18 +462,19 @@ mod tests {
     fn a_frame_cut_off_ends_the_log_and_loses_only_itself() {
         let dir = tempfile::tempdir().unwrap();
         let mut log = CommitLog::open(dir.path()).unwrap();
+        let mut last = 0;
         for write in writes() {
+            last = usize::try_from(log.len()).unwrap();
             log.append(&write).unwrap();
         }
         let whole = std::fs::read(dir.path().join("area.log")).unwrap();
-        let cut = whole.len() - 3;
+        let cut = last + HEADER + 1;
         std::fs::write(dir.path().join("area.log"), &whole[..cut]).unwrap();
         let read = CommitLog::open(dir.path()).unwrap().read().unwrap();
         assert_eq!(read, writes()[..writes().len() - 1]);
         // A frame whose bytes are not the ones written (a page never written) ends it too.
         let mut damaged = whole;
-        let last = damaged.len() - 1;
-        damaged[last] ^= 0xff;
+        damaged[last + HEADER] ^= 0xff;
         std::fs::write(dir.path().join("area.log"), &damaged).unwrap();
         let read = CommitLog::open(dir.path()).unwrap().read().unwrap();
         assert_eq!(read.len(), writes().len() - 1);

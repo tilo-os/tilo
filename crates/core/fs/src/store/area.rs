@@ -18,6 +18,7 @@
 //! against their hash before being served.
 
 mod commit_log;
+mod overlay;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -36,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use tilo_lock::{MutexRecover as _, RwLockRecover as _};
 
 use self::commit_log::{CommitLog, Write};
+use self::overlay::{Layers, Overlay};
 
 const ENTRIES: TableDefinition<[u8; 32], &[u8]> = TableDefinition::new("area_entries");
 /// Small blobs, keyed by their own hash, their bytes the value: manifests, the chunks of small
@@ -63,9 +65,10 @@ pub const META_CACHE_BYTES: usize = 32 * 1024 * 1024;
 /// Newly resident bytes of one entry that may be recorded in memory only: a crash loses at most this
 /// much of a transfer's progress.
 const SYNC_BATCH: u64 = 256 * 1024 * 1024;
-/// How large the log of commits not yet on disk may grow before a commit syncs the database and
-/// empties it, when nothing syncs on a window: what opening after a kill applies again.
-const LOG_MAX: u64 = 64 * 1024 * 1024;
+/// How large the log may grow before a barrier writes what it holds into the database
+/// ([`FileArea::checkpoint`]): what the area holds in memory beside the database, and what
+/// opening after a kill applies again.
+const CHECKPOINT_AT: u64 = 32 * 1024 * 1024;
 
 pub type AreaKey = [u8; 32];
 
@@ -277,110 +280,21 @@ pub struct FileArea {
     /// Whether each write's commit waits for the disk; a deferred-durability group clears this and
     /// syncs once at its end.
     sync_writes: AtomicBool,
-    /// The commits that did not wait for the disk since the last one that did, so a process killed
-    /// before the next sync keeps them; `None` for an ephemeral area. Its lock is held across
-    /// each commit, so the log's order is the database's.
+    /// The write-ahead log every commit since the last checkpoint is in ([`commit_log`]); `None`
+    /// for an ephemeral area, whose commits go straight into its database. Its lock is held
+    /// across each commit, so the log's order is the overlay's.
     log: Mutex<Option<CommitLog>>,
-    /// The index database's file, for a durable area: flushed before a commit that waits for the
-    /// disk takes the database ([`Self::flush_index`]).
-    index: Option<PathBuf>,
+    /// What the log holds, answered in memory until a checkpoint writes it into the database.
+    overlay: std::sync::RwLock<Layers>,
+    /// Held across a checkpoint, so one runs at a time.
+    checkpoints: Mutex<()>,
+    /// How many checkpoints ended: a read of the database and then the overlay that one ended
+    /// between reads again ([`Self::over_db`]).
+    checkpointed: AtomicU64,
     /// Entries whose files were written since the last sync of a window, in the order they were
     /// written: the data half of that barrier. Only a store syncing on a window adds to it;
     /// [`Self::sync_written`] fsyncs them before the index that names them.
     written: Mutex<Vec<AreaKey>>,
-}
-
-/// Makes `write` in `txn`, answering whether it removed anything ([`Write::RemoveInline`]): what a
-/// commit does and what opening does again for each commit the log kept.
-fn apply(txn: &redb::WriteTransaction, write: &Write<'_>) -> io::Result<bool> {
-    match write {
-        Write::Inline(blobs) => {
-            let mut table = txn.open_table(INLINE).map_err(db_error)?;
-            for (key, bytes) in blobs {
-                table.insert(*key, bytes.as_ref()).map_err(db_error)?;
-            }
-        }
-        Write::RemoveInline(key) => {
-            let mut table = txn.open_table(INLINE).map_err(db_error)?;
-            return Ok(table.remove(*key).map_err(db_error)?.is_some());
-        }
-        Write::Outboard(key, data) => {
-            let mut table = txn.open_table(OUTBOARDS).map_err(db_error)?;
-            table.insert(*key, data.as_ref()).map_err(db_error)?;
-        }
-        Write::Reference(tag, hash) => {
-            let mut table = txn.open_table(REFERENCE_TAGS).map_err(db_error)?;
-            table.insert(tag.as_ref(), *hash).map_err(db_error)?;
-        }
-        Write::Chunks(key, chunks) => {
-            let mut members = Vec::with_capacity(chunks.len().saturating_mul(76));
-            let mut index = txn.open_multimap_table(CHUNKS).map_err(db_error)?;
-            for (hash, offset, len) in chunks.iter() {
-                let location = ChunkLocation {
-                    key: *key,
-                    offset: *offset,
-                    len: *len,
-                }
-                .encode();
-                index.insert(*hash, location).map_err(db_error)?;
-                members.extend_from_slice(hash);
-                members.extend_from_slice(&location);
-            }
-            let mut table = txn.open_table(MEMBERS).map_err(db_error)?;
-            table.insert(*key, members.as_slice()).map_err(db_error)?;
-        }
-        Write::Origin(key, origin) => {
-            txn.open_table(ORIGINS)
-                .map_err(db_error)?
-                .insert(*key, origin.as_ref())
-                .map_err(db_error)?;
-        }
-        Write::Entries(states) => {
-            let mut table = txn.open_table(ENTRIES).map_err(db_error)?;
-            for (key, bytes) in states {
-                table.insert(*key, bytes.as_ref()).map_err(db_error)?;
-            }
-        }
-        Write::Unpersist(key) => {
-            txn.open_table(ENTRIES)
-                .map_err(db_error)?
-                .remove(*key)
-                .map_err(db_error)?;
-            txn.open_table(OUTBOARDS)
-                .map_err(db_error)?
-                .remove(*key)
-                .map_err(db_error)?;
-            txn.open_table(ORIGINS)
-                .map_err(db_error)?
-                .remove(*key)
-                .map_err(db_error)?;
-            let mut members = txn.open_table(MEMBERS).map_err(db_error)?;
-            let list = members
-                .remove(*key)
-                .map_err(db_error)?
-                .map(|v| v.value().to_vec());
-            if let Some(list) = list {
-                let mut index = txn.open_multimap_table(CHUNKS).map_err(db_error)?;
-                for member in list.chunks_exact(76) {
-                    let (hash, location) = member.split_at(32);
-                    let (Ok(hash), Ok(location)) =
-                        (<[u8; 32]>::try_from(hash), <[u8; 44]>::try_from(location))
-                    else {
-                        continue;
-                    };
-                    index.remove(hash, location).map_err(db_error)?;
-                }
-            }
-        }
-        Write::Batch(writes) => {
-            let mut removed = false;
-            for write in writes {
-                removed |= apply(txn, write)?;
-            }
-            return Ok(removed);
-        }
-    }
-    Ok(false)
 }
 
 fn db_error(error: impl std::fmt::Display) -> io::Error {
@@ -454,12 +368,14 @@ impl FileArea {
             txn.open_multimap_table(CHUNKS).map_err(db_error)?;
             txn.open_table(MEMBERS).map_err(db_error)?;
             txn.open_table(ORIGINS).map_err(db_error)?;
-            // What a killed process committed without waiting for the disk goes in again, in the
-            // order it was committed, before anything reads the index.
+            // What the log kept since the last checkpoint goes in, as it was committed, before
+            // anything reads the index.
             if let Some(log) = &log {
+                let mut kept = Overlay::default();
                 for write in log.read()? {
-                    apply(&txn, &write)?;
+                    kept.record(&write, &mut std::iter::empty());
                 }
+                kept.checkpoint(&txn)?;
             }
             txn.commit().map_err(db_error)?;
         }
@@ -467,6 +383,7 @@ impl FileArea {
         if let Some(log) = &mut log {
             log.clear()?;
         }
+        let logged_to = log.as_ref().map(CommitLog::file);
         let area = Self {
             data,
             db: std::sync::RwLock::new(Some(Arc::new(db))),
@@ -480,7 +397,12 @@ impl FileArea {
             durable,
             sync_writes: AtomicBool::new(true),
             log: Mutex::new(log),
-            index: durable.then(|| dir.join(INDEX_FILE)),
+            overlay: std::sync::RwLock::new(Layers {
+                current: Overlay::logged_to(logged_to),
+                checkpointing: None,
+            }),
+            checkpoints: Mutex::new(()),
+            checkpointed: AtomicU64::new(0),
             written: Mutex::new(Vec::new()),
         };
         area.load()?;
@@ -556,75 +478,157 @@ impl FileArea {
     }
 
     /// Commits `write` at the area's current durability, answering whether it removed anything
-    /// ([`Write::RemoveInline`]). A commit that waits for the disk empties the log; one that does
-    /// not (a deferred-durability group, a store syncing on a window) is added to the log first, so
-    /// a process killed before the next sync still holds it, and the group's end or the window
-    /// syncs once.
+    /// ([`Write::RemoveInline`]): see [`commit_log`] for what each promises. Outside a window
+    /// each commit waits for the disk; in one, the window's barrier ([`Self::sync_db`]) syncs
+    /// them all at once.
     fn commit_write(&self, write: &Write<'_>) -> io::Result<bool> {
         self.commit_at(write, self.sync_writes.load(Ordering::Relaxed))
     }
 
+    /// Adds `write` to the log and the overlay, and waits for the disk to hold the log when
+    /// `sync`. An ephemeral area, which has no log, writes it into its database at once.
     #[allow(
         clippy::significant_drop_tightening,
-        reason = "the log's lock is held across the commit, so the log's order is the database's"
+        reason = "the log's lock is held across the commit, so the log's order is the overlay's"
     )]
     fn commit_at(&self, write: &Write<'_>, sync: bool) -> io::Result<bool> {
+        let _commits = tracing::trace_span!("area.commit", sync).entered();
         let mut log = self.log.lock_recover();
-        let mut txn = self.database()?.begin_write().map_err(db_error)?;
-        let sync = sync || log.as_ref().is_some_and(|log| log.len() >= LOG_MAX);
-        if !sync {
+        let removed = write
+            .removes_inline()
+            .iter()
+            .any(|key| self.has_inline(key));
+        let Some(kept) = log.as_mut() else {
+            let mut overlay = Overlay::default();
+            overlay.record(write, &mut std::iter::empty());
+            let mut txn = self.database()?.begin_write().map_err(db_error)?;
             txn.set_durability(redb::Durability::None)
                 .map_err(db_error)?;
+            overlay.checkpoint(&txn)?;
+            txn.commit().map_err(db_error)?;
+            return Ok(removed);
+        };
+        let logged = kept.append(write)?;
+        self.overlay
+            .write_recover()
+            .current
+            .record(write, &mut logged.into_iter());
+        let due = kept.len() >= CHECKPOINT_AT;
+        // A window's barrier checkpoints the log; one that falls far behind a writer is caught
+        // up by the writer, so the overlay never holds more than a few checkpoints' worth.
+        let behind = kept.len() >= CHECKPOINT_AT.saturating_mul(4);
+        drop(log);
+        if sync {
+            self.sync_log()?;
         }
-        let removed = apply(&txn, write)?;
-        match log.as_mut() {
-            Some(log) if !sync => log.append(write)?,
-            _ => {}
-        }
-        txn.commit().map_err(db_error)?;
-        if sync && let Some(log) = log.as_mut() {
-            log.clear()?;
+        if (sync && due) || behind {
+            self.checkpoint()?;
         }
         Ok(removed)
     }
 
-    /// Makes the commits made since [`Self::set_sync_writes`]`(false)` durable with one flush, and
-    /// empties the log that kept them for a killed process.
-    #[allow(
-        clippy::significant_drop_tightening,
-        reason = "the log's lock is held across the commit, so the log's order is the database's"
-    )]
-    pub fn sync_db(&self) -> io::Result<()> {
-        self.flush_index()?;
-        let mut log = self.log.lock_recover();
-        let mut txn = self.database()?.begin_write().map_err(db_error)?;
-        txn.set_durability(redb::Durability::Immediate)
-            .map_err(db_error)?;
-        txn.commit().map_err(db_error)?;
-        if let Some(log) = log.as_mut() {
-            log.clear()?;
+    /// Wait for the disk to hold every commit made so far: the log is flushed with no lock held,
+    /// so commits go on meanwhile and concurrent syncs share the disk's flush.
+    fn sync_log(&self) -> io::Result<()> {
+        let Some(to_sync) = self
+            .log
+            .lock_recover()
+            .as_ref()
+            .and_then(CommitLog::to_sync)
+        else {
+            return Ok(());
+        };
+        let _syncs = tracing::trace_span!("area.sync_log").entered();
+        to_sync.sync()?;
+        if let Some(log) = self.log.lock_recover().as_mut() {
+            log.synced(&to_sync);
         }
         Ok(())
     }
 
-    /// Write what the commits that did not wait for the disk left in the index's file to the disk,
-    /// with no lock held: the commit that waits for the disk after it then holds the database,
-    /// which every write into the area waits for, only for what was committed meanwhile and its
-    /// header, rather than for a window of a copy's content.
-    fn flush_index(&self) -> io::Result<()> {
-        let Some(index) = &self.index else {
-            return Ok(());
+    /// Write what the log holds into the database, in one transaction that waits for the disk,
+    /// and let the log go. Commits go on meanwhile, into a new log and the overlay's next layer;
+    /// reads see the layer being written until the database holds it.
+    ///
+    /// # Errors
+    /// The database could not be written. The layer stays, and the log that holds it: the next
+    /// checkpoint writes it again.
+    fn checkpoint(&self) -> io::Result<()> {
+        let _one = self.checkpoints.lock_recover();
+        let _checkpoints = tracing::trace_span!("area.checkpoint").entered();
+        let left = self.overlay.read_recover().checkpointing.clone();
+        let layer = if let Some(layer) = left {
+            layer
+        } else {
+            let mut log = self.log.lock_recover();
+            let Some(kept) = log.as_mut() else {
+                return Ok(());
+            };
+            if kept.len() == 0 {
+                return Ok(());
+            }
+            kept.set_aside()?;
+            let mut layers = self.overlay.write_recover();
+            let next = Overlay::logged_to(Some(kept.file()));
+            let layer = Arc::new(std::mem::replace(&mut layers.current, next));
+            layers.checkpointing = Some(Arc::clone(&layer));
+            drop(layers);
+            drop(log);
+            layer
         };
-        std::fs::File::open(index)?.sync_data()
+        if !layer.is_empty() {
+            let mut txn = self.database()?.begin_write().map_err(db_error)?;
+            txn.set_durability(redb::Durability::Immediate)
+                .map_err(db_error)?;
+            layer.checkpoint(&txn)?;
+            txn.commit().map_err(db_error)?;
+        }
+        let mut layers = self.overlay.write_recover();
+        layers.checkpointing = None;
+        self.checkpointed.fetch_add(1, Ordering::Release);
+        drop(layers);
+        if let Some(log) = self.log.lock_recover().as_ref() {
+            log.checkpointed()?;
+        }
+        Ok(())
     }
 
-    /// Whether a commit that did not wait for the disk is in the log, not yet synced
-    /// ([`Self::sync_db`]).
+    /// Makes every commit so far durable: the log is synced, and written into the database once
+    /// it grew past [`CHECKPOINT_AT`]. A checkpoint under way is waited for, since the commits it
+    /// took are durable only once the database holds them; one that failed is made again.
+    pub fn sync_db(&self) -> io::Result<()> {
+        let _syncs = tracing::trace_span!("area.sync_db").entered();
+        self.sync_log()?;
+        let due = self
+            .log
+            .lock_recover()
+            .as_ref()
+            .is_some_and(|log| log.len() >= CHECKPOINT_AT);
+        if due {
+            return self.checkpoint();
+        }
+        drop(self.checkpoints.lock_recover());
+        if self.overlay.read_recover().checkpointing.is_some() {
+            return self.checkpoint();
+        }
+        Ok(())
+    }
+
+    /// Write everything the log holds into the database, so the log is empty: what a store that
+    /// stops leaves, which opens without applying anything.
+    fn checkpoint_all(&self) -> io::Result<()> {
+        self.checkpoint()?;
+        self.checkpoint()
+    }
+
+    /// Whether a commit waits for a sync ([`Self::sync_db`]) to be durable: one in the log, or
+    /// in a checkpoint that failed.
     pub fn has_unsynced(&self) -> bool {
         self.log
             .lock_recover()
             .as_ref()
-            .is_some_and(|log| log.len() > 0)
+            .is_some_and(CommitLog::has_unsynced)
+            || self.overlay.read_recover().checkpointing.is_some()
     }
 
     /// Whether each commit waits for the disk; see [`Self::sync_db`] for the deferred group's end.
@@ -690,30 +694,53 @@ impl FileArea {
 
     /// Every hash in the chunk index: a chunk is a blob wherever it lives.
     pub fn chunk_hashes(&self) -> Vec<[u8; 32]> {
-        let Ok(db) = self.database() else {
-            return Vec::new();
-        };
-        let Ok(txn) = db.begin_read() else {
-            return Vec::new();
-        };
-        let Ok(members) = txn.open_table(MEMBERS) else {
-            return Vec::new();
-        };
-        let mut hashes = Vec::new();
-        for row in members.iter().ok().into_iter().flatten() {
-            let Ok((_, list)) = row else { continue };
-            for member in list.value().chunks_exact(76) {
-                if let Some(hash) = member
-                    .get(..32)
-                    .and_then(|hash| <[u8; 32]>::try_from(hash).ok())
-                {
-                    hashes.push(hash);
+        let (rows, layers) = self.over_db(|| {
+            let mut rows: Vec<(AreaKey, Vec<[u8; 32]>)> = Vec::new();
+            if let Ok(db) = self.database()
+                && let Ok(txn) = db.begin_read()
+                && let Ok(members) = txn.open_table(MEMBERS)
+            {
+                for row in members.iter().ok().into_iter().flatten() {
+                    let Ok((key, list)) = row else { continue };
+                    rows.push((
+                        key.value(),
+                        list.value()
+                            .chunks_exact(76)
+                            .filter_map(|member| <[u8; 32]>::try_from(member.get(..32)?).ok())
+                            .collect(),
+                    ));
                 }
             }
+            rows
+        });
+        let mut hashes: Vec<[u8; 32]> = rows
+            .into_iter()
+            .filter(|(key, _)| !layers.owns_members(key))
+            .flat_map(|(_, hashes)| hashes)
+            .collect();
+        for layer in layers.each() {
+            for listed in layer.members.values().flatten() {
+                hashes.extend(listed.iter().map(|(hash, _, _)| *hash));
+            }
         }
+        drop(layers);
         hashes.sort_unstable();
         hashes.dedup();
         hashes
+    }
+
+    /// What `read` reads of the database, and the overlay's layers over it, read in that order
+    /// and again when a checkpoint ended in between: a key a layer held is then either still in
+    /// the layer or in what was read, never in neither.
+    fn over_db<D>(&self, read: impl Fn() -> D) -> (D, std::sync::RwLockReadGuard<'_, Layers>) {
+        loop {
+            let before = self.checkpointed.load(Ordering::Acquire);
+            let read = read();
+            let layers = self.overlay.read_recover();
+            if self.checkpointed.load(Ordering::Acquire) == before {
+                return (read, layers);
+            }
+        }
     }
 
     /// Stores `blobs` inline under their hashes, in one commit. Inline content is inside the index
@@ -732,12 +759,30 @@ impl FileArea {
 
     /// The inline bytes of `key`.
     pub fn get_inline(&self, key: &AreaKey) -> Option<Vec<u8>> {
+        // What a layer says, that the bytes are gone included, is newer than the database. A
+        // blob it holds in the log is read with the overlay let go.
+        let said = self
+            .overlay
+            .read_recover()
+            .find(|layer| layer.inline.get(key).cloned());
+        if let Some(held) = said {
+            return held
+                .and_then(|held| held.bytes().ok())
+                .map(|bytes| bytes.to_vec());
+        }
         let txn = self.database().ok()?.begin_read().ok()?;
         let table = txn.open_table(INLINE).ok()?;
         table.get(*key).ok()?.map(|bytes| bytes.value().to_vec())
     }
 
     pub fn has_inline(&self, key: &AreaKey) -> bool {
+        let said = self
+            .overlay
+            .read_recover()
+            .find(|layer| layer.inline.get(key).map(Option::is_some));
+        if let Some(held) = said {
+            return held;
+        }
         let Ok(db) = self.database() else {
             return false;
         };
@@ -752,22 +797,36 @@ impl FileArea {
 
     /// Every inline blob's hash.
     pub fn inline_keys(&self) -> Vec<AreaKey> {
-        let Ok(db) = self.database() else {
-            return Vec::new();
-        };
-        let Ok(txn) = db.begin_read() else {
-            return Vec::new();
-        };
-        let Ok(table) = txn.open_table(INLINE) else {
-            return Vec::new();
-        };
-        table
-            .iter()
-            .ok()
-            .into_iter()
-            .flatten()
-            .filter_map(|row| row.ok().map(|(key, _)| key.value()))
-            .collect()
+        let (stored, layers) = self.over_db(|| {
+            let mut keys: HashSet<AreaKey> = HashSet::new();
+            if let Ok(db) = self.database()
+                && let Ok(txn) = db.begin_read()
+                && let Ok(table) = txn.open_table(INLINE)
+            {
+                keys.extend(
+                    table
+                        .iter()
+                        .ok()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|row| row.ok().map(|(key, _)| key.value())),
+                );
+            }
+            keys
+        });
+        let mut keys = stored;
+        // The oldest layer first, so a newer one's word on a key is the last.
+        for layer in layers.each().collect::<Vec<_>>().into_iter().rev() {
+            for (key, bytes) in &layer.inline {
+                if bytes.is_some() {
+                    keys.insert(*key);
+                } else {
+                    keys.remove(key);
+                }
+            }
+        }
+        drop(layers);
+        keys.into_iter().collect()
     }
 
     /// Removes `key`'s inline bytes. Returns whether it held any.
@@ -777,6 +836,13 @@ impl FileArea {
 
     /// The persisted BAO outboard of whole blob `key`.
     pub fn outboard(&self, key: &AreaKey) -> Option<Vec<u8>> {
+        let said = self
+            .overlay
+            .read_recover()
+            .find(|layer| layer.outboards.get(key).cloned());
+        if let Some(data) = said {
+            return data.map(|data| data.to_vec());
+        }
         let txn = self.database().ok()?.begin_read().ok()?;
         let table = txn.open_table(OUTBOARDS).ok()?;
         table.get(*key).ok()?.map(|data| data.value().to_vec())
@@ -789,6 +855,13 @@ impl FileArea {
 
     /// The blob `tag` names, if any.
     pub fn reference(&self, tag: &str) -> Option<AreaKey> {
+        let said = self
+            .overlay
+            .read_recover()
+            .find(|layer| layer.references.get(tag).copied());
+        if let Some(key) = said {
+            return Some(key);
+        }
         let txn = self.database().ok()?.begin_read().ok()?;
         let table = txn.open_table(REFERENCE_TAGS).ok()?;
         Some(table.get(tag).ok()??.value())
@@ -938,15 +1011,45 @@ impl FileArea {
     }
 
     pub fn find_chunk(&self, hash: &[u8; 32]) -> Option<ChunkLocation> {
-        let candidates: Vec<ChunkLocation> = {
-            let txn = self.database().ok()?.begin_read().ok()?;
-            let index = txn.open_multimap_table(CHUNKS).ok()?;
-            let values = index.get(*hash).ok()?;
-            values
-                .filter_map(Result::ok)
-                .map(|v| ChunkLocation::decode(&v.value()))
-                .collect()
-        };
+        let (stored, layers) = self.over_db(|| {
+            let mut stored: Vec<ChunkLocation> = Vec::new();
+            if let Ok(db) = self.database()
+                && let Ok(txn) = db.begin_read()
+                && let Ok(index) = txn.open_multimap_table(CHUNKS)
+                && let Ok(values) = index.get(*hash)
+            {
+                stored.extend(
+                    values
+                        .filter_map(Result::ok)
+                        .map(|v| ChunkLocation::decode(&v.value())),
+                );
+            }
+            stored
+        });
+        // A layer's word on an entry's chunks is newer than an older layer's and the database's.
+        let mut candidates: Vec<ChunkLocation> = Vec::new();
+        let mut newer: Vec<&Overlay> = Vec::new();
+        for layer in layers.each() {
+            candidates.extend(
+                layer
+                    .chunk(hash)
+                    .iter()
+                    .filter(|location| {
+                        !newer
+                            .iter()
+                            .any(|newer| newer.members.contains_key(&location.key))
+                    })
+                    .copied(),
+            );
+            newer.push(layer);
+        }
+        candidates.extend(
+            stored
+                .into_iter()
+                .filter(|location| !layers.owns_members(&location.key)),
+        );
+        drop(newer);
+        drop(layers);
         let state = self.lock();
         candidates.into_iter().find(|c| {
             state
@@ -1343,6 +1446,7 @@ impl FileArea {
     /// An entry's file could not be synced; its key stays queued for the next barrier, and no
     /// record is made durable.
     pub fn sync_written(&self) -> io::Result<bool> {
+        let _syncs = tracing::trace_span!("area.sync_written").entered();
         if !self.durable {
             self.written.lock_recover().clear();
             return Ok(false);
@@ -1420,9 +1524,7 @@ impl FileArea {
             return Err(error);
         }
         // The bytes are on the disk before any record naming them is made durable.
-        self.flush_index()?;
-        self.commit_at(&Write::Entries(Vec::new()), true)
-            .map(drop)?;
+        self.sync_db()?;
         Ok(true)
     }
 
@@ -1723,6 +1825,13 @@ impl FileArea {
 
     /// Where the bytes of a [`Retention::Fetchable`] entry are fetched from.
     pub fn origin(&self, key: &AreaKey) -> Option<String> {
+        let said = self
+            .overlay
+            .read_recover()
+            .find(|layer| layer.origins.get(key).cloned());
+        if let Some(origin) = said {
+            return origin;
+        }
         let txn = self.database().ok()?.begin_read().ok()?;
         let table = txn.open_table(ORIGINS).ok()?;
         table
@@ -1904,7 +2013,8 @@ impl FileArea {
             let bytes = postcard::to_allocvec(&stored).map_err(db_error)?;
             states.push((key, Cow::Owned(bytes)));
         }
-        self.commit_at(&Write::Entries(states), true).map(drop)
+        self.commit_at(&Write::Entries(states), true)?;
+        self.checkpoint_all()
     }
 }
 
@@ -2098,8 +2208,10 @@ mod tests {
     /// What a process killed now leaves on disk: the area's files as they are while it is open.
     fn left_by_a_kill(from: &Path, to: &Path) {
         std::fs::create_dir_all(data_dir(to)).unwrap();
-        for name in ["area.redb", "area.log"] {
-            std::fs::copy(from.join(name), to.join(name)).unwrap();
+        for name in ["area.redb", "area.log", "area.old.log"] {
+            if from.join(name).exists() {
+                std::fs::copy(from.join(name), to.join(name)).unwrap();
+            }
         }
         for file in std::fs::read_dir(data_dir(from)).unwrap() {
             let file = file.unwrap();
@@ -2145,12 +2257,77 @@ mod tests {
         assert!(reopened.get_inline(&key(1)).is_none());
 
         area.sync_db().unwrap();
-        assert!(!area.has_unsynced(), "a sync empties the log");
-        let synced = dir.path().join("synced");
-        left_by_a_kill(&live, &synced);
-        std::fs::remove_file(synced.join("area.log")).unwrap();
-        let reopened = FileArea::open(&synced, u64::MAX).unwrap();
+        assert!(!area.has_unsynced(), "a sync flushes the log");
+        // A checkpoint writes what the log held into the database, and the log goes.
+        area.flush().unwrap();
+        assert_eq!(std::fs::metadata(live.join("area.log")).unwrap().len(), 0);
+        let checkpointed = dir.path().join("checkpointed");
+        left_by_a_kill(&live, &checkpointed);
+        std::fs::remove_file(checkpointed.join("area.log")).unwrap();
+        let reopened = FileArea::open(&checkpointed, u64::MAX).unwrap();
         assert_eq!(reopened.get_inline(&key(1)).unwrap(), b"a closed file");
+        assert_eq!(reopened.find_chunk(&[3; 32]).unwrap().key, key(2));
+    }
+
+    /// A store's commits go on while a checkpoint writes the log into the database, and every
+    /// read answers the same before, during and after it, removals included.
+    #[test]
+    fn a_checkpoint_keeps_what_every_read_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let live = dir.path().join("live");
+        let area = FileArea::open(&live, u64::MAX).unwrap();
+        area.set_sync_writes(false);
+        area.put_inline([(key(1), Bytes::from_static(b"kept"))])
+            .unwrap();
+        area.put_inline([(key(2), Bytes::from_static(b"let go"))])
+            .unwrap();
+        area.adopt_bytes(
+            &key(3),
+            &[1; 4096],
+            Retention::LocalOnly,
+            &[([4; 32], 0, 4096)],
+        )
+        .unwrap();
+        area.flush().unwrap();
+        // After the checkpoint: a removal, an entry replaced with other chunks, and enough
+        // written that the window's barrier checkpoints again.
+        assert!(area.remove_inline(&key(2)).unwrap());
+        assert!(!area.remove_inline(&key(2)).unwrap(), "it was gone already");
+        area.remove(&key(3)).unwrap();
+        area.adopt_bytes(
+            &key(3),
+            &[2; 4096],
+            Retention::LocalOnly,
+            &[([5; 32], 0, 4096)],
+        )
+        .unwrap();
+        let large: Vec<(AreaKey, Bytes)> = (10..50)
+            .map(|n| (key(n), Bytes::from(vec![n; 1024 * 1024])))
+            .collect();
+        area.put_inline(large).unwrap();
+        let reads = |area: &FileArea| {
+            assert_eq!(area.get_inline(&key(1)).unwrap(), b"kept");
+            assert!(area.get_inline(&key(2)).is_none());
+            assert!(!area.inline_keys().contains(&key(2)));
+            assert!(area.inline_keys().contains(&key(49)));
+            assert!(
+                area.find_chunk(&[4; 32]).is_none(),
+                "the old chunk went with its entry"
+            );
+            assert_eq!(area.find_chunk(&[5; 32]).unwrap().key, key(3));
+            assert!(area.chunk_hashes().contains(&[5; 32]));
+            assert!(!area.chunk_hashes().contains(&[4; 32]));
+        };
+        reads(&area);
+        area.sync_db().unwrap();
+        assert!(
+            std::fs::metadata(live.join("area.log")).unwrap().len() < CHECKPOINT_AT,
+            "the barrier wrote the log into the database"
+        );
+        reads(&area);
+        let killed = dir.path().join("killed");
+        left_by_a_kill(&live, &killed);
+        reads(&FileArea::open(&killed, u64::MAX).unwrap());
     }
 
     /// A store syncing on a window leaves a written entry file to the barrier, and the record
@@ -2187,19 +2364,21 @@ mod tests {
         );
     }
 
+    /// A commit that waits for the disk is in the log, synced: the database is not written for
+    /// it until a checkpoint.
     #[test]
-    fn a_commit_that_waits_for_the_disk_adds_nothing_to_the_log() {
+    fn a_commit_that_waits_for_the_disk_is_synced_in_the_log() {
         let dir = tempfile::tempdir().unwrap();
-        let area = FileArea::open(dir.path(), u64::MAX).unwrap();
+        let live = dir.path().join("live");
+        let area = FileArea::open(&live, u64::MAX).unwrap();
         area.put_inline([(key(1), Bytes::from_static(b"synced"))])
             .unwrap();
         assert!(!area.has_unsynced());
-        assert_eq!(
-            std::fs::metadata(dir.path().join("area.log"))
-                .unwrap()
-                .len(),
-            0
-        );
+        assert!(std::fs::metadata(live.join("area.log")).unwrap().len() > 0);
+        let killed = dir.path().join("killed");
+        left_by_a_kill(&live, &killed);
+        let reopened = FileArea::open(&killed, u64::MAX).unwrap();
+        assert_eq!(reopened.get_inline(&key(1)).unwrap(), b"synced");
     }
 
     #[test]
