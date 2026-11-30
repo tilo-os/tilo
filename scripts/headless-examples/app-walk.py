@@ -1060,6 +1060,52 @@ class MachineDaemon:
                     f"{json.dumps(said)}")
             time.sleep(0.5)
 
+    def threads(self) -> str:
+        """Where each of the daemon's threads waits now: from `/proc` (its scheduler state, wait
+        channel, system call and kernel stack), which answers even when the daemon answers
+        nothing, then the daemon's own report of their stacks from its liveness socket. A walk
+        whose session stopped answering because the daemon did reads here why the daemon did."""
+        proc = self.proc
+        if proc is None or proc.poll() is not None:
+            return "the daemon is not running\n"
+        lines = []
+        tasks = Path(f"/proc/{proc.pid}/task")
+        for task in sorted(tasks.iterdir(), key=lambda path: int(path.name)):
+            def read(name: str, task: Path = task) -> str:
+                try:
+                    return (task / name).read_text(errors="replace").strip()
+                except OSError as error:
+                    return f"({error.strerror})"
+            state = read("stat").rpartition(")")[2].split()[:1]
+            lines.append(f"{task.name} {read('comm')} state={''.join(state)} "
+                         f"wchan={read('wchan')} syscall={read('syscall')}")
+            stack = read("stack")
+            if stack:
+                lines.extend(f"    {frame}" for frame in stack.splitlines())
+        lines.append("")
+        live = Path(f"{self.NATIVE}.live")
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.settimeout(30)
+                s.connect(str(live))
+                s.sendall(b'{"op":"threads"}\n')
+                buf = b""
+                while b"\n" not in buf:
+                    chunk = s.recv(1 << 20)
+                    if not chunk:
+                        break
+                    buf += chunk
+            answer = json.loads(buf.partition(b"\n")[0] or b"null")
+            for thread in (answer or {}).get("threads", []):
+                lines.append(f"thread {thread.get('tid')} {thread.get('name')} "
+                             f"state={thread.get('state')} wait={thread.get('wait')}")
+                lines.append(str(thread.get("backtrace", "")))
+            if not (answer or {}).get("threads"):
+                lines.append(f"the daemon's liveness answered {answer!r}")
+        except (OSError, ValueError) as error:
+            lines.append(f"the daemon's liveness at {live} did not answer: {error}")
+        return "\n".join(lines) + "\n"
+
     def stop(self) -> None:
         if self.account is None:
             return
@@ -4942,6 +4988,8 @@ class Walk:
                 (kept / name).write_bytes(source.read_bytes())
             except OSError:
                 pass
+        if self.daemon is not None:
+            (kept / "daemon-threads.txt").write_text(self.daemon.threads())
         # The session runs the copy of the tools its state holds (`nested-session.sh` stages
         # them), and falls back to the build's own.
         app = next(
