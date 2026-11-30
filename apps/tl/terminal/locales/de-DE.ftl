@@ -817,8 +817,6 @@ d-5ov34juh-run = Lauf
 
 d-5ov34juh-environment = Umgebung
 
-d-5ov34juh-actor = Wer
-
 d-ktoqle45 = Lauf importieren
     .doc = Bewahrt einen Lauf, den ein anderes Gerät aufgezeichnet hat, einmal im Verlauf auf: ihn erneut zu importieren bewahrt nichts.
 
@@ -835,8 +833,6 @@ d-ktoqle45-session = Sitzung
 d-ktoqle45-run = Lauf
 
 d-ktoqle45-environment = Umgebung
-
-d-ktoqle45-actor = Wer
 
 d-fcmeehdw = Geheimnis hinzufügen
     .doc = Übergibt jedem Programm, das die Maschine des Arbeitsbereichs startet, ein Tresor-Element in `variable`.

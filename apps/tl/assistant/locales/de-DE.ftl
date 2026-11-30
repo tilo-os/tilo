@@ -15,8 +15,6 @@ d-dfa355zv = Den Assistenten fragen
     .doc = Schreibt `body` an den Assistenten `who`, in der einen Direktunterhaltung mit ihm, die die erste Nachricht beginnt.
     .w-type-a-message-first = Schreib zuerst eine Nachricht
 
-d-dfa355zv-who = Wer
-
 d-dfa355zv-body = Text
 
 d-uzdmj7my = Assistenten einrichten

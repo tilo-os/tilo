@@ -350,14 +350,16 @@ fn one_letter(word: &str) -> bool {
 /// The views of `meta` whose name reads as code, each with the words it is called by. A part the
 /// compiler makes of a loop body is named after the view it stands in, never after its binding.
 ///
-/// The name as declared is what reads, not its label: a label is lower case, so a capital standing
-/// on its own (`intuosProM`, `X`) would reach [`reads_as_code`] as a lowercase letter, a binding's.
+/// The name as declared is what reads, its words apart, not its label: a label is lower case, so
+/// a capital standing on its own (`intuosProM`, `X`) would reach [`reads_as_code`] as a lowercase
+/// letter, a binding's. A view is declared as an identifier, so `curves_panel` reads as the words
+/// it joins.
 #[must_use]
 pub fn views_named_as_code(meta: &PackageMeta) -> Vec<(String, String)> {
     meta.views
         .iter()
         .map(|view| (view.name.clone(), label(&view.name)))
-        .filter(|(name, _)| reads_as_code(name).is_some())
+        .filter(|(name, _)| reads_as_code(&name.replace('_', " ")).is_some())
         .collect()
 }
 
@@ -660,6 +662,11 @@ mod tests {
                 assert!(reads_as_code(words).is_none(), "{words}");
                 assert!(views_named_as_code(&alone(words)).is_empty(), "{words}");
             }
+            // A view's name as declared: its words joined, in the case they were written in.
+            for name in ["curves_panel", "what_this_device_did", "intuosProM", "axis_X"] {
+                assert!(views_named_as_code(&alone(name)).is_empty(), "{name}");
+            }
+            assert_eq!(views_named_as_code(&alone("note_editor_for_t")).len(), 1);
             // A number and its unit are words a person says, not a binding: `91 B`, `2 s`.
             for words in ["91 B", "2 s", "1.5 MB", "6.7 MB/s"] {
                 assert!(reads_as_code(words).is_none(), "{words}");

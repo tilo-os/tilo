@@ -273,8 +273,6 @@ d-mjbtpsjr = Buch entfernen
 d-xiofub57 = Stelle merken
     .doc = Wo die lesende Person in `b` ist: ihr eigener Eintrag, an Ort und Stelle verändert, sodass seine Geschichte sagt, wo und wann sie gelesen hat.
 
-d-xiofub57-who = Wer
-
 d-xiofub57-chapter = Kapitel
 
 d-xiofub57-block = Block
@@ -286,14 +284,10 @@ d-xiofub57-place = Stelle
 d-liwol635 = Kapitel lesen
     .doc = Öffnet `c` in `b`: der Inhalt und wo die Person ist bleiben zusammen.
 
-d-liwol635-who = Wer
-
 d-liwol635-c = C
 
 d-5vlcfzhe = Seite zeigen
     .doc = Zeigt Seite `page` des offenen Kapitels des Buchs, von 0 gezählt (im Doppelseitenmodus eine Doppelseite).
-
-d-5vlcfzhe-who = Wer
 
 d-5vlcfzhe-chapter = Kapitel
 
@@ -305,16 +299,12 @@ d-hx37iaus = Stelle zeigen
     .doc = Zeigt die erste Seite des Kapitels `chapter` in `b`: ein Verweis auf eine Stelle landet dort.
     .w-a-passage-stands-at-a-block = Eine Stelle steht bei einem Block
 
-d-hx37iaus-who = Wer
-
 d-hx37iaus-chapter = Kapitel
 
 d-hx37iaus-block = Block
 
 d-algei7uu = Stelle merken
     .doc = Wie weit unten die Person in der Spalte gescrollt hat.
-
-d-algei7uu-who = Wer
 
 d-algei7uu-chapter = Kapitel
 
@@ -326,8 +316,6 @@ d-algei7uu-place = Stelle
 
 d-o6ubqh53 = Sichtbare Blöcke
     .doc = Merkt den Block, bei dem die Seite beginnt, während die Person in der Spalte scrollt, damit ein Lesezeichen dort landet, wo sie ist.
-
-d-o6ubqh53-who = Wer
 
 d-o6ubqh53-blocks = Blöcke
 
@@ -636,8 +624,6 @@ d-7c3mgmnh-hidden = Verborgen
 d-4wmsw3oj = Beendet setzen
     .doc = Markiert `b` als beendet für die lesende Person oder beginnt es neu.
     .did = änderte, ob ein Buch beendet ist
-
-d-4wmsw3oj-who = Wer
 
 d-4wmsw3oj-finished = Beendet
 
