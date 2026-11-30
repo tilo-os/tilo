@@ -13,8 +13,8 @@ What a person does, on real booted boxes (tools/ci/e2e-remote.sh remote-programs
    the ask is refused and nothing opens on B.
 3. The person lets Remote use B from A (the access root's `set-drive`, what Settings › Access
    writes), and asks again: B's programs and hardware actions come back.
-4. Through that grant A runs one of B's hardware actions there (the power menu opens on B) and
-   reads it on B's own screen.
+4. Through that grant A runs one of B's hardware actions there (the display sheet or the power
+   menu opens on B) and reads it on B's own screen.
 5. Through that grant A opens glxgears on B: B starts it in a window of the person's workspace,
    shares the window, and A shows it. B's window bar says it was opened from A, with the way to
    close it, and B's session names A's device beside it.
@@ -53,10 +53,13 @@ CLOSE = f"{DEVICE_APP}/programs#close"
 # os/dev-image/usr/share/applications): glxgears, an OpenGL X11 client.
 GLXGEARS = "tilo-acceptance-glxgears.desktop"
 GLXGEARS_NAME = "glxgears (acceptance)"
-# The hardware action this check runs on B: the power menu opens and closes, and B's own session
-# reads whether it stands.
-POWER_MENU = "desktop:power-menu"
-POWER = "power"
+# A hardware action this check runs on B, chosen from what B offers, and the overlay it opens
+# that B's own session reads: the display sheet, or the power menu. Each is an action on the
+# device's own hardware, reached from A by the same grant.
+HARDWARE = (
+    ("session:displays", "open-sheet", "close-sheet", "displays"),
+    ("desktop:power-menu", "open", "close", "power"),
+)
 # The device's window shares, which the session's services answer for.
 SHARES = "session:window-share"
 # What tilolang's `actions.call(address:, arguments:, device:)` sends: the action registry's own
@@ -72,8 +75,11 @@ class OpenRun(Run):
     def __init__(self, args):
         super().__init__(args)
         self.boxes = {letter: box for letter, box in self.boxes.items() if letter in "ab"}
-        # The tab of the window Remote's last open showed on B, from its share there.
+        # The tab of the window Remote's last open showed on B, from its share there, and the
+        # hardware action B offers that this check runs there: its resource, its open and close
+        # steps, and the overlay it opens.
         self.window = ""
+        self.hardware_action = None
 
     def report(self) -> bool:
         ok = super().report()
@@ -109,8 +115,8 @@ class OpenRun(Run):
             self.step("P06", "A's person lets Remote use B from here, and B's programs and hardware "
                              "actions come back",
                       lambda res: self.consent(a, b, res), "P05")
-            self.step("P07", "Through the grant A runs one of B's hardware actions there: the power "
-                             "menu opens on B, and closes again",
+            self.step("P07", "Through the grant A runs one of B's hardware actions there: its "
+                             "display sheet or power menu opens on B, and closes again",
                       lambda res: self.hardware(a, b, res), "P06")
             self.step("P08", "Through the grant A opens glxgears on B: its window is shared back to "
                              "A, and B's bar says it was opened from A",
@@ -356,8 +362,10 @@ class OpenRun(Run):
         res.facts["hardware"] = actions
         if GLXGEARS not in programs:
             raise Failed(f"B does not list glxgears among its programs: {programs}")
-        if f"{POWER_MENU}#open" not in actions:
-            raise Failed(f"B does not list the power menu among its hardware actions: {actions}")
+        self.hardware_action = next(
+            (choice for choice in HARDWARE if f"{choice[0]}#{choice[1]}" in actions), None)
+        if self.hardware_action is None:
+            raise Failed(f"B lists no hardware action this check can run: {actions}")
 
     def front_workspace(self, a: Box) -> str:
         """The workspace in front on A, by its id: what the grant and the window's share name."""
@@ -373,16 +381,18 @@ class OpenRun(Run):
     def hardware(self, a: Box, b: Box, res: Result) -> None:
         """A runs one of B's hardware actions there, and reads it on B's own screen."""
         key = self.device_key(b)
-        self.device_call(a, key, f"so.tilo.device/{POWER_MENU}#open")
-        opened = wait_until(lambda: self.overlay(b, POWER), 30, 1.0)
+        resource, opening, closing, part = self.hardware_action
+        res.facts["ran"] = f"{resource}#{opening}"
+        self.device_call(a, key, f"so.tilo.device/{resource}#{opening}")
+        opened = wait_until(lambda: self.overlay(b, part), 30, 1.0)
         res.facts["opened"] = json.dumps(self.overlays(b), ensure_ascii=False)[:400]
         if not opened:
-            raise Failed(f"B's power menu did not open when A ran that action there: "
+            raise Failed(f"B's {part} did not open when A ran that action there: "
                          f"{self.overlays(b)}")
-        b.vm.shot(self.out / "P07-power-menu-on-b.png")
-        self.device_call(a, key, f"so.tilo.device/{POWER_MENU}#close")
-        if not wait_until(lambda: not self.overlay(b, POWER), 30, 1.0):
-            raise Failed(f"B's power menu did not close again: {self.overlays(b)}")
+        b.vm.shot(self.out / f"P07-{part}-on-b.png")
+        self.device_call(a, key, f"so.tilo.device/{resource}#{closing}")
+        if not wait_until(lambda: not self.overlay(b, part), 30, 1.0):
+            raise Failed(f"B's {part} did not close again: {self.overlays(b)}")
 
     def overlays(self, b: Box) -> dict:
         return (self.shell(b).get("chrome") or {}).get("overlays") or {}
