@@ -141,7 +141,9 @@ fn kept_bytes(blobs: Option<&dyn crate::blob::BlobHost>, address: &str) -> Optio
 /// that anchors it holds, who wrote it, when, what it says and the answers under it, as JSON.
 #[derive(serde::Deserialize)]
 struct Thread {
-    id: String,
+    /// The id the mark that anchors the comment holds, as a page names it (`thread_id`: a field
+    /// called `id` is refused by the language, so an app names the id it holds).
+    thread_id: String,
     #[serde(default)]
     author: String,
     #[serde(default)]
@@ -189,7 +191,7 @@ fn threads_of(
                     })
                     .collect(),
             };
-            (thread.id, stamp)
+            (thread.thread_id, stamp)
         })
         .collect()
 }
