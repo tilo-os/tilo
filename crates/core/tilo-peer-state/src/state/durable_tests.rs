@@ -95,7 +95,9 @@ tilo_test_env::scenario! {
     }
 
     phase states_of_the_versions_before_come_up_relabelled;
-    // The versions before this build's have this build's layout: version 25
+    // The versions before this build's have this build's layout: version 26
+    // differs only in how a document's bytes and its coverage snapshot are read
+    // (one byte string, which changes no byte), version 25
     // differs only in how a piece's bytes are written (one byte string, which
     // changes no byte), version 24 only in how its exact admission index keeps
     // its settled entries (one map where this build keeps runs), version 23
