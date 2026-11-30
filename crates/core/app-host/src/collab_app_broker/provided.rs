@@ -680,6 +680,10 @@ impl AppBrokerState {
                 reason: "a session step is an agent session's: this agent works in none".into(),
             }));
         }
+        // Another device driving this one through an app meets the grant letting that app do it
+        // first, at the action's own kind: one it does not cover is refused now, in words.
+        self.refuse_beyond_drive(caller, confined, (app_id, descriptor.contract.kind))
+            .map_err(abandon)?;
         self.framework_policy(
             (&workspace, &policy, now),
             (app_id, &descriptor),

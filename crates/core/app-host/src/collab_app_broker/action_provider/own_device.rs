@@ -34,24 +34,48 @@ pub(super) fn is_person_here(
 
 impl AppBrokerState {
     /// Whether the workspace's policy grants `app` the right to drive `device`, as the person
-    /// made it in Settings › Access: a live grant naming the app on the device's node, of any
-    /// kinds of action. Which kinds it covers decides each call there ([`Self::driven_device`]).
+    /// made it in Settings › Access: a live grant naming the app on the device's node, of `kind`
+    /// where a call of that kind is decided, of any kind where only whether the app drives the
+    /// device at all is ([`tilo_action_policy::roles::drives`]).
     fn drive_granted(
         &self,
         caller: &Caller,
         workspace: &str,
         app: &str,
-        device: &[u8; 32],
+        (device, kind): (&[u8; 32], Option<tilo_actions::ActionKind>),
     ) -> bool {
         self.decide_for(caller, workspace, |workspace, _actor, now| {
             tilo_action_policy::roles::drives(
                 &workspace.policy.grants,
                 (workspace.policy.workspace.as_str(), app, device),
-                None,
+                kind,
                 &tilo_action_policy::Context::at_secs(now),
             )
         })
         .unwrap_or(false)
+    }
+
+    /// Refuse a call of `target_app`'s action of `kind` that `caller` drives this device with
+    /// from another device through its app, where the grant letting that app drive this device
+    /// does not cover the kind: at once, in words naming the grant, whatever the kind. Nothing
+    /// waits on an answer the grant already gave, and no person is asked to stand in for it.
+    pub(in super::super) fn refuse_beyond_drive(
+        &self,
+        caller: &Caller,
+        workspace: &str,
+        (target_app, kind): (&str, tilo_actions::ActionKind),
+    ) -> Result<(), ActionCallError> {
+        let (Some(here), Some(app)) = (self.driven_device(caller), caller.acting().app()) else {
+            return Ok(());
+        };
+        if target_app == app.as_ref()
+            || self.drive_granted(caller, workspace, app.as_ref(), (&here, Some(kind)))
+        {
+            return Ok(());
+        }
+        Err(ActionCallError::Refused {
+            reason: own_device::missing_drive_grant(&self.app_title(app.as_ref()), true),
+        })
     }
 
     /// This device's key, when `caller` drives it from another device: a call another of its
@@ -94,7 +118,8 @@ impl AppBrokerState {
         else {
             return Ok(());
         };
-        if target_app == app.as_ref() || self.drive_granted(caller, workspace, app.as_ref(), &here)
+        if target_app == app.as_ref()
+            || self.drive_granted(caller, workspace, app.as_ref(), (&here, None))
         {
             return Ok(());
         }
@@ -199,7 +224,7 @@ impl AppBrokerState {
         // is refused in words naming it, never as an action that does not exist.
         if let Some(app) = caller.acting().app()
             && checked.app != app.as_ref()
-            && !self.drive_granted(caller, workspace, app.as_ref(), &checked.device)
+            && !self.drive_granted(caller, workspace, app.as_ref(), (&checked.device, None))
         {
             return Err(abandon(ActionCallError::Refused {
                 reason: own_device::missing_drive_grant(&self.app_title(app.as_ref()), false),

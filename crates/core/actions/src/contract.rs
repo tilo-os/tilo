@@ -996,11 +996,22 @@ impl ActionContract {
     /// kind, [`scoped`](Self::scoped).
     #[must_use]
     pub fn need(&self) -> ActionNeed {
-        self.scoped(ActionNeed {
+        self.scoped(self.need_unscoped())
+    }
+
+    /// What an invocation needs at its own kind, its scope not accounted for: what a caller who
+    /// is not at the device the action runs on needs, such as another of the person's devices
+    /// driving this one through an app. The action runs here, not on that caller's device, so
+    /// an outside effect on this device is outside for them, and the grant letting the app drive
+    /// this device decides it at that kind ([`Self::scoped`] holds only for the invoker's own
+    /// device).
+    #[must_use]
+    pub fn need_unscoped(&self) -> ActionNeed {
+        ActionNeed {
             kind: self.kind,
             field: self.field.clone(),
             privileged: self.risk == RiskLevel::Privileged,
-        })
+        }
     }
 
     /// The authority `need` asks of a workspace once this action's scope is

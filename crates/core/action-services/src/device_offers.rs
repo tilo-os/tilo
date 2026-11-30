@@ -282,12 +282,13 @@ fn described(
     }
 }
 
-/// What a program call changes: something outside any document, on the device itself, which only
-/// a grant of every kind lets an app do.
+/// What a program call changes: something outside any document, on the device itself, which no
+/// Undo takes back (closing the window is a call of its own, and what the program did meanwhile
+/// stays done), so only a grant of every kind lets an app do it.
 fn program_contract(execution: tilo_actions::ExecutionMode) -> ActionContract {
     let mut contract = ActionContract {
         execution,
-        kind: tilo_actions::ActionKind::Undoable,
+        kind: tilo_actions::ActionKind::Outside,
         ..ActionContract::view()
     };
     contract

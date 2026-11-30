@@ -88,6 +88,20 @@ fn mute() -> ActionDescriptor {
     mute
 }
 
+/// The desktop's other hardware action: suspending it, which reaches outside every document and
+/// no Undo takes back.
+fn suspend() -> ActionDescriptor {
+    let mut suspend = descriptor("suspend", ExecutionMode::Immediate);
+    suspend.address = ActionAddress::new("power", "suspend");
+    suspend.kind = OperationKind::Effect;
+    suspend.contract.kind = tilo_actions::ActionKind::Outside;
+    suspend
+        .contract
+        .tags
+        .push(tilo_actions::contract::OWN_DEVICE_SCOPE.to_owned());
+    suspend
+}
+
 fn descriptor(action: &str, execution: ExecutionMode) -> ActionDescriptor {
     ActionDescriptor {
         did: None,
@@ -121,6 +135,7 @@ impl tilo_actions::remote::Admits for Desktop {
             descriptor(device_offers::OFFERS, ExecutionMode::Immediate),
             descriptor(WAIT, ExecutionMode::Background { cancellable: true }),
             mute(),
+            suspend(),
         ])
     }
 
@@ -136,6 +151,10 @@ impl tilo_actions::remote::Admits for Desktop {
     ) -> Result<Pending<Outcome>, String> {
         if request.target.address == mute().address {
             self.muted.fetch_add(1, Ordering::AcqRel);
+            return Ok(Pending::ready(Ok(tilo_actions::ActionOutput::default())));
+        }
+        if request.target.address == suspend().address {
+            SUSPENDED.fetch_add(1, Ordering::AcqRel);
             return Ok(Pending::ready(Ok(tilo_actions::ActionOutput::default())));
         }
         if request.target.address.action == device_offers::OFFERS {
@@ -241,6 +260,9 @@ fn home() -> (WorkspaceTreeHandle, String) {
 /// How many times the desktop's sound was muted, by every desktop the test made.
 static MUTED: std::sync::LazyLock<Arc<std::sync::atomic::AtomicUsize>> =
     std::sync::LazyLock::new(Arc::default);
+
+/// How many times a desktop the test made was suspended.
+static SUSPENDED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// The desktop's broker: it runs on [`DESKTOP`] and serves its own resources.
 struct Here;
@@ -443,6 +465,46 @@ fn remote(laptop: &AppBrokerState, workspace: &str, asked: &InvokeRequest) -> Ca
         .expect("Remote's call is admitted as its person through it")
 }
 
+/// The person narrows the grant letting Remote drive the desktop to reads, in Settings › Access:
+/// the desktop's copy of the workspace holds the narrower grant.
+fn reads_only(tree: &WorkspaceTreeHandle, workspace: &str) {
+    tree.write().desktop.workspaces[0]
+        .policy
+        .change_all_as_at(
+            &hex::encode(person()),
+            vec![tilo_action_policy::Change::Grant(
+                tilo_action_policy::roles::drive_grant(
+                    workspace,
+                    REMOTE,
+                    &DESKTOP,
+                    tilo_action_types::KindSet::READ,
+                    tilo_action_policy::Grantee::person(hex::encode(person())),
+                ),
+            )],
+            tilo_clock::unix_now(),
+        )
+        .expect("the person narrows their grant to reads");
+}
+
+/// The laptop's call `asked`, refused by the desktop as soon as it arrives, in words naming the
+/// grant the person would change.
+fn refused_by_the_grant(laptop: &Arc<AppBrokerState>, workspace: &str, asked: &InvokeRequest) {
+    let caller = remote(laptop, workspace, asked);
+    match laptop
+        .action_invoke(&caller, None, None, asked)
+        .wait_timeout(tilo_test_env::hang_bound())
+        .ok()
+        .flatten()
+        .expect("the call answers")
+        .map(|receipt| receipt.status)
+    {
+        Ok(ReceiptStatus::Rejected {
+            error: ActionCallError::Refused { reason },
+        }) => assert_eq!(reason, own_device::missing_drive_grant(REMOTE, true)),
+        other => panic!("the desktop refuses in words naming the grant: {other:?}"),
+    }
+}
+
 fn answered(pending: Pending<Result<InvocationReceipt, ActionCallError>>) -> InvocationReceipt {
     pending
         .wait_timeout(tilo_test_env::hang_bound())
@@ -534,35 +596,22 @@ tilo_test_env::scenario! {
         assert_eq!(record["status"], "ended", "{record}");
         assert_eq!(MUTED.load(Ordering::Acquire), before + 1, "the desktop muted its sound");
 
-        tree.write().desktop.workspaces[0]
-            .policy
-            .change_all_as_at(
-                &hex::encode(person()),
-                vec![tilo_action_policy::Change::Grant(tilo_action_policy::roles::drive_grant(
-                    &workspace,
-                    REMOTE,
-                    &DESKTOP,
-                    tilo_action_types::KindSet::READ,
-                    tilo_action_policy::Grantee::person(hex::encode(person())),
-                ))],
-                tilo_clock::unix_now(),
-            )
-            .expect("the person narrows their grant to reads");
-        let asked = call_at("sound", "mute");
-        let caller = remote(&laptop, &workspace, &asked);
-        let refused = laptop
-            .action_invoke(&caller, None, None, &asked)
-            .wait_timeout(tilo_test_env::hang_bound())
-            .ok()
-            .flatten()
-            .expect("the call answers");
-        let ended = matches!(
-            &refused,
-            Ok(InvocationReceipt { status: ReceiptStatus::Completed { output }, .. })
-                if output.value.as_ref().is_some_and(|record| record["status"] == "ended")
-        );
-        assert!(!ended, "a grant of reads mutes nothing: {refused:?}");
+        reads_only(&tree, &workspace);
+        refused_by_the_grant(&laptop, &workspace, &call_at("sound", "mute"));
         assert_eq!(MUTED.load(Ordering::Acquire), before + 1, "nothing more was muted");
+    }
+
+    phase a_grant_of_reads_refuses_an_outside_action_at_once_in_words;
+    // Suspending the desktop reaches outside every document. On the desktop itself it is the
+    // person's own device and needs no grant; driven from the laptop, the grant letting Remote
+    // drive the desktop decides it as what it is, and one of reads refuses it as it arrives,
+    // never leaving it waiting on an answer nobody gives.
+    {
+        let (_desktop, tree, workspace, _stopped, laptop) = devices();
+        let before = SUSPENDED.load(Ordering::Acquire);
+        reads_only(&tree, &workspace);
+        refused_by_the_grant(&laptop, &workspace, &call_at("power", "suspend"));
+        assert_eq!(SUSPENDED.load(Ordering::Acquire), before, "the desktop was not suspended");
     }
 }
 
@@ -797,35 +846,18 @@ tilo_test_env::scenario! {
         refused_in(&laptop, &workspace, &open("gimp --batch"), "is a path or a command line");
         refused_in(&laptop, &workspace, &open("org.inkscape.Inkscape"), "isn't installed on this device");
 
-        // A grant of reads alone opens nothing.
-        tree.write().desktop.workspaces[0]
-            .policy
-            .change_all_as_at(
-                &hex::encode(person()),
-                vec![tilo_action_policy::Change::Grant(tilo_action_policy::roles::drive_grant(
-                    &workspace,
-                    REMOTE,
-                    &DESKTOP,
-                    tilo_action_types::KindSet::READ,
-                    tilo_action_policy::Grantee::person(hex::encode(person())),
-                ))],
-                tilo_clock::unix_now(),
-            )
-            .expect("the person narrows their grant to reads");
-        let asked = open("org.gimp.GIMP");
-        let caller = remote(&laptop, &workspace, &asked);
-        let answer = laptop
-            .action_invoke(&caller, None, None, &asked)
-            .wait_timeout(tilo_test_env::hang_bound())
-            .ok()
-            .flatten()
-            .expect("the call answers");
-        let ended = matches!(
-            &answer,
-            Ok(InvocationReceipt { status: ReceiptStatus::Completed { output }, .. })
-                if output.value.as_ref().is_some_and(|record| record["status"] == "ended")
+        // A grant of reads alone opens nothing, and closes nothing: both are refused at once.
+        reads_only(&tree, &workspace);
+        refused_by_the_grant(&laptop, &workspace, &open("org.gimp.GIMP"));
+        refused_by_the_grant(
+            &laptop,
+            &workspace,
+            &call_with(
+                device_offers::PROGRAMS,
+                device_offers::CLOSE,
+                &serde_json::json!({ "window": "7" }),
+            ),
         );
-        assert!(!ended, "a grant of reads opens nothing: {answer:?}");
         assert!(
             session.opening.lock().unwrap().is_empty(),
             "nothing was opened"

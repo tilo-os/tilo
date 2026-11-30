@@ -182,7 +182,7 @@ impl AppBrokerState {
                 field("resource")?,
                 field("action")?,
             ),
-            &contract.need(),
+            &actor.need(&contract),
             actor,
             now,
         )?;

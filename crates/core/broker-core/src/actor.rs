@@ -334,6 +334,20 @@ impl BrokerActor {
         self
     }
 
+    /// What a call of an action under `contract` needs of this actor: its need
+    /// ([`tilo_actions::ActionContract::need`]), at the action's own kind when another device
+    /// drives this one ([`Self::driving`]). An effect on the invoker's own device needs only what
+    /// reading does, but such a caller is not at this device: the grant letting its app drive
+    /// this device decides the effect as what it is, and one that does not cover it refuses it.
+    #[must_use]
+    pub fn need(&self, contract: &tilo_actions::ActionContract) -> tilo_actions::ActionNeed {
+        if self.driving.is_some() {
+            contract.need_unscoped()
+        } else {
+            contract.need()
+        }
+    }
+
     /// The same actor, acting through `app`, whose declared kinds this host
     /// does not hold.
     #[must_use]
@@ -564,7 +578,7 @@ impl BrokerActor {
         } else {
             Some(canonical_document(&surface.route.document_id)?)
         };
-        let need = action.contract.need();
+        let need = self.need(&action.contract);
         let node = published_node(workspace, &surface.app_id, action);
         let actor = self;
         let record = record.map(|record| {

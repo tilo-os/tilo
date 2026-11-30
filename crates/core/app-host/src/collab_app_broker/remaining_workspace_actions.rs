@@ -333,7 +333,7 @@ impl AppBrokerState {
                 &action.1.address.resource,
                 &action.1.address.action,
             ),
-            &action.1.contract.need(),
+            &actor.need(&action.1.contract),
             now,
         );
         match answer {

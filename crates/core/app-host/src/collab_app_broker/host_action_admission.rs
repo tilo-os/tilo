@@ -549,7 +549,7 @@ impl AppBrokerState {
                 field("resource")?,
                 field("action")?,
             ),
-            &contract.need(),
+            &actor.need(&contract),
             &actor,
             self.policy_now_ns().map_err(ActionCallError::unavailable)? / 1_000_000_000,
         )

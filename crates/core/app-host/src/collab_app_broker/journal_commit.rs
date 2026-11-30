@@ -49,11 +49,12 @@ impl AppBrokerState {
             .get("action")
             .and_then(serde_json::Value::as_str)
             .ok_or("journal action invalid")?;
+        let decider = current.broker_actor();
         self.authorize_invocation_permission(
             &caller.workspace,
             (app, resource_kind, resource, action),
-            &contract.need(),
-            &current.broker_actor(),
+            &decider.need(&contract),
+            &decider,
             now,
         )?;
         Ok(())

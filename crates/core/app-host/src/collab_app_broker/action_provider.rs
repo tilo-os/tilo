@@ -1085,7 +1085,7 @@ impl AppBrokerState {
         contract: &tilo_actions::ActionContract,
     ) -> bool {
         Self::member_own_offered(workspace, actor, contract)
-            || actor.action_answer_in(workspace, app, target, &contract.need(), now)
+            || actor.action_answer_in(workspace, app, target, &actor.need(contract), now)
                 != tilo_action_policy::Answer::Deny
     }
 
@@ -1125,7 +1125,7 @@ impl AppBrokerState {
         {
             return None;
         }
-        let (address, need) = (&action.address, action.contract.need());
+        let (address, need) = (&action.address, actor.need(&action.contract));
         let target = (&*action.resource_kind, &*address.resource, &*address.action);
         if !Self::member_own_offered(workspace, actor, &action.contract)
             && actor.action_answer_in(workspace, app, target, &need, now)
@@ -1217,7 +1217,7 @@ impl AppBrokerState {
         contract: &tilo_actions::ActionContract,
     ) -> bool {
         actor
-            .action_answer_in(workspace, app, target, &contract.need(), now)
+            .action_answer_in(workspace, app, target, &actor.need(contract), now)
             .admits(actor.reaches_asks())
     }
 
@@ -1726,7 +1726,7 @@ impl AppBrokerState {
                     &descriptor.address.resource,
                     &descriptor.address.action,
                 ),
-                &descriptor.contract.need(),
+                &actor.need(&descriptor.contract),
                 now,
             ) == tilo_action_policy::Answer::Ask
             {
@@ -3247,7 +3247,7 @@ impl AppBrokerState {
                 &descriptor.address.resource,
                 &descriptor.address.action,
             ),
-            &descriptor.contract.need(),
+            &policy.need(&descriptor.contract),
             now,
         );
         let confirmed = match answer {
