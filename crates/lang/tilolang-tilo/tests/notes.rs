@@ -3158,3 +3158,48 @@ mod ported {
         }
     }
 }
+
+/// What a search answers is held to the contract the app publishes: each match by its own
+/// fields — the value the code built — or by the reference to a resource it holds beside.
+#[test]
+fn a_note_search_answers_the_contract_it_publishes() {
+    use std::sync::Arc;
+
+    use serde_json::json;
+    use tilolang_runtime::SourceWords;
+    use tilolang_tilo::publish::{ActionTypes, Planner, publish_resource};
+
+    let (ada, _) = workspace();
+    let meta = ada.host.package(NOTES_APP).unwrap().meta;
+    let planner: Arc<dyn Planner> = Arc::new(crate::surface::Recording);
+    let note = publish_resource(
+        &ActionTypes::new(&meta, &planner, &SourceWords),
+        "Note",
+        "n1",
+        "Trip to Lisbon",
+    );
+    let find = note
+        .actions
+        .iter()
+        .find(|spec| spec.id == "find_text")
+        .expect("the app publishes the search");
+    let held = |value: serde_json::Value| {
+        find.contract.result.validate(&tilo_actions::ActionOutput {
+            value: Some(value),
+            resources: Vec::new(),
+        })
+    };
+    held(json!([{"at": 2, "words": "Pack the charger cable."}]))
+        .expect("a match is answered by its own fields, as the code built it");
+    held(json!([{
+        "app": NOTES_APP,
+        "kind": "tl.so.tilo.notes.Found",
+        "id": "f1",
+        "label": "",
+    }]))
+    .expect("a match the workspace holds is answered by the reference to it");
+    assert!(
+        held(json!([["2", "Pack the charger cable."]])).is_err(),
+        "a match is no bare pair of values"
+    );
+}

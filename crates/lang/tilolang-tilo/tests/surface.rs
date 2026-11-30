@@ -472,7 +472,7 @@ view note(n: Note) {
 const APP_NOTE: &str = "so.tilo.lang.note";
 
 /// A planner that records what it was asked and plans nothing.
-struct Recording;
+pub(crate) struct Recording;
 
 impl Planner for Recording {
     fn plan(&self, request: &PlanRequest<'_>) -> Result<DynAction, String> {

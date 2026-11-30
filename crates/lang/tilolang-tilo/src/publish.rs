@@ -312,24 +312,51 @@ pub fn result_schema(meta: &Meta, action: &ActionMeta) -> Option<Json> {
         // never reads as one ([`crate::host::argument_json`]).
         Ty::Record(key) if key.app == meta.app => {
             let reference = crate::surface::schema_of(meta, inner);
-            let Some(declared) = meta.type_named(&key.name) else {
+            let Some(value) = record_value(meta, inner) else {
                 return Some(serde_json::json!({"oneOf": [reference, {"type": "null"}]}));
             };
-            let fields: serde_json::Map<String, Json> = declared
-                .fields
-                .iter()
-                .map(|field| (field.name.clone(), serde_json::json!({})))
-                .collect();
-            let value = serde_json::json!({
-                "type": "object",
-                "properties": fields,
-                "additionalProperties": false,
-            });
             return Some(serde_json::json!({"oneOf": [reference, value, {"type": "null"}]}));
         }
+        // A list of the app's own records answers each item the way a bare one is answered
+        // (above): as the reference to a resource it holds, or as the value built in the code.
+        Ty::List(item) | Ty::Collection(item) | Ty::Set(item) => match record_value(meta, item) {
+            Some(value) => {
+                let items = serde_json::json!({
+                    "oneOf": [crate::surface::schema_of(meta, item), value],
+                });
+                if matches!(inner, Ty::Set(_)) {
+                    serde_json::json!({"type": "array", "uniqueItems": true, "items": items})
+                } else {
+                    serde_json::json!({"type": "array", "items": items})
+                }
+            }
+            None => crate::surface::schema_of(meta, inner),
+        },
         other => crate::surface::schema_of(meta, other),
     };
     Some(serde_json::json!({"oneOf": [schema, {"type": "null"}]}))
+}
+
+/// The schema of a record of the app's own answered as a value built in the code — its fields
+/// under their names, and nothing else — where `ty` is such a record and the app declares it.
+fn record_value(meta: &Meta, ty: &Ty) -> Option<Json> {
+    let Ty::Record(key) = ty else {
+        return None;
+    };
+    if key.app != meta.app {
+        return None;
+    }
+    let declared = meta.type_named(&key.name)?;
+    let fields: serde_json::Map<String, Json> = declared
+        .fields
+        .iter()
+        .map(|field| (field.name.clone(), serde_json::json!({})))
+        .collect();
+    Some(serde_json::json!({
+        "type": "object",
+        "properties": fields,
+        "additionalProperties": false,
+    }))
 }
 
 /// The type the action `action` of `meta` returns, when the API carries its value as data
