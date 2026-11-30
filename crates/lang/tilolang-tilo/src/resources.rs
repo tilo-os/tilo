@@ -2201,6 +2201,16 @@ impl ResourceStore {
         self.type_of_kind(&kind)
     }
 
+    /// Whether the store answers now what `id` is: `false` while it has not answered yet, when
+    /// a reader that found nothing there cannot tell that nothing is.
+    #[must_use]
+    pub fn answers(&self, id: &str) -> bool {
+        matches!(
+            self.command(Command::KindOf { id: id.to_owned() }),
+            Ok(Reply::Kind(_))
+        )
+    }
+
     /// The type of the resource `at` when the store holds it now: one removed is not its
     /// reader's any more, though its history is.
     #[must_use]

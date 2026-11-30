@@ -163,3 +163,48 @@ fn a_page_of_a_level_lists_what_the_whole_tree_lists_there() {
         "nothing is listed under no resource"
     );
 }
+
+/// What a workspace publishes stands while its store does not answer, and is read again once it
+/// does: a store that has not answered yet says nothing of whether a document is there, so the
+/// seeded Chat's record is never left out of what is published after one.
+#[test]
+fn a_record_read_while_its_store_does_not_answer_stays_published() {
+    let (ada, root) = seeded_chat();
+    let planner: Arc<dyn Planner> = Arc::new(Refusing);
+    // Another process over the same store, with something between them that can stop answering.
+    let port = Rc::new(crate::fixtures::Down::new(ada.doc.port()));
+    let host = Host::open(
+        tilolang_tilo::resources::ResourceStore::new(
+            Rc::clone(&port) as Rc<dyn tilo_resource_store::Port>
+        ),
+        Actor::from(tilolang_tilo::runtime::ids::MemberId::person("ada")),
+        None,
+        || None,
+    )
+    .unwrap();
+    host.load_builtin(CHAT.0, CHAT.1).unwrap();
+    let mut publications = Publications::new(&host);
+    let published = |publications: &Publications| {
+        publications
+            .trees()
+            .values()
+            .any(|tree| tree.id.as_str() == root)
+    };
+    publications.update(&host, &planner);
+    assert!(published(&publications), "the record is published");
+
+    port.down.set(true);
+    host.store().moved();
+    publications.update(&host, &planner);
+    assert!(
+        published(&publications),
+        "a store that has not answered yet leaves what was published"
+    );
+
+    port.down.set(false);
+    publications.update(&host, &planner);
+    assert!(
+        published(&publications),
+        "once the store answers, the record is published still"
+    );
+}

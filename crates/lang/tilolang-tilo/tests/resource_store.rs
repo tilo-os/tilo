@@ -930,33 +930,6 @@ fn a_record_the_store_holds_none_of_is_one_question_however_many_kinds_the_app_h
     assert_eq!(questions, 1, "a removed record's type is one question too");
 }
 
-/// A store that answers nothing while it is down, as a workspace's store that has not answered
-/// yet does.
-struct Down {
-    port: tilo_resource_store::LocalPort,
-    down: std::cell::Cell<bool>,
-}
-
-impl tilo_resource_store::Port for Down {
-    fn command(
-        &self,
-        command: collab_types::store::wire::Command,
-    ) -> Result<collab_types::store::wire::Reply, String> {
-        if self.down.get() {
-            return Err("the workspace's store has not answered yet".to_owned());
-        }
-        tilo_resource_store::Port::command(&self.port, command)
-    }
-
-    fn declare(&self, schema: tilo_resource_store::Schema) {
-        tilo_resource_store::Port::declare(&self.port, schema);
-    }
-
-    fn set_record_reader(&self, reader: std::sync::Arc<dyn tilo_resource_store::RecordReader>) {
-        tilo_resource_store::Port::set_record_reader(&self.port, reader);
-    }
-}
-
 /// A list read while its store answers nothing is read again once it answers: the items it holds
 /// are listed, never the nothing a store that had not answered yet gave.
 #[test]
@@ -964,10 +937,9 @@ fn a_list_read_while_its_store_does_not_answer_is_read_again_once_it_does() {
     use tilolang_runtime::store::Store as _;
     let compiled = tilolang::compile_package(TICKS, &tilolang::IdsLock::new(), &[])
         .unwrap_or_else(|errors| panic!("{errors:#?}"));
-    let port = std::rc::Rc::new(Down {
-        port: tilo_resource_store::LocalPort::in_memory(),
-        down: std::cell::Cell::new(false),
-    });
+    let port = std::rc::Rc::new(crate::fixtures::Down::new(std::rc::Rc::new(
+        tilo_resource_store::LocalPort::in_memory(),
+    )));
     let store = ResourceStore::new(port.clone());
     store.declare(&compiled.meta);
     let rt = Runtime::new(store, solo()).unwrap();

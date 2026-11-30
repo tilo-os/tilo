@@ -162,6 +162,13 @@ impl Workspace {
         self.0.documents()
     }
 
+    /// The store this workspace is, as a test that stands something between it and a host
+    /// reaches it.
+    #[must_use]
+    pub fn port(&self) -> Rc<LocalPort> {
+        Rc::clone(&self.0)
+    }
+
     /// The store over this workspace, as a host opens it.
     #[must_use]
     pub fn store(&self) -> ResourceStore {
@@ -351,6 +358,44 @@ fn take<'a>(bytes: &'a [u8], at: &mut usize) -> Option<&'a [u8]> {
     let part = bytes.get(start..end)?;
     *at = end;
     Some(part)
+}
+
+/// A store that answers nothing while it is down, as a workspace's store that has not answered
+/// yet does.
+pub struct Down {
+    port: Rc<LocalPort>,
+    pub down: std::cell::Cell<bool>,
+}
+
+impl Down {
+    /// `port`, answering while it is up.
+    #[must_use]
+    pub fn new(port: Rc<LocalPort>) -> Self {
+        Self {
+            port,
+            down: std::cell::Cell::new(false),
+        }
+    }
+}
+
+impl tilo_resource_store::Port for Down {
+    fn command(
+        &self,
+        command: collab_types::store::wire::Command,
+    ) -> Result<collab_types::store::wire::Reply, String> {
+        if self.down.get() {
+            return Err("the workspace's store has not answered yet".to_owned());
+        }
+        tilo_resource_store::Port::command(&*self.port, command)
+    }
+
+    fn declare(&self, schema: tilo_resource_store::Schema) {
+        tilo_resource_store::Port::declare(&*self.port, schema);
+    }
+
+    fn set_record_reader(&self, reader: std::sync::Arc<dyn tilo_resource_store::RecordReader>) {
+        tilo_resource_store::Port::set_record_reader(&*self.port, reader);
+    }
 }
 
 /// One member's machine: a copy of the workspace and a host over it.

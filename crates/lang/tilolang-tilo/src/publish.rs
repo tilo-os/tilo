@@ -1790,6 +1790,9 @@ pub struct Publications {
     /// package declares. A new document comes as a change written in it, as [`Self::update`]
     /// reads it; anything the store cannot name lists them all again.
     listed: Vec<String>,
+    /// The documents read while the store had not answered yet: what was published of each
+    /// stands, and each is read again on the next update, as if a change were written in it.
+    unanswered: BTreeSet<String>,
 }
 
 /// What a window reaches of a document, by the resource holding it: the resources under it the
@@ -1880,6 +1883,7 @@ impl Publications {
             reached: BTreeMap::new(),
             shown: None,
             listed: Vec::new(),
+            unanswered: BTreeSet::new(),
         }
     }
 
@@ -2450,8 +2454,9 @@ impl Publications {
             }
         } else {
             // Only the documents a change was written in are read, whether the workspace holds
-            // one or ten thousand.
-            for doc in &moved.docs {
+            // one or ten thousand, and those the store had not answered for yet.
+            let unanswered = std::mem::take(&mut self.unanswered);
+            for doc in moved.docs.iter().chain(unanswered.difference(&moved.docs)) {
                 self.republish(host, planner, doc, &mut relabels, &mut touched);
             }
         }
@@ -2503,6 +2508,11 @@ impl Publications {
             return;
         }
         let Some(tree) = self.read(host, planner, doc, reach.as_ref()) else {
+            // A store that has not answered yet says nothing of whether it is there.
+            if !host.store().answers(doc) {
+                self.unanswered.insert(doc.to_owned());
+                return;
+            }
             // The resource is gone: so is everything published of it.
             if self.trees.contains_key(doc) {
                 self.unpublish(doc);
@@ -2555,6 +2565,7 @@ impl Publications {
             self.fresh = true;
             return;
         };
+        self.unanswered.clear();
         self.listed.clone_from(&docs);
         let now: BTreeSet<&str> = docs.iter().map(String::as_str).collect();
         let gone: Vec<String> = self
@@ -2572,6 +2583,10 @@ impl Publications {
         self.sweeps = self.sweeps.saturating_add(1);
         for doc in docs {
             let Some(tree) = self.read(host, planner, &doc, None) else {
+                if !host.store().answers(&doc) {
+                    self.unanswered.insert(doc);
+                    continue;
+                }
                 if self.trees.remove(&doc).is_some() {
                     touched.push(doc);
                 }
