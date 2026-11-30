@@ -73,7 +73,6 @@ mod tests {
 
     use super::*;
     use crate::page_files::tests::{Database, now, store};
-    use tilo_peer_state::store::Backend as _;
     use tilo_session_client::PeerEntry;
 
     fn certificate(device: u8) -> tilo_user_identity::DeviceCert {

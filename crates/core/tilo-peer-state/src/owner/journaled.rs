@@ -1233,7 +1233,7 @@ mod tests {
     }
 
     /// The parts `memory` holds, by name.
-    fn parts<'a>(memory: &'a Memory) -> Parts<'a> {
+    fn parts(memory: &Memory) -> Parts<'_> {
         Parts::new(memory, std::path::Path::new(""))
     }
 
@@ -1755,8 +1755,7 @@ mod tests {
         )?;
         let (_, kept_now) = names(&memory)
             .into_iter()
-            .filter(|(name, _)| name.starts_with('w'))
-            .next_back()
+            .rfind(|(name, _)| name.starts_with('w'))
             .ok_or("a snapshot is kept")?;
         check(
             crate::owner::stored::format::stored_version(&kept_now)?

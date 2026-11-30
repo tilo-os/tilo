@@ -1194,11 +1194,7 @@ fn peer_store(
         let channel_vault: [u8; 32] = channel_vault
             .and_then(|bytes| bytes.try_into().ok())
             .ok_or_else(|| js_error("a profile peer needs its 32-byte channel vault"))?;
-        return Ok(crate::peer_store::peer_store(
-            &namespace,
-            user,
-            channel_vault,
-        )?);
+        return crate::peer_store::peer_store(&namespace, user, channel_vault);
     }
     let save = save.ok_or_else(|| js_error("a peer needs a namespace or a save callback"))?;
     Ok(PeerFiles::for_session(

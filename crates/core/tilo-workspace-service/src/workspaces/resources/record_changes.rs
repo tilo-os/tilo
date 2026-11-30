@@ -4308,18 +4308,16 @@ mod tests {
             if as_process {
                 context = context.of_app_process();
             }
-            let changed = match workspaces.resource_command(&context, change("note")).await {
-                Ok(_) => panic!("an app without the grant changed a record"),
-                Err(refused) => refused,
+            let Err(changed) = workspaces.resource_command(&context, change("note")).await else {
+                panic!("an app without the grant changed a record");
             };
             assert!(
                 changed.contains("tilo.notes may not change this record")
                     && changed.contains("holds no grant"),
                 "the refusal says what the grant does not allow: {changed}"
             );
-            let read_back = match workspaces.resource_command(&context, read("note")).await {
-                Ok(_) => panic!("an app without the grant read a record"),
-                Err(refused) => refused,
+            let Err(read_back) = workspaces.resource_command(&context, read("note")).await else {
+                panic!("an app without the grant read a record");
             };
             assert!(
                 read_back.contains("tilo.notes may not read its record `note`")
