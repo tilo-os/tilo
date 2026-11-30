@@ -75,7 +75,7 @@
           {
             "click_any": [
               {
-                "prefix": "Host"
+                "doing": "bccnijkx.t256.372"
               }
             ]
           },
@@ -201,6 +201,9 @@
             "type": "Studio"
           },
           {
+            "says": "Studio"
+          },
+          {
             "click_any": [
               {
                 "prefix": "Device"
@@ -209,6 +212,9 @@
           },
           {
             "type": "studio.local"
+          },
+          {
+            "says": "studio.local"
           },
           {
             "press_any": [
