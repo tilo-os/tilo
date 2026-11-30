@@ -134,6 +134,10 @@ impl tilo_system_service::windows_apps::WindowsManager for SessionWindows {
         }
     }
 
+    fn serving(&self) -> bool {
+        self.manager.get().is_some()
+    }
+
     fn change(&self, workspace: &str, action: &WindowsAppsAction) -> Result<(), WindowsProblem> {
         if let Some(result) = self.appliance_change(action) {
             return result;

@@ -77,8 +77,13 @@ pub fn surface() -> tilo_resource::surface::Surface {
 /// What reads and changes this computer's Windows programs, as the session's compatibility
 /// service answers it.
 pub trait WindowsManager: Send + Sync {
-    /// What the programs, the appliance and the layer read as now, for an app in `workspace`.
+    /// What the programs, the appliance and the layer read as now, for an app in `workspace`. It
+    /// may wait on the compatibility service and on the session, so the service reads it on its
+    /// worker, never on the session's loop.
     fn reading(&self, workspace: &str) -> WindowsApps;
+
+    /// Whether the compatibility service runs now: a cheap look, taken on the session's loop.
+    fn serving(&self) -> bool;
 
     /// Carry out `action` for an app in `workspace`.
     ///
@@ -90,24 +95,42 @@ pub trait WindowsManager: Send + Sync {
 /// How long a workspace's reading is served before the manager is asked again.
 const FRESH: Duration = Duration::from_secs(2);
 
-/// An action on the Windows programs that landed: what it came to.
-struct Landed {
-    action: String,
-    result: Result<(), WindowsProblem>,
+/// What landed on the worker: an action and what it came to, or a workspace's reading.
+enum Landed {
+    Action {
+        action: String,
+        result: Result<(), WindowsProblem>,
+    },
+    Reading {
+        workspace: String,
+        reading: Box<WindowsApps>,
+    },
 }
 
-/// The programs as the service last read them, by the workspace the reader is in, and the actions
-/// taken and not landed yet.
+/// The programs as the service last read them, by the workspace the reader is in, with when they
+/// were read (none once something moved them), the workspaces whose reading is on its way, and
+/// the actions taken and not landed yet.
 #[derive(Default)]
 struct Cache {
-    by_workspace: std::collections::HashMap<String, (Instant, WindowsApps)>,
+    by_workspace: std::collections::HashMap<String, (Option<Instant>, WindowsApps)>,
+    reading: std::collections::HashSet<String>,
     pending: Vec<String>,
     problem: Option<WindowsProblem>,
 }
 
+impl Cache {
+    /// Every reading held is read again the next time it is asked for.
+    fn moved(&mut self) {
+        for (at, _) in self.by_workspace.values_mut() {
+            *at = None;
+        }
+    }
+}
+
 /// The `windows-apps` resource as a service of the session: this computer's Windows programs
-/// and appliance, read through the compatibility service's [`WindowsManager`], and its actions
-/// carried out on a worker of their own.
+/// and appliance, read through the compatibility service's [`WindowsManager`]. Its readings and
+/// actions run on a worker of their own: a read answers what was last read, and the published
+/// reading moves when a fresh one lands.
 pub struct WindowsAppsService {
     worker: Worker<dyn WindowsManager, Landed>,
     manager: Arc<dyn WindowsManager>,
@@ -118,36 +141,43 @@ pub struct WindowsAppsService {
 }
 
 impl WindowsAppsService {
-    /// The service over `manager`, waking `wake` when an action landed.
+    /// The service over `manager`, waking `wake` when a reading or an action landed. It starts
+    /// reading the programs at once.
     ///
     /// # Errors
     /// The worker's thread did not start.
     pub fn new(manager: Arc<dyn WindowsManager>, wake: Option<Wake>) -> std::io::Result<Self> {
-        Ok(Self {
+        let service = Self {
             worker: Worker::spawn("tilo-windows-apps", Arc::clone(&manager), wake)?,
             manager,
             cache: Mutex::default(),
             serving: false,
-        })
+        };
+        service.reading("");
+        Ok(service)
     }
 
-    /// The programs as an app in `workspace` reads them now, with the actions still running and
-    /// why the last one did not.
+    /// The programs as an app in `workspace` reads them, as last read: for a workspace not read
+    /// yet, as read for the device. A reading older than [`FRESH`], or one something moved since,
+    /// is read again on the worker.
     fn reading(&self, workspace: &str) -> WindowsApps {
-        let fresh = self
-            .held()
-            .by_workspace
-            .get(workspace)
-            .filter(|(at, _)| at.elapsed() < FRESH)
-            .map(|(_, reading)| reading.clone());
-        let mut reading = fresh.unwrap_or_else(|| {
-            let reading = self.manager.reading(workspace);
-            self.held()
-                .by_workspace
-                .insert(workspace.to_owned(), (Instant::now(), reading.clone()));
-            reading
-        });
-        let cache = self.held();
+        let mut cache = self.held();
+        let held = cache.by_workspace.get(workspace).cloned();
+        let fresh = held
+            .as_ref()
+            .and_then(|(at, _)| *at)
+            .is_some_and(|at| at.elapsed() < FRESH);
+        if !fresh && cache.reading.insert(workspace.to_owned()) {
+            let workspace = workspace.to_owned();
+            self.worker.run(move |manager| Landed::Reading {
+                reading: Box::new(manager.reading(&workspace)),
+                workspace,
+            });
+        }
+        let mut reading = held
+            .or_else(|| cache.by_workspace.get("").cloned())
+            .map(|(_, reading)| reading)
+            .unwrap_or_default();
         reading.pending.clone_from(&cache.pending);
         reading.problem.clone_from(&cache.problem);
         drop(cache);
@@ -161,10 +191,10 @@ impl WindowsAppsService {
             let mut cache = self.held();
             cache.pending.push(id.clone());
             cache.problem = None;
-            cache.by_workspace.clear();
+            cache.moved();
         }
         let workspace = workspace.to_owned();
-        self.worker.run(move |manager| Landed {
+        self.worker.run(move |manager| Landed::Action {
             action: id,
             result: manager.change(&workspace, &action),
         });
@@ -209,17 +239,34 @@ impl WindowsAppsService {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    /// Take in what landed: whether the published reading moved.
     fn land(&self, landed: Vec<Landed>) -> bool {
-        if landed.is_empty() {
-            return false;
-        }
         let mut cache = self.held();
-        for Landed { action, result } in landed {
-            cache.pending.retain(|id| *id != action);
-            cache.problem = result.err();
+        let mut moved = false;
+        for landed in landed {
+            match landed {
+                Landed::Action { action, result } => {
+                    cache.pending.retain(|id| *id != action);
+                    cache.problem = result.err();
+                    cache.moved();
+                    moved = true;
+                }
+                Landed::Reading { workspace, reading } => {
+                    cache.reading.remove(&workspace);
+                    // A workspace read for the first time was answered the device's reading.
+                    let answered = cache
+                        .by_workspace
+                        .get(&workspace)
+                        .or_else(|| cache.by_workspace.get(""))
+                        .map(|(_, held)| held);
+                    moved |= answered != Some(&*reading);
+                    cache
+                        .by_workspace
+                        .insert(workspace, (Some(Instant::now()), *reading));
+                }
+            }
         }
-        cache.by_workspace.clear();
-        true
+        moved
     }
 }
 
@@ -265,15 +312,14 @@ impl Service for WindowsAppsService {
     }
 
     fn poll(&mut self) -> bool {
-        let landed = self.land(self.worker.landed());
         // The compatibility service starts on a thread of its own, after the session published
-        // its first reading: the pass it wakes reads again, and the reading moves then.
-        let started = !self.serving && {
-            self.held().by_workspace.clear();
-            self.serving = self.reading("").serving;
-            self.serving
-        };
-        landed || started
+        // its first reading: the pass it wakes reads again, and the reading moves as that lands.
+        if !self.serving && self.manager.serving() {
+            self.serving = true;
+            self.held().moved();
+            self.reading("");
+        }
+        self.land(self.worker.landed())
     }
 
     fn settle(&mut self) {

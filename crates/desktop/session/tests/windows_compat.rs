@@ -2712,3 +2712,295 @@ fn a_windows_setup_stays_open_through_an_in_place_restart_and_never_holds_it_up(
         "{answers:?}"
     );
 }
+
+/// The workspace the seat's shell shows in front, by its id.
+fn in_front(session: &tilo_session::Session) -> String {
+    session
+        .handle()
+        .read(|tree| tree.active_workspace().map(|held| held.id().to_string()))
+        .expect("a workspace in front")
+}
+
+/// A session linked to the device's daemon, as a session whose apps the daemon decides is (the
+/// machine's daemon on Tilo OS), serves the Windows programs it starts, and the Windows Apps app
+/// reads them on its wire: the service is running, and the program set up in the person's capsule
+/// is listed. The service starts after the session published its first reading, so the reading
+/// the app watches moves when it does.
+#[test]
+fn the_windows_app_reads_the_programs_a_session_under_a_daemon_link_serves() {
+    use tilo_session::daemon_fixture::TestDaemon;
+
+    let home = tilo_test_env::TestHome::new().expect("a home");
+    let (catalogue, entry, _app_id) = set_up_probe(home.data());
+    let probe = home.home().join("probe");
+    fs::create_dir_all(&probe).unwrap();
+    let assembly = Assembly::with({
+        let launcher = tilo_test_env::sibling_binary("launcher", "tilo-launcher");
+        move |side| {
+            compat_service::serve(
+                side,
+                catalogue,
+                SystemRuntimeRegistry::assuming_provider(),
+                NoResources,
+                Probe {
+                    dir: probe,
+                    tell_display: false,
+                    planned: Arc::default(),
+                    sound: None,
+                    launcher,
+                    setup: None,
+                },
+                LazyVmDelegate::new(|| Err("no appliance is set up here".to_owned())),
+            )
+        }
+    });
+    let daemon = TestDaemon::deciding();
+    let socket = home.runtime().join("collab.sock");
+    let launches = Arc::new(Launches::default());
+    let played = crate::common::played_app::Played::new(home.home(), launches, &socket);
+    let mut session = crate::common::headless_on(
+        &[tilo_compositor::OutputConfig::new("HEADLESS-1", 1280, 720)],
+        played.starting(Options {
+            collab: false,
+            shell_link: Some(daemon.shell_link()),
+            shell_daemon: Some(Box::new(daemon)),
+            app_socket: AppSocket::At(socket),
+            windows: assembly,
+            ..Options::default()
+        }),
+    );
+    let workspace = in_front(&session);
+
+    // The Windows Apps app, started in the workspace in front through the session's launch path,
+    // which the daemon decides; it follows the programs on the wire the session admitted for it.
+    played.start(&mut session, MANAGER, &workspace);
+    let wire = played
+        .wire(
+            MANAGER,
+            uuid::Uuid::parse_str(&workspace).expect("a workspace id"),
+        )
+        .expect("the Windows Apps app connects");
+    let (seen, read) = std::sync::mpsc::channel();
+    let app = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("a runtime for the app");
+        runtime.block_on(async {
+            wire.set_nonblocking(true).expect("a ready connection");
+            let stream = tokio::net::UnixStream::from_std(wire).expect("a runtime stream");
+            let (reader, writer) = stream.into_split();
+            let (client, carrying) = runtime_collab::CollabClient::over(reader, writer);
+            tokio::spawn(carrying);
+            let services = client.services();
+            let readings = services
+                .watch(tilo_system_resources::windows_apps::WINDOWS_APPS)
+                .await
+                .expect("the session follows the programs");
+            loop {
+                let reading = readings
+                    .read()
+                    .await
+                    .expect("the programs' reading")
+                    .reading
+                    .map(|reading| serde_json::from_str::<Value>(&reading).expect("JSON"));
+                if let Some(reading) = reading
+                    && reading["serving"] == json!(true)
+                {
+                    let _ = seen.send(reading);
+                    break;
+                }
+            }
+        });
+    });
+    let reading = crate::common::wait_for(&mut session, "the app to read the programs", |s| {
+        s.settle_services();
+        read.try_recv().ok()
+    });
+    app.join().expect("the app's thread");
+    assert_eq!(reading["serving"], json!(true), "{reading}");
+    assert_eq!(reading["apps"][0]["id"], json!(entry), "{reading}");
+    assert_eq!(reading["apps"][0]["name"], json!("Probe"), "{reading}");
+}
+
+/// Stands in for nothing of the sandbox: the computer's own Bubblewrap command for the plan, with
+/// only what this machine lacks put in its place — the Wine payload, which a test machine does not
+/// carry, is bound where it exists, the launcher is the one built beside this test, the host's
+/// system directories stand in for the runner's, and the program the sandbox runs is a shell
+/// `script` in place of Wine. The person's files reach it only as the plan binds them.
+struct Confined {
+    script: String,
+}
+
+impl SandboxExecutor for Confined {
+    fn command(&self, plan: &CapsuleCommandPlan) -> Result<SandboxCommand, ExecutionError> {
+        let mut command = compat_service::BwrapExecutor.command(plan)?;
+        let launcher = tilo_test_env::sibling_binary("launcher", "tilo-launcher");
+        let mut args: Vec<String> = command
+            .args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        // The script's shell and tools are the host's, which a Windows program's sandbox does
+        // not carry: the host's system directories stand in for the runner's own binds there.
+        let system = |path: &str| {
+            ["/usr", "/bin", "/lib", "/lib64"]
+                .iter()
+                .any(|dir| path == *dir || path.starts_with(&format!("{dir}/")))
+        };
+        let mut at = 0;
+        while at + 2 < args.len() {
+            if matches!(
+                args[at].as_str(),
+                "--ro-bind" | "--ro-bind-try" | "--bind" | "--bind-try" | "--symlink"
+            ) && system(&args[at + 2])
+            {
+                args.drain(at..at + 3);
+            } else if matches!(args[at].as_str(), "--tmpfs" | "--dir" | "--remount-ro")
+                && system(&args[at + 1])
+            {
+                args.drain(at..at + 2);
+            } else if args[at] == "--ro-bind" {
+                if args[at + 2] == "/tilo-launcher" {
+                    args[at + 1] = launcher.display().to_string();
+                } else if !Path::new(&args[at + 1]).exists() {
+                    "--ro-bind-try".clone_into(&mut args[at]);
+                }
+                at += 3;
+            } else {
+                at += 1;
+            }
+        }
+        let program = args
+            .iter()
+            .rposition(|arg| arg == "--")
+            .expect("the sandbox names its program after its options");
+        args.truncate(program);
+        // The sandbox's own Landlock rules let the host's shell run from its system directories.
+        for dir in ["/usr", "/bin", "/lib", "/lib64"] {
+            if Path::new(dir).exists() {
+                args.extend(["--ro".to_owned(), dir.to_owned()]);
+            }
+        }
+        args.extend(["--", "/bin/sh", "-c"].map(str::to_owned));
+        args.push(self.script.clone());
+        let host = [
+            "--ro-bind",
+            "/usr",
+            "/usr",
+            "--ro-bind-try",
+            "/bin",
+            "/bin",
+            "--ro-bind-try",
+            "/lib",
+            "/lib",
+            "--ro-bind-try",
+            "/lib64",
+            "/lib64",
+        ];
+        args.splice(0..0, host.map(str::to_owned));
+        command.args = args.into_iter().map(Into::into).collect();
+        Ok(command)
+    }
+}
+
+/// A Windows program the Windows Apps manager starts runs in the computer's own sandbox under its
+/// workspace's grants: the folder the workspace granted it reads, at the place the sandbox mounts
+/// it, and nothing else of the person's is there — not the folder at its own path, not a file
+/// beside it, not their home. The program's exit code says which held: 0 when every one did.
+#[test]
+fn a_windows_program_reads_its_grant_and_nothing_outside_it() {
+    use tilo_action_policy::Grantee;
+    use tilo_capabilities::{Access, CapOverride, Scope};
+
+    let home = tilo_test_env::TestHome::new().expect("a home");
+    let (catalogue, entry, app_id) = set_up_probe(home.data());
+    let granted = home.home().join("granted");
+    fs::create_dir_all(&granted).unwrap();
+    fs::write(granted.join("letter.txt"), "granted").unwrap();
+    let secret = home.home().join("secret.txt");
+    fs::write(&secret, "secret").unwrap();
+    let script = format!(
+        "[ \"$(cat /run/tilo/files/read/000/letter.txt)\" = granted ] || exit 10\n\
+         cat '{}' >/dev/null 2>&1 && exit 11\n\
+         cat '{}' >/dev/null 2>&1 && exit 12\n\
+         ls '{}' >/dev/null 2>&1 && exit 13\n\
+         exit 0\n",
+        granted.join("letter.txt").display(),
+        secret.display(),
+        home.home().display(),
+    );
+    let assembly = Assembly::with(move |side| {
+        compat_service::serve(
+            side,
+            catalogue,
+            SystemRuntimeRegistry::assuming_provider(),
+            NoResources,
+            Confined { script },
+            LazyVmDelegate::new(|| Err("no appliance is set up here".to_owned())),
+        )
+    });
+    let apps = Rc::new(Apps::with_launcher(
+        tilo_app_launch::SessionEnvironment::from_process(),
+        None,
+        Some(std::env::current_exe().expect("this test binary")),
+    ));
+    let launches = Arc::new(Launches::default());
+    // The session serves its apps over the device daemon's link, as every session does.
+    let daemon = tilo_session::daemon_fixture::TestDaemon::deciding();
+    let mut session = crate::common::headless(Options {
+        collab: false,
+        shell_link: Some(daemon.shell_link()),
+        shell_daemon: Some(Box::new(daemon)),
+        launch: Some(Rc::clone(&apps)),
+        launches: Arc::clone(&launches),
+        app_socket: AppSocket::At(home.runtime().join("app_wire.sock")),
+        windows: assembly,
+        ..Options::default()
+    });
+    let display = home
+        .runtime()
+        .join(session.compositor().listen().expect("the display binds"));
+    apps.set_displays(display, None, None);
+    let workspace = in_front(&session);
+
+    // The workspace grants the program the folder, read only, as the person does in its grants.
+    let handle = session.handle();
+    let mut tree: tilo_desktop_model::Layout = handle.read(Clone::clone);
+    tree.workspaces
+        .iter_mut()
+        .find(|held| held.id().to_string() == workspace)
+        .expect("the workspace in front")
+        .sandbox
+        .push(
+            CapOverride::grant(
+                Grantee::person("tester"),
+                Scope::FsPath(granted.display().to_string()),
+                Access::Read,
+            )
+            .through(app_id),
+        );
+    handle.replace_tree(tree);
+    let socket = launcher::services::socket_for(launcher::services::COMPAT_SERVICE);
+    crate::common::wait_for(&mut session, "the compatibility service", |_| {
+        socket.exists().then_some(())
+    });
+
+    let dir = home.home().join("manager");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("workspace"), &workspace).unwrap();
+    fs::write(dir.join("entry"), &entry).unwrap();
+    let mut manager = start_manager(&dir);
+    launches.started(manager.id(), MANAGER, &workspace, true);
+    let answers = crate::common::wait_for(&mut session, "the manager's answers", |_| {
+        fs::read_to_string(dir.join("answers")).ok()
+    });
+    manager.wait().expect("the launcher ends");
+    let answers: Value = serde_json::from_str(&answers).expect("answers");
+    assert_eq!(answers["launched"]["result"], "launched", "{answers}");
+    assert_eq!(
+        answers["ended"]["ended"][0]["exit_code"], 0,
+        "10: the grant did not read; 11: the granted folder is there at its own path; \
+         12: a file outside the grant read; 13: the home is there: {answers}"
+    );
+}

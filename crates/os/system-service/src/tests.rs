@@ -2528,6 +2528,10 @@ impl crate::windows_apps::WindowsManager for FakeWindows {
         self.reading.lock().unwrap().clone()
     }
 
+    fn serving(&self) -> bool {
+        self.reading.lock().unwrap().serving
+    }
+
     fn change(
         &self,
         workspace: &str,
@@ -2615,8 +2619,9 @@ fn adobe_reader_service() -> (Arc<FakeWindows>, crate::windows_apps::WindowsApps
     (windows, service)
 }
 
-/// The compatibility service starts after the session first published its reading: the pass
-/// after it started publishes the programs, and the reading no longer says it is not running.
+/// The compatibility service starts after the session first published its reading: the pass it
+/// wakes reads the programs on the worker, and the reading moves, no longer saying the service is
+/// not running, once that read lands. The session's loop never waits on a read.
 #[test]
 fn the_windows_reading_moves_when_the_compatibility_service_starts() {
     use tilo_system_resources::windows_apps::{WINDOWS_APPS, WindowsApps};
@@ -2626,24 +2631,37 @@ fn the_windows_reading_moves_when_the_compatibility_service_starts() {
         summary: "This computer's Windows compatibility service is not running.".to_owned(),
         ..WindowsApps::default()
     };
+    let (woke, wakes) = std::sync::mpsc::channel();
+    let woke = Mutex::new(woke);
     let mut service = crate::windows_apps::WindowsAppsService::new(
         Arc::clone(&windows) as Arc<dyn crate::windows_apps::WindowsManager>,
-        None,
+        Some(Arc::new(move || {
+            let _ = woke.lock().unwrap().send(());
+        })),
     )
     .unwrap();
-    assert!(
-        !service.poll(),
-        "nothing moved while the service is not running"
-    );
+    wakes.recv().expect("the first reading lands");
+    service.poll();
     let reading = service
         .read_for("so.tilo.windows", "w1", WINDOWS_APPS)
         .unwrap();
     assert_eq!(reading["serving"], json!(false));
+    wakes.recv().expect("the workspace's reading lands");
+    assert!(
+        !service.poll(),
+        "nothing moved while the service is not running"
+    );
 
     *windows.reading.lock().unwrap() = adobe_reader_ready();
-    assert!(service.poll(), "the reading moved as the service started");
+    // The pass that sees the service start may already take in the read it asked for.
+    let moved = service.poll();
+    wakes.recv().expect("the reading after the start lands");
+    assert!(
+        moved | service.poll(),
+        "the reading moved as the service started"
+    );
     let reading = service
-        .read_for("so.tilo.windows", "w1", WINDOWS_APPS)
+        .read_for("so.tilo.windows", "", WINDOWS_APPS)
         .unwrap();
     assert_eq!(reading["serving"], json!(true));
     assert_eq!(reading["apps"][0]["name"], json!("Adobe Acrobat Reader"));
