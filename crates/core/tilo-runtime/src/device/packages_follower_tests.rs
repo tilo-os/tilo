@@ -323,24 +323,18 @@ fn device() -> (tempfile::TempDir, PackageCache, tilo_test_env::ScopedEnv) {
     (dir, cache, env)
 }
 
-/// A package installed through the cache's own change — the Store's way, or a command's — is
-/// named here as it installs: its surface's types and actions are known before anything opens
-/// it, as they are for one a workspace's follower installs, and as a daemon's start names every
-/// package it already holds.
-#[test]
-fn an_install_through_the_cache_names_the_apps_actions_now() {
-    const APP: &str = "so.tilo.cache-installed-surface";
-    let (dir, cache, _env) = device();
-    let tapp = author_carrying(APP, "1.0.0", Some(SURFACE));
-    let hash = blake3::hash(&tapp).to_hex().to_string();
-    let content = dir.path().join("content");
+/// `tapp` installed on the device whose cache `cache` keeps under `dir`, through the cache's own
+/// change, from a file uploaded to the device: as `tilo app install FILE` installs one.
+fn install_file(
+    dir: &std::path::Path,
+    cache: &PackageCache,
+    tapp: &[u8],
+) -> Result<package_actions::Report, String> {
+    let hash = blake3::hash(tapp).to_hex().to_string();
+    let content = dir.join("content");
     std::fs::create_dir_all(&content).unwrap();
-    std::fs::write(content.join(&hash), &tapp).unwrap();
-    assert!(
-        collab_types::app_surface::bytes_of(APP).is_none(),
-        "this process knows nothing of the app before it installs"
-    );
-    let applied = cache.writer.apply(package_actions::Change::Install {
+    std::fs::write(content.join(&hash), tapp).unwrap();
+    cache.writer.apply(package_actions::Change::Install {
         file: package_actions::Uploaded {
             source: format!("tilo.content:{hash}"),
         },
@@ -357,7 +351,23 @@ fn an_install_through_the_cache_names_the_apps_actions_now() {
         ignore_missing_runtime: false,
         dry_run: false,
         payload_from: None,
-    });
+    })
+}
+
+/// A package installed through the cache's own change — the Store's way, or a command's — is
+/// named here as it installs: its surface's types and actions are known before anything opens
+/// it, as they are for one a workspace's follower installs, and as a daemon's start names every
+/// package it already holds.
+#[test]
+fn an_install_through_the_cache_names_the_apps_actions_now() {
+    const APP: &str = "so.tilo.cache-installed-surface";
+    let (dir, cache, _env) = device();
+    let tapp = author_carrying(APP, "1.0.0", Some(SURFACE));
+    assert!(
+        collab_types::app_surface::bytes_of(APP).is_none(),
+        "this process knows nothing of the app before it installs"
+    );
+    let applied = install_file(dir.path(), &cache, &tapp);
     assert!(applied.is_ok(), "the package installs: {applied:?}");
     let surface = collab_types::app_surface::bytes_of(APP)
         .expect("the app's surface is known here as soon as it installs");
@@ -1263,4 +1273,149 @@ fn a_device_that_starts_checks_the_store_once_it_answers_its_person() {
         );
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
+}
+
+/// The release of `app` the workspace `workspace` runs.
+fn running(
+    workspaces: &crate::device::workspaces::ServiceWorkspaces,
+    workspace: &str,
+    app: &str,
+) -> AppRelease {
+    tilo_rt::app()
+        .block_on(workspaces.copies().app_versions(workspace))
+        .unwrap()
+        .unwrap()
+        .into_iter()
+        .map(|installed| installed.release)
+        .find(|release| release.app == app)
+        .expect("the workspace runs the app")
+}
+
+/// [`SURFACE`], grown by an action its first version did not have: what a rebuilt package of the
+/// same version carries.
+const SPELLED: &str = r#"{"resources":[{"fields":[],"kind":"sheets.book","label":"Book","verbs":[{"id":"recalculate","kind":"undoable"},{"destructive":true,"id":"clear","kind":"undoable"},{"id":"spell","kind":"undoable"}],"version":1}]}"#;
+
+/// The write of a book stamped `stamp`.
+fn book(stamp: collab_types::Stamp) -> collab_types::store::wire::Command {
+    collab_types::store::wire::Command::Put {
+        kind: "sheets.book".to_owned(),
+        id: "book".to_owned(),
+        resource: collab_types::store::Resource {
+            readers: "*".to_owned(),
+            parent: None,
+            order: None,
+            fields: std::collections::BTreeMap::new(),
+        },
+        stamp,
+    }
+}
+
+// USER REQUIREMENT: a package a person builds and installs from its file saves. The workspace
+// runs an earlier package of the app at the same version; the person installs their rebuild
+// here, its new action edits the app's records, the edit is in the record's history, and undo
+// takes it back. The workspace moves to the package installed here, as it moves to one installed
+// from the Store, so the store judges the edit by the actions the app now runs.
+#[test]
+fn a_package_installed_from_its_file_saves_and_its_edit_is_undone() {
+    use collab_types::store::wire::{Command, Reply};
+
+    const APP: &str = "so.tilo.installed-from-a-file";
+    let (dir, cache, _env) = device();
+    let cache = Arc::new(cache);
+    let id = tilo_desktop_model::WorkspaceId::new();
+    let (workspaces, _directory, _key, _cert, _lock) = tilo_rt::app()
+        .block_on(crate::device::workspaces::ServiceWorkspaces::test_hosting_person(id))
+        .unwrap();
+    let workspace = id.to_string();
+    let release = release_of(APP, "1.0.0", &author_carrying(APP, "1.0.0", Some(SURFACE)));
+    ask_completes(
+        &workspaces,
+        &workspace,
+        tilo_action_policy::roles::governance::INSTALL_APP,
+        serde_json::Value::Object(tilo_workspace_service::workspaces::install_arguments(
+            &release,
+        )),
+    );
+    let person = hex::encode(workspaces.device_cert().user_public_key);
+    let stamp = |verb: &str, invocation: &str| collab_types::Stamp {
+        verb: verb.to_owned(),
+        invoker: person.clone(),
+        invocation: invocation.to_owned(),
+        moment: tilo_clock::unix_now_ns(),
+        ..collab_types::Stamp::default()
+    };
+    let write = |command: Command| {
+        tilo_rt::app()
+            .block_on(workspaces.copies().own_resource_command(
+                &workspace,
+                APP,
+                command,
+                Vec::new(),
+            ))
+            .expect("the runtime runs the write")
+    };
+    let spell = |invocation: &str| write(book(stamp("spell", invocation)));
+    assert!(
+        spell("before").is_err(),
+        "the version the workspace runs has no action to spell with"
+    );
+
+    // The person's rebuild, installed here from its file.
+    let rebuilt = author_carrying(APP, "1.0.0", Some(SPELLED));
+    let applied = install_file(dir.path(), &cache, &rebuilt);
+    assert!(applied.is_ok(), "the rebuild installs: {applied:?}");
+    let installed = release_of(APP, "1.0.0", &rebuilt).package;
+    assert_ne!(installed, release.package, "the rebuild is another package");
+
+    tilo_rt::app()
+        .block_on(cache.keep_named(&workspaces, &workspace))
+        .unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while running(&workspaces, &workspace, APP).package != installed {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the workspace moves to the package installed here"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+
+    let saved = spell("spelled");
+    assert!(saved.is_ok(), "the edit saves: {saved:?}");
+    let history = write(Command::Versions {
+        kind: "sheets.book".to_owned(),
+        id: "book".to_owned(),
+    });
+    let Ok(Reply::Versions(versions)) = history else {
+        panic!("the record has a history: {history:?}");
+    };
+    assert!(
+        versions
+            .iter()
+            .any(|version| version.stamp.as_ref().is_some_and(|s| s.verb == "spell")),
+        "the edit is in the record's history: {versions:?}"
+    );
+    // Undo is the system's step through history, taken as the person.
+    let undone = tilo_rt::app()
+        .block_on(workspaces.copies().record_command(
+            &workspace,
+            APP,
+            &person,
+            Command::Undo {
+                invocation: "spelled".to_owned(),
+                stamp: collab_types::Stamp {
+                    undoes: Some("spell".to_owned()),
+                    ..stamp(collab_types::Stamp::UNDO_VERB, "undo-spelled")
+                },
+            },
+        ))
+        .expect("the runtime runs the undo");
+    assert!(undone.is_ok(), "undo takes the edit back: {undone:?}");
+    let read = write(Command::Get {
+        kind: "sheets.book".to_owned(),
+        id: "book".to_owned(),
+    });
+    assert!(
+        matches!(read, Ok(Reply::Resource(None))),
+        "the edit is gone after undo: {read:?}"
+    );
 }

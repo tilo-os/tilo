@@ -57,7 +57,7 @@ pub use pushes::{HandedOn, content_of};
 pub use refused::Refusal as ContentRefusalRecord;
 mod creating;
 mod default_apps;
-pub use default_apps::held_release;
+pub use default_apps::{held_release, release_of_held};
 pub use installed_apps::install_arguments;
 mod delete;
 #[cfg(any(test, feature = "test-support"))]

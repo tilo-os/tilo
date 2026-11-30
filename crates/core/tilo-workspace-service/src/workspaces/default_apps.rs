@@ -207,7 +207,8 @@ pub fn held_release(app: &str) -> Option<AppRelease> {
 
 /// The release of one app this device's package cache holds: the version installed, its signed
 /// package root and publisher, and the compiled surface its signed payload ships.
-fn release_of_held(package: &package_store::InstalledPackage) -> Option<AppRelease> {
+#[must_use]
+pub fn release_of_held(package: &package_store::InstalledPackage) -> Option<AppRelease> {
     if package.package_id_hex.is_empty() || package.publisher_key_hex.is_empty() {
         // A development fixture names no signed root: nothing a workspace can bind to.
         return None;

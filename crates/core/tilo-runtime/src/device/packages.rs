@@ -74,6 +74,9 @@ struct Writer {
     /// The packages (their roots, hex) a workspace named that this device cannot run, each with the
     /// repositories it was tried against: it is not tried again until those change.
     cannot_run: Arc<tokio::sync::watch::Sender<BTreeMap<String, String>>>,
+    /// Moves on with every package installed here: the follower reads the workspaces again, and
+    /// moves one to the package the person installed here since it chose its version.
+    held: Arc<tokio::sync::watch::Sender<u64>>,
 }
 
 /// Where the device's development builds are installed beside it: the workspace its person's
@@ -505,6 +508,7 @@ impl PackageCache {
                 installing: Arc::default(),
                 dev_builds: Arc::default(),
                 cannot_run: Arc::new(tokio::sync::watch::Sender::new(BTreeMap::new())),
+                held: Arc::new(tokio::sync::watch::Sender::new(0)),
             },
             log: Mutex::default(),
         }
@@ -696,6 +700,8 @@ impl Writer {
         {
             self.compile_installed(&before);
             self.name_installed_surfaces(&before);
+            self.held
+                .send_modify(|count| *count = count.wrapping_add(1));
         }
         applied
     }
@@ -1119,6 +1125,7 @@ pub(crate) fn follow(
         // A workspace this device enters after it started is read as soon as it is held: what it
         // installs is fetched then, as any later change to what it names is.
         let mut holds = workspaces.copies().holds_changed();
+        let mut installed_here = cache.writer.held.subscribe();
         loop {
             let mut flatpaks = std::collections::BTreeSet::new();
             let mut apps = std::collections::BTreeSet::new();
@@ -1153,9 +1160,41 @@ pub(crate) fn follow(
                         return;
                     }
                 }
+                // A package installed here may be one a workspace moves to.
+                _ = installed_here.changed() => {}
             }
         }
     });
+}
+
+/// Move `workspace` to `held`, the package of an app the person installed on this device, through
+/// the workspace's own install asked as them: the workspace decides whether they may, as for any
+/// install. Blocking.
+fn move_to_held(
+    workspaces: &super::workspaces::ServiceWorkspaces,
+    workspace: &str,
+    held: &tilo_peer_state::workspace_membership::AppRelease,
+) {
+    let mut arguments = tilo_workspace_service::workspaces::install_arguments(held);
+    // The person's install replaces the version the workspace runs; it is no first install
+    // that leaves a running version alone.
+    arguments.remove(tilo_workspace_service::workspaces::IF_ABSENT);
+    match super::dev_builds::ask_as_person(
+        workspaces,
+        workspace,
+        tilo_action_policy::roles::governance::INSTALL_APP,
+        serde_json::Value::Object(arguments),
+    ) {
+        Ok(tilo_actions::remote::ReceiptStatus::Completed { .. }) => {
+            tracing::info!(app = %held.app, version = %held.version, workspace, "the workspace runs the package installed here");
+        }
+        Ok(status) => {
+            tracing::warn!(app = %held.app, workspace, ?status, "the workspace did not move to the package installed here");
+        }
+        Err(unasked) => {
+            tracing::warn!(app = %held.app, workspace, ?unasked, "the workspace did not move to the package installed here");
+        }
+    }
 }
 
 /// Declare the runtime builds this host carries in itself, as the signed manifest it was packaged
@@ -1304,6 +1343,15 @@ impl PackageCache {
                 .unwrap_or_default(),
         );
         for installed in versions {
+            // A package the person installed here since the workspace chose its version, from a
+            // file, a registry or a build of theirs, is the version they asked for: the
+            // workspace moves to it, through its own install, as an install from the Store
+            // moves it. Fetching the version it ran before would put the old one back over the
+            // person's install, and the store would judge the app's changes by a surface it no
+            // longer runs.
+            if self.move_to_held_aside(workspaces, workspace, &installed, &mut named) {
+                continue;
+            }
             let release = installed.release;
             named.apps.push(release.app.clone());
             // A pending app names no version: there is nothing to fetch until it is installed.
@@ -1381,6 +1429,56 @@ impl PackageCache {
             });
         }
         named
+    }
+
+    /// The release of `installed`'s app this device holds, when the person installed it here
+    /// after the workspace chose the version it runs and it is another package: what the
+    /// workspace moves to. `None` where the workspace keeps its version: the device holds the
+    /// same package, an older install, none that is signed, or the workspace pins its version.
+    fn held_since(
+        &self,
+        installed: &tilo_peer_state::InstalledApp,
+    ) -> Option<tilo_peer_state::workspace_membership::AppRelease> {
+        let release = &installed.release;
+        if release.pending.is_some() || release.pinned || release.dev {
+            return None;
+        }
+        let catalog =
+            package_store::Catalog::at(&self.writer.root, package_store::SystemStore::from_env());
+        let package = catalog.find(&release.app).ok()??;
+        // Seconds against nanoseconds: an install in the same second as the workspace's choice
+        // counts as after it, and is the same package where the choice was its own install.
+        let chosen_secs = installed.installed_at_ns / 1_000_000_000;
+        if package
+            .package_id_hex
+            .eq_ignore_ascii_case(&release.package)
+            || package.installed_at < chosen_secs
+        {
+            return None;
+        }
+        tilo_workspace_service::workspaces::release_of_held(&package)
+    }
+
+    /// Move `workspace` to the package of `installed`'s app this device holds, on the install
+    /// pool, when [`Self::held_since`] names one, the app named as one the workspace runs:
+    /// whether it moves.
+    fn move_to_held_aside(
+        &self,
+        workspaces: &Arc<super::workspaces::ServiceWorkspaces>,
+        workspace: &str,
+        installed: &tilo_peer_state::InstalledApp,
+        named: &mut Named,
+    ) -> bool {
+        let Some(held) = self.held_since(installed) else {
+            return false;
+        };
+        named.apps.push(held.app.clone());
+        let workspaces = Arc::clone(workspaces);
+        let workspace = workspace.to_owned();
+        installing_aside("app-held", move || {
+            move_to_held(&workspaces, &workspace, &held);
+        });
+        true
     }
 
     /// The apps the follower installed.
