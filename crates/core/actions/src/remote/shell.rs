@@ -25,7 +25,8 @@ pub struct ShellOpen {
     /// The window's size, in cells.
     pub cols: u16,
     pub rows: u16,
-    /// An agent asks for it, rather than the person.
+    /// An agent asks for it: Terminal says so for an agent's call it serves. It only ever
+    /// refuses; who asks is the device's to know from the connection, never this word.
     #[serde(default)]
     pub agent: bool,
     /// The program to run instead of the shell, when one is named.

@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use std::io::{self, BufRead, Read as _, Write as _};
 use std::sync::Arc;
 use std::time::Duration;
-use tilo_action_line_serve::shells::AppShells;
+use tilo_action_line_serve::shells::{Allowed, AppShells, Asker};
 use tilo_socket::Stream;
 
 use tilo_actions::remote::{
@@ -33,16 +33,12 @@ type Tree = Arc<dyn ActionProvider + Send + Sync>;
 /// they are there.
 type Trees = dyn Fn(Option<&str>) -> io::Result<(Tree, Caller)> + Send + Sync;
 
-/// Whether this computer runs a workspace's programs, or why not: asked on each shell an app
-/// opens there.
-type RunsHere = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
-
-/// What an app's connection carries shells by: the workspace it was started in, its grant or
-/// why its package has none, where it runs, and where this device's shells come from.
+/// What an app's connection carries shells by: the workspace it was started in, who asks for
+/// them, whether it may open one now, and where this device's shells come from.
 type ShellsCarried = (
     String,
-    Result<(), String>,
-    RunsHere,
+    Asker,
+    Allowed,
     Arc<dyn tilo_action_line_serve::shells::ShellSource>,
 );
 
@@ -217,31 +213,15 @@ impl Frames {
         let audio = super::audio_output::lane_for(daemon, at).map(Arc::new);
         let media = super::call_media::connection_for(daemon, at);
         let app_presence = super::app_presence::Setup::of(daemon, at);
-        // The shells the device's runtime runs, for an app whose signed manifest declares it opens
-        // them: the manifest is the ceiling, never the app's request.
-        let shells = if daemon.app_declares(&at.app, tilo_app_package::manifest::SHELLS) {
-            Ok(())
-        } else {
-            Err(format!(
-                "{} may not open shells: its package does not declare that it does (`uses shell`)",
-                at.app
-            ))
-        };
         let source = super::host_shells::source(daemon);
-        // A workspace other people are members of runs its programs in a VM on a host, never
-        // on this computer: asked on each open, as its people change.
-        let held = Arc::downgrade(daemon);
-        let runs_here = {
-            let workspace = at.workspace.clone();
+        let may_open_shell = {
+            let (held, at) = (Arc::downgrade(daemon), at.clone());
             Arc::new(move || {
                 let daemon = held
                     .upgrade()
                     .ok_or_else(|| "this computer's daemon is stopping".to_owned())?;
-                let workspace = workspace.clone();
-                super::workspaces::block_on_owned(async move {
-                    daemon.workspaces().runs_programs_here(&workspace).await
-                })
-            }) as RunsHere
+                may_open_shell(&daemon, &at)
+            }) as Allowed
         };
         let (weak, launched, workspace) =
             (Arc::downgrade(daemon), at.clone(), at.workspace.clone());
@@ -265,7 +245,12 @@ impl Frames {
         frames.audio = audio;
         frames.media = media;
         frames.app_presence = app_presence;
-        frames.shells = Some((at.workspace.clone(), shells, runs_here, source));
+        frames.shells = Some((
+            at.workspace.clone(),
+            shell_asker(daemon, at),
+            may_open_shell,
+            source,
+        ));
         frames
     }
 
@@ -403,10 +388,10 @@ impl Frames {
             _ => None,
         };
         let shells = match (&self.shells, &out) {
-            (Some((workspace, granted, runs_here, source)), Some(out)) => Some(AppShells::new(
+            (Some((workspace, asker, allowed, source)), Some(out)) => Some(AppShells::new(
                 workspace,
-                granted.clone(),
-                Arc::clone(runs_here),
+                asker.clone(),
+                Arc::clone(allowed),
                 Arc::clone(source),
                 Arc::clone(out),
             )),
@@ -439,6 +424,55 @@ impl Frames {
             Some(&lanes as &dyn tilo_action_line_serve::CallLanes),
         );
     }
+}
+
+/// Who asks for the shells of the app connection `at`, as this device recorded the process at
+/// its other end: the person whose computer this is only from the process this device runs
+/// Terminal's own windows in for them. Any other app, and any other process of Terminal's (a
+/// program running in one of its shells among them), is the app.
+fn shell_asker(daemon: &Daemon, at: &crate::seats::AppAt) -> Asker {
+    let terminal = at.app == tilo_app_id::apps::TERMINAL
+        && at.acts_for == crate::seats::ActsFor::App
+        && matches!(
+            daemon.apps().process_of(at.pid),
+            Some(crate::apps::ProcessOf::Started { app, workspace, own: true })
+                if app == at.app && workspace == at.workspace
+        );
+    if terminal {
+        Asker::Person
+    } else {
+        Asker::App(at.app.clone())
+    }
+}
+
+/// Whether the app connection `at` may open a shell now, or why not: asked on each open, so an
+/// app uninstalled since, one whose delegation was taken back or whose line ended, and one whose
+/// workspace now runs its programs elsewhere opens none.
+fn may_open_shell(daemon: &Arc<Daemon>, at: &crate::seats::AppAt) -> Result<(), String> {
+    // The installed package's signed manifest is the ceiling, never the app's request.
+    if !daemon.app_declares(&at.app, tilo_app_package::manifest::SHELLS) {
+        return Err(format!(
+            "{} may not open shells: its package does not declare that it does (`uses shell`)",
+            at.app
+        ));
+    }
+    // What every call of the app's connection is checked against: the program a person holds
+    // acts for them only while its delegation, its installed release and its line hold.
+    let caller = daemon.app_caller(at).map_err(|why| why.to_string())?;
+    daemon
+        .app_broker()
+        .ok_or_else(|| "the action broker is unavailable".to_owned())?
+        .held_launch(&caller)
+        .map_err(|why| match why {
+            ActionCallError::Refused { reason } => reason,
+            other => other.to_string(),
+        })?;
+    // A workspace other people are members of runs its programs in a VM on a host, never on
+    // this computer.
+    let (daemon, workspace) = (Arc::clone(daemon), at.workspace.clone());
+    super::workspaces::block_on_owned(async move {
+        daemon.workspaces().runs_programs_here(&workspace).await
+    })
 }
 
 /// Whether `message` asks the person's account: its list, its workspaces and their keys, which

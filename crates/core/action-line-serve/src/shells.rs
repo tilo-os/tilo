@@ -27,9 +27,21 @@ const MAX_SHELLS: usize = 8;
 /// Where a line written for the app goes: its connection.
 pub type Out = Arc<dyn Fn(String) + Send + Sync>;
 
-/// Whether the app may open a shell now, or why not: asked on each open, since a workspace's
-/// people change while the app runs.
+/// Whether the app may open a shell now, or why not: asked on each open, since the app may be
+/// uninstalled, its delegation taken back or its workspace's people changed while it runs.
 pub type Allowed = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
+
+/// Who asks for a connection's shells, as the device knows the connection: what it recorded of
+/// the process at its other end, never what a frame says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Asker {
+    /// The person whose computer this is, at their own Terminal: the one asker this computer's
+    /// own shell opens for.
+    Person,
+    /// An app, by itself or for someone else, or a program running in one of its shells: it
+    /// opens the workspace's environments alone. Named by its id.
+    App(String),
+}
 
 /// A shell a [`ShellSource`] opened, held by the lane until it ends or the app closes it.
 pub struct OpenedShell {
@@ -67,9 +79,9 @@ pub struct AppShells(Arc<Lane>);
 struct Lane {
     /// The workspace the app was started in: every shell it opens runs there.
     workspace: String,
-    /// Whether the app's signed manifest grants it shells, or why not.
-    granted: Result<(), String>,
-    /// Whether this computer runs the workspace's programs, or why not.
+    /// Who asks for the shells.
+    asker: Asker,
+    /// Whether the app may open a shell now, or why not.
     allowed: Allowed,
     out: Out,
     source: Arc<dyn ShellSource>,
@@ -85,19 +97,18 @@ struct Held {
 }
 
 impl AppShells {
-    /// The shells of the app started in `workspace`, which its manifest grants when `granted`
-    /// and the computer runs while it is `allowed`, opened from `source` and written to the app
-    /// with `out`.
+    /// The shells `asker` opens in `workspace` while it is `allowed`, opened from `source` and
+    /// written to the app with `out`.
     pub fn new(
         workspace: &str,
-        granted: Result<(), String>,
+        asker: Asker,
         allowed: Allowed,
         source: Arc<dyn ShellSource>,
         out: Out,
     ) -> Self {
         Self(Arc::new(Lane {
             workspace: workspace.to_owned(),
-            granted,
+            asker,
             allowed,
             out,
             source,
@@ -112,12 +123,10 @@ impl CallLanes for AppShells {
         let lane = &self.0;
         match message {
             RemoteActionMessage::ShellOpenRequest { correlation, open } => {
-                if let Err(reason) = &lane.granted {
+                if let Err(reason) = lane.may_open(open) {
                     return Take::Answer(opened(
                         *correlation,
-                        Err(ActionCallError::Refused {
-                            reason: reason.clone(),
-                        }),
+                        Err(ActionCallError::Refused { reason }),
                     ));
                 }
                 if held(&lane.shells).len() >= MAX_SHELLS {
@@ -175,6 +184,26 @@ impl CallLanes for AppShells {
 }
 
 impl Lane {
+    /// Whether the asker may open `open`'s target, or why not: this computer's own shell is the
+    /// person's alone. An open that says an agent asks is refused it too: Terminal says so for
+    /// an agent's call it serves, which only the app knows. That word only ever refuses; an open
+    /// that does not say it is never taken as the person's.
+    fn may_open(&self, open: &ShellOpen) -> Result<(), String> {
+        if open.target.get("kind").and_then(serde_json::Value::as_str) != Some("host") {
+            return Ok(());
+        }
+        match &self.asker {
+            Asker::App(app) => Err(format!(
+                "{app} may not open this computer's own shell: only Terminal opens it, for the \
+                 person whose computer this is"
+            )),
+            Asker::Person if open.agent => {
+                Err("Agents may not open this computer's own shell".to_owned())
+            }
+            Asker::Person => Ok(()),
+        }
+    }
+
     /// Open `open` from the source, keep it and carry what it prints to the app.
     fn open(&self, open: &ShellOpen) -> Result<ShellOpened, ActionCallError> {
         (self.allowed)().map_err(|reason| ActionCallError::Refused { reason })?;

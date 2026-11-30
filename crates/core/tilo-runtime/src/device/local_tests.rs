@@ -1726,6 +1726,82 @@ fn an_apps_own_process_keeps_reads_back_and_is_keyed_on_its_daemon_line() {
     }
 }
 
+const HOST_SHELL_TEST: &str =
+    "device::local::tests::only_the_persons_terminal_is_answered_with_the_computers_own_shell";
+
+/// An app's line asks the daemon for this computer's own shell. Who asks is what the daemon
+/// recorded of the process at the line's other end, never what the open says: another app that
+/// says no agent asks is refused it, and so is a program running in one of Terminal's shells.
+/// The process the daemon runs Terminal's own windows in is refused it when its open says an
+/// agent asks, and otherwise goes on to what is checked on each open: here, that the Terminal
+/// this computer holds is no installed package declaring shells, so no shell opens.
+#[test]
+fn only_the_persons_terminal_is_answered_with_the_computers_own_shell() {
+    use tilo_actions::remote::shell::ShellOpen;
+    const NOTES: &str = "so.tilo.notes";
+    const TERMINAL: &str = tilo_app_id::apps::TERMINAL;
+    let Some(root) = isolated_root(HOST_SHELL_TEST) else {
+        return;
+    };
+    let daemon = Arc::new(Daemon::start_reporting(&root, &mut |_| {}).unwrap());
+    let workspace = daemon.workspace().expect("the workspace");
+    let (mut notes, mut window, mut program) = (a_process(), a_process(), a_process());
+    daemon
+        .apps()
+        .record_own_tilolang(notes.id(), NOTES, &workspace);
+    daemon
+        .apps()
+        .record_own_tilolang(window.id(), TERMINAL, &workspace);
+    daemon
+        .apps()
+        .record_started(program.id(), TERMINAL, &workspace);
+    let refusal = |pid: u32, app: &str, agent: bool| {
+        let opened = own_line(&daemon, (pid, app, &workspace)).open_shell(ShellOpen {
+            target: serde_json::json!({"kind": "host"}),
+            cols: 80,
+            rows: 24,
+            agent,
+            ..ShellOpen::default()
+        });
+        match opened {
+            Err(tilo_actions::remote::ActionCallError::Refused { reason }) => reason,
+            other => panic!("{app} is refused this computer's own shell: {other:?}"),
+        }
+    };
+
+    assert_eq!(
+        refusal(notes.id(), NOTES, false),
+        format!(
+            "{NOTES} may not open this computer's own shell: only Terminal opens it, for the \
+             person whose computer this is"
+        )
+    );
+    assert_eq!(
+        refusal(program.id(), TERMINAL, false),
+        format!(
+            "{TERMINAL} may not open this computer's own shell: only Terminal opens it, for the \
+             person whose computer this is"
+        ),
+        "a program in one of Terminal's shells is the app, never the person"
+    );
+    assert_eq!(
+        refusal(window.id(), TERMINAL, true),
+        "Agents may not open this computer's own shell"
+    );
+    assert_eq!(
+        refusal(window.id(), TERMINAL, false),
+        format!(
+            "{TERMINAL} may not open shells: its package does not declare that it does \
+             (`uses shell`)"
+        ),
+        "the person's Terminal is asked on each open whether it is still installed with shells"
+    );
+    for process in [&mut notes, &mut window, &mut program] {
+        process.kill().unwrap();
+        process.wait().unwrap();
+    }
+}
+
 const OWN_WATCH_TEST: &str =
     "device::local::tests::a_launched_apps_line_watches_the_workspace_as_the_persons_session_does";
 

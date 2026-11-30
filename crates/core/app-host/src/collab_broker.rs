@@ -559,6 +559,19 @@ impl AppActionBroker {
         Arc::new(AppCalls(Arc::clone(&self.state)))
     }
 
+    /// Whether `caller`'s next act may go on, as each call of an app's connection is checked: a
+    /// program this device started for a connection's holder only while its delegation, its
+    /// installed release and its line hold.
+    ///
+    /// # Errors
+    /// [`tilo_actions::remote::ActionCallError::Refused`], saying why, when they do not.
+    pub fn held_launch(
+        &self,
+        caller: &tilo_actions::remote::Caller,
+    ) -> Result<(), tilo_actions::remote::ActionCallError> {
+        self.state.held_launch(caller)
+    }
+
     /// The device's one reader of records, once one serves: what decides whether a caller may
     /// read or change a record.
     #[must_use]

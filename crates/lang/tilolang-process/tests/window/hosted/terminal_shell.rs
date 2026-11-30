@@ -191,7 +191,7 @@ fn line_to(control: &'static ControlLine) -> LineClient {
     });
     let shells = tilo_action_line_serve::shells::AppShells::new(
         "",
-        Ok(()),
+        tilo_action_line_serve::shells::Asker::Person,
         Arc::new(|| Ok(())),
         Arc::new(ush::app_shells::Runtime(control)),
         out,

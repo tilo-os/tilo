@@ -31,7 +31,8 @@ mod platform {
     use tilo_actions::remote::ActionCallError;
     use tilo_actions::remote::shell::ShellOpen;
 
-    /// This computer's own login shell, for the person whose computer it is.
+    /// This computer's own login shell, for the person whose computer it is: the lane opens it
+    /// for nobody else ([`tilo_action_line_serve::shells::Asker`]).
     pub(super) struct OwnShell;
 
     impl ShellSource for OwnShell {
@@ -42,11 +43,6 @@ mod platform {
                              computer's own shell, or an environment on a Linux device of the \
                              workspace"
                         .into(),
-                });
-            }
-            if open.agent {
-                return Err(ActionCallError::Refused {
-                    reason: "Agents may not open this computer's own shell".into(),
                 });
             }
             pty(open)
