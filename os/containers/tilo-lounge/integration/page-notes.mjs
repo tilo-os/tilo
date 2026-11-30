@@ -209,6 +209,13 @@ try {
     return on;
   };
 
+  // The control a person reads as `words`: the page names one by its label over what it says,
+  // and one whose words are its own label (a button a person reads, never a picture of one).
+  const control = words => `[...document.querySelectorAll('#tilo-page [data-a=activate]')].find(e => {
+    const label = (e.getAttribute('aria-label') ?? '').trim();
+    return label === ${JSON.stringify(words)} || (label === '' && (e.textContent ?? '').trim() === ${JSON.stringify(words)});
+  })`;
+
   const rows = `[...document.querySelectorAll('#tilo-page [data-a=activate][data-t^="note-"]')]`;
   const title = `document.querySelector('#tilo-page textarea')`;
 
@@ -264,14 +271,14 @@ try {
   await openPage('first open');
   await look('01-notes-wide');
 
-  await press(`document.querySelector('#tilo-page [data-a=activate][aria-label="New note"]')`, 'New note');
+  await press(control('New note'), 'New note');
   if (await until(`document.activeElement === ${title}`, 15_000) === null) problems.push('a new note did not put the caret in its title');
   await type('Garden plan for the spring');
   if (await until(`${title}?.value === 'Garden plan for the spring'`, 15_000) === null) problems.push('typing a title did not show in the field');
   await sleep(800);
   await look('02-typed');
 
-  await press(`document.querySelector('#tilo-page [data-a=activate][aria-label="New note"]')`, 'New note');
+  await press(control('New note'), 'New note');
   if (await until(`document.activeElement === ${title}`, 15_000) === null) problems.push('a second new note did not put the caret in its title');
   await type('Groceries for the week');
   if (await until(`${title}?.value === 'Groceries for the week'`, 15_000) === null) problems.push('typing the second title did not show in the field');
@@ -349,6 +356,12 @@ try {
       15_000,
     );
     if (listed === null) problems.push(`the launcher listed no ${app}`);
+    // The launcher stays open while the person reads it: the press that opened it is the only
+    // thing that closes it.
+    await sleep(900);
+    if (!(await tab.evaluate(`!!document.querySelector('#tilo-page [data-w=Autocomplete]')`))) {
+      problems.push(`the launcher closed itself before ${app} was chosen`);
+    }
     await press(
       `[...document.querySelectorAll('#tilo-page [data-a=activate]')].find(e => ((e.getAttribute('aria-label') || e.innerText || '').trim() === '${app}')) ?? null`,
       `${app} in the launcher`,
@@ -474,6 +487,22 @@ try {
   step('12e2-desktop windows drawn', {ms: drawnAgain});
   if (drawnAgain === null) problems.push('the windows did not show their apps’ pages again');
 
+  // The launcher over the desktop, as a person opens it: the field and the apps it lists, over
+  // what they were working on, kept in a picture of its own.
+  const launcherShots = async where => {
+    await press(`document.querySelector('#tilo-page [aria-label=Launcher]') ?? null`, 'the launcher');
+    const opened = await until(`document.querySelector('#tilo-page [data-w=Autocomplete]')`, 15_000);
+    if (opened === null) problems.push(`the launcher opened nothing (${where})`);
+    await look(where);
+    // The dock's entry closes what it opened; a press that found it closed opens it, so a second
+    // press is the way out either way.
+    await press(`document.querySelector('#tilo-page [aria-label=Launcher]') ?? null`, 'the launcher, closed');
+    if (await until(`!document.querySelector('#tilo-page [data-w=Autocomplete]')`, 5_000) === null) {
+      await press(`document.querySelector('#tilo-page [aria-label=Launcher]') ?? null`, 'the launcher, closed again');
+      await until(`!document.querySelector('#tilo-page [data-w=Autocomplete]')`, 15_000);
+    }
+  };
+
   // The two shapes a page shows the person's desktop in, so a reviewer sees both themes.
   const kept = await frames();
   await tab.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: 'light'}]});
@@ -481,11 +510,17 @@ try {
   // A look the page draws whole: the windows' pages load again in it.
   await drawn();
   await look('12f-desktop-light');
+  await launcherShots('12f2-launcher-light');
   await tab.send('Emulation.setEmulatedMedia', {features: [{name: 'prefers-color-scheme', value: 'dark'}]});
   await sleep(900);
   await drawn();
   await look('12g-desktop-dark');
+  await launcherShots('12g2-launcher-dark');
   await tab.send('Emulation.setEmulatedMedia', {features: []});
+  // A phone's screen: the launcher over the desktop in its narrow shape.
+  await sized(PHONE);
+  await launcherShots('12g3-launcher-phone');
+  await sized(WIDE);
   // A reload draws the windows from the layout the device stored: where they stand and how big
   // they are is what the gestures committed, not what the page remembered.
   resetWire();
