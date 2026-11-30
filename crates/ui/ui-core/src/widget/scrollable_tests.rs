@@ -860,6 +860,79 @@ tilo_test_env::scenario! {
         }
     }
 
+    // A control below the fold answers once the view is scrolled to it: the press lands on the
+    // control where it now stands, translated by the view's offset.
+    phase a_press_on_a_control_scrolled_into_view_reaches_it;
+    {
+        use tilo_ui_controls::widget::Button;
+        let clicked = Rc::new(Cell::new(0_u32));
+        let seen = Rc::clone(&clicked);
+        let mut column = Column::new().with_intrinsic_height();
+        for _ in 0..20 {
+            column = column.push(Box::new(tilo_ui_controls::widget::Text::new(
+                "Spacer row",
+            )));
+        }
+        column = column.push(Box::new(
+            Button::new("delete-item", "Delete item")
+                .on_click(move || seen.set(seen.get().saturating_add(1))),
+        ));
+        let mut scroll = Scrollable::new_vertical()
+            .with_height(150.0)
+            .with_child(Box::new(column));
+        let mut tree = TaffyTree::new();
+        let mut nodes = HashMap::new();
+        let node = scroll.build_layout(&mut tree, &Theme::dark(), &mut nodes);
+        tilo_ui_base::widget::solve_test_layout(
+            &mut tree,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(400.0),
+                taffy::AvailableSpace::Definite(150.0),
+            )),
+        )
+        .unwrap();
+        scroll.apply_layout(&tree, node, Point::ZERO);
+        let button = |scroll: &Scrollable| {
+            scroll
+                .child
+                .as_ref()
+                .expect("the view holds a column")
+                .children()
+                .last()
+                .expect("the column holds the control")
+                .get_rect()
+        };
+        assert!(
+            button(&scroll).y0 >= scroll.rect.y1,
+            "the control starts below the view: {:?} in {:?}",
+            button(&scroll),
+            scroll.rect
+        );
+        scroll.set_offset_y(scroll.max_offset_y());
+        scroll.apply_layout(&tree, node, Point::ZERO);
+        let at = button(&scroll);
+        assert!(
+            at.y0 >= scroll.rect.y0 && at.y1 <= scroll.rect.y1 + 0.5,
+            "scrolled into view: {at:?} in {:?}",
+            scroll.rect
+        );
+        let centre = at.center();
+        let mut sender = Dispatch::new().layout(&tree, node);
+        for event in [
+            cursor_moved(centre.x, centre.y),
+            mouse(ElementState::Pressed),
+            mouse(ElementState::Released),
+        ] {
+            sender.send(&mut scroll, &event);
+        }
+        assert_eq!(
+            clicked.get(),
+            1,
+            "the control inside the scrolled view answers a press where it stands"
+        );
+    }
+
     phase a_page_key_the_focused_field_leaves_alone_pages_the_view_holding_it;
     {
         let mut scroll =

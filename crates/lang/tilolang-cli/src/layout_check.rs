@@ -2337,9 +2337,9 @@ impl AppCheck<'_> {
 
     /// What the window shows once a person pressed one of its primary actions (a new note opened
     /// beside the list, its header row laid out again around it): at each size, from the scenario
-    /// as staged, pressed as a person presses (a tap on a touchscreen, a click otherwise) and with
-    /// the motion it starts run out, read as it stands then, before anything lays the window out
-    /// afresh.
+    /// as staged, pressed as a person presses (a tap on a touchscreen, a click otherwise), a page
+    /// that holds the control below the window scrolled to it first, and with the motion it starts
+    /// run out, read as it stands then, before anything lays the window out afresh.
     fn press(&mut self, packages: &Rc<stage::Packages>, unit: &Unit) -> Result<(), String> {
         let labels = primary_labels(self.meta);
         if labels.is_empty() {
@@ -2381,7 +2381,7 @@ impl AppCheck<'_> {
                     continue;
                 };
                 if tapped {
-                    staged.press(&id, size.touch)?;
+                    staged.press_in_view(&id, size.touch, viewport)?;
                 } else {
                     staged.press_action(&id)?;
                 }
@@ -2683,7 +2683,7 @@ impl AppCheck<'_> {
                     self.pressed.insert(press.clone());
                     match pressing {
                         Pressing::Control(id, clicked) if clicked => {
-                            staged.press(&id, layout.size.touch)?;
+                            staged.press_in_view(&id, layout.size.touch, viewport)?;
                         }
                         Pressing::Control(id, _) => staged.press_action(&id)?,
                         Pressing::Child(id, target) => staged.press_child(&id, &target)?,

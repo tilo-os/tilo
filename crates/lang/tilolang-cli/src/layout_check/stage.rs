@@ -546,6 +546,67 @@ impl Staged {
         self.settle()
     }
 
+    /// Press the control `id` as a person reaches it: where the page holds it below what the
+    /// window shows, the view is scrolled to it first, by the wheel under the pointer or a
+    /// finger's swipe, as a person scrolls to what they mean to press. A control no scroll brings
+    /// into the window is pressed by its action, as an assistive technology's activation does.
+    pub fn press_in_view(
+        &mut self,
+        id: &str,
+        touch: bool,
+        viewport: (u32, u32),
+    ) -> Result<(), String> {
+        let in_window = |rect: ui::kurbo::Rect| {
+            let centre = rect.center();
+            centre.x >= 0.0
+                && centre.y >= 0.0
+                && centre.x <= f64::from(viewport.0)
+                && centre.y <= f64::from(viewport.1)
+        };
+        let wheel_line = f64::from(tilo_ui_base::tokens::Metrics::BASE.wheel_line);
+        for _ in 0..12 {
+            let Some(rect) = self.window.harness.targets().get(id).copied() else {
+                break;
+            };
+            if in_window(rect) {
+                return self.press(id, touch);
+            }
+            // The column the control stands in, pointed at where the window's foot is: what
+            // the wheel and the finger there scroll is the view that holds it.
+            let x = rect
+                .center()
+                .x
+                .clamp(8.0, f64::from(viewport.0).max(16.0) - 8.0);
+            let foot = f64::from(viewport.1) - 12.0;
+            let towards = rect.center().y - foot;
+            if towards.abs() < 1.0 {
+                // What stands beside the window is no scroll's to bring in.
+                break;
+            }
+            if touch {
+                self.window
+                    .harness
+                    .swipe_at((x, foot), (x, (foot - towards).clamp(12.0, foot)));
+            } else {
+                self.window.harness.hover_at(x, foot);
+                let lines = (towards / wheel_line).ceil().clamp(-8.0, 8.0);
+                self.window.harness.scroll(0.0, -lines);
+            }
+            self.freshen()?;
+        }
+        if self
+            .window
+            .harness
+            .targets()
+            .get(id)
+            .copied()
+            .is_some_and(in_window)
+        {
+            return self.press(id, touch);
+        }
+        self.press_action(id)
+    }
+
     /// Press the shell's own control `id` in the window's header row — its
     /// Back, its sidebar toggle — as the person holding the window presses
     /// it: a finger's tap where the window is held in the hand, a click
@@ -1326,6 +1387,60 @@ mod tests {
         assert!(
             shows_dialog(&staged.harness().inspection().root, "Remind me…"),
             "the row opens the reminder's form"
+        );
+    }
+
+    /// Whether the window shows a dialog over it, whatever it is titled.
+    fn shows_a_dialog(node: &ui::headless::InspectionNode) -> bool {
+        fn within(access: &tilo_ui_base::a11y::AccessNode) -> bool {
+            access.role == tilo_ui_base::a11y::Role::Dialog || access.children.iter().any(within)
+        }
+        node.semantics.as_ref().is_some_and(within) || node.children.iter().any(shows_a_dialog)
+    }
+
+    /// A control a page holds below the window is reached the way a person reaches it: the page
+    /// is scrolled to it and the press lands, where a press at the place it stands before that
+    /// lies outside the window and answers nothing. Passwords keeps its item's Delete item under
+    /// the item page, out of a 1280-wide window's view.
+    #[test]
+    fn a_control_below_the_window_is_scrolled_to_and_pressed() {
+        let (width, height) = (1280, 800);
+        let (_packages, mut staged) =
+            staged_over("passwords", "a vault of logins", (width, height));
+        staged
+            .lay_out(
+                (width, height),
+                tilo_ui_base::Theme::light(),
+                tilo_ui_base::interaction::InteractionEnvironment::POINTER,
+                1.0,
+            )
+            .expect("the window lies out for a mouse");
+        let id = {
+            let root = &staged.harness().inspection().root;
+            crate::layout_check::button_named(root, "Delete item")
+                .expect("the item page holds Delete item")
+        };
+        let before = staged
+            .harness()
+            .targets()
+            .get(&id)
+            .copied()
+            .expect("the control has a place");
+        assert!(
+            before.center().y > f64::from(height),
+            "the control stands below the window: {before:?}"
+        );
+        assert!(
+            !shows_a_dialog(&staged.harness().inspection().root),
+            "the window opens on the item, no dialog over it"
+        );
+        staged
+            .press_in_view(&id, false, (width, height))
+            .expect("the control is reached");
+        staged.freshen().expect("the window comes to rest");
+        assert!(
+            shows_a_dialog(&staged.harness().inspection().root),
+            "the press opens the item's delete dialog"
         );
     }
 
