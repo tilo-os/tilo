@@ -344,13 +344,26 @@ pub fn level_after(rows: &[CatalogueRow], parent: &str, before: &Titles) -> Leve
     }
     // Where each item stands among the siblings sharing its title: what a
     // path names it by when its title alone would name several.
-    let mut seen: Titles = before.clone();
-    for node in &mut level.children {
+    place_among(&mut level.children, &mut before.clone());
+    level
+}
+
+/// Place each of `nodes` among the resources sharing its title, after the ones `seen` counts
+/// already, and count it there: what a path names it by when its title alone would name several.
+pub fn place_among<'a>(nodes: impl IntoIterator<Item = &'a mut Node>, seen: &mut Titles) {
+    for node in nodes {
         let count = seen.entry(title_of(&node.label)).or_insert(0);
         *count = count.saturating_add(1);
         node.ordinal = *count;
     }
-    level
+}
+
+/// Count the titles of `nodes` into `seen`, as [`place_among`] counts them, leaving their places.
+pub fn count_titles<'a>(nodes: impl IntoIterator<Item = &'a Node>, seen: &mut Titles) {
+    for node in nodes {
+        let count = seen.entry(title_of(&node.label)).or_insert(0);
+        *count = count.saturating_add(1);
+    }
 }
 
 impl Node {

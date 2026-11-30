@@ -20,8 +20,8 @@ use tilo_lock::MutexRecover as _;
 
 use super::level::read_on;
 use super::{
-    Address, Level, Node, Segment, TypeNames, app_meant, is_program_form, level_of, path_name,
-    pick, pick_action, rank,
+    Address, Level, Node, Segment, Titles, TypeNames, app_meant, count_titles, is_program_form,
+    level_of, path_name, pick, pick_action, place_among, rank,
 };
 use crate::ActionDescriptor;
 use crate::InvocationId;
@@ -1757,6 +1757,19 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             .filter(|peer| *peer != newest)
             .collect();
         for provider in older {
+            // Another service of the app names its resources among the ones the services listed
+            // before it publish, as the app's listing names them ([`Self::with_services`]).
+            if let Ok(Some(mut before)) = self.services_before(&app_id, &newest, &provider).await
+                && let Ok(mut root) = self.level(&provider, "", levels).await
+            {
+                place_among(
+                    root.children
+                        .iter_mut()
+                        .filter(|node| node.parent.is_empty()),
+                    &mut before,
+                );
+                levels.insert(String::new(), root);
+            }
             let resolved = self
                 .resolve_in(
                     parsed,
@@ -1798,16 +1811,31 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             })
             .map(|(peer, _)| peer)
             .collect();
+        // The app's own level is one level whoever publishes it: a title a service's resource
+        // shares with one listed before it is placed after that one, which is the place a path
+        // to it is resolved by.
+        let mut seen = Titles::new();
+        count_titles(
+            found
+                .children
+                .iter()
+                .filter(|child| child.parent.is_empty()),
+            &mut seen,
+        );
         for provider in services {
             let (app_id, mut levels) = (found.app_id.clone(), Levels::new());
             let other = self
                 .resolve_in(parsed, app_id, provider, true, forms, &mut levels, reaching)
                 .await?;
-            let children: Vec<Node> = other
+            let mut children: Vec<Node> = other
                 .children
                 .into_iter()
                 .filter(|child| !found.children.iter().any(|kept| kept.id == child.id))
                 .collect();
+            place_among(
+                children.iter_mut().filter(|child| child.parent.is_empty()),
+                &mut seen,
+            );
             let actions: Vec<ActionDescriptor> = other
                 .actions
                 .into_iter()
@@ -1822,6 +1850,40 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             found.actions.extend(actions);
         }
         Ok(found)
+    }
+
+    /// The titles the app's own level holds in what `newest` and the services listed before
+    /// `provider` publish, as [`Self::with_services`] lists them; `None` when `provider` is no
+    /// service listed beside `newest` (an older instance of the app, which names its own).
+    async fn services_before(
+        &self,
+        app_id: &str,
+        newest: &str,
+        provider: &str,
+    ) -> Result<Option<Titles>, Unresolved> {
+        let providers = self.providers().await?.1;
+        if (providers.iter()).any(|(peer, app)| peer == newest && is_window(peer, app)) {
+            return Ok(None);
+        }
+        let services: Vec<String> = providers
+            .into_iter()
+            .filter(|(peer, app)| {
+                app["app_id"].as_str() == Some(app_id) && peer != newest && !is_window(peer, app)
+            })
+            .map(|(peer, _)| peer)
+            .collect();
+        let Some(at) = services.iter().position(|service| service == provider) else {
+            return Ok(None);
+        };
+        let mut seen = Titles::new();
+        for peer in std::iter::once(newest).chain(services.iter().take(at).map(String::as_str)) {
+            let root = self.level(peer, "", &mut Levels::new()).await?;
+            count_titles(
+                root.children.iter().filter(|node| node.parent.is_empty()),
+                &mut seen,
+            );
+        }
+        Ok(Some(seen))
     }
 
     /// Resolve the segments of `parsed` in the running app `app_id`, whose
@@ -2555,5 +2617,154 @@ mod tests {
                 "{path} reaches the note it was listed for"
             );
         }
+    }
+
+    /// The app two services publish, as the session is: its own (`so.tilo.board`) offers a
+    /// control titled "Tasks", and the services beside it (`board.services`) a record of the same
+    /// title, holding one task, and another of notes.
+    #[derive(Clone, Default)]
+    struct Board;
+
+    const BOARD: &str = "so.tilo.board";
+    const BOARD_SERVICES: &str = "board.services";
+
+    impl ActionProvider for Board {
+        fn query(
+            &self,
+            _caller: &Caller,
+            query: CatalogueQuery,
+        ) -> Pending<Result<CataloguePage, ActionCallError>> {
+            let Some(provider) = query.provider.clone() else {
+                return Pending::ready(Ok(CataloguePage {
+                    revision: "1".into(),
+                    providers: [BOARD_SERVICES, BOARD]
+                        .map(|provider| CatalogueProvider {
+                            provider: provider.into(),
+                            app_id: BOARD.into(),
+                            workspace: "acme".into(),
+                            document_id: String::new(),
+                            browsable: true,
+                        })
+                        .to_vec(),
+                    ..CataloguePage::default()
+                }));
+            };
+            let row = |parent: &str, id: &str, kind: &str, label: &str, holds: bool| {
+                crate::remote::CatalogueRow {
+                    provider: provider.clone(),
+                    app_id: BOARD.into(),
+                    parent_resource: parent.to_owned(),
+                    resource: crate::remote::CatalogueResource {
+                        id: id.to_owned(),
+                        kind: kind.to_owned(),
+                        label: label.to_owned(),
+                        presentation: None,
+                    },
+                    has_children: holds,
+                    ..crate::remote::CatalogueRow::default()
+                }
+            };
+            let parent = query.parent_resource.clone().unwrap_or_default();
+            let mut rows = match (provider.as_str(), parent.as_str()) {
+                (BOARD, "") => vec![row("", "control", "tilo.ui.control", "Tasks", false)],
+                (BOARD_SERVICES, "") => vec![
+                    row("", "tasks", "board.Tasks", "Tasks", true),
+                    row("", "notes", "board.Notes", "Notes", false),
+                ],
+                (BOARD_SERVICES, "tasks") => vec![row(
+                    "tasks",
+                    "tasks/water",
+                    "board.Task",
+                    "Water the plants",
+                    false,
+                )],
+                _ => Vec::new(),
+            };
+            if let Some(name) = &query.resource_name {
+                rows.retain(|row| row.resource.label.eq_ignore_ascii_case(name));
+            } else if !query.needle.is_empty() {
+                rows.clear();
+            }
+            Pending::ready(Ok(CataloguePage {
+                revision: "r1".into(),
+                rows,
+                exhausted: true,
+                ..CataloguePage::default()
+            }))
+        }
+
+        fn invoke(
+            &self,
+            _caller: &Caller,
+            request: InvokeRequest,
+        ) -> Pending<Result<crate::remote::InvocationReceipt, ActionCallError>> {
+            Pending::ready(Ok(crate::remote::InvocationReceipt {
+                invocation: request.invocation,
+                status: ReceiptStatus::Completed {
+                    output: ActionOutput::default(),
+                },
+            }))
+        }
+
+        fn observe(&self, _caller: &Caller, _id: &InvocationId) -> Option<InvocationState> {
+            None
+        }
+
+        fn cancel(
+            &self,
+            _caller: &Caller,
+            _id: &InvocationId,
+        ) -> Pending<Result<(), ActionCallError>> {
+            Pending::ready(Ok(()))
+        }
+    }
+
+    /// What `path` lists of the board, as one listing of every row.
+    async fn board_listing(walk: &Walk<Arc<Board>>, path: &str) -> crate::tree::answers::Listing {
+        walk.ls(
+            LsAsk {
+                path: Some(path),
+                kind: Some("resources"),
+                ..LsAsk::default()
+            },
+            std::future::ready(None::<PlainForms>),
+        )
+        .await
+        .unwrap_or_else(|why| panic!("{path} lists: {why:?}"))
+        .listing
+        .unwrap_or_else(|why| panic!("{path} is a listing: {why}"))
+    }
+
+    /// A title the app's own service gives one resource and a service beside it gives another
+    /// names each apart in the app's listing, and the name each is listed by reaches it: the
+    /// second is placed after the first, in the listing and in a path alike.
+    #[tokio::test]
+    async fn a_title_two_services_of_an_app_share_names_each_its_own() {
+        let walk = Walk::new(Tree::new(
+            Arc::new(Board),
+            Caller::authenticated([1; 32], [2; 32]),
+            "acme".to_owned(),
+            Arc::new(NoPause),
+        ));
+        let listing = board_listing(&walk, "board").await;
+        let path_of = |id: &str| {
+            listing
+                .rows
+                .iter()
+                .find(|row| row.id.as_deref() == Some(id))
+                .map_or_else(
+                    || panic!("{id} is listed: {:?}", listing.rows),
+                    |row| row.path.clone(),
+                )
+        };
+        let (control, tasks) = (path_of("control"), path_of("tasks"));
+        assert_ne!(control, tasks, "the control and the record are named apart");
+        let held = board_listing(&walk, &tasks).await;
+        let rows: Vec<Option<&str>> = held.rows.iter().map(|row| row.id.as_deref()).collect();
+        assert_eq!(
+            rows,
+            [Some("tasks/water")],
+            "{tasks} reaches the record the services publish"
+        );
     }
 }
