@@ -151,6 +151,11 @@ pub trait ResourceApp: 'static {
     /// it must build widgets and nothing else.
     fn view(cx: &mut ViewCx<Self::Resource>) -> Element;
 
+    /// Whether the framework says in the window's bar how this window's record saves. An app
+    /// whose window shows another app's save status — the tilolang window, over the app it draws
+    /// — presents it itself, and says so here: one window says one save, not two.
+    const PRESENTS_RECORD_SAVE: bool = true;
+
     /// The window shows before the workspace's record is read: an app that keeps
     /// what its first frame shows beside the record (a tilolang app's
     /// index) opens a record this device holds off the frame, shows
@@ -972,6 +977,7 @@ pub(crate) fn build_root<A: ResourceApp>(
         alive,
         content,
         share,
+        A::PRESENTS_RECORD_SAVE,
     );
     #[cfg(not(target_family = "wasm"))]
     let past: Option<crate::runner::DrawPast> = Some(super::preview::draw_past::<A>);

@@ -288,7 +288,6 @@ fn shows_a_view(message: &ToUi) -> bool {
         | ToUi::ShowRun { .. }
         | ToUi::Desktop { .. }
         | ToUi::Speak(_)
-        | ToUi::RetiredKept(_)
         | ToUi::Save(_)
         | ToUi::Heard(_)
         | ToUi::Notice { .. }
@@ -540,8 +539,11 @@ pub struct AppWindow {
     /// How many rows the frame's list showed before the search typed anything: what the search's
     /// counter counts them of.
     search_total: Option<usize>,
-    /// Whether the person's changes are saved, as the window's bar says it ([`ToUi::Kept`]).
+    /// Whether the person's changes are saved, as the window's bar says it ([`ToUi::Save`]).
     save: ui::SaveStatusSurface,
+    /// Where this page's save status goes when another app's window presents it — the window
+    /// this page stands in, whose bar says one save. `None` for a window that says its own.
+    save_report: Option<Rc<dyn Fn(ui::SaveState)>>,
     /// What the app's connection heard of the people at the app ([`ToUi::Heard`]), until the
     /// window's toolkit takes it ([`Self::take_heard`]).
     heard: Vec<ui::component_lifecycle::Heard>,
@@ -761,6 +763,7 @@ impl AppWindow {
             outputs: None,
             search_total: None,
             save: ui::SaveStatusSurface::new(),
+            save_report: None,
             heard: Vec::new(),
             history: ui::history_api::HistoryControl::Closed,
             call_pictures: CallPictures::detached(),
@@ -786,6 +789,18 @@ impl AppWindow {
     /// window asks for mirrors that app's player.
     pub fn set_app_id(&mut self, app_id: impl Into<String>) {
         self.app_id = app_id.into();
+    }
+
+    /// Report this page's save status to `report` instead of saying it in this window's bar: a
+    /// page another app's window presents leaves the bar to that window, which then says the
+    /// app's save as its own (one window says one save).
+    pub fn report_saves_to(&mut self, report: Rc<dyn Fn(ui::SaveState)>) {
+        self.save_report = Some(report);
+    }
+
+    /// Ask the app to submit the change its save refused once more, as the bar's Try again does.
+    pub fn save_again(&mut self) {
+        self.out.push(ToApp::SaveAgain);
     }
 
     /// Answer the app's commands as moved to `moved` (each action's id, and the keys it is on
@@ -1242,7 +1257,6 @@ impl AppWindow {
                 ToUi::ShowRun { run } => self.shown_runs.push(run),
                 ToUi::Desktop { action, argument } => self.desktop.asks.push((action, argument)),
                 ToUi::Speak(language) => tilo_ui_base::i18n::I18nManager::set_locale(&language),
-                ToUi::RetiredKept(kept) => self.kept(kept),
                 ToUi::Save(status) => self.saved(status),
                 // The session refused the instance: the window says why in place of its view.
                 ToUi::NotStarted(why) => self.app_gone(&why),
@@ -1410,7 +1424,9 @@ impl AppWindow {
                 // said over this one: it would turn into "Not saved" while the window drew the
                 // page, saying a page that failed to save when nothing here was written. A
                 // save that failed stands until one succeeds, and stays said as it was.
-                if matches!(self.save.state(), Some(ui::SaveState::Saving)) {
+                if self.save_report.is_none()
+                    && matches!(self.save.state(), Some(ui::SaveState::Saving))
+                {
                     self.save = ui::SaveStatusSurface::new();
                     self.save.publish();
                     ui::window_toolbar::show_edited(false);
@@ -1681,30 +1697,26 @@ impl AppWindow {
         true
     }
 
-    /// Say in the window's bar whether the person's changes are saved: changes the workspace has
-    /// not taken yet are marked unsaved, with "Try again", until it has; then the mark goes.
-    /// What an app of an earlier build says, one bit of it ([`wire::SaveStatus`] says the rest).
-    fn kept(&mut self, kept: bool) {
-        let state = if kept {
-            ui::SaveState::Failed(t("tilolang-change-kept"))
-        } else {
-            ui::SaveState::Idle
-        };
-        self.save.set(state, ui::time::now());
-        self.save.publish();
-        ui::window_toolbar::show_edited(self.save.shows_unsaved());
-    }
-
     /// Say in the window's bar how the save of the person's changes stands: one under way says
     /// nothing until it stalls, one the store took says nothing a person waited for, and one it
     /// refused stands with "Try again" until a save lands.
     fn saved(&mut self, status: wire::SaveStatus) {
-        let now = ui::time::now();
         let state = match status {
             wire::SaveStatus::Saving => ui::SaveState::Saving,
             wire::SaveStatus::Saved => ui::SaveState::Saved,
             wire::SaveStatus::Failed(why) => ui::SaveState::Failed(why),
         };
+        self.say_save(state);
+    }
+
+    /// Say this page's save status where its window says it: the window it stands in when one
+    /// presents it ([`Self::report_saves_to`]), else this window's own bar.
+    fn say_save(&mut self, state: ui::SaveState) {
+        if let Some(report) = self.save_report.clone() {
+            report(state);
+            return;
+        }
+        let now = ui::time::now();
         self.save.set(state, now);
         self.save.advance(now);
         self.save.publish();
@@ -2319,7 +2331,7 @@ impl AppWindow {
             || crate::page_runner::choosers_waiting(&self.page)
             || crate::page_runner::notes_waiting(&self.page)
             || !self.events.is_empty()
-            || self.save.needs_publish()
+            || (self.save_report.is_none() && self.save.needs_publish())
             || self
                 .save
                 .next_wake_deadline()
@@ -2432,12 +2444,14 @@ impl AppWindow {
         // A save under way that stalled, and a notice whose time ran: the bar says it as this
         // frame goes out, and a save that gave up asks the app for its changes again.
         let now = ui::time::now();
-        took |= self.save.advance(now);
-        self.save.publish();
-        ui::window_toolbar::show_edited(self.save.shows_unsaved());
-        if self.save.take_retry() {
-            took = true;
-            self.out.push(ToApp::SaveAgain);
+        if self.save_report.is_none() {
+            took |= self.save.advance(now);
+            self.save.publish();
+            ui::window_toolbar::show_edited(self.save.shows_unsaved());
+            if self.save.take_retry() {
+                took = true;
+                self.out.push(ToApp::SaveAgain);
+            }
         }
         // A file input the person clicked in the page waits on their choice: the host's picker
         // asks, in its own time, and answers the page with what they picked.
@@ -2484,7 +2498,7 @@ impl AppWindow {
         if self.shell().and_then(NavShell::take_toast_action).is_some() {
             self.out.push(ToApp::Undo);
         }
-        if self.save.take_bar_action().is_some() {
+        if self.save_report.is_none() && self.save.take_bar_action().is_some() {
             self.out.push(ToApp::SaveAgain);
             self.save.publish();
         }
@@ -4801,7 +4815,10 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
     /// bar to say it.
     fn next_wake_deadline(&self) -> Option<ui::time::Instant> {
         match (
-            self.save.next_wake_deadline(),
+            self.save_report
+                .is_none()
+                .then(|| self.save.next_wake_deadline())
+                .flatten(),
             self.inner().next_wake_deadline(),
         ) {
             (Some(save), Some(inner)) => Some(save.min(inner)),

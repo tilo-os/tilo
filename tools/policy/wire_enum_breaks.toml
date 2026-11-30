@@ -813,3 +813,8 @@ reason = "JSON frames on the stream between a device and the page's window proce
 file = "tilo-workspace-service/src/workspaces/collaboration.rs"
 enum = "Membership"
 reason = "serialized only into the digest that names a membership request, never decoded back: the restriction entries it loses are constructed by no action, and the entries before them keep their places, so no stored or sent bytes read differently"
+
+[[break]]
+file = "crates/ui/tilo-render-protocol/src/patch.rs"
+enum = "ToUi"
+reason = "a window and the app it presents exchange it on their own connection, both taken from one runtime bundle the launcher picks for the session's build, so both ends are the same code and no bytes of another build are read by position; the retired one-bit save status it drops was sent by no build"

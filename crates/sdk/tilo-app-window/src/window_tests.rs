@@ -6700,6 +6700,36 @@ fn typing_after_the_person_clicked_a_field_is_sent_before_the_next_press() {
     );
 }
 
+/// A page another app's window presents says its saves there, and none in a bar of its own: the
+/// window it stands in has one save status, and that is the one the person sees.
+#[test]
+fn a_page_that_reports_its_saves_says_none_in_its_own_bar() {
+    let (mut app, mut window) = window();
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let into = std::rc::Rc::clone(&seen);
+    window.report_saves_to(std::rc::Rc::new(move |state| {
+        into.borrow_mut().push(state);
+    }));
+    send(
+        &mut app,
+        &[
+            ToUi::Save(wire::SaveStatus::Saving),
+            ToUi::Save(wire::SaveStatus::Saved),
+        ],
+    );
+    window.receive();
+    assert_eq!(
+        *seen.borrow(),
+        [ui::SaveState::Saving, ui::SaveState::Saved],
+        "the page reports each status to the window it stands in"
+    );
+    assert_eq!(
+        window.save.state(),
+        None,
+        "the page says no save of its own in a bar"
+    );
+}
+
 /// A save is about the page the window shows. A page opening starts with none under way, so a
 /// save left over from the page before it cannot turn into "Not saved" while the person reads
 /// the new one — the chip a window showed before its app had saved anything here.

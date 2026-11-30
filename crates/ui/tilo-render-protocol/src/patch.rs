@@ -673,11 +673,6 @@ pub enum ToUi {
     /// The language the window reads in now (`de-DE`): the person chose another in Settings while
     /// it is open. Its own chrome relabels in it, as the app's words the app sends do.
     Speak(String),
-    /// Retired: a save status in one bit, which an app of an earlier build sends. Whether it
-    /// holds changes of the person's that the workspace has not taken yet, which the window
-    /// marks unsaved and offers to try again ([`ToApp::SaveAgain`]) until it has. A build sends
-    /// [`ToUi::Save`] instead, which says a save under way apart from one refused.
-    RetiredKept(bool),
     /// What the app's connection heard of the people at the app, which the window shows as a
     /// window with a connection of its own does: the member list, a step of an agent's action.
     /// Carried as the JSON the window's toolkit reads it as.

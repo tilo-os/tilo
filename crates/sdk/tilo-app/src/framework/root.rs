@@ -93,8 +93,9 @@ pub(crate) struct ResourceRoot {
     _alive: Rc<()>,
     pub(crate) dispatch: DispatchCore,
     saved: LocalState<ResourceSaveStatus>,
-    /// The window's save status over the view: the record's durability and
-    /// the app's own saves, silent unless a save stalls or fails.
+    /// The window's save status over the view: the record's durability where this window says
+    /// it, and the app's own saves ([`ResourceApp::PRESENTS_RECORD_SAVE`]), silent unless a save
+    /// stalls or fails.
     save: super::saves::SaveIndicator,
     /// The reactions to the record, in the window's bar, where the record
     /// takes them.
@@ -219,7 +220,8 @@ impl ResourceRoot {
         // the sync moved the state.
         let head = self.refresh_bindings(Some(head));
         *self.binding_head.borrow_mut() = Some(head);
-        // The save status says itself in the window's bar.
+        // The save status says itself in the window's bar: the record's where this window's
+        // record is what the person edits, and the app's saves always.
         self.save.sync(ui_core::time::now());
         self.sync_reactions();
     }
@@ -534,6 +536,7 @@ impl ResourceRoot {
         alive: Rc<()>,
         content: Element,
         share: super::share_link::ShareLinks,
+        presents_record_save: bool,
     ) -> Self {
         let native_presentation = crate::runner::Presentation::new(&cx);
         let ViewCx {
@@ -571,6 +574,7 @@ impl ResourceRoot {
                 native_presentation,
                 share,
             },
+            presents_record_save,
         )
     }
 
@@ -585,6 +589,7 @@ impl ResourceRoot {
         typed: Box<dyn TypedRoot>,
         action_bindings: super::controls::ActionTable,
         parts: Parts,
+        presents_record_save: bool,
     ) -> Self {
         let Parts {
             alive,
@@ -611,7 +616,7 @@ impl ResourceRoot {
             _alive: alive,
             dispatch,
             saved,
-            save: super::saves::SaveIndicator::new(saves, title),
+            save: super::saves::SaveIndicator::new(saves, title, presents_record_save),
             reactions: super::reactions::ReactionsIndicator::default(),
             permissions: None,
             shown_asked: Default::default(),
@@ -2654,7 +2659,8 @@ impl RootApp for ResourceRoot {
     fn resource_save_status(&mut self, status: ResourceSaveStatus) -> bool {
         // Sampled on every sync: only a new status is a change. A save that
         // lands within the surface's stall window shows nothing, and asks no
-        // frame of its own.
+        // frame of its own. A window whose bar says another app's saves
+        // ([`ResourceApp::PRESENTS_RECORD_SAVE`]) leaves it out of what it says.
         let shown = self.save.record(&status, ui_core::time::now());
         self.saved.set_if_changed(status);
         shown

@@ -711,6 +711,9 @@ pub struct HostedWindow {
     /// The window is opened for whoever works its record (an agent), not for the person: its
     /// page browses as a visitor, with none of the person's cookies, sign-ins or saved logins.
     visitor: bool,
+    /// The window's one save status, the framework's: this page's saves are reported into it, so
+    /// the bar says one save — the app's — and the framework's record adds to the same one.
+    saves: Option<ui::framework::Saves>,
 }
 
 impl HostedWindow {
@@ -730,9 +733,28 @@ impl HostedWindow {
             waiting: Box::new(ui::widget::Spinner::new()),
             in_process: None,
             visitor: ui::window_link::requested_visitor(),
+            saves: None,
         };
         window.connect();
         window
+    }
+
+    /// Present this page's save status in the window's framework bar, as its own: the bar says
+    /// one save, the app's, and a refusal the person's Try again answers.
+    pub fn present_saves(&mut self, saves: ui::framework::Saves) {
+        self.saves = Some(saves);
+        if let Some(connected) = &mut self.connected {
+            Self::report_saves(connected, self.saves.clone());
+        }
+    }
+
+    /// Hand the window's save status the page's: what it says is the app's save.
+    fn report_saves(connected: &mut Connected, saves: Option<ui::framework::Saves>) {
+        if let Some(saves) = saves {
+            connected
+                .view
+                .report_saves_to(Rc::new(move |state| saves.report(state)));
+        }
     }
 
     /// Take the patch connection, once the shell sent it.
@@ -787,6 +809,7 @@ impl HostedWindow {
             waiting: Box::new(ui::widget::Spinner::new()),
             in_process: None,
             visitor: ui::window_link::requested_visitor(),
+            saves: None,
         }
     }
 
@@ -1016,6 +1039,9 @@ impl HostedWindow {
                 };
                 let watch = Watch::start(watched, wake);
                 let mut view = AppWindow::new(transport, Vec::new());
+                if let Some(saves) = self.saves.clone() {
+                    view.report_saves_to(Rc::new(move |state| saves.report(state)));
+                }
                 if self.visitor {
                     view.browse_as_visitor();
                 }
@@ -1459,6 +1485,14 @@ impl ui::widget::Decorator for HostedWindow {
         let received = match &mut self.connected {
             Some(connected) => {
                 connected.view.flush();
+                // The bar's Try again on the app's save asks the app to submit it once more.
+                if self
+                    .saves
+                    .as_ref()
+                    .is_some_and(ui::framework::Saves::take_retry)
+                {
+                    connected.view.save_again();
+                }
                 // What the person did runs before what it shows is read.
                 if let Some(running) = &mut self.in_process {
                     running.turn();

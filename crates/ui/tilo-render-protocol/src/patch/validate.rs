@@ -210,7 +210,6 @@ impl<'a> Validator<'a> {
             | ToUi::Ask(None)
             | ToUi::Form(None)
             | ToUi::Activate
-            | ToUi::RetiredKept(_)
             | ToUi::Save(SaveStatus::Saving | SaveStatus::Saved)
             | ToUi::History(_)
             | ToUi::Took { .. }

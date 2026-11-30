@@ -103,6 +103,10 @@ pub(crate) struct SaveIndicator {
     /// What the host last reported of the record; `None` before it did
     /// (a past version never reports).
     record: Option<SaveState>,
+    /// Whether this window's bar says the record's durability: a window that
+    /// shows another app's saves (the tilolang window, over the app it draws)
+    /// leaves it out, and its app's [`Saves`] is the one save it says.
+    presents_record: bool,
     saves: Saves,
     /// The record's save is to be submitted again, not yet taken by the
     /// host.
@@ -114,10 +118,11 @@ pub(crate) struct SaveIndicator {
 }
 
 impl SaveIndicator {
-    pub(crate) fn new(saves: Saves, app: &'static str) -> Self {
+    pub(crate) fn new(saves: Saves, app: &'static str, presents_record: bool) -> Self {
         Self {
             surface: SaveStatusSurface::new(),
             record: None,
+            presents_record,
             saves,
             retry_resource: false,
             notices: super::save_notice::SaveNotices::new(),
@@ -153,9 +158,15 @@ impl SaveIndicator {
         ui_core::window_toolbar::show_edited(self.surface.shows_unsaved());
     }
 
-    /// The worse of the record's state and the app's own.
+    /// The worse of the record's state and the app's own, where this window
+    /// says the record's at all.
     fn merged(&self) -> Option<SaveState> {
-        match (self.record.clone(), self.saves.state()) {
+        let record = if self.presents_record {
+            self.record.clone()
+        } else {
+            None
+        };
+        match (record, self.saves.state()) {
             (Some(record), Some(app)) if severity(&app) > severity(&record) => Some(app),
             (Some(record), _) => Some(record),
             (None, app) => app,
@@ -218,7 +229,7 @@ impl SaveIndicator {
     /// Submit again whichever save is unsettled: the record's, the app's,
     /// or both.
     fn ask_retry(&mut self) {
-        if self.record.as_ref().is_some_and(unsettled) {
+        if self.presents_record && self.record.as_ref().is_some_and(unsettled) {
             self.retry_resource = true;
         }
         if self.saves.state().as_ref().is_some_and(unsettled) {
@@ -285,7 +296,7 @@ mod tests {
         {
             init();
             let t0 = ui_core::time::now();
-            let mut indicator = SaveIndicator::new(Saves::default(), "Probe");
+            let mut indicator = SaveIndicator::new(Saves::default(), "Probe", true);
             indicator.record(&ResourceSaveStatus::Saving, t0);
             indicator.sync(at(t0, 9));
             assert_eq!(indicator.said(), None, "nothing before the stall");
@@ -303,7 +314,7 @@ mod tests {
         {
             init();
             let t0 = ui_core::time::now();
-            let mut indicator = SaveIndicator::new(Saves::default(), "Probe");
+            let mut indicator = SaveIndicator::new(Saves::default(), "Probe", true);
             indicator.record(&ResourceSaveStatus::Saving, t0);
             assert_eq!(
                 indicator.next_wake_deadline(),
@@ -337,7 +348,7 @@ mod tests {
         {
             init();
             let t0 = ui_core::time::now();
-            let mut indicator = SaveIndicator::new(Saves::default(), "Probe");
+            let mut indicator = SaveIndicator::new(Saves::default(), "Probe", true);
             indicator.record(&ResourceSaveStatus::Saving, t0);
             indicator.follow(at(t0, SAVE_STALL.as_secs()));
             indicator.record(&ResourceSaveStatus::Saved, at(t0, 12));
@@ -346,7 +357,7 @@ mod tests {
             assert_eq!(indicator.said(), None, "a landed save says nothing");
             assert!(!indicator.take_resource_retry(), "the stall's retry is gone");
 
-            let mut failed = SaveIndicator::new(Saves::default(), "Probe");
+            let mut failed = SaveIndicator::new(Saves::default(), "Probe", true);
             failed.record(&ResourceSaveStatus::Failed("The disk is full".into()), t0);
             failed.settle_for_capture(at(t0, 30));
             assert_eq!(
@@ -360,7 +371,7 @@ mod tests {
         {
             init();
             let t0 = ui_core::time::now();
-            let mut indicator = SaveIndicator::new(Saves::default(), "Probe");
+            let mut indicator = SaveIndicator::new(Saves::default(), "Probe", true);
             indicator.record(&ResourceSaveStatus::Failed("The disk is full".into()), t0);
             indicator.sync(t0);
             assert_eq!(
@@ -413,7 +424,7 @@ mod tests {
             init();
             let t0 = ui_core::time::now();
             let saves = Saves::default();
-            let mut indicator = SaveIndicator::new(saves.clone(), "Probe");
+            let mut indicator = SaveIndicator::new(saves.clone(), "Probe", true);
             indicator.record(&ResourceSaveStatus::Saved, t0);
             saves.saving();
             indicator.sync(at(t0, 3));
@@ -438,6 +449,34 @@ mod tests {
             assert_eq!(indicator.failure(), None);
         }
 
+        phase a_window_that_shows_another_apps_saves_says_nothing_of_its_record;
+        {
+            init();
+            let t0 = ui_core::time::now();
+            let saves = Saves::default();
+            let mut indicator = SaveIndicator::new(saves.clone(), "Probe", false);
+            // The record checkout this window keeps is never what the person edits: one that
+            // never settles says nothing, and keeps asking no frame.
+            indicator.record(&ResourceSaveStatus::Saving, t0);
+            indicator.sync(at(t0, SAVE_STALL.as_secs()));
+            assert_eq!(indicator.said(), None, "no stall of a record nobody edits");
+            assert_eq!(indicator.next_wake_deadline(), None);
+            assert!(!indicator.take_resource_retry());
+            // The app's save is the one the window says.
+            saves.saving();
+            indicator.sync(at(t0, 1));
+            assert_eq!(indicator.said(), None, "nothing before the stall");
+            indicator.sync(at(t0, 1 + SAVE_STALL.as_secs()));
+            assert_eq!(
+                indicator.said().as_deref(),
+                Some("Couldn't save yet. Retrying…"),
+                "the app's stalled save is the window's to say"
+            );
+            saves.saved();
+            indicator.sync(at(t0, 13 + SAVE_STALL.as_secs()));
+            assert_eq!(indicator.said().as_deref(), Some("Saved"));
+        }
+
         phase a_save_that_gives_up_out_of_sight_notifies_and_its_try_again_retries;
         // A save that gave up while nothing painted the window raises a
         // notification naming the document the bar names; its "Try again"
@@ -454,7 +493,7 @@ mod tests {
             }));
             let staged = |recording: &std::sync::Arc<ui_core::notify::conformance::Recording>| {
                 let t0 = ui_core::time::now();
-                let mut indicator = SaveIndicator::new(Saves::default(), "Notes");
+                let mut indicator = SaveIndicator::new(Saves::default(), "Notes", true);
                 indicator.notices.set_notifier(recording.clone());
                 indicator.record(&ResourceSaveStatus::Saving, t0);
                 indicator.sync(at(t0, 21));
@@ -495,7 +534,7 @@ mod tests {
             init();
             ui_core::window_toolbar::show_edited(false);
             let t0 = ui_core::time::now();
-            let mut indicator = SaveIndicator::new(Saves::default(), "Probe");
+            let mut indicator = SaveIndicator::new(Saves::default(), "Probe", true);
             indicator.record(&ResourceSaveStatus::Saving, t0);
             assert!(
                 !ui_core::window_toolbar::edited(),

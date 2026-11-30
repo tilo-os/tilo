@@ -29,7 +29,6 @@ tilolang-ask-needs-approval = That change needs approval first.
 # the record, and what the step does there ("Also writes to Passwords: Record where an entry was
 # used").
 tilolang-also-writes = Also writes to { $app }: { $what }
-tilolang-change-kept = Your change is kept on this device until the workspace takes it.
 # What a change reads as in history, worked out from the field it wrote and what it held before
 # and after: a sentence goes on with it after who made it ("You moved this to Friday"). `$field`
 # is the field's name in a sentence ("due", "priority").

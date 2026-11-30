@@ -53,6 +53,10 @@ impl ResourceApp for TlApp {
     // none beside it. It joins its workspace over the connection the launcher handed it, as a
     // window a session vouched for does.
     const ATTACHES_RUNTIME: bool = false;
+    // The page's own saves are what this window's bar says (the package's instance reports
+    // them into it): the record checkout this window keeps only serves the workspace resource,
+    // and saying its durability beside the app's would put two saves on one window.
+    const PRESENTS_RECORD_SAVE: bool = false;
 
     fn named() -> Option<AppName> {
         if let Some(bound) = super::bound() {
@@ -116,11 +120,13 @@ impl ResourceApp for TlApp {
             .take_lent::<ui::framework::Opened>()
             .and_then(|opened| opened.take::<super::hosted::HostedWindow>());
         if super::hosted::is_hosted() {
-            return opened.unwrap_or_else(|| {
+            let mut window = opened.unwrap_or_else(|| {
                 Box::new(super::hosted::HostedWindow::new(
                     super::hosted::window_instance(),
                 ))
             });
+            window.present_saves(cx.saves());
+            return window;
         }
         let window = match opened {
             Some(window) => Some(*window),
@@ -139,6 +145,7 @@ impl ResourceApp for TlApp {
                 "tilolang-open-failed",
             )));
         };
+        window.present_saves(cx.saves());
         // A window whose instance this process runs reaches its origins' services through the
         // connectors the device's daemon runs, over the connection the launch handed this
         // process, as a hosted instance is handed its own. A window the daemon did not start
