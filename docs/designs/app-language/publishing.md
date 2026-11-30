@@ -133,16 +133,19 @@ functions expand into its own code. That module is not copied into every `.tapp`
   nothing looks a used app up by id or by version: the installer and the runtime only ever ask
   for that hash. A newer Chat never changes a Calendar already built; Calendar takes it when it
   is rebuilt.
-- **The `.tapp`.** The archive carries the package's own payload and leaves out the blobs of its
-  pinned imports. It counts as complete when only those are absent. A build also writes each
-  pinned module as a payload object (`<hash>.blob`) beside the package, which the release uploads
-  beside the `.tapp` so the registry's review can read it no matter which package it reviews first.
+- **The `.tapp`.** `tilolang build` writes the whole package, pinned modules included, so a
+  development store, a test or an image installs it with nothing to fetch. The published form
+  (`tilo-app-package own`, run by the release packing) carries the package's own payload and
+  leaves out the blobs of its pinned imports; it counts as complete when only those are absent.
+  The left-out modules are written as payload objects (`<hash>.blob`), which the release uploads
+  beside the `.tapp` so the registry's review can read them no matter which package it reviews
+  first.
 - **Install path.** The importer installs through the one installer. The installer fetches every
   pinned import its store lacks the way it fetches a thin package's blobs: from the registry
   that offered the importer, which serves only blobs of packages it reviewed, and each is checked
   against the signed hash. If an import is neither held nor offered, the install fails before
   anything is selected, and the error names the importer, the used app and the hash. A device
-  installing offline (an image build) installs used apps before the apps that use them.
+  installing published packages offline installs used apps before the apps that use them.
 - **Store layout.** The content store holds each blob once. When a package is materialised, its
   `imports/<app>.wasm` is a hard link to `<store>/modules/<hash>`, so all importers of one
   version share one file. Garbage collection removes a module once no installed package names its
@@ -153,7 +156,8 @@ functions expand into its own code. That module is not copied into every `.tapp`
   expanding its templates and functions both go through that copy.
 - **Authority.** Imported code runs in the importer's process, under the sandbox and grants of
   the importer's manifest. `tilolang build` derives that manifest from the importer's own
-  declarations, so nothing the used app's manifest grants is carried over. A change the importer
+  declarations, and the runtime checks a web request of imported code against the hosts the
+  importer declares, so nothing the used app's manifest grants is carried over. A change the importer
   asks of the used app's records still goes to that app's action API, as the person.
 
 ### Compatibility checks enforced before signing

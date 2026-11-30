@@ -288,9 +288,9 @@ fn today_reads_notes(
     installed
 }
 
-/// Today's manifest pins Notes' build by the BLAKE3 of the module Notes ships, its `.tapp`
-/// leaves that module to Notes' package, and the objects beside it hold it for a registry to
-/// review Today before it has Notes.
+/// Today's manifest pins Notes' build by the BLAKE3 of the module Notes ships. The built `.tapp`
+/// is whole, so a development store installs it alone; its published form leaves that module to
+/// Notes' package and still reads as complete.
 fn pins_and_leaves_out_notes(today: &package::BuiltApp, notes: &package::BuiltApp) {
     let manifest =
         Manifest::from_toml_str(&std::fs::read_to_string(&today.manifest).unwrap()).unwrap();
@@ -301,26 +301,27 @@ fn pins_and_leaves_out_notes(today: &package::BuiltApp, notes: &package::BuiltAp
         Some(&pin.to_hex()),
         "Today pins the module Notes ships"
     );
-    let tapp = tilo_app_package::tapp::read(
-        std::fs::File::open(&today.tapp).unwrap(),
+    let mut blobs = std::collections::BTreeMap::new();
+    let built = tilo_app_package::tapp::read(std::fs::File::open(&today.tapp).unwrap(), &mut blobs)
+        .unwrap();
+    assert!(
+        built.missing().is_empty(),
+        "the built .tapp carries Notes' module"
+    );
+    let published = tilo_app_package::tapp::read(
+        tilo_app_package::tapp::to_bytes_own(&built.meta, &blobs)
+            .unwrap()
+            .as_slice(),
         &mut tilo_app_package::DiscardBlobs,
     )
     .unwrap();
     assert!(
-        tapp.missing().contains(&pin),
-        "the .tapp leaves Notes' module out"
+        published.missing().contains(&pin),
+        "the published form leaves it out"
     );
-    assert!(tapp.is_complete(), "and carries all of its own payload");
-    let object = today
-        .payload
-        .parent()
-        .unwrap()
-        .join(package::IMPORT_OBJECTS_DIR)
-        .join(format!("{}.blob", pin.to_hex()));
     assert!(
-        object.is_file(),
-        "{} is written beside Today",
-        object.display()
+        published.is_complete(),
+        "and carries all of Today's own payload"
     );
 }
 

@@ -49,9 +49,7 @@
 #   tilolang_build_package TILOLANG_BIN REPO DIR NAME OUT IDENTITY VERSION TILO_RUNTIME [ID]
 #       Compile the package at REPO/DIR with the packages it uses (searching
 #       REPO/apps/tl), then stage, pack and sign it: OUT/NAME.tapp, named as
-#       the collection names the app rather than by its last id segment, and
-#       OUT/NAME.objects/ with the modules of the apps it uses, which the .tapp
-#       pins by hash and leaves out. ID is
+#       the collection names the app rather than by its last id segment. ID is
 #       the package's app id when the caller already has it (a plan's), and is
 #       read from DIR's `app` declaration otherwise.
 # ---------------------------------------------------------------------------
@@ -140,12 +138,5 @@ tilolang_build_package() {
     built="$staging/${id##*.}.tapp"
     [ -f "$built" ] || { tilolang_die "the build of $dir made no $(basename "$built")"; return 1; }
     mv -f -- "$built" "$out/$name.tapp"
-    # A package that uses other apps ships without their modules, pinned by hash; the build
-    # writes those modules beside it as payload objects, which the release uploads beside the
-    # package so the registry reviewing it reads them (OUT/NAME.objects/<hash>.blob).
-    rm -rf -- "$out/$name.objects"
-    if [ -d "$staging/${id##*.}/objects" ]; then
-        mv -f -- "$staging/${id##*.}/objects" "$out/$name.objects"
-    fi
     rm -rf -- "$staging"
 }

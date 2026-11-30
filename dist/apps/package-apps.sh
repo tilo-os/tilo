@@ -418,15 +418,13 @@ if (( tilolang_apps > 0 )); then
         # Tilo OS version only when its runtime names the build, never a bare release.
         if tilolang_build_package "$release_dir/tilolang" "$repo_root" "$dir" "$name" \
             "$tilolang_out" "$identity" "$version" "$runtime_id" "$id"; then
-            install -pm 0644 "$tilolang_out/$name.tapp" \
-                "$out/tapp/$name-$version-$tilolang_arch.tapp"
-            # The modules of the apps it uses, which its tapp pins and leaves out: published
-            # beside it, so the registry reviews the package before it holds those builds.
-            if [[ -d $tilolang_out/$name.objects ]]; then
-                rm -rf "$out/objects/$name"
-                mkdir -p "$out/objects"
-                cp -R "$tilolang_out/$name.objects" "$out/objects/$name"
-            fi
+            # Published without the modules of the apps it uses, which its manifest pins by hash
+            # and an install fetches; those go beside it as payload objects, uploaded with it so
+            # the registry reviews the package before it holds those builds.
+            rm -rf "$out/objects/$name"
+            "$release_dir/tilo-app-package" own --objects "$out/objects/$name" \
+                --output "$out/tapp/$name-$version-$tilolang_arch.tapp" "$tilolang_out/$name.tapp"
+            [[ -n $(ls -A "$out/objects/$name") ]] || rmdir "$out/objects/$name"
         else
             printf 'app %s does not compile; it is not released this time\n' "$name" >&2
             failed_apps+=("$name"$'\t'"its compile failed")

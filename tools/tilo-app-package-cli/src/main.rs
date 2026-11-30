@@ -159,6 +159,22 @@ enum Command {
         /// The full .tapp to split.
         file: PathBuf,
     },
+    /// Write the form a registry publishes of a package that pins the apps it
+    /// uses (its manifest's `[uses]`): its own payload, without those apps'
+    /// modules, which an install fetches. The modules it leaves out are written
+    /// to `--objects` as `<blake3>.blob` for upload beside the package, so the
+    /// registry can review it before it holds those builds. A package that pins
+    /// nothing is written whole and `--objects` stays empty.
+    Own {
+        /// Output path for the published .tapp.
+        #[arg(short = 'o', long)]
+        output: PathBuf,
+        /// Directory for the left-out modules as payload objects.
+        #[arg(long)]
+        objects: PathBuf,
+        /// The full .tapp.
+        file: PathBuf,
+    },
     /// Write the compressed twin of a .tapp, `<file>.zst` unless `-o` names
     /// another path: the form clients download first when it sits beside the
     /// package at its signed URL. The twin is checked to decompress to the
@@ -424,6 +440,11 @@ fn main() -> Result<()> {
         Command::SealImage(args) => cmd_seal_image(&args),
         Command::Thin { output, file } => cmd_thin(&file, &output),
         Command::Split { out, file } => cmd_split(&file, &out),
+        Command::Own {
+            output,
+            objects,
+            file,
+        } => cmd_own(&file, &output, &objects),
         Command::Compress { output, file } => cmd_compress(&file, output.as_deref()),
         Command::Sign { identity, file } => cmd_sign(&identity, &file),
         Command::Verify { trusted_key, file } => cmd_verify(&trusted_key, &file),
@@ -746,6 +767,31 @@ fn cmd_compress(file: &Path, output: Option<&Path>) -> Result<()> {
         output.display(),
         bytes.len(),
         twin.len()
+    );
+    Ok(())
+}
+
+fn cmd_own(file: &Path, output: &Path, objects: &Path) -> Result<()> {
+    let (tapp, blobs) = read_tapp(file, true)?;
+    if !tapp.missing().is_empty() {
+        bail!(
+            "{} lacks {} payload blob(s); `own` takes the full package",
+            file.display(),
+            tapp.missing().len()
+        );
+    }
+    std::fs::create_dir_all(objects).with_context(|| format!("create {}", objects.display()))?;
+    let left_out = tilo_app_package::chunks::write_left_out(&tapp.meta, &blobs, objects)
+        .with_context(|| format!("write the modules {} pins", tapp.meta.id))?;
+    let own = tilo_app_package::tapp::to_bytes_own(&tapp.meta, &blobs)
+        .with_context(|| format!("pack {}", tapp.meta.id))?;
+    tilo_files::native::atomic::write(output, &own)
+        .with_context(|| format!("write {}", output.display()))?;
+    eprintln!(
+        "wrote {} -> {}: {} bytes, {left_out} pinned module(s) left out",
+        tapp.meta.id,
+        output.display(),
+        own.len()
     );
     Ok(())
 }

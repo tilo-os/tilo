@@ -1303,11 +1303,6 @@ struct StagedApp {
     stage_tapp: PathBuf,
 }
 
-/// Where a build puts, beside each package that uses other apps, the payload objects of the modules
-/// it pins and its `.tapp` leaves out (`<out>/<name>/objects/<hash>.blob`): uploaded beside the
-/// package, they let a registry review it before it holds those apps' builds.
-pub const IMPORT_OBJECTS_DIR: &str = "objects";
-
 /// The manifest's `[uses]` table: every app whose module `bundle` carries, pinned by the BLAKE3
 /// of that module, so what the package runs is exactly what it was built against.
 fn uses_table(bundle: &Bundle) -> String {
@@ -1385,15 +1380,9 @@ fn deliver_all(
             &stage_tapp,
             &packed.meta,
             Some(&packed as &dyn tilo_app_package::BlobSource),
-            tilo_app_package::tapp::WriteOptions::replace().own_payload(),
+            tilo_app_package::tapp::WriteOptions::replace(),
         )
         .map_err(|error| format!("{}: {error}", final_tapp.display()))?;
-        if !packed.meta.left_out_blobs().is_empty() {
-            let objects = stage_dir.join(IMPORT_OBJECTS_DIR);
-            std::fs::create_dir_all(&objects).map_err(io(&objects))?;
-            tilo_app_package::chunks::write_left_out(&packed.meta, &packed, &objects)
-                .map_err(|error| format!("{}: {error}", app.app))?;
-        }
         staged.push(StagedApp {
             app,
             name,

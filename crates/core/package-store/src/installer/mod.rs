@@ -622,7 +622,6 @@ pub fn install_dev(
         tilo_app_package::tapp::WriteOptions {
             existing: tilo_app_package::tapp::ExistingOutput::Replace,
             size_limit: tilo_app_package::tapp::SizeLimit::LocalBuild,
-            carry: tilo_app_package::tapp::Carry::Everything,
         },
     )
     .map_err(|error| refuse(error.to_string()))?;

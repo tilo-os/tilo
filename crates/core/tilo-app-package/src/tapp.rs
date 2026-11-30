@@ -438,18 +438,6 @@ pub enum SizeLimit {
 pub struct WriteOptions {
     pub existing: ExistingOutput,
     pub size_limit: SizeLimit,
-    pub carry: Carry,
-}
-
-/// Which payload blobs a full archive [`write_file`] writes carries.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Carry {
-    /// Every one: a package installed where its pinned imports may not be held, like a
-    /// development build its own device packs.
-    #[default]
-    Everything,
-    /// All but the modules of the apps the package pins ([`write_own`]): what is published.
-    OwnPayload,
 }
 
 impl WriteOptions {
@@ -459,7 +447,6 @@ impl WriteOptions {
         Self {
             existing: ExistingOutput::Replace,
             size_limit: SizeLimit::Manifest,
-            carry: Carry::Everything,
         }
     }
 
@@ -469,7 +456,6 @@ impl WriteOptions {
         Self {
             existing: ExistingOutput::Refuse,
             size_limit: SizeLimit::Manifest,
-            carry: Carry::Everything,
         }
     }
 
@@ -477,13 +463,6 @@ impl WriteOptions {
     #[must_use]
     pub const fn local_build(mut self) -> Self {
         self.size_limit = SizeLimit::LocalBuild;
-        self
-    }
-
-    /// Leave out the modules of the apps the package pins, as [`write_own`] does.
-    #[must_use]
-    pub const fn own_payload(mut self) -> Self {
-        self.carry = Carry::OwnPayload;
         self
     }
 }
@@ -587,12 +566,7 @@ pub fn write_file(
 
     let bytes = {
         let mut file = file;
-        let left_out = match options.carry {
-            Carry::Everything => std::collections::BTreeSet::new(),
-            Carry::OwnPayload => meta.left_out_blobs(),
-        };
-        let mut archive =
-            write_leaving_out(io::BufWriter::new(&mut file), meta, payload, &left_out)?;
+        let mut archive = write(io::BufWriter::new(&mut file), meta, payload)?;
         archive.flush()?;
         drop(archive);
 
@@ -609,13 +583,8 @@ pub fn write_file(
 
         file.seek(io::SeekFrom::Start(0))?;
         let decoded = read(io::BufReader::new(&mut file), &mut DiscardBlobs)?;
-        let lacking = decoded
-            .missing()
-            .into_iter()
-            .filter(|hash| !left_out.contains(hash))
-            .count();
-        if payload.is_some() && lacking > 0 {
-            return Err(TappError::IncompleteArchive(lacking));
+        if payload.is_some() && !decoded.missing().is_empty() {
+            return Err(TappError::IncompleteArchive(decoded.missing().len()));
         }
         if decoded.meta.id != meta.id {
             return Err(TappError::WrittenIdMismatch {
@@ -1214,16 +1183,6 @@ type = "gui"
             !thin.is_complete(),
             "a thin archive still lacks its own payload"
         );
-
-        let out = dir.path().join("calendar.tapp");
-        write_file(
-            &out,
-            &packed.meta,
-            Some(&packed),
-            WriteOptions::replace().own_payload(),
-        )
-        .unwrap();
-        assert_eq!(std::fs::read(&out).unwrap(), own);
 
         let objects = dir.path().join("objects");
         std::fs::create_dir_all(&objects).unwrap();
