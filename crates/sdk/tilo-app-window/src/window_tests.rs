@@ -5876,6 +5876,53 @@ fn a_save_that_never_settles_stalls_into_the_bar_with_no_input_and_no_frame() {
     );
 }
 
+/// A save that gave up stands in the bar of a window that draws it, and the window then asks for
+/// no frame: the person saw it, so nothing about it is due any more. A window that kept waking
+/// for a notice already seen would redraw every frame it is open.
+#[test]
+fn a_save_that_gave_up_rests_once_the_window_drew_it() {
+    use ui::time::testing::with_monotonic_time;
+    tilo_ui_base::i18n::I18nManager::init("en-US");
+    let (mut app, mut saved_window) = window();
+    saved_window.receive();
+    let mut harness =
+        ui::headless::Driver::new(ui::State::new(), Box::new(saved_window), (900, 700));
+    harness.present_in_window_bar();
+
+    let start = ui::time::now();
+    let after = |by: ui::time::Duration| start.checked_add(by).expect("the clock reaches it");
+    with_monotonic_time(start, || {
+        send(&mut app, &[ToUi::Save(wire::SaveStatus::Saving)]);
+        drawn_window(&mut harness).receive();
+        harness.relayout();
+    });
+    // The stall, then giving up: each is the frame its deadline owes.
+    for at in [after(ui::SAVE_STALL), after(ui::SAVE_GIVE_UP)] {
+        with_monotonic_time(at, || {
+            drawn_window(&mut harness).flush();
+            harness.relayout();
+        });
+    }
+    let shown = ui::window_toolbar::notice().expect("the save that gave up stands in the bar");
+    assert!(
+        !shown.actions.is_empty(),
+        "the save that gave up asks the person to try again"
+    );
+    let rest = after(ui::SAVE_GIVE_UP.saturating_add(ui::time::Duration::from_secs(5)));
+    let schedule = with_monotonic_time(rest, || {
+        drawn_window(&mut harness).flush();
+        harness.relayout();
+        harness.frame_schedule()
+    });
+    assert!(
+        !schedule.needs_redraw
+            && schedule
+                .next_wake_deadline
+                .is_none_or(|deadline| deadline > rest),
+        "the window drew the save that gave up and asks for no frame about it: {schedule:?}"
+    );
+}
+
 /// The shell a view draws with no overview and no title its content edits, as Tasks' board does:
 /// the runtime puts the view switch in the bar's `actions`, so what reaches the content header is
 /// what a person reads the switch from. The title is long, as a project's name is: the bar has

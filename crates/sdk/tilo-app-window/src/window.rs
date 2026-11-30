@@ -4769,6 +4769,17 @@ impl tilo_ui_base::widget::Decorator for AppWindow {
         self.capture_protected()
     }
 
+    /// The body's paint, after which what the bar says of the save is seen: a save that gave up
+    /// has nothing more due once the person could read it, so the window stops waking for it.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a decorator is the widget it wraps: that widget draws under the decorator's key"
+    )]
+    fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        self.inner_mut().draw(ctx);
+        self.save.seen();
+    }
+
     /// When the window next needs a frame by itself, its app saying nothing: a save under way
     /// that stalls speaks to a person who is not typing, so the host's clock wakes at the
     /// surface's next stage, as it does at any widget's deadline, and no input is needed for the
