@@ -241,7 +241,11 @@ own shell shows. On a workstation they press its yes themselves. The checks abov
 micro-VM as a workstation has one (`tools/ci/vm-host-person.sh`): the daemon, a login, and
 their shell, a headless `tilo-session` the daemon starts. While each `vm start` waits, the run
 presses the card's yes through that session's control socket (`TILO_HOST_CONTROL`), as a
-person presses it (`scripts/vm-acceptance/acceptance/vm.py`, `HostShell`).
+person presses it (`scripts/vm-acceptance/acceptance/vm.py`, `HostShell`). `vm branch` waits
+for the same yes: each branch re-keys as it first boots, and its person certifies the new key.
+The person's private key stays with that host: a box holds a device certificate from it and
+never the key, and the person revokes one from their host
+(`tilo device revoke`, with a yes on the same shell), as `e2e-branch` does.
 
 ## The console channel
 

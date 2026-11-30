@@ -413,9 +413,10 @@ class TiloVm:
                       + (f' && mv -f {q}.acc-tmp {q}' if last else ''))
 
     def vm_cmd(self, *args: str, timeout: float = 900, check: bool = True) -> str:
-        # A VM that is no device yet joins the host's person as `tilo-vm vm start` boots it,
-        # which waits for their yes on the asking card of their own shell there.
-        host = HostShell.here(self.log) if args[:1] == ("start",) else None
+        # A VM that is no device yet joins the host's person as `tilo-vm vm start` boots it, and
+        # a branch, which re-keys as `vm branch` boots it, is paired again: each waits for their
+        # yes on the asking card of their own shell there.
+        host = HostShell.here(self.log) if args[:1] in (("start",), ("branch",)) else None
         if host is None:
             return self.run("vm", *args, timeout=timeout, check=check, account=False)
         with host.confirming_devices():
@@ -428,6 +429,8 @@ HOST_CONTROL_ENV = "TILO_HOST_CONTROL"
 # The yes on the asking card for adding a device, as the person's shell names it: the card's
 # answers are the controls that resolve its asked record (`<record>\x1fapprove\x1fresolve`).
 DEVICE_YES = "Add a device"
+# The yes on the asking card for revoking one of their devices.
+REVOKE_YES = "Revoke a device"
 APPROVE = "approve"
 
 
@@ -452,18 +455,19 @@ class HostShell:
             raise VmError(f"the host's session refused {op['op']}: {(proc.stderr or proc.stdout).strip()}")
         return first_json(proc.stdout)
 
-    def card_yes(self) -> str | None:
-        """The identity of the yes on an asking card for adding a device, while one is up."""
+    def card_yes(self, name: str = DEVICE_YES) -> str | None:
+        """The identity of the yes named `name` on an asking card, while one is up."""
         answers = self.ask({"op": "list_targets", "doing": "resolve"})["targets"]
         return next((t["identity"] for t in answers
-                     if t.get("name") == DEVICE_YES
+                     if t.get("name") == name
                      and t.get("identity", "").split("\x1f")[-2:-1] == [APPROVE]), None)
 
     @contextlib.contextmanager
-    def confirming_devices(self):
-        """For as long as the block runs, say yes on every asking card for adding a device."""
+    def confirming_devices(self, name: str = DEVICE_YES):
+        """For as long as the block runs, say yes on every asking card whose yes is `name`: by
+        default, adding a device."""
         done = threading.Event()
-        thread = threading.Thread(target=self._confirm, args=(done,), daemon=True)
+        thread = threading.Thread(target=self._confirm, args=(done, name), daemon=True)
         thread.start()
         try:
             yield
@@ -471,17 +475,17 @@ class HostShell:
             done.set()
             thread.join(timeout=35)
 
-    def _confirm(self, done: threading.Event) -> None:
+    def _confirm(self, done: threading.Event, name: str) -> None:
         pressed = None
         while not done.wait(0.5):
             try:
-                yes = self.card_yes()
+                yes = self.card_yes(name)
                 if yes is None or yes == pressed:
                     continue
                 self.ask({"op": "click_named", "identity": yes})
                 pressed = yes
                 with self.log.open("a") as f:
-                    f.write(f"# the host's person pressed {DEVICE_YES!r} on the asking card\n")
+                    f.write(f"# the host's person pressed {name!r} on the asking card\n")
             except (VmError, subprocess.TimeoutExpired, KeyError, OSError) as exc:
                 with self.log.open("a") as f:
                     f.write(f"# the host's session: {exc}\n")
