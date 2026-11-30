@@ -914,6 +914,46 @@ fn a_projects_page_shows_its_people() {
     );
 }
 
+/// Remove beside someone on a project's page takes them off it: the page shows the others, and
+/// says so once nobody is left.
+#[test]
+fn a_person_removed_from_a_projects_page_leaves_it() {
+    let (ada, root) = workspace();
+    let made = plan(&ada, &root, "Move flat");
+    for (name, role) in [("Mia", "mover"), ("Bo", "packer")] {
+        call(
+            &ada,
+            "involve",
+            vec![made.clone(), Value::text(name), Value::text(role)],
+        );
+    }
+    ada.commit();
+    let remove_first = |ada: &Replica| {
+        let view = project_page(ada, &made);
+        let tree = view.tree();
+        let remove = tree
+            .of_kind("ui.Button")
+            .into_iter()
+            .find(|b| b.props.get("label") == Some(&Value::text("Remove")))
+            .expect("each person has a Remove beside them")
+            .key
+            .clone();
+        view.fire(&remove, "press").expect("Remove runs");
+        ada.commit();
+    };
+    remove_first(&ada);
+    let shown = format!("{:?}", project_page(&ada, &made).tree());
+    assert!(!shown.contains("Mia"), "Mia is off the page: {shown}");
+    assert!(shown.contains("Bo"), "Bo stays on it: {shown}");
+    assert_eq!(listed(&ada, &made, "people").len(), 1);
+    remove_first(&ada);
+    let shown = format!("{:?}", project_page(&ada, &made).tree());
+    assert!(
+        shown.contains("Nobody yet."),
+        "the page says nobody is left: {shown}"
+    );
+}
+
 /// A project's page, drawn: what it is, who is involved in it and what each of them does, the
 /// work that goes towards it, and the documents that work names.
 fn project_page(ada: &Replica, project: &Value) -> tilolang_runtime::ViewInstance {
