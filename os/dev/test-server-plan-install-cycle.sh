@@ -589,11 +589,32 @@ note 'the machine boots its installer'
 # The machine's asks reach the owner's devices over the peer network. The
 # install, its join and the unlock keyslot are one pass; each ask waits as an
 # asked record, which the person answers with its `resolve`.
+# An installer that stopped on its own error never asks: whether its console channel says one
+# (status 0), says none (1), or no longer answers (2), as once the installed system booted.
+installer_stopped() {
+  local said rc=0
+  said="$(python3 "$dev_dir/installer-console.py" --socket "$(server_vm console)" state 2>/dev/null)" \
+    || rc=$?
+  [ "$rc" -eq 0 ] || return 2
+  jq -e '.unattended.error // empty' >/dev/null <<<"$said"
+}
+# What the installer says of itself when an ask never came: its own answer on its console channel
+# (the step it stands on and what that step says, or why it did not answer) and its journal.
+# It redacts its recovery key itself; an answer that still shows one is never kept.
+installer_said() {
+  local label=$1 state="$out/server-installer-state-$1.json"
+  python3 "$dev_dir/installer-console.py" --socket "$(server_vm console)" state --save "$state" \
+    >/dev/null 2>"$state.err" && rm -f "$state.err" || mv -f "$state.err" "$state"
+  ! grep -aEqi '::tilo-recovery-key::|[bcdfghjkmnpqrstvwxyz]{8}(-[bcdfghjkmnpqrstvwxyz]{8}){7}' \
+    "$state" || : > "$state"
+  cat "$state" >&2
+  installer_diagnosis "$label"
+}
 # The machine's boot asks one of the owner's devices to release its unlock half
 # (`tilo.device#releaseHalf`) in an asked record: its invocation and the workspace it waits in,
 # once it waits. The listing is kept as evidence of what asked.
 await_owner_unlock_ask() {
-  local label=$1 listed="$out/owner-unlock-$1.json" found=""
+  local label=$1 listed="$out/owner-unlock-$1.json" found="" installer=1 rc
   local deadline=$((SECONDS + ${TILO_SERVER_CYCLE_ASK_SECONDS:-1200}))
   while [ "$SECONDS" -lt "$deadline" ]; do
     owner_cmd tilo read invocations/workspace --json > "$listed" 2>/dev/null || true
@@ -602,6 +623,12 @@ await_owner_unlock_ask() {
         | select((.asked.action // .action // "") | endswith("#releaseHalf"))][0]
         | select(.) | "\(.id) \(.asked.workspace)"' "$listed" 2>/dev/null || true)"
     [ -z "$found" ] || { printf '%s\n' "$found"; return 0; }
+    # Before the first boot, the installer still finishing the install may stop on its own error.
+    if [ -n "$installer" ]; then
+      rc=0; installer_stopped || rc=$?
+      [ "$rc" -ne 0 ] || break
+      [ "$rc" -ne 2 ] || installer=""
+    fi
     sleep 1
   done
   [ ! -f "$server_dir/serial.log" ] \
@@ -610,6 +637,8 @@ await_owner_unlock_ask() {
   # never on the serial: the screen is what a person at the machine would see.
   local shot
   shot="$(server_vm shot "unasked-$label" 2>/dev/null)" && cp -f "$shot" "$out/server-screen-$label.png" || true
+  # Its installer, while that still answers, says what stopped it.
+  [ -z "$installer" ] || installer_said "$label"
   die "the owner was never asked to release the boot's half ($label)"
 }
 # The machine's daemon has the person's root certify its boot key, so the owner's device asks the
@@ -652,9 +681,7 @@ await_owner_certify_ask() {
           | select(.) | "\(.id) \(.asked.workspace)"' "$listed-$workspace.json" 2>/dev/null || true)"
       [ -z "$found" ] || { printf '%s\n' "$found"; return 0; }
     done
-    # An installer that stopped on its own error never asks: stop waiting for it.
-    python3 "$dev_dir/installer-console.py" --socket "$(server_vm console)" state 2>/dev/null \
-      | jq -e '.unattended.error // empty' >/dev/null && break
+    installer_stopped && break
     sleep 1
   done
   cat "$listed"-*.err >&2 2>/dev/null || true
@@ -663,16 +690,7 @@ await_owner_certify_ask() {
   # The installer's second stage says what it is doing on its screen, never on the serial.
   local shot
   shot="$(server_vm shot "unasked-$label" 2>/dev/null)" && cp -f "$shot" "$out/server-screen-$label.png" || true
-  # Its own answer on its console channel: the step it stands on and what that step says, or why
-  # it did not answer. It redacts its recovery key itself; an answer that still shows one is
-  # never kept.
-  local state="$out/server-installer-state-$label.json"
-  python3 "$dev_dir/installer-console.py" --socket "$(server_vm console)" state --save "$state" \
-    >/dev/null 2>"$state.err" && rm -f "$state.err" || mv -f "$state.err" "$state"
-  ! grep -aEqi '::tilo-recovery-key::|[bcdfghjkmnpqrstvwxyz]{8}(-[bcdfghjkmnpqrstvwxyz]{8}){7}' \
-    "$state" || : > "$state"
-  cat "$state" >&2
-  installer_diagnosis "$label"
+  installer_said "$label"
   die "the owner was never asked to certify the machine's boot key ($label)"
 }
 # The person answers the asked record `invocation` in `workspace` where Tilo asks them: on their
