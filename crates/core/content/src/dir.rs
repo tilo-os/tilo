@@ -349,6 +349,25 @@ impl DirBackend {
         packs.get(&hash)
     }
 
+    /// [`Self::packed`] with the store's write generation the caller already read: the packs are
+    /// read again only when they stood at another one, rather than the generation file being read
+    /// for every item of a batch.
+    fn packed_at(&self, hash: &str, generation: Option<u64>) -> Option<Packed> {
+        if !valid_hash(hash) {
+            return None;
+        }
+        let hash = hash.to_ascii_lowercase();
+        let mut packs = self.packs.lock().ok()?;
+        if let Some(packed) = packs.get(&hash) {
+            return Some(packed);
+        }
+        if packs.read_at(generation) {
+            return None;
+        }
+        packs.load(generation).ok()?;
+        packs.get(&hash)
+    }
+
     /// Whether `packed`'s bytes hash to `hash`: read once, then remembered.
     fn packed_intact(&self, hash: &str, packed: &Packed) -> bool {
         if self
@@ -421,7 +440,7 @@ impl DirBackend {
                 );
                 continue;
             }
-            if self.kept_already(hash, now) {
+            if self.kept_already_at(hash, now, generation) {
                 note(outcomes, *at, Ok(stored));
                 continue;
             }
@@ -481,7 +500,12 @@ impl DirBackend {
     /// Whether `hash` is kept intact already, in a pack or a file of its own: then it is written
     /// again just now, as far as a collection that spares what was written lately goes.
     fn kept_already(&self, hash: &str, now: u64) -> bool {
-        if let Some(packed) = self.packed(hash)
+        self.kept_already_at(hash, now, self.read_generation())
+    }
+
+    /// [`Self::kept_already`] with the store's write generation its caller already read.
+    fn kept_already_at(&self, hash: &str, now: u64, generation: Option<u64>) -> bool {
+        if let Some(packed) = self.packed_at(hash, generation)
             && self.packed_intact(hash, &packed)
         {
             if let Ok(mut packs) = self.packs.lock() {
@@ -734,20 +758,47 @@ impl DirBackend {
         }
         drop(root_lock);
         drop(index);
-        if flush == BatchFlush::Each {
+        if flush == BatchFlush::Whole {
+            // The files were written without waiting on the disk and only renamed here; their
+            // bytes and the directories their renames went into are what has to reach the disk
+            // before the batch is answered.
+            self.flush_files(received);
+        }
+        if flush != BatchFlush::None {
             self.sync_dirs(shards);
         }
         Ok(())
     }
 
-    /// Flush everything this backend wrote under its root in one call: the batch's items, their
-    /// renames and their directories. The platform flushes a filesystem; elsewhere the items are
-    /// flushed one by one instead ([`BatchFlush::Each`]).
-    #[cfg(target_os = "linux")]
-    fn sync_store(&self) -> Result<(), String> {
-        let root = std::fs::File::open(&self.root).map_err(|error| error.to_string())?;
-        rustix::fs::syncfs(&root).map_err(|error| error.to_string())?;
-        Ok(())
+    /// Flush the files a batch received: each is opened where it now stands and its data waited
+    /// for, a few at once. Only the batch's own files are flushed; a flush of the whole
+    /// filesystem would also wait on every other program's writes on it, which on a shared
+    /// machine is what a folder's files were waiting behind.
+    fn flush_files(&self, received: &[(usize, PathBuf, String, usize)]) {
+        if !self.durable || received.is_empty() {
+            return;
+        }
+        let paths: Vec<PathBuf> = received
+            .iter()
+            .filter_map(|(_, _, hash, _)| Self::path_in(&self.root, hash))
+            .collect();
+        let workers = PUT_MANY_WORKERS.min(paths.len()).max(1);
+        let per = paths.len().div_ceil(workers).max(1);
+        std::thread::scope(|scope| {
+            for chunk in paths.chunks(per) {
+                scope.spawn(move || {
+                    for path in chunk {
+                        // An item the batch refused stands nowhere here; the rest still flush.
+                        if let Ok(file) = std::fs::File::open(path)
+                            && file.sync_data().is_ok()
+                        {
+                            #[cfg(test)]
+                            self.probes.file_syncs.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                });
+            }
+        });
     }
 
     /// Flush the shard directories a batch was renamed into: a few at once,
@@ -775,11 +826,11 @@ impl DirBackend {
 /// How a batch's items reach the disk.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BatchFlush {
-    /// The platform flushes the whole filesystem once, after the batch is in place: nothing is
-    /// answered for until it returns.
+    /// The items are written whole and only flushed once they are in place: each file's data
+    /// after its rename, and the directories it was renamed into after that. Nothing is answered
+    /// for until it returns.
     Whole,
-    /// Each item is flushed as it is received, and the directories it was renamed into after:
-    /// where the platform has no filesystem-wide flush.
+    /// Each item is flushed as it is received, and the directories it was renamed into after.
     Each,
     /// Every flush is skipped: a store that can regenerate what it keeps.
     None,
@@ -938,8 +989,9 @@ impl DirBackend {
             }
         }
         let mut received: Vec<(usize, PathBuf, String, usize)> = Vec::new();
-        // Where the platform flushes a filesystem, the batch's items are written whole and
-        // flushed together after they are renamed; elsewhere each item waits on its own flush.
+        // Where the batch's files are flushed once they stand in their stores, their bytes are
+        // written whole and the batch waits on the disk after the renames; elsewhere each waits
+        // on its own flush before it is renamed.
         let flush = if self.durable {
             if cfg!(target_os = "linux") {
                 BatchFlush::Whole
@@ -980,21 +1032,9 @@ impl DirBackend {
             }
         });
         let received_ms = started.elapsed().as_millis();
+        // Nothing is answered for until the batch's items, their renames and their directories
+        // are on the disk, which [`Self::admit_received`] waits for.
         let admitted = self.admit_received(&mut outcomes, &received, flush);
-        let admitted = if admitted.is_ok() && flush == BatchFlush::Whole && !received.is_empty() {
-            // Nothing is answered for until the store's filesystem has written the batch: its
-            // items, their renames and their directories.
-            #[cfg(target_os = "linux")]
-            {
-                self.sync_store()
-            }
-            #[cfg(not(target_os = "linux"))]
-            {
-                Ok(())
-            }
-        } else {
-            admitted
-        };
         tracing::debug!(
             items = count,
             packed = small.len(),

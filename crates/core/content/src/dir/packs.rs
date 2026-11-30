@@ -93,11 +93,12 @@ impl Appending {
         now_ms: u64,
     ) -> std::io::Result<Vec<Packed>> {
         let writing = &mut self.writing;
-        let total: usize = items.iter().map(|(_, bytes)| bytes.len()).sum();
-        let mut data = Vec::with_capacity(total);
         let mut records = Vec::with_capacity(items.len().saturating_mul(RECORD));
         let mut placed = Vec::with_capacity(items.len());
         let mut offset = writing.len;
+        // A batch's bytes reach the pack as they are, through a buffer of their own: a folder's
+        // files are written once, never copied whole into one more allocation first.
+        let mut data = std::io::BufWriter::with_capacity(1 << 20, &writing.data);
         for (hash, bytes) in items {
             let len = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
             let packed = Packed {
@@ -107,13 +108,14 @@ impl Appending {
                 written_ms: now_ms,
             };
             records.extend_from_slice(&encode(hash, &packed, KEPT));
-            data.extend_from_slice(bytes);
+            data.write_all(bytes)?;
             offset = offset.saturating_add(len);
             placed.push(packed);
         }
+        data.flush()?;
+        drop(data);
         // The bytes before the records that name them, and both on the disk before the batch is
         // answered: a record whose bytes a crash lost fails verification and reads as absent.
-        writing.data.write_all(&data)?;
         writing.index.write_all(&records)?;
         if durable {
             writing.data.sync_data()?;

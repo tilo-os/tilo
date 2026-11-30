@@ -809,6 +809,47 @@ fn sealed_content_is_one_item_for_members_and_reads_by_reference_elsewhere() {
     assert_eq!(store.size(&reference), Some(bytes.len() as u64));
 }
 
+/// A batch of small files and one too large for a pack: the pack's items are flushed once and
+/// the large one's own file is flushed before the batch is answered, and both read back after
+/// the store reopens. A batch's flush covers the batch, never the whole filesystem.
+#[test]
+fn a_batch_with_a_file_too_large_for_a_pack_survives_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut items: Vec<Vec<u8>> = (0..40).map(|n| varied(200 + n * 5)).collect();
+    items.push(varied(2 * 1024 * 1024));
+    let refs: Vec<&[u8]> = items.iter().map(Vec::as_slice).collect();
+    let hashes: Vec<String> = {
+        let (store, backend) = probed(DirBackend::with_limits(
+            dir.path(),
+            limits(4 << 20, 16 << 20, 64),
+        ));
+        let hashes: Vec<String> = store
+            .put_public_many(&refs)
+            .into_iter()
+            .map(Result::unwrap)
+            .collect();
+        assert!(
+            count(&backend.probes().file_syncs) > 0,
+            "the item that is a file of its own is flushed with the batch"
+        );
+        for (item, hash) in items.iter().zip(&hashes) {
+            assert_eq!(store.read(hash).as_ref(), Some(item));
+        }
+        hashes
+    };
+    let reopened = ContentStore::new(DirBackend::with_limits(
+        dir.path(),
+        limits(4 << 20, 16 << 20, 64),
+    ));
+    for (item, hash) in items.iter().zip(&hashes) {
+        assert_eq!(
+            reopened.read(hash).as_ref(),
+            Some(item),
+            "a batch answered kept is there after the store reopens"
+        );
+    }
+}
+
 /// A folder of small files is kept as one pack, not a file for each: it reads back, survives a
 /// restart, repairs what a crash tore, lets go of what is collected, and a pack most of which
 /// went is written afresh.
