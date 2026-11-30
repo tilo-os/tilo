@@ -356,13 +356,16 @@ impl StatePeer {
         mutation: &collab_types::DocumentMutation,
     ) -> Vec<collab_types::ChangeClaim> {
         if let collab_types::DocumentMutation::Snapshot(bytes) = mutation {
-            let Some(founded) = tilo_failure::ignored!(
+            // What a founding write of this device holds is the record's changes as they are
+            // saved, a stream of change chunks: reading them back decodes the changes alone,
+            // where loading the whole document would index every operation of it. A checkpoint,
+            // one compressed document, loads it.
+            let Some(changes) = tilo_failure::ignored!(
                 "a record that does not load claims nothing, and its readers refuse it",
-                automerge::Automerge::load(bytes).ok()
+                collab_admission::parse_changes(bytes).ok()
             ) else {
                 return Vec::new();
             };
-            let changes = founded.get_changes(&[]);
             let mut claims: Vec<collab_types::ChangeClaim> = changes
                 .iter()
                 .filter_map(|change| {
