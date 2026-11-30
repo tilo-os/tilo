@@ -251,9 +251,6 @@ struct PresenceIndex {
 pub struct HereState {
     /// The live layer's members, or `None` while it is not live.
     members: Option<Vec<LiveMember>>,
-    /// Why this page cannot join the live layer at all, in the words it shows in the members'
-    /// place: a live session that could not be reached.
-    unavailable: Option<String>,
     /// This page itself: its publisher, name and colour.
     own: Option<LiveMember>,
     /// Bumped on every change, for the bar's snapshot revision.
@@ -262,13 +259,6 @@ pub struct HereState {
     /// devices: built once when the members change, so a roster of thousands reads a row's person
     /// and their devices without scanning everyone here once per row.
     index: PresenceIndex,
-    /// What this page's person lets their device say about them: only
-    /// [`ui::StatusSharing::Automatic`] publishes what it read off their steps.
-    sharing: ui::StatusSharing,
-    /// What this page's person says they are doing, in their own words: it travels on their live
-    /// presence and leads what everyone here reads of them, before anything their device reads off
-    /// their steps.
-    own_words: Option<String>,
     /// The waves this page sent and heard.
     waves: waves::Waves,
     /// The last wave at this person, as the bar says it.
@@ -278,9 +268,6 @@ pub struct HereState {
     /// Each person's accounts elsewhere as their profile names them, by their root key (lower-case
     /// hex).
     linked: HashMap<String, Vec<crate::linked_accounts::ProfileLink>>,
-    /// The name each person's profile keeps, by their root key (lower-case hex), for someone the
-    /// page asked about who is not here to say it; an empty one says their profile names none.
-    profile_names: HashMap<String, String>,
 }
 
 pub type Here = std::rc::Rc<std::cell::RefCell<HereState>>;
@@ -394,44 +381,12 @@ impl HereState {
         true
     }
 
-    /// Why the page joins no live layer at all, shown in the members' place;
-    /// `None` while it does.
-    #[must_use]
-    pub fn unavailable(&self) -> Option<&str> {
-        self.unavailable.as_deref()
-    }
-
-    /// The name `user`'s profile keeps, once the page asked: `Some("")` when it keeps none,
-    /// `None` when nobody asked yet.
-    #[must_use]
-    pub fn profile_name(&self, user: &str) -> Option<&str> {
-        self.profile_names
-            .get(&user.to_ascii_lowercase())
-            .map(String::as_str)
-    }
-
     /// The accounts elsewhere `user` 's profile names.
     #[must_use]
     pub fn linked_of(&self, user: &str) -> &[crate::linked_accounts::ProfileLink] {
         self.linked
             .get(&user.to_ascii_lowercase())
             .map_or(&[], Vec::as_slice)
-    }
-
-    pub fn sharing(&self) -> ui::StatusSharing {
-        self.sharing
-    }
-
-    pub fn set_sharing(&mut self, sharing: ui::StatusSharing) {
-        if self.sharing != sharing {
-            self.sharing = sharing;
-            self.revision = self.revision.wrapping_add(1);
-        }
-    }
-
-    /// What this person said they are doing, whether or not they share it.
-    pub fn own_words(&self) -> Option<&str> {
-        self.own_words.as_deref()
     }
 
     pub fn revision(&self) -> u64 {
