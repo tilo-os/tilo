@@ -10,5 +10,6 @@
 )]
 
 mod engine_host;
+mod idle_spare;
 mod process;
 mod workspace_mail;
