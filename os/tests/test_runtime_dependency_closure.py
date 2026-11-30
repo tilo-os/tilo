@@ -240,15 +240,40 @@ elif args[0]=='build':
         result = self.verify_closure(self.versioned_lazy_library())
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_the_collector_signs_the_file_a_hosts_soname_link_points_at(self):
-        # A host installs the library as liblazy.so.1.2.3 with liblazy.so a
-        # symbolic link to it (Fedora does this for every sonamed library).
+    def test_the_collector_signs_the_soname_the_runtime_opens(self):
+        # The runtime's lazy loader dlopens each library it loads on first use
+        # by its SONAME, so the bundle must carry the file under that name. A
+        # host installs the library as liblazy.so.1.2.3 with liblazy.so a
+        # symbolic link to it (Fedora does this for every sonamed library): the
+        # collector signs the link, whose copy follows it to the bytes.
         (self.directory / 'liblazy.so').rename(self.directory / 'liblazy.so.1.2.3')
         (self.directory / 'liblazy.so').symlink_to('liblazy.so.1.2.3')
         paths = COLLECTOR.collect([self.directory / 'libruntime_dylib.so'], [self.directory])
-        self.assertIn((self.directory / 'liblazy.so.1.2.3').resolve(), [path.resolve() for path in paths])
         names = [path.name for path in paths if path.name.startswith('liblazy')]
-        self.assertEqual(names, ['liblazy.so.1.2.3'], names)
+        self.assertEqual(names, ['liblazy.so'], names)
+        signed = next(path for path in paths if path.name == 'liblazy.so')
+        self.assertEqual(signed.read_bytes(), (self.directory / 'liblazy.so.1.2.3').read_bytes(),
+                         'the signed copy holds the library the soname names')
+
+    def test_a_host_with_only_the_versioned_file_signs_that(self):
+        # No link beside the versioned file names the soname: the collector
+        # signs the file it found, and the bundle's closure check accepts the
+        # name the file's SONAME gives it.
+        versioned = self.directory / 'liblazy.so.1.2.3'
+        (self.directory / 'liblazy.so').rename(versioned)
+        located = COLLECTOR.locate('liblazy.so', [], {'liblazy.so': versioned})
+        self.assertEqual(located.name, 'liblazy.so.1.2.3', located)
+
+    def test_a_hosts_soname_link_in_the_loader_cache_is_the_name_signed(self):
+        # The loader cache names the versioned file the soname resolves to; the
+        # link beside it is the name the runtime opens by, so that is signed.
+        versioned = self.directory / 'liblazy.so.1.2.3'
+        (self.directory / 'liblazy.so').rename(versioned)
+        (self.directory / 'liblazy.so').symlink_to('liblazy.so.1.2.3')
+        located = COLLECTOR.locate('liblazy.so', [], {'liblazy.so': versioned})
+        self.assertEqual(located.name, 'liblazy.so', located)
+        self.assertEqual(located.read_bytes(), versioned.read_bytes(),
+                         'the signed link follows to the library')
 
 
 if __name__ == '__main__':

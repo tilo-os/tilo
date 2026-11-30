@@ -52,17 +52,20 @@ def locate(soname, library_dirs, cache):
     for directory in library_dirs:
         candidate = directory / soname
         if candidate.is_file():
-            return candidate.resolve()
+            return candidate
     if not cache:
         cache.update(loader_cache())
     path = cache.get(soname)
     if path is None or not path.is_file():
         raise ValueError(f'library loaded on first use is unresolved: {soname}')
-    # The bundle signs a library under its file name, and the loader finds it
-    # there by its SONAME, so a host that links the soname to the file it names
-    # (Fedora links libgsttag-1.0.so.0 to libgsttag-1.0.so.0.2408.0) still
-    # signs the one library rather than whatever the link points at.
-    return path.resolve()
+    # The runtime's lazy loader opens each of these by its SONAME, so the signed
+    # bundle must carry the file under that name. A host that links the soname
+    # to the file it names (Fedora links libgstvideo-1.0.so.0 to
+    # libgstvideo-1.0.so.0.2809.0) signs the link, whose copy follows it to the
+    # bytes; a host that keeps only the versioned file signs that, and the
+    # bundle's closure check accepts the name its SONAME gives it.
+    named = path.with_name(soname)
+    return named if named.is_file() else path.resolve()
 
 
 def collect(objects, library_dirs):
