@@ -88,6 +88,37 @@
           }
         }
       }
+    },
+    "own_record": {
+      "desktop": "6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f",
+      "asked": {
+        "request_id": 3,
+        "workspace": "563a1e4e-6e82-40f9-bdfd-073cdd6c9ad1",
+        "record": "derived:context.6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f@derived:tl.so.tilo.shell@tab:0000000000000000",
+        "action": "own-record.read",
+        "argument": "None"
+      },
+      "message": "74696c6f2d696e766f636174696f6e2d763100767b5ee68dd48837ba1236e5915fd08748df785240f65721a29707f1eaba7ea2",
+      "call": {
+        "signed": {
+          "workspace": "563a1e4e-6e82-40f9-bdfd-073cdd6c9ad1",
+          "invocation": "89abcdef-0123-4567-89ab-cdef01234567",
+          "target": {
+            "provider": "so.tilo.shell",
+            "address": {
+              "resource": "derived:context.6f1d3a52-1c7e-4b6a-9d2e-5a4b3c2d1e0f@derived:tl.so.tilo.shell@tab:0000000000000000",
+              "action": "own-record.read"
+            }
+          },
+          "arguments": "d1eeb90bf2ee65a75546e0af619979d15a61915c67f05152fd8761ec98745e54",
+          "on_behalf_of": null,
+          "issued_at_ns": 1763600001000000000,
+          "signer": "0202020202020202020202020202020202020202020202020202020202020202",
+          "signature": "04040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404040404",
+          "signer_cert": "010101010101010101010101010101010101010101010101010101010101010102020202020202020202020202020202020202020202020202020202020202020742726f7773657201000000959af3e9b29be4bc18004003030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303"
+        },
+        "argument": "None"
+      }
     }
   }
 }

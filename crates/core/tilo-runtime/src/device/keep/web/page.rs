@@ -191,31 +191,49 @@ pub(crate) async fn serve_pages<R, W, F, Fut>(
             }
         }
         followed = false;
-        // Every step the view asked for since the browser was last given one: the page's own
+        // What the page's device asks of the browser since it was last asked: the page's own
         // answer to the press that asked for it is already on its way.
-        if let Some((workspace_id, page)) = open {
-            let mut steps = pages.take_calls(workspace_id, page);
-            steps.sort_by_key(|(request_id, _)| *request_id);
-            let mut closed = false;
-            for (request_id, command) in steps {
-                let call = PageAnswer::Call(PageCall {
-                    request_id,
-                    command,
-                });
-                if write(&mut send, &call).await.is_err() {
-                    closed = true;
-                    break;
-                }
-            }
-            if closed {
-                break;
-            }
+        if let Some((workspace_id, page)) = open
+            && hand_over_asks(pages, (workspace_id, page), &mut send)
+                .await
+                .is_err()
+        {
+            break;
         }
     }
     reader.abort();
     if let Some((workspace_id, page)) = open {
         pages.close(workspace_id, page);
     }
+}
+
+/// Give the browser of `page` what its device asked of it since it was last given: every call
+/// step its view asked for, which the browser carries, and every call on its person's own desktop
+/// the device asked it to sign.
+///
+/// # Errors
+/// The browser's stream closed.
+async fn hand_over_asks<W: AsyncWrite + Unpin + Send>(
+    pages: &dyn AppPages,
+    (workspace_id, page): (WorkspaceId, u64),
+    send: &mut W,
+) -> std::io::Result<()> {
+    let mut steps = pages.take_calls(workspace_id, page);
+    steps.sort_by_key(|(request_id, _)| *request_id);
+    for (request_id, command) in steps {
+        write(
+            send,
+            &PageAnswer::Call(PageCall {
+                request_id,
+                command,
+            }),
+        )
+        .await?;
+    }
+    for asked in pages.take_own_record_asks(workspace_id, page) {
+        write(send, &PageAnswer::SignOwnRecord(asked)).await?;
+    }
+    Ok(())
 }
 
 /// What changed on the open page since it was last drawn, unasked: its window's changes and,
@@ -284,6 +302,14 @@ where
         PageAsk::CallResult { request_id, answer } => {
             if let Some((_, page)) = *open {
                 pages.answer_call(page, request_id, answer);
+            }
+            None
+        }
+        // The browser signed a call on its person's own desktop the device asked for, or said
+        // why not: an answer to an answer, which the page is not told again.
+        PageAsk::OwnRecordSigned { request_id, answer } => {
+            if let Some((_, page)) = *open {
+                pages.answer_own_record(page, request_id, answer);
             }
             None
         }

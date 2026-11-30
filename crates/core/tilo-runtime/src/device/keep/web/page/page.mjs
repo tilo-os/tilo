@@ -247,31 +247,91 @@ function u64(n) {
   return out;
 }
 
-/** The call `device` signs for `act` (`{id, target, action}`, and the `call` a press is for) on a page of `app` (its id) in
- * `workspace`: the signed statement, as the wire carries it, with the act as its argument.
- * Its issue time is a whole second, which a number holds exactly. */
-export async function signedAct(device, workspace, app, act,
+/** The hash a signed call binds its argument by: the argument's form, then its text as is, or its
+ * object as JSON with every object's keys sorted. `argument` is `{Json: object}`, `{Text: text}`
+ * or none. */
+function argumentHash(argument) {
+  const encoder = new TextEncoder();
+  const tagged = argument?.Json !== undefined ? [2, ...encoder.encode(canonical(argument.Json))]
+    : argument?.Text !== undefined ? [1, ...encoder.encode(argument.Text)]
+    : [0];
+  return blake3(Uint8Array.from([...ARGUMENTS_DOMAIN, ...tagged]));
+}
+
+/** The call `device` signs in `workspace` on `target` (`{provider, resource, action}`) with
+ * `argument` (`{Json: object}`, `{Text: text}` or none): the signed statement, as the wire carries
+ * it, with the argument. Its issue time is a whole second, which a number holds exactly. */
+export async function signedCall(device, workspace, {provider, resource, action}, argument,
   {invocation = crypto.randomUUID(), issuedAtNs = Math.floor(Date.now() / 1000) * 1e9} = {}) {
   const encoder = new TextEncoder();
   const bytes = [];
   const text = value => { const encoded = encoder.encode(value); bytes.push(...u64(encoded.length), ...encoded); };
-  const arguments_ = blake3(Uint8Array.from([...ARGUMENTS_DOMAIN, 2, ...encoder.encode(canonical(act))]));
+  const arguments_ = argumentHash(argument);
   const signer = Uint8Array.from(device.cert.device_public_key);
   text(workspace);
   bytes.push(...uuidBytes(invocation));
-  text(app); text(app); text('act');
+  text(provider); text(resource); text(action);
   bytes.push(...arguments_, 0, ...u64(issuedAtNs), ...signer);
   const signature = await device.sign(Uint8Array.from([...INVOCATION_DOMAIN, ...blake3(Uint8Array.from(bytes))]));
   const cert = new Writer();
   writeCert(cert, device.cert);
   return {
     signed: {
-      workspace, invocation, target: {provider: app, address: {resource: app, action: 'act'}},
+      workspace, invocation, target: {provider, address: {resource, action}},
       arguments: hex(arguments_), on_behalf_of: null, issued_at_ns: issuedAtNs,
       signer: hex(signer), signature: hex(signature), signer_cert: hex(cert.done()),
     },
-    argument: {Json: act},
+    argument: argument ?? 'None',
   };
+}
+
+/** The call `device` signs for `act` (`{id, target, action}`, and the `call` a press is for) on a
+ * page of `app` (its id) in `workspace`: [`signedCall`] of the app's `act`, the act its argument. */
+export function signedAct(device, workspace, app, act, options) {
+  return signedCall(device, workspace, {provider: app, resource: app, action: 'act'}, {Json: act}, options);
+}
+
+// ---- A call on the person's own record of the shell ----
+// A page a person opens on someone else's computer shows their own desktop, which the shell keeps
+// in a record of their own workspace, on their own devices only. The computer showing the page
+// asks this browser to sign each read or write of that record, carries the call to their devices
+// and keeps nothing; their devices decide it by this signature alone. So the browser signs that one
+// call and nothing else: in the workspace its own root key derives, on the shell's record for the
+// page's workspace, as the devices that decide it derive both.
+
+/** The shell's app id, which names the record's kind and the call's provider. */
+const SHELL = 'so.tilo.shell';
+/** What a call on the person's own shell record may do with it. */
+const OWN_RECORD_ACTIONS = new Set(['own-record.read', 'own-record.write']);
+
+/** The id of the person's own workspace, from their root key (32 bytes): the BLAKE3 of the root
+ * under the workspace's domain, its first 16 bytes as a version 4 uuid. */
+export function ownWorkspace(root) {
+  const digest = blake3(Uint8Array.from([...new TextEncoder().encode('tilo admin workspace v1\0'), ...root]));
+  const bytes = digest.slice(0, 16);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const text = hex(bytes);
+  return `${text.slice(0, 8)}-${text.slice(8, 12)}-${text.slice(12, 16)}-${text.slice(16, 20)}-${text.slice(20)}`;
+}
+
+/** The id of the shell's record of its person for the workspace `desktop` (its id): kept in their
+ * own workspace, one for each workspace whose desktop they open. */
+export function ownShellRecord(desktop) {
+  return `derived:context.${desktop}@derived:tl.${SHELL}@tab:0000000000000000`;
+}
+
+/** The call `device` signs for `asked` (the page's host's `{workspace, record, action, argument}`)
+ * on the page of the workspace `desktop`: [`signedCall`] of it, once it is a read or a write of the
+ * shell's record of `device`'s person for `desktop`, in their own workspace. Anything else is
+ * refused, signed by nobody. */
+export async function signedOwnRecord(device, desktop, asked, options) {
+  const workspace = ownWorkspace(Uint8Array.from(device.cert.user_public_key));
+  if (asked.workspace !== workspace) throw new Error('this browser signs only calls in your own workspace');
+  if (asked.record !== ownShellRecord(desktop)) throw new Error('this browser signs only calls on your own desktop');
+  if (!OWN_RECORD_ACTIONS.has(asked.action)) throw new Error('this browser signs only reads and writes of your own desktop');
+  const argument = asked.argument === 'None' ? null : asked.argument;
+  return signedCall(device, workspace, {provider: SHELL, resource: asked.record, action: asked.action}, argument, options);
 }
 
 // ---- Frames: a little-endian u32 length, then the bytes ----
@@ -1076,6 +1136,23 @@ function start() {
       });
   };
 
+  // The page's host asks this browser to sign a read or a write of the person's own desktop, which
+  // it carries to their devices: signed only when it is exactly such a call ([`signedOwnRecord`]),
+  // and answered either way, so the host stops waiting.
+  const signOwnRecord = asked => {
+    const answer = answer => link?.send({own_record_signed: {request_id: asked.request_id, answer}}).catch(() => {});
+    const by = signer;
+    if (!by) { answer({refused: 'this browser holds no key of yours to sign with.'}); return; }
+    signing = signing.then(async () => {
+      try {
+        answer({signed: await signedOwnRecord(by, config.address.workspace, asked)});
+      } catch (error) {
+        console.warn('page: signing a call on the own desktop', error);
+        answer({refused: `this browser did not sign the call: ${error?.message ?? error}`});
+      }
+    });
+  };
+
   const editing = element => element?.matches?.('input,textarea,[contenteditable]') ?? false;
   const valueOf = element => (element.matches('input,textarea') ? element.value : element.innerText.replace(/\n$/, ''));
   const keyOf = element => element.dataset.p ? `[data-p="${element.dataset.p}"]`
@@ -1331,6 +1408,8 @@ function start() {
     // A call step is the server's own question, not the answer to one the page asked: it keeps
     // the queue of asks where it is.
     if (answer?.call) { void carryCall(answer.call); return; }
+    // So is a call on the person's own desktop the page's host asks this browser to sign.
+    if (answer?.sign_own_record) { signOwnRecord(answer.sign_own_record); return; }
     // What the person's devices show now, as the record of them holds it: raised as browser
     // notifications while the page is not in front, and taken away as they leave it.
     if (answer?.notices) {

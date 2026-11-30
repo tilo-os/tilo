@@ -31,14 +31,15 @@ use tilo_actions::remote::native_media::{Request, Snapshot};
 use tilo_actions::remote::{
     APPLICATION_OPEN_ACTION, Caller, CatalogueQuery, Here, InvocationReceipt, InvokeArgument,
     InvokeRequest, Pending, ReceiptStatus, RemoteActionTarget, SIGNED_ARGUMENT, SignFacts,
-    WORKSPACE_GOVERNANCE_PROVIDER, WORKSPACE_INVITE, pending, workspace_governance_operation,
+    SignedCall, WORKSPACE_GOVERNANCE_PROVIDER, WORKSPACE_INVITE, pending,
+    workspace_governance_operation,
 };
 use tilo_actions::{ActionAddress, ActionOutput, InvocationId, InvocationUpdate};
 use tilo_lock::MutexRecover as _;
 use tilo_server_protocol::page::window::{DesktopAsk, WindowAsk, WindowLink};
 use tilo_server_protocol::page::{
-    CallAnswer, DESKTOP, OpenedPage, PageAction, PageAddress, PageNotice, PagePatch, PageRefusal,
-    PointerEvent, encode_part,
+    CallAnswer, DESKTOP, OpenedPage, OwnRecordAsk, OwnRecordSigned, PageAction, PageAddress,
+    PageNotice, PagePatch, PageRefusal, PointerEvent, encode_part,
 };
 use tilo_workspace_records::search::FOUND_FILE;
 use tilo_workspace_service::app_serving::{AppPages, FOLLOW_EVERY, LIVE_FOLLOW_EVERY, PageAct};
@@ -100,6 +101,19 @@ pub trait PersonNotices: Send + Sync {
     fn answer(&self, caller: &Caller, device: &[u8; 32], id: &str) -> Result<(), String>;
 }
 
+/// Where a call a member's browser signed on their own shell record goes: their own devices,
+/// which keep their own workspace and decide the call by the signature alone. The device showing
+/// the page carries it there and keeps nothing.
+pub trait OwnRecords: Send + Sync {
+    /// Carry `call`, signed by a browser of a member of `desktop` on their own shell record, to
+    /// that member's devices as `desktop` lists them: what one answered, exactly as it answered.
+    fn carry(
+        &self,
+        desktop: &str,
+        call: SignedCall,
+    ) -> Pending<Result<InvocationReceipt, ActionCallError>>;
+}
+
 /// Someone the workspace's live presence says is here: the name everyone here calls them, the
 /// member they are when their presence names one, and what they are doing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -138,6 +152,8 @@ struct Inner {
     notices: OnceLock<Arc<dyn PersonNotices>>,
     /// The workspaces' live presence, once the daemon runs one: who is here on a front page.
     presence: OnceLock<Arc<dyn PagePresence>>,
+    /// Where a call a page's person signed on their own shell record is carried.
+    own_records: OnceLock<Arc<dyn OwnRecords>>,
     open: Mutex<HashMap<u64, Arc<Mutex<Held>>>>,
     /// How a page's view reaches the browser that shows it when it asks for a call: what the
     /// view's device cannot carry itself, because the microphone, camera and the workspace's
@@ -156,6 +172,9 @@ struct CallRoutes {
     routes: HashMap<u64, CallRoute>,
     /// The answer a step waits for, by the page's number and the step's request id.
     waiting: HashMap<(u64, u64), tilo_actions::remote::Completer<Result<Snapshot, String>>>,
+    /// The call on its person's own shell record a page's browser was asked to sign, waited
+    /// for by the page's number and the ask's request id.
+    signing: HashMap<(u64, u64), tilo_actions::remote::Completer<Result<SignedCall, String>>>,
     /// The number the next step of a page is asked by.
     next: u64,
 }
@@ -169,6 +188,9 @@ struct CallRoute {
     person: String,
     /// The steps the view asked for and the browser has not been given yet.
     steps: Vec<(u64, Request)>,
+    /// The calls on the person's own shell record the browser is to sign and has not been
+    /// given yet.
+    signs: Vec<OwnRecordAsk>,
     /// When the view last said which call pictures it shows: the tiles it draws just changed, so
     /// the page follows its window closely for a while instead of every couple of seconds.
     tiles_at: Option<ui::time::Instant>,
@@ -284,6 +306,58 @@ impl Pages {
         let _ = self.0.presence.set(presence);
     }
 
+    /// Carry the calls a page's person signs on their own shell record through `own_records`
+    /// from now on. A second call is ignored.
+    pub fn own_records_through(&self, own_records: Arc<dyn OwnRecords>) {
+        let _ = self.0.own_records.set(own_records);
+    }
+
+    /// `call` on the own shell record of `person` (their root key) for `desktop`, signed by the
+    /// browser that shows them that desktop and answered by their own devices: the receipt as
+    /// those devices gave it. The record's workspace and id are derived from the person and the
+    /// desktop, and the browser signs only exactly that call.
+    ///
+    /// # Errors
+    /// No page shows that desktop to them, its browser did not sign, or their devices refused
+    /// the call or could not be reached.
+    pub async fn own_shell_record(
+        &self,
+        desktop: &str,
+        person: &[u8; 32],
+        (call, argument): (collab_types::ShellRecordCall, InvokeArgument),
+    ) -> Result<InvocationReceipt, ActionCallError> {
+        let unavailable = |reason: String| ActionCallError::Unavailable { reason };
+        let devices = self.0.own_records.get().cloned().ok_or_else(|| {
+            unavailable("this device carries no call to another's devices".into())
+        })?;
+        let context = uuid::Uuid::parse_str(desktop)
+            .map_err(|_| unavailable(format!("{desktop} is no workspace id")))?;
+        let asked = OwnRecordAsk {
+            request_id: 0,
+            workspace: tilo_action_policy::roles::person_workspace_id(person),
+            record: collab_types::record_id::person_document_for_workspace(
+                &format!("tl.{}", tilo_app_host::shell::SHELL_APP),
+                context,
+            ),
+            action: call.action().to_owned(),
+            argument,
+        };
+        let signed = self
+            .0
+            .ask_own_record(desktop, &hex::encode(person), asked)
+            .ok_or_else(|| unavailable("no page shows this desktop".into()))?;
+        let signed = match tokio::time::timeout(ANSWER_WITHIN, signed).await {
+            Ok(Some(Ok(signed))) => signed,
+            Ok(Some(Err(refused))) => return Err(ActionCallError::Refused { reason: refused }),
+            Ok(None) => return Err(unavailable("the page closed".into())),
+            Err(_) => return Err(unavailable("the browser did not sign the call".into())),
+        };
+        match devices.carry(desktop, signed).await {
+            Some(answered) => answered,
+            None => Err(unavailable("the call was not carried".into())),
+        }
+    }
+
     /// Ask the browser that shows the page of `app` in `workspace` for `person` to carry
     /// `request`: what to wait on for its answer, or none when no page shows that view. A view
     /// laid out where the browser is not, whose page shows a call, has the browser carry it.
@@ -295,6 +369,18 @@ impl Pages {
         request: Request,
     ) -> Option<tilo_actions::remote::Pending<Result<Snapshot, String>>> {
         self.0.ask_call(workspace, app, person, request)
+    }
+
+    /// Ask the browser that shows the desktop of `workspace` for `person` (their id) to sign
+    /// `asked`, a call on that person's own shell record: what to wait on for the signed call,
+    /// or none when no page shows that desktop.
+    pub fn ask_own_record(
+        &self,
+        workspace: &str,
+        person: &str,
+        asked: OwnRecordAsk,
+    ) -> Option<tilo_actions::remote::Pending<Result<SignedCall, String>>> {
+        self.0.ask_own_record(workspace, person, asked)
     }
 }
 
@@ -743,6 +829,7 @@ impl Inner {
                 app: app.to_owned(),
                 person,
                 steps: Vec::new(),
+                signs: Vec::new(),
                 tiles_at: None,
             },
         );
@@ -840,9 +927,82 @@ impl Inner {
 
     /// Let go of what `page`'s view asked of its browser, answering each as unanswered: its
     /// page is closed.
+    /// Ask the browser that shows the desktop of `workspace` for `person` (their id) to sign
+    /// `asked`, a call on that person's own shell record: what to wait on for the signed call,
+    /// or `None` when no page shows that desktop. The browser signs it only as exactly such a
+    /// call, under its own fresh invocation id and issue time.
+    fn ask_own_record(
+        &self,
+        workspace: &str,
+        person: &str,
+        mut asked: OwnRecordAsk,
+    ) -> Option<tilo_actions::remote::Pending<Result<SignedCall, String>>> {
+        let mut calls = self.calls.lock_recover();
+        let wanted = WorkspaceId::parse(workspace);
+        let page = calls
+            .routes
+            .iter()
+            .filter(|(_, route)| {
+                Some(route.workspace) == wanted
+                    && route.app == tilo_app_host::shell::SHELL_APP
+                    && route.person == person
+            })
+            .map(|(page, _)| *page)
+            .max()?;
+        asked.request_id = calls.next;
+        calls.next = calls.next.saturating_add(1);
+        let request_id = asked.request_id;
+        if let Some(route) = calls.routes.get_mut(&page) {
+            route.signs.push(asked);
+        }
+        let (done, wait) = tilo_actions::remote::pending();
+        calls.signing.insert((page, request_id), done);
+        drop(calls);
+        self.calls_woken.notify_waiters();
+        self.calls_woken.notify_one();
+        Some(wait)
+    }
+
+    /// The calls on its person's own shell record the browser of `page` is to sign, since they
+    /// were last taken.
+    fn take_own_record_asks(&self, page: u64) -> Vec<OwnRecordAsk> {
+        self.calls
+            .lock_recover()
+            .routes
+            .get_mut(&page)
+            .map(|route| std::mem::take(&mut route.signs))
+            .unwrap_or_default()
+    }
+
+    /// What the browser of `page` answered to the ask `request_id`.
+    fn answer_own_record(&self, page: u64, request_id: u64, answer: OwnRecordSigned) {
+        let done = self
+            .calls
+            .lock_recover()
+            .signing
+            .remove(&(page, request_id));
+        if let Some(done) = done {
+            done.complete(match answer {
+                OwnRecordSigned::Signed(call) => Ok(*call),
+                OwnRecordSigned::Refused(why) => Err(why),
+            });
+        }
+    }
+
     fn forget_page(&self, page: u64) {
         let mut calls = self.calls.lock_recover();
         calls.routes.remove(&page);
+        let signing: Vec<(u64, u64)> = calls
+            .signing
+            .keys()
+            .filter(|(of, _)| *of == page)
+            .copied()
+            .collect();
+        for key in signing {
+            if let Some(done) = calls.signing.remove(&key) {
+                done.complete(Err("the page closed".to_owned()));
+            }
+        }
         let waiting: Vec<(u64, u64)> = calls
             .waiting
             .keys()
@@ -1094,6 +1254,14 @@ impl AppPages for Pages {
 
     fn answer_call(&self, page: u64, request_id: u64, answer: CallAnswer) {
         self.0.answer_call(page, request_id, answer);
+    }
+
+    fn take_own_record_asks(&self, _workspace_id: WorkspaceId, page: u64) -> Vec<OwnRecordAsk> {
+        self.0.take_own_record_asks(page)
+    }
+
+    fn answer_own_record(&self, page: u64, request_id: u64, answer: OwnRecordSigned) {
+        self.0.answer_own_record(page, request_id, answer);
     }
 
     fn calls_waker(&self) -> Option<Arc<tokio::sync::Notify>> {

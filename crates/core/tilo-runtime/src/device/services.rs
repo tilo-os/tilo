@@ -9898,6 +9898,13 @@ fn serve_key_sessions(
         .notices_through(Arc::new(AppNotices {
             workspaces: Arc::downgrade(workspaces),
         }));
+    // A member's page that shows their own desktop reads and writes their own shell record on
+    // their own devices: their signed calls are carried there from here, and nothing is kept.
+    key_sessions
+        .pages_served()
+        .own_records_through(Arc::new(super::own_records::MembersDevices {
+            workspaces: Arc::downgrade(workspaces),
+        }));
     Ok(())
 }
 

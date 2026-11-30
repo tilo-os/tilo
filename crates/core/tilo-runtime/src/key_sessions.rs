@@ -32,7 +32,7 @@ use crate::personal_devices::{PersonalDevices, Refusal, Whose};
 use collab_types::WorkspaceId;
 
 mod pages;
-pub use pages::{PagePresence, PageViews, Pages, PersonNotices, Present};
+pub use pages::{OwnRecords, PagePresence, PageViews, Pages, PersonNotices, Present};
 
 /// The most sessions one device keeps for its person's keys at once.
 const MAX_SESSIONS: usize = 256;

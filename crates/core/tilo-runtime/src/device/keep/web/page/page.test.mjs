@@ -3,7 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {ack2, blake3, browserNotices, hello, parseExact, serverNonce, signedAct} from './page.mjs';
+import {
+  ack2, blake3, browserNotices, hello, ownShellRecord, ownWorkspace, parseExact, serverNonce, signedAct,
+  signedOwnRecord,
+} from './page.mjs';
 
 const golden = JSON.parse(readFileSync(new URL('./handshake.json', import.meta.url), 'utf8'));
 const bytes = text => Uint8Array.from(text.match(/../g) ?? [], pair => parseInt(pair, 16));
@@ -44,6 +47,32 @@ test('an act goes signed as the server checks it', async () => {
     {invocation: call.signed.invocation, issuedAtNs: call.signed.issued_at_ns});
   assert.equal(hex(signedOver), message);
   assert.deepEqual(JSON.parse(JSON.stringify(made)), call);
+});
+
+test('a call on the own desktop goes signed as the person\'s devices check it, and nothing else does', async () => {
+  const {desktop, asked, message, call} = golden.signing.own_record;
+  const {cert} = parseExact(golden.cases[0].certified);
+  assert.equal(ownWorkspace(Uint8Array.from(cert.user_public_key)), asked.workspace, 'the own workspace, derived from the root key');
+  assert.equal(ownShellRecord(desktop), asked.record, 'the shell\'s record of the person for the page\'s workspace');
+  let signedOver;
+  const sign = async digest => { signedOver = digest; return new Uint8Array(64).fill(4); };
+  const made = await signedOwnRecord({cert, sign}, desktop, asked,
+    {invocation: call.signed.invocation, issuedAtNs: call.signed.issued_at_ns});
+  assert.equal(hex(signedOver), message);
+  assert.deepEqual(JSON.parse(JSON.stringify(made)), call);
+
+  signedOver = null;
+  const elsewhere = '0f1e2d3c-4b5a-4978-8695-a4b3c2d1e0f9';
+  for (const [what, page, other] of [
+    ['another person\'s workspace', desktop, {...asked, workspace: elsewhere}],
+    ['another record of theirs', desktop, {...asked, record: `derived:context.${desktop}@derived:tl.so.tilo.notes@tab:0000000000000000`}],
+    ['another workspace\'s desktop', desktop, {...asked, record: ownShellRecord(elsewhere)}],
+    ['the same record from another workspace\'s page', elsewhere, asked],
+    ['another call on the record', desktop, {...asked, action: 'act'}],
+  ]) {
+    await assert.rejects(() => signedOwnRecord({cert, sign}, page, other), /signs only/, what);
+  }
+  assert.equal(signedOver, null, 'nothing else was signed');
 });
 
 test('the page never says what the entry page says', () => {

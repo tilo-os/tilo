@@ -138,6 +138,61 @@ fn signing() -> serde_json::Value {
         "act": act,
         "message": hex::encode(message),
         "call": call,
+        "own_record": own_record(&signer),
+    })
+}
+
+/// A read of the shell record `signer`'s person keeps for the page's workspace, as the page's
+/// script signs it when the device showing the page asks: the workspace and the record the
+/// person's devices derive, and the call they check, with the message its key signs.
+fn own_record(signer: &DeviceCert) -> serde_json::Value {
+    use tilo_actions::remote::signed_invocation::{
+        InvocationStatement, SignedInvocation, argument_hash,
+    };
+    use tilo_actions::remote::{InvokeArgument, RemoteActionTarget, SignedCall};
+    let workspace = tilo_server_protocol::servers::person_workspace_id(&signer.user_public_key);
+    let record = collab_types::record_id::person_document_for_workspace(
+        &format!("tl.{}", tilo_app_id::apps::SHELL),
+        uuid::Uuid::parse_str(WORKSPACE).unwrap(),
+    );
+    let action = collab_types::ShellRecordCall::Read.action();
+    let target = RemoteActionTarget {
+        provider: tilo_app_id::apps::SHELL.into(),
+        address: tilo_actions::ActionAddress::new(&record, action),
+    };
+    assert!(
+        collab_types::shell_own_record_call(&target).is_some(),
+        "the call is one on the person's own shell record"
+    );
+    let statement = InvocationStatement {
+        workspace: workspace.clone(),
+        invocation: tilo_actions::InvocationId(uuid::Uuid::from_u128(
+            0x89ab_cdef_0123_4567_89ab_cdef_0123_4567,
+        )),
+        target,
+        arguments: argument_hash(&InvokeArgument::None),
+        on_behalf_of: None,
+        issued_at_ns: 1_763_600_001_000_000_000,
+        signer: signer.device_public_key,
+    };
+    let message = statement.signing_message();
+    let call = SignedCall {
+        signed: SignedInvocation::new(statement, [4; 64], postcard::to_allocvec(signer).unwrap()),
+        argument: Some(InvokeArgument::None),
+        allowed: None,
+        salt: None,
+    };
+    serde_json::json!({
+        "desktop": WORKSPACE,
+        "asked": tilo_server_protocol::page::OwnRecordAsk {
+            request_id: 3,
+            workspace,
+            record,
+            action: action.to_owned(),
+            argument: InvokeArgument::None,
+        },
+        "message": hex::encode(message),
+        "call": call,
     })
 }
 
@@ -170,12 +225,25 @@ struct Echo {
     /// The notifications the person's devices show, as the record of them holds them.
     notices: Mutex<Vec<PageNotice>>,
     answered_notices: Mutex<Vec<AnsweredNotice>>,
+    /// The calls on its person's own desktop the device asks the browser to sign, and what the
+    /// browser answered.
+    signs: Mutex<Vec<tilo_server_protocol::page::OwnRecordAsk>>,
+    signed: Mutex<Vec<(u64, u64, tilo_server_protocol::page::OwnRecordSigned)>>,
 }
 
 impl Echo {
     /// The view asks the browser for `request`, as a press in a call view does.
     fn ask_for_a_call(&self, request_id: u64, request: ui::native_media::Request) {
         self.calls.lock().unwrap().push((request_id, request));
+        self.waker.notify_waiters();
+        self.waker.notify_one();
+    }
+}
+
+impl Echo {
+    /// The device asks the browser to sign `asked`, as it does to read its person's desktop.
+    fn ask_to_sign(&self, asked: tilo_server_protocol::page::OwnRecordAsk) {
+        self.signs.lock().unwrap().push(asked);
         self.waker.notify_waiters();
         self.waker.notify_one();
     }
@@ -259,6 +327,23 @@ impl AppPages for Echo {
 
     fn calls_waker(&self) -> Option<std::sync::Arc<tokio::sync::Notify>> {
         Some(std::sync::Arc::clone(&self.waker))
+    }
+
+    fn take_own_record_asks(
+        &self,
+        _: WorkspaceId,
+        _: u64,
+    ) -> Vec<tilo_server_protocol::page::OwnRecordAsk> {
+        std::mem::take(&mut *self.signs.lock().unwrap())
+    }
+
+    fn answer_own_record(
+        &self,
+        page: u64,
+        request_id: u64,
+        answer: tilo_server_protocol::page::OwnRecordSigned,
+    ) {
+        self.signed.lock().unwrap().push((page, request_id, answer));
     }
 
     fn notices(&self, caller: &Caller, _: i64) -> Pending<Vec<PageNotice>> {
@@ -507,6 +592,76 @@ async fn a_pages_view_asks_the_browser_for_a_call_step_and_hears_its_answer() {
                 [(1, 7, CallAnswer::Answered(got))] if **got == snapshot
             ),
             "the step's own answer, as the browser gave it"
+        );
+        drop(browser);
+    };
+    tokio::join!(serving, browsing);
+}
+
+/// The device asks the browser that shows its person's desktop to sign a read of their own shell
+/// record: the page's stream carries the ask to the browser at once, and what the browser signed
+/// comes back to the device under the ask's number, as the browser gave it.
+#[tokio::test]
+async fn a_page_asks_its_browser_to_sign_a_call_on_its_persons_own_desktop() {
+    use tilo_server_protocol::page::OwnRecordSigned;
+
+    let pages = Echo::default();
+    let person = Caller::authenticated([1; 32], [2; 32]);
+    let browser_cert = cert(1, "Browser", DeviceCapabilities::member());
+    let (mut browser, served) = tokio::io::duplex(1 << 16);
+    let (recv, send) = tokio::io::split(served);
+    let address = PageAddress {
+        workspace: WORKSPACE.into(),
+        app: "desktop".into(),
+        show: None,
+    };
+    let serving = serve_pages(
+        &pages,
+        (&person, &browser_cert),
+        |_, _| async { Ok(true) },
+        recv,
+        send,
+    );
+    let golden: serde_json::Value =
+        serde_json::from_str(include_str!("handshake.json")).expect("the golden handshake");
+    let asked: tilo_server_protocol::page::OwnRecordAsk =
+        serde_json::from_value(golden["signing"]["own_record"]["asked"].clone()).unwrap();
+    let call: tilo_actions::remote::SignedCall =
+        serde_json::from_value(golden["signing"]["own_record"]["call"].clone()).unwrap();
+    let browsing = async {
+        ask(&mut browser, &PageAsk::Open(address)).await;
+        assert_eq!(answer(&mut browser).await, PageAnswer::Loading);
+        assert!(matches!(
+            answer(&mut browser).await,
+            PageAnswer::Shown { .. }
+        ));
+
+        pages.ask_to_sign(asked.clone());
+        assert_eq!(
+            answer(&mut browser).await,
+            PageAnswer::SignOwnRecord(asked.clone())
+        );
+        ask(
+            &mut browser,
+            &PageAsk::OwnRecordSigned {
+                request_id: asked.request_id,
+                answer: OwnRecordSigned::Signed(Box::new(call.clone())),
+            },
+        )
+        .await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while pages.signed.lock().unwrap().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the browser's signed call reached the device");
+        assert!(
+            matches!(
+                pages.signed.lock().unwrap().as_slice(),
+                [(1, 3, OwnRecordSigned::Signed(got))] if **got == call
+            ),
+            "the call as the browser signed it"
         );
         drop(browser);
     };

@@ -295,6 +295,28 @@ pub trait AppPages: Send + Sync {
         let _ = (page, request_id, answer);
     }
 
+    /// The calls on its person's own shell record the device asked the browser of `page` to
+    /// sign since they were last taken: the device carries each, signed, to that person's own
+    /// devices, which keep the record and decide the call by the signature alone.
+    fn take_own_record_asks(
+        &self,
+        workspace_id: WorkspaceId,
+        page: u64,
+    ) -> Vec<tilo_server_protocol::page::OwnRecordAsk> {
+        let _ = (workspace_id, page);
+        Vec::new()
+    }
+
+    /// What the browser of `page` answered to the ask `request_id`.
+    fn answer_own_record(
+        &self,
+        page: u64,
+        request_id: u64,
+        answer: tilo_server_protocol::page::OwnRecordSigned,
+    ) {
+        let _ = (page, request_id, answer);
+    }
+
     /// Woken when a page's view asks for a call step: what a page's stream selects on beside
     /// the person's asks, so the browser hears of a step at once.
     fn calls_waker(&self) -> Option<Arc<tokio::sync::Notify>> {

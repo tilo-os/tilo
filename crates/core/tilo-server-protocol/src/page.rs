@@ -149,6 +149,12 @@ pub enum PageAsk {
     /// The appearance the browser asks for: the page is drawn in the light or dark look `dark`
     /// names, as a window follows the system it runs on. Answered with the page whole.
     Appearance { dark: bool },
+    /// What the browser answered to the call [`PageAnswer::SignOwnRecord`] asked it to sign, by
+    /// the request id that ask carried.
+    OwnRecordSigned {
+        request_id: u64,
+        answer: OwnRecordSigned,
+    },
 }
 
 /// One pointer event a page sends into the window it shows, at `(x, y)` in the window's own
@@ -206,6 +212,37 @@ pub enum CallAnswer {
     /// The call as it stands after the step, in the vocabulary the view's call service reads.
     Answered(Box<tilo_actions::remote::native_media::Snapshot>),
     /// Why the step could not be taken, in the browser's own words.
+    Refused(String),
+}
+
+/// A call on the record the shell keeps for the page's person in their own workspace, for the
+/// page's workspace, which the device that shows the page asks their browser to sign. The
+/// person's record lives only on their own devices; the device showing the page carries the call
+/// there and keeps nothing, and those devices decide it by the person's signature alone. So the
+/// browser signs exactly this call and no other: one on that record, in the workspace its own
+/// root key derives, reading it or writing the changes the argument carries, under a fresh
+/// invocation id and issue time of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnRecordAsk {
+    /// The number the browser answers this ask by.
+    pub request_id: u64,
+    /// The person's own workspace, by its id: where their record is kept.
+    pub workspace: String,
+    /// The record, by its id: the shell's record of the person for the page's workspace.
+    pub record: String,
+    /// What the call does: `own-record.read` or `own-record.write`.
+    pub action: String,
+    /// What the call carries: nothing for a read, the changes for a write.
+    pub argument: tilo_actions::remote::InvokeArgument,
+}
+
+/// What the browser answered to an [`OwnRecordAsk`].
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OwnRecordSigned {
+    /// The call, signed by the browser's device key, with the argument it carries.
+    Signed(Box<tilo_actions::remote::SignedCall>),
+    /// Why the browser did not sign it, in its own words.
     Refused(String),
 }
 
@@ -281,6 +318,10 @@ pub enum PageAnswer {
     /// raises them as browser notifications while it is not in front, and takes away the ones
     /// that left the set — answered on a device of theirs, or run out.
     Notices(Vec<PageNotice>),
+    /// A call on the page person's own record of the shell, which the device showing the page
+    /// asks their browser to sign: the browser answers with [`PageAsk::OwnRecordSigned`] under
+    /// the ask's request id.
+    SignOwnRecord(OwnRecordAsk),
 }
 
 /// Why a page is not shown.
