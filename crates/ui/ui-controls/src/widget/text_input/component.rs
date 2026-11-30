@@ -147,7 +147,7 @@ impl Default for TextInputProps {
 
 /// The field of the item a bound value edits, as an action's text anchor names it: the field
 /// by its declared id, in the item it belongs to ([`TextInput::set_edits`]).
-fn written_at(value: &Bound<String>) -> Option<(String, String)> {
+pub(crate) fn written_at(value: &Bound<String>) -> Option<(String, String)> {
     let address = tilo_actions::ActionAddress::parse(value.identity.as_deref()?)?;
     let item = tilo_actions::logical_resource_id(&address.resource).into_owned();
     Some((address.action, item))

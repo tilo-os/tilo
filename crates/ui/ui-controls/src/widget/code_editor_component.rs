@@ -1,8 +1,9 @@
 //! [`CodeEditor`] as a described component.
 
-use tilo_ui_base::{component::Bound, component::Component, component::Described};
+use tilo_ui_base::{component::Bound, component::Component, component::Described, component::Value};
 
 use super::{CodeEditor, Language};
+use crate::widget::text_input::component::written_at;
 
 /// Code to read or write, with line numbers and its language's colouring.
 #[derive(Component)]
@@ -83,6 +84,15 @@ impl Described for CodeEditor {
         if let Some(zoom) = zoom {
             editor.set_zoom(zoom_factor(zoom));
         }
+        // Every edit is reported where the field it binds lives, so what the person types into
+        // the code reaches the app's own text rather than only the editor's drawing of it.
+        let edits = value.clone();
+        editor
+            .inner_mut()
+            .set_edits(written_at(&value));
+        editor
+            .inner_mut()
+            .set_on_change(move |text| edits.edited(Value::Text(text.to_owned())));
         editor
     }
 
@@ -101,6 +111,10 @@ impl Described for CodeEditor {
         if !self.inner.follows(&value.state) {
             self.inner.follow(&value.state);
         }
+        self.inner.set_edits(written_at(&value));
+        let edits = value.clone();
+        self.inner
+            .set_on_change(move |text| edits.edited(Value::Text(text.to_owned())));
         self.inner.set_gutter(gutter);
         self.inner
             .set_placeholder(placeholder.as_deref().unwrap_or_default());

@@ -6519,7 +6519,7 @@ impl TextInput {
 mod tests;
 
 mod caret;
-mod component;
+pub(crate) mod component;
 mod events;
 pub use component::TextInputProps;
 mod completion;

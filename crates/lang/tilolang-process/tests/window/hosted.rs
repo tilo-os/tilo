@@ -96,6 +96,8 @@ mod chat;
 mod api;
 #[path = "hosted/books.rs"]
 mod books;
+#[path = "hosted/code_editor.rs"]
+mod code_editor;
 #[path = "hosted/calculator.rs"]
 mod calculator;
 #[path = "hosted/counter.rs"]
