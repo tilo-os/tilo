@@ -579,15 +579,16 @@ fn a_control_that_runs_an_app_action_is_listed_and_pressed_by_what_it_does() {
 }
 
 /// A table's open seats, each with a Sit here button that runs the one `sit` action for its own
-/// seat.
+/// seat: what each does names its seat between the table and the action, as a window publishes
+/// a call given arguments of its own.
 fn seats_window(seats: usize) -> App {
-    let sit = format!("poker.Table{}sit", '\u{1f}');
     let mut row = crate::widget::Row::new();
     for seat in 0..seats {
+        let sit = format!("poker.Table{sep}{seat}{sep}sit", sep = '\u{1f}');
         let button = crate::widget::Button::new(&format!("sit-{seat}"), "Sit here");
         row = row.push(Box::new(tilo_ui_base::widget::Identified::new(
             Box::new(button),
-            sit.clone(),
+            sit,
         )));
     }
     let mut app = app_with_root(crate::State::new(), Box::new(row));
@@ -1123,4 +1124,32 @@ fn a_rust_apps_control_is_listed_and_pressed_by_its_widgets_key() {
         "the window finds the control by its key"
     );
     assert_eq!(pressed.get(), 1, "and the press reached it");
+}
+
+/// The one control a window offers twice — its bar's New note and the empty state presenting it,
+/// the same call under the same name — is listed once, and a press by what it does reaches it.
+#[test]
+fn the_same_control_offered_twice_is_listed_once() {
+    let new_note = format!("notes.Notebook{}new_note", '\u{1f}');
+    let pressed = Rc::new(Cell::new(0));
+    let mut column = crate::widget::Column::new();
+    for place in ["bar", "state"] {
+        let count = Rc::clone(&pressed);
+        let button = crate::widget::Button::new(&format!("new-note-{place}"), "New note")
+            .on_click(move || count.set(count.get() + 1));
+        column = column.push(Box::new(tilo_ui_base::widget::Identified::new(
+            Box::new(button),
+            new_note.clone(),
+        )));
+    }
+    let mut app = app_with_root(crate::State::new(), Box::new(column));
+    layout(&mut app);
+    let listed: Vec<_> = app
+        .window_controls()
+        .into_iter()
+        .filter(|control| control.identity.as_deref() == Some(new_note.as_str()))
+        .collect();
+    assert_eq!(listed.len(), 1, "one control, listed once: {listed:?}");
+    assert!(app.press_window_control(&new_note, TargetAction::Activate));
+    assert_eq!(pressed.get(), 1, "the press reached it");
 }

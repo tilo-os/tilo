@@ -143,6 +143,8 @@ impl MenuEntry {
         if let Some(address) = press.address() {
             self.item = self.item.for_action(address);
         }
+        // The area keeps the press beside the menu, so the row says what it does itself.
+        self.item = self.item.saying(press.said());
         self.press = press;
         self
     }

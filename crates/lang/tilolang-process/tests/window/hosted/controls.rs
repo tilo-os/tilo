@@ -1214,6 +1214,9 @@ fn a_sidebar_place_a_menu_command_and_a_row_are_pressed_by_their_keys_in_another
     assert_ne!(water, plumber, "each row says a key of its own");
     session.open_menu_of(&water);
     let complete = session.identity_starting("Complete");
+    // The command the view answers itself says what it does too, as every command of the menu.
+    let open_as_page = session.identity_starting("Open as page");
+    assert_ne!(open_as_page, complete);
     assert!(
         !session.chosen(&upcoming),
         "the window opens on another place"
@@ -1257,5 +1260,87 @@ fn a_sidebar_place_a_menu_command_and_a_row_are_pressed_by_their_keys_in_another
     assert!(
         session.chosen(&upcoming),
         "the pressed place is the chosen one"
+    );
+}
+
+/// The commands of a card's menu that run one action with another argument — Move to Todo,
+/// Move to Done — say apart what they do by that argument, and say the same after the window is
+/// opened again on the same workspace: what tells them apart is the status each moves to, never
+/// something of the session's.
+#[test]
+fn commands_of_one_action_say_apart_their_arguments_and_keep_them_after_a_restart() {
+    let _settled = ui::motion::testing::settled();
+    let storage = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("hosted-command-keys");
+    let _ = std::fs::remove_dir_all(&storage);
+    let moves = |session: &mut super::Session| {
+        let board = session
+            .window
+            .node_named("Board")
+            .expect("the window offers its board")
+            .0;
+        session
+            .window
+            .a11y_action(board, &ui::a11y::Action::Activate);
+        session.settle();
+        // The card offers its moves in its own menu, opened where a person opens it.
+        let Window::Harness(driver) = &mut session.window else {
+            panic!("the card is found where the driver draws it");
+        };
+        let card = driver
+            .inspection()
+            .root
+            .nodes()
+            .iter()
+            .find(|node| {
+                node.widget == "ListRow"
+                    && node
+                        .semantics
+                        .as_ref()
+                        .is_some_and(|access| access.answers_to("Water the plants"))
+            })
+            .map(|node| node.rect)
+            .expect("the board shows the card");
+        session
+            .window
+            .right_click_at(card[0] + card[2] / 2.0, card[1] + card[3] / 2.0);
+        session.settle();
+        (
+            session.identity_starting("Move to Todo"),
+            session.identity_starting("Move to Done"),
+        )
+    };
+    let first = {
+        let mut session =
+            super::Session::in_store(super::TASKS, "ada", &storage, Window::in_harness);
+        session.settle();
+        let new_task = session.identity_named("New task");
+        let answered = session.invoke_doing(
+            &new_task,
+            &serde_json::json!({ "title": "Water the plants", "due": today() }),
+        );
+        assert!(
+            matches!(
+                answered,
+                ui::tilo_actions::InvocationUpdate::Succeeded { .. }
+            ),
+            "the API made the task: {answered:?}"
+        );
+        session.settle();
+        moves(&mut session)
+    };
+    let (backlog, done) = &first;
+    assert_ne!(backlog, done, "each command says what it moves the task to");
+    for said in [backlog, done] {
+        assert!(
+            said.ends_with("\u{1f}set_status"),
+            "each still ends at the action it runs: {said:?}"
+        );
+    }
+    let mut again = super::Session::in_store(super::TASKS, "ada", &storage, Window::in_harness);
+    again.settle();
+    assert_eq!(
+        moves(&mut again),
+        first,
+        "and says the same after a restart"
     );
 }

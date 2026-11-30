@@ -100,6 +100,10 @@ pub enum MenuItem {
         /// What a press of the row does, when the view bound it: the action runs through the
         /// menu's ownership, as a control's own press does.
         press: tilo_ui_base::widget::Press,
+        /// What the row's press says it does, when a menu area keeps the press beside the menu
+        /// rather than on the row ([`MenuItem::saying`]): a row the view answers itself still says
+        /// its key.
+        said: Option<String>,
         /// It marks a state rather than running a command: the workspace in front, a value the
         /// menu lists. It is drawn with its check and takes no press — nothing arms under the
         /// pointer, no key stops on it, and choosing it runs nothing.
@@ -151,6 +155,7 @@ impl MenuItem {
             asks_first: false,
             address: None,
             press: tilo_ui_base::widget::Press::default(),
+            said: None,
             mark: false,
         }
     }
@@ -336,6 +341,19 @@ impl MenuItem {
         self
     }
 
+    /// Say what the press choosing the row runs says it does (`said`, [`Press::said`]), where
+    /// the press itself stays with the area that holds the menu: a row the view answers itself
+    /// says its key as a row bound to an action says that action.
+    ///
+    /// [`Press::said`]: tilo_ui_base::widget::Press::said
+    #[must_use]
+    pub fn saying(mut self, identity: Option<String>) -> Self {
+        if let MenuItem::Action { said, .. } = &mut self {
+            *said = identity;
+        }
+        self
+    }
+
     /// Say that choosing the row presses what the view bound to it (`press`): the row runs the
     /// action itself, through the menu's ownership.
     #[must_use]
@@ -365,8 +383,14 @@ impl MenuItem {
     #[must_use]
     pub fn identity(&self) -> Option<String> {
         match self {
-            MenuItem::Action { address, press, .. } => press
+            MenuItem::Action {
+                address,
+                press,
+                said,
+                ..
+            } => press
                 .said()
+                .or_else(|| said.clone())
                 .or_else(|| address.as_ref().map(tilo_actions::ActionAddress::encode)),
             MenuItem::Separator | MenuItem::Caption(_) | MenuItem::Emoji(_) => None,
         }

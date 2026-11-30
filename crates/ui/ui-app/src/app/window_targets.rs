@@ -174,13 +174,26 @@ impl App {
                 continue;
             }
             // Every control the window draws is one to name, however many run one action: a
-            // table's six Sit here buttons each seat someone in another seat, a composer's field
-            // sends on Enter and its Send button on a press, and a person, a screen reader and an
-            // agent each reach the one they mean. A press by what it does reaches the first.
+            // table's six Sit here buttons each seat someone in another seat (each says its seat
+            // in what it does), a composer's field sends on Enter and its Send button on a press,
+            // and a person, a screen reader and an agent each reach the one they mean. The same
+            // control offered twice — the bar's primary and the empty state presenting it, one
+            // call under one name and role — is one control: it is listed once, where the window
+            // reads it first.
             let role = format!("{:?}", described.role());
+            let name = name.unwrap_or_default();
+            if let Some(identity) = identity
+                && targets.iter().any(|known: &WindowTarget| {
+                    known.identity.as_deref() == Some(identity)
+                        && known.role == role
+                        && known.name == name
+                })
+            {
+                continue;
+            }
             targets.push(WindowTarget {
                 role,
-                name: name.unwrap_or_default().to_owned(),
+                name: name.to_owned(),
                 identity: identity.map(str::to_owned),
                 rect: [bounds.x0, bounds.y0, bounds.x1, bounds.y1],
                 actions,

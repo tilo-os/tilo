@@ -1179,20 +1179,14 @@ impl Source for NodeSource<'_> {
             self.reconciler
                 .adapter()
                 .note_app_invoked(&self.node.key, name, handed);
-            // The key of a control the view answers itself, said on its own event too: a widget
-            // that draws this node as a part of its own (a sidebar's place, a menu's command)
-            // says it where it draws it. A press that runs an action says that action, as the
-            // binding or the address the window names for it already does; and an action the
-            // control offers by a prop (`actions`) is no event of the node's own.
+            // What the control does, said on its own event too: a widget that draws this node as a
+            // part of its own (a sidebar's place, a menu's command) says it where it draws it. An
+            // action the control offers by a prop (`actions`) is no event of the node's own, and
+            // the node's identity is not what it does.
             let identity = self
                 .description
                 .event(name)
-                .and_then(|_| self.reconciler.adapter().identity_of(self.node))
-                .filter(|identity| {
-                    identity
-                        .strip_prefix(VIEW_CONTROL)
-                        .is_some_and(|key| key.starts_with(tilo_actions::KEY_SEP))
-                });
+                .and_then(|_| self.reconciler.adapter().identity_of(self.node));
             let intent = Intent::new(&self.reconciler.adapter().fired, &self.node.key, name)
                 .pressing(press)
                 .identifying(identity);

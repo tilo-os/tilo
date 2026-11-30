@@ -516,7 +516,7 @@ pub(crate) fn invokes(
         .and_then(|pressed| super::press::call(host, &pressed));
     Some(wire::Invoked {
         resource: on?,
-        key: None,
+        key: aref.args.get(..given).and_then(call_key),
         action: published,
         press,
         whole,
@@ -548,6 +548,34 @@ fn invocation_record_action(aref: &crate::runtime::ActionRef) -> Option<wire::In
         press: None,
         whole: false,
     })
+}
+
+/// What tells this call apart from another of the same action on the same record: the arguments
+/// the view gives it after the record it acts on, where each is a value that names the same thing
+/// on every device and after every restart (a case, a number, a flag, a record by its own id), so
+/// "Move to Done" and "Move to Backlog" are two controls and each seat's Sit here its own. Words
+/// and other values a person types or a session holds are no part of the control's name; a call
+/// given one of them (or none of these) is told apart by nothing. The record a call acts on is
+/// its resource already.
+fn call_key(given: &[Value]) -> Option<String> {
+    fn part(value: &Value) -> Option<String> {
+        match value {
+            Value::Int(number) => Some(number.to_string()),
+            Value::Bool(flag) => Some(flag.to_string()),
+            Value::Enum(case) if case.fields.is_empty() => Some(case.variant.clone()),
+            Value::Ref(record) => record.target.item.clone(),
+            Value::Opt(Some(inner)) => part(inner),
+            Value::Opt(None) => Some("none".to_owned()),
+            _ => None,
+        }
+    }
+    let after = match given.first() {
+        Some(Value::Ref(_)) => given.get(1..)?,
+        _ => given,
+    };
+    let parts: Vec<String> = after.iter().map(part).collect::<Option<_>>()?;
+    let key = parts.join(",");
+    (!key.is_empty() && !key.chars().any(char::is_control)).then_some(key)
 }
 
 /// What tells an answer to an invocation apart from another on the same record: its resolution
