@@ -21092,6 +21092,7 @@ dependencies = [
  "tilo-desktop-model",
  "tilo-device-identity",
  "tilo-endpoint-reachability",
+ "tilo-failure",
  "tilo-fs",
  "tilo-fs-protocol",
  "tilo-identity",

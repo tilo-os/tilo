@@ -32,6 +32,7 @@ pub mod device;
 pub mod device_records;
 pub mod engine;
 pub mod entered;
+pub mod followed_reading;
 pub mod health;
 mod held_live;
 pub mod identity;

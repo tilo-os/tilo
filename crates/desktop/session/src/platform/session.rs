@@ -518,14 +518,14 @@ impl Session {
                 String::default()
             }
         };
-        let folders = crate::followed_resource::FollowedReading::follow(
+        let folders = tilo_session_client::followed_reading::FollowedReading::follow(
             &daemon,
             (&own_workspace, tilo_workspace_service::files::FOLDERS_APP),
             options.wake.handle(),
         );
         // The styles the device's installed packages offer, as its daemon publishes them: what
         // the person's switch lists, moving when a package is installed or taken away.
-        let styles = crate::followed_resource::FollowedReading::follow(
+        let styles = tilo_session_client::followed_reading::FollowedReading::follow(
             &daemon,
             (&own_workspace, tilo_workspace_service::styles::STYLES_APP),
             options.wake.handle(),
@@ -764,12 +764,12 @@ impl Session {
             }),
         ));
         if let Ok(link) = &daemon_link {
-            let turned = crate::followed_resource::FollowedReading::follow(
+            let turned = tilo_session_client::followed_reading::FollowedReading::follow(
                 &daemon,
                 (&own_workspace, tilo_live::link::TURNED_AWAY),
                 options.wake.handle(),
             );
-            let sessions = crate::followed_resource::FollowedReading::follow(
+            let sessions = tilo_session_client::followed_reading::FollowedReading::follow(
                 &daemon,
                 (&own_workspace, tilo_live::link::SESSIONS),
                 options.wake.handle(),

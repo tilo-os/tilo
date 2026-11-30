@@ -18,8 +18,8 @@ use tilo_session_core::desktop::navigation::ChromeEffect;
 use tilo_session_core::desktop::overlays::{Overlay, Overlays, Part, SwitcherScope};
 use tilo_session_core::desktop::state::DesktopHandle;
 
-use crate::followed_resource::FollowedReading as Followed;
 use crate::windows::{reaching, windows};
+use tilo_session_client::followed_reading::FollowedReading as Followed;
 
 /// What the device's lists are made from ([`DeviceLists::lists_key`]), one entry per resource: the
 /// windows, the tray, the agents and the styles. An entry that moved is a reading that moved.

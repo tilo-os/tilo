@@ -31,7 +31,7 @@ use tilo_live::link::Opening;
 use tilo_live::link_call::Call;
 use tilo_lock::MutexRecover as _;
 
-use crate::followed_resource::FollowedReading;
+use tilo_session_client::followed_reading::FollowedReading;
 
 mod own_devices;
 pub(crate) use own_devices::{Lane, OwnDevices};
