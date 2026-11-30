@@ -1131,6 +1131,12 @@ impl ActionProvider for Account {
         caller: &Caller,
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
+        if let Err(error) = not_an_app(caller) {
+            return Pending::ready(Ok(InvocationReceipt {
+                invocation: request.invocation,
+                status: ReceiptStatus::Rejected { error },
+            }));
+        }
         let (done, answer) = pending();
         let account = self.clone();
         let caller = caller.clone();
@@ -1378,6 +1384,23 @@ impl Certifying {
             update => update,
         };
         InvocationState::new(id, update)
+    }
+}
+
+/// Whether `caller` may reach the account at all. It answers as the person's own key, never as
+/// its caller: an app the device launched, by itself or for the holder of its connection,
+/// reaches none of it, or it would list, make and delete their workspaces and mint keys to them.
+///
+/// # Errors
+/// [`ActionCallError::Refused`], saying whose the account is, for such an app.
+fn not_an_app(caller: &Caller) -> Result<(), ActionCallError> {
+    match caller.launched_app() {
+        Some(app) => Err(ActionCallError::Refused {
+            reason: format!(
+                "{app} is an app: the person's account is theirs and their own programs' alone"
+            ),
+        }),
+        None => Ok(()),
     }
 }
 
