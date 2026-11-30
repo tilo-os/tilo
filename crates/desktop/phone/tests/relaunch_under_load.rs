@@ -22,8 +22,9 @@ use std::time::{Duration, Instant};
 
 /// How long a relaunch may take before it hands the window its connection: a start that waits on
 /// a lock, a retry or the part that ended shows here. Opening the copies the part kept has its own
-/// budget with the workspaces; this holds the launch to no more than a whole start.
-const UP_WITHIN: Duration = Duration::from_secs(5);
+/// budget with the workspaces; this holds the launch to no more than a whole start. A debug build
+/// under this load hands it over in about two seconds.
+const UP_WITHIN: Duration = Duration::from_secs(3);
 
 #[test]
 fn a_phone_launched_again_starts_its_persons_part_at_once_under_load() {

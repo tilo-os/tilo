@@ -157,6 +157,7 @@ async fn a_record_a_part_wrote_is_there_after_it_ends_without_a_save() {
 struct Measured {
     _dir: tempfile::TempDir,
     key: ed25519_dalek::SigningKey,
+    cert: tilo_user_identity::DeviceCert,
     server: super::fixtures::TestHost,
     workspace: String,
     records: usize,
@@ -199,6 +200,7 @@ impl Measured {
         Self {
             _dir: dir,
             key,
+            cert,
             server,
             workspace,
             records: 0,
@@ -383,3 +385,125 @@ async fn a_write_takes_its_cpu_budget_at_ten_thousand_records() {
     measured.server.shutdown().await;
     assert!(over.is_empty(), "a write takes its CPU budget: {over:?}");
 }
+
+/// What a start of a host holding `workspaces` workspaces of `records` records of 1 KB each
+/// costs, after a clean stop or after the part was killed: the CPU time the process spent until
+/// every workspace is served, and the time the first read of one record took after it.
+#[cfg(feature = "device-keys")]
+async fn start_cost(
+    workspaces: usize,
+    records: usize,
+    killed: bool,
+) -> (std::time::Duration, std::time::Duration) {
+    let mut measured = Measured::new().await;
+    let mut held = vec![measured.workspace.clone()];
+    for n in 1..workspaces {
+        held.push(
+            measured
+                .server
+                .workspaces()
+                .create(&format!("Studio {n}"))
+                .await
+                .expect("the workspace is made")
+                .workspace,
+        );
+    }
+    for workspace in &held {
+        measured.workspace.clone_from(workspace);
+        measured.records = 0;
+        measured.fill(records, 1024).await;
+        let _ = measured.cost(5).await;
+    }
+    let Measured {
+        _dir: dir,
+        key,
+        cert,
+        server,
+        ..
+    } = measured;
+    if killed {
+        drop(server);
+    } else {
+        server.shutdown().await;
+    }
+    let worked = tilo_test_env::process_cpu_time();
+    let reopened = test_host(dir.path(), &key, &cert).await;
+    for workspace in &held {
+        reopened
+            .workspaces()
+            .workspace(workspace)
+            .await
+            .expect("the workspace is served");
+    }
+    let start = tilo_test_env::process_cpu_time().saturating_sub(worked);
+    let read = std::time::Instant::now();
+    reopened
+        .workspaces()
+        .resource_document(&held[0], "so.tilo.bulk", &format!("r{}", records / 2))
+        .await
+        .expect("the record reads")
+        .expect("the workspace holds the record");
+    let first_read = read.elapsed();
+    reopened.shutdown().await;
+    (start, first_read)
+}
+
+/// A host starts with a workspace of 10,000 records within its CPU budget, after a clean stop
+/// and after the part was killed, and reads one of its records the first time within 5 ms: a
+/// start reads what the workspace keeps beside its records and opens none of them. The budget is
+/// what a start takes now with room to spare (about half a second), lowered as a start costs
+/// less. Built optimised, as a host runs: `t test workspace-write-cost`.
+#[cfg(feature = "device-keys")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "measured in an optimised build, by the workspace-write-cost check"]
+async fn a_start_takes_its_cpu_budget_at_ten_thousand_records() {
+    let start_budget = std::time::Duration::from_millis(TEN_THOUSAND_RECORDS_BUDGET_MS);
+    let read_budget = std::time::Duration::from_millis(5);
+    let mut over = Vec::new();
+    for killed in [false, true] {
+        let (start, first_read) = start_cost(1, 10_000, killed).await;
+        let stop = if killed {
+            "the part was killed"
+        } else {
+            "a clean stop"
+        };
+        eprintln!(
+            "10,000 records, after {stop}: a start takes {start:?} of CPU, the first read \
+             {first_read:?}"
+        );
+        if start > start_budget || first_read > read_budget {
+            over.push(format!(
+                "after {stop}: a start takes {start:?} of CPU, the first read {first_read:?}"
+            ));
+        }
+    }
+    assert!(
+        over.is_empty(),
+        "a start takes at most {start_budget:?} of CPU and a first read {read_budget:?}: {over:?}"
+    );
+}
+
+/// A host keeping seven workspaces of 300 records each starts within its CPU budget: what a start
+/// costs a workspace it opens, apart from the records the workspace holds. The budget is what a
+/// start takes now with room to spare (about two seconds, most of it reading each workspace's
+/// apps and their releases), lowered as a start costs less. Built optimised, as a host runs:
+/// `t test workspace-write-cost`.
+#[cfg(feature = "device-keys")]
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "measured in an optimised build, by the workspace-write-cost check"]
+async fn a_start_of_seven_workspaces_takes_its_cpu_budget() {
+    let budget = std::time::Duration::from_millis(SEVEN_WORKSPACES_BUDGET_MS);
+    let (start, _) = start_cost(7, 300, false).await;
+    eprintln!("seven workspaces of 300 records: a start takes {start:?} of CPU");
+    assert!(
+        start <= budget,
+        "a start with seven workspaces takes at most {budget:?} of CPU, not {start:?}"
+    );
+}
+
+/// What a start with one workspace of 10,000 records may take, in milliseconds of CPU.
+#[cfg(feature = "device-keys")]
+const TEN_THOUSAND_RECORDS_BUDGET_MS: u64 = 1_000;
+/// What a start with seven workspaces may take, in milliseconds of CPU.
+#[cfg(feature = "device-keys")]
+const SEVEN_WORKSPACES_BUDGET_MS: u64 = 3_000;
