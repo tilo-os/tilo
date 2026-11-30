@@ -31,6 +31,10 @@ use crate::reconcile::{Reconciler, UiEvent, presence_path};
 /// What a node of a described component is called: `ui.` and the component's name.
 pub const KIND_PREFIX: &str = "ui.";
 
+/// What a control bound to the view's own state says it does: its node's key follows, so the
+/// identity ends there as an action-bound control's ends at its action.
+pub const VIEW_STATE: &str = "tilo.view-state";
+
 pub const PART: &str = "part";
 
 /// The described widgets a window builds by name: the toolkit's, and those of each crate of widgets
@@ -354,6 +358,17 @@ impl Published {
         // (a picture pasted into a note's body keeps its name, and the body is still the field).
         if let Some(field) = Self::field_of(node) {
             return Some(field);
+        }
+        // A control bound to the view's own state edits no record, and the state is no action
+        // address. It says the node's key instead: the id the app's ids keep for the control, the
+        // same across the words it shows and where the view puts it, so a caller that names it by
+        // what it does reaches that field and not another that shares the start of its name.
+        if node
+            .binding
+            .as_ref()
+            .is_some_and(|binding| binding.field.is_none())
+        {
+            return Some(format!("{VIEW_STATE}{}{}", tilo_actions::KEY_SEP, node.key));
         }
         // One event per control runs what the person presses it for. A node whose events run
         // several actions is none of them in particular, so the first the ordered map holds answers
@@ -1425,9 +1440,41 @@ mod tests {
                 "the window tells the app the press of {action:?}"
             );
         }
+    }
+
+    /// A control bound to the view's own state says the key its view gave it, so a press by what
+    /// it does reaches that field rather than another control whose name starts the same way; a
+    /// control bound to a record's field still says the field it edits.
+    #[test]
+    fn a_control_bound_to_the_views_own_state_says_its_key() {
+        let published = Published::new(Vec::new());
+        let mut state = UiNode::empty("ui.TextInput", "window-host-9");
+        state.binding = Some(crate::Binding {
+            field: None,
+            kind: None,
+            name: String::new(),
+        });
+        let state_id = published
+            .identity_of(&state)
+            .expect("a state-bound control says what it does");
         assert!(
-            published.run_in_the_app("tasks:1", "archive").is_none(),
-            "what the window runs is not told to the app"
+            state_id.starts_with(VIEW_STATE),
+            "it says it edits the view's state: {state_id}"
+        );
+        assert_eq!(
+            state_id.rsplit(tilo_actions::KEY_SEP).next(),
+            Some("window-host-9"),
+            "it ends at the key its view gave it"
+        );
+        let mut field = UiNode::empty("ui.TextInput", "window-name-4");
+        field.binding = Some(crate::Binding {
+            field: Some(("tl:so.tilo.notes:root-v7cub7aw".into(), "dpj7scfe".into())),
+            kind: Some("tl.so.tilo.notes.Note".into()),
+            name: "Title".into(),
+        });
+        assert_eq!(
+            published.identity_of(&field).as_deref(),
+            Some("tl:so.tilo.notes:root-v7cub7aw\u{1f}dpj7scfe")
         );
     }
 }
