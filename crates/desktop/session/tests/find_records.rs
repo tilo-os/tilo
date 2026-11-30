@@ -27,7 +27,7 @@ const SEEDED_TASK: &str = "Take the bins out";
 const NOTE_TITLE: &str = crate::common::NOTE_TITLE;
 
 #[test]
-fn the_persons_repl_finds_the_workspaces_tasks() {
+fn the_persons_repl_and_an_agent_of_theirs_find_the_workspaces_records() {
     let _settled = tilo_ui_base::motion::testing::settled();
     let root = private_home();
     let mut session = seeded_session(root.path());
@@ -48,22 +48,12 @@ fn the_persons_repl_finds_the_workspaces_tasks() {
         notes.contains(NOTE_TITLE),
         "the seeded note is found: {notes}"
     );
-}
 
-#[test]
-fn an_agents_run_at_the_api_finds_the_workspaces_tasks() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let root = private_home();
-    let mut session = seeded_session(root.path());
-    until(&mut session, "the bar's controls", |session| {
-        on_screen(session, "Notifications").is_some()
-    });
     let mut agent = Agent::admitted(&mut session, &root.path().join("agent.sock"));
-
     let (found, failed) = agent.run(&mut session, "find(tasks.Task)");
     assert!(!failed, "the agent's find ran: {found}");
     assert!(
         found.contains(SEEDED_TASK),
-        "the seeded tasks are found: {found}"
+        "the same task is found by the agent: {found}"
     );
 }

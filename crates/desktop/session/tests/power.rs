@@ -1522,170 +1522,110 @@ fn set_power_mode_ok(session: &mut Session, mode: &str) {
     );
 }
 
-/// While the daemon's `Profiles` read is held failing and `ActiveProfile`
-/// succeeds, `PowerBridge` records the active profile for policy without
-/// announcing a half state: `SystemService` keeps polling `System::power()`
-/// (and `set-power-mode` stays available), then switches to live with the full
-/// list once `Profiles` is released and the retry succeeds.
-#[test]
-fn a_failed_profiles_read_keeps_polling_until_retry_succeeds() {
-    use std::sync::atomic::Ordering;
-    use tilo_system_service::model::{Power, PowerMode};
-
-    let _home = tilo_test_env::TestHome::new().unwrap();
-    let bus = tilo_test_env::PrivateBus::start();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .thread_name("tilo-ppd-gated-profiles-test")
-        .enable_all()
-        .build()
-        .expect("runtime");
-
-    let _base_daemons = spawn_base_daemons_on_bus(&runtime, bus.address());
-    let daemon = spawn_gated_profiles_daemon(
-        &runtime,
-        bus.address(),
-        "power-saver",
-        &["performance", "balanced", "power-saver"],
-        true,
-        false,
-    );
-    let polled = Power {
-        modes: vec![PowerMode::Saver, PowerMode::Balanced],
-        mode: Some(PowerMode::Balanced),
-        ..Power::default()
-    };
-    let (link, fake_system, mut session) = session_on_bus(&runtime, bus.address(), polled);
-
-    // Wait for the initial half-answer prime while `Profiles` stays held failing.
-    until(&mut session, |_| {
-        daemon.profiles_attempts.load(Ordering::SeqCst) >= 1
-            && link.bridge().active_profile().as_deref() == Some("power-saver")
-    });
-    assert_eq!(link.bridge().profiles_moved(), 0);
-
-    wait_power(
-        &mut session,
-        "polled reading while Profiles fails",
-        |power| {
-            power["modes"] == serde_json::json!(["saver", "balanced"])
-                && power["mode"] == serde_json::json!("balanced")
-        },
-    );
-    let reads_before_action = fake_system.power_reads.load(Ordering::SeqCst);
-    assert!(reads_before_action >= 1);
-
-    set_power_mode_ok(&mut session, "saver");
-    wait_power(&mut session, "settled saver on polling path", |power| {
-        power["pending"] == serde_json::json!([]) && power["mode"] == serde_json::json!("saver")
-    });
-    assert!(fake_system.power_reads.load(Ordering::SeqCst) > reads_before_action);
-    assert_eq!(link.bridge().profiles_moved(), 0);
-
-    // Release `Profiles`: the next retry completes and SystemService goes live.
-    daemon.fail_profiles.store(false, Ordering::SeqCst);
-    wait_power(
-        &mut session,
-        "live full list after Profiles is released",
-        |power| {
-            power["modes"] == serde_json::json!(["performance", "balanced", "saver"])
-                && power["mode"] == serde_json::json!("saver")
-        },
-    );
-    let reads_once_live = fake_system.power_reads.load(Ordering::SeqCst);
-
-    set_power_mode_ok(&mut session, "performance");
-    wait_power(&mut session, "settled performance on live path", |power| {
-        power["pending"] == serde_json::json!([])
-            && power["mode"] == serde_json::json!("performance")
-    });
-    assert_eq!(
-        fake_system.power_reads.load(Ordering::SeqCst),
-        reads_once_live
-    );
+/// Which of the daemon's two power readings is held failing while the other answers.
+#[derive(Clone, Copy, PartialEq)]
+enum Gated {
+    /// `Profiles` fails and `ActiveProfile` succeeds: the bridge records the active profile for
+    /// policy without announcing a half state.
+    Profiles,
+    /// `ActiveProfile` fails and `Profiles` succeeds: the bridge does not announce the partial
+    /// list, so `SystemService` keeps its polled mode.
+    ActiveProfile,
 }
 
-/// While `ActiveProfile` is held failing and `Profiles` succeeds,
-/// `PowerBridge` does not announce the partial list, so `SystemService` keeps
-/// its polled mode until `ActiveProfile` is released and the retry completes.
+/// While one of the daemon's power readings is held failing, `PowerBridge` records what it can
+/// without announcing a half state: `SystemService` keeps polling `System::power()` (and
+/// `set-power-mode` stays available), then switches to live with the full list once the held read
+/// is released and the retry succeeds.
 #[test]
-fn a_failed_active_profile_read_keeps_polling_until_retry_succeeds() {
+fn a_failed_power_read_keeps_polling_until_retry_succeeds() {
     use std::sync::atomic::Ordering;
     use tilo_system_service::model::{Power, PowerMode};
 
-    let _home = tilo_test_env::TestHome::new().unwrap();
-    let bus = tilo_test_env::PrivateBus::start();
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .thread_name("tilo-ppd-gated-active-test")
-        .enable_all()
-        .build()
-        .expect("runtime");
+    for gated in [Gated::Profiles, Gated::ActiveProfile] {
+        let _home = tilo_test_env::TestHome::new().unwrap();
+        let bus = tilo_test_env::PrivateBus::start();
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("tilo-ppd-gated-test")
+            .enable_all()
+            .build()
+            .expect("runtime");
 
-    let _base_daemons = spawn_base_daemons_on_bus(&runtime, bus.address());
-    let daemon = spawn_gated_profiles_daemon(
-        &runtime,
-        bus.address(),
-        "power-saver",
-        &["performance", "balanced", "power-saver"],
-        false,
-        true,
-    );
-    let polled = Power {
-        modes: vec![PowerMode::Saver, PowerMode::Balanced],
-        mode: Some(PowerMode::Balanced),
-        ..Power::default()
-    };
-    let (link, fake_system, mut session) = session_on_bus(&runtime, bus.address(), polled);
+        let _base_daemons = spawn_base_daemons_on_bus(&runtime, bus.address());
+        let daemon = spawn_gated_profiles_daemon(
+            &runtime,
+            bus.address(),
+            "power-saver",
+            &["performance", "balanced", "power-saver"],
+            gated == Gated::Profiles,
+            gated == Gated::ActiveProfile,
+        );
+        let polled = Power {
+            modes: vec![PowerMode::Saver, PowerMode::Balanced],
+            mode: Some(PowerMode::Balanced),
+            ..Power::default()
+        };
+        let (link, fake_system, mut session) = session_on_bus(&runtime, bus.address(), polled);
 
-    // Waiting for the second attempt proves the first partial prime finished
-    // and scheduled a retry while `ActiveProfile` remained held failing.
-    until(&mut session, |_| {
-        daemon.active_attempts.load(Ordering::SeqCst) >= 2
-            && daemon.profiles_attempts.load(Ordering::SeqCst) >= 2
-    });
-    assert_eq!(link.bridge().profiles_moved(), 0);
-    assert_eq!(link.bridge().active_profile(), None);
+        // The first attempt while the read stays held failing: `Profiles` records the active
+        // profile it can read; `ActiveProfile` records no profile at all.
+        until(&mut session, |_| {
+            if gated == Gated::Profiles {
+                daemon.profiles_attempts.load(Ordering::SeqCst) >= 1
+                    && link.bridge().active_profile().as_deref() == Some("power-saver")
+            } else {
+                // Waiting for the second attempt proves the first partial prime finished and
+                // scheduled a retry while `ActiveProfile` remained held failing.
+                daemon.active_attempts.load(Ordering::SeqCst) >= 2
+                    && daemon.profiles_attempts.load(Ordering::SeqCst) >= 2
+            }
+        });
+        assert_eq!(link.bridge().profiles_moved(), 0);
+        if gated == Gated::ActiveProfile {
+            assert_eq!(link.bridge().active_profile(), None);
+        }
 
-    wait_power(
-        &mut session,
-        "polled mode stays intact while ActiveProfile fails",
-        |power| {
+        wait_power(&mut session, "polled reading while a read fails", |power| {
             power["modes"] == serde_json::json!(["saver", "balanced"])
                 && power["mode"] == serde_json::json!("balanced")
-        },
-    );
-    let reads_before_action = fake_system.power_reads.load(Ordering::SeqCst);
-    assert!(reads_before_action >= 1);
+        });
+        let reads_before_action = fake_system.power_reads.load(Ordering::SeqCst);
+        assert!(reads_before_action >= 1);
 
-    set_power_mode_ok(&mut session, "saver");
-    wait_power(&mut session, "settled saver on polling path", |power| {
-        power["pending"] == serde_json::json!([]) && power["mode"] == serde_json::json!("saver")
-    });
-    assert!(fake_system.power_reads.load(Ordering::SeqCst) > reads_before_action);
-    assert_eq!(link.bridge().profiles_moved(), 0);
+        set_power_mode_ok(&mut session, "saver");
+        wait_power(&mut session, "settled saver on polling path", |power| {
+            power["pending"] == serde_json::json!([]) && power["mode"] == serde_json::json!("saver")
+        });
+        assert!(fake_system.power_reads.load(Ordering::SeqCst) > reads_before_action);
+        assert_eq!(link.bridge().profiles_moved(), 0);
 
-    // Release `ActiveProfile`: the next retry completes and SystemService goes live.
-    daemon.fail_active.store(false, Ordering::SeqCst);
-    wait_power(
-        &mut session,
-        "live full list after ActiveProfile is released",
-        |power| {
-            power["modes"] == serde_json::json!(["performance", "balanced", "saver"])
-                && power["mode"] == serde_json::json!("saver")
-        },
-    );
-    let reads_once_live = fake_system.power_reads.load(Ordering::SeqCst);
+        // Release the held read: the next retry completes and SystemService goes live.
+        if gated == Gated::Profiles {
+            daemon.fail_profiles.store(false, Ordering::SeqCst);
+        } else {
+            daemon.fail_active.store(false, Ordering::SeqCst);
+        }
+        wait_power(
+            &mut session,
+            "live full list after the read is released",
+            |power| {
+                power["modes"] == serde_json::json!(["performance", "balanced", "saver"])
+                    && power["mode"] == serde_json::json!("saver")
+            },
+        );
+        let reads_once_live = fake_system.power_reads.load(Ordering::SeqCst);
 
-    set_power_mode_ok(&mut session, "performance");
-    wait_power(&mut session, "settled performance on live path", |power| {
-        power["pending"] == serde_json::json!([])
-            && power["mode"] == serde_json::json!("performance")
-    });
-    assert_eq!(
-        fake_system.power_reads.load(Ordering::SeqCst),
-        reads_once_live
-    );
+        set_power_mode_ok(&mut session, "performance");
+        wait_power(&mut session, "settled performance on live path", |power| {
+            power["pending"] == serde_json::json!([])
+                && power["mode"] == serde_json::json!("performance")
+        });
+        assert_eq!(
+            fake_system.power_reads.load(Ordering::SeqCst),
+            reads_once_live
+        );
+    }
 }
 
 /// A first login whose person was never made has no setup to go through and nobody to unlock as:

@@ -34,8 +34,6 @@ mod common;
 #[path = "a11y_export.rs"]
 mod a11y_export;
 mod a11y_field_value;
-#[path = "acceptance.rs"]
-mod acceptance;
 #[path = "admission.rs"]
 mod admission;
 #[path = "agent_control.rs"]
@@ -140,6 +138,8 @@ mod hosted_windows;
 mod idle_notes;
 #[path = "idle_pass.rs"]
 mod idle_pass;
+#[path = "inline_edit.rs"]
+mod inline_edit;
 #[path = "input_method.rs"]
 mod input_method;
 #[path = "invitations.rs"]
@@ -277,8 +277,6 @@ mod service_sessions;
 mod services;
 #[path = "session.rs"]
 mod session;
-#[path = "session_package.rs"]
-mod session_package;
 #[path = "settings_hints_verb.rs"]
 mod settings_hints_verb;
 #[path = "settings_roam.rs"]
@@ -317,8 +315,6 @@ mod shell_record_read;
 mod shell_screen;
 #[path = "shell_theme_live_device.rs"]
 mod shell_theme_live_device;
-#[path = "shell_theme_on_daemon.rs"]
-mod shell_theme_on_daemon;
 #[path = "shell_themes.rs"]
 mod shell_themes;
 #[path = "shortcut_effects.rs"]

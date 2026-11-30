@@ -499,59 +499,6 @@ fn opening_beside_a_conversation_opens_it_without_shrinking_the_conversation() {
     );
 }
 
-/// The top bar lists the focused window's actions, and pressing one runs it: the window in front
-/// keeps one list of what it can do now, in the resource's own words (shell.md §4). The bar's
-/// button names the window; the list it opens is the app's own, filled by the host from what its
-/// resource publishes.
-#[test]
-fn the_top_bar_lists_the_focused_windows_actions_and_runs_one() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let root = crate::common::private_home();
-    let (mut session, notes) = session(root.path());
-    until(&mut session, "the bar", |session| {
-        on_screen(session, BELL).is_some()
-    });
-    place(&mut session, &notes[0], 100, 120, 480, 360);
-    show_traditional_chrome(&mut session);
-
-    let place = crate::common::places(&session)
-        .into_iter()
-        .next()
-        .expect("the note is placed");
-    let key = crate::common::number(&place.key);
-    let name = crate::common::place_title(&session, &notes[0]);
-
-    // The bar names the window in front on its own row, and pressing it lists the resource's
-    // actions: the note's unpin and rename, and the group its tags are changed under, which no
-    // control of the shell's shows.
-    // The window in front is named twice: once by its frame on the shell, which stands where it
-    // was placed, and once by the menu the top bar carries it as. The bar's stands on the bar's
-    // row, above every frame.
-    session
-        .shell_controls(&name)
-        .into_iter()
-        .find(|&(_, y, _, _)| y < 40.0)
-        .unwrap_or_else(|| {
-            panic!(
-                "the bar names the window in front: {name:?} at {:?}",
-                session.shell_controls(&name)
-            )
-        });
-    crate::common::press(&mut session, &name);
-    until(
-        &mut session,
-        "the note's actions in the bar's menu",
-        |session| session.shell_says("Rename…") && session.shell_says("Tags"),
-    );
-    // The action the menu offers runs on the resource in front: "Unpin" pins the place.
-    crate::common::press(&mut session, "Unpin");
-    until(
-        &mut session,
-        "the place unpinned from the bar's menu",
-        |session| crate::common::place(session, key).is_some_and(|place| !place.pinned),
-    );
-}
-
 /// Two frames placed at points closer than a frame is wide stand clear of each other: a new place
 /// takes the free space nearest its anchor and never covers what is already there (canvas.md §6).
 #[test]

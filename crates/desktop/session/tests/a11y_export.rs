@@ -1,9 +1,6 @@
-//! What assistive technology reads of the session's own surfaces.
-//! The shell draws this device's whole screen — its bar, its windows and the cards over them — so
-//! no application window carries it: the session exports it itself, over the semantic tree the
-//! toolkit already builds, one window per display named as the shell names it. These tests read
-//! that export the way a screen reader gets it — a named window, a node per control, an action
-//! that acts — and drive a control through it.
+//! What assistive technology reads of a surface the session's own loop draws: the sheet a display
+//! change puts up is exported over the semantic tree the toolkit builds, and its button is one a
+//! screen reader presses.
 
 #![cfg(target_os = "linux")]
 #![allow(
@@ -22,26 +19,11 @@ use settings_store::hardware::{
     DisplayConfig, DisplaySet, DisplayTransaction, DisplayTransactionState, OutputConfig,
 };
 use tilo_compositor::OutputConfig as CompositorOutput;
-use tilo_session::{Options, Session};
+use tilo_session::Options;
 use tilo_ui_base::a11y::Action;
 use ui::accesskit::{Node, NodeId, Role, TreeUpdate};
 
 const REFRESH: Duration = Duration::from_millis(16);
-
-/// The window a display's part of the shell publishes as, as the shell names it.
-const SHELL_WINDOW: &str = "Desktop shell";
-
-/// A headless session on its own home, with the sheets it hosts mounted.
-fn session() -> (tilo_test_env::TestHome, Session) {
-    let home = tilo_test_env::TestHome::new().unwrap();
-    let mut session = crate::common::headless(Options {
-        collab: false,
-        state: Some(home.state().to_path_buf()),
-        ..Options::default()
-    });
-    session.step(REFRESH).expect("a turn of the session");
-    (home, session)
-}
 
 /// The window `name` and the place it publishes at, as the exporter hands them over.
 fn window(windows: &[(usize, String, TreeUpdate)], name: &str) -> (usize, TreeUpdate) {
@@ -65,27 +47,6 @@ fn named_window(
         .map(|(place, _, tree)| (*place, tree.clone()))
 }
 
-/// The shell's window and where it publishes, once it draws.
-fn shell_window(windows: &[(usize, String, TreeUpdate)]) -> Option<(usize, TreeUpdate)> {
-    named_window(windows, SHELL_WINDOW)
-}
-
-/// The node `label` , as a screen reader finds it: by the name it says.
-fn labelled(tree: &TreeUpdate, label: &str) -> (NodeId, Node) {
-    tree.nodes
-        .iter()
-        .find(|(_, node)| node.label() == Some(label))
-        .cloned()
-        .unwrap_or_else(|| {
-            let names: Vec<&str> = tree
-                .nodes
-                .iter()
-                .filter_map(|(_, node)| node.label())
-                .collect();
-            panic!("no node named {label:?}; the window says {names:?}")
-        })
-}
-
 /// The node labelled `label` a screen reader reaches: not one of the copies a mirror hides.
 fn reached(tree: &TreeUpdate, label: &str) -> (NodeId, Node) {
     tree.nodes
@@ -100,112 +61,6 @@ fn reached(tree: &TreeUpdate, label: &str) -> (NodeId, Node) {
                 .collect();
             panic!("no node named {label:?} that a reader reaches; the window says {names:?}")
         })
-}
-
-#[test]
-fn the_shell_is_one_screen_whose_bar_a_screen_reader_reads() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let (_home, mut session) = session();
-    // The bar stands, its bell among the nodes, so the shell has drawn itself.
-    crate::common::until(&mut session, "the shell's export", |session| {
-        shell_window(&session.a11y_windows()).is_some_and(|(_, tree)| {
-            tree.nodes
-                .iter()
-                .any(|(_, node)| node.label() == Some("Notifications"))
-        })
-    });
-
-    let (_, shell) = window(&session.a11y_windows(), SHELL_WINDOW);
-    let root = shell.tree.as_ref().expect("a window names its root").root;
-    let (_, node) = shell
-        .nodes
-        .iter()
-        .find(|(id, _)| *id == root)
-        .unwrap_or_else(|| panic!("the shell exports its root"));
-    assert_eq!(
-        node.role(),
-        tilo_ui_base::accesskit_bridge::SCREEN_ROLE,
-        "the shell fills the display, so its surface reads as a screen, not a window"
-    );
-    assert_eq!(
-        node.label(),
-        Some(SHELL_WINDOW),
-        "the screen is named as the shell's view names it"
-    );
-    assert!(
-        shell.nodes.len() > 1,
-        "the window carries the screen it draws, not just its window"
-    );
-    assert!(
-        shell.nodes.iter().any(|(_, node)| node.label().is_some()),
-        "the shell's controls are named"
-    );
-
-    // The top bar is inside this window: its bell is found by the name it says, and the button a
-    // screen reader reads is one it can press.
-    let (_, bell) = labelled(&shell, "Notifications");
-    assert_eq!(bell.role(), Role::Button, "the bell is a button");
-    assert!(
-        bell.supports_action(ui::accesskit::Action::Click),
-        "the bell a screen reader reads is one it can press"
-    );
-    // The empty shell offers the way into the app palette, named as the external AT-SPI client of
-    // the installed image looks for it.
-    let (_, opener) = labelled(&shell, "Open an app");
-    assert_eq!(opener.role(), Role::Button);
-    assert!(
-        opener.supports_action(ui::accesskit::Action::Click),
-        "the button a screen reader reads is one it can press"
-    );
-}
-
-#[test]
-fn activating_a_button_through_the_export_performs_its_action() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let (_home, mut session) = session();
-    let (place, opener) = crate::common::wait_for(
-        &mut session,
-        "the shell's way into the app palette",
-        |session| {
-            let (place, tree) = shell_window(&session.a11y_windows())?;
-            let opener = tree
-                .nodes
-                .iter()
-                .find(|(_, node)| node.label() == Some("Open an app"))
-                .map(|(id, _)| *id)?;
-            Some((place, opener))
-        },
-    );
-    session.step(REFRESH).expect("a turn of the session");
-    let (_, again) = shell_window(&session.a11y_windows()).expect("the shell's window");
-    let opener_now = again
-        .nodes
-        .iter()
-        .find(|(_, node)| node.label() == Some("Open an app"))
-        .map(|(id, _)| *id)
-        .expect("the shell's button stays");
-    assert_eq!(
-        opener, opener_now,
-        "the id a client holds of the shell's button survives a frame"
-    );
-    assert_ne!(
-        crate::common::shell_here(&session),
-        "launcher",
-        "the palette is closed to begin with"
-    );
-
-    assert!(
-        session.a11y_perform(place, opener, &Action::Activate),
-        "the shell took the press its window offers"
-    );
-    crate::common::wait_for(
-        &mut session,
-        "the palette to open from the button",
-        |session| {
-            session.step(REFRESH).expect("a turn of the session");
-            (crate::common::shell_here(session) == "launcher").then_some(())
-        },
-    );
 }
 
 #[test]

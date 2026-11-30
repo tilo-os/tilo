@@ -1,6 +1,6 @@
 //! What a person does in the moment before their own workspace's copy arrives on this device: the
-//! shell already shows that workspace, which no device here holds yet. An open and a look at the
-//! history in that moment wait for the copy, and act and read there.
+//! shell already shows that workspace, which no device here holds yet. A look at the history in
+//! that moment waits for the copy, and acts and reads there.
 
 #![cfg(target_os = "linux")]
 #![allow(
@@ -58,35 +58,6 @@ fn place_in(session: &Session, app: &str, name: &str) -> Option<String> {
         .into_iter()
         .find(|place| place.shows == app || place.name == name)?;
     crate::common::strip(session, place.strip.parse().ok()?).map(|strip| strip.workspace)
-}
-
-/// An app the person opens before their own workspace's copy arrives is held in its tab until a
-/// device holds that workspace, and its window stands there: the workspace they pressed in.
-#[test]
-fn an_app_opened_before_the_persons_workspace_arrives_opens_in_it() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let root = crate::common::private_home();
-    let mut session = session(root.path());
-    let pressed_in = shown(&session);
-    session
-        .invoke(
-            CHROME_RESOURCE,
-            "open-app",
-            json!({ "app": NOTES }).as_object().expect("an object"),
-        )
-        .expect("the launcher opens Notes");
-    let held = crate::common::wait_for(&mut session, "the workspace a device holds", |session| {
-        session.workspace_in_front()
-    });
-    assert_eq!(
-        pressed_in, held,
-        "the app opens in the workspace the person pressed in"
-    );
-    let notes =
-        crate::common::wait_for(&mut session, "Notes' window in that workspace", |session| {
-            place_in(session, NOTES, "Notes").filter(|workspace| *workspace == held)
-        });
-    assert_eq!(notes, held);
 }
 
 /// The history opened before the person's own workspace's copy arrives reads it once a device

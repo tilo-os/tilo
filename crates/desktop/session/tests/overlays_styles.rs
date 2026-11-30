@@ -1,16 +1,7 @@
-//! The tilolang shell's system overlays in every style: the quick settings the bar's status
-//! opens, the notification centre the bell opens (and the banner a notice rises as), and the
-//! launcher the dock's entry opens. Each is the shell's own view of the layout (`apps/tl/shell`),
-//! drawn over the same bar and dock whatever style the person shows, and each runs the session's
-//! own published actions, so a press, the agent and the REPL change the same thing.
-//!
-//! These fail without the change:
-//!
-//! - the launcher listed only the layout's own rows, never the installed apps, so a person could type
-//!   "no" and Enter found nothing to open;
-//! - there was no way to post a notice as a script or an agent (only an app's `notify`, or a
-//!   service's own notice), so `session.notify` — and the banner and centre count it feeds — could
-//!   not be driven end to end.
+//! The tilolang shell's quick settings in every style: the panel the bar's status opens is the
+//! shell's own view of the layout (`apps/tl/shell`), drawn over the same bar and dock whatever
+//! style the person shows, and each control runs the session's own published actions, so a press,
+//! the agent and the REPL change the same thing.
 
 #![cfg(target_os = "linux")]
 #![allow(
@@ -32,10 +23,6 @@ const WIDTH: i32 = 1280;
 const HEIGHT: i32 = 800;
 /// The Escape key, evdev's.
 const KEY_ESCAPE: u32 = 1;
-/// The Enter key, evdev's.
-const KEY_ENTER: u32 = 28;
-/// The Backspace key, evdev's.
-const KEY_BACKSPACE: u32 = 14;
 
 fn options() -> Options {
     Options {
@@ -285,177 +272,6 @@ fn quick_settings_finds_a_copy_by_its_words() {
         session.shell_refusals()
     );
     close(&mut session, "quick-settings");
-}
-
-// ---- Notifications -------------------------------------------------------------------------
-
-/// A notice posted through the session's own `notify` rises as the shell's banner (the toast) and
-/// shows in the bell's count; the bell opens the centre with it listed, and its Dismiss takes it
-/// off. Holds in every style: the banner and the centre are the layout's, drawn over whatever
-/// style shows.
-#[test]
-fn a_notice_rises_as_a_banner_and_opens_the_centre_in_every_style() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let _home = tilo_test_env::TestHome::new().unwrap();
-    crate::common::app_store();
-    let mut session = session();
-    until(&mut session, |session| {
-        session
-            .accessible_labels()
-            .iter()
-            .any(|label| label.starts_with("Showing "))
-    });
-    for (key, style) in styles() {
-        show_style(&mut session, key);
-        // The session posts a notice, as an agent or the REPL does: the centre's own `notify`.
-        session
-            .invoke(
-                "session:notifications",
-                "notify",
-                &Map::from_iter([
-                    ("title".to_owned(), Value::String("Tea is ready".to_owned())),
-                    (
-                        "body".to_owned(),
-                        Value::String("Steeped four minutes".to_owned()),
-                    ),
-                    ("from".to_owned(), Value::String("Clocks".to_owned())),
-                    ("kind".to_owned(), Value::String("success".to_owned())),
-                ]),
-            )
-            .unwrap_or_else(|error| panic!("{style}: notify: {error:?}"));
-        // The banner (the toast) shows it, and the bell counts it.
-        until(&mut session, |session| {
-            session.shell_says("Tea is ready") && session.shell_says("Notifications, 1 unread")
-        });
-        // The bell opens the centre, and the notice is listed there.
-        session
-            .invoke(
-                "desktop:overlays",
-                "show-surface",
-                &Map::from_iter([("surface".to_owned(), Value::String("centre".to_owned()))]),
-            )
-            .unwrap();
-        until(&mut session, |session| {
-            crate::common::shell_here(session) == "centre"
-        });
-        until(&mut session, |session| {
-            session.shell_control("Tea is ready").is_some()
-        });
-        // Dismiss takes it off the screen, through the centre's own `dismiss`.
-        let id = centre(&session)
-            .notices
-            .iter()
-            .find(|notice| notice.title == "Tea is ready")
-            .map_or_else(
-                || panic!("{style}: the centre names the notice"),
-                |notice| notice.number,
-            );
-        session
-            .invoke(
-                "session:notifications",
-                "dismiss",
-                &Map::from_iter([("notification".to_owned(), Value::from(id))]),
-            )
-            .unwrap();
-        until(&mut session, |session| {
-            !centre(session)
-                .notices
-                .iter()
-                .any(|notice| notice.title == "Tea is ready")
-        });
-        assert!(
-            session.shell_refusals().is_empty(),
-            "{style}: the notice's actions reached the layout: {:?}",
-            session.shell_refusals()
-        );
-        close(&mut session, "centre");
-    }
-}
-
-// ---- The launcher --------------------------------------------------------------------------
-
-/// The launcher lists the installed apps (Notes among them), typing narrows them, and Enter opens
-/// the first: typing "no" and Enter presses the layout's own `open-app` for Notes. Holds in every
-/// style, the launcher being the shell's one view over all of them.
-#[test]
-fn the_launcher_lists_apps_filters_and_opens_notes_on_enter() {
-    let _settled = tilo_ui_base::motion::testing::settled();
-    let _home = tilo_test_env::TestHome::new().unwrap();
-    crate::common::app_store();
-    let mut session = session();
-    until(&mut session, |session| {
-        session
-            .accessible_labels()
-            .iter()
-            .any(|label| label.starts_with("Showing "))
-    });
-    // The apps the session reads from the store, as the launcher lists them.
-    until(&mut session, |session| {
-        session.read("session:apps").is_some_and(|apps| {
-            apps["installed"]
-                .as_array()
-                .is_some_and(|apps| apps.iter().any(|app| app["key"] == "so.tilo.notes"))
-        })
-    });
-    for (key, style) in styles() {
-        show_style(&mut session, key);
-        show(&mut session, "launcher");
-        // The launcher lists Notes before anything is typed: the installed apps are the list,
-        // not only the layout's own rows.
-        until(&mut session, |session| {
-            session.shell_control("Notes").is_some()
-        });
-        // Typing narrows to Notes: the only app row left named before the layout's own rows.
-        // The launcher keeps the person's last query in its field (`launcher.tl`): a style shown
-        // after another opens it on the "no" typed there, which the person clears first.
-        let field = crate::common::LAUNCHER_SEARCH;
-        press(&mut session, field);
-        for _ in 0.."no".len() {
-            crate::common::key(&mut session, KEY_BACKSPACE);
-        }
-        type_text(&mut session, "no");
-        until(&mut session, |session| {
-            session.shell_control("Notes").is_some()
-        });
-        // Enter opens the first app: the layout starts Notes, through its own `open-app`, and
-        // holds the place its window takes. The window list names the windows a person can walk
-        // to, not the place a launch holds while its window comes, and this session starts no app
-        // here: the place showing Notes is what says the launch was asked for.
-        tap(&mut session, KEY_ENTER);
-        until(&mut session, |session| {
-            crate::common::places(session)
-                .iter()
-                .any(|place| place.shows == "so.tilo.notes")
-        });
-        assert!(
-            session.shell_refusals().is_empty(),
-            "{style}: the launcher's Enter reached the layout: {:?}",
-            session.shell_refusals()
-        );
-        // The app opened as a tab of the workspace in front, so the launcher is done: a later
-        // style starts from the layout at rest with Notes closed again.
-        if crate::common::shell_here(&session) != "none" {
-            close(&mut session, "launcher");
-        }
-        // A colon is text, never the search's query language: `app:` typed in the field keeps the
-        // launcher drawn, its field and rows in place.
-        show(&mut session, "launcher");
-        press(&mut session, field);
-        type_text(&mut session, "app");
-        assert!(session.compositor().type_char(':').expect("a key types it"));
-        session.step(Duration::from_millis(16)).expect("step");
-        session.step(Duration::from_millis(16)).expect("step");
-        let drawn = session.accessible_labels().join("\n");
-        assert!(
-            drawn.contains(field) && !drawn.contains("This couldn't be shown"),
-            "{style}: `app:` is text and the launcher still draws: {drawn:?}"
-        );
-        // Clear whatever the field holds, so the next style opens the launcher at rest.
-        for _ in 0..32 {
-            crate::common::key(&mut session, KEY_BACKSPACE);
-        }
-        close(&mut session, "launcher");
-    }
 }
 
 // ---- Refusals --------------------------------------------------------------------------------

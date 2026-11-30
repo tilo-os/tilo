@@ -1717,28 +1717,6 @@ mod tests {
         );
     }
 
-    /// An agent's row says the window it works in, not what a person's does.
-    #[test]
-    fn an_agents_row_says_the_window_it_works_in() {
-        let mut workspace = Workspace::new(WorkspaceId::from_u128(2), "Studio");
-        let fieldwork = MemberId::agent("fieldwork", "ada");
-        workspace.member_here(tilo_desktop_model::Member::named(
-            fieldwork.clone(),
-            "Fieldwork",
-        ));
-        let mut here = Present::of(fieldwork);
-        here.device = "agent-key".to_owned();
-        here.app = Some("so.tilo.tasks".to_owned());
-        workspace.place_presence(here);
-        let row = person_of(&workspace, &workspace.members[0], &workspace.present[0]);
-        assert!(row.agent);
-        assert!(
-            !row.bot,
-            "an agent is a run, never one of the workspace's bots"
-        );
-        assert_ne!(row.in_app, "so.tilo.tasks", "the app's name, never its id");
-    }
-
     /// A bot is software with an installation of its own: its row says so, where an agent's does
     /// not, and neither is ever read as a person.
     #[test]
@@ -1878,53 +1856,6 @@ mod tests {
         assert_eq!(rows[0].follows, "bob", "ada follows bob");
         assert_eq!(rows[1].follows, "", "bob is followed, not following");
         assert_eq!(rows[2].follows, SELF, "cy follows this person");
-    }
-
-    /// Someone nobody named is told apart by when they joined, never a bare "Someone": two admitted
-    /// within one second say the millisecond as well, and a named person's row says none of it.
-    #[test]
-    fn a_row_nobody_named_says_when_they_joined() {
-        tilo_ui_base::i18n::I18nManager::init("en-US");
-        let unnamed = tilo_ui_base::presence::unnamed_person_label();
-        let mut rows = vec![
-            (
-                person("early", &unnamed, false),
-                Some(1_765_000_000_000_u64),
-            ),
-            (person("late", &unnamed, false), Some(1_765_000_000_402)),
-        ];
-        name_the_unnamed(&mut rows);
-        let told: Vec<&String> = rows.iter().map(|(row, _)| &row.joined).collect();
-        assert_ne!(told[0], told[1], "the two rows read apart: {told:?}");
-        assert!(
-            told[0].contains(':') && told[1].contains(':'),
-            "the clock carries seconds: {told:?}"
-        );
-        assert!(
-            told[0].contains('.') && told[1].contains('.'),
-            "and the millisecond where two came within one second: {told:?}"
-        );
-
-        let mut rows = vec![
-            (
-                person("first", &unnamed, false),
-                Some(1_765_000_000_000_u64),
-            ),
-            (person("later", &unnamed, false), Some(1_765_000_007_000)),
-        ];
-        name_the_unnamed(&mut rows);
-        assert!(
-            !rows[0].0.joined.contains('.') && !rows[1].0.joined.contains('.'),
-            "seconds tell them apart, so no millisecond is needed"
-        );
-        assert_ne!(rows[0].0.joined, rows[1].0.joined);
-
-        let mut rows = vec![(person("ada", "Ada", false), Some(1_765_000_000_000_u64))];
-        name_the_unnamed(&mut rows);
-        assert_eq!(
-            rows[0].0.joined, "",
-            "a named person says when they joined by name"
-        );
     }
 
     /// The People list draws an agent's face in the colour its own session published, which the

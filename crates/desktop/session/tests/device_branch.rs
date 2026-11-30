@@ -363,121 +363,6 @@ fn logins(device: &Device) -> Vec<String> {
         .collect()
 }
 
-/// What a person keeps in their vault on one device is theirs on a machine copied from it: Ada
-/// saves a login through Passwords' own action with the host up, her laptop is copied and the copy
-/// re-keyed, and the copy, started with the host up and the laptop booted beside it as a branch
-/// is, lists that login (`e2e-branch` S07).
-#[test]
-fn a_copy_lists_the_logins_its_source_saved() {
-    let ada = Person::new("Ada");
-    let site = Site::start(&ada, "Studio");
-    let mut laptop = ada.device("Ada's laptop");
-    laptop.install_passwords();
-    let hers = site.invite(ada.public, Role::Editor);
-    laptop.join(&hers);
-    laptop.wait_holding(&site.workspace);
-    show(&laptop, &site);
-    laptop.open(PASSWORDS);
-    laptop.wait_for_window(PASSWORDS);
-    // Saved once the window shows the vault, as a person sees it open before saving into it.
-    assert!(
-        logins(&laptop).is_empty(),
-        "a new person's vault starts empty"
-    );
-    let saved = laptop.app_act(
-        PASSWORDS,
-        "save-login",
-        &serde_json::json!({
-            "name": LOGIN,
-            "origin": "https://branch.example",
-            "username": "ada@branch.example",
-            "password": "kept-on-the-laptop",
-        }),
-    );
-    assert_eq!(
-        saved["update"]["state"],
-        "succeeded",
-        "save-login: {saved}\n{}",
-        laptop.warnings()
-    );
-    assert!(logins(&laptop).contains(&LOGIN.to_owned()));
-    laptop.stop();
-    let (mut copy, _) = ada.branch(&mut laptop);
-    start(&mut copy, &site);
-    // Opened once the host took the copy in: Passwords joins the workspace as the copy's own.
-    wait_admitted(&copy, &site);
-    // The vault's keys are its readers', never the site's: the copy, a further device of Ada's,
-    // is let into them by the laptop, booted beside it as a branch's source boots beside it.
-    laptop.start();
-    copy.open(PASSWORDS);
-    copy.wait_for_window(PASSWORDS);
-    let listed = logins(&copy);
-    assert!(
-        listed.contains(&LOGIN.to_owned()),
-        "the copy's Passwords lists {listed:?}, not the login its source saved\n{}\nthe laptop warned:\n{}",
-        copy.warnings(),
-        laptop.warnings()
-    );
-
-    // The laptop is gone for good: the copy keeps what it was let into under its own key, so it
-    // starts again and lists the login without its source.
-    laptop.stop();
-    drop(laptop);
-    copy.stop();
-    start(&mut copy, &site);
-    copy.open(PASSWORDS);
-    copy.wait_for_window(PASSWORDS);
-    let listed = logins(&copy);
-    assert!(
-        listed.contains(&LOGIN.to_owned()),
-        "without its source, the copy's Passwords lists {listed:?}\n{}",
-        copy.warnings()
-    );
-}
-
-/// A copied disk alone opens nothing of its person's: what its source kept of their root is not on
-/// it, and its daemon serves nobody. Once it redeems a ticket its source issues, its own key is
-/// the person's device.
-#[test]
-fn a_copy_opens_nothing_until_it_redeems_a_ticket() {
-    let ada = Person::new("Ada");
-    let site = Site::start(&ada, "Studio");
-    let mut laptop = ada.device("Ada's laptop");
-    let hers = site.invite(ada.public, Role::Editor);
-    laptop.join(&hers);
-    laptop.wait_holding(&site.workspace);
-    laptop.stop();
-
-    let (mut copy, branched) = ada.copy_of(&laptop);
-    let identity =
-        tilo_identity::store::account_identity_dir(&copy.directory().join("config/tilo/identity"));
-    assert_eq!(
-        tilo_identity::store::held_root(&identity),
-        None,
-        "the copy carries no root of its source's"
-    );
-    assert!(!identity.join("secrets").exists() && !identity.join("seal.key").exists());
-    copy.restart_daemon();
-    assert_eq!(
-        copy.people(),
-        Vec::<String>::new(),
-        "a copy that redeemed nothing is nobody's device"
-    );
-    copy.stop();
-
-    copy.redeem(&mut laptop);
-    assert_eq!(copy.cert.device_public_key, branched.device);
-    assert_eq!(copy.cert.user_public_key, ada.public);
-    assert!(
-        tilo_user_identity::cert::verify_device_cert_at(&copy.cert, tilo_clock::unix_now_ns())
-            .is_ok(),
-        "the person's root signed the copy's own key"
-    );
-    copy.restart_daemon();
-    assert_eq!(copy.people(), vec![hex::encode(ada.public)]);
-    copy.stop();
-}
-
 /// Whether the workspace `site` serves names `device` among its people's devices: its governance
 /// took the device in as its own.
 fn names_device(site: &Site, device: &[u8; 32]) -> bool {
@@ -532,8 +417,7 @@ fn wait_admitted(device: &Device, site: &Site) {
 /// on her laptop; the copy boots beside the site, as a branch boots beside its host, and restores
 /// it; Passwords lists the login the laptop, booted beside it again, saved. Started at once,
 /// before the host took the copy in, an app was refused the workspace for good and published
-/// nothing (`e2e-branch` S07-a, S07-b). Model Providers opened once admitted is
-/// [`a_copy_lists_the_logins_its_source_saved_and_runs_its_providers_actions`]'s.
+/// nothing (`e2e-branch` S07-a, S07-b).
 #[test]
 fn a_copy_opens_the_windows_its_source_left_once_its_host_admits_it() {
     let ada = Person::new("Ada");

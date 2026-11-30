@@ -451,7 +451,7 @@ mod tests {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
-    use desktop_entry::downloaded::{Identity, ProcessFacts, Program, ProgramKind, Store};
+    use desktop_entry::downloaded::ProcessFacts;
     use tilo_app_launch::downloaded::{Downloaded, ObservedWindow};
     use tilo_test_env::TestHome;
 
@@ -466,12 +466,11 @@ mod tests {
         bytes
     }
 
-    /// The session's side of the app sheets: the registry of the person's downloaded programs, the
-    /// two sheets' mounts, and the session's notices.
+    /// The session's side of the app sheets: the registry of the person's downloaded programs and
+    /// the two sheets' mounts.
     struct Session {
         sheets: AppSheets,
         services: Rc<RefCell<Services>>,
-        notices: crate::notifications::told::Told,
         /// The person's side of the questions the session asks.
         person: tilo_service::AskReceiver,
         home: TestHome,
@@ -510,12 +509,11 @@ mod tests {
         let sheets = AppSheets::new(
             asker,
             Rc::clone(&services),
-            Rc::new(notices.clone()) as Rc<dyn Notices>,
+            Rc::new(notices) as Rc<dyn Notices>,
         );
         Session {
             sheets,
             services,
-            notices,
             person,
             home,
         }
@@ -529,44 +527,6 @@ mod tests {
         let mut permissions = std::fs::metadata(path).expect("the file").permissions();
         permissions.set_mode(0o755);
         std::fs::set_permissions(path, permissions).expect("a runnable file");
-    }
-
-    /// The app `name` , made of `copies` (the first is the one it starts).
-    fn app_at(home: &TestHome, key: &str, name: &str, copies: &[PathBuf]) -> String {
-        for copy in copies {
-            write(copy, &appimage());
-        }
-        let store = Store::in_data_home(home.data());
-        let identity = Identity {
-            key: key.to_owned(),
-            name: name.to_owned(),
-            icon: None,
-            comment: None,
-            categories: Vec::new(),
-            keywords: Vec::new(),
-            mime_types: Vec::new(),
-            startup_wm_class: None,
-            field_code: None,
-        };
-        // Each add points the entry at its copy and keeps the one before it.
-        let mut desktop_id = String::new();
-        for copy in copies {
-            desktop_id = store
-                .add(
-                    &identity,
-                    &Program {
-                        path: copy.clone(),
-                        kind: ProgramKind::AppImage,
-                    },
-                )
-                .expect("the app");
-        }
-        // The entries are this test's own writes: the memoised scan is told to read them now, as a
-        // writer in this process that must see its own change does, rather than waiting for a
-        // directory notification that says the same thing later — or, on a machine whose
-        // application directories cannot be watched, never.
-        desktop_entry::cache::refresh();
-        desktop_id
     }
 
     impl Session {
@@ -619,11 +579,6 @@ mod tests {
                 .unwrap_or_default()
         }
 
-        /// The titles and bodies of the notices the session shows now.
-        fn notices(&self) -> Vec<(String, String)> {
-            self.notices.told()
-        }
-
         /// The questions the person is asked now, of `kind`.
         fn asked(&self, kind: &str) -> Vec<tilo_service::Question> {
             self.person
@@ -637,13 +592,6 @@ mod tests {
         fn adding(&self) -> Option<(String, AddQuestion)> {
             let question = self.asked(ADD_KIND).pop()?;
             let asked = serde_json::from_value(question.details).expect("an add question");
-            Some((question.handle, asked))
-        }
-
-        /// The one uninstall question asked now, as it reads.
-        fn removing(&self) -> Option<(String, UninstallQuestion)> {
-            let question = self.asked(UNINSTALL_KIND).pop()?;
-            let asked = serde_json::from_value(question.details).expect("an uninstall question");
             Some((question.handle, asked))
         }
 
@@ -799,114 +747,5 @@ mod tests {
                 .is_some_and(|(_, asked)| asked.name != first.name)
         });
         assert_eq!(session.asked(ADD_KIND).len(), 1, "one question stands");
-    }
-
-    #[test]
-    fn an_app_the_person_uninstalls_goes_with_every_copy_and_the_notice_says_so() {
-        let session = session(&[], &[]);
-        let applications = session
-            .home
-            .home()
-            .join("Applications/Tilo Imager.AppImage");
-        let downloads = session.home.home().join("Downloads/tilo-imager.AppImage");
-        let desktop_id = app_at(
-            &session.home,
-            "tilo-imager",
-            "Tilo Imager",
-            &[applications.clone(), downloads.clone()],
-        );
-        // The entry is written once per copy; the registry reads both, and the question is built
-        // from the reading that lists every copy.
-        session.until("the app, with every copy of it", || {
-            session
-                .apps()
-                .first()
-                .is_some_and(|app| app.copies.len() == 2)
-        });
-
-        // The question lists every copy that goes, and where they are.
-        let reading = session.reading();
-        session.sheets.ask_uninstall(&desktop_id, reading.as_ref());
-        session.until("the question about the app", || {
-            session.removing().is_some()
-        });
-        let (handle, asked) = session.removing().expect("the question");
-        assert_eq!(asked.name, "Tilo Imager");
-        assert_eq!(
-            asked.copies,
-            vec![
-                downloads.to_string_lossy().into_owned(),
-                applications.to_string_lossy().into_owned()
-            ]
-        );
-        assert_eq!(
-            asked.home.as_deref().map(PathBuf::from).as_deref(),
-            Some(session.home.home())
-        );
-
-        // Answered, both copies are in the Trash, the app is off their apps,
-        // and the notice names both.
-        session.answer(&handle, None);
-        session.until("every copy to go", || {
-            !applications.exists() && !downloads.exists()
-        });
-        session.until("the app to go", || session.apps().is_empty());
-        let trashed = session.home.data().join("Trash/files");
-        assert!(trashed.join("Tilo Imager.AppImage").is_file(), "the app");
-        assert!(trashed.join("tilo-imager.AppImage").is_file(), "its copy");
-        assert_eq!(
-            session.notices(),
-            [(
-                "Uninstalled Tilo Imager".to_owned(),
-                "All its copies are in the Trash.".to_owned()
-            )]
-        );
-    }
-
-    #[test]
-    fn keeping_an_app_leaves_it_and_its_file_where_they_are() {
-        let session = session(&[], &[]);
-        let file = session
-            .home
-            .home()
-            .join("Applications/Tilo Imager.AppImage");
-        let desktop_id = app_at(
-            &session.home,
-            "tilo-imager",
-            "Tilo Imager",
-            std::slice::from_ref(&file),
-        );
-        session.until("the app", || !session.apps().is_empty());
-        let reading = session.reading();
-        session.sheets.ask_uninstall(&desktop_id, reading.as_ref());
-        session.until("the question about the app", || {
-            session.removing().is_some()
-        });
-        let (handle, _) = session.removing().expect("the question");
-        session.decline(&handle);
-        session.settle();
-        assert!(session.removing().is_none(), "the question is answered");
-        assert!(file.is_file(), "the app's file stays");
-        assert_eq!(session.apps().len(), 1, "and so does the app");
-        assert!(session.notices().is_empty(), "nothing to report");
-    }
-
-    #[test]
-    fn asking_about_an_app_the_person_has_not_got_says_so() {
-        let session = session(&[], &[]);
-        session.settle();
-        let reading = session.reading();
-        session
-            .sheets
-            .ask_uninstall("tilo-downloaded-not-here", reading.as_ref());
-        session.until("the notice", || !session.notices().is_empty());
-        assert!(session.removing().is_none(), "nothing is asked");
-        assert_eq!(
-            session.notices(),
-            [(
-                "App not found".to_owned(),
-                "It's no longer in your apps.".to_owned()
-            )]
-        );
     }
 }

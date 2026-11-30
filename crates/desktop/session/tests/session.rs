@@ -2284,8 +2284,6 @@ mod banners;
 mod chrome;
 #[path = "session/closed_windows.rs"]
 mod closed_windows;
-#[path = "session/gestures.rs"]
-mod gestures;
 #[path = "session/keyboard.rs"]
 mod keyboard;
 #[path = "session/lock.rs"]

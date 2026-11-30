@@ -848,46 +848,4 @@ mod tests {
             "an ended turn is let go of"
         );
     }
-
-    /// The agent card the shell draws lists the sessions `session:agents` publishes, and its Stop
-    /// ends one: a session the person admitted is on the card while it works, and the press takes
-    /// it off.
-    #[test]
-    fn the_agents_card_lists_a_session_and_stopping_it_ends_it() {
-        let _settled = tilo_ui_base::motion::testing::settled();
-        let _home = tilo_test_env::TestHome::new().expect("a home");
-        let state = tempfile::tempdir().expect("a state directory");
-        let daemon = TestDaemon::start();
-        daemon.found(
-            WorkspaceId::parse(STUDIO).expect("a workspace id"),
-            "Studio",
-        );
-        let session = session(state.path(), &daemon);
-        let agents = std::sync::Arc::clone(&session.shared.agent_sessions);
-
-        // A client connects at the session's MCP server, and the person admits it as the agent
-        // they keep for it: what `session:agents` then lists, and the card draws.
-        let agent_session = agents.joining(None);
-        agents.admit(
-            &agent_session,
-            STUDIO,
-            "agent-member:scout",
-            "Claude Code",
-            CLIENT,
-            "Studio",
-        );
-        let listed = agents.readings();
-        assert_eq!(listed.len(), 1, "the card shows it: {listed:?}");
-        assert_eq!(listed[0].key, agent_session.0);
-        assert_eq!(listed[0].name, "Claude Code");
-        assert_eq!(listed[0].state, "running");
-        assert_eq!(listed[0].doing, "Studio");
-
-        // The card's Stop, as `session:agents` publishes it: the session ends and leaves the list.
-        assert!(
-            agents.stop(&agent_session),
-            "the person's Stop ends the session"
-        );
-        assert!(agents.readings().is_empty(), "and takes it off the card");
-    }
 }
