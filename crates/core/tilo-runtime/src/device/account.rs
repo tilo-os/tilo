@@ -147,35 +147,67 @@ impl Account {
             return Err("your list of workspaces has not reached the server yet".to_owned());
         };
         list.answered_by(&self.server.device());
+        // One workspace asked for is the only one joined: its row is not joined after the
+        // membership of every other workspace the person has.
+        if let Some(only) = workspace {
+            list.workspaces.retain(|entry| entry.workspace == only);
+        }
         let member = member_record(person);
-        for index in 0..list.workspaces.len() {
-            let Some(entry) = list.workspaces.get(index) else {
-                continue;
-            };
-            let workspace_id = entry.workspace.clone();
-            let owner = entry.role.as_deref() == Some(OWNER_ROLE);
-            let record = |app: &str, record: &str| ResourceReadRequest {
-                workspace: workspace_id.clone(),
-                app: app.to_owned(),
-                record: record.to_owned(),
-                joined: false,
-                after: None,
-                wait_ms: None,
-                answer: tilo_actions::remote::ReadAnswer::Reading,
-            };
-            if let Ok(reading) = self.read_records(record(MEMBERSHIP_APP, &member)).await {
-                list.with_membership(&workspace_id, &reading);
-            }
-            if owner && let Ok(reading) = self.read_records(record(OWNERSHIP.0, OWNERSHIP.1)).await
-            {
-                list.with_ownership(&workspace_id, &reading);
+        // One wait for the whole list, not one wait per entry: the memberships are read side by
+        // side, then the ownership of the workspaces their person owns. Read one after another,
+        // a list of many workspaces took a round trip for each.
+        let addresses: Vec<String> = list
+            .workspaces
+            .iter()
+            .map(|entry| entry.workspace.clone())
+            .collect();
+        let memberships = futures::future::join_all(
+            addresses
+                .iter()
+                .map(|address| self.reading(address, MEMBERSHIP_APP, &member)),
+        )
+        .await;
+        for (address, reading) in addresses.iter().zip(&memberships) {
+            if let Some(reading) = reading {
+                list.with_membership(address, reading);
             }
         }
-        list.workspaces.retain(|entry| {
-            tilo_server_protocol::workspaces::labelled(&entry.labels, labels)
-                && workspace.is_none_or(|only| entry.workspace == only)
-        });
+        let ownerships = futures::future::join_all(
+            list.workspaces
+                .iter()
+                .filter(|entry| entry.role.as_deref() == Some(OWNER_ROLE))
+                .map(|entry| {
+                    let address = entry.workspace.clone();
+                    async move {
+                        let reading = self.reading(&address, OWNERSHIP.0, OWNERSHIP.1).await;
+                        (address, reading)
+                    }
+                }),
+        )
+        .await;
+        for (address, reading) in ownerships {
+            if let Some(reading) = &reading {
+                list.with_ownership(&address, reading);
+            }
+        }
+        list.workspaces
+            .retain(|entry| tilo_server_protocol::workspaces::labelled(&entry.labels, labels));
         Ok(list)
+    }
+
+    /// `workspace`'s host's reading of the record `record` of `app`, as a person's list joins
+    /// it: `None` where the server does not hold it, refused the caller, or did not answer.
+    async fn reading(&self, workspace: &str, app: &str, record: &str) -> Option<Value> {
+        let read = ResourceReadRequest {
+            workspace: workspace.to_owned(),
+            app: app.to_owned(),
+            record: record.to_owned(),
+            joined: false,
+            after: None,
+            wait_ms: None,
+            answer: tilo_actions::remote::ReadAnswer::Reading,
+        };
+        self.read_records(read).await.ok()
     }
 }
 

@@ -248,13 +248,8 @@ async fn a_key_lists_enters_and_acts_in_a_workspace_its_persons_device_hosts() {
     let key = session(&device, &agent).await;
 
     // The person's workspaces, as the host lists them to a key of theirs.
-    let listed = key
-        .person_workspaces(
-            &tilo_server_protocol::workspaces::WorkspaceLabels::new(),
-            None,
-        )
-        .await
-        .unwrap();
+    let labels = tilo_server_protocol::workspaces::WorkspaceLabels::new();
+    let listed = key.person_workspaces(&labels, None).await.unwrap();
     assert!(
         listed
             .workspaces
@@ -262,6 +257,21 @@ async fn a_key_lists_enters_and_acts_in_a_workspace_its_persons_device_hosts() {
             .any(|listed| listed.workspace == device.workspace),
         "the device lists the workspace it hosts: {listed:?}"
     );
+    // Asking for one workspace of theirs answers that row alone, the same one the whole list
+    // shows: the row read by itself is not joined after every other workspace's membership.
+    let one = key
+        .person_workspaces(&labels, Some(&device.workspace))
+        .await
+        .unwrap();
+    assert_eq!(
+        one.workspaces.first(),
+        listed
+            .workspaces
+            .iter()
+            .find(|listed| listed.workspace == device.workspace),
+        "one workspace read alone is the row the whole list reads: {one:?}"
+    );
+    assert_eq!(one.workspaces.len(), 1, "{one:?}");
 
     // It enters the workspace as every key enters one on any host.
     let workspace_id = key
