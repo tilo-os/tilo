@@ -26,7 +26,7 @@ public enum Words: String, CaseIterable, Sendable {
     case shareAdded = "share-added", shareNothing = "share-nothing", shareFailed = "share-failed", done
     case wayInMac = "way-in-mac", wayInPhone = "way-in-phone", pasteLink = "paste-link", scanCode = "scan-code"
     case codeNoLink = "code-no-link", cameraNotAllowed = "camera-not-allowed", pageStopped = "page-stopped"
-    case pageAway = "page-away", important
+    case pageAway = "page-away", important, toldWaits = "TOLD_WAITS"
 
     /// The sentence in English, with `{app}` where the app's own name goes and `{site}` where
     /// the site does.
@@ -89,6 +89,7 @@ public enum Words: String, CaseIterable, Sendable {
         case .pageStopped: "The page stopped while it loaded."
         case .pageAway: "This Tilo site keeps leaving {app} for another page."
         case .important: "Important"
+        case .toldWaits: "Something from your assistant waits for you"
         }
     }
 

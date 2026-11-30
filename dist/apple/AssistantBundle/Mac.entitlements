@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Tilo Assistant on the Mac: direct hardened-runtime build with official macOS personal data
+     permissions and Full Disk Access support so the assistant can deeply understand the person's
+     Mac context when authorized. -->
+<plist version="1.0"><dict>
+  <!-- The person's Tilo. -->
+  <key>com.apple.security.network.client</key><true/>
+  <!-- Dictation (microphone / audio input under hardened runtime). -->
+  <key>com.apple.security.device.audio-input</key><true/>
+  <!-- Official macOS personal-information TCC permissions under hardened runtime. -->
+  <key>com.apple.security.personal-information.addressbook</key><true/>
+  <key>com.apple.security.personal-information.calendars</key><true/>
+</dict></plist>

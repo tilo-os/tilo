@@ -34,6 +34,6 @@ final class WidgetSnapshotTests: XCTestCase {
     func testALiveActivityOpensTheConversationAtTheSite() throws {
         let turn = try XCTUnwrap(URL(string: "tilo-phone://turn?workspace=w&app=so.tilo.chat&record=r-1"))
         XCTAssertEqual(WidgetLink.turn(in: turn, origin: "https://tilo.sh")?.absoluteString, "https://tilo.sh/#/w/w/so.tilo.chat/r-1")
-        XCTAssertNil(WidgetLink.turn(try XCTUnwrap(URL(string: "https://tilo.sh")), origin: "https://tilo.sh"))
+        XCTAssertNil(WidgetLink.turn(in: try XCTUnwrap(URL(string: "https://tilo.sh")), origin: "https://tilo.sh"))
     }
 }

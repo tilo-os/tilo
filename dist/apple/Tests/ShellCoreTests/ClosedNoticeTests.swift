@@ -28,7 +28,7 @@ final class ClosedNoticeTests: XCTestCase {
         XCTAssertFalse(ClosedPush.isName(String(repeating: "z", count: 32)))
         // What the system is handed: the host's words under the push's own name, nothing sealed kept.
         let content = UNMutableNotificationContent()
-        content.userInfo = Sealing.push(named: name, saying: said, for: key)
+        content.userInfo = try Sealing.push(named: name, saying: said, for: key)
         let shown = ClosedPush.shown(content, opened: opened, named: name)
         XCTAssertEqual(shown.title, "Travel helper")
         XCTAssertEqual(shown.subtitle, "Important")

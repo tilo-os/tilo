@@ -101,6 +101,8 @@ public struct ClosedBuild: Equatable, Sendable {
     public let service: Service
     /// The keychain group the app shares with its notice extension.
     public let group: String
+    /// The bundle identifier named in `Info.plist`, when present.
+    public let app: String
 
     /// From a bundle's `Info.plist`: `TiloPush`, and the group from `TiloTeam` and `TiloTold`.
     public init?(info: [String: Any]?) {
@@ -109,6 +111,7 @@ public struct ClosedBuild: Equatable, Sendable {
         else { return nil }
         self.service = service
         group = kept.group
+        app = (info?["CFBundleIdentifier"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
     /// The store of the device's key in this build.

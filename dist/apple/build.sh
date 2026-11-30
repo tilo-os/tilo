@@ -1,19 +1,20 @@
 #!/usr/bin/env bash
-# Build Tilo Shell, the app of the Swift package beside this script, for the Mac and the
-# iPhone, as signed app bundles under target/apple.noindex/, where Spotlight does not look: a
-# build is offered to a person as an app only once someone puts it where apps go. README.md
-# says what it is.
+# Build Tilo Shell and Tilo Assistant, the two apps of the Swift package beside this script,
+# for the Mac and the iPhone, as signed app bundles under target/apple.noindex/, where
+# Spotlight does not look: a build is offered to a person as an app only once someone puts it
+# where apps go. README.md says what the apps are.
 #
-#   dist/apple/build.sh test                     the package's tests; they open no window
-#   dist/apple/build.sh mac [--check [--live]]   the Mac app, and, asked to, what it can tell
-#                                                of itself with no window
-#   dist/apple/build.sh iphone [--install]       the iPhone app, and, asked to, onto the one
-#                                                iPhone that is reachable
-#   dist/apple/build.sh simulator [--live]       the iPhone app in a simulator that shows no
-#                                                window, asked what it can tell of itself
+#   dist/apple/build.sh test                          the package's tests; they open no window
+#   dist/apple/build.sh [APP] mac [--check [--live]]  the Mac app, and, asked to, what it can
+#                                                     tell of itself with no window
+#   dist/apple/build.sh [APP] iphone [--install]      the iPhone app, and, asked to, onto the
+#                                                     one iPhone that is reachable
+#   dist/apple/build.sh [APP] simulator [--live]      the iPhone app in a simulator that shows
+#                                                     no window, asked what it can tell of itself
 #
-# A bundle lands in target/apple.noindex/shell/mac/ or target/apple.noindex/shell/iphone/
-# under its app's name.
+# APP is shell (Tilo Shell, which shows Tilo as a whole; the default) or assistant (Tilo
+# Assistant, the assistant's window as a SwiftUI app of its own). A bundle lands in
+# target/apple.noindex/APP/mac/ or target/apple.noindex/APP/iphone/ under its app's name.
 #
 # Environment:
 #   TILO_APPLE_SIGNING_IDENTITY  who signs ("Apple Development: ..."). Without one the Mac app
@@ -67,22 +68,38 @@ usage() { sed -n '2,/^set /p' "${BASH_SOURCE[0]}" | sed '$d' | sed 's/^# \{0,1\}
 
 [ "$(uname -s)" = Darwin ] || die "this builds on macOS only"
 
-# The app: a bundle's name, its identifier and what it shows of Tilo are all written here.
+# Which of the two apps: shell (default) or assistant.
 app=shell
-name="Tilo Shell"
-program=TiloShell
-# The identifier the app was first built under. It stays, because whoever uses the app
-# is signed in under it; README.md says what an identifier of its own takes.
-id=so.tilo.assistant.shell
-alone=false
-shown="${TILO_SHELL_APP:-}"
+case "${1:-}" in
+  shell | assistant) app="$1"; shift ;;
+esac
+case "$app" in
+  shell)
+    name="Tilo Shell"
+    program=TiloShell
+    # The identifier the app was first built under. It stays, because whoever uses the app
+    # is signed in under it; README.md says what an identifier of its own takes.
+    id=so.tilo.assistant.shell
+    alone=false
+    shown="${TILO_SHELL_APP:-}"
+    ;;
+  assistant)
+    # A SwiftUI app of its own: its own programs, and its own files in AssistantBundle/.
+    name="Tilo Assistant"
+    program=TiloAssistant
+    id=so.tilo.assistant
+    alone=false
+    shown=""
+    ;;
+esac
 made="$out/$app"
 
 identity="${TILO_APPLE_SIGNING_IDENTITY:--}"
 site="${TILO_SHELL_SITE:-https://tilo.sh}"
 version="${TILO_VERSION:-$(cat "$repo/dist/VERSION")}"
-# The app's icon: Tilo's mark on its light ground.
+# Each app is drawn from a drawing of its own, so the two are told apart at a glance.
 mark="$bundle/AppIcon.svg"
+if [ "$app" = assistant ]; then mark="$here/AssistantBundle/AppIcon.svg"; fi
 
 [[ "$site" =~ ^https://[a-z0-9.-]+(:[0-9]+)?$ \
   || "$site" =~ ^http://(localhost|[a-z0-9.-]+\.localhost|127\.[0-9]+\.[0-9]+\.[0-9]+)(:[0-9]+)?$ ]] \
@@ -266,12 +283,19 @@ claim_push() { # rights, Info.plist, development or production, mac or iphone, d
   plist -c "Add :TiloPush string $3" -c "Add :TiloTold string $id.told" "$info"
   case "$4" in
     mac)
-      # The share extension's place comes first; the notice extension's is one more.
-      plist -c "Add :com.apple.developer.aps-environment string $3" \
-        -c "Add :com.apple.security.application-groups:1 string $team.$id.told" "$rights"
+      if plist -c "Print :com.apple.security.application-groups" "$rights" >/dev/null 2>&1; then
+        # The share extension's place comes first; the notice extension's is one more.
+        plist -c "Add :com.apple.developer.aps-environment string $3" \
+          -c "Add :com.apple.security.application-groups:1 string $team.$id.told" "$rights"
+      else
+        plist -c "Add :com.apple.developer.aps-environment string $3" \
+          -c "Add :com.apple.security.application-groups array" \
+          -c "Add :com.apple.security.application-groups:0 string $team.$id.told" "$rights"
+      fi
       ;;
     iphone)
-      plist -c "Add :aps-environment string $3" -c "Add :keychain-access-groups:2 string $team.$id.told" "$rights"
+      # Append the notice extension's keychain group after the app's existing groups.
+      plist -c "Add :aps-environment string $3" -c "Add :keychain-access-groups: string $team.$id.told" "$rights"
       # The push that takes a notice back shows nothing: the app is woken for it.
       plist -c "Add :UIBackgroundModes array" -c "Add :UIBackgroundModes:0 string remote-notification" "$info"
       ;;
@@ -558,7 +582,215 @@ print(found[0] if found else "")
   ! grep '^CHECK FAIL' "$made/simulator/second.txt" | grep -qv 'WebGPU'
 }
 
-# A test reads this file for its functions (`source build.sh`): it builds nothing then.
+# Tilo Assistant: a SwiftUI app of its own, with its own bundle files under AssistantBundle/.
+assistant="$here/AssistantBundle"
+
+# Tilo Sans, the face Tilo Assistant's window is drawn in, into a folder of a bundle. The
+# repository keeps no font: its font tool prepares the catalogue once, outside the sources.
+faces() {
+  local catalogue="$repo/target/prepared-fonts" face
+  if [ ! -f "$catalogue/TiloSans[wdth,wght].ttf" ]; then
+    PATH="/opt/homebrew/bin:$PATH" python3 "$repo/tools/font-catalog.py" prepare \
+      "$repo/crates/ui/ui-core/assets/fonts" "$catalogue" --scope product >&2 \
+      || die "Tilo Sans could not be prepared: tools/font-catalog.py takes Python 3.11 and, once, the network"
+  fi
+  mkdir -p "$1"
+  for face in "TiloSans[wdth,wght].ttf" "TiloSans-Italic[wdth,wght].ttf"; do cp "$catalogue/$face" "$1/"; done
+  [ ! -f "$catalogue/LICENSES/Tilo-Sans-OFL.txt" ] || cp "$catalogue/LICENSES/Tilo-Sans-OFL.txt" "$1/"
+}
+
+build_assistant_mac() {
+  local bin app="$made/mac/$name.app" size
+  ! running "$app" || die "$app is open: quit it first, or it would be replaced under whoever uses it"
+  bin="$(products mac)"
+  local contents="$app/Contents" icons="$made/mac/AppIcon.iconset" rights="$made/mac/app.entitlements"
+  ! running "$app" || die "$app is open: quit it first, or it would be replaced under whoever uses it"
+  rm -rf "$made/mac"
+  mkdir -p "$contents/MacOS" "$contents/Resources" "$icons"
+  cp "$bin/AssistantMac" "$contents/MacOS/$program"
+  fill "$assistant/Mac-Info.plist" "$contents/Info.plist"
+  stamp "$contents/Info.plist"
+  plist -c "Set :TiloSite $site" "$contents/Info.plist"
+  transport "$contents/Info.plist"
+  cp -R "$assistant/en.lproj" "$contents/Resources/"
+  faces "$contents/Resources/Fonts"
+  for size in 16 32 128 256 512; do
+    draw "$icons/icon_${size}x${size}.png" "$size"
+    draw "$icons/icon_${size}x${size}@2x.png" "$((size * 2))"
+  done
+  iconutil -c icns "$icons" -o "$contents/Resources/AppIcon.icns"
+  rm -rf "$icons"
+  fill "$assistant/Mac.entitlements" "$rights"
+  [ -n "$team" ] || say "signed by nobody: it runs on this Mac, and the next build cannot read what this one kept"
+  [ -z "${TILO_APPLE_PUSH:-}" ] || push_assistant_mac "$contents" "$rights" "$bin"
+  codesign --force --options runtime --timestamp=none --sign "$identity" --entitlements "$rights" "$app"
+  codesign --verify --deep --strict "$app"
+}
+
+push_assistant_mac() { # the bundle's Contents, its rights, where the programs are
+  local contents="$1" rights="$2" bin="$3" profile="" told covers
+  if [ -n "${TILO_APPLE_MAC_PROFILE:-}" ]; then
+    [ -n "$team" ] || die "a profile is for a signed app: name who signs in TILO_APPLE_SIGNING_IDENTITY"
+    [ -f "$TILO_APPLE_MAC_PROFILE" ] || die "TILO_APPLE_MAC_PROFILE names no file"
+    profile="$made/mac/profile.plist"
+    security cms -D -i "$TILO_APPLE_MAC_PROFILE" > "$profile" 2>/dev/null \
+      || die "$TILO_APPLE_MAC_PROFILE is no provisioning profile"
+    [ "$(plist -c 'Print :TeamIdentifier:0' "$profile")" = "$team" ] \
+      || die "the profile is another team's than the signing identity's"
+    covers="$(plist -c 'Print :Entitlements:com.apple.application-identifier' "$profile" 2>/dev/null)" \
+      || die "$TILO_APPLE_MAC_PROFILE is no Mac app's profile"
+    # shellcheck disable=SC2254  # the profile's identifier is a pattern ("TEAM.*")
+    case "$team.$id" in $covers) ;; *) die "the profile covers $covers, not $id" ;; esac
+  fi
+  told="$(pushes "$profile" com.apple.developer.aps-environment)"
+  [ -n "$told" ] || return 0
+  cp "$TILO_APPLE_MAC_PROFILE" "$contents/embedded.provisionprofile"
+  plist -c "Add :com.apple.application-identifier string $team.$id" \
+    -c "Add :com.apple.developer.team-identifier string $team" "$rights"
+  claim_push "$rights" "$contents/Info.plist" "$told" mac "$profile"
+  local appex="$contents/PlugIns/AssistantNotice.appex"
+  mkdir -p "$appex/Contents/MacOS" "$appex/Contents/Resources"
+  cp "$bin/AssistantNotice" "$appex/Contents/MacOS/AssistantNotice"
+  fill "$assistant/MacNotice-Info.plist" "$appex/Contents/Info.plist"
+  stamp "$appex/Contents/Info.plist"
+  cp -R "$assistant/en.lproj" "$appex/Contents/Resources/"
+  fill "$assistant/MacNotice.entitlements" "$made/mac/notice.entitlements"
+  codesign --force --options runtime --timestamp=none --sign "$identity" \
+    --entitlements "$made/mac/notice.entitlements" "$appex"
+}
+
+said_by_assistant() { # the file its words were kept in
+  grep '^CHECK ' "$1" | sed 's/^CHECK //' | grep -v '^end$' || die "the app said nothing"
+  ! grep -q '^CHECK FAIL' "$1"
+}
+
+check_assistant_mac() {
+  [ -n "$team" ] || die "a build signed by nobody is not asked: name who signs in TILO_APPLE_SIGNING_IDENTITY"
+  local waited=0 asked
+  "$made/mac/$name.app/Contents/MacOS/$program" --check > "$made/mac/check.txt" 2>&1 &
+  asked=$!
+  while kill -0 "$asked" 2>/dev/null; do
+    waited=$((waited + 1))
+    if [ "$waited" -gt 30 ]; then
+      kill "$asked" 2>/dev/null || true
+      die "the app did not get as far as its own start in 30 seconds: the system may be asking about its data"
+    fi
+    sleep 1
+  done
+  said_by_assistant "$made/mac/check.txt"
+}
+
+assistant_part() { # directory, bundle id, Info.plist, entitlements, profile, the push service of the app itself
+  local dir="$1" rights="$made/iphone/$2.entitlements" decoded="$made/iphone/$2.profile.plist" sdk covers hint=""
+  security cms -D -i "$5" > "$decoded" 2>/dev/null || die "$5 is no provisioning profile"
+  [ "$(plist -c 'Print :TeamIdentifier:0' "$decoded")" = "$team" ] \
+    || die "$5 is another team's than the signing identity's"
+  sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+  covers="$(plist -c 'Print :Entitlements:application-identifier' "$decoded")"
+  # shellcheck disable=SC2254  # the profile's identifier is a pattern ("TEAM.*")
+  [ "$2" != "$id.notice" ] || hint=": name the profile of the notice extension in TILO_APPLE_NOTICE_PROFILE"
+  case "$team.$2" in $covers) ;; *) die "the profile covers $covers, not $2$hint" ;; esac
+  fill "$3" "$dir/Info.plist"
+  stamp "$dir/Info.plist"
+  ! plist -c "Print :TiloSite" "$dir/Info.plist" > /dev/null 2>&1 || plist -c "Set :TiloSite $site" "$dir/Info.plist"
+  plist -c "Add :DTPlatformName string iphoneos" -c "Add :DTPlatformVersion string $sdk" \
+    -c "Add :DTSDKName string iphoneos$sdk" "$dir/Info.plist"
+  cp -R "$assistant/en.lproj" "$dir/"
+  [ "$2" = "$id.notice" ] || faces "$dir/Fonts"
+  cp "$5" "$dir/embedded.mobileprovision"
+  fill "$4" "$rights"
+  if [ "$(plist -c 'Print :Entitlements:get-task-allow' "$decoded" 2>/dev/null)" = true ]; then
+    plist -c "Add :get-task-allow bool true" "$rights"
+  fi
+  [ -z "${6:-}" ] || claim_push "$rights" "$dir/Info.plist" "$6" iphone "$decoded"
+  codesign --force --timestamp=none --sign "$identity" --entitlements "$rights" "$dir"
+}
+
+build_assistant_iphone() {
+  [ -n "$team" ] || die "an iPhone app is signed by someone: name them in TILO_APPLE_SIGNING_IDENTITY"
+  [ -f "${TILO_APPLE_PROFILE:-}" ] || die "name the iPhone app's provisioning profile in TILO_APPLE_PROFILE"
+  local bin app="$made/iphone/$name.app" scale widgets_profile="${TILO_APPLE_WIDGETS_PROFILE:-$TILO_APPLE_PROFILE}"
+  [ -f "$widgets_profile" ] || die "TILO_APPLE_WIDGETS_PROFILE names no file"
+  bin="$(products iphone)"
+  local appex="$app/PlugIns/AssistantWidgets.appex"
+  rm -rf "$made/iphone"
+  mkdir -p "$appex"
+  cp "$bin/AssistantWidgets" "$appex/AssistantWidgets"
+  assistant_part "$appex" "$id.widgets" "$assistant/Widgets-Info.plist" "$assistant/Widgets.entitlements" "$widgets_profile"
+  local told=""
+  if [ -n "${TILO_APPLE_PUSH:-}" ]; then
+    security cms -D -i "$TILO_APPLE_PROFILE" > "$made/iphone/push.profile.plist" 2>/dev/null \
+      || die "$TILO_APPLE_PROFILE is no provisioning profile"
+    told="$(pushes "$made/iphone/push.profile.plist" aps-environment)"
+    rm -f "$made/iphone/push.profile.plist"
+  fi
+  if [ -n "$told" ]; then
+    local notice="$app/PlugIns/AssistantNotice.appex" notice_profile="${TILO_APPLE_NOTICE_PROFILE:-$TILO_APPLE_PROFILE}"
+    [ -f "$notice_profile" ] || die "TILO_APPLE_NOTICE_PROFILE names no file"
+    mkdir -p "$notice"
+    cp "$bin/AssistantNotice" "$notice/AssistantNotice"
+    assistant_part "$notice" "$id.notice" "$assistant/Notice-Info.plist" "$assistant/Notice.entitlements" "$notice_profile"
+  fi
+  cp "$bin/AssistantPhone" "$app/$program"
+  for scale in 2 3; do
+    draw "$made/iphone/icon.png" "$((60 * scale))"
+    sips -s format jpeg -s formatOptions best "$made/iphone/icon.png" --out "$made/iphone/icon.jpg" >/dev/null
+    sips -s format png "$made/iphone/icon.jpg" --out "$app/AppIcon60x60@${scale}x.png" >/dev/null
+  done
+  rm -f "$made/iphone/icon.png" "$made/iphone/icon.jpg"
+  assistant_part "$app" "$id" "$assistant/Phone-Info.plist" "$assistant/Phone.entitlements" "$TILO_APPLE_PROFILE" "$told"
+  codesign --verify --deep --strict "$app"
+}
+
+check_assistant_simulator() {
+  local bin app="$made/simulator/$name.app" device started="" failed=""
+  local flags=(-c release --triple "$(uname -m)-apple-ios$minimum-simulator"
+    --sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" --scratch-path "$made/swiftpm-simulator")
+  (cd "$here" && xcrun swift build "${flags[@]}" >&2)
+  bin="$(cd "$here" && xcrun swift build "${flags[@]}" --show-bin-path)"
+  local appex="$app/PlugIns/AssistantWidgets.appex"
+  rm -rf "$made/simulator"
+  mkdir -p "$appex"
+  cp "$bin/AssistantWidgets" "$appex/AssistantWidgets"
+  fill "$assistant/Widgets-Info.plist" "$appex/Info.plist"
+  stamp "$appex/Info.plist"
+  plist -c "Set :CFBundleSupportedPlatforms:0 iPhoneSimulator" "$appex/Info.plist"
+  cp -R "$assistant/en.lproj" "$appex/"
+  faces "$appex/Fonts"
+  codesign --force --timestamp=none --sign - "$appex"
+  cp "$bin/AssistantPhone" "$app/$program"
+  fill "$assistant/Phone-Info.plist" "$app/Info.plist"
+  stamp "$app/Info.plist"
+  plist -c "Set :TiloSite $site" "$app/Info.plist"
+  plist -c "Set :CFBundleSupportedPlatforms:0 iPhoneSimulator" -c "Delete :CFBundleIcons" "$app/Info.plist"
+  cp -R "$assistant/en.lproj" "$app/"
+  faces "$app/Fonts"
+  codesign --force --timestamp=none --sign - "$app"
+
+  device="${TILO_APPLE_SIMULATOR:-$(xcrun simctl list devices available -j | python3 -I -c '
+import json, sys
+systems = json.load(sys.stdin)["devices"]
+found = [device["udid"] for system, devices in sorted(systems.items(), reverse=True) if "iOS" in system
+         for device in devices if device["name"].startswith("iPhone")]
+print(found[0] if found else "")
+')}"
+  [ -n "$device" ] || die "no iPhone simulator is installed"
+  if ! xcrun simctl list devices booted | grep -q "$device"; then
+    xcrun simctl boot "$device"
+    started=1
+  fi
+  {
+    xcrun simctl bootstatus "$device" -b >/dev/null && xcrun simctl install "$device" "$app" &&
+      { xcrun simctl launch --console --terminate-running-process "$device" "$id" --check \
+        > "$made/simulator/check.txt" 2>&1 || true; }
+  } || failed=1
+  xcrun simctl uninstall "$device" "$id" >/dev/null 2>&1 || true
+  [ -z "$started" ] || xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
+  [ -z "$failed" ] || die "the app could not be put into the simulator"
+  said_by_assistant "$made/simulator/check.txt"
+}
+
+# A test reads this file for its functions (`source build.sh assistant`): it builds nothing then.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 
 command="${1:-}"
@@ -572,19 +804,19 @@ case "$command" in
     (cd "$here" && xcrun swift test --scratch-path "$out/swiftpm-mac")
     ;;
   mac)
-    build_mac
+    if [ "$app" = assistant ]; then build_assistant_mac; else build_mac; fi
     say "built $made/mac/$name.app"
     case "${1:-}" in
       --check)
         shift
-        check_mac "$@"
+        if [ "$app" = assistant ]; then check_assistant_mac; else check_mac "$@"; fi
         ;;
       "") ;;
       *) usage ;;
     esac
     ;;
   iphone)
-    build_iphone
+    if [ "$app" = assistant ]; then build_assistant_iphone; else build_iphone; fi
     say "built $made/iphone/$name.app"
     case "${1:-}" in
       --install) install_iphone ;;
@@ -593,7 +825,7 @@ case "$command" in
     esac
     ;;
   simulator)
-    check_simulator "$@"
+    if [ "$app" = assistant ]; then check_assistant_simulator; else check_simulator "$@"; fi
     ;;
   *) usage ;;
 esac
