@@ -407,6 +407,121 @@ tilo_test_env::scenario! {
     }
 }
 
+/// The call a person's device signs on a page for the press of `act` in a window of `app` in
+/// `workspace`, as the page's window carries it to the instance: the act is the call's argument,
+/// and its invocation is the one the press runs under.
+fn signed_page_press(
+    (workspace, app): (&str, &str),
+    act: serde_json::Map<String, serde_json::Value>,
+) -> tilo_actions::remote::SignedCall {
+    use tilo_actions::remote::signed_invocation::InvocationStatement;
+    use tilo_actions::remote::{
+        InvokeArgument, InvokeRequest, RemoteActionTarget, SignedCall, SignedInvocation,
+    };
+    let mut request = InvokeRequest {
+        asks: false,
+        target: RemoteActionTarget {
+            provider: app.to_owned(),
+            address: tilo_actions::ActionAddress::new(app, "act"),
+        },
+        argument: InvokeArgument::Json(act),
+        invocation: tilo_actions::InvocationId::new(),
+        context: None,
+        confirmation: None,
+        revision: None,
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    let statement =
+        InvocationStatement::of(workspace, &request, tilo_clock::unix_now_ns(), [5; 32]);
+    request.signed = Some(Box::new(SignedInvocation::new(
+        statement,
+        [0; 64],
+        Vec::new(),
+    )));
+    SignedCall::of(&request).expect("a signed request is the call its writes keep")
+}
+
+tilo_test_env::scenario! {
+    fn a_press_the_device_attested_on_a_page_writes_under_the_call_the_person_signed;
+
+    phase the_press_keeps_the_signed_call_so_the_change_is_made_for_the_person;
+    {
+        let (mut host, mut window, sent, _inbox, route) = running_app("ada", EFFECT, effect_app());
+        settle(&mut host, &mut window);
+        let (key, event) = {
+            let root = window.root.as_ref().expect("the window shows the log");
+            root.of_kind("ui.Button")
+                .into_iter()
+                .find_map(|button| {
+                    button
+                        .events
+                        .keys()
+                        .next()
+                        .map(|event| (button.key.clone(), event.clone()))
+                })
+                .expect("the Mark button is drawn, with the press it runs")
+        };
+        // The page's window hands the instance the act the person's browser signed, and the
+        // serial of the press the device attested for it, around the control firing.
+        let act =
+            serde_json::json!({"id": 1, "target": null, "action": "activate", "call": "c0ffee"});
+        let call = signed_page_press(
+            (&route.cluster_id.to_string(), EFFECT),
+            act.as_object().expect("an act is an object").clone(),
+        );
+        let invocation = call.signed.statement().invocation;
+        tilo_ui_base::press::note(7);
+        window.send(&[
+            ToApp::Serving {
+                call: serde_json::to_vec(&call).expect("a call writes"),
+                invoker: Some(writer("ada")),
+            },
+            ToApp::Pressed(7),
+            ToApp::Fire {
+                level: Level::Root,
+                key,
+                event,
+                value: None,
+                gesture: None,
+            },
+        ]);
+        settle(&mut host, &mut window);
+        assert_eq!(effect_count(&host), 1, "the press ran");
+        assert_eq!(
+            announce(&sent),
+            invocation,
+            "the press runs as the call the person signed, never as a call of its own"
+        );
+        // What the press wrote keeps that call: a device that keeps the record for the workspace
+        // admits the change as one made for the caller who signed it, never as this device's own.
+        let written: Vec<(String, bool)> = sent
+            .borrow()
+            .iter()
+            .filter_map(|request| {
+                let command =
+                    command_of(request).filter(collab_types::store::wire::Command::writes)?;
+                let stamp = stamp_of(&command)?;
+                Some((
+                    stamp.invocation.clone(),
+                    stamp.signed.as_ref().is_some_and(|kept| {
+                        kept.signed.statement().invocation == invocation
+                    }),
+                ))
+            })
+            .collect();
+        assert!(
+            written
+                .iter()
+                .any(|(kept, signed)| *kept == invocation.0.to_string() && *signed),
+            "the press's write keeps the call the person signed: {written:?}"
+        );
+        tilo_ui_base::press::forget();
+    }
+}
+
 tilo_test_env::scenario! {
     fn a_plain_effect_press_runs_with_no_ask;
 

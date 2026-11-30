@@ -26,9 +26,6 @@ use super::{SERVING, Serving};
 #[derive(Default)]
 pub(super) struct Presses {
     open: HashMap<InvocationId, Press>,
-    /// The serial the last press began under: the device attests one press with a serial, so
-    /// only the first press that names it is that press.
-    served_press: Option<u32>,
 }
 
 /// One press on its way through the dispatch.
@@ -223,32 +220,23 @@ impl PressCalls for PressLine {
         if !self.recorded {
             return None;
         }
-        // The device attests a press with a serial, and only the first press under it is that
-        // press.
         let serial = tilo_ui_base::press::current();
-        let served = std::mem::replace(&mut self.presses.borrow_mut().served_press, serial);
-        let attested = serial.is_some() && served != serial;
         let press = match self.store.serving() {
-            // A press the device attested, signed on a page by whichever member pressed, is a
-            // call of its own, decided as them: what they signed is the act on the page, which
-            // the device checked, never a call these writes are.
-            _ if attested => {
-                let press = InvocationId::new();
-                self.store.serve_signed(None);
-                self.store.serve(Some(press.0.to_string()));
-                press
-            }
+            // A press the window's own person signed (each of theirs at a window their session
+            // shows, or on a page their browser signs) is the call they signed: it goes through
+            // the dispatch under that call's id, and what it writes keeps the call. The device
+            // that keeps the record for the workspace admits the change as one made for them,
+            // and a device that is not theirs must carry their signature to write it.
+            Some(signed) if self.signed_by_the_person() => signed.parse().ok()?,
+            // What the window does while it serves a call someone else signed (a visitor's page)
+            // is that call's already.
+            Some(_) => return None,
+            // A press of the person at this device is a call of its own.
             None => {
                 let press = InvocationId::new();
                 self.store.serve(Some(press.0.to_string()));
                 press
             }
-            // A press the window's own person signed (each of theirs at a window their session
-            // shows) is the call they signed: it goes through the dispatch under that call's id.
-            Some(signed) if self.signed_by_the_person() => signed.parse().ok()?,
-            // What the window does while it serves a call someone else signed (a visitor's page)
-            // is that call's already.
-            Some(_) => return None,
         };
         self.presses.borrow_mut().open(press, serial);
         SERVING.with(|slot| {
