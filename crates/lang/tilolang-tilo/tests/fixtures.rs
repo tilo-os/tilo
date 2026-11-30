@@ -360,8 +360,8 @@ fn take<'a>(bytes: &'a [u8], at: &mut usize) -> Option<&'a [u8]> {
     Some(part)
 }
 
-/// A store that answers nothing while it is stalled, as a workspace's store that has not answered
-/// yet does.
+/// A store that answers every read as on its way while it is stalled, as a workspace's store that
+/// has not answered yet does, and takes no write.
 pub struct Down {
     port: Rc<LocalPort>,
     pub stalled: std::cell::Cell<bool>,
@@ -383,8 +383,17 @@ impl tilo_resource_store::Port for Down {
         &self,
         command: collab_types::store::wire::Command,
     ) -> Result<collab_types::store::wire::Reply, String> {
+        use collab_types::store::wire::{Command, Reply};
         if self.stalled.get() {
-            return Err("the workspace's store has not answered yet".to_owned());
+            return match command {
+                Command::Get { .. }
+                | Command::Query(_)
+                | Command::Count { .. }
+                | Command::KindOf { .. }
+                | Command::Content { .. }
+                | Command::Versions { .. } => Ok(Reply::Pending),
+                _ => Err("the workspace's store has not answered yet".to_owned()),
+            };
         }
         tilo_resource_store::Port::command(&*self.port, command)
     }
