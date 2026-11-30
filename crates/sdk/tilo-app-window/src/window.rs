@@ -381,7 +381,8 @@ pub struct AppWindow {
     /// The text of each bound text control as the app has it, splices sent included: what the next
     /// splice is against.
     texts: HashMap<String, String>,
-    /// The last splice of each bound control sent, by key in the composed tree.
+    /// The edits of each bound control sent, by key in the composed tree, as the app counts what
+    /// it took: a splice and a rich text's value are counted alike.
     seqs: HashMap<String, u64>,
     body: Element,
     answers: Rc<RefCell<Vec<Answer>>>,
@@ -1643,9 +1644,9 @@ impl AppWindow {
         // The field keeps what the person typed into it while a press was running, while it still
         // shows the resource they typed into.
         let shows = self.target(level);
-        // The app sent it before it took every splice the window sent of the field: it is the
-        // field as it was before some of the person's typing, which the app still applies after it.
-        let before_our_splices = self.seqs.get(&key).is_some_and(|sent| *sent > acked);
+        // The app sent it before it took every edit the window sent of the field: it is the field
+        // as it was before some of the person's typing, which the app still applies after it.
+        let before_our_edits = self.seqs.get(&key).is_some_and(|sent| *sent > acked);
         if let Some(typed) = self.typed.iter_mut().find(|typed| {
             typed.key.as_deref() == Some(key.as_str())
                 && typed.target.is_some()
@@ -1654,16 +1655,16 @@ impl AppWindow {
             // What the app sent for the field: the typing goes against it when the app ran the
             // press. The field keeps showing what the person typed into it, which the app has not
             // taken: a value it held before is no reason to take their words away. A value sent
-            // before the app took the splices typed ahead of the held typing is no place to put
+            // before the app took the edits typed ahead of the held typing is no place to put
             // it: placed against that, the held typing would land before letters typed earlier
             // ("Q3 summari" sent, "se" held: "Q3se summari"). The held typing then goes against what the
             // field showed when it was typed, which is what the app holds once it took them.
-            if !before_our_splices {
+            if !before_our_edits {
                 typed.sent = Some(value);
             }
             return;
         }
-        if before_our_splices {
+        if before_our_edits {
             return;
         }
         if let Value::Text(text) = &value {
@@ -2870,6 +2871,7 @@ impl AppWindow {
                 accepted,
             } => {
                 let target = self.target(level)?;
+                self.counted(composed);
                 self.bound
                     .borrow_mut()
                     .insert(composed.to_owned(), Value::Rich(now.clone()));
@@ -3434,6 +3436,9 @@ impl AppWindow {
             return;
         };
         let message = self.typed_elsewhere(&key, level, field, target, &typed.held, &shown);
+        if matches!(message, ToApp::EditRich { .. }) {
+            self.counted(&key);
+        }
         self.out.push(message);
     }
 
@@ -3461,6 +3466,7 @@ impl AppWindow {
                 record,
                 accepted,
             } => {
+                self.counted(key);
                 self.bound
                     .borrow_mut()
                     .insert(key.to_owned(), Value::Rich(now.clone()));
@@ -3482,6 +3488,7 @@ impl AppWindow {
                 match shown {
                     Value::Rich(before) => {
                         let rich = rich_spliced_at(before, show_at, delete, &insert);
+                        self.counted(key);
                         self.bound
                             .borrow_mut()
                             .insert(key.to_owned(), Value::Rich(rich.clone()));
@@ -3646,9 +3653,7 @@ impl AppWindow {
         // by the time it takes it.
         let target = self.field_target(composed)?;
         let (at, delete, insert) = splice_between(before, &text);
-        let seq = self.seqs.entry(composed.to_owned()).or_default();
-        *seq = seq.saturating_add(1);
-        let seq = *seq;
+        let seq = self.counted(composed);
         // What the field shows is what the person typed, whatever the window shows it again from
         // before the app takes it.
         self.bound
@@ -3664,6 +3669,16 @@ impl AppWindow {
             delete: u32::try_from(delete).unwrap_or(u32::MAX),
             insert,
         })
+    }
+
+    /// The window's count of the edits it has sent of the bound control `composed`, given the
+    /// edit it sends now: a rich text's value is counted as a splice is, so a value the app sent
+    /// before it took the words the person typed after them never becomes the base they are
+    /// placed against.
+    fn counted(&mut self, composed: &str) -> u64 {
+        let sent = self.seqs.entry(composed.to_owned()).or_default();
+        *sent = sent.saturating_add(1);
+        *sent
     }
 
     fn target(&self, level: Level) -> Option<ResourceRef> {

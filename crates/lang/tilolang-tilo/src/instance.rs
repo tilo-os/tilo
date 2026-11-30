@@ -3298,6 +3298,15 @@ impl Instance {
         let view = place.into_view();
         Self::edit_view(&view.borrow(), key, edited, gesture)?;
         if shown {
+            // The app has taken one more edit of the control. A rich text's value is counted as
+            // a splice is, so the window can tell a value sent after it took the person's words
+            // from one sent before, and never places their next words against the older one.
+            if matches!(edited, Edited::Rich(_))
+                && let Some(held) = self.level_mut(level)
+            {
+                let acked = held.acked.entry(key.to_owned()).or_default();
+                *acked = acked.saturating_add(1);
+            }
             self.shown_by_window(level, key);
         }
         self.moved = true;

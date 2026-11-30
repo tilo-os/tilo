@@ -136,6 +136,8 @@ struct Window {
     /// What the instance says each bound control holds, by key: its type is what a window
     /// reads to know how a field takes typing.
     bound: BTreeMap<String, patch::Value>,
+    /// How many edits of each bound control the instance said it took, by key.
+    acked: BTreeMap<String, u64>,
     /// The form the instance shows for the action waiting for its arguments, as the window
     /// last had it.
     form: Option<Box<patch::Form>>,
@@ -164,6 +166,7 @@ impl Window {
             in_place: None,
             activated: false,
             bound: BTreeMap::new(),
+            acked: BTreeMap::new(),
             form: None,
             ask: None,
             rows: BTreeMap::new(),
@@ -216,8 +219,11 @@ impl Window {
                         ..
                     } => self.in_place = Some(resource),
                     ToUi::Activate => self.activated = true,
-                    ToUi::Bound { key, value, .. } => {
-                        self.bound.insert(key, value);
+                    ToUi::Bound {
+                        key, value, acked, ..
+                    } => {
+                        self.bound.insert(key.clone(), value);
+                        self.acked.insert(key, acked);
                     }
                     ToUi::Form(form) => self.form = form,
                     ToUi::Ask(ask) => self.ask = ask,
@@ -1570,6 +1576,8 @@ struct Typed {
     listed: usize,
     /// The longest a key took, from its edit sent to the window drawn again.
     slowest: std::time::Duration,
+    /// How many edits of the field the instance said it took.
+    edits_taken: u64,
 }
 
 /// How many records the instance's publication has looked at so far.
@@ -1746,6 +1754,9 @@ fn typing(notes: &Bundle, held: usize, field: &str, typed: &str) -> Typed {
         writes_sent(&sent) > writes,
         "the typing went out on the connection"
     );
+    // The instance counted every edit it took, as it counts a splice: the window can tell a
+    // value it sent after the person's words from one sent before them.
+    let edits_taken = window.acked.get(&input).copied().unwrap_or(0);
     // What the keys read: the search below reads the notes to find the words it typed.
     let listed = notebook_listed(&sent).saturating_sub(listed_before);
     let labels = host
@@ -1769,6 +1780,7 @@ fn typing(notes: &Bundle, held: usize, field: &str, typed: &str) -> Typed {
         asked,
         listed,
         slowest,
+        edits_taken,
     }
 }
 
@@ -1831,6 +1843,10 @@ fn typing_a_note_builds_the_surface_only_for_what_it_shows_whatever_the_notebook
         );
         held_by.push((held, body.visited));
         keys_cost_what_they_show(&body, 5, held);
+        assert_eq!(
+            body.edits_taken, 5,
+            "the instance counted every rich edit of the body it took, a key each, with {held} notes"
+        );
         // A body's text is no part of where a note stands in the notebook: a key reads the
         // notebook's list of notes no more, however many it holds.
         assert_eq!(

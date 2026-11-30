@@ -528,6 +528,74 @@ fn typing_is_sent_as_splices_and_what_the_app_sent_before_it_saw_them_is_not_sho
     assert_eq!(window.bound_value("title"), Some(Value::text("Q3 plans")));
 }
 
+/// A rich text's value is counted as a splice is: a value the app sent before it took the words
+/// the person typed after it does not become the base their next words are placed against, or
+/// the app would hold the tail of the burst twice.
+#[test]
+fn a_value_the_app_sent_before_it_took_a_rich_edit_is_not_the_base_of_the_next() {
+    let words = |text: &str| wire::rich::RichText {
+        blocks: vec![wire::rich::Block {
+            kind: "paragraph".to_owned(),
+            text: text.to_owned(),
+            ..wire::rich::Block::default()
+        }],
+        ..wire::rich::RichText::default()
+    };
+    let rich = |text: &str| Value::Rich(words(text));
+    let edit = |now: &str| {
+        UiEvent::EditRich(
+            "field".to_owned(),
+            wire::rich::RichEdits {
+                base: wire::rich::RichText::default(),
+                now: words(now),
+                record: false,
+                accepted: false,
+            },
+            None,
+        )
+    };
+    let (mut app, mut window) = window();
+    send(&mut app, &bound_page("ui.RichInput", &[], rich("")));
+    window.receive();
+    // The person types a burst, each letter a whole value.
+    for typed in ["H", "Hello the", "Hello there"] {
+        window.act(edit(typed));
+    }
+    window.flush();
+    assert_eq!(sent(&mut app).len(), 3, "each letter goes as it is typed");
+    // The app's answer is the value it held when it took the first letter: the two after it
+    // are still on their way.
+    send(
+        &mut app,
+        &[ToUi::Bound {
+            level: Level::Root,
+            key: "field".to_owned(),
+            value: rich("H"),
+            acked: 1,
+        }],
+    );
+    window.receive();
+    assert_eq!(
+        window.bound_value("field"),
+        Some(rich("Hello there")),
+        "the app's value from before the burst took them does not take the field's words"
+    );
+    window.act(edit("Hello there!"));
+    window.flush();
+    let bases: Vec<_> = sent(&mut app)
+        .into_iter()
+        .filter_map(|message| match message {
+            ToApp::EditRich { edits, .. } => Some(edits.base),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        bases.last(),
+        Some(&words("Hello there")),
+        "the next letter is placed against what the person typed, not the value the app held"
+    );
+}
+
 /// A press reaches the app after its compositor's serial, said once while it stays the same.
 #[test]
 fn a_press_tells_the_app_its_serial_before_it_once() {
