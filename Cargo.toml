@@ -1686,7 +1686,7 @@ debug-assertions = true
 [profile.demo.package.launcher]
 debug-assertions = true
 
-# ...and a demo-profile `app` at their own package store, as `tilo-install` had.
+# ...and a demo-profile `app` at their own package store.
 [profile.demo.package.app-cli]
 debug-assertions = true
 

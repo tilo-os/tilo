@@ -17,7 +17,7 @@
 # installed Settings repacked from its own payload, signed by keys made for
 # the run. Everything the check drives is the production path: `app repo
 # add` pins the registry's owner key, `app update` / `app rollback` resolve
-# offers and hand the signed packages to tilo-install, the App Store updates
+# offers and hand the signed packages to app, the App Store updates
 # through the app host, and the desktop's palette launches what the store
 # now says runs.
 #
@@ -31,7 +31,7 @@
 #      updated package, not the image's.
 #   3. `app rollback` goes back to the registry's previous version, and a
 #      second rollback to the image's version.
-#   3b. The build for the unserved interface: `tilo-install` refuses it. With
+#   3b. The build for the unserved interface: `app` refuses it. With
 #      the image's declaration replaced (a bind mount) by one serving that
 #      version, as a newer OS would, `app update` installs it; with the
 #      image's own declaration back, as after an OS rollback, the image's
@@ -119,7 +119,7 @@ expect_installed() {
 
 # The package id of the copy that runs, from the store.
 running_package() {
-  on "tilo-install inspect $APP" | tr -d '\r' | sed -n 's/^package-id *: tapp://p'
+  on "app inspect $APP" | tr -d '\r' | sed -n 's/^package-id *: tapp://p'
 }
 
 rollback_to_image() {
@@ -179,8 +179,8 @@ on "cat > $ATSPI_DIR/installed-atspi-apps.sh && chmod 0700 $ATSPI_DIR/*" \
 # --- 0. Terminal and Files are tapps ------------------------------------------
 for app in "Terminal so.tilo.terminal" "Files so.tilo.file-explorer"; do
   set -- $app
-  package="$(on "tilo-install inspect $2" | tr -d '\r' | sed -n 's/^package-id *: tapp://p')"
-  [ -n "$package" ] || die "tilo-install inspect $2 names no package id"
+  package="$(on "app inspect $2" | tr -d '\r' | sed -n 's/^package-id *: tapp://p')"
+  [ -n "$package" ] || die "app inspect $2 names no package id"
   expect_launch_of "$1" "$package"
 done
 
@@ -192,7 +192,7 @@ case "$image" in
 esac
 image_version="${image% image}"
 image_package="$(running_package)"
-[ -n "$image_package" ] || die "tilo-install inspect $APP names no package id"
+[ -n "$image_package" ] || die "app inspect $APP names no package id"
 
 # --- a test registry offering two newer versions -------------------------------
 on "nohup tilo-test-registry --app $APP --version $NEWER --version $PREVIOUS --incompatible $UNSERVED \
@@ -230,11 +230,11 @@ expect_launch "$image_package"
 # --- 3b. a build for an interface the OS does not serve --------------------------
 on "curl -fsS -o $SCRATCH/unserved.tapp $url/$APP-$UNSERVED.tapp" || die "cannot fetch $UNSERVED from the test registry"
 publisher="$(jq -r .publisher_key <<<"$announce")"
-out="$(on "TILO_STORE_CONFIG_DIR=$SCRATCH/config tilo-install update $APP --from $SCRATCH/unserved.tapp --require-publisher $publisher --allow-self-signed" 2>&1)" \
-  && die "tilo-install installed $UNSERVED, which needs $unserved_needs: $out"
+out="$(on "TILO_STORE_CONFIG_DIR=$SCRATCH/config app update $APP --from $SCRATCH/unserved.tapp --require-publisher $publisher --allow-self-signed" 2>&1)" \
+  && die "app installed $UNSERVED, which needs $unserved_needs: $out"
 grep -q "needs system interfaces this Tilo does not provide" <<<"$out" \
-  || die "tilo-install refused $UNSERVED without naming the interface: $out"
-ok "tilo-install refuses $UNSERVED: $(grep -o 'system@[0-9]* ([^)]*)' <<<"$out" | head -1)"
+  || die "app refused $UNSERVED without naming the interface: $out"
+ok "app refuses $UNSERVED: $(grep -o 'system@[0-9]* ([^)]*)' <<<"$out" | head -1)"
 expect_installed "$image_version image"
 
 unserved_system="${unserved_needs##*system@}"

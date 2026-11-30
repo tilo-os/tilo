@@ -1,6 +1,6 @@
 # PATH entries for commands published by installed Tilo packages.
 #
-# `tilo-install` drops one small shim per `[cli].commands` entry into
+# `app` drops one small shim per `[cli].commands` entry into
 # <store>/bin. Without those directories on PATH a package can declare a
 # command, install cleanly, and still not be runnable by name — which is the
 # only way a CLI package is meant to be run.

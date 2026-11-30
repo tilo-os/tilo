@@ -74,11 +74,11 @@ COPY --from=component-files /image/windows/ /
 # ---- Baked signed runtime bundle -------------------------------------------
 # The builder stage produced a signed content-addressed bundle from THIS
 # image's own rootfs at /usr/lib/tilo-runtime/<release>+native.<digest> — the same
-# path it takes here, because `tilo-install` had to find it there while
+# path it takes here, because `app` had to find it there while
 # packing the app store — and wrote its publisher pubkey to
 # /out/runtime-bundle-publisher.hex. Install both here so:
 #   * The launcher's `/usr/lib/tilo-runtime/<v>/` lookup succeeds out
-#     of the box — no `tilo-install runtime install --from-host` needed
+#     of the box — no `app runtime install --from-host` needed
 #     after first boot.
 #   * The signature check the launcher performs before every mount
 #     accepts this bake (the pubkey is the trust root).
@@ -105,7 +105,7 @@ COPY --from=native-builder-payload \
     /usr/share/tilo/
 # ---- Preinstalled application store -----------------------------------------
 # The registry + unpacked payloads the builder produced with `tilo-app-package pack` and
-# `tilo-install install`. The launcher reads this store alongside the per-user
+# `app install`. The launcher reads this store alongside the per-user
 # one (crates/core/launcher/src/registry.rs), so the command palette lists
 # these apps on a first boot with nobody having installed anything, and a user
 # installing their own build of the same id shadows the preinstalled row rather

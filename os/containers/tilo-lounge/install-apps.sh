@@ -4,12 +4,12 @@
 # its final path. usage: install-apps.sh PACKAGES STORE
 #
 # PACKAGES holds the signed `.tapp` packages this build carries
-# (tools/ci/publish/lounge-apps.sh); each is installed with `tilo-install` as
+# (tools/ci/publish/lounge-apps.sh); each is installed with `app` as
 # any person's is, over the same signature. The store records what it installed
 # under `.image-packages`, so a store that already holds this build's packages
 # is left alone and a newer image replaces the older ones.
 #
-# TILO_INSTALL names the `tilo-install` program (default: beside this script's
+# TILO_INSTALL names the `app` program (default: beside this script's
 # own `bin/`); TILO_RUNTIME_BUNDLE_DIR the runtime bundles the packages run on,
 # where they are not at the store's default (/usr/lib/tilo-runtime).
 set -eu

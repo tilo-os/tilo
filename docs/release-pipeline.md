@@ -169,7 +169,7 @@ apps directly.
 `image` is the set an OS image bakes into its read-only store: the `default`
 collection, so every native app and the tilolang packages in place of those they
 replaced. Each named package is compiled and signed by `tilolang build` and
-installed through the same `tilo-install` a native tapp goes through; it runs on
+installed through the same `app` a native tapp goes through; it runs on
 the tilolang runtime bundle (one signed `tilolang/<version>` bundle directory),
 which the image bakes into `/usr/lib/tilo-runtime` beside the Tilo runtime.
 

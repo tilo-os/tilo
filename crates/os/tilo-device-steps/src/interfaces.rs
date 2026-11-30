@@ -1,7 +1,7 @@
 //! Whether an account's next generation can read the system-interface declaration it
 //! ends up with. `/usr/share/tilo/system-interfaces.toml` is read by every
 //! component of the matched session set — the session, the launcher,
-//! `tilo-install`, the app host and the runtime services judge apps by it — and the
+//! `app`, the app host and the runtime services judge apps by it — and the
 //! file an account sees is the one its layers ship (only `tilo-session` does), else the
 //! image's. A generation in which one of those components was built for another
 //! declaration than the one it reads is refused before anything is activated. A

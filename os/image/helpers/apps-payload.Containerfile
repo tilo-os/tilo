@@ -32,7 +32,7 @@ RUN if [ "${TILO_PREBUILT_APPS}" = 1 ]; then \
 # ---- Bake a signed runtime bundle from THIS image's rootfs -----------------
 # Runs at image-build time so the produced OS image ships a pre-mounted
 # /usr/lib/tilo-runtime/<release>+native.<digest>/ that the launcher can find
-# without a post-boot `tilo-install runtime install`.
+# without a post-boot `app runtime install`.
 #
 # The runtimes and the apps are signed by the identity in the
 # `publisher_identity` secret when the build is given one, else by one
@@ -50,14 +50,14 @@ RUN if [ "${TILO_PREBUILT_APPS}" = 1 ]; then \
 # where the digest covers the bundle's payload (libruntime_dylib.so, the Rust
 # libstd, the loader set). Thin apps link those Rust dylibs, which have no
 # stable ABI, so pack-apps.sh stamps that exact id into every packaged app
-# and the launcher, `tilo-install` and the Store match apps to runtimes by it:
+# and the launcher, `app` and the Store match apps to runtimes by it:
 # an app built against another build is refused, or its runtime fetched,
 # instead of dying at exec with an unresolved `libstd-<hash>.so`.
 # /out/runtime-version records the id for the steps below.
 #
 # Baked at /usr/lib/tilo-runtime/ — the path it will occupy on the booted
 # system — and not into a staging directory, for the same reason the app
-# store below is written at its final path: `tilo-install` refuses to install
+# store below is written at its final path: `app` refuses to install
 # a package whose declared runtime is absent, and it looks only in the
 # per-user bundle dir and this system one.
 ARG RUNTIME_RELEASE=2026.07
@@ -71,7 +71,7 @@ ENV RUNTIME_RELEASE=${RUNTIME_RELEASE}
 # binaries alone (tools/apps/tilolang_packages.sh), run on the Tilo runtime. Its
 # binary links that build's libraries, so its version names the build
 # (/out/runtime-version, baked just above) — the same id pack-apps.sh stamps into
-# every package: baked for any other build, `tilo-install` refuses each package.
+# every package: baked for any other build, `app` refuses each package.
 ARG SOURCE_DATE_EPOCH=0
 ENV SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH}
 # libstd is not on the system loader path, so it is included by name. The
@@ -213,10 +213,10 @@ COPY tools/perf/tapp-size-budget /build/tools/perf/tapp-size-budget
 # app binaries the image contains.
 #
 # The store is written at the path it will occupy on the booted system:
-# `tilo-install` records absolute payload paths in registry.toml, so staging it
+# `app` records absolute payload paths in registry.toml, so staging it
 # elsewhere and relocating it afterwards would leave every row dangling.
 #
-# Packages take the ordinary route — `tilo-app-package pack` then `tilo-install install`
+# Packages take the ordinary route — `tilo-app-package pack` then `app install`
 # — so a preinstalled app is described exactly as a user-installed one is, and
 # the launcher grants it exactly the same thing. See os/scripts/pack-apps.sh.
 #
@@ -224,7 +224,7 @@ COPY tools/perf/tapp-size-budget /build/tools/perf/tapp-size-budget
 # plan the compile wrote: it names every native app and the tilolang packages that
 # ship beside them. A tilolang package is signed here by `tilolang build`, and the
 # tilolang runtime it executes is baked into /usr/lib/tilo-runtime beside the Tilo
-# runtime, where the launcher and `tilo-install` find both.
+# runtime, where the launcher and `app` find both.
 #
 # Apps compiled here are signed by the build's publisher identity, as the
 # runtimes above. The key is in no trust list: see the store's COPY below. The
@@ -266,7 +266,7 @@ RUN --mount=type=secret,id=publisher_identity \
 ARG ENV_RUNTIME_REF
 # The env-runtime environment image joins the apps in the read-only store, so
 # the first environment opens offline. It takes the path every image takes on
-# a device (`tilo-install image add`); see os/scripts/install-env-runtime.sh.
+# a device (`app image add`); see os/scripts/install-env-runtime.sh.
 # Its glibc locales repeat one 2.6 MB LC_COLLATE under 19 names: the store's
 # identical files are hard-linked, so the COPY into the rootfs carries 53 MB
 # once. Readers verify each file against its signed hash, which a

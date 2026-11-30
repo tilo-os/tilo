@@ -169,9 +169,9 @@ COPY os/etc/polkit-1/rules.d/49-tilo-device-steps.rules /etc/polkit-1/rules.d/49
 # `tilo-runtime-bundle` is the CLI over the same crate that produced
 # the baked bundle at image-build time — shipping it lets operators
 # `verify` or extend the bundle from a running system.
-# Package management on the running system: `tilo-install` installs, lists and
+# Package management on the running system: `app` installs, lists and
 # removes `.tapp`s into the user's own store, `tilo-app-package` packs and verifies
-# them, and `tilo-cli-shim` is what `tilo-install` drops on $PATH for a package
+# them, and `tilo-cli-shim` is what `app` drops on $PATH for a package
 # that declares CLI commands. Without these in the image the only apps a user
 # could ever have are the ones the image shipped.
 # The session-unlock verify helper: the compositor spawns it while the session
@@ -524,7 +524,7 @@ COPY \
 # file's own header for why the two values have to stay the same length.
 
 # Disk-encryption block work: partitioning + LUKS2 + unlock-factor enrolment.
-# Used by the installer (os/Containerfile.installer layers tilo-install on top of
+# Used by the installer (os/Containerfile.installer layers app on top of
 # this image), and afterwards on the installed system — `enrol` is also how a
 # volume is re-sealed to a replaced TPM, which is exactly the case where the
 # machine can only be reached with the recovery key. tilo-store-volume plans and

@@ -676,7 +676,7 @@ pub fn download(url: &str, dest: &Path) -> Result<u64, String> {
     download_reporting(url, dest, &mut |_| {})
 }
 
-/// Download and install `app`, blocking until `tilo-install` exits.
+/// Download and install `app`, blocking until the installer finishes.
 /// The staged file is removed either way: on success the bytes now
 /// live in the installed payload tree; on failure a half-written
 /// download isn't worth keeping.
@@ -685,7 +685,7 @@ pub fn install_app(app: &CatalogueApp) -> Result<(), InstallError> {
 }
 
 /// [`install_app`], reporting download progress. Reporting stops at
-/// the download — `tilo-install` verifies+extracts as one opaque step,
+/// the download — the installer verifies+extracts as one opaque step,
 /// and inventing a fraction for it would be a bar that lies.
 pub fn install_app_reporting(
     app: &CatalogueApp,

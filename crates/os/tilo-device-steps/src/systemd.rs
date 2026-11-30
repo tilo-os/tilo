@@ -50,7 +50,7 @@ const SYSEXT_DIR: &str = "/var/lib/extensions";
 const NOTICE_DIR: &str = "/run/tilo-vm";
 /// Where `systemd-sysext` finds extension trees, `SYSEXT_DIR` among them.
 const SYSEXT_SEARCH_DIRS: &[&str] = &["/etc/extensions", "/run/extensions", SYSEXT_DIR];
-/// A registry larger than this is not one `tilo-install` wrote.
+/// A registry larger than this is not one `app` wrote.
 const USER_REGISTRY_MAX_BYTES: u64 = 8 * 1024 * 1024;
 const VKMS_CONFIGFS: &str = "/sys/kernel/config/vkms";
 /// Not in production images; the dev image installs it.
@@ -1309,12 +1309,12 @@ fn install_app_in_session(
     let pid = apply
         .session_pid(session)
         .ok_or_else(|| DaemonError::Apply {
-            step: "tilo-install".into(),
+            step: "app".into(),
             detail: "the account has no live session mount namespace".into(),
         })?;
     let user = &session.user;
     let uid = uid_of(user).ok_or_else(|| DaemonError::Apply {
-        step: "tilo-install".into(),
+        step: "app".into(),
         detail: format!("no user {user}"),
     })?;
     let home = home_of(user).unwrap_or_else(|| format!("/home/{user}"));
@@ -1327,7 +1327,7 @@ fn install_app_in_session(
         .and_then(|_| {
             make_readable(&dir, &staged)?;
             run(
-                "tilo-install install --allow-self-signed --force",
+                "app install --allow-self-signed --force",
                 &mut if preserve_held {
                     selected_app_install_command(pid, user, uid, &home, &staged, true)
                 } else {
@@ -1428,7 +1428,7 @@ fn cohort_account_command(
         // view is bound over `/usr`, so the candidate installer cannot be the unit's command: `env`
         // exists on both sides and execs it inside the view.
         "/usr/bin/env",
-        "/usr/libexec/tilo/tilo-install",
+        "/usr/bin/app",
     ]);
     command
 }
@@ -1446,7 +1446,7 @@ fn selected_app_install_command(
     preserve_held: bool,
 ) -> Command {
     let mut arguments = vec![
-        "/usr/libexec/tilo/tilo-install".into(),
+        "/usr/bin/app".into(),
         "install".into(),
         "--allow-self-signed".into(),
         "--force".into(),
@@ -1907,7 +1907,7 @@ mod tests {
                 super::Apply::install_app(&mut apply, &session, &root.path().join("missing.tapp"))
                     .unwrap_err();
             assert!(
-                matches!(error, super::DaemonError::Apply { step, detail } if step == "tilo-install" && detail == "the account has no live session mount namespace")
+                matches!(error, super::DaemonError::Apply { step, detail } if step == "app" && detail == "the account has no live session mount namespace")
             );
         }
     }
@@ -2217,7 +2217,7 @@ mod userspace_tests {
                 "--property=NoNewPrivileges=yes",
                 "--preserve-held",
                 "/usr/bin/env",
-                "/usr/libexec/tilo/tilo-install",
+                "/usr/bin/app",
                 "/staged/app.tapp",
             ] {
                 assert!(args.iter().any(|arg| arg == required), "{args:?}");
@@ -2228,7 +2228,7 @@ mod userspace_tests {
             let env = args.iter().position(|arg| arg == "/usr/bin/env").unwrap();
             assert_eq!(
                 args.get(env + 1).map(String::as_str),
-                Some("/usr/libexec/tilo/tilo-install")
+                Some("/usr/bin/app")
             );
             assert!(
                 !args

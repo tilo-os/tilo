@@ -332,7 +332,7 @@ class TestEnvironmentSetupTests(unittest.TestCase):
                 expected,
                 f"the {profile} profile builds the apps whose views its tests lay out",
             )
-        # The device daemon's process tests ask this computer's `tilo-install`, a program of
+        # The device daemon's process tests ask this computer's `app`, a program of
         # another package, for a development build's id, as a dev session's build asks it.
         install = scripts.pop("install-siblings")
         self.assertEqual(install["command"], ["bash", "tools/build-sibling-binaries.sh",

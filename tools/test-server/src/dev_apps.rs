@@ -1,6 +1,6 @@
 //! The tilolang apps a test's device has installed, for the session's tests and the daemon's:
 //! each `apps/tl/<name>` built with `tilolang build` into a signed `.tapp` , and installed with
-//! `package-store` into the test's own app store, the way `tilo-install` installs a person's app
+//! `package-store` into the test's own app store, the way `app` installs a person's app
 //! and `tilolang run` installs a dev session's.
 //! A session reads the apps the way it reads any installed app: the payload from its store row,
 //! the manifest the launcher opens it with, and the origins the connector planning plans from.

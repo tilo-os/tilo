@@ -5,7 +5,7 @@ An app may run a script on a runtime's interpreter (`[entrypoint] runtime =
 runtime's package from its pinned upstream release
 (tools/apps/runtime_packages.sh, os/Containerfile) and stages its full tapp;
 os/scripts/pack-apps.sh installs the plan's runtimes into the image's store
-through the same `tilo-install` an app is, with the bundle landing where the
+through the same `app` an app is, with the bundle landing where the
 launcher mounts it. Which runtimes are installed is read from the plan the
 compile wrote, never a hand-kept list, so a plan and the image cannot disagree.
 """
@@ -61,7 +61,7 @@ esac
 ''')
         verify = root / 'verify'
         verify.write_text('#!/bin/sh\nexit 0\n')
-        # `tilo-install --offline-store STORE install TAPP --allow-self-signed --pinned`, with the
+        # `app --offline-store STORE install TAPP --allow-self-signed --pinned`, with the
         # runtime's bundle placed where the image mounts it and the call recorded.
         install = root / 'install'
         install.write_text(f'''#!/bin/bash

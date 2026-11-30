@@ -55,7 +55,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 ''')
-            # Installing records the package in the store, as tilo-install does.
+            # Installing records the package in the store, as app does.
             install = root / 'install'
             install.write_text(f'''#!/bin/sh
 printf '[[entry]]\\nid="so.tilo.poker"\\n' >> '{store}/registry.toml'

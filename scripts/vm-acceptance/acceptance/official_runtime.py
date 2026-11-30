@@ -56,8 +56,8 @@ def inspect(package, root, version, runtime, publisher):
             or not re.fullmatch(r"[0-9a-f]{64}", publisher)
             or not re.fullmatch(r"tilo-runtime/[A-Za-z0-9.+_-]+", runtime)):
         raise RuntimeError("unsupported official package identity")
-    command("/usr/libexec/tilo/tilo-install", "verify", package)
-    identity = fields(command("/usr/libexec/tilo/tilo-install", "inspect", package))
+    command("/usr/bin/app", "verify", package)
+    identity = fields(command("/usr/bin/app", "inspect", package))
     expected = {"id": package, "version": version, "package-id": "tapp:" + root,
                 "publisher": "ed25519:" + publisher, "runtime": runtime + " (installed)"}
     if any(identity.get(key) != value for key, value in expected.items()):
@@ -111,8 +111,8 @@ def inspect(package, root, version, runtime, publisher):
         raise RuntimeError("installed app executable escapes payload")
     executable_path = Path(identity["payload-root"]) / executable
     executable_sha, executable_stamp = hash_file(executable_path)
-    command("/usr/libexec/tilo/tilo-install", "verify", package)
-    after_identity = fields(command("/usr/libexec/tilo/tilo-install", "inspect", package))
+    command("/usr/bin/app", "verify", package)
+    after_identity = fields(command("/usr/bin/app", "inspect", package))
     if (identity != after_identity and any(identity.get(key) != after_identity.get(key)
             for key in (*expected, "payload-root", "manifest"))):
         raise RuntimeError("installed package selection changed across verification")
@@ -128,7 +128,7 @@ def inspect(package, root, version, runtime, publisher):
         raise RuntimeError("official runtime changed across canonical verification")
     return {"package": expected, "runtime": runtime, "publisher": key,
             "bundle_root": manifest["root_hash"], "files": files, "executable_sha256": executable_sha,
-            "verification": "tilo-install-verify-and-os-pinned-runtime-bundle", "uid": os.getuid()}
+            "verification": "app-verify-and-os-pinned-runtime-bundle", "uid": os.getuid()}
 
 
 if __name__ == "__main__":

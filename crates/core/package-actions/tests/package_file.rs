@@ -64,10 +64,7 @@ fn a_package_file_installs_by_the_app_hosts_rule() {
     env.remove("TILO_APPS_SYSTEM_DIR");
     // The workspace trusts nobody and revokes nobody: a self-signed file is unverified.
     env.set("TILO_WORKSPACE_TRUST", r#"{"attestors":[],"revoked":[]}"#);
-    env.set(
-        "TILO_INSTALL_BIN",
-        tilo_test_env::sibling_binary("install", "tilo-install"),
-    );
+    env.set("TILO_INSTALL_BIN", tilo_test_env::package_binary!("app"));
     let _daemon = Daemon::start(&apps);
     let first = write_tapp(home.path(), "1.4.0");
     let second = write_tapp(home.path(), "1.5.0");

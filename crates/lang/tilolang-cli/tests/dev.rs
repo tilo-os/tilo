@@ -277,7 +277,7 @@ fn a_second_dev_attaches_to_the_running_session() {
     // The session's tools: the installer this test lets fail after the attach is seen.
     let bin = repo.join("target/nested-session/bin");
     std::fs::create_dir_all(&bin).unwrap();
-    let install = bin.join("tilo-install");
+    let install = bin.join("app");
     std::fs::write(&install, "#!/bin/sh\nexit 1\n").unwrap();
     std::fs::set_permissions(&install, std::fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -358,7 +358,7 @@ fn a_dev_build_installs_into_the_store_its_session_runs_on() {
     let bin = repo.join("target/nested-session/bin");
     std::fs::create_dir_all(&bin).unwrap();
     let calls = scratch.path().join("installs");
-    write_installer(&bin.join("tilo-install"), &calls, tilolang);
+    write_installer(&bin.join("app"), &calls, tilolang);
 
     let package = scratch.path().join("counter");
     copy_package(&packages().join("counter"), &package);
@@ -447,7 +447,7 @@ fn write_session(
     session
 }
 
-/// The session's `tilo-install`: it refuses the build when the runtime it pins (`tilolang`) is not
+/// The session's `app`: it refuses the build when the runtime it pins (`tilolang`) is not
 /// in the store the launcher reads, records every call's stores in `calls`, and answers the ids a
 /// development build of the counter runs under.
 #[cfg(unix)]

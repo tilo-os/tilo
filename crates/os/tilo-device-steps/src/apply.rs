@@ -228,7 +228,7 @@ pub trait Apply {
     ) -> Result<u64, DaemonError>;
     /// Remove the account's uinput devices (they follow its seat).
     fn stop_input(&mut self, account: &str) -> Result<(), DaemonError>;
-    /// `tilo-install install --allow-self-signed --force <tapp>` as `user`; returns what it
+    /// `app install --allow-self-signed --force <tapp>` as `user`; returns what it
     /// printed.
     fn install_app(
         &mut self,

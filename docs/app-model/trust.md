@@ -163,12 +163,12 @@ whatever is given. `--allow-self-signed` means `--yes` there; with
 `--require-attestor` an unverified package is refused without asking, unless
 `--yes` is given.
 
-The installer underneath, `tilo-install install`, warns on self-signed
+The installer underneath, `app install`, warns on self-signed
 packages and proceeds:
 
 ```
-$ tilo-install install /tmp/tilo-hello-demo/tilo-hello.tapp
-tilo-install: WARN — package self-signed by ed25519:c4c627b57… (no trusted-attestor signature); use --require-attestor <id> to demand an attestation
+$ app install /tmp/tilo-hello-demo/tilo-hello.tapp
+app: WARN — package self-signed by ed25519:c4c627b57… (no trusted-attestor signature); use --require-attestor <id> to demand an attestation
 installed: so.tilo.hello 0.1.0
 ```
 
@@ -183,11 +183,11 @@ Two flags tighten this:
 Combined behaviour, verified end-to-end:
 
 ```
-$ tilo-install install --require-attestor "test-attestor/2026" /tmp/tilo-hello-demo/tilo-hello.tapp --force
-tilo-install: policy refused: --require-attestor "test-attestor/2026" and package is self-signed (use --allow-self-signed to override)
+$ app install --require-attestor "test-attestor/2026" /tmp/tilo-hello-demo/tilo-hello.tapp --force
+app: policy refused: --require-attestor "test-attestor/2026" and package is self-signed (use --allow-self-signed to override)
 
-$ tilo-install install --require-attestor "test-attestor/2026" --allow-self-signed /tmp/tilo-hello-demo/tilo-hello.tapp --force
-tilo-install: --require-attestor "test-attestor/2026" unmatched; --allow-self-signed permits self-signed publisher ed25519:c4c627b57…
+$ app install --require-attestor "test-attestor/2026" --allow-self-signed /tmp/tilo-hello-demo/tilo-hello.tapp --force
+app: --require-attestor "test-attestor/2026" unmatched; --allow-self-signed permits self-signed publisher ed25519:c4c627b57…
 installed: so.tilo.hello 0.1.0
 ```
 
@@ -195,7 +195,7 @@ Use in a system-management context:
 
 ```bash
 # strict policy for a fleet: every install must be signed by our attestor
-tilo-install install --require-attestor "acme-corp/prod" acme-app.tapp
+app install --require-attestor "acme-corp/prod" acme-app.tapp
 ```
 
 Or, in a locked-down environment, drop the `--allow-self-signed`
@@ -219,12 +219,12 @@ pubkey                                                              reason
 deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef    test revocation
 ```
 
-Revocation is enforced at BOTH install and run time. If a publisher is
-revoked AFTER a package is installed, the next `tilo-install run` still
+Revocation is enforced at BOTH install and launch time. If a publisher is
+revoked AFTER a package is installed, the next launch still
 refuses:
 
 ```
-tilo-install: REFUSED — installed package's publisher is revoked: <reason>
+tilo-launcher: REFUSED — installed package's publisher is revoked: <reason>
 ```
 
 This is why the launcher re-reads the revocation list at every launch —
@@ -263,5 +263,5 @@ Exit code:
 - `2` — cryptographically valid but the publisher isn't trusted.
 - `1` — cryptographic failure (broken signature, wrong hash).
 
-Use `verify --trusted-key` in CI pipelines that check `tilo-install`
+Use `verify --trusted-key` in CI pipelines that check `app`
 without maintaining a persistent trust registry.

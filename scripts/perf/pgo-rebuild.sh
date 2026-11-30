@@ -7,7 +7,7 @@
 # normal `cargo build --release`.
 #
 # Usage:   scripts/perf/pgo-rebuild.sh
-# Emits:   target/pgo-release/release/{tilo-session,terminal,file-explorer,tilo-install}
+# Emits:   target/pgo-release/release/{tilo-session,terminal,file-explorer,app}
 
 set -euo pipefail
 
@@ -37,10 +37,10 @@ fi
 CARGO_TARGET_DIR="$BUILD" \
 RUSTFLAGS="-C profile-use=$PROFDATA $(grep -oE '\-C[[:space:]]+[^"]*' .cargo/config.toml | tr '\n' ' ')" \
 run_in_env bash -c "cd $ROOT && cargo build --release \
-    -p tilo-session -p file-explorer -p install"
+    -p tilo-session -p file-explorer -p package-actions"
 
 echo
 ls -la "$BUILD/release/tilo-session" \
-       "$BUILD/release/file-explorer" "$BUILD/release/tilo-install"
+       "$BUILD/release/file-explorer" "$BUILD/release/app"
 echo
 echo "PGO'd binaries. Ready for BOLT (scripts/perf/bolt-optimize.sh)."

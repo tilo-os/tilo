@@ -597,7 +597,7 @@ class Run:
 
     def install(self) -> None:
         """Both variants install through the installer's unattended entry point: a private
-        recipe applied through the same published actions and privileged backend (tilo-install,
+        recipe applied through the same published actions and privileged backend (app,
         tilo-disk-encrypt) as the wizard, with the one-time recovery key written to a private
         file the test shell reads. The one-secret recipe carries no `protection`, so the account
         password is the startup secret too, as the wizard installs it; the separate-secret

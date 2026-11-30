@@ -269,7 +269,7 @@ tilo_test_env::scenario! {
     phase cohort_rollback_ignores_packages_that_need_no_app_toolkit;
     {
         // A runtime package (it may not declare a runtime) and an app that
-        // names none, as `tilo-install` records them.
+        // names none, as `app` records them.
         let (result, _, _, current) = roll_cohort_back_to_image(
             vec![
                 user_package("so.tilo.runtime.chromium", ""),
@@ -1474,7 +1474,7 @@ fn daemon_sessions_and_seats_are_restored_and_required_for_exec() {
     }
     {
         assert_eq!(
-            parse_installed("tilo-install: WARN self-signed\ninstalled: so.tilo.notes 0.1.0\n"),
+            parse_installed("app: WARN self-signed\ninstalled: so.tilo.notes 0.1.0\n"),
             (Some("so.tilo.notes".into()), Some("0.1.0".into()))
         );
         assert_eq!(parse_installed("nothing"), (None, None));

@@ -1599,7 +1599,7 @@ fn ask_native(socket: &Path, request: &Value) -> Result<Value> {
 }
 
 /// A development build's id is read by the person's own program on their own computer: `tilolang
-/// build --dev` runs `tilo-install dev-id`, a program of their account, and the id it reads opens
+/// build --dev` runs `app dev-id`, a program of their account, and the id it reads opens
 /// no install of one. An MCP client's connection is the person's agent, and the device answers it
 /// no id.
 #[test]
@@ -1615,7 +1615,7 @@ fn a_development_builds_id_is_read_on_the_persons_own_connection_alone() -> Resu
     let output = dev_id(&computer, app)?;
     ensure!(
         output.status.success(),
-        "tilo-install dev-id failed: {}\n{}",
+        "app dev-id failed: {}\n{}",
         String::from_utf8_lossy(&output.stderr),
         computer.log()
     );
@@ -1647,9 +1647,9 @@ fn a_development_builds_id_is_read_on_the_persons_own_connection_alone() -> Resu
     Ok(())
 }
 
-/// `tilo-install dev-id app`, the read a development build's compilation makes first.
+/// `app dev-id app`, the read a development build's compilation makes first.
 fn dev_id(computer: &OwnComputer, app: &str) -> Result<std::process::Output> {
-    let mut command = Command::new(tilo_test_env::sibling_binary("install", "tilo-install"));
+    let mut command = Command::new(tilo_test_env::sibling_binary("package-actions", "app"));
     tilo_test_env::launch_env(&mut command);
     command
         .args(["dev-id", app])
@@ -1724,7 +1724,7 @@ fn a_development_builds_id_is_read_at_once_after_founding() -> Result<()> {
     let took = began.elapsed();
     ensure!(
         read.status.success(),
-        "tilo-install dev-id failed: {}\n{}",
+        "app dev-id failed: {}\n{}",
         String::from_utf8_lossy(&read.stderr),
         computer.log()
     );

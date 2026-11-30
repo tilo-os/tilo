@@ -1717,7 +1717,7 @@ fn a_reinstall_is_what_the_next_launch_runs() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 
-    // Reinstalled under it: another build of the same app, as `tilo-install` leaves it.
+    // Reinstalled under it: another build of the same app, as `app` leaves it.
     let second = store.install(BRIDGE, &manifest(BRIDGE, "cli", text), &[("probe", b"two")]);
     assert_ne!(
         second.package_id_hex, first.package_id_hex,

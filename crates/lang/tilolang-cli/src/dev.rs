@@ -127,7 +127,7 @@ impl Dev {
         &self.peers
     }
 
-    /// The session's tools: `tilo-install` and `tilo-runtime` (a build, and its start), and
+    /// The session's tools: `app` and `tilo-runtime` (a build, and its start), and
     /// `tilo-control` for the shell's windows.
     pub(crate) fn bin(&self) -> &Path {
         &self.bin

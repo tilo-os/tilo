@@ -31,7 +31,7 @@ class SignedRecordsTest(unittest.TestCase):
         self.base = Path(temporary.name)
 
     def install(self, store: Path, key: bytes) -> None:
-        """Two apps signed with KEY, as tilo-install leaves them, and the env-runtime image."""
+        """Two apps signed with KEY, as app leaves them, and the env-runtime image."""
         registry = ""
         for app, payload in (("notes", b"\3" * 32), ("files", b"\4" * 32)):
             package = bytes(a ^ b for a, b in zip(payload, key)).hex()

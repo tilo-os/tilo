@@ -4831,12 +4831,12 @@ class Walk:
                 pass
         # The session runs the copy of the tools its state holds (`nested-session.sh` stages
         # them), and falls back to the build's own.
-        install = next(
-            (tool for tool in (self.state / "bin" / "tilo-install",
-                               BUILD / "bin" / "tilo-install") if tool.is_file()),
+        app = next(
+            (tool for tool in (self.state / "bin" / "app", BUILD / "bin" / "app")
+             if tool.is_file()),
             None,
         )
-        if install is None:
+        if app is None:
             return
         base = {key: value for key, value in os.environ.items()
                 if key not in ("TILO_APPS_SYSTEM_DIR", "TILO_APPS_DATA_DIR")}
@@ -4850,7 +4850,7 @@ class Walk:
         ):
             try:
                 listed = subprocess.run(
-                    [str(install), "list"], capture_output=True, text=True, timeout=120,
+                    [str(app), "list"], capture_output=True, text=True, timeout=120,
                     env={**base, **stores})
             except (OSError, subprocess.SubprocessError) as error:
                 (kept / f"install-{name}.txt").write_text(f"{error}\n")

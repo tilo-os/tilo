@@ -40,12 +40,10 @@ out=$3
 store=/usr/share/tilo-apps
 here=$(dirname -- "${BASH_SOURCE[0]}")
 
-# The env-runtimes the system store holds, as `tilo-install image list` names them.
+# The env-runtimes the system store holds, as `app image list` names them. The store is named in
+# this process: an image build has no device to ask.
 runtimes() {
-    local home
-    home=$(mktemp -d)
-    HOME=$home XDG_DATA_HOME=$home/data "$install_bin" image list | awk '$2 == "env-runtime"'
-    rm -rf "$home"
+    "$install_bin" --offline-store "$store" image list | awk '$2 == "env-runtime"'
 }
 
 mkdir -p "$out/tree" "$out/record"

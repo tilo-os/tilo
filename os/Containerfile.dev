@@ -259,7 +259,7 @@ RUN --network=none \
     --mount=type=bind,from=dev-inputs,source=/tilo,target=/run/tilo-dev \
     --mount=type=bind,from=dev-env-runtime,source=/,target=/run/tilo-dev-env-runtime,ro \
     bash /run/tilo-dev/os/scripts/ensure-dev-env-runtime.sh /run/tilo-dev-env-runtime \
-      /usr/libexec/tilo/tilo-install /out
+      /usr/bin/app /out
 
 # ---- The dev image ------------------------------------------------------------
 FROM dev-toolchain AS dev

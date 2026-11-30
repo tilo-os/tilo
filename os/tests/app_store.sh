@@ -239,8 +239,8 @@ else
       store nothing reads."
 fi
 
-# --- 6. the runtime bundle is baked where tilo-install looks for it ------------
-# pack-apps.sh installs each package with `tilo-install install`, and that refuses
+# --- 6. the runtime bundle is baked where app looks for it ------------
+# pack-apps.sh installs each package with `app install`, and that refuses
 # any package whose declared runtime is absent (satisfy_runtime ->
 # RuntimeDependencyMissing). It only ever consults two directories: the per-user
 # one, which does not exist in a container build, and the system one from
@@ -250,7 +250,7 @@ fi
 #
 # Checked against the constant rather than against a repeated literal, so moving
 # system_bundle_path fails here instead of at the next image build. The check
-# itself lives in the package store's installer, which tilo-install runs:
+# itself lives in the package store's installer, which app runs:
 # satisfy_runtime asks runtime_status, bundle_status asks runtime_present, and
 # runtime_present asks runtime_bundle_present, which has to look on the system
 # path.
@@ -273,7 +273,7 @@ else
      && printf '%s' "$carrier" | grep -q 'runtime_bundle_present' \
      && printf '%s' "$status" | grep -q 'runtime_present' \
      && printf '%s' "$satisfy" | grep -q 'runtime_status'; then
-    ok "tilo-install resolves a declared runtime against $sysroot"
+    ok "app resolves a declared runtime against $sysroot"
   else
     bad "$INSTALLER's install-time runtime check (satisfy_runtime) no longer consults system_bundle_path, so baking into
         $sysroot would no longer satisfy the install-time runtime check."
@@ -285,7 +285,7 @@ else
   else
     bad "os/Containerfile does not bake the ABI-named runtime build into $sysroot, or does
       not stamp its id into the packed apps
-      tilo-install looks there and nowhere else that exists during a container
+      app looks there and nowhere else that exists during a container
       build, so every packaged app is refused at install time with
       RuntimeDependencyMissing and the image never builds."
   fi

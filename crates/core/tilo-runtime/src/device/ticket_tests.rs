@@ -3574,7 +3574,7 @@ fn a_builds_id_is_read_by_the_persons_own_program() {
     let args = json!({ "app": "org.example.notes" });
     let program = tilo_actions::remote::Caller::local_person("person")
         .from_program("app")
-        .with_program_image("/usr/local/bin/tilo-install".to_owned(), [1; 32]);
+        .with_program_image("/usr/local/bin/app".to_owned(), [1; 32]);
     let answer = super::ticket::dev_id_answer(&program, true, &args, &key)
         .expect("the person's own program reads the id");
     assert_eq!(

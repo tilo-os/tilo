@@ -1016,7 +1016,7 @@ class Session:
     # -- the tools that act in it --
 
     def env(self) -> dict:
-        """The environment `tilo-control` and `tilo-install` act on this session in."""
+        """The environment `tilo-control` and `app` act on this session in."""
         state = self.state
         env = dict(os.environ)
         env.update(

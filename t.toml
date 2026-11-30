@@ -158,7 +158,7 @@ isolation = { nested = ["launcher", "ush", "tilo-fs", "tilo-runtime", "tilo-devi
 # setup in .config/nextest.toml names them for both packages:
 # built once by this family's build and kept with its test binaries,
 # each shard is handed them (NEXTEST_BIN_EXE_<bin>) and the setups build nothing. The app host's
-# trust test installs with the installer it finds beside its own build (`tilo-install`), which
+# trust test installs with the installer it finds beside its own build (`app`), which
 # tools/ci/nextest.sh built only where it was named the package: a shard names none. A run of a
 # package .config/nextest-capabilities.toml names first runs the capability probe
 # (tools/ci/capability_filter.py), handed the same way (tools/tests/test_capability_filter.py
@@ -5865,7 +5865,7 @@ outputs = ["/target/windows/x86_64/walk/**"]
 # Two Windows builds of the daemon's graph and a release build of the tilolang compiler.
 timeout_secs = 5400
 # The daemon test build that may start a tilolang process unconfined, which nothing that ships
-# carries, tilo-install and Video's package, for the walk above.
+# carries, app and Video's package, for the walk above.
 default = false
 
 [[check]]

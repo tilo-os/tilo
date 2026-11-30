@@ -426,7 +426,7 @@ def assemble_inside(args):
         (stage / 'tree/usr/share/tilo/runtime-bundle-publisher.hex').write_text(publisher + '\n')
         (stage / 'work/trusted-publishers.txt').write_text(publisher + '\n')
         # The tilolang runtime the cohort's packages execute, beside the Tilo
-        # runtime and under the same publisher: `tilo-install` refuses a package
+        # runtime and under the same publisher: `app` refuses a package
         # whose runtime is absent, so it is in place before packing runs.
         if tilolang:
             tilolang_version = bake_tilolang_runtime(

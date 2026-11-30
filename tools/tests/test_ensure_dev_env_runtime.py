@@ -10,10 +10,12 @@ SCRIPT = ROOT / "os/scripts/ensure-dev-env-runtime.sh"
 
 class EnsureDevEnvRuntimeTests(unittest.TestCase):
     def run_with(self, listing: str):
-        """The script with a tilo-install whose `image list` prints `listing`, and no runtime given."""
+        """The script with an app whose `--offline-store DIR image list` prints `listing`, and no
+        runtime given."""
         with tempfile.TemporaryDirectory() as directory:
-            install = Path(directory) / "tilo-install"
-            install.write_text("#!/bin/sh\n[ \"$1 $2\" = 'image list' ] || exit 2\n"
+            install = Path(directory) / "app"
+            install.write_text("#!/bin/sh\n[ \"$1\" = --offline-store ] || exit 2\n"
+                               "[ \"$3 $4\" = 'image list' ] || exit 2\n"
                                f"printf '%s' '{listing}'\n")
             install.chmod(0o755)
             source = Path(directory) / "no-runtime"

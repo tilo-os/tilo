@@ -307,7 +307,7 @@ fn bundle(store: &Path, version: &str, signer: &Path, libs: &[PathBuf], bins: &[
 /// Install `package`, a Rust app of this tree's `apps/` (its entrypoint built by this run as
 /// `bin`), into the device's app store at `root`, beside the tilolang apps [`install`] made
 /// there: its payload from the binary this run built and the surface the app publishes, signed
-/// by a publisher of the test's own, as `tilo-install` leaves one.
+/// by a publisher of the test's own, as `app` leaves one.
 ///
 /// The daemon runs every app in a sandbox, so the package needs what a person's computer gives
 /// it and no less: the manifest is installed as the tree writes it, but for the device shell

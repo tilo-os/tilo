@@ -66,7 +66,7 @@ if (( run_cargo )); then
         --features tilo-model-gateway/local-models,tilo-model-gateway/host-backend \
         --bin tilo --bin tilo-launcher --bin tilo-signal-provider --bin tilo-unlock-helper \
         --bin tilo-flight-recorder --bin tilo-session-report \
-        --bin tilo-app-package --bin tilo-install --bin tilo-runtime-bundle \
+        --bin tilo-app-package --bin tilo-runtime-bundle \
         --bin tilo-cli-shim --bin app --bin tilo-ush \
         --bin tilo-model-catalog --bin tilo-model-manager --bin tilo-speech-worker \
         --bin tilo-model-gateway \
@@ -88,7 +88,7 @@ target_dir=${CARGO_TARGET_DIR:-$repo_root/target}
 [[ $target_dir = /* ]] || target_dir=$repo_root/$target_dir
 target_dir=$(realpath -m "$target_dir")
 rel=${TILO_BIN_DIR:-$target_dir/release}
-for bin in tilo-session tilo-runtime tilolang-process fs tilo-launcher tilo-unlock-helper tilo-flight-recorder tilo-session-report tilo-install tilo-runtime-bundle \
+for bin in tilo-session tilo-runtime tilolang-process fs tilo-launcher tilo-unlock-helper tilo-flight-recorder tilo-session-report tilo-runtime-bundle \
            tilo-cli-shim tilo-ush tilo-model-manager tilo-model-gateway \
            tilo-linux-vm app; do
     [[ -x $rel/$bin ]] || { echo "missing $rel/$bin — run without --no-cargo" >&2; exit 1; }
@@ -143,7 +143,6 @@ app_stage=$stage/apps
 "$repo_root/dist/rpm/stage-app-store.sh" "$app_release" "$rel" "$app_stage"
 mkdir -p "$app_stage"/{bin,libexec,systemd-user,user-tmpfiles,license}
 install -pm 0755 "$rel/app" "$app_stage/bin/app"
-install -pm 0755 "$rel/tilo-install" "$app_stage/bin/tilo-install"
 install -pm 0755 "$rel/tilo-app-package" "$app_stage/bin/tilo-app-package"
 install -pm 0755 "$rel/tilo-runtime-bundle" "$app_stage/bin/tilo-runtime-bundle"
 install -pm 0755 "$rel/tilo-model-manager" "$app_stage/bin/tilo-model-manager"

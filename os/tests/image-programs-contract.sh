@@ -14,7 +14,7 @@ for f in /usr/libexec/tilo/tilo-runtime \
     /usr/libexec/tilo-windows-vm-control /usr/libexec/tilo-windows-rail \
     /usr/bin/tilo-session /usr/bin/fs /usr/libexec/tilo/tilo-greeter \
     /usr/libexec/tilo/tilo-installer /usr/libexec/tilo/tilo-launcher /usr/libexec/tilo/tilo-runtime-bundle \
-    /usr/libexec/tilo/tilo-install /usr/libexec/tilo/tilo-app-package /usr/libexec/tilo-cli-shim \
+    /usr/bin/app /usr/libexec/tilo/tilo-app-package /usr/libexec/tilo-cli-shim \
     /usr/libexec/tilo-unlock-helper /usr/libexec/tilo-ush \
     /usr/libexec/tilo-projector /usr/libexec/tilo-doubletake \
     /usr/libexec/tilo-doubletake-test-receiver \

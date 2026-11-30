@@ -284,8 +284,8 @@ fn missing_runtime(selected: &crate::SelectedApps, version: &str) -> DaemonError
     invalid(format!(
         "{} still selected on runtime {version}, which is on no layer and not in the account's \
          store, so it cannot start; uninstall it, keeping its saved state: \
-         tilo-vm account exec --account <account> -- /usr/libexec/tilo/tilo-install uninstall \
-         --keep-state <id>",
+         tilo-vm account exec --account <account> -- /usr/bin/app uninstall \
+         <id>",
         ids.join(", ")
     ))
 }

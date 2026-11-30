@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Materialise the immutable Tilo application store for a host-session package.
 #
-# The OS image has always shipped apps through the normal tapp -> tilo-install
+# The OS image has always shipped apps through the normal tapp -> app install
 # path. Reuse that format here: registry metadata remains in
 # /usr/share/tilo-apps while architecture-dependent payloads live below
 # /usr/lib/tilo-apps. User packages with the same id still win.
@@ -39,7 +39,7 @@ owner=${TILO_OFFICIAL_REGISTRY_OWNER_PUBKEY:-}
 arch=$(uname -m)
 collection=$release_dir/tilo-apps-$arch.tar.gz
 
-for tool in tilo-install tilo-runtime-bundle; do
+for tool in app tilo-runtime-bundle; do
     [[ -x $bin_dir/$tool ]] || {
         echo "missing app-store tool: $bin_dir/$tool" >&2
         exit 1
@@ -100,7 +100,7 @@ export TILO_LAUNCHER_PATH=/usr/libexec/tilo/tilo-launcher
 # The collection carries the one runtime these apps were linked against. An app
 # may also pin an *optional* runtime it can do without -- the Browser's Chromium
 # engine, which the OS image builds in its chromium-engine context and this
-# package has no source for. tilo-install refuses a package whose optional
+# package has no source for. `app` refuses a package whose optional
 # runtime is absent, because replacing an installed app without it would leave
 # the app saying "not installed"; here nothing is installed yet, and the engine
 # arrives the way the app expects it to, fetched from the registry on first use
@@ -128,7 +128,7 @@ for entry in entries:
         except ValueError as error:
             raise SystemExit(f"{field} escapes staged store: {value}") from error
 
-# tilo-install owns the registry format.  It writes only the two absolute paths
+# `app` owns the registry format.  It writes only the two absolute paths
 # above under the staging root, so replace exact quoted prefixes after the
 # structural parse.  A later field must not gain a staging path unnoticed.
 raw = source_registry.read_text(encoding="utf-8")

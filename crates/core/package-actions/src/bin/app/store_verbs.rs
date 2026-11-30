@@ -1,7 +1,7 @@
 //! The `app` verbs on the package store and the running apps, said with app
 //! names: pin, unpin, verify, inspect, gc, trust, runtimes and what is
 //! running. An app's pin is the workspace tree's action; the rest runs the
-//! program that owns it (`tilo-install`, the launcher). So there is one
+//! program that owns it (`app`, the launcher). So there is one
 //! implementation and `app` is only the way in.
 
 use std::process::{Command, ExitCode, ExitStatus};
@@ -136,7 +136,7 @@ pub fn pin(query: &str, pinned: bool) -> ExitCode {
     }
 }
 
-/// Run `tilo-install <verb> <id>` for the installed app `query` names.
+/// Run `app <verb> <id>` for the installed app `query` names.
 pub fn read_installed(verb: &str, query: &str) -> ExitCode {
     match crate::resolve_installed(query) {
         Ok(id) => installer([verb, id.as_str()]),

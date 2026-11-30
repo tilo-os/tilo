@@ -114,7 +114,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(sha2::Sha256::digest(bytes))
 }
 
-/// The id `app`'s development build runs under on the device `command` asks: `tilo-install
+/// The id `app`'s development build runs under on the device `command` asks: `app
 /// dev-id`, which asks the daemon (`devices#dev-id`). The device's key never leaves the daemon,
 /// so this is where a build learns what to compile the app as.
 pub(crate) fn dev_id_from(mut command: Command, app: &str) -> Result<String, String> {

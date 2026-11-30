@@ -219,7 +219,7 @@ an older one may lack arm64.
 
 `swap app:settings` builds `apps/settings` with `tilolang package` (self-signed
 `.tapp`) and installs it as your account user with
-`tilo-install install --allow-self-signed --force`. The user store shadows
+`app install --allow-self-signed --force`. The user store shadows
 the image's copy, so it is live the next time the app launches; nothing
 restarts. App installs are not generations: `rollback` does not undo them.
 

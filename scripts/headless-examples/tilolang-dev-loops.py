@@ -204,7 +204,7 @@ def app_loop(dev_log: Log, shell_log: Log, source: Path, runs: int) -> list[dict
         saved = time.time()
         edit_placeholder(source, text)
         sample, seen = wait_for_build(lambda: shell_log.new().splitlines(), saved)
-        # `tilolang dev` says what the app does with the build once tilo-install has returned,
+        # `tilolang dev` says what the app does with the build once app has returned,
         # which can be after the app already drew it.
         said = []
         def told():

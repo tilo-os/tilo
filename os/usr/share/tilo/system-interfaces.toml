@@ -6,7 +6,7 @@
 # only where every one is served: a runtime service at any version from
 # `[runtime] oldest` to `[interfaces] runtime`, every other interface exactly
 # at its version. The registry client offers only builds that fit,
-# `tilo-install` refuses the rest, the launcher connects nothing outside the
+# `app` refuses the rest, the launcher connects nothing outside the
 # range, and the shell updates an app that is behind before it opens it
 # (docs/architecture/compatibility.md). Nothing is kept for an older version;
 # the image's own apps are built with it and always fit (crates/core/launcher

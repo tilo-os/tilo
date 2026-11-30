@@ -355,7 +355,7 @@ pub struct Input {
     pub actions: Vec<InputAction>,
 }
 
-/// Install a `.tapp` into the account user's app store (`tilo-install
+/// Install a `.tapp` into the account user's app store (`app
 /// install --allow-self-signed --force`, run as that user).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppInstall {
@@ -1178,10 +1178,10 @@ pub struct InputResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppInstallResult {
     pub account: String,
-    /// `[package].id` of the installed app, when tilo-install reported it.
+    /// `[package].id` of the installed app, when app reported it.
     pub id: Option<String>,
     pub version: Option<String>,
-    /// What tilo-install printed.
+    /// What app printed.
     pub output: String,
 }
 

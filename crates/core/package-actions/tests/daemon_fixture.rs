@@ -765,7 +765,7 @@ fn apply(state: &Arc<State>, change: Change) -> Result<Value, String> {
 }
 
 /// The workspace's package trust, as the test states it in `TILO_WORKSPACE_TRUST` (the same
-/// reading `tilo-install check` and a program of the person's take).
+/// reading the installer and a program of the person's take).
 fn trust() -> (Vec<TrustedAttestor>, Vec<RevokedKey>) {
     let Ok(text) = std::env::var("TILO_WORKSPACE_TRUST") else {
         return (Vec::new(), Vec::new());

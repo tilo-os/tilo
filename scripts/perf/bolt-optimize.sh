@@ -4,7 +4,7 @@
 # the PGO'd binaries so BOLT and PGO share the same profile signal.
 #
 # Usage:   scripts/perf/bolt-optimize.sh
-# Emits:   target/bolted/{tilo-session,terminal,file-explorer,tilo-install}
+# Emits:   target/bolted/{tilo-session,terminal,file-explorer,app}
 #
 # Requires: llvm-bolt (Fedora: llvm-bolt package, RPMFusion or ships
 # with the current llvm meta package on Fedora 44+).
@@ -48,7 +48,7 @@ mkdir -p "$OUT"
 # `perf record` has landed a session.fdata for each binary at
 # $ROOT/target/pgo-profraw/<binary>.fdata. The pgo-instrument
 # helper is set up to capture those alongside the .profraw files.
-for bin in tilo-session terminal file-explorer tilo-install; do
+for bin in tilo-session terminal file-explorer app; do
     FDATA="$ROOT/target/pgo-profraw/${bin}.fdata"
     IN="$PGO_BUILD/$bin"
     OUT_BIN="$OUT/$bin"

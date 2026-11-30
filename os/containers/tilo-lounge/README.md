@@ -133,7 +133,7 @@ carries the four a device has — the launcher every app's process starts in
 runtime bundles (`/usr/lib/tilo-runtime`), the key those and the packages are
 signed with (`/etc/tilo/runtime-bundle-trusted-publishers.txt`), and the
 default collection's tilolang packages, installed into the image's own store
-(`/usr/share/tilo-apps`) by `install-apps.sh` through `tilo-install`. Nothing
+(`/usr/share/tilo-apps`) by `install-apps.sh` through `app`. Nothing
 about an app is special here: it is a signed package in the store, opened by
 the name people know it by.
 

@@ -858,7 +858,7 @@ fn check_native_target(
     // The interfaces a version records are exactly the ones its signed manifest requires: a device
     // decides what to offer from them before it has the package, so an entry must not understate
     // them. A version published before versions recorded interfaces records none; entries keep such
-    // versions, and refusing them would refuse every update of their entry. `tilo-install` and the
+    // versions, and refusing them would refuse every update of their entry. `app` and the
     // launcher check the signed manifest itself, so such a build still never installs or runs where
     // its interfaces are not served.
     let interfaces_bound =

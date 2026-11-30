@@ -12,7 +12,7 @@
 # tilolang runtime bundle. So a session started here runs what this tree built.
 #
 # The apps are installed the way a person's device installs an app: each is
-# `tilolang build` from `apps/tl/<name>` into a signed `.tapp`, and `tilo-install`
+# `tilolang build` from `apps/tl/<name>` into a signed `.tapp`, and `app`
 # puts it in the session's own app store. The session runs them through the launcher
 # like any installed app, and plans each origin connector its manifest declares, so
 # Mail's sync and the YouTube client's search reach their services.
@@ -114,7 +114,7 @@ if ((build)) && [[ $profile == nested ]]; then
     say "building the nested profile (dist/dev/nested-session-build.sh)"
     TILO_NESTED_APPS="${rust_apps[*]}" "$repo_root/dist/dev/nested-session-build.sh"
 elif ((build)); then
-    say "building tilo-session, tilo-runtime, tilolang, tilolang-std, tilo-control, tilo-launcher, tilo-install, tilo-app-package, nested-session-bus and tilo-runtime-bundle"
+    say "building tilo-session, tilo-runtime, tilolang, tilolang-std, tilo-control, tilo-launcher, app, tilo-app-package, nested-session-bus and tilo-runtime-bundle"
     (cd "$repo_root" && cargo build --locked -p tilo-session --bin tilo-session \
         -p tilo-daemon --bin tilo-runtime \
         -p tilolang-cli --bin tilolang -p tilolang --bin tilolang-std \
@@ -137,7 +137,7 @@ elif ((build)); then
     # (dist/dev/build-provenance.sh).
     "$repo_root/dist/dev/build-provenance.sh" write "$bin"
 fi
-for tool in tilo-session tilo-runtime tilolang tilo-control tilo-launcher tilo-install tilo-app-package nested-session-bus tilo-runtime-bundle fs tilo-model-gateway; do
+for tool in tilo-session tilo-runtime tilolang tilo-control tilo-launcher app tilo-app-package nested-session-bus tilo-runtime-bundle fs tilo-model-gateway; do
     [[ -x $bin/$tool ]] || die "no $bin/$tool (run without --no-build)"
 done
 # The thin-app build every Tilo runtime here is made of: `dist/dev/nested-session-build.sh`
@@ -335,7 +335,7 @@ tilolang_bake_runtime "$bin/tilo-runtime-bundle" "$tilolang_bin" \
 tilolang_runtime=tilolang/$tilolang_version
 
 # Build each tilolang app into a signed `.tapp` and install it into the session's own app
-# store, as `tilo-install` installs a person's app: the store the session reads, with its
+# store, as `app` installs a person's app: the store the session reads, with its
 # runtime taken from this scratch tree.
 install_apps() {
     local out=$scratch/tapps
@@ -391,7 +391,7 @@ install_apps() {
     rm -rf "$out"
 }
 
-# Install the package at `tapp` into the session's system store, as `tilo-install` installs an
+# Install the package at `tapp` into the session's system store, as `app` installs an
 # image's app: signed with this session's key, which the launcher's trust file names. The
 # store reads the same file, so a package this session built and signed installs under the
 # local-build ceiling: a `thin-dev` build is compiled for speed, not size, and is never published.
@@ -402,7 +402,7 @@ install_tapp() {
         TILO_APPS_DATA_DIR="$store" TILO_RUNTIME_BUNDLE_DIR="$runtimes" \
         TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE="$trust" \
         TILO_SYSTEM_INTERFACES="$repo_root/os/usr/share/tilo/system-interfaces.toml" \
-        "$bin/tilo-install" --offline-store "$store" install "$tapp" --allow-self-signed "$@" \
+        "$bin/app" --offline-store "$store" install "$tapp" --allow-self-signed "$@" \
         >/dev/null
 }
 if ((${#apps[@]})); then

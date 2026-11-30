@@ -73,15 +73,15 @@ fi
 # --- 2. the registry is what a reader of the store actually sees -------------
 # The file being right and a reader seeing it are different claims: the store is
 # merged with a per-user one behind SYSTEM_DATA_DIR, and a wrong constant there
-# shows up as an empty palette with a perfectly good registry.toml. `tilo-install
+# shows up as an empty palette with a perfectly good registry.toml. `app
 # list` goes through that same read path, so it is the cheapest way to exercise
 # it without a compositor. The palette itself is proved by screenshot.
-listed="$(on 'tilo-install list 2>&1' | grep -cE '^[a-z0-9.-]+\.[a-z0-9-]+' | tr -d '\r')"
+listed="$(on 'app list 2>&1' | grep -cE '^[a-z0-9.-]+\.[a-z0-9-]+' | tr -d '\r')"
 if [ "${listed:-0}" -ge "$MIN_PACKAGES" ]; then
-  ok "tilo-install list reports $listed packages from the system store"
+  ok "app list reports $listed packages from the system store"
 else
-  bad "tilo-install list reported $listed packages (expected >= $MIN_PACKAGES):
-$(on 'tilo-install list 2>&1' | head -8 | sed 's/^/      /')"
+  bad "app list reported $listed packages (expected >= $MIN_PACKAGES):
+$(on 'app list 2>&1' | head -8 | sed 's/^/      /')"
 fi
 if on 'command -v tilo-launcher' >/dev/null 2>&1; then
   ok "tilo-launcher is on PATH, so the palette has something to exec"
@@ -115,7 +115,7 @@ $(on "tilo-runtime-bundle verify /usr/lib/tilo-runtime/$RUNTIME_VERSION 2>&1" | 
 fi
 
 # --- 4. the package manager is usable on the running system ------------------
-for t in tilo-install tilo-app-package; do
+for t in app tilo-app-package; do
   if on "command -v $t" >/dev/null 2>&1; then
     ok "$t is on PATH"
   else
@@ -125,11 +125,11 @@ for t in tilo-install tilo-app-package; do
 done
 # On PATH is not the same as working. `list` reads the same registry the
 # launcher does and exercises the store code path.
-if on 'tilo-install list' >/dev/null 2>&1; then
-  ok "tilo-install list succeeds against the real store"
+if on 'app list' >/dev/null 2>&1; then
+  ok "app list succeeds against the real store"
 else
-  bad "tilo-install list failed:
-$(on 'tilo-install list 2>&1' | head -5 | sed 's/^/      /')"
+  bad "app list failed:
+$(on 'app list 2>&1' | head -5 | sed 's/^/      /')"
 fi
 
 # The ergonomic commands are part of the image contract, not development-only
@@ -171,7 +171,7 @@ tilo-app-package pack --manifest "$scratch/manifest.toml" --payload "$payload" \
     --identity "$scratch/id.json" --output "$scratch/other.tapp" >/dev/null
 if TILO_APPS_DATA_DIR="$scratch/apps" XDG_DATA_HOME="$scratch/data" \
    XDG_CONFIG_HOME="$scratch/config" HOME="$scratch" \
-   tilo-install install "$scratch/other.tapp" --allow-self-signed 2>&1; then
+   app install "$scratch/other.tapp" --allow-self-signed 2>&1; then
   echo INSTALLED
 fi' 2>&1)"
 if grep -q "needs runtime" <<<"$refusal" && ! grep -q INSTALLED <<<"$refusal"; then

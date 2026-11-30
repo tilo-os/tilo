@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fail when a packaged command shim cannot run.
 #
-# `tilo-install` places one copy of `tilo-cli-shim` per command an app declares,
+# `app` places one copy of `tilo-cli-shim` per command an app declares,
 # each beside a `<command>.tilo-shim` sidecar naming the package and command it
 # runs. A shim whose sidecar is missing only prints "sidecar ... unreadable"
 # when someone types the command, so a package that ships one is broken; so is

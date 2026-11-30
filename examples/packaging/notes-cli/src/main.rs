@@ -20,7 +20,7 @@
 //!
 //! Ships as `so.tilo.notes-cli` via the crate's
 //! `manifest.toml`. The `[cli].commands = ["notes"]` block causes
-//! `tilo-install install ...` to drop a `notes` shim into
+//! `app install ...` to drop a `notes` shim into
 //! `~/.local/share/tilo-apps/bin/`.
 
 #![cfg_attr(

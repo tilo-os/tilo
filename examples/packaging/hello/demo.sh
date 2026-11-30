@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# End-to-end Tilo app install demo — via tilo-install.
+# End-to-end Tilo app install demo — via the installer in `app`.
 #
 # Requires: distrobox `my-distrobox` (for cargo builds), bubblewrap on host.
 #
 # What this proves:
 #   1. A Tilo-native app is a plain ELF linked against `tilo-runtime`.
 #   2. `tilo-app-package pack` produces a content-addressed, signed .tapp.
-#   3. `tilo-install install` verifies + extracts + registers in one shot.
-#   4. `tilo-install list / inspect` show a working registry.
-#   5. `tilo-install run` execs tilo-launcher with the right args, which:
+#   3. `app install` verifies + extracts + registers in one shot.
+#   4. `app list / inspect` show a working registry.
+#   5. `app open` runs the installed app through tilo-launcher, which:
 #        * spawns bwrap with seccomp installed via `--seccomp <fd>`,
 #        * bind-mounts this launcher into the sandbox at /tilo-launcher,
 #        * exec()s the __sandbox-exec shim which installs Landlock,
@@ -35,7 +35,7 @@ hr "1. build tilo-hello + tools (release)"
 # demo idempotent + fast to re-run without needing distrobox from every
 # shell (some sub-shells can't launch nested distrobox containers).
 missing=0
-for b in tilo-hello tilo-app-package tilo-launcher tilo-install tilo-runtime-bundle; do
+for b in tilo-hello tilo-app-package tilo-launcher app tilo-runtime-bundle; do
   if [ ! -x "$INTEG/target/release/$b" ]; then missing=1; break; fi
 done
 if [ "$missing" -eq 1 ]; then
@@ -46,9 +46,11 @@ fi
 cp "$INTEG/target/release/tilo-hello" "$DEMO/payload/bin/tilo-hello"
 ls -la "$DEMO/payload/bin/tilo-hello" | awk '{print "  binary size:", $5, "bytes"}'
 
+installer() { "$INTEG/target/release/app" --offline-store "$XDG_DATA_HOME/tilo-apps" "$@"; }
+
 hr "1b. install runtime bundle (tilo-runtime/2026.07) from host"
-"$INTEG/target/release/tilo-install" runtime install --version 2026.07 --from-host --force
-"$INTEG/target/release/tilo-install" runtime list
+installer runtime install --version 2026.07 --from-host --force
+installer runtime list
 
 hr "2. write manifest"
 cat > "$DEMO/manifest.toml" <<'EOF'
@@ -98,23 +100,23 @@ step "$INTEG/target/release/tilo-app-package" pack \
   --output   "$DEMO/tilo-hello.tapp"
 ls -la "$DEMO/tilo-hello.tapp" | awk '{print "  tapp size:  ", $5, "bytes"}'
 
-hr "4. tilo-install install"
-step "$INTEG/target/release/tilo-install" install "$DEMO/tilo-hello.tapp"
+hr "4. app install"
+step installer install "$DEMO/tilo-hello.tapp"
 
-hr "5. tilo-install list"
-"$INTEG/target/release/tilo-install" list
+hr "5. app list"
+installer list
 
-hr "6. tilo-install inspect"
-"$INTEG/target/release/tilo-install" inspect so.tilo.hello
+hr "6. app inspect"
+installer inspect so.tilo.hello
 
-hr "7. tilo-install run — sandbox + Landlock enforcement + graceful services"
+hr "7. app open — sandbox + Landlock enforcement + graceful services"
 # NOTE: no --minimal-libs. The manifest declares `runtime = "tilo-runtime/2026.07"`,
 # and step 1b installed that bundle; the launcher mounts it automatically.
-"$INTEG/target/release/tilo-install" run so.tilo.hello --no-services
+"$INTEG/target/release/app" open so.tilo.hello
 
-hr "8. tilo-install remove"
-"$INTEG/target/release/tilo-install" remove so.tilo.hello
-"$INTEG/target/release/tilo-install" list
+hr "8. app remove"
+installer remove so.tilo.hello
+installer list
 
 hr "done"
 echo "  tapp:          $(sha256sum "$DEMO/tilo-hello.tapp" | awk '{print $1}')"

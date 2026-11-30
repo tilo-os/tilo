@@ -12,7 +12,7 @@
 #
 # The point of doing it this way, rather than by copying binaries into
 # /usr/bin: a preinstalled app goes through the *same* `tilo-app-package pack` +
-# `tilo-install install` path a user's own package goes through, and ends up
+# `app install` path a user's own package goes through, and ends up
 # described by the same registry rows. Being preinstalled changes where the
 # payload lives and nothing else — no extra grants, no trust bypass, no
 # first-party branch anywhere in the launcher. The one difference the store
@@ -61,7 +61,7 @@
 #   TILOLANG_BIN   the `tilolang` CLI that builds and signs each package
 #                  [default: <BIN_DIR>/../tilolang]
 #   RUNTIME_ROOT   where runtime bundles ship, each at /<version>, which is where
-#                  the launcher and `tilo-install` find them. The tilolang
+#                  the launcher and `app` find them. The tilolang
 #                  runtime bundle is baked beside the Tilo runtime before this
 #                  runs (os/image/helpers/apps-payload.Containerfile), by the key
 #                  that signs the runtimes    [default: /usr/lib/tilo-runtime]
@@ -76,7 +76,7 @@
 # (the dev VM daemon, crates/os/tilo-device-steps/src/cohort.rs): the same signed root
 # and the same bytes, without a second copy of every app in the image.
 #
-# STORE is written at its *final* path on purpose: `tilo-install` records
+# STORE is written at its *final* path on purpose: `app` records
 # absolute payload paths in registry.toml, so staging it elsewhere and moving
 # it afterwards would leave every row pointing at a directory that does not
 # exist on the booted system.
@@ -238,13 +238,13 @@ else
     msg "signing as ed25519:$PUBKEY"
 fi
 
-# `tilo-install` writes a PATH shim per declared CLI command and needs the
+# `app` writes a PATH shim per declared CLI command and needs the
 # shim binary to copy. Without it a CLI package installs but its commands
 # do not resolve, so point at it when it was built.
 [ ! -x "$SHIM_BIN" ] || export TILO_CLI_SHIM_PATH="$SHIM_BIN"
 
 # Each shim records the launcher to exec. Left to resolve on its own it
-# would find the sibling of the `tilo-install` running here — a build-time
+# would find the sibling of the `app` running here — a build-time
 # path like /out/tilo-launcher that does not exist on the booted system, so
 # every shimmed command would fail with "no such file". Name where the
 # launcher will actually be.
@@ -252,13 +252,13 @@ export TILO_LAUNCHER_PATH="${TILO_LAUNCHER_PATH:-/usr/libexec/tilo/tilo-launcher
 
 export TILO_APPS_DATA_DIR="$STORE"
 # An image build has no device or identity, so each install below names the
-# store it writes (`--offline-store`) and tilo-install makes the device cache's
+# store it writes (`--offline-store`) and app makes the device cache's
 # install change in its own process.
 
 # --- language runtime packages ---------------------------------------------
 # An app may run a script on a runtime's interpreter (`[entrypoint] runtime =
 # "bun/1.4.5+bun"`): the image ships that runtime package with it, installed
-# through the same `tilo-install` an app is, so the bundle the launcher mounts
+# through the same `app` an app is, so the bundle the launcher mounts
 # lands in RUNTIME_ROOT and the store records what provides it. The image
 # builds each package from its pinned upstream release (os/Containerfile,
 # tools/apps/runtime_packages.sh) and stages its full tapp here. The plan names
@@ -440,9 +440,9 @@ done
 # with the Rust apps under the same collection (tools/apps/app_release.py): the
 # plan's `tilolang` list is the image's tilolang app set, so a package the set
 # does not name is not installed. Each is compiled, staged and signed here by
-# `tilolang build` and installed through the same `tilo-install` a Rust tapp is.
+# `tilolang build` and installed through the same `app` a Rust tapp is.
 # They execute the tilolang runtime bundle, which this image baked beside the Tilo
-# runtime before this packing ran: `tilo-install` refuses a package whose runtime
+# runtime before this packing ran: `app` refuses a package whose runtime
 # is absent, so it is already in place when the first package installs.
 if [ -n "$APP_PLAN" ]; then
     [ -f "$APP_PLAN" ] || die "no app plan at $APP_PLAN"
@@ -462,7 +462,7 @@ PY
     if [ "${#tilolang_entries[@]}" -ne 0 ]; then
         # The package build is the release's own (tools/apps/tilolang_packages.sh);
         # the runtime they execute was baked beside the Tilo runtime before this
-        # ran, and `tilo-install` refuses a package whose runtime is absent.
+        # ran, and `app` refuses a package whose runtime is absent.
         # shellcheck source=/dev/null
         . "$(dirname "${BASH_SOURCE[0]}")/../../tools/apps/tilolang_packages.sh"
         [ -x "$TILOLANG_BIN" ] || die "$TILOLANG_BIN not found or not executable"

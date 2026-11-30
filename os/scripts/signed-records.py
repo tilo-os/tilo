@@ -28,7 +28,7 @@ row's payload_root against the signed collection (package-store's
 integrity::verify); a row's payload_root may name any tree in the store. Its
 tree is named here by the payload root hash its signed root commits to, so a
 tree holding the same files has the same name in every build. The image
-build runs `tilo-install verify` over the store afterwards.
+build runs `app verify` over the store afterwards.
 
 An environment image has no registry row: the store finds its tree at
 pkgs/<id>/. A dev image seals the env-runtime of its own tree with a key it

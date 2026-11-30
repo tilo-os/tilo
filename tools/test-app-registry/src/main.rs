@@ -9,7 +9,7 @@
 //! number and signed by a publisher key made for this run; the registry snapshot is signed by an
 //! owner key made for this run too. Nothing is a stand-in: `app repo add <name> <url> --owner-key
 //! <key>` pins the owner exactly as for the real registry, and `app update`, `app rollback` and
-//! `tilo-install` verify every signature they would for it. Only the registry's location and keys
+//! `app` verify every signature they would for it. Only the registry's location and keys
 //! are a fixture.
 //!
 //! `--incompatible <v>` offers version `v` too, built against a version of the system interface this

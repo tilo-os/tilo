@@ -142,7 +142,7 @@ compgen -G "$runtimes_in_store/*+tilolang.*/bundle.toml" >/dev/null \
   || { cat "$work/daemon.log" >&2; fail 'first start did not install the tilolang runtime it carries'; }
 
 # One of the collection's packages installs beside them. TILO_TAPP_TOOLS names the tilolang and
-# tilo-install binaries built from this tree; the package's own runtime is the one first start
+# app binaries built from this tree; the package's own runtime is the one first start
 # installed, so nothing is fetched. The daemon stops first so the store has one writer.
 tools="${TILO_TAPP_TOOLS:-}"
 if [ -n "$tools" ]; then
@@ -157,7 +157,7 @@ if [ -n "$tools" ]; then
   tapp="$(ls "$tapps"/*.tapp | head -n 1)"
   TILO_APPS_DATA_DIR="$work/store" \
   TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE="$contents/Resources/runtime-bundle-trusted-publishers.txt" \
-    "$tools/tilo-install" install "$tapp" --allow-self-signed \
+    "$tools/app" install "$tapp" --allow-self-signed \
     || fail 'a collection package did not install on the runtime first start installed'
   TILO_APPS_DATA_DIR="$work/store" "$tools/app" list | grep -q 'so.tilo.notes' \
     || fail 'the collection package is not in the store after installing'

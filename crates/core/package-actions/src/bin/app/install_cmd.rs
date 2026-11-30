@@ -109,7 +109,7 @@ enum Cmd {
     /// Fetch a newer version of an installed package and swap it in,
     /// keeping the user's per-workspace state.
     Update {
-        /// Package id (as printed by `tilo-install list`); omit to update all.
+        /// Package id (as printed by `app list`); omit to update all.
         pkg_id: Option<String>,
         /// Update from a local .tapp instead of a configured registry
         /// (requires an explicit package id).
@@ -154,7 +154,7 @@ enum Cmd {
     /// (opt-in) its saved state.
     #[command(alias = "remove")]
     Uninstall {
-        /// Package id (as printed by `tilo-install list`).
+        /// Package id (as printed by `app list`).
         pkg_id: String,
         /// Also delete all saved state for this app — the user's data, not the
         /// publisher's; does not come back on reinstall.
@@ -175,12 +175,12 @@ enum Cmd {
     },
     /// Pin an installed package: kept, ranked first, never evicted under size pressure.
     Pin {
-        /// Package id (as printed by `tilo-install list`).
+        /// Package id (as printed by `app list`).
         pkg_id: String,
     },
     /// Unpin an installed package (drops it back to the eviction pool).
     Unpin {
-        /// Package id (as printed by `tilo-install list`).
+        /// Package id (as printed by `app list`).
         pkg_id: String,
     },
     /// Print manifest + install info for an installed package.
@@ -501,7 +501,7 @@ fn make_report(change: Change) -> Result<package_actions::Report, String> {
         None => package_actions::device::make(change)?,
     };
     for warning in &report.warnings {
-        eprintln!("tilo-install: {warning}");
+        eprintln!("app: {warning}");
     }
     for line in &report.lines {
         println!("{line}");
@@ -717,7 +717,7 @@ fn inspect(pkg_id: &str) -> Result<(), Error> {
             .join(package_store::layout::SIGNED_ROOT_FILE)
             .is_file()
         {
-            "recorded (run `tilo-install verify` to replay it)"
+            "recorded (run `app verify` to replay it)"
         } else {
             "no record — installed before integrity records, or the record was deleted"
         }
@@ -783,7 +783,7 @@ fn print_path() -> Result<(), Error> {
     println!("{}", bin_dir.display());
     println!();
     println!("# Prepend the above to your shell's PATH so CLI commands");
-    println!("# installed via `tilo-install install <pkg.tapp>` are picked up.");
+    println!("# installed via `app install <pkg.tapp>` are picked up.");
     println!("#");
     println!("# bash / zsh (~/.bashrc, ~/.zshrc):");
     println!("export PATH=\"{}:$PATH\"", bin_dir.display());

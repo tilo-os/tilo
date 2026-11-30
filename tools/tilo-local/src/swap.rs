@@ -26,7 +26,7 @@ cargo headless swap NAME [--state DIR]: bring an edit into the running headless 
        what the edit reaches compiling) and put in place; the daemon
        (tilo-runtime), the shell (tilo-session), tilo-model-gateway and tilo-ush
        restart alone (the daemon with the shell it serves), a program run
-       for each use (tilo-launcher, tilo-install, tilo, tilolang, ...) is the
+       for each use (tilo-launcher, app, tilo, tilolang, ...) is the
        one the next use runs, and the session starts again on any other
 
   --state DIR   the session's state directory (default: target/headless)
@@ -127,7 +127,7 @@ fn swap_app(repo: &Path, state: &Path, ready_text: &str, name: &str) -> Result<(
         .collect();
     packages.sort();
     for package in &packages {
-        let status = std::process::Command::new(bin.join("tilo-install"))
+        let status = std::process::Command::new(bin.join("app"))
             .env_remove("TILO_APPS_SYSTEM_DIR")
             .env("TILO_RUNTIME_BUNDLE_DIR", &runtimes)
             .arg("--offline-store")
@@ -137,7 +137,7 @@ fn swap_app(repo: &Path, state: &Path, ready_text: &str, name: &str) -> Result<(
             .args(["--allow-self-signed", "--force", "--ignore-missing-runtime"])
             .stdout(std::process::Stdio::null())
             .status()
-            .map_err(|error| format!("could not run {}/tilo-install: {error}", bin.display()))?;
+            .map_err(|error| format!("could not run {}/app: {error}", bin.display()))?;
         if !status.success() {
             return Err(format!(
                 "{} was not installed (above); the session runs the build it had",
@@ -168,7 +168,7 @@ const RESTARTED_ALONE: &[&str] = &[
 /// command): the next use runs the one put in place, and nothing restarts.
 const RUN_PER_USE: &[&str] = &[
     "tilo-launcher",
-    "tilo-install",
+    "app",
     "tilo-app-package",
     "tilo-runtime-bundle",
     "tilo-control",

@@ -8,8 +8,7 @@
 //! publisher applications.
 //!
 //! Which registries a machine reads, and what they offer it, is the store client's (`app-cli`): its
-//! `registries.toml` and catalogue are the one resolve path `app update` and `tilo-install update`
-//! both take.
+//! `registries.toml` and catalogue are the one resolve path `app update` takes.
 
 pub mod http_blobs;
 pub mod publisher;

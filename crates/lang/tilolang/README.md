@@ -1120,7 +1120,7 @@ so the launcher starts it as on a real system. The session bakes the tilolang ru
 the build. Then:
 
 - **Edit and save.** When any `.tl` file of the package or of an import changes (inotify), the
-  packages are built again, reinstalled with `tilo-install --force`, and the app's window is
+  packages are built again, reinstalled with `app --force`, and the app's window is
   closed and opened again on the new build. No cargo build runs. A build with errors keeps the
   last good one installed; the terminal lists the errors.
 - **Collaborate.** `--peers N` runs N sessions, each a different throwaway person, joined to one

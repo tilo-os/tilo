@@ -53,7 +53,7 @@ pub enum AuthorError {
 
 /// The `manifest.toml` belonging to `payload_bin`, if part of an installed package.
 ///
-/// `tilo-install` unpacks as `<payload-root>/manifest.toml` beside
+/// The installer (`app`) unpacks as `<payload-root>/manifest.toml` beside
 /// `<payload-root>/bin/<binary>`, so the manifest is the binary's
 /// grandparent's `manifest.toml`; two levels up is also checked, for
 /// a nested entrypoint like `libexec/helpers/thing`.
