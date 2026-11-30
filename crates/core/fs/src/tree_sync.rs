@@ -935,6 +935,19 @@ struct Held {
     /// Whether every write of this device's to the document is durable at the server, asked once
     /// this device wrote it while the server did not hold it.
     confirming: Option<Served>,
+    /// The workspace's record read here: what it holds is in this namespace.
+    read: bool,
+}
+
+/// Whether the namespace holds what the workspace holds of the tree: the workspace answered for
+/// the tree's own record, and every record it said it holds some of read here.
+fn reads_what_the_workspace_holds(documents: &BTreeMap<TreeChunk, Held>) -> bool {
+    documents
+        .get(&0)
+        .is_some_and(|tree| tree.answered.is_some())
+        && documents
+            .values()
+            .all(|held| held.read || !holds_some(held.answered))
 }
 
 /// How long writes of a record the host refused wait before the next goes out. A refusal says
@@ -1086,8 +1099,11 @@ impl Sync {
                     ));
             }
             // A kept history its workspace refused for naming another person is written again as
-            // the person it knows, once.
-            if std::mem::take(&mut self.repair) {
+            // the person it knows, once, and only from a tree that holds what the workspace
+            // does: one whose records the workspace holds do not read here yet holds none of
+            // the workspace's entries, and written again it would found an empty tree over them.
+            if self.repair && reads_what_the_workspace_holds(&self.documents) {
+                self.repair = false;
                 self.repair_kept_tree();
             }
             // A reader asked for the tree as the workspace has it now: every record the tree
@@ -1348,7 +1364,9 @@ impl Sync {
         // A write refused for naming a person the workspace does not know the device as is a
         // kept change of another person's: it is written again as this one, once.
         let made_for_a_caller = reason.to_string().contains("carries no invocation");
-        self.repair = !self.reauthored && made_for_a_caller && self.peer.acting_as().is_some();
+        if !self.reauthored && made_for_a_caller && self.peer.acting_as().is_some() {
+            self.repair = true;
+        }
     }
 
     /// Write the tree again as the person the workspace knows this device as, from the entries it
@@ -1427,6 +1445,7 @@ impl Sync {
                         tracing::info!(chunk, workspace = %self.workspace, "a document of the workspace's tree reads here now");
                     }
                     self.again.remove(&chunk);
+                    self.documents.entry(chunk).or_default().read = true;
                     readings.push((chunk, heads, bytes));
                 }
                 Ok(Reading::Unchanged) => {
@@ -1436,6 +1455,7 @@ impl Sync {
                     // and its changes go out — nothing else would ever mark it.
                     let held = self.documents.entry(chunk).or_default();
                     held.founded = true;
+                    held.read = true;
                     self.again.remove(&chunk);
                 }
                 Ok(Reading::Absent | Reading::Pending) => self.not_read(chunk, None),
@@ -2039,6 +2059,52 @@ mod tests {
 
     use super::*;
     use crate::tree_sync::FileToPut;
+
+    /// A tree whose records the workspace holds but that do not read here holds none of the
+    /// workspace's entries: written again from it, it would found an empty tree over them. It is
+    /// written again only once every record the workspace holds some of read here.
+    #[test]
+    fn a_refused_tree_is_written_again_only_from_what_the_workspace_holds() {
+        let held = |answered: Option<DocumentAnswer>, read: bool| Held {
+            answered,
+            read,
+            ..Held::default()
+        };
+        let some = Some(DocumentAnswer::Sent { frames: 3 });
+        let none = Some(DocumentAnswer::Sent { frames: 0 });
+        let tree =
+            |entries: Vec<(TreeChunk, Held)>| entries.into_iter().collect::<BTreeMap<_, _>>();
+        assert!(
+            !reads_what_the_workspace_holds(&tree(vec![])),
+            "nothing is known of the workspace's tree yet"
+        );
+        assert!(
+            !reads_what_the_workspace_holds(&tree(vec![(0, held(None, false))])),
+            "the workspace has not answered for its tree"
+        );
+        assert!(
+            !reads_what_the_workspace_holds(&tree(vec![(0, held(some, false))])),
+            "the workspace holds a tree that does not read here"
+        );
+        assert!(
+            !reads_what_the_workspace_holds(&tree(vec![
+                (0, held(some, true)),
+                (4, held(some, false))
+            ])),
+            "a record of the tree the workspace holds does not read here"
+        );
+        assert!(
+            reads_what_the_workspace_holds(&tree(vec![(0, held(none, false))])),
+            "the workspace holds no tree"
+        );
+        assert!(
+            reads_what_the_workspace_holds(&tree(vec![
+                (0, held(some, true)),
+                (4, held(none, false))
+            ])),
+            "every record the workspace holds read here"
+        );
+    }
 
     /// A document of the tree that does not read here is asked of the workspace again after a
     /// short wait, then less and less often, but never less often than every few minutes: a
