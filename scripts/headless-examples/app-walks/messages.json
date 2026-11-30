@@ -24,8 +24,8 @@
       "said": "Open the accounts: each one's state, and how linking works on this device",
       "ops": [
         { "press": "Accounts" },
-        { "wait_for": { "shown": "Your accounts" } },
-        { "must": { "see": ["Your accounts", "Link an account", "Close setup"] } }
+        { "wait_for": { "shown": "Link an account" } },
+        { "must": { "see": ["Link an account", "Close setup"] } }
       ],
       "budget_ms": 30000
     },

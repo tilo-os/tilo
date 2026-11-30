@@ -24,6 +24,14 @@
       "said": "Start the test: the dial measures and the action becomes Stop",
       "ops": [
         { "press": { "tl": "Run speed test" } },
+        {
+          "press_when_any": {
+            "selectors": [
+              "Allow"
+            ],
+            "within": 20
+          }
+        },
         { "wait_for": "Stop the test" }
       ]
     },
