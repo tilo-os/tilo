@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use tilo_action_policy::agent_answers::Preset;
-use tilo_permissions::caps::DeviceCap;
+use tilo_capabilities::DeviceCap;
 
 use tilo_lock::MutexRecover as _;
 
@@ -194,7 +194,7 @@ impl Programs {
     pub(crate) fn forget(&self, exe: &std::path::Path) {
         for (app, cap) in self.grants.allowed_here() {
             let theirs = cap == DeviceCap::Api
-                && tilo_permissions::caps::program_of(&app)
+                && tilo_capabilities::program_of(&app)
                     .is_some_and(|(program, _, _)| program == exe);
             if theirs {
                 self.grants.revoke_here(&app, cap);
@@ -207,7 +207,7 @@ impl Programs {
     fn forget_ended(&self) {
         for (app, cap) in self.grants.allowed_here() {
             let ended = cap == DeviceCap::Api
-                && tilo_permissions::caps::program_of(&app).is_some_and(|(exe, pid, started)| {
+                && tilo_capabilities::program_of(&app).is_some_and(|(exe, pid, started)| {
                     !peer_facts::Process {
                         pid,
                         started,
@@ -298,7 +298,7 @@ impl Programs {
 
 /// What the person's answer about the run `program` is kept under.
 fn answers_of(program: &peer_facts::Process) -> String {
-    tilo_permissions::caps::program_answers(&program.exe, program.pid, program.started)
+    tilo_capabilities::program_answers(&program.exe, program.pid, program.started)
 }
 
 /// Take the connections the person's own programs (the `tilo` command, the SDKs, scripts) make

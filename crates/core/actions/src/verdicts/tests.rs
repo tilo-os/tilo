@@ -1,7 +1,9 @@
 #![allow(clippy::unwrap_used, reason = "test: a failure is the assertion")]
 
-use tilo_actions::shown::{ActionDecision, ActionVerdict, CHECKING, ShownAction};
-use tilo_actions::{ActionKind, ActionSpec, OperationKind, ResourceSpec};
+use tilo_action_policy::roles;
+
+use crate::shown::{ActionDecision, ActionVerdict, CHECKING, ShownAction};
+use crate::{ActionKind, ActionSpec, OperationKind, ResourceSpec};
 
 use super::*;
 
@@ -20,22 +22,18 @@ fn chat() -> ResourceSpec {
         "apply",
         "Apply",
         "Action as JSON",
-        tilo_actions::ExecutionLocus::ClientLocal,
+        crate::ExecutionLocus::ClientLocal,
         vec![
-            tilo_actions::ActionParam::required(
-                "action",
-                tilo_actions::ParamType::Object,
-                "An edit",
-            )
-            .with_schema(serde_json::json!({
-                "type": "object",
-                "properties": {
-                    "action": {"type": "string", "enum": ["post", "pin"]},
-                    "args": {"type": "object"},
-                },
-            })),
+            crate::ActionParam::required("action", crate::ParamType::Object, "An edit")
+                .with_schema(serde_json::json!({
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string", "enum": ["post", "pin"]},
+                        "args": {"type": "object"},
+                    },
+                })),
         ],
-        |_| tilo_actions::EncodedAction {
+        |_| crate::EncodedAction {
             type_id: "t.apply".to_owned(),
             payload: Vec::new(),
         },
@@ -44,7 +42,7 @@ fn chat() -> ResourceSpec {
     .of_kind(ActionKind::Undoable);
     ResourceSpec::new("chat", "chat:1", "Chat")
         .with_action(edit("post"))
-        .with_action(edit("pin").below_field(policy::roles::MODERATION_FIELD))
+        .with_action(edit("pin").below_field(roles::MODERATION_FIELD))
         .with_action(typed)
 }
 
@@ -98,7 +96,7 @@ fn a_window_offers_what_its_device_allows_and_names_nothing_it_refuses() {
     let pin = &chat.actions[1];
     assert_eq!(
         editor.admit(CHAT, &chat, pin, (None, None)),
-        Err(tilo_actions::ApiError::Unavailable {
+        Err(crate::ApiError::Unavailable {
             code: "permission_denied".into(),
             reason: "a moderator's".into(),
         }),
@@ -122,14 +120,14 @@ fn a_window_acts_on_nothing_its_device_has_not_answered() {
     let post = &chat.actions[0];
     assert_eq!(
         verdicts.admit(CHAT, &chat, post, (None, None)),
-        Err(tilo_actions::ApiError::Unavailable {
+        Err(crate::ApiError::Unavailable {
             code: "permission_denied".into(),
             reason: CHECKING.into(),
         })
     );
     let shown = verdicts.permitted_resource(CHAT, chat.clone()).unwrap();
     assert_eq!(shown.actions.len(), 3, "each still shows, not yet decided");
-    let settings = ShownAction::workspace_action(policy::roles::governance::SETTINGS);
+    let settings = ShownAction::workspace_action(roles::governance::SETTINGS);
     assert!(!verdicts.permits(&settings));
     assert!(!verdicts.asked().contains(&settings));
     assert!(verdicts.take_missed());
@@ -156,7 +154,7 @@ fn an_action_asking_first_goes_through_the_device() {
     let verdicts = decided(&chat, |_| ActionVerdict::AsksFirst);
     assert_eq!(
         verdicts.admit(CHAT, &chat, &chat.actions[0], (None, None)),
-        Err(tilo_actions::ApiError::ConfirmationRequired)
+        Err(crate::ApiError::ConfirmationRequired)
     );
 }
 
@@ -164,11 +162,11 @@ fn an_action_asking_first_goes_through_the_device() {
 /// opened read-only: the workspace's host runs it for a member, as them, and admits each call.
 #[test]
 fn a_member_own_action_is_published_whatever_the_verdicts_say() {
-    let mut contract = tilo_actions::ActionContract {
+    let mut contract = crate::ActionContract {
         kind: ActionKind::Undoable,
-        ..tilo_actions::ActionContract::default()
+        ..crate::ActionContract::default()
     };
-    contract.tags.push(tilo_actions::MEMBER_OWN_TAG.to_owned());
+    contract.tags.push(crate::MEMBER_OWN_TAG.to_owned());
     let connect = ActionSpec::operation(
         "connect",
         "connect",

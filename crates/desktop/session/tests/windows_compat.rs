@@ -1630,9 +1630,9 @@ fn a_windows_programs_sound_lives_as_long_as_the_program() {
 /// session publish it before the compatibility service is asked to start it.
 fn grant_network(desktop: &mut KeptDesktop, rig: &KeptRig, name: &str) {
     use tilo_action_policy::Grantee;
-    use tilo_permissions::caps::Access;
-    use tilo_permissions::caps::CapOverride;
-    use tilo_permissions::caps::Scope;
+    use tilo_capabilities::Access;
+    use tilo_capabilities::CapOverride;
+    use tilo_capabilities::Scope;
     let handle = desktop.session.handle();
     let mut tree: tilo_desktop_model::Layout = handle.read(Clone::clone);
     let workspace = tree
@@ -1665,7 +1665,7 @@ fn revoke_network(desktop: &KeptDesktop) {
     for workspace in &mut tree.workspaces {
         workspace
             .sandbox
-            .retain(|grant| !matches!(grant.scope, tilo_permissions::caps::Scope::NetHost(_)));
+            .retain(|grant| !matches!(grant.scope, tilo_capabilities::Scope::NetHost(_)));
     }
     handle.replace_tree(tree);
 }

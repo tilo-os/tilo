@@ -1,5 +1,5 @@
 [package]
-name = "tilo-permissions"
+name = "tilo-capabilities"
 version = "0.1.0"
 edition = "2024"
 publish = true
@@ -7,7 +7,7 @@ license = "MIT"
 readme = "../../../docs/crates/supporting-crate.md"
 repository.workspace = true
 homepage.workspace = true
-description = "Who may do what in a workspace as a window asks it: the permission context over the workspace's grants and an app's sandbox, and what the host says of the actions a window shows."
+description = "An app's sandbox as capabilities: what its code may reach outside the documents it publishes, the one grammar for a network grant, and the fail-closed decision over them."
 
 # Pure data and pure evaluation over it: a window, the collab client and a host all decide with
 # this crate, which reads nothing and holds no connection.
@@ -16,20 +16,16 @@ description = "Who may do what in a workspace as a window asks it: the permissio
 tilo-action-types.workspace = true
 tilo-member-types.workspace = true
 tilo-action-policy = { version = "0.1.0", path = "../action-policy" }
-tilo-actions = { version = "0.1.0", path = "../actions" }
-# The system app a presence key or a permission scope refers to.
-tilo-presence = { version = "0.1.0", path = "../../platform/tilo-presence" }
 # The capabilities are records of the workspace.
 tilo-resource = { version = "0.1.0", path = "../tilo-resource" }
-tilo-clock = { version = "0.1.0", path = "../../platform/tilo-clock" }
 serde.workspace = true
-serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
 tilo-test-env = { path = "../../../tools/test-env" }
+serde_json.workspace = true
 
 [lints]
 workspace = true

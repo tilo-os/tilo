@@ -466,7 +466,7 @@ pub enum SettingsChange {
     },
     /// Record a sandbox capability for the workspace's apps.
     GrantSandbox {
-        capability: tilo_permissions::caps::CapOverride,
+        capability: tilo_capabilities::CapOverride,
     },
     /// Take back the sandbox capability with this id.
     RevokeSandbox { capability: String },

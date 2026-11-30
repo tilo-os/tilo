@@ -1,5 +1,5 @@
 [package]
-name = "tilo-journal"
+name = "tilo-system-journal"
 description = "This device's systemd journal as the `journal` resource reads it: its rows, the cursor a live tail continues from, and the bounded `journalctl` read whoever serves it uses."
 version = "0.1.0"
 edition = "2024"

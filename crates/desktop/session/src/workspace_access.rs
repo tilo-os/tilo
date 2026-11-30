@@ -2223,12 +2223,12 @@ fn chosen_entry(key: &AppKey, token: &str, held: &tilo_dialogs::chosen::Chosen) 
 mod tests {
     use serde_json::{Map, Value};
     use tilo_action_policy::Grantee;
+    use tilo_capabilities::Access;
+    use tilo_capabilities::CapOverride;
+    use tilo_capabilities::DeviceCap;
+    use tilo_capabilities::Effect;
+    use tilo_capabilities::Scope;
     use tilo_desktop_model::{Layout, Workspace, WorkspaceId};
-    use tilo_permissions::caps::Access;
-    use tilo_permissions::caps::CapOverride;
-    use tilo_permissions::caps::DeviceCap;
-    use tilo_permissions::caps::Effect;
-    use tilo_permissions::caps::Scope;
 
     use super::*;
 

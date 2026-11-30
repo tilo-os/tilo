@@ -90,13 +90,12 @@ pub(crate) fn shell_of(
         .iter()
         .cloned()
         .map(|mut grant| {
-            if let (tilo_permissions::caps::Scope::FsPath(path), Some((Some(from), Some(to)))) =
+            if let (tilo_capabilities::Scope::FsPath(path), Some((Some(from), Some(to)))) =
                 (&grant.scope, &trees)
                 && let Ok(rest) = Path::new(path).strip_prefix(from)
             {
-                grant.scope = tilo_permissions::caps::Scope::FsPath(
-                    to.join(rest).to_string_lossy().into_owned(),
-                );
+                grant.scope =
+                    tilo_capabilities::Scope::FsPath(to.join(rest).to_string_lossy().into_owned());
             }
             grant
         })

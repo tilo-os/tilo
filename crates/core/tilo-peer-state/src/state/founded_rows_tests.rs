@@ -118,11 +118,11 @@ fn preset(name: &str) -> tilo_action_policy::Preset {
     }
 }
 
-fn capability(id: &str) -> tilo_permissions::caps::CapOverride {
-    tilo_permissions::caps::CapOverride::grant(
+fn capability(id: &str) -> tilo_capabilities::CapOverride {
+    tilo_capabilities::CapOverride::grant(
         tilo_action_policy::Grantee::person("ada"),
-        tilo_permissions::caps::Scope::FsPath("/var/workspace".into()),
-        tilo_permissions::caps::Access::Read,
+        tilo_capabilities::Scope::FsPath("/var/workspace".into()),
+        tilo_capabilities::Access::Read,
     )
     .with_id(id)
 }

@@ -140,7 +140,7 @@ mod tests {
             .grants
             .iter()
             .filter_map(|grant| match &grant.scope {
-                tilo_permissions::caps::Scope::FsPath(path) => Some(path.clone()),
+                tilo_capabilities::Scope::FsPath(path) => Some(path.clone()),
                 _ => None,
             })
             .collect();

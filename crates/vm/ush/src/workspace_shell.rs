@@ -40,7 +40,7 @@ use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 
 use tilo_action_services::environment_commands::{CommandOutput, Person, VmSecret};
 use tilo_action_services::server_account::Refusal;
-use tilo_permissions::caps::CapOverride;
+use tilo_capabilities::CapOverride;
 use ush_shell::commands::Render;
 use ush_shell::{Output, Run, Shell, Stdio};
 use ush_tilo::{Acted, Environment, Keeping, NativeFiles, NoPrograms, Place, Programs, TiloHost};

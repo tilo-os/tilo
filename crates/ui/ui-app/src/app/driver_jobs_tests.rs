@@ -583,7 +583,7 @@ fn controls_list_what_a_person_can_press_with_their_name_bounds_and_focus() {
     assert_eq!(focused.len(), 1, "Tab focuses one control: {focused:?}");
 }
 
-fn button_for(role: tilo_permissions::Role) -> Driver {
+fn button_for(role: tilo_action_policy::Role) -> Driver {
     // A press that reaches the workspace calls its typed action, which the workspace's grants
     // decide; a toolkit closure is never gated.
     let sends = crate::widget::effect_fixture::sends(|| {});
@@ -632,7 +632,7 @@ fn a_control_naming_nothing_the_window_has_is_refused_said_and_kept_among_the_fa
 
 #[test]
 fn a_press_the_workspace_s_grants_ask_about_waits_for_the_person() {
-    let mut driver = button_for(tilo_permissions::Role::Editor);
+    let mut driver = button_for(tilo_action_policy::Role::Editor);
     assert_eq!(driver.asking(), None, "nothing is asked before the press");
     driver.click_named("go").unwrap();
     driver.relayout();

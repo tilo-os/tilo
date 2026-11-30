@@ -6,14 +6,14 @@ use std::path::{Path, PathBuf};
 
 use linux_vm_protocol::{GuestShare, share_path_allowed};
 use tilo_action_policy::Grantee;
+use tilo_capabilities::Access;
+use tilo_capabilities::CapDecision;
+use tilo_capabilities::CapOverride;
+use tilo_capabilities::Effect;
+use tilo_capabilities::ResourceRef;
+use tilo_capabilities::Scope;
+use tilo_capabilities::decide_app;
 use tilo_member_types::MemberId;
-use tilo_permissions::caps::Access;
-use tilo_permissions::caps::CapDecision;
-use tilo_permissions::caps::CapOverride;
-use tilo_permissions::caps::Effect;
-use tilo_permissions::caps::ResourceRef;
-use tilo_permissions::caps::Scope;
-use tilo_permissions::caps::decide_app;
 
 /// The app every Linux VM grant names.
 pub const LINUX_VM_APP_ID: &str = "so.tilo.linux-vm";

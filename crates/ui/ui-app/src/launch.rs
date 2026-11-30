@@ -2548,7 +2548,7 @@ mod prepared_launch_tests {
         definition: &crate::application::ApplicationDefinition,
         args: &LaunchArgs,
         target: LaunchTarget,
-        authority: tilo_permissions::SharedPermissions,
+        authority: tilo_actions::verdicts::SharedPermissions,
     ) -> Result<PreparedComponentInputs, LaunchError> {
         PREPARES.set(PREPARES.get().saturating_add(1));
         let root = PathBuf::from(args.value("--fixture-root").expect("explicit test root"));

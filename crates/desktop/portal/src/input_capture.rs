@@ -544,7 +544,7 @@ impl InputCapture {
                     self.portal.consents.decide(
                         &caller,
                         &question_handle(request),
-                        tilo_permissions::caps::DeviceCap::Input,
+                        tilo_capabilities::DeviceCap::Input,
                         AccessQuestion {
                             capability: INPUT_CAPTURE_CAPABILITY.into(),
                             reason: None,
@@ -643,7 +643,7 @@ impl InputCapture {
                     self.portal.consents.decide(
                         &auth.caller,
                         &question_handle(request),
-                        tilo_permissions::caps::DeviceCap::Input,
+                        tilo_capabilities::DeviceCap::Input,
                         AccessQuestion {
                             capability: INPUT_CAPTURE_CAPABILITY.into(),
                             reason: None,

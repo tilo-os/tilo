@@ -13,10 +13,10 @@ use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
 use tilo_action_policy::Grantee;
+use tilo_capabilities::Access;
+use tilo_capabilities::CapOverride;
+use tilo_capabilities::Scope;
 use tilo_desktop_model::WorkspaceId;
-use tilo_permissions::caps::Access;
-use tilo_permissions::caps::CapOverride;
-use tilo_permissions::caps::Scope;
 use tilo_service::{AskSender, Asked, Question};
 
 use crate::apps::{ReachFirst, Reached};
@@ -128,7 +128,7 @@ impl crate::Shared {
                 grants.iter().try_fold(
                     tilo_session_core::desktop::workspace_settings::PolicyEdit::default(),
                     |edit, cap| {
-                        Ok(edit.and(tilo_permissions::caps::sandbox::grant_as_at(
+                        Ok(edit.and(tilo_capabilities::sandbox::grant_as_at(
                             &workspace.policy,
                             &mut workspace.sandbox,
                             actor,

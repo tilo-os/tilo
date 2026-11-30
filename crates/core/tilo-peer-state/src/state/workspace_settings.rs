@@ -87,7 +87,7 @@ impl StatePeer {
                     .put_member_sandbox(&workspace.sandbox, key, now)
             }
             SettingsChange::RevokeSandbox { capability } => {
-                if !tilo_permissions::caps::sandbox::revoke(&mut workspace.sandbox, capability) {
+                if !tilo_capabilities::sandbox::revoke(&mut workspace.sandbox, capability) {
                     return Ok(false);
                 }
                 self.governance_mut()
@@ -148,7 +148,7 @@ impl StatePeer {
 /// session or a single use is never written into the workspace.
 fn grant_sandbox(
     workspace: &mut tilo_desktop_model::Workspace,
-    capability: &tilo_permissions::caps::CapOverride,
+    capability: &tilo_capabilities::CapOverride,
     by: tilo_member_types::MemberId,
 ) -> Result<(), String> {
     if !capability.is_durable() {
@@ -161,7 +161,7 @@ fn grant_sandbox(
     if capability.id.trim().is_empty() {
         capability.id.clear();
     }
-    tilo_permissions::caps::sandbox::grant(&mut workspace.sandbox, capability.granted_by(by));
+    tilo_capabilities::sandbox::grant(&mut workspace.sandbox, capability.granted_by(by));
     Ok(())
 }
 
@@ -283,7 +283,7 @@ impl PeerGovernanceMut<'_> {
     /// `key` is not a member's device, or governance cannot be updated.
     pub fn put_member_sandbox(
         self,
-        sandbox: &[tilo_permissions::caps::CapOverride],
+        sandbox: &[tilo_capabilities::CapOverride],
         key: &dyn DeviceSigner,
         now: SystemTime,
     ) -> Result<bool, String> {

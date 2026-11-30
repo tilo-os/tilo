@@ -1450,14 +1450,14 @@ fn a_message_delivered_from_outside_is_kept_once_in_its_conversation() {
 )]
 fn a_reply_goes_out_as_far_as_the_workspace_lets_mail_send() {
     use collaboration::RouteSpec;
+    use tilo_action_policy::Answer;
+    use tilo_action_policy::Grant;
+    use tilo_action_policy::Grantee;
+    use tilo_action_policy::MemberAccess;
+    use tilo_action_policy::TreePath;
+    use tilo_action_policy::WorkspacePolicy;
     use tilo_action_policy::roles::outside_capability_denial;
     use tilo_action_types::KindSet;
-    use tilo_permissions::policy::Answer;
-    use tilo_permissions::policy::Grant;
-    use tilo_permissions::policy::Grantee;
-    use tilo_permissions::policy::MemberAccess;
-    use tilo_permissions::policy::TreePath;
-    use tilo_permissions::policy::WorkspacePolicy;
     use tilolang_process::hosted::Spec;
 
     type Denials = fn(&str) -> Vec<Grant>;

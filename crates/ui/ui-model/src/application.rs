@@ -836,8 +836,8 @@ impl ProcessContext {
         let reading = self.permissions.borrow().reading();
         self.permissions = tilo_ui_base::permissions::SharedPermissions::new(reading);
     }
-    pub fn live_permissions(&self) -> tilo_permissions::LivePermissions {
-        tilo_permissions::LivePermissions::shared(self.permissions.clone())
+    pub fn live_permissions(&self) -> tilo_actions::verdicts::LivePermissions {
+        tilo_actions::verdicts::LivePermissions::shared(self.permissions.clone())
     }
     pub fn action_context(&self) -> &tilo_actions::ActionContext {
         &self.action_context

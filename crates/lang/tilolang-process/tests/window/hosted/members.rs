@@ -3,8 +3,9 @@
 
 use super::*;
 use crate::interaction::{composer, send_button};
-use tilo_permissions::policy::Role;
-use tilo_permissions::policy::{self, Grantee};
+use tilo_action_policy as policy;
+use tilo_action_policy::Grantee;
+use tilo_action_policy::Role;
 use tilolang_process::testing::Bus;
 use ui::headless::Driver;
 use ui::tilo_actions::MemberId;

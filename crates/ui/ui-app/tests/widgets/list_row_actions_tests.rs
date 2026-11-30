@@ -412,9 +412,9 @@ fn a_refused_check_says_why_and_keeps_its_mark() {
     driver.connect_peer();
     driver.decide_shown_actions(
         tilo_ui_model::harness_device::HarnessDevice::member_of(
-            tilo_permissions::LOCAL_WORKSPACE,
-            &tilo_permissions::MemberId::person("ada"),
-            tilo_permissions::Role::Viewer,
+            tilo_actions::verdicts::LOCAL_WORKSPACE,
+            &tilo_member_types::MemberId::person("ada"),
+            tilo_action_policy::Role::Viewer,
         )
         .host(),
     );

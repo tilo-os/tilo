@@ -930,9 +930,9 @@ tilo_test_env::scenario! {
     phase capability_files_on_disk_become_binds_or_nothing;
     {
         {
-            use tilo_permissions::caps::Access;
-            use tilo_permissions::caps::CapOverride;
-            use tilo_permissions::caps::Scope;
+            use tilo_capabilities::Access;
+            use tilo_capabilities::CapOverride;
+            use tilo_capabilities::Scope;
             use tilo_action_policy::Grantee;
 
             let dir = tempfile::tempdir().unwrap();
@@ -955,7 +955,7 @@ tilo_test_env::scenario! {
             ];
             std::fs::write(
                 &caps_file,
-                serde_json::to_vec(&tilo_permissions::caps::LaunchGrants {
+                serde_json::to_vec(&tilo_capabilities::LaunchGrants {
                     sandbox: caps,
                 })
                 .unwrap(),

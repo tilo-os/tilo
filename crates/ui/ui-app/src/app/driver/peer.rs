@@ -719,7 +719,7 @@ impl Driver {
     pub fn approval_typing(&self, typed: Option<&str>) -> tilo_actions::remote::asked::Approval {
         let mut approval = tilo_actions::remote::asked::Approval::new(
             tilo_actions::remote::asked::RecordRef {
-                workspace: tilo_permissions::LOCAL_WORKSPACE.to_owned(),
+                workspace: tilo_actions::verdicts::LOCAL_WORKSPACE.to_owned(),
                 record: format!("invocations/{}", tilo_actions::InvocationId::new().0),
                 device: None,
             },

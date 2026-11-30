@@ -28,9 +28,9 @@ mod tests {
     use automerge::transaction::{CommitOptions, Transactable};
     use tilo_action_policy::Grantee;
     use tilo_automerge::ApplyIncoming as _;
-    use tilo_permissions::caps::Access;
-    use tilo_permissions::caps::CapOverride;
-    use tilo_permissions::caps::Scope;
+    use tilo_capabilities::Access;
+    use tilo_capabilities::CapOverride;
+    use tilo_capabilities::Scope;
 
     /// A plausible half-hour: owner, one grant, one revoke, one rename,
     /// one window opened.
@@ -93,7 +93,7 @@ mod tests {
             &user,
             CapOverride::grant(
                 Grantee::person("ada"),
-                Scope::Device(tilo_permissions::caps::DeviceCap::Camera),
+                Scope::Device(tilo_capabilities::DeviceCap::Camera),
                 Access::Read,
             )
             .through("terminal"),

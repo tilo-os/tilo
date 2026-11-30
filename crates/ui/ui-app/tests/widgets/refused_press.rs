@@ -7,9 +7,11 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use tilo_actions::ActionBinding;
 /// Where a press lands on the control a person finds by its name.
-use tilo_permissions::{LOCAL_WORKSPACE, MemberId, Role};
+use tilo_action_policy::Role;
+use tilo_actions::ActionBinding;
+use tilo_actions::verdicts::LOCAL_WORKSPACE;
+use tilo_member_types::MemberId;
 use tilo_ui_app::app::driver::Driver;
 use tilo_ui_base::widget::Element;
 use vello::kurbo::{Point, Rect};

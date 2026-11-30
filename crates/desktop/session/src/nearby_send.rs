@@ -22,12 +22,12 @@ use tilo_actions::{ActionAddress, ApiError, InvocationId, ResourceSpec};
 use tilo_app_host::nearby_send::{
     AirDrops, HELPER_TIMEOUT, Host, NearbySendAction, Reading, TransferState,
 };
+use tilo_capabilities::Access;
+use tilo_capabilities::CapDecision;
+use tilo_capabilities::CapOverride;
+use tilo_capabilities::ResourceRef;
+use tilo_capabilities::Scope;
 use tilo_lock::MutexRecover as _;
-use tilo_permissions::caps::Access;
-use tilo_permissions::caps::CapDecision;
-use tilo_permissions::caps::CapOverride;
-use tilo_permissions::caps::ResourceRef;
-use tilo_permissions::caps::Scope;
 use tilo_resource::Effect as _;
 use tilo_service::{Service, Started, Wake, reading};
 use tilo_session_client::daemon_documents::{DaemonShell, whole};
@@ -663,14 +663,14 @@ fn via_daemon(view: &WorkspaceView, workspace: &str) -> Option<Vec<PathBuf>> {
 /// The folders `sandbox` lets Files reach with `access`, as it decides it now.
 fn folders_in(sandbox: &[CapOverride], access: Access) -> Vec<PathBuf> {
     let now = tilo_clock::unix_now();
-    tilo_permissions::caps::sandbox::of_app_at(sandbox, wire::APP, now)
+    tilo_capabilities::sandbox::of_app_at(sandbox, wire::APP, now)
         .into_iter()
         .filter_map(|capability| match &capability.scope {
             Scope::FsPath(path) => Some(path),
             _ => None,
         })
         .filter(|path| {
-            tilo_permissions::caps::decide_app(
+            tilo_capabilities::decide_app(
                 wire::APP,
                 &ResourceRef::FsPath((*path).clone()),
                 access,
@@ -734,7 +734,7 @@ mod tests {
     use std::sync::mpsc;
 
     use tilo_action_policy::Grantee;
-    use tilo_permissions::caps::Effect;
+    use tilo_capabilities::Effect;
 
     /// A send stages the files it hands over only beneath a folder its workspace's Files grants:
     /// its thread asks the loop, which answers from the seat's shell, and a file outside the grant

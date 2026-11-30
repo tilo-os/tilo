@@ -749,8 +749,8 @@ fn capability_of_capture(kind: tilo_portal::capture_broker::CaptureKind) -> Capa
 }
 
 /// The capability one of the person's answered devices is, when the pane lists answers about it.
-fn capability_of_device(cap: tilo_permissions::caps::DeviceCap) -> Option<Capability> {
-    use tilo_permissions::caps::DeviceCap;
+fn capability_of_device(cap: tilo_capabilities::DeviceCap) -> Option<Capability> {
+    use tilo_capabilities::DeviceCap;
     match cap {
         DeviceCap::Camera => Some(Capability::Camera),
         DeviceCap::Microphone => Some(Capability::Microphone),
@@ -832,7 +832,7 @@ mod tests {
 
     fn answer(
         app: &str,
-        cap: tilo_permissions::caps::DeviceCap,
+        cap: tilo_capabilities::DeviceCap,
         allowed: bool,
     ) -> tilo_peer_state::Kept {
         tilo_peer_state::Kept {
@@ -894,12 +894,12 @@ mod tests {
             answers: vec![
                 answer(
                     "so.tilo.recorder",
-                    tilo_permissions::caps::DeviceCap::Camera,
+                    tilo_capabilities::DeviceCap::Camera,
                     true,
                 ),
                 answer(
                     "so.tilo.meet",
-                    tilo_permissions::caps::DeviceCap::Microphone,
+                    tilo_capabilities::DeviceCap::Microphone,
                     false,
                 ),
             ],

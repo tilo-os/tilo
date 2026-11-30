@@ -11,11 +11,11 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use tilo_actions::receipt::WorkspaceEffectReceipt;
 use tilo_automerge::ApplyIncoming as _;
+use tilo_capabilities::CapOverride;
 use tilo_desktop_model::{
     AppKind, Layout, Strip, StripId, Tab, TileContent, WindowGroup, WindowWidth, Workspace,
     WorkspaceId,
 };
-use tilo_permissions::caps::CapOverride;
 
 /// The local user every [`TestHost`] answers for.
 pub(crate) const LOCAL_USER: &str = "local";
@@ -370,7 +370,7 @@ impl TestTree {
                 .workspaces
                 .iter_mut()
                 .find(|w| w.id() == workspace_id)?;
-            tilo_permissions::caps::sandbox::grant_as_at(
+            tilo_capabilities::sandbox::grant_as_at(
                 &workspace.policy,
                 &mut workspace.sandbox,
                 grantor,
@@ -400,7 +400,7 @@ impl TestTree {
             else {
                 return false;
             };
-            tilo_permissions::caps::sandbox::revoke_as_at(
+            tilo_capabilities::sandbox::revoke_as_at(
                 &listed.policy,
                 &mut listed.sandbox,
                 revoker,

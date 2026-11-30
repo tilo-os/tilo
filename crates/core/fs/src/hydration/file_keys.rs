@@ -645,9 +645,9 @@ mod tests {
         allowed: bool,
     ) -> crate::acl::WorkspaceAcl {
         use tilo_action_policy::Grantee;
-        use tilo_permissions::caps::CapOverride;
-        use tilo_permissions::caps::Effect;
-        use tilo_permissions::caps::Scope;
+        use tilo_capabilities::CapOverride;
+        use tilo_capabilities::Effect;
+        use tilo_capabilities::Scope;
 
         let capabilities: Vec<_> = [workspace, another]
             .into_iter()
@@ -658,14 +658,14 @@ mod tests {
                     who.clone(),
                     scope.clone(),
                     Effect::WorkspaceFileBoundary,
-                    tilo_permissions::caps::Access::Read,
+                    tilo_capabilities::Access::Read,
                 )];
                 if id != workspace || allowed {
                     caps.push(CapOverride::new(
                         who,
                         scope,
                         Effect::WorkspaceFileAccess,
-                        tilo_permissions::caps::Access::Write,
+                        tilo_capabilities::Access::Write,
                     ));
                 }
                 caps

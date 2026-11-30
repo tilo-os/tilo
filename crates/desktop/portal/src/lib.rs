@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
-use tilo_permissions::caps::DeviceCap;
+use tilo_capabilities::DeviceCap;
 
 use serde_json::{Map, Value};
 use tilo_actions::{ActionOutput, ApiError, ResourcePresentation, ResourceSpec};

@@ -197,7 +197,6 @@ toolkit_reaches = [
     "tilo-paint-stream",                # crates/engines/paint-stream
     "tilo-paint-strokes",               # crates/engines/paint-strokes
     "tilo-paths",                       # crates/platform/tilo-paths
-    "tilo-permissions",                 # crates/core/permissions
     "tilo-platform-caps",               # crates/platform/tilo-platform-caps
     "tilo-presence",                    # crates/platform/tilo-presence
     "tilo-presentation",                # crates/platform/tilo-presentation

@@ -146,8 +146,8 @@ fn main() {
 mod tests {
     use super::*;
     use serde_json::json;
+    use tilo_action_policy::Role;
     use tilo_actions::{ActionDescriptor, ApiError};
-    use tilo_permissions::Role;
 
     fn task_action(app: &mut TestApp<ChecklistApp>, action: &str) -> ActionDescriptor {
         app.actions()

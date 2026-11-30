@@ -20,8 +20,8 @@ use rustix::net::{
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use tilo_capabilities::CapOverride;
 use tilo_clock::try_unix_now;
-use tilo_permissions::caps::CapOverride;
 use wire_frame::{FrameError, Framing};
 
 mod manager;

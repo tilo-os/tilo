@@ -11,7 +11,6 @@ description = "A tilolang app's window in the toolkit: the generic adapter, the 
 
 [dependencies]
 collaboration = { package = "tilo-collaboration", version = "0.1.0", path = "../../core/collaboration" }
-tilo-permissions.workspace = true
 tilo-action-line = { version = "0.1.0", path = "../../core/action-line" }
 tilo-failure = { version = "0.1.0", path = "../../platform/tilo-failure" }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }

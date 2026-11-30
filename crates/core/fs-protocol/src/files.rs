@@ -452,19 +452,19 @@ mod tests {
         {
             let record = FileDocumentId::new();
             let other = FileDocumentId::new();
-            let scope = tilo_permissions::caps::Scope::FsResource(record.0.to_string());
+            let scope = tilo_capabilities::Scope::FsResource(record.0.to_string());
             assert!(
-                scope.matches_resource(&tilo_permissions::caps::ResourceRef::FsResource(
+                scope.matches_resource(&tilo_capabilities::ResourceRef::FsResource(
                     record.0.to_string()
                 ))
             );
             assert!(
-                !scope.matches_resource(&tilo_permissions::caps::ResourceRef::FsResource(
+                !scope.matches_resource(&tilo_capabilities::ResourceRef::FsResource(
                     other.0.to_string()
                 ))
             );
             assert!(
-                !scope.matches_resource(&tilo_permissions::caps::ResourceRef::FsPath(
+                !scope.matches_resource(&tilo_capabilities::ResourceRef::FsPath(
                     "/renamed.txt".into()
                 ))
             );

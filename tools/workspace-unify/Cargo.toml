@@ -1074,6 +1074,7 @@ doc = false
 "tilo-callstream" = { path = "../../crates/engines/tilo-callstream", default-features = false, features = ["recording", "surface-decoder", "unit-chain"] }
 "tilo-canonical-json" = { path = "../../crates/platform/tilo-canonical-json", default-features = false, features = [] }
 "tilo-canvas-engine" = { path = "../../crates/engines/canvas-engine", default-features = false, features = [] }
+"tilo-capabilities" = { path = "../../crates/core/capabilities", default-features = false, features = [] }
 "tilo-caps" = { path = "../../crates/sdk/tilo-caps", default-features = false, features = [] }
 "tilo-capture" = { path = "../../crates/engines/tilo-capture", default-features = false, features = ["codes", "default"] }
 "tilo-captures" = { path = "../../crates/engines/captures", default-features = false, features = [] }
@@ -1172,7 +1173,6 @@ doc = false
 "tilo-install-helpers" = { path = "../../crates/os/install-helpers", default-features = false, features = [] }
 "tilo-invocation-journal" = { path = "../../crates/core/invocation-journal", default-features = false, features = ["test-support"] }
 "tilo-invocations" = { path = "../../crates/core/invocations", default-features = false, features = [] }
-"tilo-journal" = { path = "../../crates/core/journal", default-features = false, features = [] }
 "tilo-key-group" = { path = "../../crates/core/key-group", default-features = false, features = [] }
 "tilo-keyboard-catalog" = { path = "../../crates/desktop/tilo-keyboard-catalog", default-features = false, features = [] }
 "tilo-keyboard-engine" = { path = "../../crates/engines/keyboard", default-features = false, features = [] }
@@ -1226,7 +1226,6 @@ doc = false
 "tilo-pdf-reader" = { path = "../../crates/engines/pdf", default-features = false, features = [] }
 "tilo-peer-facts" = { path = "../../crates/core/peer-facts", default-features = false, features = [] }
 "tilo-peer-state" = { path = "../../crates/core/tilo-peer-state", default-features = false, features = ["test-support"] }
-"tilo-permissions" = { path = "../../crates/core/permissions", default-features = false, features = [] }
 "tilo-person-services" = { path = "../../crates/core/person-services", default-features = false, features = ["agents", "apps", "device-keys", "test-support"] }
 "tilo-phone" = { path = "../../crates/desktop/phone", default-features = false, features = [] }
 "tilo-platform-caps" = { path = "../../crates/platform/tilo-platform-caps", default-features = false, features = [] }
@@ -1294,6 +1293,7 @@ doc = false
 "tilo-store-engine" = { path = "../../crates/engines/store-engine", default-features = false, features = [] }
 "tilo-subject" = { path = "../../crates/engines/tilo-subject", default-features = false, features = [] }
 "tilo-surface-compile" = { path = "../../crates/core/tilo-surface-compile", default-features = false, features = [] }
+"tilo-system-journal" = { path = "../../crates/core/system-journal", default-features = false, features = [] }
 "tilo-system-resources" = { path = "../../crates/desktop/tilo-system-resources", default-features = false, features = [] }
 "tilo-system-service" = { path = "../../crates/os/system-service", default-features = false, features = [] }
 "tilo-system-stats" = { path = "../../crates/os/system-stats", default-features = false, features = [] }
@@ -2300,6 +2300,7 @@ doc = false
 "tilo-automerge-fork-0_12_0" = { package = "tilo-automerge-fork", path = "../../vendor/automerge", default-features = false, features = [] }
 "tilo-bounded-zip" = { path = "../../crates/engines/bounded-zip", default-features = false, features = ["default", "epub"] }
 "tilo-canonical-json" = { path = "../../crates/platform/tilo-canonical-json", default-features = false, features = [] }
+"tilo-capabilities" = { path = "../../crates/core/capabilities", default-features = false, features = [] }
 "tilo-clock" = { path = "../../crates/platform/tilo-clock", default-features = false, features = ["test-support"] }
 "tilo-collab-types" = { path = "../../crates/core/collab-types", default-features = false, features = [] }
 "tilo-component-scan" = { path = "../../crates/ui/tilo-component-scan", default-features = false, features = [] }
@@ -2325,7 +2326,6 @@ doc = false
 "tilo-member-types" = { path = "../../crates/platform/member-types", default-features = false, features = [] }
 "tilo-mime" = { path = "../../crates/platform/tilo-mime", default-features = false, features = [] }
 "tilo-paths" = { path = "../../crates/platform/tilo-paths", default-features = false, features = [] }
-"tilo-permissions" = { path = "../../crates/core/permissions", default-features = false, features = [] }
 "tilo-platform-caps" = { path = "../../crates/platform/tilo-platform-caps", default-features = false, features = [] }
 "tilo-presence" = { path = "../../crates/platform/tilo-presence", default-features = false, features = [] }
 "tilo-recurrence" = { path = "../../crates/engines/tilo-recurrence", default-features = false, features = [] }
@@ -3669,7 +3669,6 @@ doc = false
 "tilo-install-helpers" = { path = "../../crates/os/install-helpers", default-features = false, features = [] }
 "tilo-invocation-journal" = { path = "../../crates/core/invocation-journal", default-features = false, features = ["test-support"] }
 "tilo-invocations" = { path = "../../crates/core/invocations", default-features = false, features = [] }
-"tilo-journal" = { path = "../../crates/core/journal", default-features = false, features = [] }
 "tilo-key-group" = { path = "../../crates/core/key-group", default-features = false, features = [] }
 "tilo-keyboard-catalog" = { path = "../../crates/desktop/tilo-keyboard-catalog", default-features = false, features = [] }
 "tilo-keyboard-engine" = { path = "../../crates/engines/keyboard", default-features = false, features = [] }
@@ -3723,7 +3722,6 @@ doc = false
 "tilo-pdf-reader" = { path = "../../crates/engines/pdf", default-features = false, features = [] }
 "tilo-peer-facts" = { path = "../../crates/core/peer-facts", default-features = false, features = [] }
 "tilo-peer-state" = { path = "../../crates/core/tilo-peer-state", default-features = false, features = ["test-support"] }
-"tilo-permissions" = { path = "../../crates/core/permissions", default-features = false, features = [] }
 "tilo-person-services" = { path = "../../crates/core/person-services", default-features = false, features = ["agents", "apps", "device-keys", "test-support"] }
 "tilo-phone" = { path = "../../crates/desktop/phone", default-features = false, features = [] }
 "tilo-platform-caps" = { path = "../../crates/platform/tilo-platform-caps", default-features = false, features = [] }
@@ -4819,7 +4817,6 @@ doc = false
 "tilo-member-types" = { path = "../../crates/platform/member-types", default-features = false, features = [] }
 "tilo-mime" = { path = "../../crates/platform/tilo-mime", default-features = false, features = [] }
 "tilo-paths" = { path = "../../crates/platform/tilo-paths", default-features = false, features = [] }
-"tilo-permissions" = { path = "../../crates/core/permissions", default-features = false, features = [] }
 "tilo-platform-caps" = { path = "../../crates/platform/tilo-platform-caps", default-features = false, features = [] }
 "tilo-presence" = { path = "../../crates/platform/tilo-presence", default-features = false, features = [] }
 "tilo-recurrence" = { path = "../../crates/engines/tilo-recurrence", default-features = false, features = [] }
@@ -5450,6 +5447,7 @@ doc = false
 "tilo-browser-continuity-core" = { path = "../../crates/core/browser-continuity-core", default-features = false, features = [] }
 "tilo-browser-runtime" = { path = "../../crates/core/tilo-browser-runtime", default-features = false, features = ["default"] }
 "tilo-canonical-json" = { path = "../../crates/platform/tilo-canonical-json", default-features = false, features = [] }
+"tilo-capabilities" = { path = "../../crates/core/capabilities", default-features = false, features = [] }
 "tilo-clipboard" = { path = "../../crates/platform/tilo-clipboard", default-features = false, features = [] }
 "tilo-clock" = { path = "../../crates/platform/tilo-clock", default-features = false, features = [] }
 "tilo-cloud-source" = { path = "../../crates/integrations/cloud-source", default-features = false, features = [] }
@@ -5508,7 +5506,6 @@ doc = false
 "tilo-paint-strokes" = { path = "../../crates/engines/paint-strokes", default-features = false, features = [] }
 "tilo-paths" = { path = "../../crates/platform/tilo-paths", default-features = false, features = [] }
 "tilo-peer-state" = { path = "../../crates/core/tilo-peer-state", default-features = false, features = [] }
-"tilo-permissions" = { path = "../../crates/core/permissions", default-features = false, features = [] }
 "tilo-platform-caps" = { path = "../../crates/platform/tilo-platform-caps", default-features = false, features = [] }
 "tilo-presence" = { path = "../../crates/platform/tilo-presence", default-features = false, features = [] }
 "tilo-presentation" = { path = "../../crates/platform/tilo-presentation", default-features = false, features = ["gpu-damage"] }

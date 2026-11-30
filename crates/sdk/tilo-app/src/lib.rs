@@ -258,7 +258,7 @@ pub use tilo_workspace_emoji;
 pub use tilo_reference;
 
 /// The role a member holds in a workspace, which an app's tests open it as.
-pub use tilo_permissions::Role;
+pub use tilo_action_policy::Role;
 
 /// The collab client (its requests, events and the manager that carries them), re-exported so an
 /// app names it without a dependency of its own.

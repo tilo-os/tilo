@@ -453,7 +453,7 @@ mod tests {
     use super::*;
 
     /// The test vectors every enforcer is checked against.
-    const VECTORS: &str = include_str!("../../tests/net_host_vectors.txt");
+    const VECTORS: &str = include_str!("../tests/net_host_vectors.txt");
 
     #[test]
     fn net_host_pattern_has_one_grammar() {

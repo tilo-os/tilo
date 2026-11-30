@@ -1038,17 +1038,17 @@ impl crate::apps::LaunchGrantsSource for ServiceWorkspaces {
     /// What a launch into `workspace` hands its apps: the sandbox its
     /// governance records, whether this device hosts it or holds it as a
     /// member copy.
-    fn launch_grants(&self, workspace: &str) -> tilo_permissions::caps::LaunchGrants {
+    fn launch_grants(&self, workspace: &str) -> tilo_capabilities::LaunchGrants {
         let Some(id) = WorkspaceId::parse(workspace) else {
-            return tilo_permissions::caps::LaunchGrants::default();
+            return tilo_capabilities::LaunchGrants::default();
         };
         let Some(sandbox) = self
             .peer(id)
             .and_then(|peer| peer.governance().member_sandbox().ok())
         else {
-            return tilo_permissions::caps::LaunchGrants::default();
+            return tilo_capabilities::LaunchGrants::default();
         };
-        tilo_permissions::caps::LaunchGrants { sandbox }
+        tilo_capabilities::LaunchGrants { sandbox }
     }
 
     /// Whether this device's person, the one every launch here is for, is a member of

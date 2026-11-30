@@ -11,7 +11,7 @@ use launcher::capabilities::CapabilityPlan;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
-use tilo_permissions::caps::CapOverride;
+use tilo_capabilities::CapOverride;
 
 use crate::{
     CapsuleCommandPlan, CapsuleError, CapsuleProgram, CapsuleState, CapsuleStore, ExecutionError,
@@ -1884,7 +1884,7 @@ fn explanation(
         },
         microphone: capabilities
             .devices
-            .contains(&tilo_permissions::caps::DeviceCap::Microphone),
+            .contains(&tilo_capabilities::DeviceCap::Microphone),
         audio_output,
     };
     ExplainStatus {

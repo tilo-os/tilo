@@ -19,10 +19,10 @@ use std::path::{Path, PathBuf};
 use launcher::manifest::ServiceReq;
 use launcher::run::{LaunchOptions, launch_with_captured};
 use tilo_action_policy::Grantee;
-use tilo_permissions::caps::Access;
-use tilo_permissions::caps::CapOverride;
-use tilo_permissions::caps::LaunchGrants;
-use tilo_permissions::caps::Scope;
+use tilo_capabilities::Access;
+use tilo_capabilities::CapOverride;
+use tilo_capabilities::LaunchGrants;
+use tilo_capabilities::Scope;
 
 use crate::support::{bwrap, isolated_options, manifest};
 

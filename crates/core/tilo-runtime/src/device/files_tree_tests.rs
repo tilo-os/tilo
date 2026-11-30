@@ -26,11 +26,11 @@ use tilo_action_policy::Grantee;
 use tilo_actions::remote::{
     ActionCallError, Caller, ResourceAddress, ResourceCopy, ResourceReads as _,
 };
+use tilo_capabilities::Access as Granted;
+use tilo_capabilities::CapOverride;
+use tilo_capabilities::Scope;
 use tilo_fs::Access;
 use tilo_peer_state::workspace_membership::{SettingsChange, WorkspaceMembershipCommand};
-use tilo_permissions::caps::Access as Granted;
-use tilo_permissions::caps::CapOverride;
-use tilo_permissions::caps::Scope;
 use tilo_server_protocol::workspaces::Role;
 use tilo_user_identity::{DeviceCapabilities, DeviceCert, RevocationList};
 use tilo_workspace_service::files::{FOLDERS_APP, FolderList};

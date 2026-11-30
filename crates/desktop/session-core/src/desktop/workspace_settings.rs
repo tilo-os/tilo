@@ -17,13 +17,13 @@ use tilo_sort::CompactSort as _;
 use collab_types::role::Role as CapRole;
 use collab_types::{Member, MemberId};
 use tilo_action_types::Lifetime;
+use tilo_capabilities::Access;
+use tilo_capabilities::CapOverride;
+use tilo_capabilities::DeviceCap;
+use tilo_capabilities::Effect;
+use tilo_capabilities::Scope;
+use tilo_capabilities::sandbox;
 use tilo_desktop_model::Workspace;
-use tilo_permissions::caps::Access;
-use tilo_permissions::caps::CapOverride;
-use tilo_permissions::caps::DeviceCap;
-use tilo_permissions::caps::Effect;
-use tilo_permissions::caps::Scope;
-use tilo_permissions::caps::sandbox;
 
 pub mod agent_access;
 pub mod default_apps;
@@ -1184,7 +1184,7 @@ mod members_tests {
             assert!(
                 !ws.allows(
                     &ws.acting_for_person(PEER),
-                    &tilo_permissions::caps::ResourceRef::FsPath("/var/workspace/notes".into()),
+                    &tilo_capabilities::ResourceRef::FsPath("/var/workspace/notes".into()),
                     Access::Write
                 ),
                 "removing a member must revoke what they held, not just hide them"
@@ -1468,8 +1468,8 @@ mod permissions_tests {
 
     use super::*;
     use crate::desktop::authority::WorkspaceAuthority as _;
+    use tilo_capabilities::ResourceRef;
     use tilo_desktop_model::WorkspaceId;
-    use tilo_permissions::caps::ResourceRef;
 
     const OWNER: &str = "owner-user";
     /// Whoever is looking at the tab; never a grantor in these fixtures.

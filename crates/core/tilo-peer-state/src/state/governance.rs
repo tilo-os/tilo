@@ -141,7 +141,7 @@ impl PeerGovernance<'_> {
     }
 
     /// The sandbox capabilities the workspace's governance grants its apps.
-    pub fn member_sandbox(self) -> Result<Vec<tilo_permissions::caps::CapOverride>, String> {
+    pub fn member_sandbox(self) -> Result<Vec<tilo_capabilities::CapOverride>, String> {
         let doc = self
             .peer
             .core

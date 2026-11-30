@@ -216,11 +216,11 @@ fn the_mount_serves_the_workspace_the_session_shows() {
     let acl = root.join("fs-capabilities.json");
     {
         use tilo_action_policy::{Grantee, Role};
-        use tilo_permissions::caps::Access;
-        use tilo_permissions::caps::CapOverride;
-        use tilo_permissions::caps::Effect;
-        use tilo_permissions::caps::FsAuthority;
-        use tilo_permissions::caps::Scope;
+        use tilo_capabilities::Access;
+        use tilo_capabilities::CapOverride;
+        use tilo_capabilities::Effect;
+        use tilo_capabilities::FsAuthority;
+        use tilo_capabilities::Scope;
         let scope = Scope::FsPath(format!("/var/workspace/.workspaces/{SESSION_WORKSPACE}"));
         let capabilities = vec![
             CapOverride::new(

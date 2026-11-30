@@ -16,11 +16,11 @@ use tilo_action_policy::{
     Answer, Context, Grant, Grantee, Labels, Level, TreePath, WorkspacePolicy, roles,
 };
 use tilo_action_types::ActionKind;
+use tilo_capabilities::Access;
+use tilo_capabilities::Effect;
+use tilo_capabilities::Scope;
 use tilo_desktop_model::Workspace;
 use tilo_member_types::MemberId;
-use tilo_permissions::caps::Access;
-use tilo_permissions::caps::Effect;
-use tilo_permissions::caps::Scope;
 
 /// One part of a workspace shared with someone, as the overview's list shows it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
@@ -233,7 +233,7 @@ fn granted_at(workspace: &Workspace, grant: &Grant) -> u64 {
 /// One capability a person holds in `workspace` as a row, `None` for a refusal, one that has
 /// lapsed, one no person holds, or the reader's own.
 fn capability_row(
-    cap: &tilo_permissions::caps::CapOverride,
+    cap: &tilo_capabilities::CapOverride,
     workspace: &Workspace,
     person: &str,
     now_ms: u64,
@@ -343,11 +343,11 @@ mod tests {
     use super::*;
     use tilo_action_policy::{Change, Role};
     use tilo_action_types::KindSet;
+    use tilo_capabilities::Access;
+    use tilo_capabilities::CapOverride;
+    use tilo_capabilities::Effect;
+    use tilo_capabilities::Scope;
     use tilo_desktop_model::WorkspaceId;
-    use tilo_permissions::caps::Access;
-    use tilo_permissions::caps::CapOverride;
-    use tilo_permissions::caps::Effect;
-    use tilo_permissions::caps::Scope;
 
     const OWNER: &str = "owner0000000000000000000000000000000000000000000000000000000000000";
     const ADA: &str = "ada00000000000000000000000000000000000000000000000000000000000000";

@@ -4727,7 +4727,10 @@ fn kept_here(readings: &ReadingsHere) -> super::published::Published {
         &[super::diagnostics::RESOURCE],
         Arc::clone(&readings.diagnostics),
     )
-    .serving(&[tilo_journal::JOURNAL], Arc::clone(&readings.journal))
+    .serving(
+        &[tilo_system_journal::JOURNAL],
+        Arc::clone(&readings.journal),
+    )
     .serving(&[super::nearby::RESOURCE], Arc::clone(&readings.nearby))
     .serving(
         &[super::clipboard::RESOURCE],

@@ -85,7 +85,7 @@ fn draw_frame_content_owning(
         app.root_widget.release_scene_cache();
         #[cfg(feature = "model")]
         {
-            app.painted_permissions = tilo_permissions::shared_revision();
+            app.painted_permissions = tilo_actions::verdicts::shared_revision();
         }
     }
     // Every motion this frame reads is read at this instant or later.

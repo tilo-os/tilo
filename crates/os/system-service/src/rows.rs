@@ -2,7 +2,7 @@
 //! by its own title and how choosing it opens it.
 
 use tilo_actions::ReadingRow;
-use tilo_journal::JOURNAL;
+use tilo_system_journal::JOURNAL;
 use tilo_system_resources::containers::CONTAINERS;
 use tilo_system_resources::disks::DISKS;
 use tilo_system_resources::printers::PRINTERS;
@@ -270,7 +270,7 @@ fn print_rows(readings: &Readings) -> Vec<(String, ReadingRow)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tilo_journal::JournalEntry;
+    use tilo_system_journal::JournalEntry;
     use tilo_system_resources::containers::{
         Container, ContainerState, ContainerStats, Containers,
     };

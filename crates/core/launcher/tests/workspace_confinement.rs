@@ -93,13 +93,13 @@ fn fedora_nss_trust_module_resolves_inside_the_app_sandbox() {
 /// return its stdout.
 fn launch_with_grants(
     data: &DataHome,
-    grants: &[(String, tilo_permissions::caps::Access)],
+    grants: &[(String, tilo_capabilities::Access)],
     argv: &[&str],
 ) -> String {
     use tilo_action_policy::Grantee;
-    use tilo_permissions::caps::CapOverride;
-    use tilo_permissions::caps::LaunchGrants;
-    use tilo_permissions::caps::Scope;
+    use tilo_capabilities::CapOverride;
+    use tilo_capabilities::LaunchGrants;
+    use tilo_capabilities::Scope;
 
     let caps_file = data.path.join("caps.json");
     let sandbox = grants
@@ -147,7 +147,7 @@ fn launch_with_grants(
     reason = "one person's home, probed phase by phase through the production launch"
 )]
 fn a_home_grant_never_reaches_tilos_private_configuration() {
-    use tilo_permissions::caps::Access;
+    use tilo_capabilities::Access;
 
     // Built before the home is replaced: the fixture compiles with `rustc` from the developer's
     // toolchain, which lives under the real `HOME`.
@@ -287,7 +287,7 @@ fn a_home_grant_never_reaches_tilos_private_configuration() {
 #[test]
 fn a_home_grant_never_reaches_the_device_daemons_profiles_or_endpoint() {
     use std::os::unix::net::UnixListener;
-    use tilo_permissions::caps::Access;
+    use tilo_capabilities::Access;
 
     let _ = workspacetest_payload();
     let mut home = tilo_test_env::TestHome::new().expect("temporary home");

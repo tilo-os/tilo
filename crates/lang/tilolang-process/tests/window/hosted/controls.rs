@@ -805,9 +805,9 @@ fn asked(update: &ui::tilo_actions::InvocationUpdate) -> bool {
 /// it reaches the workspace.
 mod access {
     use collaboration::RouteSpec;
-    use tilo_permissions::policy::MemberAccess;
-    use tilo_permissions::policy::Role;
-    use tilo_permissions::policy::WorkspacePolicy;
+    use tilo_action_policy::MemberAccess;
+    use tilo_action_policy::Role;
+    use tilo_action_policy::WorkspacePolicy;
     use tilolang_process::hosted::Spec;
 
     use std::rc::Rc;

@@ -628,7 +628,7 @@ impl AttachedView {
                 .unwrap_or_default(),
             input: tilo_ui_base::input_generation::generation(),
             frames: self.frame_as_is().frames(),
-            permissions: tilo_permissions::shared_revision(),
+            permissions: tilo_actions::verdicts::shared_revision(),
         }
     }
 

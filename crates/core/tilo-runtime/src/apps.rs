@@ -240,7 +240,7 @@ pub(crate) trait LaunchGrantsSource: Send + Sync {
             reason = "only an app sandbox reads it, and this platform has none: every launch is refused"
         )
     )]
-    fn launch_grants(&self, workspace: &str) -> tilo_permissions::caps::LaunchGrants;
+    fn launch_grants(&self, workspace: &str) -> tilo_capabilities::LaunchGrants;
 
     /// Whether this device holds `workspace`, so an app may be launched into it here.
     fn serves(&self, workspace: &str) -> bool;
@@ -629,11 +629,11 @@ impl Apps {
             reason = "only an app sandbox reads it, and this platform has none: every launch is refused"
         )
     )]
-    fn launch_grants(&self, workspace: &str) -> tilo_permissions::caps::LaunchGrants {
+    fn launch_grants(&self, workspace: &str) -> tilo_capabilities::LaunchGrants {
         self.grants
             .get()
             .and_then(std::sync::Weak::upgrade)
-            .map_or_else(tilo_permissions::caps::LaunchGrants::default, |source| {
+            .map_or_else(tilo_capabilities::LaunchGrants::default, |source| {
                 source.launch_grants(workspace)
             })
     }
@@ -648,11 +648,7 @@ impl Apps {
             reason = "only an app sandbox reads it, and this platform has none: every launch is refused"
         )
     )]
-    fn app_grants(
-        &self,
-        app: &InstalledApp,
-        workspace: &str,
-    ) -> tilo_permissions::caps::LaunchGrants {
+    fn app_grants(&self, app: &InstalledApp, workspace: &str) -> tilo_capabilities::LaunchGrants {
         self.launch_grants(workspace).for_app(app.app_id.as_str())
     }
 
@@ -3005,12 +3001,10 @@ mod tests;
 
 /// The device of the machine a capture device is.
 #[cfg(target_os = "macos")]
-pub(crate) const fn device_cap(
-    device: tilo_capture::DeviceKind,
-) -> tilo_permissions::caps::DeviceCap {
+pub(crate) const fn device_cap(device: tilo_capture::DeviceKind) -> tilo_capabilities::DeviceCap {
     match device {
-        tilo_capture::DeviceKind::Camera => tilo_permissions::caps::DeviceCap::Camera,
-        tilo_capture::DeviceKind::Microphone => tilo_permissions::caps::DeviceCap::Microphone,
+        tilo_capture::DeviceKind::Camera => tilo_capabilities::DeviceCap::Camera,
+        tilo_capture::DeviceKind::Microphone => tilo_capabilities::DeviceCap::Microphone,
     }
 }
 

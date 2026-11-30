@@ -258,7 +258,7 @@ pub struct WorkspaceReading {
     pub shortcuts: Vec<tilo_automation::SavedShortcut>,
     /// What its governance lets its apps reach; `None` while that does not read.
     #[serde(default)]
-    pub sandbox: Option<Vec<tilo_permissions::caps::CapOverride>>,
+    pub sandbox: Option<Vec<tilo_capabilities::CapOverride>>,
 }
 
 impl WorkspaceReading {

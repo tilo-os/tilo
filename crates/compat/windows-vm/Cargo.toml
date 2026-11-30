@@ -7,7 +7,7 @@ license.workspace = true
 description = "Default-deny single Windows appliance and RemoteApp integration for Tilo"
 
 [dependencies]
-tilo-permissions = { version = "0.1.0", path = "../../core/permissions" }
+tilo-capabilities = { version = "0.1.0", path = "../../core/capabilities" }
 uuid.workspace = true
 tilo-paths.workspace = true
 tilo-libvirt-domain = { path = "../../vm/libvirt-domain" }

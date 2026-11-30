@@ -365,6 +365,7 @@ pub mod task_step;
 pub mod terminal_text;
 mod text;
 pub mod tree;
+pub mod verdicts;
 
 pub use action::{
     Action, ActionError, ActionId, ActionStep, Declined, Doc, EncodedAction, ExecutionLocus,

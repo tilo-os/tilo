@@ -14,7 +14,7 @@ use taffy::NodeId;
 use taffy::Size;
 use taffy::Style;
 use taffy::TaffyTree;
-use tilo_permissions::MemberId;
+use tilo_member_types::MemberId;
 use tilo_ui_base::Theme;
 use tilo_ui_base::widget::Widget;
 use tilo_ui_base::widget::bound_nodes::BoundNodeMap;
@@ -87,7 +87,7 @@ fn owner_execution_scope_spans_probes_and_closed_or_cross_record_policies_never_
                 views: views.clone(),
                 device_id: "D".into(),
                 instance_id: instance,
-                permissions: tilo_permissions::SharedPermissions::default(),
+                permissions: tilo_actions::verdicts::SharedPermissions::default(),
                 author: MemberId::person("tester"),
                 action_context: tilo_actions::ActionContext::default(),
             },

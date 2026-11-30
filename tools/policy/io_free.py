@@ -28,7 +28,7 @@ from rust_source import (
 
 # The crates that promise no I/O, and why each does.
 IO_FREE = {
-    "tilo-permissions": "who may do what, as a window asks it, which every layer and the toolkit link",
+    "tilo-capabilities": "what an app's sandbox may reach, which the core and the services link",
 }
 
 # The crates of such a closure that do I/O today, each to cut, are the `io-free` list of

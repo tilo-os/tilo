@@ -241,7 +241,7 @@ tilo_test_env::scenario! {
 
     phase a_grant_of_one_action_reaches_that_action_only;
     {
-        use tilo_permissions::policy::Level;
+        use tilo_action_policy::Level;
         let app = TestApp::<TallyApp>::new().unwrap();
         let only_bump = granted(&TreePath::root()
                 .app(TallyApp::ID)
@@ -353,7 +353,7 @@ tilo_test_env::scenario! {
 
     phase an_agent_granted_one_action_does_that_one_and_no_other;
     {
-        use tilo_permissions::policy::Level;
+        use tilo_action_policy::Level;
         let mut app = TestApp::<TallyApp>::new().unwrap();
         app.invoke(Tally::RENAME.with("visitors")).unwrap();
         let only_bump = granted(&TreePath::root()

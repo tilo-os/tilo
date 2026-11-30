@@ -2493,11 +2493,11 @@ mod shipped_access_tests {
     /// their role: the workspace's folder bounded, and the person granted inside it.
     fn sessions_list(id: &str) -> String {
         use tilo_action_policy::{Grantee, Role};
-        use tilo_permissions::caps::Access;
-        use tilo_permissions::caps::CapOverride;
-        use tilo_permissions::caps::Effect;
-        use tilo_permissions::caps::FsAuthority;
-        use tilo_permissions::caps::Scope;
+        use tilo_capabilities::Access;
+        use tilo_capabilities::CapOverride;
+        use tilo_capabilities::Effect;
+        use tilo_capabilities::FsAuthority;
+        use tilo_capabilities::Scope;
 
         let scope = Scope::FsPath(format!("/var/workspace/.workspaces/{id}"));
         let capabilities = vec![

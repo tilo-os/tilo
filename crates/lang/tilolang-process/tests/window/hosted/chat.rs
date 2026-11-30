@@ -14,8 +14,9 @@ use std::rc::Rc;
 
 use collaboration::RouteSpec;
 use serde_json::{Map, json};
+use tilo_action_policy as policy;
+use tilo_action_policy::MemberAccess;
 use tilo_app_window::{UiNode, Value};
-use tilo_permissions::policy::{self, MemberAccess};
 use tilolang_process::testing::Bus;
 use tilolang_tilo::runtime::{Invoked, ResourceRef, Value as RtValue};
 use ui::component_lifecycle::WindowTitle as _;

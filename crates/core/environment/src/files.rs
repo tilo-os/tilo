@@ -19,11 +19,11 @@
 use std::path::{Component, Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tilo_permissions::caps::Access;
-use tilo_permissions::caps::CapDecision;
-use tilo_permissions::caps::CapOverride;
-use tilo_permissions::caps::ResourceRef;
-use tilo_permissions::caps::decide_app;
+use tilo_capabilities::Access;
+use tilo_capabilities::CapDecision;
+use tilo_capabilities::CapOverride;
+use tilo_capabilities::ResourceRef;
+use tilo_capabilities::decide_app;
 use tilo_resource::Model;
 
 use crate::RUNTIME_APP_ID;

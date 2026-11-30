@@ -63,10 +63,11 @@ dx12-shader-cache = ["tilo-runner-native?/dx12-shader-cache"]
 
 [dependencies]
 collaboration = { package = "tilo-collaboration", version = "0.1.0", path = "../../core/collaboration" }
-tilo-permissions.workspace = true
 # Who wrote a change, as its history says.
 tilo-doc = { version = "0.1.0", path = "../tilo-doc" }
 tilo-member-types.workspace = true
+# The role a member holds in a workspace, which an app names and its tests open it as.
+tilo-action-policy = { version = "0.1.0", path = "../../core/action-policy" }
 tilo-failure = { version = "0.1.0", path = "../../platform/tilo-failure" }
 jiff.workspace = true
 registry-types = { package = "tilo-registry-types", version = "0.1.0", path = "../../core/registry-types" }

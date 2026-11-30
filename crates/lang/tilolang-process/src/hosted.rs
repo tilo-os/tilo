@@ -2912,7 +2912,7 @@ impl Hosted {
         // later is heard: the device keeps answering the one ask.
         let missed = verdicts
             .permissions
-            .update(tilo_permissions::Verdicts::take_missed);
+            .update(tilo_actions::verdicts::Verdicts::take_missed);
         if missed || verdicts.shown.is_none() {
             let asked = verdicts.permissions.borrow().asked();
             if asked != verdicts.asked {
@@ -6469,7 +6469,7 @@ fn kept_address(directory: &PublishedDirectory, resource: &str, action: &str) ->
 /// What a window's device says its person may do, as the window asks it.
 struct Verdicts {
     /// The device's verdicts, which the instance reads at each decision.
-    permissions: tilo_permissions::SharedPermissions,
+    permissions: tilo_actions::verdicts::SharedPermissions,
     /// The connection the window asks its device on. `None` for an instance on no connection
     /// (one a window runs in its own process): it asks on the window's own, which the window
     /// drains and answers, once it first asks.
@@ -6486,7 +6486,7 @@ struct Verdicts {
 impl Default for Verdicts {
     fn default() -> Self {
         Self {
-            permissions: tilo_permissions::SharedPermissions::default(),
+            permissions: tilo_actions::verdicts::SharedPermissions::default(),
             remote: Some(tilo_ui_model::remote_actions::RemoteActions::current()),
             asked: Vec::new(),
             shown: None,

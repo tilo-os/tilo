@@ -390,7 +390,7 @@ impl Workspaces {
     /// takes them. Empty for a workspace this service does not hold. Read off
     /// the workspace's copy, as [`Self::policy_of`] is: a write under way holds
     /// its lock, not this read.
-    pub async fn sandbox_of(&self, workspace: &str) -> Vec<tilo_permissions::caps::CapOverride> {
+    pub async fn sandbox_of(&self, workspace: &str) -> Vec<tilo_capabilities::CapOverride> {
         let Ok(reading) = self.reading_now(workspace).await else {
             return Vec::new();
         };

@@ -453,7 +453,7 @@ tilo_test_env::scenario! {
 
     phase a_viewer_cannot_edit;
     {
-        let mut app = TestApp::<ChecklistApp>::with_role(tilo_permissions::Role::Viewer).unwrap();
+        let mut app = TestApp::<ChecklistApp>::with_role(tilo_action_policy::Role::Viewer).unwrap();
         assert!(app.invoke(Checklist::ADD.with("sneaky")).is_err());
         assert!(app.state().items.is_empty());
     }

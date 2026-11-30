@@ -2112,7 +2112,7 @@ impl Apps {
     /// `shown` as a launch into it is planned: what the person granted apps there.
     fn launching_into(shown: &tilo_desktop_model::Workspace) -> Workspace {
         let mut launched = Workspace::under(&runtime_dir(), shown.id().to_string());
-        launched.grants = tilo_permissions::caps::LaunchGrants {
+        launched.grants = tilo_capabilities::LaunchGrants {
             sandbox: shown.sandbox.clone(),
         };
         launched

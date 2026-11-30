@@ -24,7 +24,7 @@
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::Duration;
-use tilo_permissions::caps::DeviceCap;
+use tilo_capabilities::DeviceCap;
 
 use serde_json::{Map, Value};
 use settings_sections::network_usage::{ConnectionKind, Reading};

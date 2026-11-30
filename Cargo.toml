@@ -169,7 +169,7 @@ members = [
 
     # Collab
     "crates/core/action-policy",
-    "crates/core/permissions",
+    "crates/core/capabilities",
     "crates/core/actions",
     "crates/core/remote-actions",
     "crates/core/invocations",
@@ -339,7 +339,7 @@ members = [
     "crates/engines/feeds",
     "crates/platform/tilo-location",
     "crates/desktop/tilo-system-resources",
-    "crates/core/journal",
+    "crates/core/system-journal",
     "crates/platform/image-codec",
     "crates/platform/image-info",
     "crates/platform/tilo-network-client",
@@ -664,7 +664,7 @@ browser-continuity-core = { package = "tilo-browser-continuity-core", path = "cr
 tilo-app-id = { path = "crates/core/tilo-app-id", version = "0.1.0" }
 tilo-action-types = { path = "crates/platform/action-types", version = "0.1.0" }
 tilo-member-types = { path = "crates/platform/member-types", version = "0.1.0" }
-tilo-permissions = { path = "crates/core/permissions", version = "0.1.0" }
+tilo-capabilities = { path = "crates/core/capabilities", version = "0.1.0" }
 tilo-presence = { path = "crates/platform/tilo-presence", version = "0.1.0" }
 
 # ---------------------------------------------------------------------------

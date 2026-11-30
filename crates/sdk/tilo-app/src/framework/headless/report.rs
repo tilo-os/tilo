@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use tilo_permissions::Role;
+use tilo_action_policy::Role;
 use tilo_resource::Resource;
 use ui_core::application::Capture;
 use ui_core::headless::Driver;

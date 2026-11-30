@@ -667,7 +667,7 @@ pub struct ApplicationOwner {
     owners: ResourceOwners,
     views: Rc<InstanceViewStore>,
     device_id: String,
-    permissions: tilo_permissions::SharedPermissions,
+    permissions: tilo_actions::verdicts::SharedPermissions,
     author: MemberId,
     action_context: tilo_actions::ActionContext,
 }
@@ -700,7 +700,7 @@ impl ApplicationOwner {
 
     /// The member's permissions, as the host follows them.
     #[must_use]
-    pub fn permissions(&self) -> &tilo_permissions::SharedPermissions {
+    pub fn permissions(&self) -> &tilo_actions::verdicts::SharedPermissions {
         &self.permissions
     }
 
@@ -714,7 +714,7 @@ impl ApplicationOwner {
     pub fn beside(
         &self,
         author: MemberId,
-        permissions: tilo_permissions::SharedPermissions,
+        permissions: tilo_actions::verdicts::SharedPermissions,
         action_context: tilo_actions::ActionContext,
     ) -> Result<Self, LaunchError> {
         let views = self
@@ -743,7 +743,7 @@ impl ApplicationOwner {
         device_id: String,
         workspace_id: &str,
         author: MemberId,
-        permissions: tilo_permissions::SharedPermissions,
+        permissions: tilo_actions::verdicts::SharedPermissions,
         action_context: tilo_actions::ActionContext,
     ) -> Result<Self, LaunchError> {
         Self::with_port(
@@ -769,7 +769,7 @@ impl ApplicationOwner {
         device_id: String,
         workspace_id: &str,
         author: MemberId,
-        permissions: tilo_permissions::SharedPermissions,
+        permissions: tilo_actions::verdicts::SharedPermissions,
         action_context: tilo_actions::ActionContext,
     ) -> Result<Self, LaunchError> {
         validate_identity(author.id()).map_err(LaunchError::Restore)?;
@@ -811,7 +811,7 @@ impl ApplicationOwner {
         app_id: &str,
         device_id: String,
         author: MemberId,
-        permissions: tilo_permissions::SharedPermissions,
+        permissions: tilo_actions::verdicts::SharedPermissions,
         action_context: tilo_actions::ActionContext,
     ) -> Result<Self, LaunchError> {
         validate_identity(author.id()).map_err(LaunchError::Restore)?;

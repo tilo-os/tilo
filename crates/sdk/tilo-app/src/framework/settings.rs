@@ -119,7 +119,7 @@ pub(crate) struct Hosted {
     pub(crate) records: Option<(
         ui_core::resource::ResourceStore,
         tilo_resource::MemberId,
-        Option<tilo_permissions::LivePermissions>,
+        Option<tilo_actions::verdicts::LivePermissions>,
     )>,
     /// The records every app of the workspace opens, and the window's wake
     /// scope, against which the workspace's emoji are registered.

@@ -42,7 +42,7 @@ struct Cli {
 /// How the mount enforces per-identity file access.
 #[derive(Args, Debug, Clone, Default)]
 struct AclArgs {
-    /// Enforce this capability list (JSON array of `tilo_permissions::caps::CapOverride`); a load failure aborts the mount.
+    /// Enforce this capability list (JSON array of `tilo_capabilities::CapOverride`); a load failure aborts the mount.
     #[arg(long, value_name = "FILE")]
     acl: Option<PathBuf>,
     /// The identity this mount acts as: 64 hex chars (Ed25519 public key). Defaults to the certified human root.
@@ -1427,11 +1427,11 @@ mod tests {
     /// `id` by their role: the workspace's folder bounded, and the person granted inside it.
     fn sessions_list(person: &IdentityKey, id: &str) -> String {
         use tilo_action_policy::{Grantee, Role};
-        use tilo_permissions::caps::Access;
-        use tilo_permissions::caps::CapOverride;
-        use tilo_permissions::caps::Effect;
-        use tilo_permissions::caps::FsAuthority;
-        use tilo_permissions::caps::Scope;
+        use tilo_capabilities::Access;
+        use tilo_capabilities::CapOverride;
+        use tilo_capabilities::Effect;
+        use tilo_capabilities::FsAuthority;
+        use tilo_capabilities::Scope;
 
         let scope = Scope::FsPath(format!("/var/workspace/.workspaces/{id}"));
         let capabilities = vec![
@@ -1501,10 +1501,10 @@ mod tests {
                 assert!(!acl.permits(&identity, "/anything", Access::Write));
             }
             {
-                use tilo_permissions::caps::Access as CapAccess;
-                use tilo_permissions::caps::CapOverride;
-                use tilo_permissions::caps::Effect;
-                use tilo_permissions::caps::Scope;
+                use tilo_capabilities::Access as CapAccess;
+                use tilo_capabilities::CapOverride;
+                use tilo_capabilities::Effect;
+                use tilo_capabilities::Scope;
                 use tilo_fs::Access;
 
                 let who = [0x0A; 32];
@@ -1518,7 +1518,7 @@ mod tests {
                 let path = dir.path().join("caps.json");
                 std::fs::write(
                     &path,
-                    serde_json::to_vec(&tilo_permissions::caps::FsAuthority::from(caps)).unwrap(),
+                    serde_json::to_vec(&tilo_capabilities::FsAuthority::from(caps)).unwrap(),
                 )
                 .unwrap();
 

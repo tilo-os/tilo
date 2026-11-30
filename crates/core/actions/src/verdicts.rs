@@ -1,9 +1,10 @@
-//! What a window shows of its person's permissions.
+//! What a window shows of its person's permissions: its device's verdict of every action it
+//! publishes or shows, as the window keeps it.
 //!
 //! A window decides no permission. Its device decides every action the window publishes or
-//! shows, for the person at it ([`tilo_actions::shown`]): one read when the window opens, and
-//! again whenever a grant, a role or a declaration changes. [`Verdicts`] is that projection as the
-//! window keeps it. The window acts at once on an allowed action, shows why a refused one is
+//! shows, for the person at it ([`crate::shown`]): one read when the window opens, and
+//! again whenever a grant, a role or a declaration changes. [`Verdicts`] is that projection as
+//! the window keeps it. The window acts at once on an allowed action, shows why a refused one is
 //! refused, and sends one that asks first through the device, which keeps it as its asked record.
 //! A window with no verdicts yet shows its controls as not yet decided and acts on nothing.
 //! Wherever anything lands (a write, an effect's call, a grant given once) the device admits it
@@ -12,25 +13,16 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
-pub use tilo_action_policy as policy;
-pub use tilo_action_policy::{Answer, Grantee, MemberAccess, TreePath};
-pub use tilo_action_types::{ActionKind, KindSet};
-use tilo_actions::shown::{ActionDecision, ActionVerdict, REFUSED, ShownAction, ShownVerdicts};
-pub use tilo_member_types::{Acting, MemberId};
+use tilo_action_policy::Answer;
 
-pub mod caps;
-
-pub use caps::{Access, CapDecision, CapOverride, Effect, ResourceRef, Scope, decide_capability};
-pub use tilo_action_policy::Role;
+use crate::shown::{ActionDecision, ActionVerdict, CHECKING, REFUSED, ShownAction, ShownVerdicts};
+use crate::{ActionKind, ActionSpec, ApiError, ResourceSpec};
 
 /// The id the person of a device's own local workspace acts as, when no host names one.
 pub const LOCAL_USER: &str = "local";
 
 /// The workspace a window is in when no host names one.
 pub const LOCAL_WORKSPACE: &str = "local";
-
-/// Which system app a presence key or a sandbox capability refers to.
-pub use tilo_presence::AppKind;
 
 /// What the device says the person at a window may do: its verdict of each question the window
 /// asked, refused while a verdict is on its way. Only presentation: the device admits whatever
@@ -220,7 +212,7 @@ impl Verdicts {
         match self.verdict(question) {
             Some(ActionVerdict::Allowed | ActionVerdict::AsksFirst) => None,
             Some(ActionVerdict::Refused(why)) => Some(why.clone()),
-            None => Some(tilo_actions::shown::CHECKING.to_owned()),
+            None => Some(CHECKING.to_owned()),
         }
     }
 
@@ -228,19 +220,19 @@ impl Verdicts {
     /// `json` or text `argument` it carries, as the device said of it.
     ///
     /// # Errors
-    /// Refused, with why; or [`tilo_actions::ApiError::ConfirmationRequired`] where it asks first:
+    /// Refused, with why; or [`ApiError::ConfirmationRequired`] where it asks first:
     /// the call then goes through the device's dispatch, which keeps it as its asked record until
     /// the person answers, and spends a grant given once as it admits it.
     pub fn admit(
         &self,
         app: &str,
-        resource: &tilo_actions::ResourceSpec,
-        action: &tilo_actions::ActionSpec,
+        resource: &ResourceSpec,
+        action: &ActionSpec,
         (json, argument): (
             Option<&serde_json::Map<String, serde_json::Value>>,
             Option<&str>,
         ),
-    ) -> Result<(), tilo_actions::ApiError> {
+    ) -> Result<(), ApiError> {
         // Any member may ask the workspace's host to run a member-own action for themselves, as
         // them: the host decides each call by their grants there.
         if action.contract.is_member_own() {
@@ -260,8 +252,8 @@ impl Verdicts {
         };
         match self.answer(&question) {
             Answer::Allow => Ok(()),
-            Answer::Ask => Err(tilo_actions::ApiError::ConfirmationRequired),
-            Answer::Deny => Err(tilo_actions::ApiError::Unavailable {
+            Answer::Ask => Err(ApiError::ConfirmationRequired),
+            Answer::Deny => Err(ApiError::Unavailable {
                 code: "permission_denied".into(),
                 reason: self
                     .refusal(&question)
@@ -275,8 +267,8 @@ impl Verdicts {
     pub fn permits_published(
         &self,
         app: &str,
-        resource: &tilo_actions::ResourceSpec,
-        action: &tilo_actions::ActionSpec,
+        resource: &ResourceSpec,
+        action: &ActionSpec,
     ) -> bool {
         self.permits(&question(app, resource, action))
     }
@@ -284,12 +276,7 @@ impl Verdicts {
     /// Whether a control of `action` on `resource`, published by `app`, shows: unless the device
     /// refuses it. One still being checked shows, as not yet decided.
     #[must_use]
-    pub fn shows_published(
-        &self,
-        app: &str,
-        resource: &tilo_actions::ResourceSpec,
-        action: &tilo_actions::ActionSpec,
-    ) -> bool {
+    pub fn shows_published(&self, app: &str, resource: &ResourceSpec, action: &ActionSpec) -> bool {
         // A member-own action is offered to every member: the workspace's host runs it for
         // whoever asked, as them, and admits each call.
         if action.contract.is_member_own() {
@@ -304,11 +291,7 @@ impl Verdicts {
     /// device refuses (one still being checked stays, shown as not yet decided), and the nested
     /// resources that keep any. `None` when nothing is left.
     #[must_use]
-    pub fn permitted_resource(
-        &self,
-        app: &str,
-        resource: tilo_actions::ResourceSpec,
-    ) -> Option<tilo_actions::ResourceSpec> {
+    pub fn permitted_resource(&self, app: &str, resource: ResourceSpec) -> Option<ResourceSpec> {
         self.sifted(app, resource, false)
     }
 
@@ -318,20 +301,16 @@ impl Verdicts {
     /// so it hears why rather than that there is no such action. A resource it may take nothing
     /// on discloses none of its actions.
     #[must_use]
-    pub fn listed_resource(
-        &self,
-        app: &str,
-        resource: tilo_actions::ResourceSpec,
-    ) -> Option<tilo_actions::ResourceSpec> {
+    pub fn listed_resource(&self, app: &str, resource: ResourceSpec) -> Option<ResourceSpec> {
         self.sifted(app, resource, true)
     }
 
     fn sifted(
         &self,
         app: &str,
-        mut resource: tilo_actions::ResourceSpec,
+        mut resource: ResourceSpec,
         lists_refused: bool,
-    ) -> Option<tilo_actions::ResourceSpec> {
+    ) -> Option<ResourceSpec> {
         let mut shown: Vec<bool> = resource
             .actions
             .iter()
@@ -369,11 +348,10 @@ impl Verdicts {
                 .collect();
             for (action, reason) in resource.actions.iter_mut().zip(reasons) {
                 if let Some(reason) = reason {
-                    action.type_mut().contract.availability =
-                        tilo_actions::Availability::Unavailable {
-                            code: tilo_actions::Availability::NOT_ALLOWED.to_owned(),
-                            reason,
-                        };
+                    action.type_mut().contract.availability = crate::Availability::Unavailable {
+                        code: crate::Availability::NOT_ALLOWED.to_owned(),
+                        reason,
+                    };
                 }
             }
         } else {
@@ -400,11 +378,7 @@ impl Verdicts {
 }
 
 /// The question of `action` on `resource`, published by `app`.
-fn question(
-    app: &str,
-    resource: &tilo_actions::ResourceSpec,
-    action: &tilo_actions::ActionSpec,
-) -> ShownAction {
+fn question(app: &str, resource: &ResourceSpec, action: &ActionSpec) -> ShownAction {
     ShownAction::published(app, resource, action)
 }
 
@@ -570,7 +544,7 @@ impl LivePermissions {
     #[must_use]
     pub fn refused(&self, why: String) -> String {
         if self.0.borrow().undecided() {
-            tilo_actions::shown::CHECKING.to_owned()
+            CHECKING.to_owned()
         } else {
             why
         }
@@ -602,8 +576,8 @@ impl std::fmt::Debug for LivePermissions {
 
 /// The refusal of a call the window may not make.
 #[must_use]
-pub fn denied(action: &tilo_actions::ActionSpec) -> tilo_actions::ApiError {
-    tilo_actions::ApiError::Unavailable {
+pub fn denied(action: &ActionSpec) -> ApiError {
+    ApiError::Unavailable {
         code: "permission_denied".into(),
         reason: format!("you may not {} here", action.label.to_lowercase()),
     }

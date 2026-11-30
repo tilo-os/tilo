@@ -31,7 +31,6 @@ tilo-ui-chrome = { version = "0.1.0", path = "../ui-chrome", default-features = 
 tilo-ui-controls = { version = "0.1.0", path = "../ui-controls", default-features = false }
 tilo-ui-base = { version = "0.1.0", path = "../ui-base", default-features = false, features = ["model"] }
 tilo-ui-graph = { version = "0.1.0", path = "../ui-graph" }
-tilo-permissions.workspace = true
 tilo-member-types.workspace = true
 tilo-sort = { version = "0.1.0", path = "../../platform/tilo-sort" }
 tilo-lock = { version = "0.1.0", path = "../../platform/tilo-lock" }

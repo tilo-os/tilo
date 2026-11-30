@@ -3,9 +3,9 @@
 //! their person whatever their role in the workspace, checked by the model's
 //! invariants and recorded in the record's history.
 
+use tilo_action_policy::Role;
 use tilo_app::prelude::*;
 use tilo_app_test_host::TestApp;
-use tilo_permissions::Role;
 
 #[derive(Model, Default, Debug, Clone, PartialEq)]
 pub struct Board {

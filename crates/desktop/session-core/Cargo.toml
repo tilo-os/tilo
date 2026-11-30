@@ -7,7 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-tilo-permissions = { version = "0.1.0", path = "../../core/permissions" }
+tilo-capabilities = { version = "0.1.0", path = "../../core/capabilities" }
 collaboration = { package = "tilo-collaboration", version = "0.1.0", path = "../../core/collaboration" }
 tilo-action-types.workspace = true
 tilo-member-types.workspace = true

@@ -8,9 +8,9 @@
 use std::cell::{Cell, RefCell};
 
 use tilo_action_policy::{Refusal, Role};
+use tilo_capabilities::Effect;
 use tilo_desktop_model::{Layout, Workspace};
 use tilo_device_surfaces::workspace_settings as sheet;
-use tilo_permissions::caps::Effect;
 use tilo_session_core::desktop::authority::WorkspaceAuthority as _;
 use tilo_session_core::desktop::host::chrome::ChromeIntent;
 use tilo_session_core::desktop::i18n::{t, t_args};

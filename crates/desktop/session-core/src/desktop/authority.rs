@@ -5,15 +5,15 @@
 use collab_types::role::Role as CapRole;
 use tilo_action_policy::{Answer, Grant, TreePath, roles};
 use tilo_action_types::ActionKind;
+use tilo_capabilities::Access;
+use tilo_capabilities::CapDecision;
+use tilo_capabilities::CapOverride;
+use tilo_capabilities::ResourceRef;
+use tilo_capabilities::decide_capability;
+use tilo_capabilities::sandbox;
 use tilo_clock::unix_now;
 use tilo_desktop_model::{Workspace, WorkspaceDefaultError};
 use tilo_member_types::Acting;
-use tilo_permissions::caps::Access;
-use tilo_permissions::caps::CapDecision;
-use tilo_permissions::caps::CapOverride;
-use tilo_permissions::caps::ResourceRef;
-use tilo_permissions::caps::decide_capability;
-use tilo_permissions::caps::sandbox;
 
 /// The model's authority questions answered at this machine's clock.
 pub trait WorkspaceAuthority {
@@ -117,8 +117,8 @@ mod tests {
 
     use super::*;
     use tilo_action_policy::Grantee;
+    use tilo_capabilities::Scope;
     use tilo_desktop_model::WorkspaceId;
-    use tilo_permissions::caps::Scope;
 
     const OWNER: &str = "owner-user";
     const PEER: &str = "peer-user";

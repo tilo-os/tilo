@@ -56,7 +56,6 @@ host-portals = ["tilo-ui/host-portals"]
 # The action palette shows its answers as search results.
 tilo-ui-search = { version = "0.1.0", path = "../ui-search", optional = true }
 tilo-ui-nav = { version = "0.1.0", path = "../ui-nav" }
-tilo-permissions.workspace = true
 tilo-action-types.workspace = true
 tilo-ui = { version = "0.1.0", path = "../ui-core", default-features = false }
 tilo-ui-chrome = { version = "0.1.0", path = "../ui-chrome", default-features = false }
@@ -154,6 +153,9 @@ getrandom = { workspace = true, features = ["wasm_js"] }
 uuid = { workspace = true, features = ["js"] }
 
 [dev-dependencies]
+# The roles a test opens the app as, and the system app a presence key names.
+tilo-action-policy = { version = "0.1.0", path = "../../core/action-policy" }
+tilo-presence = { version = "0.1.0", path = "../../platform/tilo-presence" }
 tilo-member-types.workspace = true
 # The integration tests drive the runner through its `test-support` fixtures. The dev
 # dependencies turn the toolkit's `model` on, so the runner takes it too: its model code

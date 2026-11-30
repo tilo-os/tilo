@@ -40,7 +40,7 @@ async fn a_later_member_reads_none_of_the_persons_own_records() {
         person_workspace::device_answers::DeviceAnswers::answering(&DeviceAnswer {
             device: hex::encode(cert.device_public_key),
             app: "so.tilo.files".to_owned(),
-            cap: tilo_permissions::caps::DeviceCap::Camera,
+            cap: tilo_capabilities::DeviceCap::Camera,
             answer: Answer::Allow,
             lifetime: tilo_action_types::Lifetime::UntilRevoked,
         }),

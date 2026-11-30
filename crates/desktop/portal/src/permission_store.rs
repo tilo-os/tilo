@@ -32,8 +32,8 @@ use zbus::zvariant::{OwnedValue, Str};
 use crate::Portal;
 use tilo_action_policy::Answer;
 use tilo_action_types::Lifetime;
+use tilo_capabilities::DeviceCap;
 use tilo_peer_state::DeviceGrants;
-use tilo_permissions::caps::DeviceCap;
 
 /// The frontend's table of device permissions.
 const DEVICES_TABLE: &str = "devices";

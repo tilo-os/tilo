@@ -10,8 +10,8 @@ use std::collections::BTreeMap;
 
 use tilo_action_policy::{Answer, Context, Grantee, TreePath, WorkspacePolicy};
 use tilo_action_types::ActionKind;
+use tilo_capabilities::Access;
 use tilo_member_types::Acting;
-use tilo_permissions::caps::Access;
 
 /// The nodes a member's access to `workspace`'s files is decided at: the tree's records, listing
 /// them and writing a file.
@@ -129,10 +129,10 @@ pub fn reads_path(
 /// asked of the grantee alone.
 #[must_use]
 pub fn grantee_reaches(grantee: &Grantee, acting: &Acting) -> bool {
-    tilo_permissions::caps::CapOverride::new(
+    tilo_capabilities::CapOverride::new(
         grantee.clone(),
-        tilo_permissions::caps::Scope::FsPath(String::new()),
-        tilo_permissions::caps::Effect::WorkspaceFileAccess,
+        tilo_capabilities::Scope::FsPath(String::new()),
+        tilo_capabilities::Effect::WorkspaceFileAccess,
         Access::Read,
     )
     .reaches(acting)
@@ -141,7 +141,7 @@ pub fn grantee_reaches(grantee: &Grantee, acting: &Acting) -> bool {
 /// The access list the Files mounts enforce, and when it next changes by itself.
 pub struct Listed {
     /// Who may read and write which files, in the mounts' terms.
-    pub authority: tilo_permissions::caps::FsAuthority,
+    pub authority: tilo_capabilities::FsAuthority,
     /// The earliest instant (Unix milliseconds) a member's time-limited grant lapses at: the list
     /// is to be made again then.
     pub refresh_at: Option<u64>,
@@ -164,10 +164,10 @@ pub fn list<'a>(
 ) -> Listed {
     use tilo_action_policy::Grantee;
     use tilo_action_types::Lifetime;
+    use tilo_capabilities::CapOverride;
+    use tilo_capabilities::Effect;
+    use tilo_capabilities::Scope;
     use tilo_member_types::Acting;
-    use tilo_permissions::caps::CapOverride;
-    use tilo_permissions::caps::Effect;
-    use tilo_permissions::caps::Scope;
 
     let acting = person_key(person).map(|key| Acting::person(hex::encode(key)));
     let mut capabilities = Vec::new();
@@ -249,7 +249,7 @@ pub fn list<'a>(
         }
     }
     Listed {
-        authority: tilo_permissions::caps::FsAuthority { capabilities },
+        authority: tilo_capabilities::FsAuthority { capabilities },
         refresh_at: next_refresh,
     }
 }
@@ -262,8 +262,8 @@ fn person_key(person: &str) -> Option<[u8; 32]> {
 /// person sitting here: the mount acts as the device, so the person's grants must reach it
 /// without widening anything.
 fn push_with_device(
-    capabilities: &mut Vec<tilo_permissions::caps::CapOverride>,
-    capability: &tilo_permissions::caps::CapOverride,
+    capabilities: &mut Vec<tilo_capabilities::CapOverride>,
+    capability: &tilo_capabilities::CapOverride,
     acting: Option<&tilo_member_types::Acting>,
     device: Option<[u8; 32]>,
 ) {
@@ -345,13 +345,13 @@ mod tests {
     use super::*;
     use tilo_action_policy::{Answer, Grantee, Role};
     use tilo_action_types::Lifetime;
+    use tilo_capabilities::Access;
+    use tilo_capabilities::CapOverride;
+    use tilo_capabilities::Effect;
+    use tilo_capabilities::FsAuthority;
+    use tilo_capabilities::Scope;
     use tilo_desktop_model::{Layout, Workspace};
     use tilo_member_types::Acting;
-    use tilo_permissions::caps::Access;
-    use tilo_permissions::caps::CapOverride;
-    use tilo_permissions::caps::Effect;
-    use tilo_permissions::caps::FsAuthority;
-    use tilo_permissions::caps::Scope;
 
     /// A share of one item is the one item: the mount is told its place alone, and a reading asks
     /// for it and denies what stands beside it.
@@ -453,27 +453,27 @@ mod tests {
     }
 
     /// Does the list the mounts are told let `acting` read `path` ? This is the decision every
-    /// Files open asks ([`tilo_permissions::caps::decide_capability`]), so an answer here is the daemon's
+    /// Files open asks ([`tilo_capabilities::decide_capability`]), so an answer here is the daemon's
     /// answer.
     fn may_read(list: &FsAuthority, acting: &Acting, path: &str) -> bool {
-        tilo_permissions::caps::decide_capability(
+        tilo_capabilities::decide_capability(
             acting,
-            &tilo_permissions::caps::ResourceRef::FsPath(path.into()),
+            &tilo_capabilities::ResourceRef::FsPath(path.into()),
             Access::Read,
             &list.capabilities,
             Some(0),
-        ) == tilo_permissions::caps::CapDecision::Allow
+        ) == tilo_capabilities::CapDecision::Allow
     }
 
     /// [`may_read`] for a write.
     fn may_write(list: &FsAuthority, acting: &Acting, path: &str) -> bool {
-        tilo_permissions::caps::decide_capability(
+        tilo_capabilities::decide_capability(
             acting,
-            &tilo_permissions::caps::ResourceRef::FsPath(path.into()),
+            &tilo_capabilities::ResourceRef::FsPath(path.into()),
             Access::Write,
             &list.capabilities,
             Some(0),
-        ) == tilo_permissions::caps::CapDecision::Allow
+        ) == tilo_capabilities::CapDecision::Allow
     }
 
     tilo_test_env::scenario! {
@@ -594,7 +594,7 @@ mod tests {
             ));
 
             // The person takes the folder back while an app has it open.
-            assert!(tilo_permissions::caps::sandbox::revoke(&mut tree.workspaces[0].sandbox, "brief"));
+            assert!(tilo_capabilities::sandbox::revoke(&mut tree.workspaces[0].sandbox, "brief"));
             let now = listed(&tree, PERSON, device);
             assert!(
                 !may_read(&now, &actor, &format!("{FOLDER}/plan.md")),
@@ -617,7 +617,7 @@ mod tests {
             .lasting(tilo_action_types::Lifetime::Session);
             let device_only = CapOverride::grant(
                 Grantee::person(PERSON),
-                Scope::Device(tilo_permissions::caps::DeviceCap::Camera),
+                Scope::Device(tilo_capabilities::DeviceCap::Camera),
                 Access::Read,
             )
             .through("so.tilo.notes");

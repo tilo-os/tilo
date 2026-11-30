@@ -7,16 +7,16 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use tilo_permissions::caps::Access;
-use tilo_permissions::caps::CapDecision;
-use tilo_permissions::caps::CapOverride;
+use tilo_capabilities::Access;
+use tilo_capabilities::CapDecision;
+use tilo_capabilities::CapOverride;
 /// The devices a plan names, as the launchers on every platform read them.
-pub use tilo_permissions::caps::DeviceCap;
-use tilo_permissions::caps::Effect;
-use tilo_permissions::caps::LaunchGrants;
-use tilo_permissions::caps::ResourceRef;
-use tilo_permissions::caps::Scope;
-use tilo_permissions::caps::decide_app;
+pub use tilo_capabilities::DeviceCap;
+use tilo_capabilities::Effect;
+use tilo_capabilities::LaunchGrants;
+use tilo_capabilities::ResourceRef;
+use tilo_capabilities::Scope;
+use tilo_capabilities::decide_app;
 
 /// The resolved, host-side consequence of an app's capabilities.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -126,7 +126,7 @@ impl CapabilityPlan {
                     // A stored grant that is not a host in the one grammar (an IP literal, written
                     // before addresses were refused) covers nothing; say so rather than drop it
                     // silently.
-                    if let Err(reason) = tilo_permissions::caps::NetHostPattern::parse(host) {
+                    if let Err(reason) = tilo_capabilities::NetHostPattern::parse(host) {
                         tracing::warn!(%reason, "ignoring a network grant that is not a host");
                         continue;
                     }

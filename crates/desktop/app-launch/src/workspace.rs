@@ -14,11 +14,11 @@
 use std::path::{Path, PathBuf};
 
 use tilo_action_policy::Grantee;
-use tilo_permissions::caps::CapOverride;
-use tilo_permissions::caps::DeviceCap;
-use tilo_permissions::caps::Effect;
-use tilo_permissions::caps::LaunchGrants;
-use tilo_permissions::caps::Scope;
+use tilo_capabilities::CapOverride;
+use tilo_capabilities::DeviceCap;
+use tilo_capabilities::Effect;
+use tilo_capabilities::LaunchGrants;
+use tilo_capabilities::Scope;
 
 /// One workspace, as a launch into it needs it.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -162,9 +162,9 @@ mod tests {
     use tilo_app_package::manifest::{NetMode, SandboxNet};
 
     use super::*;
-    use tilo_permissions::caps::Access;
-    use tilo_permissions::caps::CapOverride;
-    use tilo_permissions::caps::Scope;
+    use tilo_capabilities::Access;
+    use tilo_capabilities::CapOverride;
+    use tilo_capabilities::Scope;
 
     fn granted(workspace: &Workspace, app: &str, path: &str) -> LaunchGrants {
         let mut grants = workspace.grants.clone();

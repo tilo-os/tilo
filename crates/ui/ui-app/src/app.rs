@@ -1517,7 +1517,7 @@ impl App {
 
     pub(crate) fn permissions_moved(&self) -> bool {
         #[cfg(feature = "model")]
-        let moved = self.painted_permissions != tilo_permissions::shared_revision();
+        let moved = self.painted_permissions != tilo_actions::verdicts::shared_revision();
         // Without the model nothing grants or takes away a permission while the window runs.
         #[cfg(not(feature = "model"))]
         let moved = false;
