@@ -1028,8 +1028,8 @@ mod tests {
 
     use super::{
         LeaseScan, REAP_GIVE_UP_SECONDS, REAP_RETRY_MAX_SECONDS, REAP_RETRY_SECONDS, ReapPass,
-        ReaperSchedule, STATUS_REFRESH_SECONDS, Wake, discard_records, lease_path,
-        parse_lease_record, reap_lease_records, scan_lease_records, set_aside,
+        ReaperSchedule, Wake, discard_records, lease_path, parse_lease_record, reap_lease_records,
+        scan_lease_records, set_aside,
     };
 
     /// Records which leases the reaper detached. Detaching fails on demand,
