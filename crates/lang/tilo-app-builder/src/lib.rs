@@ -1014,54 +1014,6 @@ fn protect_destination(path: &Path, force: bool) -> Result<()> {
     Ok(())
 }
 
-/// `source` as rustfmt lays it out. Formatting only tidies generated code, so a computer
-/// without rustfmt (no Rust toolchain yet, or one without its rustfmt component) gets it as
-/// generated, unless `RUSTFMT` names a formatter, which then has to run.
-fn rustfmt_source(source: &str, path: &Path) -> Result<String> {
-    let named = std::env::var_os("RUSTFMT");
-    let rustfmt = named.clone().unwrap_or_else(|| OsString::from("rustfmt"));
-    let spawned = ProcessCommand::new(&rustfmt)
-        .args(["--emit", "stdout", "--edition", "2024"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn();
-    let mut child = match spawned {
-        Err(error) if named.is_none() && error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(source.to_owned());
-        }
-        spawned => spawned.with_context(|| {
-            format!(
-                "starting rustfmt for generated Rust {}; install the rustfmt component or set RUSTFMT",
-                path.display()
-            )
-        })?,
-    };
-    child
-        .stdin
-        .take()
-        .context("opening rustfmt input")?
-        .write_all(source.as_bytes())
-        .with_context(|| format!("sending generated Rust {} to rustfmt", path.display()))?;
-    let output = child
-        .wait_with_output()
-        .with_context(|| format!("waiting for rustfmt on {}", path.display()))?;
-    if !output.status.success() {
-        let detail = String::from_utf8_lossy(&output.stderr);
-        // rustup answers for a toolchain that lacks the rustfmt component as if rustfmt ran.
-        if named.is_none() && detail.contains("'rustfmt' is not installed") {
-            return Ok(source.to_owned());
-        }
-        bail!(
-            "rustfmt rejected generated Rust {}: {}",
-            path.display(),
-            detail.trim()
-        );
-    }
-    String::from_utf8(output.stdout)
-        .with_context(|| format!("rustfmt returned non-UTF-8 output for {}", path.display()))
-}
-
 fn validate_artifact_name(name: &str) -> Result<()> {
     validate_package_name(name).map_err(|_| {
         anyhow::anyhow!(
