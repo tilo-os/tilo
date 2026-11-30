@@ -187,3 +187,56 @@ async fn a_delegation_is_gone_with_its_holder_s_place_in_the_workspace() {
     );
     host.shutdown().await;
 }
+
+/// One device writes many delegations into one workspace at the same moment, as a daemon
+/// recording the connections its person holds beside what else it writes there does. All land,
+/// in an order: the device signs its changes one after the other, never two under one number.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn delegations_from_one_device_at_once_all_land() {
+    const APPS: [&str; 8] = [
+        MAIL,
+        DISCORD,
+        "so.tilo.calendar",
+        "so.tilo.chat",
+        "so.tilo.music",
+        "so.tilo.notes",
+        "so.tilo.tasks",
+        "so.tilo.contacts",
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let (key, owner) = hosting_device();
+    let host = test_host(dir.path(), &key, &owner).await;
+    let workspaces = host.workspaces().clone();
+    let workspace = workspaces.create("Shared").await.unwrap().workspace;
+    let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(APPS.len()));
+    let announce = |app: &'static str| {
+        let (workspaces, workspace, owner, barrier) = (
+            workspaces.clone(),
+            workspace.clone(),
+            owner.clone(),
+            barrier.clone(),
+        );
+        tokio::spawn(async move {
+            barrier.wait().await;
+            delegate(&workspaces, &workspace, &owner, &owner, app, true).await
+        })
+    };
+    let mut written = Vec::new();
+    for app in APPS {
+        written.push(announce(app));
+    }
+    for (app, delegation) in APPS.into_iter().zip(written) {
+        delegation
+            .await
+            .unwrap()
+            .unwrap_or_else(|refused| panic!("the delegation of {app} lands: {refused}"));
+    }
+    let mut all: Vec<_> = APPS.map(|app| held(&owner, app)).into();
+    all.sort();
+    assert_eq!(
+        listed(&workspaces, &workspace).await,
+        all,
+        "every delegation is kept"
+    );
+    host.shutdown().await;
+}

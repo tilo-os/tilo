@@ -1214,6 +1214,10 @@ impl Workspaces {
         if let Some(check) = asked_check(command) {
             self.authorize_signed(ask.device, &hosted, check, now)?;
         }
+        // What this host's own device signs, it reads the facts for, signs and takes in under one
+        // hold of the workspace: a second change of its device then reads the facts the first one
+        // wrote, never the same facts again, so the two sign in an order rather than both taking
+        // the next number.
         let signed = if let Some(signed) = ask.signed {
             signed
         } else {
@@ -1221,10 +1225,7 @@ impl Workspaces {
             if ask.device.device_public_key != self.inner.host.cert.device_public_key {
                 return Ok(DeviceChange::Sign(facts));
             }
-            drop(hosted);
-            let signed = self.sign_here(&facts, command).await?;
-            hosted = held.lock().await;
-            signed
+            self.sign_here(&facts, command).await?
         };
         let members =
             |hosted: &HostedWorkspace| super::member_roots(&hosted.peer(), system_time(now));
