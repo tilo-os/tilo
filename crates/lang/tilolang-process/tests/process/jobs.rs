@@ -795,27 +795,33 @@ fn a_job_in_the_apps_process_answers_its_call_and_runs_its_done() {
         sent.borrow()
     );
 
-    // The done action runs, handed the job as the device hands it, and keeps what it carried.
-    let hosted = process.instances().next().expect("the app runs");
-    let running = hosted.instance().host().expect("the instance runs");
-    let root = running.root_of(&hosted.spec().app).expect("the app's root");
-    let finished = hosted
-        .bundle()
-        .meta
-        .actions
-        .iter()
-        .find(|action| action.name == "finished")
-        .expect("the app declares what runs once the work ends")
-        .id
-        .clone();
-    let actor =
-        tilolang_tilo::runtime::Actor::Member(tilolang_tilo::runtime::ids::MemberId::person("ada"));
-    let mut called = vec![Value::resource(&root)];
-    called.push(tilolang_runtime::host_work::job_value(&ended));
-    running
-        .runtime()
-        .invoke_action(&actor, (finished.as_str(), called))
-        .unwrap_or_else(|error| panic!("the done action runs: {error}"));
+    // The device runs the done action as the call's child, at the address and action the app
+    // published for it and with the job's record in the slot the app left: dispatched as an
+    // invocation of the app's, as the device's dispatch delivers one.
+    let done_resource = done["resource"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the end names its resource: {done}"))
+        .to_owned();
+    let done_action = done["action"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the end names its action: {done}"))
+        .to_owned();
+    let mut arguments = done["arguments"].as_object().cloned().unwrap_or_default();
+    for argument in arguments.values_mut() {
+        if argument.get("$job").is_some() {
+            argument.clone_from(&ended);
+        }
+    }
+    inbox.borrow_mut().push_back(CollabEvent::Invocation {
+        role: None,
+        id: 8,
+        invocation: tilo_actions::InvocationId::new(),
+        resource: done_resource,
+        action: done_action,
+        argument: tilo_actions::remote::InvokeArgument::Json(arguments).to_slot(),
+        actor: tilo_actions::MemberId::person("ada").into(),
+        context: None,
+    });
     settle(&mut process, &mut window);
     let said = root_text(&process, "said");
     assert!(

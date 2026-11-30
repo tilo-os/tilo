@@ -291,6 +291,12 @@ pub fn published_param(meta: &Meta, param: &ParamMeta) -> ActionParam {
         built
     };
     match present {
+        // A job is handed to the action that runs as it moves or ends, as the device records it
+        // ([`crate::host::value_of`]): the app never picks one from the workspace, so its
+        // parameter takes the record rather than a reference to a resource.
+        Some(Ty::Record(key)) if key.app == tilolang::host::HOST_APP && key.name == "Job" => {
+            built.with_schema(json!({"type": "object"}))
+        }
         Some(Ty::Record(key)) => built.picking(Pick::Resource {
             kind: resource_type(key),
         }),

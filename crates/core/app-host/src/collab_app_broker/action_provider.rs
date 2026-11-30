@@ -110,9 +110,10 @@ pub(super) fn check_execution(caller: &Caller) -> Result<(), ActionCallError> {
 
 /// The workspace and application a call asks of that workspace: an app's record named by the
 /// app and its path (`so.tilo.word-processor` `word-processor.document#append_paragraph`) in the
-/// caller's workspace, or `workspace:<ws>` with an app's own address (`app.<app>#<verb>`) when the
-/// caller works in that workspace. `None` for any other call: a call is never carried into a
-/// workspace its caller is not in.
+/// caller's workspace, or `workspace:<ws>` with an app's own address (`app.<app>#<verb>`) or one
+/// of its published records (`tl:<app>:<id>`, and `tl:<app>` for its package) when the caller
+/// works in that workspace. `None` for any other call: a call is never carried into a workspace
+/// its caller is not in.
 fn workspace_app_call(caller: &Caller, request: &InvokeRequest) -> Option<(String, String)> {
     let provider = request.target.provider.as_str();
     if tilo_actions::remote::names_app(provider) {
@@ -122,12 +123,24 @@ fn workspace_app_call(caller: &Caller, request: &InvokeRequest) -> Option<(Strin
     if caller.workspace() != Some(workspace) {
         return None;
     }
-    let app_id = request
-        .target
-        .address
-        .resource
-        .strip_prefix(APPLICATION_RESOURCE_PREFIX)?;
+    let resource = request.target.address.resource.as_str();
+    if let Some(app_id) = app_of_record(resource) {
+        return Some((workspace.to_owned(), app_id.to_owned()));
+    }
+    let app_id = resource.strip_prefix(APPLICATION_RESOURCE_PREFIX)?;
     (!app_id.is_empty() && !app_id.contains(':')).then(|| (workspace.to_owned(), app_id.to_owned()))
+}
+
+/// The app that publishes the record `resource` (`tl:<app>:<id>`, or `tl:<app>` for the app's
+/// package), when it is one a tilolang app publishes. `None` for any other resource, the host's
+/// own (`tl:host`) included.
+fn app_of_record(resource: &str) -> Option<&str> {
+    if resource == "tl:host" {
+        return None;
+    }
+    let rest = resource.strip_prefix("tl:")?;
+    let app = rest.split_once(':').map_or(rest, |(app, _)| app);
+    (!app.is_empty()).then_some(app)
 }
 
 pub(super) struct LaunchDestination {
@@ -2238,8 +2251,9 @@ impl AppBrokerState {
     }
 
     /// `answered`, unless the workspace answered nothing at all to a call naming one of its
-    /// apps' own actions (an app's record by the app and its path, or `workspace:<ws>` and
-    /// `app.<app>#<verb>`, [`workspace_app_call`]): then the app that publishes
+    /// apps' own actions (an app's record by the app and its path, `workspace:<ws>` and
+    /// `app.<app>#<verb>`, or `workspace:<ws>` and one of the app's published records,
+    /// `tl:<app>:<id>`; [`workspace_app_call`]): then the app that publishes
     /// the verb answers it, by the same application dispatch any call to that app takes, with
     /// its own grant checks. Every action is callable from anywhere — a person, an agent or a
     /// script names the workspace it works in and the app's action, without having to know the
@@ -4074,5 +4088,90 @@ mod argument_size_tests {
             "{reason}"
         );
         assert!(reason.contains("split"), "{reason}");
+    }
+}
+
+#[cfg(test)]
+mod record_call_tests {
+    use super::{app_of_record, workspace_app_call};
+    use tilo_actions::ActionAddress;
+    use tilo_actions::remote::{
+        Caller, InvokeArgument, InvokeRequest, RemoteActionTarget, workspace_provider,
+    };
+
+    fn call(provider: &str, resource: &str, action: &str) -> InvokeRequest {
+        InvokeRequest {
+            asks: false,
+            invocation: tilo_actions::InvocationId::new(),
+            target: RemoteActionTarget {
+                provider: provider.to_owned(),
+                address: ActionAddress::new(resource, action),
+            },
+            argument: InvokeArgument::None,
+            context: None,
+            confirmation: None,
+            revision: None,
+            on_behalf_of: None,
+            wait_ms: None,
+            appearance: None,
+            signed: None,
+        }
+    }
+
+    /// A call in the person's workspace on one of an app's published records reaches that app:
+    /// the shape a job's `done:` action is dispatched at (`tl:<app>:<id>`, or `tl:<app>` for the
+    /// app's package), which the workspace itself answers nothing of.
+    #[test]
+    fn a_workspace_call_on_an_apps_record_reaches_the_app() {
+        let caller = Caller::local_person("fixture-owner").in_workspace("w1");
+        for resource in ["tl:so.tilo.db-client:database", "tl:so.tilo.db-client"] {
+            assert_eq!(
+                workspace_app_call(
+                    &caller,
+                    &call(&workspace_provider("w1"), resource, "job_done")
+                ),
+                Some(("w1".to_owned(), "so.tilo.db-client".to_owned())),
+                "{resource} names the app that publishes it"
+            );
+        }
+        // A call in another workspace is carried nowhere, and one on a resource no app publishes
+        // is the workspace's own to answer.
+        assert_eq!(
+            workspace_app_call(
+                &caller,
+                &call(
+                    &workspace_provider("w2"),
+                    "tl:so.tilo.db-client:database",
+                    "job_done"
+                )
+            ),
+            None
+        );
+        assert_eq!(
+            workspace_app_call(
+                &caller,
+                &call(
+                    &workspace_provider("w1"),
+                    "workspace.permissions:w1",
+                    "member.add"
+                )
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_record_names_the_app_that_publishes_it() {
+        assert_eq!(
+            app_of_record("tl:so.tilo.db-client:database/rows/1"),
+            Some("so.tilo.db-client")
+        );
+        assert_eq!(
+            app_of_record("tl:so.tilo.db-client"),
+            Some("so.tilo.db-client")
+        );
+        assert_eq!(app_of_record("app.so.tilo.db-client"), None);
+        assert_eq!(app_of_record("tl:"), None);
+        assert_eq!(app_of_record("tl:host"), None, "the host's own resource");
     }
 }
