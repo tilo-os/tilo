@@ -150,6 +150,13 @@ impl<'a> Parts<'a> {
     /// the part `name`: the brought-up bytes are written there and `bytes` kept beside it as
     /// `<name>.v<stored>`. The record names `name` only through the index, so a crash leaves the
     /// snapshot and journal the earlier build wrote.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            clippy::unnecessary_wraps,
+            reason = "a page's store kept no layout older than its build reads"
+        )
+    )]
     fn bring_up(&self, name: &str, bytes: Vec<u8>, stored: u32) -> Result<Vec<u8>, String> {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -174,8 +181,9 @@ impl<'a> Parts<'a> {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            // A page kept no layout older than its build reads.
-            let _ = stored;
+            // The name and version are the file the earlier build would have written; a page
+            // kept none.
+            let _ = (self.path(name), stored);
             Ok(bytes)
         }
     }

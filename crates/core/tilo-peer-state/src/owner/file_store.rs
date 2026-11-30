@@ -22,9 +22,11 @@ use crate::store::Backend;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::store::FsBackend;
 use parking_lot::{Mutex, RwLock};
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
 use std::{
     collections::BTreeSet,
-    path::{Path, PathBuf},
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -69,20 +71,23 @@ impl FileHost for NoHost {}
 
 /// The directory beside the record file that holds the record: its index and one file per
 /// workspace.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parts_of(path: &Path) -> PathBuf {
     path.with_extension("workspaces")
 }
 
 /// The record's index, in the directory beside the record file.
 #[cfg(test)]
-pub(crate) fn index_of(parts: &Path) -> PathBuf {
+pub(crate) fn index_of(parts: &std::path::Path) -> PathBuf {
     parts.join("index.json")
 }
 
 /// Every file of the record at `path` as the disk holds it — the index and each workspace's files
 /// — sorted by path.
-#[cfg(test)]
-pub(crate) fn document_files(path: &Path) -> Result<Vec<(PathBuf, Vec<u8>)>, std::io::Error> {
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn document_files(
+    path: &std::path::Path,
+) -> Result<Vec<(PathBuf, Vec<u8>)>, std::io::Error> {
     let mut files = Vec::new();
     let Ok(entries) = std::fs::read_dir(parts_of(path)) else {
         return Ok(files);
@@ -206,6 +211,7 @@ impl FileStore {
 
     /// Let go the files the record as published does not name: those a publication stopped before
     /// its index wrote.
+    #[cfg(not(target_arch = "wasm32"))]
     fn prune(&self) {
         let named = self.journaled.lock().named();
         self.parts().prune(&named);
