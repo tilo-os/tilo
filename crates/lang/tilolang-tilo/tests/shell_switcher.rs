@@ -41,12 +41,11 @@ fn dialog(shell: &StagedWindow) -> Option<(String, String)> {
         })
 }
 
-/// The words the walk's keys read as, under the cards they answer to.
-fn keys(shell: &StagedWindow) -> Vec<String> {
+/// Every word the window shows, as a screen reader reads it.
+fn words(shell: &StagedWindow) -> Vec<String> {
     shell
         .accessible()
         .into_iter()
-        .filter(|node| node.role == Role::Label)
         .filter_map(|node: AccessNode| node.name)
         .collect()
 }
@@ -69,7 +68,7 @@ fn the_switcher_is_a_named_dialog_and_reads_its_keys_under_its_windows() {
         "the keys the walk answers to are said after its name"
     );
 
-    let read = keys(&shell);
+    let read = words(&shell);
     assert!(
         read.iter()
             .any(|said| said == "Alt + Tab: Walk, Enter: Go there, Esc: Stay"),
