@@ -615,31 +615,31 @@ action new_between(c: Calendars, start: Time, end: Time) -> Event uses time (lab
 
 /// Moves an event where it was dropped: a day chip moves to that day keeping its time of day,
 /// and an hour moves to the hour it was dropped at. A repeating event waits for its own answer.
-action dropped(e: Event, start: Time, place: Text) uses time (label: "Move") {
+action dropped(e: Event, start: Time, place: Text) uses time (group: "Change", label: "Move") {
     if e.recurrence == "" {
         if place == "month" { move_to_day(e, start.day()) } else { change_start(e, start) }
     }
 }
 
 /// Ends an event where its edge was dropped. A repeating event waits for its own answer.
-action ended(e: Event, end_at: Time) uses time (label: "Resize") {
+action ended(e: Event, end_at: Time) uses time (group: "Change", label: "Resize") {
     if e.recurrence == "" { change_end(e, end_at) }
 }
 
 /// Files an event under a project, or files it under none.
-action file_event(e: Event, p: Option<Project>) (label: "Project", icon: .folder) {
+action file_event(e: Event, p: Option<Project>) (group: "Change", label: "Project", icon: .folder) {
     e.filed_under = p
 }
 
 /// Sets the colour an event is drawn in.
-action set_event_color(e: Event, color: Color) (icon: .palette, label: "Colour") {
+action set_event_color(e: Event, color: Color) (group: "Change", icon: .palette, label: "Colour") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     e.color = color_name(color)
 }
 
 /// Takes an event's own colour off: it is drawn in its calendar's.
-action clear_event_color(e: Event) (icon: .x, label: "Its calendar's colour") {
+action clear_event_color(e: Event) (group: "Change", icon: .x, label: "Its calendar's colour") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     e.color = ""
@@ -651,7 +651,7 @@ action set_calendar_color(k: Calendar, color: Color) (icon: .palette, label: "Co
 }
 
 /// Sets the categories an event is filed under in its person's words.
-action set_categories(e: Event, categories: List<Text>) (label: "Categories", icon: .tag) {
+action set_categories(e: Event, categories: List<Text>) (group: "Change", label: "Categories", icon: .tag) {
     require files_for(e, invoker) "Its person invites others to that entry, so its person files it: filing rewrites it on the server, which would write to them"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     for old in e.categories.map(c -> c) {
@@ -664,7 +664,7 @@ action set_categories(e: Event, categories: List<Text>) (label: "Categories", ic
 
 /// Sets the zone an event's wall times are read in: `Europe/Berlin`, `UTC`, or `floating` for
 /// the same time of day everywhere.
-action set_zone(e: Event, zone: Text) uses time (icon: .globe, label: "Time zone") {
+action set_zone(e: Event, zone: Text) uses time (group: "Change", icon: .globe, label: "Time zone") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require zone.trim() != "" "A zone is floating, UTC, or a name such as Europe/Berlin"
@@ -673,7 +673,7 @@ action set_zone(e: Event, zone: Text) uses time (icon: .globe, label: "Time zone
 }
 
 /// Files an event under one more category.
-action add_category(e: Event, category: Text) (icon: .tag, label: "Add a category") {
+action add_category(e: Event, category: Text) (group: "Change", icon: .tag, label: "Add a category") {
     require files_for(e, invoker) "Its person invites others to that entry, so its person files it: filing rewrites it on the server, which would write to them"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require category.trim() != "" "A category is a few words"
@@ -681,14 +681,14 @@ action add_category(e: Event, category: Text) (icon: .tag, label: "Add a categor
 }
 
 /// Takes a category off an event.
-action remove_category(e: Event, category: Text) (icon: .x, label: "Remove a category") {
+action remove_category(e: Event, category: Text) (group: "Change", icon: .x, label: "Remove a category") {
     require files_for(e, invoker) "Its person invites others to that entry, so its person files it: filing rewrites it on the server, which would write to them"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     e.categories.remove(category)
 }
 
 /// Makes someone the organiser of an event.
-action organize(e: Event, who: Text) (
+action organize(e: Event, who: Text) (group: "Change",
     label: "Organiser",
     icon: .user,
     shows: [e.title, (who, .addresses), (guests(e), .addresses)],
@@ -754,7 +754,7 @@ action repeat_rule(
 }
 
 /// Repeats an event on chosen days of the week from the day it stands on.
-action repeat_weekdays(e: Event, days: List<Text>) (icon: .repeat, label: "Every week on") {
+action repeat_weekdays(e: Event, days: List<Text>) (group: "Repeat", icon: .repeat, label: "Every week on") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require not days.is_empty() "Choose the days it repeats on"
@@ -763,7 +763,7 @@ action repeat_weekdays(e: Event, days: List<Text>) (icon: .repeat, label: "Every
 
 /// Adds a weekday to a weekly repeat, or takes it off: the days chosen are the rule's days,
 /// and the repeat keeps the day it ends on, if it ends on one.
-action toggle_weekday(e: Event, day: Text) (icon: .repeat, label: "Repeat on this day") {
+action toggle_weekday(e: Event, day: Text) (group: "Repeat", icon: .repeat, label: "Repeat on this day") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require not e.recurrence_weekdays.contains(day) or e.recurrence_weekdays.len() > 1 "An event repeats on at least one day"
@@ -774,7 +774,7 @@ action toggle_weekday(e: Event, day: Text) (icon: .repeat, label: "Repeat on thi
 }
 
 /// Stops an event repeating from the day it stands on.
-action repeat_off(e: Event) (icon: .x, label: "Does not repeat") {
+action repeat_off(e: Event) (group: "Repeat", icon: .x, label: "Does not repeat") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require e.recurrence != "" "It does not repeat"
@@ -789,7 +789,7 @@ action repeat_off(e: Event) (icon: .x, label: "Does not repeat") {
 }
 
 /// Skips one date of a repeating event.
-action skip_date(e: Event, day: Date) (icon: .calendar, label: "Skip this date") {
+action skip_date(e: Event, day: Date) (group: "Repeat", icon: .calendar, label: "Skip this date") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require e.recurrence != "" "It does not repeat"
@@ -797,7 +797,7 @@ action skip_date(e: Event, day: Date) (icon: .calendar, label: "Skip this date")
 }
 
 /// Gives a skipped date of a repeating event back.
-action restore_date(e: Event, day: Date) (icon: .calendar, label: "Restore this date") {
+action restore_date(e: Event, day: Date) (group: "Repeat", icon: .calendar, label: "Restore this date") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     e.exdates.remove(day.iso())
@@ -930,7 +930,7 @@ fn apart(e: Event, at: Time) -> Option<Event> {
 
 /// Moves one date of a repeating event: an event of its own stands in its place and the series
 /// keeps every other date.
-action move_occurrence(e: Event, at: Time, start: Time, end: Time) uses time (
+action move_occurrence(e: Event, at: Time, start: Time, end: Time) uses time (group: "Repeat",
     icon: .calendar,
     label: "Only this event",
 ) {
@@ -973,7 +973,7 @@ action move_occurrence(e: Event, at: Time, start: Time, end: Time) uses time (
 }
 
 /// Cancels one date of a repeating event.
-action cancel_occurrence(e: Event, at: Time) uses time (icon: .x, label: "Cancel this date") {
+action cancel_occurrence(e: Event, at: Time) uses time (group: "Repeat", icon: .x, label: "Cancel this date") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require e.recurrence != "" "It does not repeat"
@@ -1001,7 +1001,7 @@ action cancel_occurrence(e: Event, at: Time) uses time (icon: .x, label: "Cancel
 }
 
 /// Gives a cancelled or moved date of a series back.
-destructive action restore_occurrence(e: Event, at: Time) (
+destructive action restore_occurrence(e: Event, at: Time) (group: "Repeat",
     icon: .undo_2,
     label: "Restore this date",
 ) {
@@ -1012,7 +1012,7 @@ destructive action restore_occurrence(e: Event, at: Time) (
 
 /// Moves a repeating event from one date on: the series ends the day before, and a new one
 /// begins where it was moved to, with every date after it.
-action move_following(e: Event, at: Time, start: Time, end: Time) uses time (
+action move_following(e: Event, at: Time, start: Time, end: Time) uses time (group: "Repeat",
     icon: .arrow_right,
     label: "This and following events",
 ) {
@@ -1082,7 +1082,7 @@ action show_today(c: Calendars) uses time (
 }
 
 /// Renames an event: what a person types in its title, and what an agent calls to write it.
-action rename_event(e: Event, title: Text) (
+action rename_event(e: Event, title: Text) (group: "Edit",
     icon: .pencil,
     label: "Rename",
     did: "renamed an event",
@@ -1094,7 +1094,7 @@ action rename_event(e: Event, title: Text) (
 }
 
 /// Changes where an event happens.
-action relocate(e: Event, location: Text) (
+action relocate(e: Event, location: Text) (group: "Edit",
     icon: .map_pin,
     label: "Change place",
     did: "changed where an event is",
@@ -1107,7 +1107,7 @@ action relocate(e: Event, location: Text) (
 /// Makes an event take whole days rather than hours: it runs from the midnight of its first day
 /// to the midnight after its last. What the All day switch on its page does, and what an agent
 /// calls to do the same.
-action make_all_day(e: Event) uses time (
+action make_all_day(e: Event) uses time (group: "Edit",
     icon: .sun,
     label: "Make it all day",
     did: "made an event all day",
@@ -1125,7 +1125,7 @@ action make_all_day(e: Event) uses time (
 
 /// Gives an all-day event its hours back: it starts at nine and ends at ten on its first day,
 /// where the person sets them again.
-action give_hours(e: Event) uses time (
+action give_hours(e: Event) uses time (group: "Edit",
     icon: .clock,
     label: "Give it its hours",
     did: "gave an event its times",
@@ -1204,7 +1204,7 @@ action rename_calendar(k: Calendar, name: Text) {
 
 /// Copies an event beside it: what it is called, when it is, where it is and who is coming, as
 /// a new entry of its calendar, with no dates of a series behind it.
-action duplicate(e: Event) -> Event (icon: .copy, label: "Duplicate") {
+action duplicate(e: Event) -> Event (group: "Edit", icon: .copy, label: "Duplicate") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     let made = calendar.events.insert(copied(e))
@@ -1253,14 +1253,6 @@ fn copied(e: Event) -> Event {
     )
 }
 
-/// Deletes an event. Its calendar is the window's, so the action is offered on the event itself:
-/// its page's "…" holds it beside everything else done to the event.
-destructive action remove(e: Event) (icon: .trash, label: "Delete event", key: "Delete") {
-    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
-    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
-    calendar.events.remove(e)
-}
-
 /// Throws away an event nothing was written in yet: what a person's New event leaves when they
 /// decide against it.
 destructive action discard_draft(c: Calendars, e: Event) (
@@ -1289,7 +1281,7 @@ fn pristine(e: Event) -> Bool {
 
 /// Moves an event to a day, keeping the time of day it starts and how long it lasts, and its
 /// reminder at the same distance from its start.
-action move_to_day(e: Event, day: Date) uses time (settles: e.day) {
+action move_to_day(e: Event, day: Date) uses time (group: "Days", settles: e.day) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require e.day != day "It is on that day already"
@@ -1306,7 +1298,7 @@ action move_to_day(e: Event, day: Date) uses time (settles: e.day) {
 }
 
 /// Moves an event to the day a moment names, keeping the time of day it starts.
-action change_day(e: Event, at: Time) uses time {
+action change_day(e: Event, at: Time) uses time (group: "Days") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     move_to_day(e, at.day())
@@ -1314,7 +1306,7 @@ action change_day(e: Event, at: Time) uses time {
 
 /// Sets the time of day an event starts, its end keeping how long it lasts. A day the moment
 /// names is the day it moves to.
-action change_start(e: Event, at: Time) uses time {
+action change_start(e: Event, at: Time) uses time (group: "Days") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     let zone = zone_of(e)
@@ -1331,7 +1323,7 @@ action change_start(e: Event, at: Time) uses time {
 }
 
 /// Sets when an event ends.
-action change_end(e: Event, at: Time) uses time {
+action change_end(e: Event, at: Time) uses time (group: "Days") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require at > starts(e) "An event ends after it starts"
@@ -1342,7 +1334,7 @@ action change_end(e: Event, at: Time) uses time {
 /// Ends an event on the day a moment names, keeping the time of day it ends at: a day after the
 /// one it starts on makes it run through every day between, and a whole-day event ends at the
 /// midnight after its last day, which is the day it shows on.
-action move_end_day(e: Event, at: Time) uses time {
+action move_end_day(e: Event, at: Time) uses time (group: "Days") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     end_on_day(e, at.day())
@@ -1350,7 +1342,7 @@ action move_end_day(e: Event, at: Time) uses time {
 
 /// Ends an event on a day, keeping the time of day it ends at, as `move_end_day` does with the
 /// day a moment names.
-action end_on_day(e: Event, end_day: Date) uses time (settles: e.end_day) {
+action end_on_day(e: Event, end_day: Date) uses time (group: "Days", settles: e.end_day) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require end_day >= (Date.parse(e.start, near: now) ?? today) "An event does not end before it starts"
@@ -1361,14 +1353,14 @@ action end_on_day(e: Event, end_day: Date) uses time (settles: e.end_day) {
 
 /// Repeats an event every day, week, month or year from the day it stands on, on the days
 /// chosen of a week, and no longer on the days it named before.
-action repeat(e: Event, how: Repeat) (icon: .repeat, label: "Repeat", settles: e.repeat) {
+action repeat(e: Event, how: Repeat) (group: "Recurrence", icon: .repeat, label: "Repeat", settles: e.repeat) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     repeat_rule(e, how)
 }
 
 /// How often it repeats, in the unit it repeats in: every two weeks is 2.
-action repeat_every(e: Event, every: Int) (icon: .repeat, label: "How often") {
+action repeat_every(e: Event, every: Int) (group: "Recurrence", icon: .repeat, label: "How often") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require every >= 1 "It repeats at least once"
@@ -1376,7 +1368,7 @@ action repeat_every(e: Event, every: Int) (icon: .repeat, label: "How often") {
 }
 
 /// The last day it repeats by, or none for a series that does not end.
-action repeat_until(e: Event, until: Option<Date>) (
+action repeat_until(e: Event, until: Option<Date>) (group: "Recurrence",
     icon: .calendar,
     label: "Repeat until",
     settles: e.recurrence_until,
@@ -1387,19 +1379,31 @@ action repeat_until(e: Event, until: Option<Date>) (
 }
 
 /// The last day it repeats by, as the day a moment names.
-action repeat_until_at(e: Event, at: Time) uses time (icon: .calendar, label: "Repeat until") {
+action repeat_until_at(e: Event, at: Time) uses time (group: "Recurrence", icon: .calendar, label: "Repeat until") {
     repeat_until(e, .some(at.day()))
 }
 
 /// How many times it repeats in all, or none for a series that does not end.
-action repeat_count(e: Event, count: Option<Int>) (icon: .hash, label: "Times") {
+action repeat_count(e: Event, count: Option<Int>) (group: "Recurrence", icon: .hash, label: "Times") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     repeat_rule(e, e.repeat, count: count)
 }
 
+/// Repeats an event as many times as the person typed.
+action repeat_count_text(e: Event, typed: Text) (group: "Recurrence", icon: .hash, label: "Times") {
+    require typed.trim().to_int() != .none "How many times it repeats is a number"
+    repeat_count(e, .some(typed.trim().to_int() ?? 1))
+}
+
+/// Repeats an event how often the person typed, in the unit it repeats in: 2 for every other.
+action repeat_every_text(e: Event, typed: Text) (group: "Recurrence", icon: .repeat, label: "How often") {
+    require typed.trim().to_int() != .none "How often it repeats is a number: 2 for every other"
+    repeat_every(e, typed.trim().to_int() ?? 1)
+}
+
 /// Files an event under a calendar the person picks.
-action file_in(e: Event, k: Calendar) (label: "Calendar", icon: .calendar) {
+action file_in(e: Event, k: Calendar) (group: "Calendar", label: "Calendar", icon: .calendar) {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require e.calendar != .some(k) "It is in that calendar already"
@@ -1407,7 +1411,7 @@ action file_in(e: Event, k: Calendar) (label: "Calendar", icon: .calendar) {
 }
 
 /// Invites someone to an event, by the name and address the person gives.
-action invite(e: Event, name: Text, email: Text) -> Attendee (
+action invite(e: Event, name: Text, email: Text) -> Attendee (group: "Guests",
     icon: .user_plus,
     label: "Invite",
     shows: [e.title, (e.organizer, .addresses), (guests(e), .addresses), name, (email, .addresses)],
@@ -1420,7 +1424,7 @@ action invite(e: Event, name: Text, email: Text) -> Attendee (
 }
 
 /// Records someone's answer to an invitation: `accepted`, `declined` or `tentative`.
-action answer(e: Event, g: Attendee, status: Text) (icon: .check, label: "Answer") {
+action answer(e: Event, g: Attendee, status: Text) (group: "Guests", icon: .check, label: "Answer") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     require status == "accepted" or status == "declined" or status == "tentative" "An answer is accepted, declined or maybe"
@@ -1429,7 +1433,7 @@ action answer(e: Event, g: Attendee, status: Text) (icon: .check, label: "Answer
 
 /// Answers the person's own invitation to an account's event, telling the organiser through the
 /// account's server: what settles the reply the invitation asked for.
-action answer_and_tell(e: Event, g: Attendee, said: Text) (
+action answer_and_tell(e: Event, g: Attendee, said: Text) (group: "Guests",
     icon: .check,
     label: "Answer the invitation",
 ) {
@@ -1443,7 +1447,7 @@ action answer_and_tell(e: Event, g: Attendee, said: Text) (
 }
 
 /// Takes someone off an event's guests: nothing is sent to them.
-action uninvite(e: Event, g: Attendee) (icon: .x, label: "Remove guest") {
+action uninvite(e: Event, g: Attendee) (group: "Guests", icon: .x, label: "Remove guest") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
     e.attendees.remove(g)
@@ -1451,7 +1455,7 @@ action uninvite(e: Event, g: Attendee) (icon: .x, label: "Remove guest") {
 
 /// Starts a message inviting a guest, the event's calendar invitation carried beside it: what Mail
 /// shows the person, to read and send. Nothing is sent by this.
-action invite_by_mail(e: Event, g: Attendee) (icon: .mail, label: "Invite by mail") {
+action invite_by_mail(e: Event, g: Attendee) (group: "Guests", icon: .mail, label: "Invite by mail") {
     // Mail prepares the invitation, and a workspace with no mailbox to send it from says so
     // here rather than leaving the press with nothing of its own to show.
     require not mail.mail.accounts.is_empty() "Add a mail account in Settings first"
@@ -1472,7 +1476,7 @@ trigger ring(e: Event) at e.remind: ring_due(e)
 /// Rings an event's reminder when its moment comes: the people it concerns are told of the date
 /// it names, and the reminder moves on to the next date of the series. Nothing for an event that
 /// has none.
-action ring_due(e: Event) uses notify, time {
+action ring_due(e: Event) uses notify, time (group: "Notify") {
     if e.remind != Time("1970-01-01T00:00:00Z") {
         let at = e.remind + Duration(if e.remind_min > 0 { e.remind_min } else { 0 } * 60)
         tell(e, at)
@@ -1481,7 +1485,7 @@ action ring_due(e: Event) uses notify, time {
 }
 
 /// Tells the people coming that a date of an event starts, once, and clears its reminder.
-action remind_now(e: Event) uses notify, time {
+action remind_now(e: Event) uses notify, time (group: "Notify") {
     require e.remind != Time("1970-01-01T00:00:00Z") "It has no reminder"
     tell(e, e.remind + Duration(if e.remind_min > 0 { e.remind_min } else { 0 } * 60))
     e.remind = Time("1970-01-01T00:00:00Z")
@@ -1492,7 +1496,7 @@ action remind_now(e: Event) uses notify, time {
 /// its hours or that it takes the whole day, and where it is. The workspace's members are told
 /// by a notification; a guest is an address, so the connected mail account sends them each a
 /// short note. With no mail account connected the event itself says they were not told.
-action tell(e: Event, at: Time) uses notify, time (icon: .bell, label: "Tell the people coming") {
+action tell(e: Event, at: Time) uses notify, time (group: "Notify", icon: .bell, label: "Tell the people coming") {
     let when = if e.all_day {
         std.say("All day")
     } else {
@@ -1558,6 +1562,14 @@ fn telling_at(e: Event, at: Time) -> Time {
 /// Goes to the week an event is on.
 action go_to(e: Event) uses time (icon: .calendar, label: "Show in calendar") {
     calendar.anchor_at = midnight(e.day.start_of_week(), now)
+}
+
+/// Deletes an event. Its calendar is the window's, so the action is offered on the event itself:
+/// its page's "…" holds it beside everything else done to the event.
+destructive action remove(e: Event) (group: "Delete", icon: .trash, label: "Delete event", key: "Delete") {
+    require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
+    require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
+    calendar.events.remove(e)
 }
 
 /// The window shows the week before.
@@ -2122,18 +2134,6 @@ fn task_list_name(smart: Text) -> Text {
     } else if smart == "upcoming" {
         std.say("Upcoming")
     } else if smart == "done" { std.say("Done") } else { std.say("Today") }
-}
-
-/// Repeats an event how often the person typed, in the unit it repeats in: 2 for every other.
-action repeat_every_text(e: Event, typed: Text) (icon: .repeat, label: "How often") {
-    require typed.trim().to_int() != .none "How often it repeats is a number: 2 for every other"
-    repeat_every(e, typed.trim().to_int() ?? 1)
-}
-
-/// Repeats an event as many times as the person typed.
-action repeat_count_text(e: Event, typed: Text) (icon: .hash, label: "Times") {
-    require typed.trim().to_int() != .none "How many times it repeats is a number"
-    repeat_count(e, .some(typed.trim().to_int() ?? 1))
 }
 
 /// An event's invitation as a calendar server writes one: the event, who it is for, and no line
