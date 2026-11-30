@@ -2597,6 +2597,10 @@ impl Workspaces {
         let document = &write.doc;
         let author = device.device();
         let now = tilo_clock::wall();
+        // A document of the workspace's store is signed for the app whose route already holds
+        // it, whichever app's process writes it ([`routed_app`]).
+        let routed = routed_app(hosted, &hosted.peer(), app, document);
+        let app = routed.as_str();
         hosted.may_start(author, (app, document), now)?;
         // A staged edit is a delta. Recover its signed base from the same
         // retained history the workspace replays on open.
@@ -4232,28 +4236,19 @@ impl Workspaces {
         }
         let batches: Vec<&[tilo_resource_store::Written]> =
             writes.chunk_by(|a, b| a.doc == b.doc).collect();
-        let mut requests: Vec<Vec<neighbour_wire::NeighbourMsg>> =
-            Vec::with_capacity(batches.len());
-        for batch in &batches {
-            let admitted = self
-                .admit_resource_write(
-                    &hosted,
-                    &mut candidate,
-                    &device,
-                    &app,
-                    (batch, action.as_ref()),
-                )
-                .await;
-            match admitted {
-                Ok((_envelopes, frames)) => requests.push(frames),
-                // The action is kept whole or not at all: what its other documents drafted is
-                // dropped with it, and their numbers handed back.
-                Err(unkept) => {
-                    self.unnumber_unkept(&hosted, device.device(), &app, (&batches, &requests));
-                    return Err(unkept);
-                }
-            }
-        }
+        // The app each document of the write is signed for: its own app's, or the app whose
+        // route already holds a document of the workspace's store ([`routed_app`]).
+        let apps = routed_apps(&hosted, &candidate, &app, &batches);
+        let requests = self
+            .admit_batches(
+                &hosted,
+                &mut candidate,
+                &device,
+                &app,
+                (&apps, &batches),
+                action.as_ref(),
+            )
+            .await?;
 
         // A member copy keeps the write here whether or not the device serving it is reached: it
         // goes to that device now, or the moment the link is back, and `served` answers once it
@@ -4273,7 +4268,7 @@ impl Workspaces {
         // that asked ([`Workspaces::carry_write`]).
         let retained = tilo_peer_state::reach::carrying(async move {
             let (result, carrying) = workspaces
-                .keep_batches(&mut hosted, &device, &app, (&writes, &requests), whole)
+                .keep_batches(&mut hosted, &device, &apps, (&writes, &requests), whole)
                 .await;
             hosted.resources.batch_kept();
             // The workspace's copy is written through once for the whole action, before it is
@@ -4345,6 +4340,46 @@ impl Workspaces {
             .unwrap_or_else(|error| Err(error.to_string()))
     }
 
+    /// Admit each of `batches`, one document's writes each, as `apps` names the app its document
+    /// is signed for, answering the frames each goes out as. The action is kept whole or not at
+    /// all: what its other documents drafted when one is refused is dropped with it, and their
+    /// numbers handed back.
+    async fn admit_batches(
+        &self,
+        hosted: &HostedWorkspace,
+        candidate: &mut tilo_peer_state::StatePeer,
+        device: &super::MemberDevice,
+        app: &str,
+        (apps, batches): (&[String], &[&[tilo_resource_store::Written]]),
+        action: Option<&collab_types::WorkspaceCommit>,
+    ) -> Result<Vec<Vec<neighbour_wire::NeighbourMsg>>, Unkept> {
+        let mut requests = Vec::with_capacity(batches.len());
+        for (at, batch) in batches.iter().enumerate() {
+            let admitted = self
+                .admit_resource_write(
+                    hosted,
+                    candidate,
+                    device,
+                    apps.get(at).map_or(app, String::as_str),
+                    (batch, action),
+                )
+                .await;
+            match admitted {
+                Ok((_envelopes, frames)) => requests.push(frames),
+                Err(unkept) => {
+                    self.unnumber_unkept(
+                        hosted,
+                        device.device(),
+                        apps.get(..at).unwrap_or_default(),
+                        (batches.get(..at).unwrap_or_default(), &requests),
+                    );
+                    return Err(unkept);
+                }
+            }
+        }
+        Ok(requests)
+    }
+
     /// Keep `writes`, sorted by document ([`by_document`]), one document's at a time with the
     /// frames `requests` drafted for them, and stage each to be carried once it is kept: one the
     /// store or the workspace refuses leaves no bytes on the wire, under the numbers its store's
@@ -4355,7 +4390,7 @@ impl Workspaces {
         &self,
         hosted: &mut HostedWorkspace,
         device: &super::MemberDevice,
-        app: &str,
+        apps: &[String],
         (writes, requests): (
             &[tilo_resource_store::Written],
             &[Vec<neighbour_wire::NeighbourMsg>],
@@ -4374,6 +4409,7 @@ impl Workspaces {
         let mut kept: Vec<neighbour_wire::NeighbourMsg> = Vec::new();
         let mut taken = Ok(());
         for (at, (batch, messages)) in batches.iter().zip(messages).enumerate() {
+            let app = apps.get(at).map_or("", String::as_str);
             taken = self
                 .take_resource_write(
                     hosted,
@@ -4394,7 +4430,7 @@ impl Workspaces {
                 self.unnumber_unkept(
                     hosted,
                     author,
-                    app,
+                    apps.get(at..).unwrap_or_default(),
                     (
                         batches.get(at..).unwrap_or_default(),
                         requests.get(at..).unwrap_or_default(),
@@ -4446,18 +4482,19 @@ impl Workspaces {
     }
 
     /// Hand back the numbers of `requests`, the drafted writes of `batches` (one document's
-    /// writes each) that `author` drops before keeping them ([`Self::unnumber_envelopes`]).
+    /// writes each) that `author` drops before keeping them ([`Self::unnumber_envelopes`]), each
+    /// under the app it was signed for ([`routed_app`]).
     fn unnumber_unkept(
         &self,
         hosted: &HostedWorkspace,
         author: [u8; 32],
-        app: &str,
+        apps: &[String],
         (batches, requests): (
             &[&[tilo_resource_store::Written]],
             &[Vec<neighbour_wire::NeighbourMsg>],
         ),
     ) {
-        for (batch, frames) in batches.iter().zip(requests) {
+        for ((app, batch), frames) in apps.iter().zip(batches).zip(requests) {
             if let Some(write) = batch.first()
                 && let Some(first) = frames.first().and_then(|frame| match frame {
                     neighbour_wire::NeighbourMsg::AppDocument { envelope, .. } => {
@@ -4488,6 +4525,53 @@ fn by_document(writes: &mut [tilo_resource_store::Written]) {
         }
     }
     writes.sort_by_key(|write| order.iter().position(|doc| *doc == write.doc));
+}
+
+/// The app each of `batches`, a write's documents in order, is signed for: [`routed_app`] of
+/// each document, or `app` for a batch naming none.
+fn routed_apps(
+    hosted: &HostedWorkspace,
+    peer: &tilo_peer_state::StatePeer,
+    app: &str,
+    batches: &[&[tilo_resource_store::Written]],
+) -> Vec<String> {
+    batches
+        .iter()
+        .map(|batch| {
+            batch.first().map_or_else(
+                || app.to_owned(),
+                |write| routed_app(hosted, peer, app, &write.doc),
+            )
+        })
+        .collect()
+}
+
+/// The app a document is written under: `app` for an app's own document, and for a document of
+/// the workspace's store the app whose route already holds it.
+///
+/// A store's document is one document, whichever app's process writes it: the placements of one
+/// reader set hold the resources of many apps' kinds, and a person's own state of one kind is
+/// kept by each app's process that runs there. A signed frame names the one app whose route every
+/// holder keeps the document by, so a second app's write continues that app's history rather than
+/// founding a second copy of the same document under its own name, as the record's own app names
+/// a change whichever store opened the record ([`collab_types::app_surface::app_of_kind`]).
+fn routed_app(
+    hosted: &HostedWorkspace,
+    peer: &tilo_peer_state::StatePeer,
+    app: &str,
+    document: &str,
+) -> String {
+    if !collab_types::is_store_document(document) || peer.holds_document(app, document) {
+        return app.to_owned();
+    }
+    // A document the store holds none of is the writing app's to found.
+    if hosted.resources.store_mut().document(document).is_none() {
+        return app.to_owned();
+    }
+    peer.records()
+        .into_iter()
+        .find(|(_, held)| held == document)
+        .map_or_else(|| app.to_owned(), |(held_app, _)| held_app)
 }
 
 /// The action `writes`, `device`'s for `app`, are when they change more than one document: one

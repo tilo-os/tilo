@@ -8,6 +8,7 @@
     clippy::expect_used,
     clippy::panic,
     clippy::significant_drop_tightening,
+    clippy::too_many_lines,
     reason = "a test failing is its assertion failing"
 )]
 
@@ -26,7 +27,7 @@ use tilo_actions::remote::CatalogueQuery;
 use tilo_app_host::services::ResourceRequestContext;
 use tilo_workspace_service::workspaces::fixtures::{
     TestGroupKeys, TestHost, declare_app, given, guest_device, hosting_device_with,
-    invitation_text, member_device,
+    install_app_rooted, invitation_text, member_device,
 };
 use tilo_workspace_service::workspaces::{MemberDevice, Workspaces};
 
@@ -2225,6 +2226,136 @@ async fn a_history_mark_naming_another_person_is_refused() {
             "a {verb} naming its own person is taken"
         );
     }
+    drop(workspaces);
+    server.shutdown().await;
+}
+// The kind a person's own state of an app's windows is kept as: each app's process keeps its
+// own resources of it, whose placements are the store's one document of the kind.
+const PERSONAL: &str = "tilolang.personal";
+
+// USER REQUIREMENT: two processes of one app on one device (a window, and the process that runs
+// its actions with no window) keep every change both make of one resource.
+#[tokio::test]
+async fn two_processes_of_one_app_keep_every_change_of_one_resource() {
+    use collab_types::store::wire::Edit;
+    use serde_json::json;
+    use tilo_resource_store::Stamp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(TestGroupKeys::default());
+    let (key, cert) = hosting_device_with(tilo_user_identity::DeviceCapabilities::member());
+    let server = test_host_holding(dir.path(), &key, &cert, Arc::clone(&keys)).await;
+    let workspaces = server.workspaces().clone();
+    workspaces.set_member_device(Arc::new(MemberDevice {
+        cert: cert.clone(),
+        signer: Arc::new(key.clone()),
+    }));
+    let workspace = workspaces.create("Two processes").await.unwrap().workspace;
+    let app = "so.tilo.pdf-viewer";
+    // The state's kind as the app's package declares it: read by its author alone, written
+    // under the verb keeping a view's state. An app's own process founds records only of a kind
+    // its own surface declares, in a workspace that runs the app.
+    let surface = serde_json::json!({
+        "format": 2,
+        "resources": [{
+            "kind": PERSONAL,
+            "label": "Your place in the app",
+            "version": 1,
+            "readers": {"author": {}},
+            "verbs": [{
+                "id": "view-state",
+                "kind": "undoable",
+                "label": "Keep a view's state",
+                "writes": ["record"],
+            }],
+        }],
+    });
+    let surface = collab_types::surface::canonical_json(&surface.to_string()).expect("a surface");
+    declare_app(&server, app, surface.as_bytes());
+    install_app_rooted(&workspaces, &workspace, app)
+        .await
+        .unwrap_or_else(|error| panic!("{app} is installed: {error}"));
+    // The app's own process on the device, each on its connection.
+    let process = |connection: u64| {
+        ResourceRequestContext::authenticated(
+            app,
+            workspace.clone(),
+            tilo_actions::remote::Caller::authenticated(
+                cert.user_public_key,
+                cert.device_public_key,
+            )
+            .in_workspace(workspace.clone())
+            .through_app(app),
+        )
+        .of_app_process()
+        .on_connection(connection)
+    };
+    let (window, actions) = (process(1), process(2));
+    // A write of the person's own state names the app that made it and the person it acted for,
+    // as the app's process writes it.
+    let person = tilo_member_types::PersonId::from_root(cert.user_public_key).to_string();
+    let stamp = |verb: &str, invocation: &str| {
+        let acting = tilo_actions::Acting::by_app(app)
+            .acting_for(tilo_actions::Acting::person(person.clone()));
+        Stamp {
+            verb: verb.to_owned(),
+            invoker: Stamp::by(&acting.by),
+            acted_for: Some(person.clone()),
+            invocation: invocation.to_owned(),
+            ..Stamp::default()
+        }
+    };
+    // The state is the resource made the first time, then an entry of its map: two processes
+    // open at once and both write the one resource.
+    let keep = |view: &str| {
+        Command::Batch(vec![
+            Command::Put {
+                kind: PERSONAL.to_owned(),
+                id: "so.tilo.pdf-viewer@ada".to_owned(),
+                resource: Resource::default(),
+                stamp: stamp("view-state", &format!("make-{view}")),
+            },
+            Command::Edit {
+                kind: PERSONAL.to_owned(),
+                id: "so.tilo.pdf-viewer@ada".to_owned(),
+                edits: vec![Edit::MapPut {
+                    field: "views".to_owned(),
+                    key: view.to_owned(),
+                    value: json!(true),
+                }],
+                stamp: stamp("view-state", &format!("view-{view}")),
+            },
+        ])
+    };
+    let (first, second) = tokio::join!(
+        workspaces.resource_command(&window, keep("window")),
+        workspaces.resource_command(&actions, keep("actions")),
+    );
+    first.unwrap_or_else(|error| panic!("the window's state is kept: {error}"));
+    second.unwrap_or_else(|error| panic!("the actions' state is kept: {error}"));
+    let held = workspaces
+        .resource_command(
+            &window,
+            Command::Content {
+                kind: PERSONAL.to_owned(),
+                id: "so.tilo.pdf-viewer@ada".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+    let Reply::Content(Some(content)) = held else {
+        panic!("the state reads back: {held:?}");
+    };
+    assert_eq!(
+        content["views"]["window"],
+        json!(true),
+        "the window's entry reads back: {content}"
+    );
+    assert_eq!(
+        content["views"]["actions"],
+        json!(true),
+        "the actions' entry reads back: {content}"
+    );
     drop(workspaces);
     server.shutdown().await;
 }
