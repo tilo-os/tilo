@@ -325,6 +325,77 @@ impl Apps {
 mod tests {
     use super::*;
 
+    /// A bundle of `version` under `root`, signed by `identity` where one is given, built as a
+    /// development session bakes its interpreters (`tilo-runtime-bundle build --identity`).
+    fn bundle(
+        root: &Path,
+        version: &str,
+        identity: Option<&runtime_bundle::Identity>,
+    ) -> std::path::PathBuf {
+        let work = root.join(format!("work-{version}"));
+        let host = work.join("host");
+        let loader = runtime_bundle::host_minimal_paths_for(std::env::consts::ARCH).unwrap()[0]
+            .trim_start_matches('/');
+        std::fs::create_dir_all(host.join(loader).parent().unwrap()).unwrap();
+        std::fs::write(host.join(loader), [1; 64]).unwrap();
+        let key = identity.map(|identity| {
+            let path = work.join("identity.json");
+            std::fs::write(&path, identity.to_json_bytes()).unwrap();
+            path
+        });
+        let out = root.join("runtimes").join(version);
+        runtime_bundle::build_bundle_with(
+            &out,
+            version,
+            &runtime_bundle::BuildOptions {
+                from: Some(&host),
+                arch: Some(std::env::consts::ARCH),
+                identity: key.as_deref(),
+                extra_libs: &[],
+                extra_bins: &[],
+            },
+        )
+        .unwrap();
+        out
+    }
+
+    /// A development session's interpreters are the ones it baked into its own store
+    /// (`TILO_RUNTIME_BUNDLE_DIR`) and signed with its own publisher key, which it lists in the
+    /// publisher file it names (`TILO_LAUNCHER_TRUSTED_PUBLISHERS_FILE`; `nested-session.sh`,
+    /// `shell-run.sh`, the walks). A connection program may run under exactly those: found
+    /// through the same roots a device reads, and checked as a device checks them. One no key
+    /// signed, or another key than the listed one, is refused.
+    #[cfg(unix)]
+    #[test]
+    fn a_development_sessions_signed_interpreter_is_accepted_and_an_unsigned_one_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let session = runtime_bundle::Identity::generate();
+        let stranger = runtime_bundle::Identity::generate();
+        let signed = bundle(dir.path(), "1.4.5+bun", Some(&session));
+        let unsigned = bundle(dir.path(), "1.4.6+bun", None);
+        let other = bundle(dir.path(), "1.4.7+bun", Some(&stranger));
+        let listed = dir.path().join("runtime-publishers.txt");
+        std::fs::write(&listed, format!("{}\n", session.public_key_hex())).unwrap();
+        let mut env = tilo_test_env::ScopedEnv::new();
+        env.set(runtime_bundle::RUNTIME_DIR_ENV, dir.path().join("runtimes"))
+            .set(launcher::dev_env::TRUSTED_PUBLISHERS_FILE_ENV, &listed);
+
+        let accepted = accepted_runtimes();
+        assert_eq!(
+            accepted,
+            [shipped_runtime(&signed).unwrap()],
+            "the session's own signed interpreter is accepted, and nothing else"
+        );
+        assert!(
+            accepted_runtime(&unsigned).is_none(),
+            "an interpreter no key signed is refused"
+        );
+        assert!(
+            accepted_runtime(&other).is_none(),
+            "an interpreter another key signed is refused"
+        );
+    }
+
     #[test]
     fn a_program_is_a_file_inside_its_package() {
         let package = tempfile::tempdir().unwrap();
