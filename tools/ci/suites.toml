@@ -1058,6 +1058,7 @@ inputs = [
 readers = [
   "crates/lang/tilolang-tilo/examples/write_rate.rs",
   "crates/lang/tilolang-tilo/src/captures.rs",
+  "crates/lang/tilolang-tilo/src/fixtures.rs",
   "crates/lang/tilolang-tilo/src/import_cost.rs",
   "crates/lang/tilolang-tilo/src/keyboard.rs",
   "crates/lang/tilolang-tilo/src/lib.rs",
@@ -1164,16 +1165,14 @@ readers = [
 [[cargo]]
 package = "tilolang-service"
 # The service's tests compile the built-in packages from their sources, over the replicas of
-# tilolang-tilo's test fixtures.
-inputs = ["apps/tl/", "crates/lang/tilolang-tilo/tests/fixtures.rs"]
-readers = [
-  "crates/lang/tilolang-service/tests/block_edit.rs",
-  "crates/lang/tilolang-service/tests/direct_readers.rs",
-  "crates/lang/tilolang-service/tests/it.rs",
-  "crates/lang/tilolang-service/tests/notices.rs",
-  "crates/lang/tilolang-service/tests/resource_service.rs",
-  "crates/lang/tilolang-service/tests/share.rs",
+# tilolang-tilo's test fixtures: the package sources these tests stage live in
+# tilolang-tilo's test-only loader, and the replicas in its test module, which they take by path.
+inputs = [
+  "apps/tl/",
+  "crates/lang/tilolang-tilo/src/fixtures.rs",
+  "crates/lang/tilolang-tilo/tests/fixtures.rs",
 ]
+readers = ["crates/lang/tilolang-service/tests/it.rs"]
 
 [[cargo]]
 package = "tilolang-web"
