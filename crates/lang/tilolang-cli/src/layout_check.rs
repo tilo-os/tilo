@@ -335,17 +335,32 @@ pub fn check(options: &Options) -> Result<Report, String> {
     for scene in &scenes {
         planned.extend(scene.units());
     }
-    let mut phase = run(&apps, &planned, options)?;
+    let results = run(&apps, &planned, options)?;
+    // A unit that could not lay its scene out is that scene's finding, not the run's: every
+    // other scene is still reported, and the report is still written.
+    let mut failed: Vec<(usize, String)> = Vec::new();
+    let mut phase: Vec<Found> = Vec::with_capacity(results.len());
+    for (at, result) in results.into_iter().enumerate() {
+        match result {
+            Ok(found) => phase.push(found),
+            Err(why) => {
+                failed.push((at / 3, why));
+                phase.push(Found::default());
+            }
+        }
+    }
     // The views nothing showed yet, opened on the scenario whose resources they take, with what
     // every scene before it showed: the scenes of one app decide in order, as the check ran them
     // one after another, while the apps decide at the same time. A check of one scenario skips
     // this: the run merging the scenarios' reports opens those views once for all of them.
     let (mut opened, shown) = if options.no_opens {
-        let held: Vec<Found> = scenes.iter().map(|_| Found::default()).collect();
-        let shown = shown_of(&apps, &scenes, &phase, &held);
-        (held, shown)
+        let empty: Vec<Found> = scenes.iter().map(|_| Found::default()).collect();
+        let shown = shown_of(&apps, &scenes, &phase, &empty);
+        (empty, shown)
     } else {
-        run_opens(&apps, &scenes, &phase, options)?
+        let (opened, shown, failures) = run_opens(&apps, &scenes, &phase, options)?;
+        failed.extend(failures);
+        (opened, shown)
     };
     // A dump is read as a page of one layout after another: the units ran at the same time, and
     // their pages are printed where the work stands, in the order the check would have done it
@@ -353,8 +368,29 @@ pub fn check(options: &Options) -> Result<Report, String> {
     for found in phase.iter().chain(opened.iter()) {
         eprint!("{}", found.dump);
     }
-    let (layouts, work, gathered) = gather(&scenes, &mut phase, &mut opened);
+    let (layouts, work, mut gathered) = gather(&scenes, &mut phase, &mut opened);
     refuse_a_missing_press(&phase, &opened, options)?;
+    // A scene that did not settle is a finding of its own, naming its scenario, beside every
+    // other scene's: a scenario that never settles does not take the run down with it.
+    for (at, why) in &failed {
+        let Some(scene) = scenes.get(*at) else {
+            continue;
+        };
+        let Some(app) = apps.get(scene.app) else {
+            continue;
+        };
+        let finding = unsettled_finding(app, scene, why);
+        let identity = (
+            finding.kind,
+            finding.app.clone(),
+            finding.view.clone(),
+            finding.node.clone(),
+            finding.widget.clone(),
+        );
+        if let Some(held) = gathered.get_mut(scene.app) {
+            held.entry(identity).or_insert(finding);
+        }
+    }
     let mut findings: Vec<Finding> = gathered
         .into_iter()
         .flat_map(BTreeMap::into_values)
@@ -1125,8 +1161,14 @@ fn workers(units: usize) -> usize {
 }
 
 /// Run every unit of `units` at the same time, each on a worker of its own, and return what each
-/// found in the order given.
-fn run(apps: &[App], units: &[Unit], options: &Options) -> Result<Vec<Found>, String> {
+/// found in the order given. A unit that fails is the scene's to report and does not stop the
+/// others: one scenario that does not settle still leaves every other scenario's findings, and
+/// the report is written.
+fn run(
+    apps: &[App],
+    units: &[Unit],
+    options: &Options,
+) -> Result<Vec<Result<Found, String>>, String> {
     if units.is_empty() {
         return Ok(Vec::new());
     }
@@ -1160,9 +1202,6 @@ fn run(apps: &[App], units: &[Unit], options: &Options) -> Result<Vec<Found>, St
                         break;
                     };
                     let found = worker.check(unit);
-                    if found.is_err() {
-                        stopped.store(true, Ordering::Relaxed);
-                    }
                     if let Some(result) = taken.get(at) {
                         *result.lock().unwrap_or_else(PoisonError::into_inner) = Some(found);
                     }
@@ -1182,31 +1221,21 @@ fn run(apps: &[App], units: &[Unit], options: &Options) -> Result<Vec<Found>, St
         return Err(failure);
     }
     let mut out = Vec::with_capacity(units.len());
-    // A unit that failed stops the sweep, so the units after it never ran: the reason is the
-    // failure, named after the unit that hit it, never the first unit the stop left empty.
-    let mut failed: Option<String> = None;
-    let mut unrun: Option<String> = None;
+    // A unit that never ran is the run's own failure: its worker could not start, which says
+    // nothing about the scene. What a unit found, or why it could not be laid out, is the
+    // scene's.
     for (at, result) in taken.into_iter().enumerate() {
         let held = result.into_inner().unwrap_or_else(PoisonError::into_inner);
-        let named = || units.get(at).map(|unit| unit.named(apps));
         match held {
-            Some(Ok(found)) => out.push(found),
-            Some(Err(why)) => {
-                if failed.is_none() {
-                    let unit = named().unwrap_or_default();
-                    failed = Some(format!("{unit}: {why}"));
-                }
-            }
+            Some(found) => out.push(found),
             None => {
-                if unrun.is_none() {
-                    let unit = named().unwrap_or_default();
-                    unrun = Some(format!("{unit}: it did not run"));
-                }
+                let unit = units
+                    .get(at)
+                    .map(|unit| unit.named(apps))
+                    .unwrap_or_default();
+                return Err(format!("{unit}: it did not run"));
             }
         }
-    }
-    if let Some(failure) = failed.or(unrun) {
-        return Err(failure);
     }
     Ok(out)
 }
@@ -1241,6 +1270,28 @@ fn opens_together(
     {
         Some(failure) => Err(failure),
         None => Ok(()),
+    }
+}
+
+/// The finding a scene whose window did not settle is reported as: named by its scenario and
+/// app, with what said it did not settle, so the report still names it beside every other
+/// scene's findings and an allow-list can name it too.
+fn unsettled_finding(app: &App, scene: &Scene, why: &str) -> Finding {
+    Finding {
+        kind: Kind::Unsettled,
+        app: app.short.clone(),
+        view: scene.scenario.clone(),
+        node: None,
+        widget: "(scenario)".to_owned(),
+        file: None,
+        line: None,
+        column: None,
+        detail: why.to_owned(),
+        scenario: scene.scenario.clone(),
+        layouts: Vec::new(),
+        count: 1,
+        id: String::new(),
+        allowed: false,
     }
 }
 
@@ -1281,7 +1332,7 @@ pub fn merge_reports(options: &Options) -> Result<Report, String> {
         .map(|view| (view.app.clone(), view.view.clone()))
         .collect();
     let scenes = scenes_of(&apps, None);
-    let (opened, shown) = run_coverage(&apps, &scenes, &seen, options)?;
+    let (opened, shown, coverage_failures) = run_coverage(&apps, &scenes, &seen, options)?;
     for found in &opened {
         eprint!("{}", found.dump);
     }
@@ -1322,6 +1373,25 @@ pub fn merge_reports(options: &Options) -> Result<Report, String> {
         layouts = layouts.saturating_add(found.layouts);
         work.add(found.work);
         merge(held, found.gathered.clone());
+    }
+    for (at, why) in &coverage_failures {
+        let Some(scene) = scenes.get(*at) else {
+            continue;
+        };
+        let Some(app) = apps.get(scene.app) else {
+            continue;
+        };
+        let finding = unsettled_finding(app, scene, why);
+        let identity = (
+            finding.kind,
+            finding.app.clone(),
+            finding.view.clone(),
+            finding.node.clone(),
+            finding.widget.clone(),
+        );
+        if let Some(held) = gathered.get_mut(scene.app) {
+            held.entry(identity).or_insert(finding);
+        }
     }
     let mut findings: Vec<Finding> = gathered
         .into_iter()
@@ -1392,7 +1462,7 @@ fn run_coverage(
     scenes: &[Scene],
     seen: &Shown,
     options: &Options,
-) -> Result<(Vec<Found>, Vec<Shown>), String> {
+) -> Result<(Vec<Found>, Vec<Shown>, Vec<(usize, String)>), String> {
     let mut per_app: Vec<Vec<usize>> = vec![Vec::new(); apps.len()];
     for (index, scene) in scenes.iter().enumerate() {
         if let Some(held) = per_app.get_mut(scene.app) {
@@ -1407,6 +1477,7 @@ fn run_coverage(
         .filter(|(_, indices)| !indices.is_empty())
         .map(|(app, _)| app)
         .collect();
+    let failures: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
     let chain = |app: usize| -> Result<Opened, String> {
         let Some(indices) = per_app.get(app) else {
             return Ok(Vec::new());
@@ -1426,11 +1497,19 @@ fn run_coverage(
             let before = shown.clone();
             let found = if scene.needs_opens(apps, &before) {
                 let unit = scene.opens(&before);
-                let found = worker
-                    .check(&unit)
-                    .map_err(|why| format!("{}: {why}", unit.named(apps)))?;
-                shown.extend(found.shown.iter().cloned());
-                found
+                match worker.check(&unit) {
+                    Ok(found) => {
+                        shown.extend(found.shown.iter().cloned());
+                        found
+                    }
+                    Err(why) => {
+                        failures
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .push((index, format!("{}: {why}", unit.named(apps))));
+                        Found::default()
+                    }
+                }
             } else {
                 Found::default()
             };
@@ -1459,7 +1538,10 @@ fn run_coverage(
     for held in &mut shown {
         held.extend(seen.iter().cloned());
     }
-    Ok((opened, shown))
+    let failures = failures
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
+    Ok((opened, shown, failures))
 }
 
 /// What opening the views of one scene found, under the index of the scene it was staged on.
@@ -1474,7 +1556,7 @@ fn run_opens(
     scenes: &[Scene],
     phase: &[Found],
     options: &Options,
-) -> Result<(Vec<Found>, Vec<Shown>), String> {
+) -> Result<(Vec<Found>, Vec<Shown>, Vec<(usize, String)>), String> {
     let mut per_app: Vec<Vec<usize>> = vec![Vec::new(); apps.len()];
     for (index, scene) in scenes.iter().enumerate() {
         if let Some(held) = per_app.get_mut(scene.app) {
@@ -1489,6 +1571,9 @@ fn run_opens(
         .filter(|(_, indices)| !indices.is_empty())
         .map(|(app, _)| app)
         .collect();
+    // A scene whose views could not be opened is that scene's finding: the app's other scenes
+    // are opened and read as they stand.
+    let failures: Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
     let chain = |app: usize| -> Result<Opened, String> {
         let Some(indices) = per_app.get(app) else {
             return Ok(Vec::new());
@@ -1513,11 +1598,19 @@ fn run_opens(
             }
             let found = if scene.needs_opens(apps, &seed) {
                 let unit = scene.opens(&seed);
-                let found = worker
-                    .check(&unit)
-                    .map_err(|why| format!("{}: {why}", unit.named(apps)))?;
-                shown.extend(found.shown.iter().cloned());
-                found
+                match worker.check(&unit) {
+                    Ok(found) => {
+                        shown.extend(found.shown.iter().cloned());
+                        found
+                    }
+                    Err(why) => {
+                        failures
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .push((index, format!("{}: {why}", unit.named(apps))));
+                        Found::default()
+                    }
+                }
             } else {
                 Found::default()
             };
@@ -1557,7 +1650,10 @@ fn run_opens(
             held.extend(found.shown.iter().cloned());
         }
     }
-    Ok((opened, shown))
+    let failures = failures
+        .into_inner()
+        .unwrap_or_else(PoisonError::into_inner);
+    Ok((opened, shown, failures))
 }
 
 /// The units every scene has in the first phase, in the order the check ran them.

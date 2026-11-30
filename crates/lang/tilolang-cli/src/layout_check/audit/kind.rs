@@ -204,6 +204,10 @@ pub enum Kind {
     /// A pill a list floats over its rows cutting the words it offers: the way back reads as half a
     /// sentence, where a pill floats over what it covers and takes the width its words need.
     ClippedPill,
+    /// A scenario whose window did not settle: it still moved after every frame a capture waits
+    /// for, so the layouts it would have been read at were not read. Named beside the other
+    /// scenarios' findings, so one that never settles does not take the run down with it.
+    Unsettled,
 }
 
 impl Kind {
@@ -269,6 +273,7 @@ impl Kind {
             Self::RepeatedDayFact => "repeated-day-fact",
             Self::HuggingRow => "hugging-row",
             Self::ClippedPill => "clipped-pill",
+            Self::Unsettled => "unsettled",
         }
     }
 }
