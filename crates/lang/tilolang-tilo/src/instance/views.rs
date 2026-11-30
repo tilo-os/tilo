@@ -515,8 +515,12 @@ impl Instance {
         view.spaces = None;
         let tree = window_tree(&host, &*names, &view.view, view.with.is_some());
         view.sent = Some(tree.clone());
-        // The item the window draws its page for, when its view lists it there.
-        view.in_place = in_place_of(view.view.borrow().tree());
+        // The item the window draws its page for, when its view lists it there: a selection
+        // the tree names. A page the view's own `on show` opened names none there; the answer
+        // its `show` gave stands, as the window shows that page.
+        if let Some(opened) = in_place_of(view.view.borrow().tree()) {
+            view.in_place = Some(opened);
+        }
         let target = wire::resource(&view.target);
         let capture_protected = view.view.borrow().capture_protected();
         self.out.push(ToUi::Open {
@@ -795,8 +799,11 @@ impl Instance {
         }
         // The item its page draws, when it lists the items it shows: a press that selects a row
         // moves the page, and what is typed into it is that item's. A tree no patch changed
-        // draws the page it drew.
-        shown.in_place = in_place_of(shown.view.borrow().tree());
+        // draws the page it drew, and a page the view's `on show` opened is the item its
+        // `show` answered for until a selection names another.
+        if let Some(selected) = in_place_of(shown.view.borrow().tree()) {
+            shown.in_place = Some(selected);
+        }
         let lists = virtual_list_paths(shown.view.borrow().tree());
         let sorted = sort(patches, &lists);
         let messages = changed_rows(host, names, shown, level, &sorted);
