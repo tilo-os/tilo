@@ -1294,6 +1294,7 @@ heavy = true
 # builds' features are the point, so their units are their own.
 [[check]]
 name = "workspace-service-features"
+on = ["dispatch", "idle", "stable"]
 requires = ["arch=any"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "for features in '' device-keys apps agents apps,agents apps,test-support agents,test-support; do\n    cargo check --locked -p tilo-workspace-service --all-targets ${features:+--features \"$features\"} || exit 1\ndone\nfor features in '' device-keys apps agents test-support agents,test-support; do\n    cargo check --locked -p tilo-person-services --all-targets ${features:+--features \"$features\"} || exit 1\ndone\nfor features in '' agents files agents,files test-support agents,test-support; do\n    cargo check --locked -p tilo-app-host --all-targets ${features:+--features \"$features\"} || exit 1\ndone\n"
@@ -1413,6 +1414,7 @@ timeout_secs = 1800
 # image's wasm-bindgen, its page served on loopback only.
 [[check]]
 name = "web-peer-store"
+on = ["dispatch", "idle", "stable"]
 run = "cargo build --locked --lib -p tilo-browser-runtime --target wasm32-unknown-unknown --profile wasm-dev\nnode --test crates/core/tilo-browser-runtime/web/peer-files-page.test.mjs\n"
 requires = ["arch=x86_64"]
 timeout_secs = 1800
@@ -1450,6 +1452,7 @@ needs = ["signing-tools"]
 
 [[check]]
 name = "vendored"
+on = ["dispatch", "idle", "stable"]
 requires = ["arch=any"]
 # Resolves against crates.io.
 egress = { to = ["index.crates.io:443", "static.crates.io:443"] }
@@ -4843,6 +4846,7 @@ arch = ["aarch64", "x86_64"]
 
 [[check]]
 name = "build/macos-sdk-aarch64"
+on = ["dispatch", "idle", "stable"]
 # The SDK an app is written against, with the native runner every app gets, type-checked for an
 # arm64 Mac on a Linux node: an app host that runs its windows on a Mac needs it to compile there,
 # and no Mac is a build node to keep it so. Zig and the Rust target come from the same pinned
@@ -8647,6 +8651,7 @@ on = ["dispatch"]
 # The rows: `t outputs app-walk/open --to DIR` (opens.md).
 [[check]]
 name = "app-walk/open"
+requires = ["arch=any"]
 run = "python3 -I -B scripts/headless-examples/app-walk.py --opens /target/app-walk --out /target/app-walk/open"
 needs = [
     "app-walk/apps/activity", "app-walk/apps/assistant", "app-walk/apps/browser",
