@@ -40,15 +40,18 @@ pub(crate) fn running_apps(compositor: &tilo_compositor::Compositor) -> Vec<(Str
 /// each frame; no widget of it is built.
 pub(crate) fn background(
     options: &Options,
+    daemon: bool,
     activity: &crate::activity::Activity,
     notices: tilo_notifications_service::centre::DesktopNotifications,
 ) -> (ShellDesktop, WellPolicy, Rc<RefCell<Vec<DesktopAsk>>>) {
     let asks = Rc::new(RefCell::new(Vec::new()));
-    // A person whose key is known starts with no workspace of their own: the workspaces are the
-    // ones their device's daemon says it holds, and the shell shows one once the daemon lists it.
-    // A computer with no identity yet has no workspace to name and keeps the blank page the shell
-    // starts on. Either way nothing is founded here.
+    // A session its device's daemon started knows the workspace that is the person's own (its id
+    // comes from their key), so it shows that workspace at once, on the one strip it starts on:
+    // the daemon's list names it and its layout fills it in as the answers come, and nothing is
+    // founded here. A session that reaches no daemon holds no workspace and opens none. A computer
+    // with no identity yet has no workspace to name and keeps the blank page the shell starts on.
     let desktop = match crate::identity::persons_workspace(&options.person) {
+        Some(own) if daemon => desktop(own, options.salt),
         Some(_) => empty_desktop(options.salt),
         None => desktop(tilo_desktop_model::WorkspaceId::nil(), options.salt),
     };

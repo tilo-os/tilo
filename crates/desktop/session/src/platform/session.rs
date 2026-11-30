@@ -362,8 +362,12 @@ impl Session {
         // is the phase between the compositor coming up and the frame that
         // draws it (tools/perf/startup_marks.py).
         tilo_startup_metrics::mark("shell-build-start");
-        let (desktop, mut policy, asks) =
-            crate::background::background(&options, &activity, notices.clone());
+        let (desktop, mut policy, asks) = crate::background::background(
+            &options,
+            daemon_link.is_ok(),
+            &activity,
+            notices.clone(),
+        );
         // Only a session with a launcher behind it brings the window a launch holds a place for;
         // one without starts nothing, so no window is on its way and the keys are never held for
         // one.
