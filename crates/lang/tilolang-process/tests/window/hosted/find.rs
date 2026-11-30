@@ -144,3 +144,38 @@ fn two_windows_of_one_note_find_independently() {
     );
     assert_eq!(step["total"], 3, "the first window still finds: {step}");
 }
+
+/// A long note typed key by key is whole when the app's find counts it: every word the person
+/// typed reached the document, not only what a later press flushed. A find reads what the window
+/// holds the moment it is asked, so the window sends what the app may already take on its frame,
+/// never keeping the last words until another press answers.
+#[test]
+fn a_note_typed_key_by_key_reaches_the_find_whole() {
+    let _settled = ui::motion::testing::settled();
+    let note_text = "The ship sails at dawn. The Ship returns at dusk. Every ship has a berth. \
+                     The last ship leaves at noon. One ship waits.";
+    for mut session in [Session::notes(), Session::live_notes()] {
+        super::new_note(&mut session, "Release planning");
+        session.window.type_text(note_text);
+        session.settle();
+        assert_eq!(
+            super::body_text(&mut session),
+            note_text,
+            "every key typed reached the editor"
+        );
+        session
+            .window
+            .press_key(ui::winit::keyboard::NamedKey::ArrowLeft);
+        session.settle();
+        let note = session.shown_note();
+        let found = session.find_answer(
+            &note,
+            "find",
+            &serde_json::json!({ "query": "Ship", "window": "w1" }),
+        );
+        assert_eq!(
+            found["total"], 5,
+            "the app's document holds every word typed, its last sentence included: {found}"
+        );
+    }
+}

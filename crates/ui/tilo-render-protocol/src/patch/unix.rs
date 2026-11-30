@@ -3,7 +3,13 @@
 //! window's first tree of a long list), so no batch is split or streamed. The receiver copies a
 //! batch out of the buffer once, into its own memory, before it reads it: the sender cannot
 //! change what the receiver validated.
+//!
+//! The socket never blocks, and a sender never waits on its reader: a batch the socket has no room
+//! for while the other side is busy waits here, in order, and goes as soon as the next send,
+//! receive or wait finds room. A full socket is the other side being slow, never the connection
+//! failing, so nothing the person did is lost to it.
 
+use std::collections::VecDeque;
 use std::io;
 
 use serde::{Deserialize, Serialize};
@@ -28,13 +34,47 @@ enum Carried {
 /// One end of a patch connection between processes.
 pub struct ChannelTransport {
     channel: Channel,
+    /// The batches sent that the socket had no room for yet, oldest first: each goes, in order,
+    /// once the other side read enough.
+    unsent: VecDeque<Vec<u8>>,
 }
 
 impl ChannelTransport {
-    /// Batches over `channel`, which receives without waiting from now on.
+    /// Batches over `channel`, which neither sends nor receives with waiting from now on.
     pub fn new(channel: Channel) -> io::Result<Self> {
         channel.set_nonblocking(true)?;
-        Ok(Self { channel })
+        Ok(Self {
+            channel,
+            unsent: VecDeque::new(),
+        })
+    }
+
+    /// Hand the socket every batch waiting for room, oldest first, until it has none.
+    fn send_unsent(&mut self) -> Result<(), WireError> {
+        while let Some(batch) = self.unsent.front() {
+            match self.send_now(batch) {
+                Ok(()) => {
+                    self.unsent.pop_front();
+                }
+                Err(ChannelError::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => {
+                    return Ok(());
+                }
+                Err(error) => return Err(wire(error)),
+            }
+        }
+        Ok(())
+    }
+
+    /// `batch` as one packet: inline, or in a sealed memfd riding along when it is larger.
+    fn send_now(&self, batch: &[u8]) -> Result<(), ChannelError> {
+        if batch.len() <= INLINE_BYTES {
+            return self.channel.send(&Carried::Inline(batch.to_vec()), &[]);
+        }
+        let len = u32::try_from(batch.len()).map_err(|_| WireError::Overflow)?;
+        let fd = sealed_blob("tilo-patch-batch", batch)
+            .map_err(|_| WireError::Malformed("a batch's memfd"))?;
+        self.channel
+            .send(&Carried::Sealed { len }, &[std::os::fd::AsFd::as_fd(&fd)])
     }
 
     /// The channel, to wait on.
@@ -57,21 +97,14 @@ impl Transport for ChannelTransport {
         if batch.len() > MAX_BATCH_BYTES {
             return Err(WireError::OverLimit("batch size"));
         }
-        if batch.len() <= INLINE_BYTES {
-            return self
-                .channel
-                .send(&Carried::Inline(batch), &[])
-                .map_err(wire);
-        }
-        let len = u32::try_from(batch.len()).map_err(|_| WireError::Overflow)?;
-        let fd = sealed_blob("tilo-patch-batch", &batch)
-            .map_err(|_| WireError::Malformed("a batch's memfd"))?;
-        self.channel
-            .send(&Carried::Sealed { len }, &[std::os::fd::AsFd::as_fd(&fd)])
-            .map_err(wire)
+        self.unsent.push_back(batch);
+        self.send_unsent()
     }
 
     fn recv(&mut self) -> Result<Option<Vec<u8>>, WireError> {
+        // What waited for room goes first: reading is a turn of this side, and the other side
+        // may have read since.
+        self.send_unsent()?;
         let received = match self.channel.recv::<Carried>() {
             Ok(received) => received,
             Err(ChannelError::Io(error)) if error.kind() == io::ErrorKind::WouldBlock => {
@@ -102,14 +135,28 @@ impl Transport for ChannelTransport {
     }
 
     /// The channel is non-blocking: a reader that must have its answer waits here until the
-    /// other side sends one or its end closes.
+    /// other side sends one or its end closes, handing over what waited for room as the other
+    /// side makes it, since the answer may wait on it.
     fn wait(&mut self) -> Result<bool, WireError> {
         use rustix::event::{PollFd, PollFlags, poll};
         loop {
-            let mut waiting = [PollFd::new(&self.channel, PollFlags::IN)];
+            self.send_unsent()?;
+            let flags = if self.unsent.is_empty() {
+                PollFlags::IN
+            } else {
+                PollFlags::IN | PollFlags::OUT
+            };
+            let mut waiting = [PollFd::new(&self.channel, flags)];
             match poll(&mut waiting, None) {
-                Ok(_) => return Ok(true),
-                Err(rustix::io::Errno::INTR) => {}
+                Ok(_)
+                    if waiting[0].revents().intersects(
+                        PollFlags::IN | PollFlags::HUP | PollFlags::ERR | PollFlags::NVAL,
+                    ) =>
+                {
+                    return Ok(true);
+                }
+                // Only room for what waited: hand it over and wait on.
+                Ok(_) | Err(rustix::io::Errno::INTR) => {}
                 Err(_) => return Err(WireError::Closed),
             }
         }
@@ -146,6 +193,74 @@ mod tests {
             Err(WireError::Closed),
             "nothing reaches it"
         );
+    }
+
+    /// A reader busy elsewhere while far more is sent than the socket holds loses none of it:
+    /// every batch, small and large, arrives once it reads, in the order sent, and nothing sent
+    /// was an error.
+    #[test]
+    fn a_reader_that_reads_late_gets_everything_sent_meanwhile_in_order() {
+        let (a, b) = Channel::pair().expect("a pair");
+        let mut sender = ChannelTransport::new(a).expect("an end");
+        let mut reader = ChannelTransport::new(b).expect("an end");
+        let sent: Vec<Vec<u8>> = (0..5_000_u32)
+            .map(|i| {
+                let len = if i % 100 == 0 { INLINE_BYTES * 3 } else { 600 };
+                // Numbered, so one that went missing, came twice or out of turn shows.
+                let mut batch = i.to_le_bytes().to_vec();
+                batch.resize(len, 0x5a);
+                batch
+            })
+            .collect();
+        for batch in &sent {
+            sender.send(batch.clone()).expect("a full socket is no failure");
+        }
+        assert!(!sender.unsent.is_empty(), "more was sent than the socket holds");
+        let mut received = Vec::new();
+        while received.len() < sent.len() {
+            match reader.recv().expect("reads") {
+                Some(batch) => received.push(batch),
+                // The reader read everything there was room for: the sender's next turn hands
+                // over what waited.
+                None => assert_eq!(sender.recv(), Ok(None), "nothing came back"),
+            }
+        }
+        assert_eq!(received, sent);
+        assert!(sender.unsent.is_empty());
+        assert_eq!(reader.recv(), Ok(None));
+    }
+
+    /// What waits for room is handed over while its sender waits for an answer: an answer that
+    /// waits on it comes.
+    #[test]
+    fn waiting_for_an_answer_hands_over_what_waited_for_room() {
+        let (a, b) = Channel::pair().expect("a pair");
+        let mut asking = ChannelTransport::new(a).expect("an end");
+        let mut answering = ChannelTransport::new(b).expect("an end");
+        let count = 3_000_usize;
+        for _ in 0..count {
+            asking.send(vec![7_u8; 600]).expect("sends");
+        }
+        assert!(!asking.unsent.is_empty(), "more was sent than the socket holds");
+        let answered = std::thread::spawn(move || {
+            let mut read = 0;
+            while read < count {
+                answering.wait().expect("waits");
+                while answering.recv().expect("reads").is_some() {
+                    read += 1;
+                }
+            }
+            answering.send(b"all of it".to_vec()).expect("answers");
+            answering
+        });
+        loop {
+            assert_eq!(asking.wait(), Ok(true));
+            if let Some(answer) = asking.recv().expect("reads") {
+                assert_eq!(answer, b"all of it");
+                break;
+            }
+        }
+        drop(answered.join().expect("the answering end"));
     }
 
     /// A reader that must have its answer waits for it: the other side sends a moment later,

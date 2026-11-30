@@ -381,3 +381,104 @@ fn a_click_in_a_field_takes_the_first_keys_typed_straight_after_it() {
         "and none of them went to the field the keyboard was in"
     );
 }
+
+/// `len` characters of plain prose, numbered so a word that went missing or came twice shows: what
+/// a person writes, with nothing an editor reads as markup.
+fn prose(len: usize) -> String {
+    let mut text = String::new();
+    let mut word = 0_usize;
+    while text.chars().count() < len {
+        word = word.saturating_add(1);
+        text.push_str("word");
+        text.push_str(&word.to_string());
+        text.push(' ');
+        if word.is_multiple_of(9) {
+            text.push_str("And so on. ");
+        }
+    }
+    text.chars().take(len).collect()
+}
+
+/// The text the app's own document holds in the field `field` of `of`: what the person typed
+/// that reached it, whatever the window shows.
+fn stored_text(session: &Session, of: &ResourceRef, field: &str) -> String {
+    match session.instance_host().runtime().read(of, field) {
+        Ok(Value::Text(text)) => text,
+        Ok(Value::Rich(rich)) => rich.written_text(),
+        other => panic!("{field} of the document: {other:?}"),
+    }
+}
+
+/// Words written into a note from elsewhere while the person types fast into it keep both: what
+/// the person typed before and after reaches the document whole, beside what the call wrote.
+#[test]
+fn fast_typing_around_an_edit_from_elsewhere_keeps_both() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::notes();
+    new_note_with_title(&mut session, "Shared");
+    let first = prose(600);
+    session.window.type_text(&first);
+    let note = last_note(&session);
+    // The note the window shows, as an agent or another device of the person's names it.
+    let add_text = session.identity_doing("Note", "add_text");
+    let answered = session.invoke_doing(
+        &add_text,
+        &serde_json::json!({ "text": "Written from elsewhere." }),
+    );
+    assert!(
+        matches!(answered, ui::tilo_actions::InvocationUpdate::Succeeded { .. }),
+        "the call wrote into the note: {answered:?}"
+    );
+    let second = " then more words typed straight after it.".repeat(10);
+    session.window.type_text(&second);
+    session.settle();
+    let stored = stored_text(&session, &note, "body");
+    let typed = format!("{first}{second}");
+    assert!(
+        stored.contains(typed.trim_end()),
+        "everything the person typed reached the document, in order: {stored:?}"
+    );
+    assert!(
+        stored.contains("Written from elsewhere."),
+        "and what the call wrote stays: {stored:?}"
+    );
+}
+
+/// The page of the field box app, as the app's store reads it.
+fn fieldbox_page(session: &Session) -> ResourceRef {
+    session
+        .instance_host()
+        .root_of(FIELDBOX)
+        .expect("the page")
+}
+
+/// Ten thousand characters typed key by key into a field are whole in the app's document: every
+/// key reaches it, though the app takes its frames only every thousand keys and reads none of
+/// them between for longer than the connection holds, never only what the window shows.
+#[test]
+fn ten_thousand_characters_typed_key_by_key_reach_the_apps_document_whole() {
+    let _settled = ui::motion::testing::settled();
+    let mut session = Session::open(FIELDBOX, "ada", Window::in_harness);
+    let page = fieldbox_page(&session);
+    let at = session.field("title");
+    session.window.click_at(at.0, at.1);
+    session.settle();
+    let typed = prose(10_000);
+    let keys: Vec<char> = typed.chars().collect();
+    for burst in keys.chunks(1_000) {
+        session.window.type_text(&burst.iter().collect::<String>());
+        session.settle();
+    }
+    assert_eq!(
+        session.field_value("title"),
+        Some(tilo_app_window::Value::Text(typed.clone())),
+        "the window shows every key"
+    );
+    let stored = stored_text(&session, &page, "title");
+    assert_eq!(
+        stored.chars().count(),
+        typed.chars().count(),
+        "every key typed reached the app's document"
+    );
+    assert_eq!(stored, typed);
+}

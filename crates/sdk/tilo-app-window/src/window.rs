@@ -2562,8 +2562,11 @@ impl AppWindow {
         match wire::encode_batch(&messages) {
             Ok(batch) => {
                 if let Err(error) = self.transport.send(batch) {
+                    // What the person did since cannot reach the app: the window says so, as it
+                    // does when it cannot read the app, rather than taking keys that go nowhere.
                     tracing::warn!(%error, "the app's connection failed");
                     self.connection = Connection::Ended;
+                    self.fail(&error.to_string());
                 }
             }
             Err(error) => tracing::error!(%error, "a frame's batch did not encode"),
