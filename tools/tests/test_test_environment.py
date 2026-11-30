@@ -310,8 +310,9 @@ class TestEnvironmentSetupTests(unittest.TestCase):
             )
         # A device's views of its installed tilolang apps start the app's window
         # as the device does: `tilo-launcher tilolang-process`, on a runtime
-        # bundle the test bakes with the tilolang host in it. The flows' server
-        # runs the workspace's apps the same way.
+        # bundle the test bakes with the tilolang host in it. A desktop page opens
+        # the windows it shows the same way, and the flows' server runs the
+        # workspace's apps so too.
         view = scripts.pop("view-siblings")
         self.assertEqual(view["command"], ["bash", "tools/build-sibling-binaries.sh",
                                            "tilolang-process:tilolang-process=tilolang-process/app-launch",
@@ -323,7 +324,8 @@ class TestEnvironmentSetupTests(unittest.TestCase):
                           "test(flow_four_devices::) or test(flow_laptop_phone_server::))",
                           {"host": 'cfg(target_os = "linux")'}),
                          ("package(tilo-daemon) and binary(it) and "
-                          "(test(language::app_views::) or test(language::keeping_pages::) or "
+                          "(test(language::app_views::) or test(language::desktop_page::) or "
+                          "test(language::keeping_pages::) or "
                           "test(language::chat::) or test(language::hosted_turns::))",
                           {"host": 'cfg(target_os = "linux")'})]
                         if profile == "default" else [])
