@@ -753,8 +753,9 @@ pub fn to_json(v: &Value) -> Result<Json, String> {
             "file",
             serde_json::to_value(file.as_ref()).map_err(|e| e.to_string())?,
         ),
-        // Text read as a document, which is what it is.
-        Value::Json(json) => (**json).clone(),
+        // Text read as a document, tagged so it decodes back to itself: raw JSON would be
+        // indistinguishable from the runtime's own encoded values ([`from_json`]).
+        Value::Json(json) => tagged("json", (**json).clone()),
         // Bytes as the data itself: a value a field keeps or a reading carries, never an address
         // (the record's own store writes the address in [`crate::store::BytesData`]).
         Value::Bytes(bytes) => tagged(
@@ -820,6 +821,9 @@ pub fn to_argument(v: &Value) -> Result<Json, String> {
                 .collect::<Result<Map<_, _>, String>>()?,
         ),
         Value::Ref(r) => Json::String(r.target.id_string()),
+        // A document read as a value is JSON to a caller as it is kept: the tag
+        // [`to_json`] writes is the store's, never an argument's.
+        Value::Json(json) => (**json).clone(),
         Value::Actor(Actor::Member(member)) => {
             serde_json::to_value(member).map_err(|e| e.to_string())?
         }
@@ -924,6 +928,15 @@ fn from_json_object(m: &Map<String, Json>) -> Result<Value, String> {
     }
     if let Some(inner) = m.get("some") {
         return Ok(Value::some(from_json(inner)?));
+    }
+    // A value read as a document ([`to_json`]'s `{"json": ...}`): its content is JSON as it
+    // stands, never decoded again.
+    if let Some(inner) = m.get("json") {
+        return Ok(Value::Json(Box::new(inner.clone())));
+    }
+    // A picture's source, as [`to_json`] writes it.
+    if let Some(Json::String(src)) = m.get("picture") {
+        return Ok(Value::Picture(src.clone()));
     }
     if let Some(file) = m.get("file") {
         return Ok(Value::File(Rc::new(crate::blob::file_from_json(file)?)));
@@ -1133,6 +1146,13 @@ mod tests {
                     variant: "v1".into(),
                     fields: BTreeMap::from([("f1".to_owned(), Value::text("payload"))]),
                 }),
+                // A picture's source and a document read as a value: the slots a window keeps
+                // for a person hold both, so both must come back as they went in.
+                Value::Picture("blob:abc".into()),
+                Value::Json(Box::new(serde_json::json!({
+                    "columns": ["a", "b"],
+                    "rows": [[1, 2], [3, 4]],
+                }))),
                 // A record value holding records: a trip and its steps, which a field typed as a
                 // list of a record type stores as values rather than items.
                 Value::Rec(RecordInit {

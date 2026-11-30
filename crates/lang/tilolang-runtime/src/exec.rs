@@ -3288,7 +3288,7 @@ impl Core {
     ) -> HResult<Option<Wasm>> {
         let (resource, action) = (self.text(resource_h)?, self.text(action_h)?);
         let arguments =
-            crate::value::to_json(&self.val_whole(arguments_h)?).map_err(HostFail::Trap)?;
+            crate::value::to_argument(&self.val_whole(arguments_h)?).map_err(HostFail::Trap)?;
         let address = format!("{resource}#{action}");
         let answer = self.journaled_read(|| match self.invoker.borrow().as_ref() {
             Some(invoker) => match invoker.call(&address, &arguments) {
