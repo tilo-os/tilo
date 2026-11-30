@@ -53,11 +53,6 @@ enum = "EditOpWire"
 reason = "reads one edit operation's JSON tag (`rename_all = kebab-case`, so a variant is named, not numbered) and is never written: edit ops travel and are stored through `EditOp`, whose own encoding does not go through this type"
 
 [[break]]
-file = "tilo-document/src/action.rs"
-enum = "RichTextAction"
-reason = "a document action is written and read as JSON by name (`Action::encoded`, `serde_json::to_vec`), never by position, so a new variant in the middle adds a name and moves nothing that bytes point at"
-
-[[break]]
 file = "tilo-ui-base/src/a11y.rs"
 enum = "Role"
 reason = "write-only: an accessibility node's role goes out to AT-SPI and the screen reader as a JSON name, and nothing deserializes it back, so its place in the enum carries no bytes"

@@ -1,21 +1,24 @@
 //! The platform a window with nothing on screen stands on: the packages it loads, the words its
 //! window speaks, the clock and zone it reads and the content its apps keep. `tilolang
-//! layout-check` lays its windows out on it, and a browser page runs its apps on it.
+//! layout-check` lays its windows out on it, a browser page runs its apps on it, and the cost
+//! example runs its instances on it.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use std::rc::Rc;
 use tilo_clipboard::{ClipboardBackend, ClipboardImage, ClipboardTarget};
 use tilo_content::ContentStore;
 use tilolang_runtime::blob::FileValue;
 use tilolang_tilo::host::Host;
-use tilolang_tilo::instance::{GlobalLocale, Locale, Platform};
+use tilolang_tilo::instance::{GlobalLocale, Locale, Platform, Publication};
+use tilolang_tilo::publish::{Planner, Publications};
 use tilolang_tilo::tilolang::Compiled;
 
-/// Browser and headless layout-check windows share the toolkit's catalogues, language and region
-/// formats on their thread. Neither runs a desktop settings watcher or reads on-disk language
-/// packs, so `words_revision` reflects only in-process `I18nManager` or region-format changes and
-/// cannot notice an external catalogue changing while running.
+/// A window with nothing on screen shares the toolkit's catalogues, language and region formats
+/// on its thread. It runs no desktop settings watcher and reads no on-disk language packs, so
+/// `words_revision` reflects only in-process `I18nManager` or region-format changes and cannot
+/// notice an external catalogue changing while running.
 static WEB_LOCALE: GlobalLocale = tilo_app_window::platform_locale!(GlobalLocale);
 
 /// The compiled packages an instance loads: the app and what it uses, the app last; and the
@@ -32,6 +35,11 @@ pub struct Packages {
     /// (`File.of_text`), kept in memory, as a window laid out or run with nothing on disk holds
     /// it.
     content: ContentStore,
+    /// The instant its windows read `now` as, for a run that measures against one moment; `None`
+    /// reads the device's.
+    now: Option<String>,
+    /// Whether it publishes what its host holds while its windows run, as an app host does.
+    publish: bool,
 }
 
 impl Packages {
@@ -46,6 +54,8 @@ impl Packages {
             platform,
             clipboard: page_clipboard(),
             content: ContentStore::memory(),
+            now: None,
+            publish: false,
         }
     }
 
@@ -55,6 +65,47 @@ impl Packages {
     pub fn with_clipboard(mut self, clipboard: Arc<dyn ClipboardBackend>) -> Self {
         self.clipboard = clipboard;
         self
+    }
+
+    /// The same packages, reading `now` as every window's current instant, for a run that
+    /// measures against one moment.
+    #[must_use]
+    pub fn with_now(mut self, now: impl Into<String>) -> Self {
+        self.now = Some(now.into());
+        self
+    }
+
+    /// The same packages, publishing what its host holds while its windows run, as an app host
+    /// does: what a run that measures an open app's cost counts.
+    #[must_use]
+    pub fn publishing(mut self) -> Self {
+        self.publish = true;
+        self
+    }
+}
+
+/// What a window publishes while it runs: the workspace's documents and their actions, kept up to
+/// date change by change.
+struct Published {
+    host: Host,
+    planner: Arc<dyn Planner>,
+    publications: RefCell<Publications>,
+}
+
+impl Publication for Published {
+    fn update(&self) {
+        self.publications
+            .borrow_mut()
+            .update(&self.host, &self.planner);
+    }
+
+    fn pending(&self) -> bool {
+        // Nothing is read off the frame: the store answers every read as it is made.
+        false
+    }
+
+    fn behind(&self) -> bool {
+        self.publications.borrow().behind(&self.host)
     }
 }
 
@@ -145,7 +196,9 @@ impl Platform for Packages {
     }
 
     fn now(&self) -> String {
-        tilolang_tilo::instance::wall_now()
+        self.now
+            .clone()
+            .unwrap_or_else(tilolang_tilo::instance::wall_now)
     }
 
     fn moment(&self) -> tilolang_tilo::instance::Zoned {
@@ -266,6 +319,20 @@ impl Platform for Packages {
 
     fn waker(&self) -> tilolang_tilo::background::Waker {
         Arc::new(|| {})
+    }
+
+    fn publish(&self, host: &Host) -> Option<Box<dyn Publication>> {
+        if !self.publish {
+            return None;
+        }
+        let planner: Arc<dyn Planner> = Arc::new(host.handle());
+        let mut publications = Publications::new(host);
+        publications.update(host, &planner);
+        Some(Box::new(Published {
+            host: host.clone(),
+            planner,
+            publications: RefCell::new(publications),
+        }))
     }
 }
 

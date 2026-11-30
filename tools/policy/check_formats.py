@@ -131,10 +131,6 @@ FORMATTER = (
     crate("tilo-ui-base") / "src/format",
     crate("tilo-ui-base") / "src/clock.rs",
 )
-# Crates that joined a judged group without having been judged where they were before. Each
-# still writes a size by hand (tilo-document's import limit, in MiB), and leaves the list
-# when it formats through ui::format.
-NOT_YET_JUDGED = (crate("tilo-document"),)
 MACHINE = re.compile(r"\bmachine\s*!\s*\(")
 FIRST_ARGUMENT = re.compile(r'\s*"((?:[^"\\]|\\.)*)"\s*,')
 # The reason has to say why the value is machine text: a call with a word or two
@@ -173,9 +169,7 @@ class Violation:
 
 
 def in_formatter(relative: Path) -> bool:
-    return any(
-        relative == owned or owned in relative.parents for owned in (*FORMATTER, *NOT_YET_JUDGED)
-    )
+    return any(relative == owned or owned in relative.parents for owned in FORMATTER)
 
 
 def machine_spans(code: str) -> list[tuple[int, int]]:

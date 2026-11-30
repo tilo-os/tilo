@@ -17,8 +17,9 @@ tilo-remote-actions = { version = "0.1.0", path = "../../core/remote-actions" }
 # The descriptors the session hands the connector: one per instance that attaches.
 runtime-portal = { package = "tilo-runtime-portal", path = "../../core/runtime-portal", optional = true }
 tilo-dav = { path = "../tilo-dav", default-features = false, features = ["client"], optional = true }
-# The rich text an entry's notes are kept as.
-tilo-document = { path = "../../sdk/tilo-document" }
+# The rich text an entry's notes are kept as: the one rich-text model, whose paragraphs
+# every app stores and reads.
+tilolang-runtime = { path = "../../lang/tilolang-runtime", default-features = false }
 # The iCalendar content lines: folding, parameter quoting and TEXT escaping.
 pim-lines = { path = "../../engines/pim-lines" }
 # A wall time and its instant: how an entry is written and read, as a device and its servers
@@ -43,8 +44,6 @@ tracing.workspace = true
 uuid.workspace = true
 # A server on loopback for the harness (`test-support`).
 test-http = { package = "tilo-test-http", path = "../../../tools/test-http", optional = true }
-# The language runtime the harness runs the test package on (`test-support`).
-tilolang-runtime = { path = "../../lang/tilolang-runtime", optional = true }
 
 [features]
 default = ["engine"]
@@ -60,7 +59,7 @@ engine = [
 ]
 # The harness other tests of the connector run: a package's records over a real store, the
 # origin over the engine, and a calendar server on loopback. Tests and development runs only.
-test-support = ["engine", "dep:test-http", "dep:tilolang-runtime"]
+test-support = ["engine", "dep:test-http"]
 
 [dev-dependencies]
 tilo-action-policy = { path = "../../core/action-policy" }

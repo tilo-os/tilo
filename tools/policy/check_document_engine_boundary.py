@@ -40,9 +40,6 @@ ENGINE_OWNERS = (
     scope("crates/core/tilo-automerge/src/lib.rs"),
     scope("crates/sdk/tilo-doc/"),
     scope("crates/engines/tilo-doc-codecs/"),
-    # The rich-text resource: tilo-doc's rich text as a tilo-resource resource,
-    # which places changes by tilo-doc's storage keys.
-    scope("crates/sdk/tilo-document/"),
     # The resource layer stores every resource type on the engine; its
     # generic machinery (history, recordings) copies any document's text
     # and marks.

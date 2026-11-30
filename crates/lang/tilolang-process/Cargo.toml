@@ -224,6 +224,8 @@ test-http = { package = "tilo-test-http", path = "../../../tools/test-http" }
 # Keyed apart from the package's own name: a thin build's `tilolang-process/thin` names the package.
 tilolang-process-tests = { package = "tilolang-process", path = ".", features = ["test-support", "app-launch"] }
 tilolang-tilo = { path = "../tilolang-tilo", features = ["test-support"] }
+# The one platform a window with nothing on screen stands on, which the cost example runs.
+tilolang-window = { path = "../tilolang-window" }
 # The person's clock held at a moment, and the zone the test's process reads: a day is only
 # today's or tomorrow's against a clock and a zone a test says.
 jiff.workspace = true

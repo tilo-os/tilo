@@ -18,93 +18,17 @@
 //! Each count is cumulative: `1 10 30` opens 1, then 9 more, then 20 more. With
 //! `--scenario`, each workspace holds the package's first scenario rather than nothing.
 
-use std::cell::RefCell;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tilo_app_window::AppWindow;
 use tilo_render_protocol::patch::local::{End, pair};
-use tilolang_tilo::host::Host;
-use tilolang_tilo::instance::{
-    Config, GlobalLocale, Instance, Locale, Mode, Platform, Publication,
-};
-use tilolang_tilo::publish::{Planner, Publications};
+use tilolang_tilo::instance::{Config, Instance, Mode, Platform};
 use tilolang_tilo::runtime::{Actor, NameHost};
 use tilolang_tilo::tilolang::Compiled;
+use tilolang_window::Packages;
 use ui::widget::DrawChild;
 use ui::widget::Widget as _;
-
-/// The package and what it uses, compiled once for every instance.
-struct Packages(Rc<Vec<Compiled>>);
-
-/// What a live instance publishes, as an app host publishes it.
-struct Published {
-    host: Host,
-    planner: Arc<dyn Planner>,
-    publications: RefCell<Publications>,
-}
-
-impl Publication for Published {
-    fn update(&self) {
-        self.publications
-            .borrow_mut()
-            .update(&self.host, &self.planner);
-    }
-
-    fn pending(&self) -> bool {
-        // Nothing is read off the frame: the store answers every read as it is made.
-        false
-    }
-
-    fn behind(&self) -> bool {
-        self.publications.borrow().behind(&self.host)
-    }
-}
-
-/// Shares the toolkit's locale/format globals; `now` is pinned below so the instance's runtime
-/// (`now`, `today`, `shown` and `sentence`) evaluates against a fixed instant.
-static BENCH_LOCALE: GlobalLocale = tilo_app_window::platform_locale!(GlobalLocale);
-
-impl Platform for Packages {
-    fn load(&self, host: &Host) -> u64 {
-        for compiled in self.0.iter() {
-            if let Err(error) = host.load_compiled(compiled) {
-                eprintln!("a package did not load: {error}");
-            }
-        }
-        0
-    }
-
-    fn locale(&self) -> Option<&dyn Locale> {
-        Some(&BENCH_LOCALE)
-    }
-
-    fn phrase(&self, id: &str, args: &[(String, String)]) -> String {
-        tilo_app_window::i18n::phrase(id, args)
-    }
-
-    /// Fixed instant for the instance's runtime (`now`, `today`, `shown` and `sentence`); widget
-    /// date controls on the `AppWindow` side still read `ui::clock`.
-    fn now(&self) -> String {
-        "2026-10-27T10:00:00Z".to_owned()
-    }
-
-    fn waker(&self) -> tilolang_tilo::background::Waker {
-        Arc::new(|| {})
-    }
-
-    fn publish(&self, host: &Host) -> Option<Box<dyn Publication>> {
-        let planner: Arc<dyn Planner> = Arc::new(host.handle());
-        let mut publications = Publications::new(host);
-        publications.update(host, &planner);
-        Some(Box::new(Published {
-            host: host.clone(),
-            planner,
-            publications: RefCell::new(publications),
-        }))
-    }
-}
 
 /// The names of a workspace nobody else is in.
 struct Alone;
@@ -279,6 +203,16 @@ fn first_frame(
     Ok(())
 }
 
+/// The packages the cost example's instances run on: the fixed instant every window reads, and
+/// the publication an app host keeps, which the memory it counts includes.
+fn bench_platform(packages: Vec<Compiled>) -> Rc<Packages> {
+    Rc::new(
+        Packages::new(Rc::new(packages), Vec::new())
+            .with_now("2026-10-27T10:00:00Z")
+            .publishing(),
+    )
+}
+
 fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (scenario, args) = match args.split_first() {
@@ -319,7 +253,9 @@ fn main() -> Result<(), String> {
                 .map(|s| s.name.clone())
         })
         .flatten();
-    let platform = Rc::new(Packages(Rc::new(packages)));
+    // The fixed instant the instance's runtime (`now`, `today`, `shown` and `sentence`) evaluates
+    // against; widget date controls on the `AppWindow` side still read `ui::clock`.
+    let platform = bench_platform(packages);
     tilo_app_window::i18n::ensure();
     let theme = ui::Theme::dark();
     let mut text = ui::TextRenderer::new();

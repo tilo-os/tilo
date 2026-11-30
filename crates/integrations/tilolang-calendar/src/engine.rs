@@ -14,6 +14,7 @@ use jiff::civil::{Date, DateTime, Time};
 use tilo_dav::{
     Credentials, DavClient, Depth, Limits, Options, Precondition, Redirects, Url, props,
 };
+use tilolang_runtime::rich::RichValue;
 
 use crate::connector::{
     AccountRef, CHANGED_MEANWHILE, CalDavConnector, CalendarKnown, CalendarRef, Entry,
@@ -1949,7 +1950,8 @@ pub fn text_of(entry: &Entry) -> String {
     if !entry.notes.trim().is_empty() {
         calendar.notes.insert(
             event.id.to_string(),
-            tilo_document::RichText::from_markdown(entry.notes.clone()),
+            RichValue::from_markdown(&entry.notes)
+                .unwrap_or_else(|_| RichValue::from_text(&entry.notes)),
         );
     }
     with_color(

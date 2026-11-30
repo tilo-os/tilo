@@ -85,10 +85,9 @@ pub trait Host {
     /// Run the import a module of another ABI calls, by its module and name. `memory` is the
     /// caller's exported memory, as [`Self::import`] is given it.
     ///
-    /// A device runs an app's model as a module of its own (`tilo-model-engine`), whose
-    /// imports are the record's, not the `tl` table's. A host that answers for such an ABI
-    /// names it with [`Self::guest_abi`]; that ABI's imports are linked, and each is answered
-    /// here.
+    /// A device runs a module with an ABI of its own, whose imports are the record's, not
+    /// the `tl` table's. A host that answers for such an ABI names it with
+    /// [`Self::guest_abi`]; that ABI's imports are linked, and each is answered here.
     ///
     /// # Errors
     ///

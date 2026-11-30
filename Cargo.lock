@@ -17603,23 +17603,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tilo-document"
-version = "0.1.0"
-dependencies = [
- "jiff 0.2.37",
- "serde",
- "serde_json",
- "tilo-actions",
- "tilo-automerge-fork",
- "tilo-content",
- "tilo-doc",
- "tilo-doc-codecs",
- "tilo-resource",
- "tilo-wake",
- "workspace-hack",
-]
-
-[[package]]
 name = "tilo-egress"
 version = "0.1.0"
 dependencies = [
@@ -18877,24 +18860,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tilo-model-engine"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
- "tilo-actions",
- "tilo-automerge-fork",
- "tilo-model-guest",
- "tilo-resource",
- "tilolang-runtime",
- "uuid",
- "workspace-hack",
-]
-
-[[package]]
 name = "tilo-model-gateway"
 version = "0.1.0"
 dependencies = [
@@ -18935,19 +18900,6 @@ dependencies = [
  "url",
  "workspace-hack",
  "zeroize",
-]
-
-[[package]]
-name = "tilo-model-guest"
-version = "0.1.0"
-dependencies = [
- "getrandom 0.2.17",
- "getrandom 0.4.3",
- "serde",
- "serde_json",
- "tilo-actions",
- "tilo-resource",
- "workspace-hack",
 ]
 
 [[package]]
@@ -23576,7 +23528,6 @@ dependencies = [
  "tilo-action-policy",
  "tilo-actions",
  "tilo-dav",
- "tilo-document",
  "tilo-formats",
  "tilo-net",
  "tilo-recurrence",
@@ -23844,6 +23795,7 @@ dependencies = [
  "tilolang-runtime",
  "tilolang-service",
  "tilolang-tilo",
+ "tilolang-window",
  "tilolang-youtube",
  "tokio",
  "tracing",
@@ -29150,7 +29102,6 @@ dependencies = [
  "tilo-doc-codecs",
  "tilo-doc-pdf",
  "tilo-docs",
- "tilo-document",
  "tilo-egress",
  "tilo-emoji",
  "tilo-endpoint-reachability",
@@ -29215,9 +29166,7 @@ dependencies = [
  "tilo-migrate",
  "tilo-mime",
  "tilo-model-client",
- "tilo-model-engine",
  "tilo-model-gateway",
- "tilo-model-guest",
  "tilo-native-media",
  "tilo-neighbour-wire",
  "tilo-net",

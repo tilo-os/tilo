@@ -7,6 +7,7 @@
     reason = "bounded date, time and duration arithmetic on calendar values"
 )]
 use super::*;
+use tilolang_runtime::rich::RichValue;
 
 tilo_test_env::scenario! {
     /// Import: what an iCalendar file says becomes the events it names, at their instants.
@@ -370,7 +371,7 @@ tilo_test_env::scenario! {
         let id = model.events.iter().next().unwrap().id;
         model.notes.insert(
             id.to_string(),
-            tilo_document::RichText::from_markdown("Bring the Q3 numbers"),
+            RichValue::from_text("Bring the Q3 numbers"),
         );
         let ics = export(&model);
         assert!(

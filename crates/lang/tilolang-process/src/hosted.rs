@@ -3905,7 +3905,25 @@ impl Hosted {
             },
         };
         let by = tilolang_tilo::runtime::Actor::Member(MemberId::person(self.spec.person.as_str()));
-        match self.history_edit(&edit, &by, &[]) {
+        let Some(host) = self.instance.host() else {
+            self.instance
+                .failed("the app has not started yet".to_owned());
+            return true;
+        };
+        // The trees the window published: a change the person named is resolved to the step of
+        // its version there.
+        let surfaced = self.surface.borrow().as_ref().cloned();
+        let held: Vec<Rc<ResourceSpec>> = surfaced.as_ref().map_or_else(Vec::new, |surface| {
+            surface
+                .publications
+                .borrow()
+                .trees()
+                .values()
+                .cloned()
+                .collect()
+        });
+        let trees: Vec<&ResourceSpec> = held.iter().map(Rc::as_ref).collect();
+        match tilolang_service::edit(&host, &trees, &edit, &by) {
             Ok(_) => {
                 self.store_moved();
                 true
@@ -3941,69 +3959,6 @@ impl Hosted {
             used.moved = true;
         }
         true
-    }
-
-    /// Carry out the history verb `edit` on the store, as `by`'s: undo takes back the last step
-    /// written from this instance (or the invocation it names, everywhere it wrote), redo brings
-    /// back what the last undo took back, and a restore or a checkpoint goes back to or names a
-    /// version of the published resources `trees`. What the verb did, as it answers its caller.
-    fn history_edit(
-        &self,
-        edit: &HistoryEdit,
-        by: &tilolang_tilo::runtime::Actor,
-        trees: &[&ResourceSpec],
-    ) -> Result<Option<serde_json::Value>, String> {
-        let failed = |error: tilolang_tilo::runtime::store::StoreError| error.to_string();
-        match edit {
-            HistoryEdit::Undo {
-                chosen: Some(_), ..
-            }
-            | HistoryEdit::Redo { undos: Some(_), .. } => {
-                Err("this app takes back and brings back whole invocations".to_owned())
-            }
-            HistoryEdit::Undo {
-                invocation, step, ..
-            } if invocation.is_some() || step.is_some() => {
-                let named = invocation
-                    .as_ref()
-                    .or(step.as_ref())
-                    .cloned()
-                    .unwrap_or_default();
-                self.store.undo(&named, Some(by)).map_err(failed)?;
-                Ok(Some(serde_json::json!({ "undone": [named] })))
-            }
-            HistoryEdit::Undo { steps, .. } => {
-                // The last steps read from the record's log, not from a list this instance kept.
-                let undone = self
-                    .store
-                    .undo_steps(steps.unwrap_or(1).max(1), Some(by))
-                    .map_err(failed)?;
-                if undone == 0 {
-                    return Err("there is nothing to undo".to_owned());
-                }
-                Ok(Some(serde_json::json!({ "undone": undone })))
-            }
-            HistoryEdit::Redo { steps, undos: None } => {
-                let redone = self
-                    .store
-                    .redo_steps(steps.unwrap_or(1).max(1), Some(by))
-                    .map_err(failed)?;
-                if redone == 0 {
-                    return Err("there is nothing to redo".to_owned());
-                }
-                Ok(Some(serde_json::json!({ "redone": redone })))
-            }
-            HistoryEdit::Restore { .. }
-            | HistoryEdit::RestoreReviewed { .. }
-            | HistoryEdit::Checkpoint { .. }
-            | HistoryEdit::Name { .. } => {
-                let host = self
-                    .instance
-                    .host()
-                    .ok_or_else(|| "the app has not started yet".to_owned())?;
-                tilolang_service::version_edit(&host, trees, edit, by).map(Some)
-            }
-        }
     }
 
     /// Fill what can run now on the resources the window shows ([`Instance::shown_resources`]):
@@ -5284,12 +5239,11 @@ impl Hosted {
                     .map_err(|error| Refused::new("action_invalid_arguments", error))?;
             let resources = surface.resources(Some(&shown));
             let trees = history_trees(&resources, &address)?;
-            let value = self
-                .history_edit(&edit, &invoker.acting.by, &trees)
+            let value = tilolang_service::edit(&host, &trees, &edit, &invoker.acting.by)
                 .map_err(|error| Refused::new("action_failed", error))?;
             self.store_moved();
             return Ok(Ran::Done(tilo_actions::ActionOutput {
-                value,
+                value: Some(value),
                 resources: Vec::new(),
             }));
         }

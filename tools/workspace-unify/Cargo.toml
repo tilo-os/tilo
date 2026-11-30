@@ -1134,7 +1134,6 @@ doc = false
 "tilo-doc-codecs" = { path = "../../crates/engines/tilo-doc-codecs", default-features = false, features = ["all", "book", "default", "docx", "epub", "html", "markdown", "ods", "odt", "office", "rtf", "xlsx"] }
 "tilo-doc-pdf" = { path = "../../crates/engines/tilo-doc-pdf", default-features = false, features = [] }
 "tilo-docs" = { path = "../../tools/tilo-docs", default-features = false, features = [] }
-"tilo-document" = { path = "../../crates/sdk/tilo-document", default-features = false, features = [] }
 "tilo-egress" = { path = "../../crates/core/egress", default-features = false, features = [] }
 "tilo-emoji" = { path = "../../crates/ui/emoji", default-features = false, features = [] }
 "tilo-endpoint-reachability" = { path = "../../crates/core/endpoint-reachability", default-features = false, features = ["test-support"] }
@@ -1199,9 +1198,7 @@ doc = false
 "tilo-migrate" = { path = "../../crates/import/migrate", default-features = false, features = ["fixture"] }
 "tilo-mime" = { path = "../../crates/platform/tilo-mime", default-features = false, features = [] }
 "tilo-model-client" = { path = "../../crates/sdk/model-client", default-features = false, features = ["default", "runtime-client"] }
-"tilo-model-engine" = { path = "../../crates/lang/tilo-model-engine", default-features = false, features = [] }
 "tilo-model-gateway" = { path = "../../crates/integrations/model-gateway", default-features = false, features = ["default", "host-backend", "local-models", "runtime-client", "server"] }
-"tilo-model-guest" = { path = "../../crates/sdk/tilo-model-guest", default-features = false, features = [] }
 "tilo-native-media" = { path = "../../crates/desktop/native-media", default-features = false, features = [] }
 "tilo-neighbour-wire" = { path = "../../crates/core/neighbour-wire", default-features = false, features = [] }
 "tilo-net" = { path = "../../crates/platform/tilo-net", default-features = false, features = ["blocking", "default", "http", "json", "proxy-dev-server", "proxy-host", "sockets", "system-status", "webtransport", "ws"] }
@@ -3632,7 +3629,6 @@ doc = false
 "tilo-doc-codecs" = { path = "../../crates/engines/tilo-doc-codecs", default-features = false, features = ["all", "book", "default", "docx", "epub", "html", "markdown", "ods", "odt", "office", "rtf", "xlsx"] }
 "tilo-doc-pdf" = { path = "../../crates/engines/tilo-doc-pdf", default-features = false, features = [] }
 "tilo-docs" = { path = "../../tools/tilo-docs", default-features = false, features = [] }
-"tilo-document" = { path = "../../crates/sdk/tilo-document", default-features = false, features = [] }
 "tilo-egress" = { path = "../../crates/core/egress", default-features = false, features = [] }
 "tilo-emoji" = { path = "../../crates/ui/emoji", default-features = false, features = [] }
 "tilo-endpoint-reachability" = { path = "../../crates/core/endpoint-reachability", default-features = false, features = ["test-support"] }
@@ -3697,9 +3693,7 @@ doc = false
 "tilo-migrate" = { path = "../../crates/import/migrate", default-features = false, features = ["fixture"] }
 "tilo-mime" = { path = "../../crates/platform/tilo-mime", default-features = false, features = [] }
 "tilo-model-client" = { path = "../../crates/sdk/model-client", default-features = false, features = ["default", "runtime-client"] }
-"tilo-model-engine" = { path = "../../crates/lang/tilo-model-engine", default-features = false, features = [] }
 "tilo-model-gateway" = { path = "../../crates/integrations/model-gateway", default-features = false, features = ["default", "host-backend", "local-models", "runtime-client", "server"] }
-"tilo-model-guest" = { path = "../../crates/sdk/tilo-model-guest", default-features = false, features = [] }
 "tilo-native-media" = { path = "../../crates/desktop/native-media", default-features = false, features = [] }
 "tilo-neighbour-wire" = { path = "../../crates/core/neighbour-wire", default-features = false, features = [] }
 "tilo-net" = { path = "../../crates/platform/tilo-net", default-features = false, features = ["blocking", "default", "http", "json", "proxy-dev-server", "proxy-host", "sockets", "system-status", "webtransport", "ws"] }

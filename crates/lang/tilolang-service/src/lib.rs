@@ -31,7 +31,7 @@ use tilo_actions::{ActionAddress, ActionOutput, ApiError, ResourceSpec};
 use tilo_resource::Effect as _;
 use tilo_service::{Service, Started};
 use tilolang_runtime::InvokeOutcome;
-use tilolang_runtime::store::{ChangeNote, Mutation, Scalar, Store as _, Version};
+use tilolang_runtime::store::{ChangeNote, Mutation, Scalar, Store as _};
 use tilolang_runtime::value::{ResourceRef, Value};
 
 use tilolang_tilo::action::{ACTION_TYPE, DynAction, EDIT_FLAG_ACTION, EDIT_TEXT_ACTION};
@@ -912,71 +912,7 @@ impl ResourceService {
         resource: &str,
         by: &tilolang_tilo::runtime::Actor,
     ) -> Result<Json, String> {
-        let store = self.host.store();
-        let failed = |error: tilolang_runtime::store::StoreError| error.to_string();
-        match edit {
-            HistoryEdit::Undo {
-                invocation: Some(invocation),
-                by: None,
-                to: None,
-                step: None,
-                ..
-            } => {
-                store.undo(invocation, Some(by)).map_err(failed)?;
-                Ok(serde_json::json!({ "undone": [invocation] }))
-            }
-            HistoryEdit::Undo {
-                step: Some(step),
-                invocation: None,
-                by: None,
-                to: None,
-                ..
-            } => {
-                let invocation = self
-                    .versions_of(resource)?
-                    .into_iter()
-                    .find(|version| !step.is_empty() && version.change.starts_with(step.as_str()))
-                    .and_then(|version| version.gesture)
-                    .ok_or_else(|| format!("{resource} has no step {step}"))?;
-                store.undo(&invocation, Some(by)).map_err(failed)?;
-                Ok(serde_json::json!({ "undone": [invocation] }))
-            }
-            HistoryEdit::Undo {
-                steps,
-                invocation: None,
-                by: None,
-                to: None,
-                step: None,
-                chosen: None,
-            } => {
-                // The last steps read from the record's log, not from a list this instance kept:
-                // the store may have been opened for the call that asked.
-                let undone = store
-                    .undo_steps(steps.unwrap_or(1), Some(by))
-                    .map_err(failed)?;
-                Ok(serde_json::json!({ "undone": undone }))
-            }
-            HistoryEdit::Redo { steps, undos: None } => {
-                let redone = store
-                    .redo_steps(steps.unwrap_or(1), Some(by))
-                    .map_err(failed)?;
-                Ok(serde_json::json!({ "redone": redone }))
-            }
-            HistoryEdit::Redo { undos: Some(_), .. } => {
-                Err("this app brings back whole invocations".to_owned())
-            }
-            HistoryEdit::Undo { .. } => Err(
-                "undo takes an invocation or a step from history, or how many of your last \
-                 steps"
-                    .to_owned(),
-            ),
-            HistoryEdit::Restore { .. }
-            | HistoryEdit::RestoreReviewed { .. }
-            | HistoryEdit::Checkpoint { .. }
-            | HistoryEdit::Name { .. } => {
-                version_edit(&self.host, &[self.tree(resource)?], edit, by)
-            }
-        }
+        crate::edit(&self.host, &[self.tree(resource)?], edit, by)
     }
 
     /// Answer the history view `view` of the published root `resource`: its versions and those
@@ -989,12 +925,6 @@ impl ResourceService {
         history(&self.host, &[self.tree(resource)?], view, &reader)
     }
 
-    /// The versions of the published root `resource` and of every resource published in it,
-    /// oldest first.
-    fn versions_of(&self, resource: &str) -> Result<Vec<Version>, String> {
-        versions(&self.host, self.tree(resource)?)
-    }
-
     /// The published root `resource`.
     fn tree(&self, resource: &str) -> Result<&ResourceSpec, String> {
         self.publications
@@ -1003,6 +933,91 @@ impl ResourceService {
             .find(|tree| tree.id.as_str() == resource)
             .map(|tree| &**tree)
             .ok_or_else(|| format!("{resource} keeps no history here"))
+    }
+}
+
+/// Carry out the history verb `edit` on the published resources `trees`, which `host` reads, as
+/// `by`'s: an invocation taken back by the store's undo, the last steps written there taken back
+/// or brought back, or a restore or checkpoint of them. What the verb did, as its caller is
+/// answered. What an app's window and the session's service both answer the edit verb with.
+///
+/// # Errors
+/// The verb is not one it offers, the store refused it, or a step names nothing in `trees`.
+pub fn edit(
+    host: &Host,
+    trees: &[&ResourceSpec],
+    edit: &HistoryEdit,
+    by: &tilolang_tilo::runtime::Actor,
+) -> Result<Json, String> {
+    let store = host.store();
+    let failed = |error: tilolang_runtime::store::StoreError| error.to_string();
+    match edit {
+        HistoryEdit::Undo {
+            invocation: Some(invocation),
+            by: None,
+            to: None,
+            step: None,
+            ..
+        } => {
+            store.undo(invocation, Some(by)).map_err(failed)?;
+            Ok(serde_json::json!({ "undone": [invocation] }))
+        }
+        HistoryEdit::Undo {
+            step: Some(step),
+            invocation: None,
+            by: None,
+            to: None,
+            ..
+        } => {
+            // A change the window names is the step of its version, which is the invocation
+            // that wrote it; a run group is the invocation itself, which the store takes back.
+            let resolved = trees
+                .iter()
+                .map(|tree| versions(host, tree))
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .flatten()
+                .find(|version| !step.is_empty() && version.change.starts_with(step.as_str()))
+                .and_then(|version| version.gesture);
+            let invocation = match resolved {
+                Some(invocation) => invocation,
+                None => step.clone(),
+            };
+            store.undo(&invocation, Some(by)).map_err(failed)?;
+            Ok(serde_json::json!({ "undone": [invocation] }))
+        }
+        HistoryEdit::Undo {
+            steps,
+            invocation: None,
+            by: None,
+            to: None,
+            step: None,
+            chosen: None,
+        } => {
+            // The last steps read from the record's log, not from a list this instance kept:
+            // the store may have been opened for the call that asked.
+            let undone = store
+                .undo_steps(steps.unwrap_or(1), Some(by))
+                .map_err(failed)?;
+            Ok(serde_json::json!({ "undone": undone }))
+        }
+        HistoryEdit::Redo { steps, undos: None } => {
+            let redone = store
+                .redo_steps(steps.unwrap_or(1), Some(by))
+                .map_err(failed)?;
+            Ok(serde_json::json!({ "redone": redone }))
+        }
+        HistoryEdit::Redo { undos: Some(_), .. } => {
+            Err("this app brings back whole invocations".to_owned())
+        }
+        HistoryEdit::Undo { .. } => Err(
+            "undo takes an invocation or a step from history, or how many of your last steps"
+                .to_owned(),
+        ),
+        HistoryEdit::Restore { .. }
+        | HistoryEdit::RestoreReviewed { .. }
+        | HistoryEdit::Checkpoint { .. }
+        | HistoryEdit::Name { .. } => version_edit(host, trees, edit, by),
     }
 }
 

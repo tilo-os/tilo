@@ -1,7 +1,7 @@
 //! `tilo-doc`: the private document engine behind the rich-text and workbook
-//! resources. Apps do not depend on this crate; the public write path is
-//! `tilo_document::RichTextAction`, and `DocMut` exists only so that resource's
-//! `Action::apply` can mutate storage. Both resources are versioned: every edit is
+//! resources. Apps do not depend on this crate; rich text is the runtime's
+//! `tilolang_runtime::rich::RichValue`, and `DocMut` exists only so that value's
+//! field write can mutate storage. Both resources are versioned: every edit is
 //! a change on a CRDT history that merges concurrent edits and replays
 //! deterministically, read back as a plain snapshot and compared with structural
 //! diffs. Binary inputs are referenced by content address and live in the
@@ -48,8 +48,8 @@ pub use diff::{
 pub use document::{DocError, Document, MarkSpan, author_runs};
 #[cfg(feature = "model")]
 pub use export::{ActiveChange, InlineBoundary, InlinePlan, InlinePoint, InlineRun, RangeBoundary};
-/// Private mutation handle for resource `Action::apply` implementations in
-/// `tilo-document`. Not an application API — use `tilo_document::RichTextAction`.
+/// Private mutation handle for the runtime's rich text field write. Not an
+/// application API — use `tilolang_runtime::rich::RichValue`.
 #[cfg(feature = "model")]
 #[doc(hidden)]
 pub use model::DocMut;

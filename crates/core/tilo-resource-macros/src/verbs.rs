@@ -433,17 +433,9 @@ fn by_app_conflict(options: &ActionOptions) -> Option<&'static str> {
 #[cfg(test)]
 mod tests;
 
-/// `text` where the build publishes it, and nothing where the crate is built
-/// into a model module: a device applying an action reads no words, so an
-/// app's module carries none of what a surface says about one.
+/// `text` as the build publishes it: a string literal a surface carries.
 fn declared_text(text: &str) -> Tokens {
-    quote! {{
-        #[cfg(tilo_model_guest)]
-        const TEXT: &::core::primitive::str = "";
-        #[cfg(not(tilo_model_guest))]
-        const TEXT: &::core::primitive::str = #text;
-        TEXT
-    }}
+    quote! {#text}
 }
 
 /// `#[param("description", name = "public", example = expr)]`, each part

@@ -66,9 +66,9 @@ thiserror.workspace = true
 toml.workspace = true
 reqwest = { workspace = true, features = ["blocking", "json"] }
 tilo-net = { path = "../../platform/tilo-net", features = ["blocking"] }
-# The model runtime an app's model module links against, taken out of the
-# runtime package the registry offers: the bundle's signed manifest vouches
-# for its files, and the registry serves only the payload blobs it needs.
+# The runtime package the registry offers, read for what an app's package
+# carries of it: the bundle's signed manifest vouches for its files, and the
+# registry serves only the payload blobs it needs.
 runtime-bundle = { package = "tilo-runtime-bundle", path = "../../core/runtime-bundle" }
 app-registry = { package = "tilo-app-registry", path = "../../core/app-registry" }
 

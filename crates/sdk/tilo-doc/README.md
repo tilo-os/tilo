@@ -14,11 +14,11 @@ values.
 Binary inputs are referenced by content address and live in the caller's `tilo_content` store,
 and file formats (Markdown, DOCX, ODT, RTF, EPUB, HTML, PDF) are `tilo-doc-codecs`' work.
 
-Apps normally edit a document through the typed actions of the rich-text resource,
-`tilo-document`, which wraps this crate, so permissions, history and undo apply as they do to
-any other resource. Depend on `tilo-doc` directly for a document editor, an importer or
-exporter, or code that reads and compares snapshots. The `DocMut` handle this crate exports is
-for that resource's `Action::apply` and is not an application API.
+Apps edit a document through the runtime's rich text (`tilolang_runtime::rich`), which wraps
+this crate as a record's field, so permissions, history and undo apply as they do to any other
+resource. Depend on `tilo-doc` directly for a document editor, an importer or exporter, or code
+that reads and compares snapshots. The `DocMut` handle this crate exports is for the runtime's
+field write and is not an application API.
 
 ## Use it
 

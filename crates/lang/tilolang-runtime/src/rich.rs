@@ -248,6 +248,15 @@ impl RichValue {
             .map_err(|why| format!("this text is not an HTML document: {why}"))
     }
 
+    /// The markdown this text writes back as the same text (`RichText.from_markdown`'s
+    /// other side): what a record's reader gets, so text an agent writes reads back as it was
+    /// written.
+    #[must_use]
+    pub fn markdown(&self) -> String {
+        let markdown = tilo_doc_codecs::rich::markdown_of_blocks(&self.blocks);
+        markdown.trim_end_matches('\n').to_owned()
+    }
+
     /// `RichText("…")`: the text, a paragraph per line, unformatted.
     #[must_use]
     pub fn from_text(text: &str) -> Self {
@@ -1131,6 +1140,71 @@ pub fn read_under(doc: &AutoCommit, obj: &ObjId) -> RichValue {
             styles: Some(tilo_doc::model::all_styles(doc, &c)).filter(|t| !t.is_empty()),
         },
         Err(_) => RichValue::default(),
+    }
+}
+
+/// Rich text as a field of a record: `pub body: RichText` stores the body under the field and
+/// reads it back as a value, its edits at the field's path.
+impl tilo_resource::Settable for RichValue {}
+
+impl tilo_resource::Model for RichValue {
+    tilo_resource::leaf_paths!();
+    tilo_resource::__own_table!(RichValue);
+
+    fn field_type(_: &mut tilo_resource::TypeSet) -> tilo_resource::FieldType {
+        tilo_resource::FieldType::RichText
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::Value::String(self.markdown())
+    }
+
+    fn from_json(value: &serde_json::Value) -> Result<Self, tilo_resource::ModelError> {
+        match value {
+            serde_json::Value::String(markdown) => {
+                Self::from_markdown(markdown).map_err(tilo_resource::ModelError::invalid)
+            }
+            serde_json::Value::Null => Ok(Self::default()),
+            _ => Err(tilo_resource::ModelError::shape("rich text as markdown")),
+        }
+    }
+
+    fn load(
+        doc: &tilo_resource::Doc,
+        value: &automerge::Value<'_>,
+        id: &ObjId,
+    ) -> Result<Self, tilo_resource::ModelError> {
+        if !matches!(value, automerge::Value::Object(ObjType::Map)) {
+            return Err(tilo_resource::ModelError::shape("rich text"));
+        }
+        Ok(read_under(doc, id))
+    }
+
+    fn missing() -> Result<Self, tilo_resource::ModelError> {
+        Ok(Self::default())
+    }
+
+    /// Every paragraph's words, for search and a record's own text.
+    fn collect_text(&self, out: &mut Vec<String>) {
+        out.extend(self.blocks.iter().map(|block| block.text.clone()));
+    }
+
+    /// The schema, made with the map holding the value: the body is written into it when the
+    /// value is stored, rather than under a map inserted on its own.
+    fn fresh(&self, _: automerge::TextEncoding) -> tilo_resource::Fresh {
+        tilo_resource::Fresh::Made(tilo_doc::model::schema())
+    }
+
+    fn store(
+        &self,
+        doc: &mut tilo_resource::Doc,
+        at: tilo_resource::Slot<'_>,
+    ) -> Result<(), tilo_resource::ModelError> {
+        let obj = match at.current(doc)? {
+            Some((automerge::Value::Object(ObjType::Map), obj)) => obj,
+            _ => at.make(doc, &tilo_doc::model::schema())?,
+        };
+        store_under(doc, &obj, self).map_err(tilo_resource::ModelError::invalid)
     }
 }
 

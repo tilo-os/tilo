@@ -32,8 +32,8 @@ pub enum MergeKind {
     Counter,
     /// Splices merge.
     Text,
-    /// Rich text (`RichText`): tilo-doc's rich text under the field, edited through
-    /// `RichTextAction`s, so splices and marks merge.
+    /// Rich text (`RichText`): tilo-doc's rich text under the field, written as splices and
+    /// marks, so concurrent edits merge.
     RichText,
     /// Per element.
     Set,

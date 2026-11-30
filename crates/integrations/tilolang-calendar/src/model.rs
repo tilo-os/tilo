@@ -13,9 +13,9 @@
 use std::collections::BTreeMap;
 
 use jiff::civil::{Date, DateTime, Time, Weekday};
-use tilo_document::RichText;
 use tilo_recurrence::Rule;
 use tilo_resource::{self, Identified, Keyed, Model, Outbox, Refusal, Set};
+use tilolang_runtime::rich::RichValue;
 use uuid::Uuid;
 
 pub use tilo_recurrence::Repeat as Recurrence;
@@ -787,7 +787,7 @@ pub struct Calendar {
     /// The tasks
     pub tasks: Keyed<Task>,
     /// Each event's and task's notes, under its id
-    pub notes: BTreeMap<String, RichText>,
+    pub notes: BTreeMap<String, RichValue>,
     /// What each remote item's server last confirmed, under the item's id
     #[model(readonly)]
     pub remote: BTreeMap<String, RemoteCopy>,
@@ -824,7 +824,7 @@ impl Calendar {
     pub fn notes_text(&self, id: Id) -> String {
         self.notes
             .get(&id.to_string())
-            .map(RichText::text)
+            .map(RichValue::written_text)
             .unwrap_or_default()
     }
 
