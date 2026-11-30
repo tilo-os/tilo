@@ -1553,23 +1553,38 @@ impl Widget for Toolbar {
             let _ = tree.mark_dirty(node);
         }
         // The row gives way along its own axis (into the More menu), never
-        // across it: in a column a toolbar keeps its full height.
+        // across it: in a column a toolbar keeps its full height. Along it,
+        // it gives way down to the More button and no further, so the last
+        // command a person reaches keeps a whole target.
         let Ok(mut style) = tree.style(node).cloned() else {
             return;
         };
         if style.position == taffy::Position::Absolute {
             return;
         }
-        let cross = match self.orientation {
-            Orientation::Horizontal => &mut style.min_size.height,
-            Orientation::Vertical => &mut style.min_size.width,
+        let (along, across) = match self.orientation {
+            Orientation::Horizontal => (
+                self.intrinsic.width.min(self.chip_extent.width),
+                self.intrinsic.height,
+            ),
+            Orientation::Vertical => (
+                self.intrinsic.height.min(self.chip_extent.height),
+                self.intrinsic.width,
+            ),
         };
-        let want = Dimension::length(match self.orientation {
-            Orientation::Horizontal => self.intrinsic.height.ceil(),
-            Orientation::Vertical => self.intrinsic.width.ceil(),
-        });
-        if *cross != want {
-            *cross = want;
+        let want = taffy::Size {
+            width: Dimension::length(along.ceil()),
+            height: Dimension::length(across.ceil()),
+        };
+        let want = match self.orientation {
+            Orientation::Horizontal => want,
+            Orientation::Vertical => taffy::Size {
+                width: want.height,
+                height: want.width,
+            },
+        };
+        if style.min_size != want {
+            style.min_size = want;
             let _ = tree.set_style(node, style);
         }
     }

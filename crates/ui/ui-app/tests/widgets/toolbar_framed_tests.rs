@@ -137,3 +137,49 @@ fn a_toolbar_with_a_control_under_a_page_keeps_its_row() {
         "the command after it stays in the row"
     );
 }
+
+/// Whatever holds a toolbar gives it less room than its commands: they fold into More, and the
+/// toolbar gives way no further, so on a touchscreen More keeps a finger's whole target.
+#[test]
+fn a_squeezed_toolbar_keeps_a_fingers_more_button() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let finger = f64::from(InteractionEnvironment::TOUCH.minimum_target());
+    for room in [40, 100] {
+        let toolbar = Toolbar::new(Orientation::Horizontal)
+            .push_icon(Icon::Pencil, "Hand to agent", || {})
+            .push_icon(Icon::Pin, "Pin", || {})
+            .push_icon(Icon::Bell, "Remind me", || {});
+        let row = tilo_ui_app::widget::Row::new().push(Box::new(toolbar));
+        let mut harness = Driver::new(tilo_ui_app::State::new(), Box::new(row), (room, 120));
+        harness.set_interaction_environment(InteractionEnvironment::TOUCH);
+        harness.relayout();
+        let inspection = harness.inspection();
+        let toolbar = inspection
+            .root
+            .nodes()
+            .into_iter()
+            .find(|node| node.widget == "Toolbar")
+            .expect("the toolbar stands in the row");
+        let targets: Vec<_> = toolbar
+            .semantics
+            .iter()
+            .flat_map(|said| said.children.iter())
+            .filter_map(|part| {
+                part.bounds
+                    .map(|bounds| (part.name.clone(), bounds.to_rect()))
+            })
+            .collect();
+        assert!(
+            targets
+                .iter()
+                .any(|(name, _)| name.as_deref() == Some("More commands")),
+            "{room}: what has no room folds into More: {targets:?}"
+        );
+        assert!(
+            targets
+                .iter()
+                .all(|(_, rect)| rect.width() >= finger - 0.5 && rect.height() >= finger - 0.5),
+            "{room}: each command in reach takes a finger's target: {targets:?}"
+        );
+    }
+}
