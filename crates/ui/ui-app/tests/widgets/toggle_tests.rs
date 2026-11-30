@@ -63,12 +63,12 @@ fn a_vertical_swipe_on_a_knob_scrolls_and_a_horizontal_one_drags_it() {
     // to handle each report: a swipe's throw is read from those times,
     // and a loaded host must not turn it into a slow drag.
     let finger = |frame: &mut tilo_ui_app::app::driver::Driver,
-                  start: tilo_process_services::time::Instant,
+                  start: tilo_ui_app::time::Instant,
                   reports: &[(u64, winit::event::TouchPhase, f64, f64)]| {
         let mut at = start;
         for &(id, phase, x, y) in reports {
-            tilo_process_services::time::testing::with_monotonic_time(at, || frame.touch(id, phase, x, y));
-            at += tilo_process_services::time::Duration::from_millis(8);
+            tilo_ui_app::time::testing::with_monotonic_time(at, || frame.touch(id, phase, x, y));
+            at += tilo_ui_app::time::Duration::from_millis(8);
         }
         at
     };
@@ -78,12 +78,12 @@ fn a_vertical_swipe_on_a_knob_scrolls_and_a_horizontal_one_drags_it() {
         swipe.push((1, Moved, at.x + 2.0, at.y - 10.0 * f64::from(step)));
     }
     swipe.push((1, Ended, at.x + 2.0, at.y - 60.0));
-    let _ = finger(&mut frame, tilo_process_services::time::now(), &swipe);
+    let _ = finger(&mut frame, tilo_ui_app::time::now(), &swipe);
     assert!(offset(&frame) > 0.0, "the page scrolled");
     assert!(!states[1].get(), "the switch is untouched");
     assert!(states.iter().all(|state| !state.get()));
 
-    assert!(frame.settle_for_capture(tilo_process_services::time::Duration::from_secs(5)));
+    assert!(frame.settle_for_capture(tilo_ui_app::time::Duration::from_secs(5)));
     let scrolled = offset(&frame);
     let at = knob(&frame, 6);
     assert!(at.y > 0.0 && at.y < 300.0, "on screen: {at:?}");
@@ -92,7 +92,7 @@ fn a_vertical_swipe_on_a_knob_scrolls_and_a_horizontal_one_drags_it() {
         drag.push((2, Moved, at.x + 5.0 * f64::from(step), at.y + 1.0));
     }
     drag.push((2, Ended, at.x + 25.0, at.y + 1.0));
-    let next = finger(&mut frame, tilo_process_services::time::now(), &drag);
+    let next = finger(&mut frame, tilo_ui_app::time::now(), &drag);
     assert!(states[6].get(), "dragged on");
     assert_eq!(states.iter().filter(|state| state.get()).count(), 1);
     assert_eq!(offset(&frame), scrolled, "a drag across does not scroll");

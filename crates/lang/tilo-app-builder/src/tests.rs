@@ -1607,6 +1607,10 @@ fn the_dev_loop_watches_rebuilds_and_restarts_only_on_real_edits() {
             &changed("assets/new-directory"),
             &roots
         ));
+        assert!(
+            !event_requires_restart(&changed("ui/main.json"), &roots),
+            "serialized screens hot-reload without a process restart"
+        );
         assert!(!event_requires_restart(
             &changed("target/debug/demo"),
             &roots
@@ -2115,7 +2119,7 @@ fn a_capability_the_code_uses_must_be_declared_before_a_build() {
     let app = root.path().join("locator");
     write_fixture_app(&app);
     let mut lib = std::fs::read_to_string(app.join("src/lib.rs")).unwrap();
-    lib.push_str("\npub fn locate() { let _ = tilo_process_services::location::request_location(); }\n");
+    lib.push_str("\npub fn locate() { let _ = ui::location::request_location(); }\n");
     std::fs::write(app.join("src/lib.rs"), lib).unwrap();
     let project = |app: &Path| targets::Project {
         app_dir: app.to_path_buf(),

@@ -99,6 +99,7 @@ pub use tilo_ui_model::COMPONENTS;
 /// The toolkit's controls and widgets, and with the model layer the widgets that host an app.
 pub mod widget {
     pub use tilo_ui::widget::*;
+    pub use tilo_ui_base::widget::*;
     pub use tilo_ui_chrome::widget::*;
     pub use tilo_ui_controls::widget::*;
     /// The widgets' test-only internals, the toolkit's and the controls'.

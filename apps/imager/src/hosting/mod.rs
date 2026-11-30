@@ -117,7 +117,7 @@ struct Finished<W: Window> {
 
 struct Shared<W: Window> {
     store: Store,
-    wake: tilo_process_services::wake::WakeHandle,
+    wake: ui::WakeHandle,
     presses: Presses<W::Effect>,
     finished: Arc<Mutex<Vec<Finished<W>>>>,
     waiting: RefCell<BTreeMap<u64, Reply>>,
@@ -138,7 +138,7 @@ impl<W: Window> Clone for Port<W> {
 
 impl<W: Window> Port<W> {
     /// A port on `store`, whose workers wake the window through `wake`.
-    pub(crate) fn new(store: Store, wake: tilo_process_services::wake::WakeHandle) -> Self {
+    pub(crate) fn new(store: Store, wake: ui::WakeHandle) -> Self {
         Self(Rc::new(Shared {
             store,
             wake,
@@ -153,7 +153,7 @@ impl<W: Window> Port<W> {
 
     /// A port for a window nobody runs: a shot's, a test's.
     pub(crate) fn detached() -> Self {
-        Self::new(Store::in_memory(), tilo_process_services::wake::WakeHandle::new())
+        Self::new(Store::in_memory(), ui::WakeHandle::new())
     }
 
     pub(crate) fn store(&self) -> &Store {
@@ -164,7 +164,7 @@ impl<W: Window> Port<W> {
         self.0.presses.clone()
     }
 
-    pub(crate) fn wake(&self) -> tilo_process_services::wake::WakeHandle {
+    pub(crate) fn wake(&self) -> ui::WakeHandle {
         self.0.wake.clone()
     }
 

@@ -881,7 +881,7 @@ fn parse_locale_registry(source: &str) -> Result<Vec<String>> {
             }
             _ => None,
         })
-        .context("the locale registry declares no `ui::embedded_catalog!`")?;
+        .context("the locale registry declares no `tilo_ui_base::embedded_catalog!`")?;
     let mut literals = Vec::new();
     string_literals(declaration, &mut literals);
     let mut locales: Vec<String> = Vec::new();
@@ -923,7 +923,7 @@ pub(crate) fn catalog_message_ids(contract: &FluentCatalogContract) -> Vec<Strin
 #[cfg(test)]
 fn catalog_declaration(locales: &[String]) -> String {
     format!(
-        "ui::embedded_catalog!(pub static CATALOG, [{}]);",
+        "tilo_ui_base::embedded_catalog!(pub static CATALOG, [{}]);",
         locales
             .iter()
             .map(|locale| format!("{locale:?}"))
