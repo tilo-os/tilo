@@ -164,3 +164,85 @@ fn a_files_tree_names_its_files_and_the_versions_kept() {
         assert_eq!(content_of(FILES, &doc.save()).unwrap(), [kept]);
     }
 }
+
+/// A record that reads as naming less than it named before does not stop a push: content still
+/// going to the host was never kept there, so there is no hold to release, and taking it off
+/// the pushes would leave the only copy here. Content the host keeps, and no record names any
+/// more, is released; content another record still names, or that is still going, is not.
+#[test]
+fn a_push_still_going_is_not_released_by_a_record_that_names_it_no_more() {
+    let workspace = "00000000-0000-4000-8000-000000000001";
+    let going_hash = "a1".repeat(32);
+    let kept_hash = "b2".repeat(32);
+    let also_named = "c3".repeat(32);
+    let key = (workspace.to_owned(), PHOTOS.to_owned(), "record".to_owned());
+    // The write landed: this record names none of it now.
+    let mut named = BTreeMap::from([(key, BTreeSet::new())]);
+    let going = BTreeMap::from([(
+        going_hash.clone(),
+        Going {
+            app: PHOTOS.to_owned(),
+            host: [0; 32],
+            pushed_ms: 0,
+        },
+    )]);
+    let before = BTreeSet::from([going_hash.clone(), kept_hash.clone()]);
+    let (held, released) =
+        released_content(&named, Some(&going), workspace, &before, &BTreeSet::new());
+    assert_eq!(
+        released,
+        vec![kept_hash.clone()],
+        "a push still going is not released; what the host keeps and this record dropped is"
+    );
+    assert_eq!(
+        held,
+        BTreeSet::from([going_hash.clone()]),
+        "the record keeps the still-going content named until it is kept and can be released"
+    );
+    // Another record of the same app still names it: neither is released.
+    named.insert(
+        (workspace.to_owned(), PHOTOS.to_owned(), "other".to_owned()),
+        BTreeSet::from([kept_hash]),
+    );
+    let (held, released) =
+        released_content(&named, Some(&going), workspace, &before, &BTreeSet::new());
+    assert!(
+        released.is_empty(),
+        "content another record names is not released"
+    );
+    assert_eq!(
+        held,
+        BTreeSet::from([going_hash]),
+        "the other record keeps it named"
+    );
+    // Nothing going: what the record dropped is released.
+    let (held, released) = released_content(
+        &named,
+        None,
+        workspace,
+        &BTreeSet::from([also_named.clone()]),
+        &BTreeSet::new(),
+    );
+    assert_eq!(
+        released,
+        vec![also_named],
+        "with no push going, a record's dropped content is released"
+    );
+    assert!(held.is_empty(), "and its record names nothing");
+}
+
+/// A Files tree record is one part of a chunked tree: its read names the nodes that part holds
+/// and not the tree's others, so a write of it cannot say what the tree names no more. Releasing
+/// from it deletes content the tree still names; only a record read whole may release.
+#[test]
+fn only_a_record_read_whole_releases_its_content() {
+    #[cfg(feature = "files")]
+    assert!(
+        !releases_content(tilo_app_id::apps::FILE_EXPLORER),
+        "a part of the Files tree releases nothing"
+    );
+    assert!(
+        releases_content(PHOTOS),
+        "a resource record, read whole, releases what it names no more"
+    );
+}

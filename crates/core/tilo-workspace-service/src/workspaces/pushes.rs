@@ -535,11 +535,12 @@ impl Workspaces {
     }
 
     /// This device's own write reached `app`'s `record` of `workspace`: the
-    /// content the record named and names no more, and that no other record
-    /// this device wrote names, is released at the host. Only an app this
-    /// device pushed content of is read, and a record once at a time: the
-    /// writes that land while it is read are looked at together after, so a
-    /// record taking thousands of writes is not read whole for each.
+    /// content the record named and names no more, that the host keeps, and
+    /// that no other record this device wrote names, is released at the host,
+    /// as [`released_content`] decides. Only an app this device pushed content
+    /// of is read, and a record once at a time: the writes that land while it
+    /// is read are looked at together after, so a record taking thousands of
+    /// writes is not read whole for each.
     pub(super) fn own_write_landed(&self, workspace: &str, app: &str, record: &str) {
         // A write may run on a thread that is no runtime's: the read goes on the service's
         // writes thread where its embedder named one, and is skipped otherwise, where nothing
@@ -593,6 +594,13 @@ impl Workspaces {
         let Some(id) = WorkspaceId::parse(workspace) else {
             return;
         };
+        // A Files tree record is one part of a chunked tree: a read of it names the files that
+        // part holds and not the tree's other parts, so it cannot say that content another part
+        // names is named no more. Releasing on that read deletes content the tree still names.
+        // Files content is let go of with the tree read whole, not from one of its parts.
+        if !releases_content(app) {
+            return;
+        }
         let Ok(Some(bytes)) = self.resource_document(workspace, app, record).await else {
             return;
         };
@@ -603,24 +611,19 @@ impl Workspaces {
         let released: Vec<String> = {
             let mut state = self.inner.content.pushes.state.lock_recover();
             let key = (workspace.to_owned(), app.to_owned(), record.to_owned());
-            let Some(before) = state.named.insert(key, names.clone()) else {
+            let Some(before) = state.named.remove(&key) else {
+                // Its first read here: nothing was named before, so nothing is let go of.
+                state.named.insert(key, names);
                 return;
             };
-            let dropped: Vec<String> = before
-                .difference(&names)
-                .filter(|hash| {
-                    !state
-                        .named
-                        .iter()
-                        .any(|((held, ..), named)| held == workspace && named.contains(*hash))
-                })
-                .cloned()
-                .collect();
-            if let Some(going) = state.going.get_mut(workspace) {
-                for hash in &dropped {
-                    going.remove(hash);
-                }
-            }
+            let (held, dropped) = released_content(
+                &state.named,
+                state.going.get(workspace),
+                workspace,
+                &before,
+                &names,
+            );
+            state.named.insert(key, held);
             drop(state);
             dropped
         };
@@ -714,6 +717,49 @@ pub fn content_of(app: &str, document: &[u8]) -> Result<Vec<String>, String> {
     #[cfg(not(feature = "files"))]
     let _ = app;
     Ok(named.into_iter().collect())
+}
+
+/// Whether a write of `app`'s record can tell what content the record names no more, and so
+/// let go of it: true for a record read whole, false for one part of a chunked tree, whose read
+/// names the nodes that part holds and not the tree's others.
+fn releases_content(app: &str) -> bool {
+    #[cfg(feature = "files")]
+    if app == tilo_app_id::apps::FILE_EXPLORER {
+        return false;
+    }
+    let _ = app;
+    true
+}
+
+/// What `before` named that `names` no longer does, and that this device may let go of now,
+/// with what its record names from now on: each dropped hash that was still going stays named
+/// by the record, so the write after it is kept can release it. Content still going to the host
+/// was never kept there: the host holds nothing to release, and taking it off the pushes would
+/// stop the only copy from reaching the host at all.
+///
+/// A record read that names less than the record named before — a part of a chunked tree read
+/// as the whole, or a record read at a revision the host has not all of — therefore cannot cut
+/// a push short.
+fn released_content(
+    records: &BTreeMap<(String, String, String), BTreeSet<String>>,
+    going: Option<&BTreeMap<String, Going>>,
+    workspace: &str,
+    before: &BTreeSet<String>,
+    now: &BTreeSet<String>,
+) -> (BTreeSet<String>, Vec<String>) {
+    let mut held = now.clone();
+    let mut released = Vec::new();
+    for hash in before.difference(now) {
+        if going.is_some_and(|going| going.contains_key(hash)) {
+            held.insert(hash.clone());
+        } else if !records
+            .iter()
+            .any(|((held, ..), named)| held == workspace && named.contains(hash))
+        {
+            released.push(hash.clone());
+        }
+    }
+    (held, released)
 }
 
 /// Add the content every value under `obj` of `doc` names by reference to
