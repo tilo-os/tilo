@@ -31,7 +31,7 @@ use tilo_desktop_model::Workspace;
 use tilo_desktop_policy::{MadeFor, Window};
 use tilo_session::app_tabs::ServiceLinks;
 use tilo_session::apps::Apps;
-use tilo_session::{AppActions, Launches, Options, Session};
+use tilo_session::{AppActions, AppSocket, Launches, Options, Session};
 use tilo_test_env::SpawnUnderEnvLock as _;
 use ui::floating_surface::{
     FLOATING_SURFACE_PROTOCOL_VERSION, FloatingSurfaceClientMessage, FloatingSurfaceHostMessage,
@@ -228,7 +228,8 @@ fn session(apps: Rc<Apps>) -> Session {
 
 /// A headless session whose shell the tests open windows on, its apps started through `apps`, and
 /// the launches it records to `launches`: the connections its windows' shell-ui sockets are made
-/// on.
+/// on. It serves its app wire where a launcher hands apps the session's services, which is the
+/// collaboration socket each test binds ([`collaboration_socket`]).
 fn session_on(apps: Rc<Apps>, launches: Arc<Launches>) -> Session {
     crate::common::headless(Options {
         person: PERSON.to_owned(),
@@ -236,6 +237,7 @@ fn session_on(apps: Rc<Apps>, launches: Arc<Launches>) -> Session {
         apps: Some(Rc::clone(&apps) as Rc<dyn AppActions>),
         launch: Some(apps),
         launches,
+        app_socket: AppSocket::Launcher,
         ..Options::default()
     })
 }
