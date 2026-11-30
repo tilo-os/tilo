@@ -288,9 +288,17 @@ fn place_header(
     } else {
         0.0
     };
+    // The row's menu keeps its room beside the primary: where the two cannot stand together, the
+    // primary takes the line under the row rather than standing under the menu's own button. A
+    // row whose menu leaves for that line with the view switch charges the primary nothing for it.
+    let menu_beside = if tabs_line || more_control.is_none() {
+        0.0
+    } else {
+        gap + more_w
+    };
     let primary_line = !inputs.actions_listed
         && main_action.is_some_and(|main| {
-            full.get(main).copied().unwrap_or(0.0) + controls_width > avail + 0.5
+            full.get(main).copied().unwrap_or(0.0) + controls_width + menu_beside > avail + 0.5
         });
     fit.primary_line = primary_line;
     // The row's menu stands beside the primary where the two fit the row together; else it
@@ -883,7 +891,9 @@ fn forced_row_floor(
 /// that cannot fold what it holds (a window's mark, a view switch), at the narrow width each
 /// takes. `controls` is each control's index, the width it asks (its narrow form where it has
 /// one) and whether it folds its own commands (a strip the app hosts, a toolbar). The primary
-/// keeps its words; the controls share the room the row has left beside its overflow button.
+/// keeps its words; beside it the controls stand in the row's order, each at the least width it
+/// asked for. A control the row has no room for is not squeezed: it waits in the row's menu,
+/// which runs it, and the controls after it wait there too.
 fn short_row_keeps(
     primary: Option<(usize, f64)>,
     controls: &[(usize, f64, bool)],
@@ -892,41 +902,53 @@ fn short_row_keeps(
     gap: f64,
 ) -> Vec<(usize, f64)> {
     let mut kept: Vec<(usize, f64)> = Vec::new();
-    let mut primary_index = None;
-    let mut primary_width = 0.0;
     if let Some((index, width)) = primary.filter(|(_, width)| *width > 0.0) {
         kept.push((index, width));
-        primary_index = Some(index);
-        primary_width = width;
     }
+    // The row's menu keeps its room whether or not an action of this row waits in it: the menu
+    // stands for the row's own, and one more action in it costs nothing more.
+    let reserved = if more_w > 0.0 { gap + more_w } else { 0.0 };
+    let mut total = kept.iter().map(|(_, width)| *width).sum::<f64>();
+    let mut closed = false;
     for (index, width, folds_itself) in controls {
-        if *folds_itself || *width <= 0.0 || kept.iter().any(|(held, _)| held == index) {
+        if closed || *folds_itself || *width <= 0.0 || kept.iter().any(|(held, _)| held == index) {
+            continue;
+        }
+        let next = total + gap + *width + reserved;
+        if next > avail + 0.5 {
+            // The row stops showing here: this control and those after it wait in the menu.
+            closed = true;
             continue;
         }
         kept.push((*index, *width));
+        total += gap + *width;
     }
     kept.sort_unstable_by_key(|(index, _)| *index);
-    let spaces = kept.len().saturating_sub(1) + usize::from(!kept.is_empty());
-    let room = (avail - more_w - gap * f64_of_usize(spaces) - primary_width).max(1.0);
-    let wanted: f64 = kept
-        .iter()
-        .filter(|(index, _)| Some(*index) != primary_index)
-        .map(|(_, width)| *width)
-        .sum();
-    if wanted > room {
-        for (index, width) in &mut kept {
-            if Some(*index) == primary_index {
-                continue;
-            }
-            *width = (*width * room / wanted).max(1.0);
-        }
-    }
     kept
 }
 
 #[cfg(test)]
 mod tests {
     use super::{forced_row_floor, short_row_keeps};
+
+    /// A control the row cannot hold waits in the row's menu rather than shrinking: the primary
+    /// keeps its words, every control beside it stands at the narrow width it asked for, and the
+    /// first that does not fit leaves the row for the menu with those after it.
+    #[test]
+    fn a_control_too_wide_for_the_row_waits_in_its_menu_unshrunk() {
+        // The primary's 90, gaps of 8, a picker's 62, a mark's 48 and the row's menu's 48.
+        let controls = [(1, 62.0, false), (2, 48.0, false)];
+        assert_eq!(
+            short_row_keeps(Some((0, 90.0)), &controls, 272.0, 48.0, 8.0),
+            [(0, 90.0), (1, 62.0), (2, 48.0)],
+            "a row with the room stands it all"
+        );
+        assert_eq!(
+            short_row_keeps(Some((0, 90.0)), &controls, 271.0, 48.0, 8.0),
+            [(0, 90.0), (1, 62.0)],
+            "the mark waits in the menu whole, never squeezed under its 48"
+        );
+    }
 
     /// A row that stands all its actions leaves the title the room the overflow button would
     /// have taken; one that leaves an action waiting keeps that button's room.

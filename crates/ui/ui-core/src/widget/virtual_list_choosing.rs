@@ -15,6 +15,11 @@ impl VirtualRows {
         if self.reading {
             return;
         }
+        if choosing == Choosing::ByHand {
+            // The person chose a row: a narrow window brings what it shows in front of the
+            // list. The keyboard walking the rows is not a choice: the list keeps its screen.
+            self.navigated = true;
+        }
         let model = &*self.model;
         crate::widget::rows::choose(
             &mut self.selection,

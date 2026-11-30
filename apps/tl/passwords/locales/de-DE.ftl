@@ -18,9 +18,10 @@ d-ildzcyo2 = Titel
 d-ujkdowq4 = Art
 
 d-tpqopgvl = Benutzername
-    .doc = Was ein älteres Passwörter in diesem Datensatz hielt, bevor seine Geheimnisse in den Tresor zogen.
+    .doc = Wer sich anmeldet, wie die App es listet: ein Benutzername ist kein Geheimnis, daher nennt und ändert die Seite ihn, ohne den Tresor um eine Freigabe zu bitten. Der Tresor behält, womit sich angemeldet wird; dies ist die Kopie, die die Seite zeigt.
 
 d-txdg33mm = Passwort
+    .doc = Was ein älteres Passwörter in diesem Datensatz hielt, bevor seine Geheimnisse in den Tresor zogen. Der Tresor übernimmt jedes einmal, und diese werden dabei geleert; nichts schreibt sie jetzt noch.
 
 d-fxvfkz3x = Notizen
 
@@ -338,7 +339,6 @@ d-bmtl4ylm = Tresorfenster
     .w-reveal = Zeigen
     .w-delete = „{ $title }“ löschen?
     .w-the-item-is-removed-from-the = Der Eintrag wird aus dem Tresor entfernt und kann nicht wiederhergestellt werden.
-    .w-not-set = Nicht gesetzt
     .w-hidden = Verborgen
     .w-write-the-note = Notiz schreiben
     .w-change-the = { $lower } ändern
@@ -360,7 +360,6 @@ d-tlswgjux = Eintragsfenster
     .w-remove-from-favorites = Aus Favoriten entfernen
     .w-add-to-favorites = Zu Favoriten hinzufügen
     .w-kind = Art
-    .w-not-set = Nicht gesetzt
     .w-hidden = Verborgen
     .w-tags = Schlagwörter
     .w-notes = Notizen

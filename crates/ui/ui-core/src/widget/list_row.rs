@@ -1195,6 +1195,11 @@ pub struct ListRow {
     note_line: Option<NoteLine>,
     band: Band,
     activation: Activation,
+    /// The list's action a press on the row runs, where the row is a destination of a list that
+    /// chooses (a press opens what the row stands for): the row is a control of the list's, so a
+    /// reader, an agent and a press by name reach it even where the view binds no event of its
+    /// own to the row.
+    list_action: Option<String>,
     check_binding: Option<tilo_ui_base::widget::binding::BoxedBinding<bool>>,
     check_action: Option<tilo_ui_base::widget::ActionEmitter<()>>,
     /// What the box edits, when the app binds it to a field and gives it no action of its own: the
@@ -1290,6 +1295,7 @@ impl ListRow {
             note_line: None,
             band: Band::new(),
             activation: Activation::new(id),
+            list_action: None,
             check_binding: None,
             check_action: None,
             check_identity: None,
@@ -2089,6 +2095,14 @@ impl ListRow {
         self.selected
     }
 
+    /// The action a press on this row runs, where the row stands for a destination of a list that
+    /// chooses: the list's own press for the row, so a person tapping it, a screen reader
+    /// activating it and an agent naming it are the one press. The row then publishes itself as
+    /// a control of the list, under its name.
+    pub fn set_list_action(&mut self, target: impl Into<String>) {
+        self.list_action = Some(target.into());
+    }
+
     fn reveal_actions(&self) -> bool {
         (self.selected && !self.environment.supports_hover()) || self.armed_action.is_some()
     }
@@ -2455,7 +2469,9 @@ impl ListRow {
     /// its box. A row that only shows something beside its own controls answers no press of
     /// its own, whatever those controls offer.
     fn presses_self(&self) -> bool {
-        self.activation.is_bound() || matches!(self.leading, Some(Leading::Checkbox { .. }))
+        self.activation.is_bound()
+            || self.list_action.is_some()
+            || matches!(self.leading, Some(Leading::Checkbox { .. }))
     }
 
     /// Whether the row is a choice: it stands beside a chooser, which a press anywhere on the
@@ -3555,9 +3571,10 @@ impl Widget for ListRow {
 
     fn accessibility(&self) -> Option<AccessNode> {
         let id = self.activation.id().to_owned();
+        let target = self.list_action.clone().unwrap_or_else(|| id.clone());
         let outer = self.outer();
         let mut node = self
-            .with_face(|face| face.accessibility(outer, id.clone()))
+            .with_face(|face| face.accessibility(outer, target.clone()))
             .with_semantic_key(self.activation.id());
         // A row a press on it does nothing to — a settings line showing its value beside a
         // control — is no control of its own: it is the line the setting is read on, named for

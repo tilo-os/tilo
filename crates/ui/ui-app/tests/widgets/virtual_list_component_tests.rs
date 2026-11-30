@@ -1446,3 +1446,86 @@ fn a_keyed_row_answers_whichever_way_it_is_drawn() {
         );
     }
 }
+
+/// What a narrow window reads of the list: the row a person chose, reported once, so the shell
+/// can bring what it opened in front of the list as a sidebar's destination is.
+fn navigation(list: &mut DescribedList) -> bool {
+    tilo_ui_base::widget::capability::capability_mut::<
+        dyn tilo_ui_app::widget::nav_list::NavigationSource,
+    >(list)
+    .expect("the list reports the rows a person chooses")
+    .take_navigation()
+}
+
+/// A row the person chooses is a destination: the list tells its shell that one was chosen, and
+/// only the shell's next ask hears it, so a window moved on once does not move again for it. The
+/// keyboard walking the rows chooses nothing a window opens: the list keeps the screen it is on.
+#[test]
+fn a_chosen_row_is_a_navigation_the_shell_reads_once() {
+    let mut column = DescribedList::from_props(
+        "column",
+        VirtualListProps {
+            selection_follows_focus: true,
+            in_column: true,
+            rows: given_rows(6),
+            ..VirtualListProps::default()
+        },
+    );
+    let (taffy, node) = {
+        let inner = column.list_mut().expect("the list stands");
+        lay_out_tree(inner, 400.0)
+    };
+    {
+        let inner = column.list_mut().expect("the list stands");
+        Widget::set_focus(inner, true);
+        let down = tilo_ui_base::synthetic_input::named_key(winit::keyboard::NamedKey::ArrowDown);
+        assert!(
+            tilo_ui_app::testing::Dispatch::new()
+                .layout(&taffy, node)
+                .send(inner, &down)
+                .handled,
+            "the keyboard walks the rows"
+        );
+    }
+    assert!(
+        !navigation(&mut column),
+        "the keyboard walking the rows is no choice a window moves on for"
+    );
+    press_row(&mut column, 1, winit::event::MouseButton::Left, 400.0);
+    assert!(
+        navigation(&mut column),
+        "choosing a row by hand is what a window moves on for"
+    );
+    assert!(
+        !navigation(&mut column),
+        "the choice is read once, and the list keeps its scroll afterwards"
+    );
+}
+
+/// A row of a list that chooses is a control of the list, under its name, with the list's own
+/// press for its key: a person, a screen reader and an agent reach the row the same way. A row
+/// standing on its own, with nothing to run, keeps being the line it is.
+#[test]
+fn a_row_of_a_choosing_list_is_a_control_of_the_list() {
+    let mut row = ListRow::new("row-1".to_owned(), "Fastmail");
+    let plain = Widget::accessibility(&row).expect("the row reads");
+    assert_eq!(
+        plain.role,
+        Role::Group,
+        "a row with nothing to run is the line it stands on"
+    );
+
+    row.set_list_action("key:row-1");
+    let node = Widget::accessibility(&row).expect("the row reads");
+    assert_eq!(
+        node.role,
+        Role::ListItem,
+        "a row a list chooses is a list item"
+    );
+    assert_eq!(node.name.as_deref(), Some("Fastmail"), "under its name");
+    assert_eq!(
+        node.action_target.as_deref(),
+        Some("key:row-1"),
+        "pressing it runs the list's own press for the row"
+    );
+}

@@ -36,9 +36,11 @@
 #   shots   `true` writes the window at each reported size as each stage leaves it, light and
 #           dark, to PNGs in its own directory (default: false: the verdict's frames alone)
 #   press   a control's words, pressed before each window is read at the first reported size,
+#   press   a control's words, pressed before each window is read at the first reported size,
 #           where the shots show it (default: none); a page holding the control below the window
 #           is scrolled to it first, as a person scrolls to what they press; name a size beside
-#           it to press elsewhere
+#           it to press elsewhere, and join labels with `;` to press one after another
+#           (`"Fastmail; Delete item"`), each where the last left the window
 #   dump    `true` prints every frame laid out at the reported sizes, not only the frames a
 #           finding came from (default: false)
 #   shot_height  takes the shots in a window this tall at the size's width, so the lower part
@@ -142,8 +144,14 @@ if [[ -n $file ]]; then
 fi
 [[ -z $scenario ]] || scenes=(--scenario "$scenario")
 
+# Each label is pressed in turn, where the one before left the window: a row opened, then what
+# stands on the page it opened.
 presses=()
-[[ -z $press ]] || presses=(--press "$press")
+if [[ -n $press ]]; then
+    while IFS= read -r label; do
+        [[ -z ${label// /} ]] || presses+=(--press "$label")
+    done < <(printf '%s\n' "$press" | tr ';' '\n')
+fi
 tall=()
 [[ -z $shot_height ]] || tall=(--shot-height "$shot_height")
 pointing=()

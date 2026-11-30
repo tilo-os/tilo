@@ -46,6 +46,8 @@ impl VirtualRows {
     }
 
     pub fn activate_key(&mut self, key: ListKey) {
+        // What the row stands for opens: a narrow window moves on to it.
+        self.navigated = true;
         // A row that opens where it stands opens there, whether or not anything else listens:
         // the list holds the item open, the row grows into its document, and the host hears
         // nothing it must show itself.

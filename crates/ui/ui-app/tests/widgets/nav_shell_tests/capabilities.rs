@@ -1175,3 +1175,56 @@ fn a_hosted_toolbar_stands_in_the_row_and_folds_only_what_does_not_fit() {
         }
     }
 }
+
+// The row's menu keeps its room beside the primary action: where the two cannot stand
+// together the primary takes the line under the row. Nothing the row stands is covered by
+// the menu's own button, which is what a press by name would land on instead.
+#[test]
+fn the_rows_menu_never_stands_over_its_primary() {
+    let theme = Theme::dark();
+    let actions = || {
+        vec![
+            icon("sort", Icon::ArrowUpDown, "Sort"),
+            Box::new(
+                Button::new("new", "New note")
+                    .with_icon(Icon::Plus)
+                    .role(tilo_ui_app::widget::ButtonRole::Primary)
+                    .shortcut_hint(tilo_ui_base::platform::Shortcut::from("Ctrl+N"))
+                    .on_open(|| {}),
+            ) as Element,
+            labelled("pin", "Pin", Icon::Pin),
+            Box::new(
+                Button::new("delete", "Delete note")
+                    .with_icon(Icon::Trash2)
+                    .in_menu()
+                    .on_open(|| {}),
+            ) as Element,
+        ]
+    };
+    let covers = |a: Rect, b: Rect| a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+    for width in [1024, 700, 560, 460, 380, 320, 300, 240, 200] {
+        let mut h = harness(
+            NavShell::new()
+                .content(TestLeaf::fill("content").boxed().0)
+                .content_header("All items", actions()),
+            width,
+            700,
+            theme.clone(),
+        );
+        settle(&mut h, width, 700);
+        let more = part_rect(&h, Part::More(Column::Content));
+        if more.width() <= 0.0 {
+            continue;
+        }
+        for i in 0..4 {
+            let placed = part_rect(&h, Part::Action(Column::Content, i));
+            if placed.width() <= 0.0 {
+                continue;
+            }
+            assert!(
+                !covers(placed, more),
+                "at {width} action {i} {placed:?} is covered by the row's menu {more:?}"
+            );
+        }
+    }
+}

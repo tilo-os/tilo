@@ -62,9 +62,12 @@ type Item (untitled: "Untitled item") {
     changed: Int = 0
     /// What the vault finds wrong with its password: `weak`, `reused`, `stale`.
     concerns: Set<Text>
+    /// Who it signs in as, as the app lists it: a user name is no secret, so the page names and
+    /// edits it without asking the vault to reveal it. The vault keeps the truth it signs in
+    /// with; this is the copy the page shows.
+    username: Text
     /// What an older Passwords kept in this record before its secrets moved into the vault. The
     /// vault takes each once and these are emptied as it does; nothing writes them now.
-    username: Text
     password: Text
     notes: Text
     origins: Set<Text>
@@ -427,18 +430,22 @@ action save_login(v: Vault, name: Text, origin: Text, username: Text) -> Option<
     require not name.trim().is_empty() "A login needs a name"
     require origin.trim().is_empty() or origin_of(origin) != "" "{origin.trim()} is not a web address, such as https://example.com"
     let places: List<Text> = if origin.trim().is_empty() { [] } else { [origin_of(origin)] }
-    add_new(
-        v,
-        object(
-            [
-                "\"kind\":\"login\"",
-                "\"title\":" + js(name.trim()),
-                "\"username\":" + js(username.trim()),
-                "\"belongsTo\":" + js_list(places),
-                "\"secret\":" + typed(0),
-            ],
-        ),
-    )
+    if let made = add_new(
+            v,
+            object(
+                [
+                    "\"kind\":\"login\"",
+                    "\"title\":" + js(name.trim()),
+                    "\"username\":" + js(username.trim()),
+                    "\"belongsTo\":" + js_list(places),
+                    "\"secret\":" + typed(0),
+                ],
+            ),
+        ) {
+        made.username = username.trim()
+        return .some(made)
+    }
+    return .none
 }
 
 /// The vault's logins, by name and by the item that holds each: what a script, an agent or
@@ -478,13 +485,16 @@ action set_username(item: Item, username: Text) -> Text (
     label: "Change the username",
 ) {
     require not username.trim().is_empty() "Add the username"
-    rewrite(
+    let told = rewrite(
         item,
         item.title,
         item.kind,
         item.places.map(p -> p),
         ["\"username\":" + js(username.trim())],
     )
+    // Who it signs in as is no secret: the page lists and edits it without asking to reveal it.
+    item.username = username.trim()
+    return told
 }
 
 /// Changes the item's password, key or secret: the person types it on the system's card, and the
@@ -993,6 +1003,14 @@ fn identity_label(kind: Kind) -> Text {
     if kind == .api_key { "Account" } else if kind == .wifi { "Network" } else { "Username" }
 }
 
+/// Whether `label` names the part the identity or the secret property already shows: a login
+/// whose earlier records kept its username or password among its fields shows that one property
+/// once, never a second line under the same words.
+fn is_identity_or_secret(kind: Kind, label: Text) -> Bool {
+    return label.lower() == identity_label(kind).lower()
+        or label.lower() == secret_label(kind).lower()
+}
+
 /// What the addresses of a kind are called, in one or several.
 fn origin_label(kind: Kind, count: Int) -> Text {
     if kind == .api_key { "Service" } else if count > 1 { "Websites" } else { "Website" }
@@ -1220,7 +1238,12 @@ view vault_window(v: Vault) {
                             inline: true,
                         )
                     } else {
-                        ui.VirtualList(selection_follows_focus: true, in_column: true) {
+                        ui.VirtualList(
+                            selection_follows_focus: true,
+                            in_column: true,
+                            open: opened,
+                            chosen: if let o = opened { [o] },
+                        ) {
                             on select(x: Item): set(opened, x)
                                 .then(set(showing, .none))
                                 .then(set(seen, .none))
@@ -1230,9 +1253,6 @@ view vault_window(v: Vault) {
                                         title: i.title,
                                         secondary: summary(i),
                                         item: i,
-                                        selected: if let chosen = opened {
-                                            chosen == i
-                                        } else { false },
                                         icon: i.kind.icon(),
                                         mark: if i.favorite { .star },
                                     )
@@ -1250,7 +1270,7 @@ view vault_window(v: Vault) {
                 transfer_page(v)
             } else if let item = opened {
                 if item.entry != "" {
-                    ui.Scroll(fill_height: true) {
+                    std.document_page {
                         item_page(v, item, showing, shown, seen, ask_delete)
                     }
                 } else {
@@ -1304,7 +1324,7 @@ view item_page(
 ) {
     protect capture
     state draft_title: Text = item.title
-    state draft_username: Text = ""
+    state draft_username: Text = item.username
     let open = if let s = showing { s == item } else { false }
     let said = if open { shown } else { .none }
     stack(gap: .group) {
@@ -1333,15 +1353,8 @@ view item_page(
                 // The window hid a secret when it lost the focus: the reveal it showed goes, so
                 // the item reads "Hidden" and its control reads "Reveal" again.
                 on hidden: set(showing, .none).then(set(shown, .none))
-                if item.kind != .note {
-                    ui.Property(
-                        identity_label(item.kind),
-                        if let s = said {
-                            if s.identity == "" { "Not set" } else { s.identity }
-                        } else { "Hidden" },
-                        secret: open,
-                    )
-                }
+                // Who it signs in as is no secret and is written in its own field below, so it
+                // is not said here as well.
                 ui.Property(
                     secret_label(item.kind),
                     if let s = said { s.secret } else { "••••••••••••" },
@@ -1364,13 +1377,15 @@ view item_page(
                     )
                 }
                 for label in item.labels {
-                    ui.Property(
-                        label,
-                        if let s = said {
-                            s.fields.find(f -> f.label == label)?.value ?? "••••••"
-                        } else { "••••••" },
-                        secret: open,
-                    )
+                    if not is_identity_or_secret(item.kind, label) {
+                        ui.Property(
+                            label,
+                            if let s = said {
+                                s.fields.find(f -> f.label == label)?.value ?? "••••••"
+                            } else { "••••••" },
+                            secret: open,
+                        )
+                    }
                 }
             }
             if let changed = moment(item.changed) {
@@ -1401,7 +1416,9 @@ view item_page(
                     ui.Button("Reveal", icon: .eye) {
                         on press: {
                             let answer = reveal(item)
-                            set(shown, .some(answer)).then(set(showing, .some(item)))
+                            set(draft_username, answer.identity)
+                                .then(set(shown, .some(answer)))
+                                .then(set(showing, .some(item)))
                         }
                     }
                 }
@@ -1468,11 +1485,13 @@ view item_page(
             }
             section("Fields") {
                 for label in item.labels {
-                    row(gap: .tight, align: .center) {
-                        text(label, role: .label)
-                        spacer
-                        ui.Button("Remove the field", icon: .x, icon_only: true, role: .plain) {
-                            on press: remove_field(item, label)
+                    if not is_identity_or_secret(item.kind, label) {
+                        row(gap: .tight, align: .center) {
+                            text(label, role: .label)
+                            spacer
+                            ui.Button("Remove the field", icon: .x, icon_only: true, role: .plain) {
+                                on press: remove_field(item, label)
+                            }
                         }
                     }
                 }
@@ -2089,12 +2108,14 @@ scenario "a vault of logins" {
         ),
     )
     fastmail.places.add("https://app.fastmail.com")
+    fastmail.username = "ada@fastmail.com"
     fastmail.labels.add("username")
     fastmail.labels.add("password")
     fastmail.labels.add("Recovery code")
     let bank = v.items.insert(
         Item(entry: "b31c09", title: "Garden bank", kind: .login, changed: 1761120000),
     )
+    bank.username = "ada.lovelace"
     bank.places.add("https://bank.example.org")
     bank.labels.add("Card number")
     bank.labels.add("PIN")

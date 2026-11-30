@@ -350,6 +350,9 @@ pub struct VirtualRows {
     on_select: Option<SelectCallback<ListKey>>,
     on_selected: Option<SelectedCallback<ListKey>>,
     reported_many: bool,
+    /// Whether the person chose a row by hand since the shell last asked: what a narrow window
+    /// reads to bring what it opened in front of the list, as a sidebar's destinations do.
+    navigated: bool,
     view: Option<KeyCallback<ListKey>>,
     on_activate: Option<KeyCallback<ListKey>>,
     open_on_press: bool,
@@ -580,6 +583,7 @@ impl VirtualRows {
             on_select: None,
             on_selected: None,
             reported_many: false,
+            navigated: false,
             view: None,
             on_activate: None,
             open_on_press: false,
@@ -1983,10 +1987,17 @@ impl crate::widget::PaintedRowLifts for VirtualRows {
     }
 }
 
+impl crate::widget::nav_list::NavigationSource for VirtualRows {
+    fn take_navigation(&mut self) -> bool {
+        std::mem::take(&mut self.navigated)
+    }
+}
+
 impl Widget for VirtualRows {
     tilo_ui_base::provides!(
         dyn crate::widget::PaintedRowLifts,
-        dyn crate::widget::virtual_list::PaintedRowChevrons
+        dyn crate::widget::virtual_list::PaintedRowChevrons,
+        dyn crate::widget::nav_list::NavigationSource
     );
 
     fn set_interaction_environment(

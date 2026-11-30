@@ -4358,7 +4358,8 @@ default = false
 # A scenario's check takes the whole-tree run's inputs, which are part of its key: `size` reports
 # one size of the three (`--input size=390x844`), `shots=true` writes the window at each reported
 # size, light and dark, to PNGs in its own directory, `press` presses a control by its words
-# before each window is read (`--input press="Mark Buy oat milk and eggs done"`), `dump=true`
+# before each window is read, each label joined by `;` pressed where the one before left the
+# window (`--input press="Mark Buy oat milk and eggs done"`, `"Fastmail; Delete item"`), `dump=true`
 # prints every frame laid out rather than only those a finding came from, `shot_height=2200` takes
 # the shots in a window that tall, so the lower part of a long page shows, `hover=640,980` rests
 # the pointer there for the shots (a chart's readout), `state=picked=studio` stages a view state's

@@ -404,6 +404,19 @@ impl VirtualRows {
                         // word reaches through it rather than stopping at the wrapper.
                         outline_row(widget.as_mut(), self.chevron_column);
                     }
+                    // A row of a list that chooses is a destination: a press on it chooses or
+                    // opens what it stands for. The row says so to a reader, an agent and a press
+                    // by name, running the list's own press for its key.
+                    if (self.on_select.is_some()
+                        || self.on_selected.is_some()
+                        || self.on_activate.is_some())
+                        && let Some(encode) = &self.semantic_key
+                        && let Some(row) = tilo_ui_base::widget::find_mut::<crate::widget::ListRow>(
+                            widget.as_mut(),
+                        )
+                    {
+                        row.set_list_action(format!("key:{}", encode(&key)));
+                    }
                     self.row_builds = self.row_builds.wrapping_add(1);
                     MountedRow {
                         widget,
