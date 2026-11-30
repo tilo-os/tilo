@@ -207,9 +207,14 @@ at 'signing in'
 # ready record, written after every output has shown its first frame, so that
 # is what this step waits for before it judges the pixels.
 for attempt in $(seq 1 90); do
-  "$vm" ssh 'test -s "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/tilo-session/desktop-ready"' && break
+  # A guest that stopped answering must not hold the boot for the check's
+  # whole timeout: each probe is bounded, so the failure path below runs.
+  TILO_SSH_BOUND=10 "$vm" ssh 'test -s "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/tilo-session/desktop-ready"' && break
   if [ "$attempt" = 90 ]; then
-    "$vm" serial | tail -120
+    # The serial is read on this host and always available; the journal needs
+    # the guest, so it is bounded too and its own silence is the evidence.
+    "$vm" serial | tail -200
+    TILO_SSH_BOUND=20
     session_journal
     session_state
     die "the desktop did not come on screen after sign-in"
