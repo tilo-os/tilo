@@ -30,7 +30,7 @@ use tilo_session_client::daemon_documents::DaemonShell;
 use ui::application::NativeProfile;
 use ui::resource::{DocumentCheckout, DocumentId, DocumentPort, ResourceType};
 
-use crate::device_workspaces::DeviceWorkspaces;
+use crate::broker_services::DeviceWorkspaces;
 
 /// Why a step of a move could not be taken.
 #[derive(Debug)]

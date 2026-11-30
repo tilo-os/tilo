@@ -846,8 +846,8 @@ impl TestDaemon {
     /// The workspaces the daemon holds, as the session reads and writes a record of theirs
     /// itself.
     #[cfg(test)]
-    pub(crate) fn device_workspaces(&self) -> crate::device_workspaces::DeviceWorkspaces {
-        crate::device_workspaces::DeviceWorkspaces::new(
+    pub(crate) fn device_workspaces(&self) -> crate::broker_services::DeviceWorkspaces {
+        crate::broker_services::DeviceWorkspaces::new(
             self.view(),
             self.reads(),
             self.writes(),

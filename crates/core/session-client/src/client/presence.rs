@@ -403,7 +403,7 @@ impl Presence {
 
     /// Take one thing the peer network heard that the boards keep: who said they are here, what they said
     /// of themselves, who left.
-    pub(super) fn heard(&self, event: Event) {
+    pub fn heard(&self, event: Event) {
         self.present.borrow_mut().apply(event);
     }
 
@@ -628,7 +628,7 @@ impl Presence {
     /// loss repairs, and the slow restatement that reaches someone who came in after the first
     /// word. Answers whether anything left, and whether the board forgot a member gone quiet on
     /// the way.
-    pub(super) fn pump_presence(&self) -> (bool, bool) {
+    pub fn pump_presence(&self) -> (bool, bool) {
         let now = now_ms();
         let (due, forgot) = {
             let mut present = self.present.borrow_mut();

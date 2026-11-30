@@ -1,9 +1,10 @@
-//! This desktop's half of the peer network: the live session its device's daemon gives it, the
-//! workspaces this session shows and their channels, and the roster the bar draws.
+//! The desktop's host beside the person's presence: the live session its device's daemon gives it,
+//! the workspaces this session shows, and the roster the bar draws.
 //!
-//! The member itself is `tilo_session_client::Client`, which every host links. [`Client`] here
-//! is that client plus this desktop's host. The session dials nothing and binds no endpoint: the
-//! device's daemon holds the key and the one endpoint, and the session is its client.
+//! The board itself is `tilo_session_client::client::Presence`, which any host can hold. [`Client`]
+//! here is that board plus this desktop's live sessions, its roster and its objects. The session
+//! dials nothing and binds no endpoint: the device's daemon holds the key and the one endpoint, and
+//! the session reads what its live sessions carry.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -24,26 +25,18 @@ use tilo_live::live_session::Heard;
 use tilo_network_actor::WorkspaceId;
 #[cfg(target_os = "linux")]
 use tilo_server_protocol::live::{LiveFrame, OpsFrame};
-use tilo_session_client::client::Host;
+use tilo_session_client::Outbox;
+use tilo_session_client::client::Presence;
 #[cfg(target_os = "linux")]
-use tilo_session_client::client::Shell as PolicyShell;
-#[cfg(target_os = "linux")]
-use tilo_session_client::message_policy::WorkspaceAction;
-use tilo_session_client::{Client as SessionClient, Device, OwnPresence, Transport};
-#[cfg(target_os = "linux")]
-use tilo_session_client::{Cmd, Event, Outbox};
+use tilo_session_client::{Cmd, Event};
+use tilo_session_client::{Device, OwnPresence, Transport};
 #[cfg(target_os = "linux")]
 use tilo_session_core::desktop::here::{Here, LiveMember, Person};
-#[cfg(target_os = "linux")]
-use tilo_session_core::desktop::state::DesktopHandle;
 #[cfg(target_os = "linux")]
 /// Everything this device keeps of the peer network beside the client's boards: who is here as the bar
 /// lists them, the workspaces' state and channels, the live session, the fabric and the transfers.
 #[cfg(target_os = "linux")]
 pub(crate) struct Local {
-    /// The session this session shows, whose workspaces' policies every message from another member is
-    /// held to.
-    session: RefCell<Option<DesktopHandle>>,
     /// The call audio the workspaces' live sessions heard since the last call, each with the
     /// workspace it was heard in: what the calls playing it take ([`Self::take_call_audio`]).
     call_audio: RefCell<Vec<(String, Heard)>>,
@@ -135,7 +128,7 @@ impl std::fmt::Debug for Local {
 #[cfg(target_os = "linux")]
 impl Local {
     /// What this desktop's peer network does with one message of the client's own.
-    fn heard(&self, event: &Event, client: &SessionClient) -> bool {
+    fn heard(&self, event: &Event, client: &Presence) -> bool {
         // The devices a workspace's topic carries are the ones live rows follow; a record's
         // content is the device's daemon's, which asks them itself.
         self.follow_present_devices(event, client);
@@ -146,7 +139,7 @@ impl Local {
     /// anything on it, the hosts that serve it and the members they report, and those that left.
     /// What live rows follow of the workspace follows them; a record's content is the device's
     /// daemon's to route, and it hears the workspace's devices itself.
-    fn follow_present_devices(&self, event: &Event, client: &SessionClient) {
+    fn follow_present_devices(&self, event: &Event, client: &Presence) {
         let (ws, changed) = match event {
             Event::Msg { ws, peer, .. } => (
                 *ws,
@@ -396,7 +389,7 @@ impl Local {
 
     /// Take every object the workspaces' live sessions heard since the last call: a member's presence
     /// frame, or a call's voice or pictures. Whether any did.
-    fn hear_live(&self, client: &SessionClient) -> bool {
+    fn hear_live(&self, client: &Presence) -> bool {
         let own = client.publisher();
         let topics: Vec<(tilo_desktop_model::WorkspaceId, String)> = client
             .live_workspaces()
@@ -413,7 +406,7 @@ impl Local {
     /// this device `own`'s session.
     fn hear_live_in(
         &self,
-        client: &SessionClient,
+        client: &Presence,
         own: EndpointId,
         topics: Vec<(tilo_desktop_model::WorkspaceId, String)>,
     ) -> bool {
@@ -571,7 +564,7 @@ impl Roster {
     }
 
     /// Hand the desktop this person and whoever is here with them in the workspace in front.
-    fn show_here(&self, client: &SessionClient) {
+    fn show_here(&self, client: &Presence) {
         let own = Self::own_member(client);
         let (workspace, members) = client
             .front_members()
@@ -667,7 +660,7 @@ impl Roster {
     }
 
     /// This session's own person, as everyone here reads them.
-    fn own_member(client: &SessionClient) -> LiveMember {
+    fn own_member(client: &Presence) -> LiveMember {
         LiveMember::of(&client.own_here())
     }
 
@@ -677,7 +670,7 @@ impl Roster {
     /// ([`tilo_session_client::narration::Held`]) and bound to that member. Each app here keeps its
     /// own presence, so the work is kept for the apps too ([`Client::take_narrated`]), which draw
     /// the agent's cursor in the window showing its record. Whether `event` was one.
-    fn hear_narrated(&self, event: &Event, client: &SessionClient) -> bool {
+    fn hear_narrated(&self, event: &Event, client: &Presence) -> bool {
         let Event::Live { ws, from, frame } = event else {
             return false;
         };
@@ -715,20 +708,14 @@ impl Roster {
 }
 
 #[cfg(target_os = "linux")]
-impl Host for Hosting {
-    fn admitted_person(&self, workspace: &str, device: EndpointId) -> Option<String> {
-        // The call gate names whose each of the workspace's member devices is.
-        let (_, persons) = self.local.view()?.call_gate(workspace);
-        persons.get(device.as_bytes()).cloned()
-    }
-
-    fn heard(&self, event: &Event, client: &SessionClient) -> bool {
+impl Hosting {
+    fn heard(&self, event: &Event, client: &Presence) -> bool {
         // An agent's narrated action is the roster's to take: it moves nothing inside a window here,
         // and says where the person's own agent works.
         self.roster.hear_narrated(event, client) || self.local.heard(event, client)
     }
 
-    fn touched(&self, client: &SessionClient) {
+    fn touched(&self, client: &Presence) {
         self.roster.show_here(client);
         self.roster.show_waves();
     }
@@ -739,54 +726,39 @@ impl Host for Hosting {
             .holder_of(tilo_desktop_model::WorkspaceId::parse(workspace)?)
     }
 
-    fn pass(&self, client: &SessionClient) {
+    fn pass(&self, client: &Presence) {
         self.local.hear_live(client);
     }
 }
 
-/// The session a session shows, as the workspace check reads it.
-/// A page's host: the roster, over the transport the page brings.
-#[cfg(not(target_os = "linux"))]
-impl Host for Hosting {
-    fn touched(&self, client: &SessionClient) {
-        self.roster.show_here(client);
-        self.roster.show_waves();
-    }
-}
-
-#[cfg(target_os = "linux")]
-struct MessagePolicy {
-    session: DesktopHandle,
-}
-
-#[cfg(target_os = "linux")]
-impl PolicyShell for MessagePolicy {
-    fn allows(&self, workspace: &str, person: &str, required: &WorkspaceAction, now: u64) -> bool {
-        self.session.read(|tree| {
-            tilo_session_client::message_policy::allows(tree, workspace, person, required, now)
-        })
-    }
-}
-
-/// The session's client of the peer network: the member's own client, and the desktop host that
-/// carries it — the live session its device's daemon gives it, and the workspaces and channels the
-/// session shows.
+/// The person's presence, and this desktop's host beside it: the live session its device's daemon
+/// gives it, the workspaces and channels the session shows, and the roster the bar draws.
 pub struct Client {
-    inner: SessionClient,
+    presence: Presence,
+    /// Where this session says what it says to the peer network, if it has one: a page's transport,
+    /// or the channel a test reads what it would have said on. A session on its daemon's live
+    /// sessions says through them, and sends nothing here.
+    outgoing: std::sync::Arc<dyn Outbox>,
+    /// What the peer network heard, as the host that carries it hands it over: a page's transport,
+    /// or the channel a test sends what it wants the session to hear on. The daemon's live sessions
+    /// hand their frames to [`Client::follow_live`] instead.
+    arrived: std::sync::mpsc::Receiver<Event>,
+    /// The person this device belongs to, by their root key, as its certificate names them.
+    user: Option<[u8; 32]>,
     hosting: Rc<Hosting>,
 }
 
 impl std::fmt::Debug for Client {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Debug::fmt(&self.inner, f)
+        std::fmt::Debug::fmt(&self.presence, f)
     }
 }
 
 impl std::ops::Deref for Client {
-    type Target = SessionClient;
+    type Target = Presence;
 
     fn deref(&self) -> &Self::Target {
-        &self.inner
+        &self.presence
     }
 }
 
@@ -812,20 +784,143 @@ impl Client {
     #[must_use]
     pub fn over(
         transport: Transport,
-        device: Device,
+        device: &Device,
         own: OwnPresence,
         live: Rc<RefCell<Option<crate::live::Live>>>,
     ) -> Self {
         #[cfg(target_os = "linux")]
         let host = Rc::new(Local::bare(live));
-        let inner = SessionClient::over(transport, device, own);
+        let user = device.person;
+        let Transport {
+            outgoing,
+            saying,
+            arrived,
+        } = transport;
+        let presence = Presence::over(saying, device, own);
         let hosting = Rc::new(Hosting {
             roster: Rc::new(Roster::new()),
             #[cfg(target_os = "linux")]
             local: host,
         });
-        inner.attach_host(Rc::clone(&hosting) as Rc<dyn Host>);
-        Self { inner, hosting }
+        Self {
+            presence,
+            outgoing,
+            arrived,
+            user,
+            hosting,
+        }
+    }
+
+    /// Follow `tree`'s workspaces: take part in each, leave the ones gone, and remember which is in
+    /// front. Whether that changed anything.
+    #[cfg(target_os = "linux")]
+    pub fn follow_desktop(&self, tree: &Layout) -> bool {
+        let live: Vec<(tilo_session_client::Topic, String)> = tree
+            .workspaces
+            .iter()
+            .filter(|workspace| !workspace.id().is_nil())
+            .map(|workspace| {
+                (
+                    crate::sync::topic_of(workspace.id()),
+                    workspace.id().to_string(),
+                )
+            })
+            .collect();
+        let active = tree
+            .active_workspace()
+            .filter(|workspace| !workspace.id().is_nil())
+            .map(|workspace| crate::sync::topic_of(workspace.id()));
+        self.follow_workspaces(&live, active)
+    }
+
+    /// Follow the workspaces this session shows: take part in each of `live`, leave the ones gone,
+    /// and remember `active` as the one in front. Whether that changed anything.
+    #[cfg(target_os = "linux")]
+    pub fn follow_workspaces(
+        &self,
+        live: &[(tilo_session_client::Topic, String)],
+        active: Option<tilo_session_client::Topic>,
+    ) -> bool {
+        let outgoing = &self.outgoing;
+        let changed = self.presence.hold(
+            live,
+            active,
+            |_workspace, topic| {
+                let _ = outgoing.send(Cmd::Join(topic));
+            },
+            |topic| {
+                let _ = outgoing.send(Cmd::Leave(topic));
+            },
+        );
+        let hosted = live.iter().fold(false, |moved, (_, workspace)| {
+            self.hosting
+                .workspace_host(workspace)
+                .is_some_and(|device| self.presence.set_host(workspace, Some(device)))
+                || moved
+        });
+        let changed = changed || hosted;
+        if changed {
+            self.hosting.touched(&self.presence);
+        }
+        changed
+    }
+
+    /// Take what the person's presence owes now — its keepalives and repeats — and let the host
+    /// draw who is here. Whether anything moved.
+    pub fn follow(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        self.hosting.pass(&self.presence);
+        let mut heard = false;
+        while let Ok(event) = self.arrived.try_recv() {
+            self.hear(event);
+            heard = true;
+        }
+        let (said, forgot) = self.presence.pump_presence();
+        if said || forgot {
+            self.hosting.touched(&self.presence);
+        }
+        said || forgot || heard
+    }
+
+    /// Take one thing the peer network heard: a message, a live session's frame, a member's word
+    /// about themselves. The desktop's client has no network of its own, so a test, or the daemon's
+    /// live sessions, hand them here.
+    pub fn hear(&self, event: Event) {
+        #[cfg(target_os = "linux")]
+        if self.hosting.heard(&event, &self.presence) {
+            return;
+        }
+        self.presence.heard(event);
+        self.hosting.touched(&self.presence);
+    }
+
+    /// The person this device belongs to, by their root key, as its certificate names them.
+    #[must_use]
+    pub fn person(&self) -> Option<[u8; 32]> {
+        self.user
+    }
+
+    /// Take `host` as the device `workspace`'s governance pins as its host, for a session whose
+    /// host names it itself: the workspace's board hears what that host says for its runs.
+    pub fn set_workspace_host(&self, workspace: &str, host: Option<[u8; 32]>) {
+        if self.presence.set_host(workspace, host) {
+            self.hosting.touched(&self.presence);
+        }
+    }
+
+    /// Speak for the agents this device executes, and hand the host who is here when that changed.
+    pub fn speak_for(
+        &self,
+        sessions: &[(
+            String,
+            String,
+            String,
+            collab_types::presence::ShellPresence,
+        )],
+    ) {
+        if self.presence.speak_for(sessions) {
+            self.hosting.touched(&self.presence);
+        }
     }
 
     /// A session taking part in a peer network with no transport, for tests that hand it what it would
@@ -855,15 +950,14 @@ impl Client {
         own: OwnPresence,
     ) -> (Self, tokio::sync::mpsc::UnboundedReceiver<Cmd>) {
         let (outgoing, said) = tokio::sync::mpsc::unbounded_channel();
-        let (_unheard, arrived) = std::sync::mpsc::channel();
-        let outbox: Arc<dyn Outbox> = Arc::new(outgoing);
-        let inner = SessionClient::over(
-            Transport {
-                outgoing: Arc::clone(&outbox),
-                arrived,
-                saying: None,
-            },
-            Device {
+        let (outbox, arrived) = {
+            let outbox: Arc<dyn Outbox> = Arc::new(outgoing);
+            let (_unheard, arrived) = std::sync::mpsc::channel();
+            (outbox, arrived)
+        };
+        let presence = Presence::over(
+            None,
+            &Device {
                 publisher,
                 endpoint: EndpointAddr::new(publisher),
                 person: None,
@@ -873,10 +967,19 @@ impl Client {
         );
         let hosting = Rc::new(Hosting {
             roster: Rc::new(Roster::new()),
+            #[cfg(target_os = "linux")]
             local: Rc::new(Local::bare(Rc::default())),
         });
-        inner.attach_host(Rc::clone(&hosting) as Rc<dyn Host>);
-        (Self { inner, hosting }, said)
+        (
+            Self {
+                presence,
+                outgoing: outbox,
+                arrived,
+                user: None,
+                hosting,
+            },
+            said,
+        )
     }
 
     /// The same peer network, taken part in as `person` (their user root, hex): what a device's
@@ -885,7 +988,9 @@ impl Client {
     #[cfg(test)]
     #[cfg(target_os = "linux")]
     pub(crate) fn taking_part_as(mut self, person: &str) -> Self {
-        self.inner.as_person(person);
+        self.user = hex::decode(person)
+            .ok()
+            .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok());
         self
     }
 
@@ -1055,7 +1160,7 @@ impl Client {
         };
         self.hosting
             .local
-            .hear_live_in(&self.inner, self.inner.publisher(), topics)
+            .hear_live_in(&self.presence, self.presence.publisher(), topics)
     }
 
     /// The workspaces the device's daemon keeps, as this client reads them: what the live rows
@@ -1086,16 +1191,6 @@ impl Client {
     /// The person's presence as the surfaces here read it.
     pub fn here(&self) -> &Here {
         &self.hosting.roster.here
-    }
-
-    /// Hand the workspace check the session this session shows: whose workspaces' policies hold every
-    /// member's messages to what the workspace grants them.
-    #[cfg(target_os = "linux")]
-    pub fn attach_shell(&self, session: DesktopHandle) {
-        self.inner.attach_shell(Rc::new(MessagePolicy {
-            session: session.clone(),
-        }));
-        *self.hosting.local.session.borrow_mut() = Some(session);
     }
 
     /// This device's workspaces as its daemon says them, once the session reached it.
@@ -1161,7 +1256,6 @@ impl Local {
     /// brings.
     fn bare(live: Rc<std::cell::RefCell<Option<crate::live::Live>>>) -> Self {
         Self {
-            session: RefCell::new(None),
             call_audio: RefCell::new(Vec::new()),
             call_pictures: RefCell::new(Vec::new()),
             window_objects: RefCell::new(Vec::new()),
@@ -1189,10 +1283,10 @@ pub fn device_identity() -> Option<DeviceIdentity> {
     tilo_session_client::identity::device_identity()
 }
 
-#[cfg(test)]
-#[cfg(target_os = "linux")]
-mod membership_check_tests;
-
-#[cfg(test)]
-#[cfg(target_os = "linux")]
-mod tests;
+#[cfg(not(target_os = "linux"))]
+impl Hosting {
+    fn touched(&self, client: &Presence) {
+        self.roster.show_here(client);
+        self.roster.show_waves();
+    }
+}

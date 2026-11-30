@@ -745,7 +745,7 @@ impl Session {
         // The workspaces' records the session reads and writes itself, where the daemon holds
         // them: what a window carries to another workspace.
         let device_workspaces = view.as_ref().map(|view| {
-            crate::device_workspaces::DeviceWorkspaces::new(
+            crate::broker_services::DeviceWorkspaces::new(
                 std::sync::Arc::clone(view),
                 document_reads.clone(),
                 writes.clone(),
@@ -826,11 +826,6 @@ impl Session {
         // shelf its records' content lives on, beside their records, and serves it on its
         // document-media socket, where this session reads and keeps it.
         let record_content = crate::record_content::open(options.content_socket.clone());
-        // What other members send here is the workspaces' to admit: their
-        // policies are read from the shell this session shows.
-        if let Some(sync) = &sync {
-            sync.attach_shell(handle.clone());
-        }
         // The person's own workspaces, as the list in their own workspace names
         // them: followed at the daemon when this computer knows whose they are.
         let personal = crate::workspaces::personal_for(&daemon, &options.wake.handle());

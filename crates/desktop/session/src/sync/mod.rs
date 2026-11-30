@@ -1,11 +1,10 @@
 //! The session as a client of the peer network: the workspaces it shows, this person's
 //! presence in them, and everyone else's.
 //!
-//! The client itself — the boards of each workspace, this device's own word on them, and the peer network
-//! service every host carries it over — lives in `tilo-session-client`, so an agent or a program links
-//! it without a desktop. What this session adds is the desktop's own host: the live session its
-//! device's daemon gives it, the workspaces' state and their channels, and the roster the bar
-//! draws.
+//! The board itself — the workspaces this member takes part in, this device's own word on them, and
+//! everyone else's — lives in `tilo-session-client`, so an agent or a program links it without a
+//! desktop. What this session adds is the desktop's own host: the live session its device's daemon
+//! gives it, the workspaces' state and their channels, and the roster the bar draws.
 
 pub use tilo_session_client::presence;
 pub use tilo_session_client::{
@@ -36,7 +35,7 @@ pub const JOIN_PATIENCE: std::time::Duration = std::time::Duration::from_secs(
         .saturating_add(SETTLE_WITHIN.as_secs()),
 );
 
-mod client;
-pub use client::Client;
+mod host;
+pub use host::Client;
 #[cfg(target_os = "linux")]
-pub use client::device_identity;
+pub use host::device_identity;

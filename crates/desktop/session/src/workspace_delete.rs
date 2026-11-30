@@ -16,7 +16,7 @@ use tilo_desktop_model::WorkspaceId;
 use tilo_service::Question;
 
 use crate::Shared;
-use crate::engine_write::Polled;
+use crate::landing::Polled;
 
 /// The question's kind, as the person is asked it ([`crate::program_asks`]).
 pub(crate) const KIND: &str = "workspace.delete";

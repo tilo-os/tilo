@@ -26,7 +26,7 @@ use ui::resource::DocumentId;
 
 use crate::Shared;
 use crate::apps::launch_of;
-use crate::device_workspaces::DeviceWorkspaces;
+use crate::broker_services::DeviceWorkspaces;
 use crate::i18n::{t, t_args};
 use crate::platform::notice::{Notice, Notices};
 use crate::window_follow::WindowFollow;

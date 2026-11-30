@@ -43,7 +43,7 @@ pub(crate) type Observed = RefCell<Vec<(usize, u64)>>;
 pub(crate) type AskedDeletion = (
     tilo_desktop_model::WorkspaceId,
     String,
-    crate::engine_write::Polled<Result<(), String>>,
+    crate::landing::Polled<Result<(), String>>,
 );
 
 /// The layout reading last handed to the shell, and the revisions it was read at: the layout as
@@ -435,7 +435,7 @@ pub(crate) struct Shared {
     /// The workspaces the device's daemon holds, as the session reads and writes a record of theirs
     /// itself: the record a window carries to another workspace. `None` until it holds them.
     #[cfg(target_os = "linux")]
-    pub(crate) device_workspaces: RefCell<Option<crate::device_workspaces::DeviceWorkspaces>>,
+    pub(crate) device_workspaces: RefCell<Option<crate::broker_services::DeviceWorkspaces>>,
     /// Where moving the apps' resources into the workspace stands.
     #[cfg(target_os = "linux")]
     pub(crate) app_stores: RefCell<crate::app_stores::AppStores>,

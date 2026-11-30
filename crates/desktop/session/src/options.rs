@@ -327,7 +327,7 @@ pub(crate) fn start_collaboration(
             arrived,
             saying,
         },
-        sync::Device {
+        &sync::Device {
             publisher,
             endpoint: iroh::EndpointAddr::new(publisher),
             person: Some(identity.device_cert.user_public_key),

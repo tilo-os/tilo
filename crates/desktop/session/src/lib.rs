@@ -204,8 +204,6 @@ mod device_shell;
 mod device_state;
 #[cfg(target_os = "linux")]
 #[cfg(target_os = "linux")]
-mod device_workspaces;
-#[cfg(target_os = "linux")]
 pub mod devices;
 #[cfg(target_os = "linux")]
 mod diagnostics;
@@ -232,8 +230,6 @@ mod downloaded;
 pub mod drives;
 #[cfg(target_os = "linux")]
 mod emoji;
-#[cfg(target_os = "linux")]
-mod engine_write;
 #[cfg(target_os = "linux")]
 mod env;
 #[cfg(target_os = "linux")]

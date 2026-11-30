@@ -62,7 +62,7 @@ tilo_test_env::scenario! {
         );
         held.read = true;
         held.writing = Some(Going::View(Box::new(Publishing {
-            writing: crate::engine_write::Writing::write(
+            writing: crate::landing::Writing::write(
                 std::sync::Arc::new(|| {}) as tilo_service::Wake,
                 async {
                     Err(tilo_peer_state::owner::WriteRefusal::Refused(
@@ -283,9 +283,9 @@ fn a_layout_write_under_way_holds_the_session_open() {
     desktops.held(&key, |held| {
         held.read = true;
         held.writing = Some(Going::View(Box::new(Publishing {
-            writing: crate::engine_write::Writing::write(
+            writing: crate::landing::Writing::write(
                 std::sync::Arc::new(|| {}) as tilo_service::Wake,
-                async { std::future::pending::<crate::engine_write::Written>().await },
+                async { std::future::pending::<crate::landing::Written>().await },
             ),
             candidate: automerge::AutoCommit::new(),
             replaced: None,
@@ -339,7 +339,7 @@ fn a_record_skipped_for_its_write_is_read_once_the_write_is_done() {
     let wake = desktops.wake.handle();
     desktops.held(&key, |held| {
         held.writing = Some(Going::View(Box::new(Publishing {
-            writing: crate::engine_write::Writing::write(wake, async {
+            writing: crate::landing::Writing::write(wake, async {
                 let _ = answered.await;
                 Err(tilo_peer_state::owner::WriteRefusal::Refused(
                     "refused".to_owned(),

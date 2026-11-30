@@ -1357,6 +1357,22 @@ impl crate::Shared {
         self.nearby.answer(&self.handle, self.view.as_deref());
     }
 
+    /// Show every workspace the daemon's published list names and holds, in the person's order:
+    /// what the shell shows even before the list document says which workspaces are theirs.
+    fn show_listed_workspaces(&self, view: &crate::workspace_view::WorkspaceView) {
+        let present: BTreeSet<WorkspaceId> = self
+            .handle
+            .read(|tree| tree.workspaces.iter().map(Workspace::id).collect());
+        for listed in view.listed() {
+            let Some(id) = WorkspaceId::parse(&listed.id) else {
+                continue;
+            };
+            if view.holds(id) && !present.contains(&id) {
+                self.open_joined_workspace(&listed.id, &listed.name, Arrival::Listed);
+            }
+        }
+    }
+
     /// Keep the person's own workspaces as all their devices hold them: write to their list what
     /// this session made, renamed, moved or took off since the last pass, open here what the list
     /// names that this device does not hold, and take off the shell what it no longer names here.
@@ -1375,6 +1391,18 @@ impl crate::Shared {
         // reaches every device that shows one.
         if let Some(view) = view {
             names_from_their_workspaces(&self.handle, view);
+        }
+        // The daemon's own list says what it holds, in the person's order: a workspace it names and
+        // holds is shown, whether or not the list document has been read yet, so the shell is never
+        // empty while the document is on its way and its list names nothing of it.
+        if let Some(view) = view {
+            self.show_listed_workspaces(view);
+            personal.borrow_mut().passed(&self.handle);
+        }
+        // Until the list document is read nothing more says which workspaces are the person's: the
+        // shell stays as it is until it is.
+        if personal.borrow().read().is_none() {
+            return;
         }
         // The person's workspaces are held only while they are read and written: showing,
         // releasing and keeping what the shell shows read the workspace in front.
@@ -2007,6 +2035,179 @@ mod tests {
             here.label, "",
             "the stand-in provisioning fills in is no name of the person's"
         );
+    }
+    use ed25519_dalek::SigningKey;
+    use tilo_resource::{AppNamed, Replica};
+    use tilo_user_identity::DeviceCapabilities;
+
+    /// The session a fresh device starts from: one workspace of its own, nothing of the person's.
+    /// The person's list as a device of theirs holds it, with nothing listed yet.
+    fn empty_list() -> Replica<WorkspaceList, AppNamed> {
+        Replica::new()
+            .in_app("so.tilo.model", "Model")
+            .as_invoker("person")
+    }
+
+    /// Make `writes` on `list`, as the device's daemon makes a session's, and answer how it stands.
+    fn written(
+        list: &mut Replica<WorkspaceList, AppNamed>,
+        writes: Vec<ListWrite>,
+    ) -> WorkspaceList {
+        for write in writes {
+            list.apply(write)
+                .expect("the list takes the session's write");
+        }
+        list.state().expect("the list reads")
+    }
+
+    /// The workspaces `list` names, in the person's order.
+    fn listed_ids(list: &WorkspaceList) -> Vec<String> {
+        list.listed()
+            .map(|(workspace, _)| workspace.to_string())
+            .collect()
+    }
+
+    /// What the device's daemon publishes of the person's workspaces on a host is what the session takes
+    /// them from: one its list names with the host's signed address is listed and entered there, as a
+    /// device restored from the person's root learns of their workspaces; and once the workspace names
+    /// this device among its devices no more (the person left it, or was taken out of it), it is handed
+    /// to the session to let go of, and nothing else of the person's goes with it.
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one test's whole flow, from its setup to what it proves"
+    )]
+    fn a_workspace_the_daemon_holds_elsewhere_is_listed_and_let_go_once_this_device_is_out_of_it() {
+        use tilo_peer_state::workspace_view::{LIST, Listed, WorkspaceReading, resource};
+
+        let notes = WorkspaceId::new();
+        // The host: a server of the site's, which runs the workspace's work.
+        let server = SigningKey::from_bytes(&[0x76; 32]);
+        let server_cert = test_server::certified(
+            &SigningKey::from_bytes(&[0x77; 32]),
+            &server,
+            "The site",
+            DeviceCapabilities::member(),
+        );
+        let signed = tilo_delivery_protocol::workspace_join::WorkspaceDeviceHintV1 {
+            version: 1,
+            holds_keys: true,
+            runs_work: true,
+            label: String::new(),
+            cloud: false,
+            origin: None,
+            workspace_id: tilo_peer_state::join::WorkspaceId::parse(&notes.to_string())
+                .expect("a workspace id"),
+            endpoint_addr: iroh::EndpointAddr::new(
+                iroh::EndpointId::from_bytes(&server_cert.device_public_key).expect("a key"),
+            ),
+            user_public_key: server_cert.user_public_key,
+            device_certificate: server_cert.clone(),
+            packet_relay_url: "iroh:direct".into(),
+        }
+        .transport_hint(&server)
+        .expect("the host signs where it answers");
+        let root = SigningKey::from_bytes(&[0x56; 32]);
+        let key = test_server::fresh_signing_key("The restored computer");
+        let cert = test_server::certified(
+            &root,
+            &key,
+            "The restored computer",
+            DeviceCapabilities::member(),
+        );
+        let device = cert.device_public_key;
+        let person = cert.user_public_key;
+        let mut personal = Personal::open(tilo_network_actor::DeviceIdentity::kept(cert, key));
+        let view = crate::workspace_view::WorkspaceView::new(
+            person,
+            device,
+            std::sync::Arc::new(Unasked) as std::sync::Arc<dyn crate::workspace_view::ShellAsks>,
+        );
+        let written_host =
+            hex::encode(postcard::to_allocvec(&signed).expect("the host's address encodes"));
+        let daemon_list = serde_json::to_string(&[Listed {
+            id: notes.to_string(),
+            name: "Notes".to_owned(),
+            labels: Vec::new(),
+            own: false,
+            host: Some(written_host),
+        }])
+        .expect("the list encodes");
+        view.apply(LIST, Some(&daemon_list))
+            .expect("the list reads");
+
+        let on_hosts =
+            crate::workspaces::on_hosts(&view, &device, &std::collections::BTreeSet::new());
+        assert_eq!(
+            on_hosts.get(&notes).map(|entry| entry.name.as_str()),
+            Some("Notes"),
+            "the daemon's workspace on a host is taken"
+        );
+        assert!(
+            crate::workspaces::on_hosts(&view, &device, &std::collections::BTreeSet::from([notes]))
+                .is_empty(),
+            "a workspace this session holds is not entered again"
+        );
+        let mut list = empty_list();
+        let taken = Personal::take_hosted(&list.state().expect("the list reads"), on_hosts);
+        let list = written(&mut list, taken);
+        assert_eq!(
+            listed_ids(&list),
+            [notes.to_string()],
+            "the person's list gains the workspace"
+        );
+        // Where the device's daemon enters it, as it reads the list.
+        let address = list
+            .get(notes)
+            .and_then(tilo_user_identity::ListedWorkspace::address)
+            .expect("the list says where the workspace's host is reached");
+        let hint: tilo_peer_state::join::TransportHint =
+            postcard::from_bytes(&address).expect("the host's address reads");
+        assert!(
+            hint.host.is_of_device(&server_cert.device_public_key),
+            "it is entered at the host the daemon named"
+        );
+
+        // A workspace that names this device among its devices keeps it; one that names it no more
+        // lets it go.
+        let devices = |devices: Vec<[u8; 32]>| {
+            serde_json::to_string(&WorkspaceReading {
+                id: notes.to_string(),
+                roster_devices: devices,
+                ..WorkspaceReading::default()
+            })
+            .expect("a reading encodes")
+        };
+        let named = resource(&notes.to_string());
+        view.apply(&named, Some(&devices(vec![device, [9; 32]])))
+            .expect("the reading reads");
+        assert!(personal.taken_out(&view).is_empty());
+        view.apply(&named, Some(&devices(vec![[9; 32]])))
+            .expect("the reading reads");
+        assert_eq!(personal.taken_out(&view), [notes]);
+        assert!(personal.taken_out(&view).is_empty(), "it is let go of once");
+    }
+
+    /// The daemon's asks, which these tests never make.
+    struct Unasked;
+
+    impl crate::workspace_view::ShellAsks for Unasked {
+        fn account(
+            &self,
+            _: &str,
+            _: &str,
+            _: serde_json::Map<String, serde_json::Value>,
+        ) -> tilo_session_client::engine::ServiceAnswer {
+            Box::pin(std::future::ready(Err("nothing is asked here".to_owned())))
+        }
+
+        fn invoke(
+            &self,
+            _: Option<String>,
+            _: tilo_actions::remote::InvokeRequest,
+        ) -> tilo_session_client::engine::ServiceAnswer {
+            Box::pin(std::future::ready(Err("nothing is asked here".to_owned())))
+        }
     }
 }
 
