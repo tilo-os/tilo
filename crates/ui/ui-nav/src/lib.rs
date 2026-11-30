@@ -493,6 +493,11 @@ struct ColumnFit {
     /// Whether the app's primary action stands on the line under the row: the row had no room
     /// for its whole words beside the window's controls, the title giving way first.
     primary_line: bool,
+    /// Whether the view switch stands on the line under the row, at its choices' whole width.
+    switch_on_line: bool,
+    /// Whether the view switch stands nowhere, neither the row nor the line under it holding its
+    /// whole choices: the row's menu names every one of them, and stands for them.
+    switch_in_menu: bool,
     /// Whether the row's menu stands on the view switch's line: the switch then paints no
     /// overflow of its own, and the choices it could not hold are named at the menu's top.
     tabs_merged: bool,
@@ -2137,10 +2142,14 @@ impl NavShell {
         match part {
             Part::Action(column, i) => self.action_in_menu(column, i),
             Part::More(column) => {
-                let merged = at(&self.inputs.borrow().fit.borrow(), column).tabs_merged;
+                let switch_in_menu = {
+                    let inputs = self.inputs.borrow();
+                    let fit = inputs.fit.borrow();
+                    at(&fit, column).switch_in_menu
+                };
                 self.inputs.borrow().actions_listed
                     || (!self.inputs.borrow().app_menu
-                        && !merged
+                        && !switch_in_menu
                         && self.shown_actions(column) >= at(&self.headers, column).actions.len())
             }
             _ => false,
@@ -2254,18 +2263,28 @@ impl NavShell {
         for column in Column::ALL {
             let count = at(&self.headers, column).actions.len();
             let (shown, control_only) = self.row_actions(column);
-            let hidden: Vec<(usize, String)> = {
+            let hidden: Vec<(usize, String, Option<bool>)> = {
                 let inputs = self.inputs.borrow();
                 let fit = inputs.fit.borrow();
-                if at(&fit, column).tabs_merged {
-                    at(&self.headers, column)
-                        .actions
-                        .iter()
-                        .find_map(|action| view_switch(&**action))
-                        .map(tilo_ui::widget::ToggleGroup::hidden_tabs)
-                        .unwrap_or_default()
-                } else {
-                    Vec::new()
+                let part = at(&fit, column);
+                let switch = at(&self.headers, column)
+                    .actions
+                    .iter()
+                    .find_map(|action| view_switch(&**action));
+                match switch {
+                    // A switch with no line to stand in names every choice here, the one the
+                    // window shows marked.
+                    Some(switch) if part.switch_in_menu => switch
+                        .choices()
+                        .into_iter()
+                        .map(|(index, label)| (index, label, Some(index == switch.selected())))
+                        .collect(),
+                    Some(switch) if part.tabs_merged => switch
+                        .hidden_tabs()
+                        .into_iter()
+                        .map(|(index, label)| (index, label, None))
+                        .collect(),
+                    _ => Vec::new(),
                 }
             };
             let controls = {
@@ -2281,10 +2300,15 @@ impl NavShell {
             // the menu's top: one overflow, and every choice whole.
             let mut rows: Vec<(usize, tilo_ui_controls::widget::context_menu::MenuItem)> = hidden
                 .iter()
-                .map(|(segment, label)| {
+                .map(|(segment, label, chosen)| {
+                    let item =
+                        tilo_ui_controls::widget::context_menu::MenuItem::selection(label.clone());
                     (
                         VIEW_PICK_BASE + segment,
-                        tilo_ui_controls::widget::context_menu::MenuItem::selection(label.clone()),
+                        match chosen {
+                            Some(chosen) => item.with_checked(*chosen),
+                            None => item,
+                        },
                     )
                 })
                 .collect();
@@ -2302,13 +2326,21 @@ impl NavShell {
                             .as_ref()
                             .and_then(|node| node.name.clone())
                             .unwrap_or_default();
-                        let mut item =
-                            tilo_ui_controls::widget::context_menu::MenuItem::selection(name)
-                                .with_enabled(
-                                    node.as_ref().is_none_or(|node| !node.state.disabled),
-                                );
+                        let mut item = tilo_ui_controls::widget::context_menu::MenuItem::selection(
+                            name.clone(),
+                        )
+                        .with_enabled(node.as_ref().is_none_or(|node| !node.state.disabled));
                         if let Some(checked) = node.as_ref().and_then(|node| node.state.checked) {
                             item = item.with_checked(checked);
+                        }
+                        // A button that opens a menu folds as a row that opens the same rows,
+                        // each running what it runs under the button.
+                        if let Some(menu) = menu_button_of(&**action) {
+                            item = tilo_ui_controls::widget::context_menu::MenuItem::submenu(
+                                name,
+                                menu.items().to_vec(),
+                            )
+                            .with_enabled(node.as_ref().is_none_or(|node| !node.state.disabled));
                         }
                         let Some(button) = button_of(&**action) else {
                             return (index, item);
@@ -2756,7 +2788,7 @@ impl NavShell {
                 None => shown.min(count),
             };
             header.more.set_shown(
-                (!listed && (standing < count || part.tabs_merged)) || self.menu.is_some(),
+                (!listed && (standing < count || part.switch_in_menu)) || self.menu.is_some(),
             );
             for (i, action) in header.actions.iter_mut().enumerate() {
                 if !part.capable.get(i).copied().unwrap_or(false) {
@@ -3975,6 +4007,14 @@ pub fn button_of(action: &dyn Widget) -> Option<&Button> {
     if let Some(button) = action.as_any().and_then(|any| any.downcast_ref::<Button>()) {
         return Some(button);
     }
+    // A button that opens a menu is a button of the row's: it shows its icon where the row is
+    // short, and folds into the row's menu as a row that opens its own.
+    if let Some(menu) = action
+        .as_any()
+        .and_then(|any| any.downcast_ref::<tilo_ui_controls::widget::MenuButton>())
+    {
+        return Some(menu.button());
+    }
     if let Some(inner) =
         tilo_ui_base::widget::capability::capability::<dyn tilo_ui_base::widget::Decorated>(action)
     {
@@ -3983,6 +4023,27 @@ pub fn button_of(action: &dyn Widget) -> Option<&Button> {
     let mut children = action.children().into_iter();
     match (children.next(), children.next()) {
         (Some(only), None) => button_of(only),
+        _ => None,
+    }
+}
+
+/// The button opening a menu that a header action is: the action itself, the control under the
+/// view a decorator wrapped around it, or a wrapper holding that one control.
+fn menu_button_of(action: &dyn Widget) -> Option<&tilo_ui_controls::widget::MenuButton> {
+    if let Some(menu) = action
+        .as_any()
+        .and_then(|any| any.downcast_ref::<tilo_ui_controls::widget::MenuButton>())
+    {
+        return Some(menu);
+    }
+    if let Some(inner) =
+        tilo_ui_base::widget::capability::capability::<dyn tilo_ui_base::widget::Decorated>(action)
+    {
+        return menu_button_of(inner.decorated());
+    }
+    let mut children = action.children().into_iter();
+    match (children.next(), children.next()) {
+        (Some(only), None) => menu_button_of(only),
         _ => None,
     }
 }
@@ -4010,13 +4071,15 @@ pub fn hosted_toolbar(action: &dyn Widget) -> bool {
 }
 
 /// Whether a header action is a strip of the views a window shows: the one control whose choices
-/// are the window's own ([`tilo_ui::widget::ViewTabs`]). It keeps its whole width, and when the
-/// row cannot hold both it and the primary action's words, it stands on the line under the row.
+/// are the window's own. It is a [`tilo_ui::widget::ViewTabs`] where the shell builds the switch,
+/// and the [`tilo_ui::widget::ToggleGroup`] an app declares for itself — a `ui.ToggleGroup` of
+/// segments that switches the page's view — gives it the same role. It keeps its whole width, and
+/// when the row cannot hold both it and the primary action's words, it stands on the line under
+/// the row.
 pub fn view_tabs(action: &dyn Widget) -> bool {
-    if action
-        .as_any()
-        .is_some_and(|any| any.is::<tilo_ui::widget::ViewTabs>())
-    {
+    if action.as_any().is_some_and(|any| {
+        any.is::<tilo_ui::widget::ViewTabs>() || any.is::<tilo_ui::widget::ToggleGroup>()
+    }) {
         return true;
     }
     if tilo_ui_base::widget::capability::capability::<dyn tilo_ui_base::widget::Decorated>(action)
@@ -4165,6 +4228,12 @@ fn button_mut(action: &mut dyn Widget) -> Option<*mut Button> {
         .and_then(|any| any.downcast_mut::<Button>())
     {
         return Some(std::ptr::from_mut(button));
+    }
+    if let Some(menu) = action
+        .as_any_mut()
+        .and_then(|any| any.downcast_mut::<tilo_ui_controls::widget::MenuButton>())
+    {
+        return Some(std::ptr::from_mut(menu.button_mut()));
     }
     if let Some(inner) = tilo_ui_base::widget::capability::capability_mut::<
         dyn tilo_ui_base::widget::DecoratedMut,

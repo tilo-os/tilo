@@ -850,6 +850,39 @@ impl ToggleGroup {
         format!("{}{index}", self.segment_prefix())
     }
 
+    /// The width its choices take standing side by side, the gaps between them and the strip's
+    /// own inset counted: what the switch stands at when the row holds it whole. `None` until its
+    /// segments are measured, and for a strip stacked in a column.
+    #[must_use]
+    pub fn whole_width(&self) -> Option<f64> {
+        if self.orientation != Orientation::Horizontal || self.naturals.len() != self.segments.len()
+        {
+            return None;
+        }
+        let widths: f64 = self.naturals.iter().map(|(full, _)| *full).sum();
+        let gaps = self.metrics.gap * f64_of_usize(self.segments.len().saturating_sub(1));
+        Some((widths + gaps + 2.0 * self.metrics.inset).ceil())
+    }
+
+    /// The least width the strip shows every choice in without folding into its picker: each
+    /// choice at its shorter words, as the strip itself decides whether its labels fit. A line
+    /// that gives the switch this much shows all of its choices. `None` until its segments are
+    /// measured, and for a strip stacked in a column.
+    #[must_use]
+    pub fn least_whole_width(&self) -> Option<f64> {
+        if self.orientation != Orientation::Horizontal || self.naturals.len() != self.segments.len()
+        {
+            return None;
+        }
+        Some(
+            self.naturals
+                .iter()
+                .map(|(full, short)| full.min(*short))
+                .sum::<f64>()
+                .ceil(),
+        )
+    }
+
     #[must_use]
     pub fn count(&self) -> usize {
         self.segments.len()
@@ -865,6 +898,17 @@ impl ToggleGroup {
 
     pub fn chosen(&self) -> Option<&[bool]> {
         self.chosen.as_deref()
+    }
+
+    /// Every choice, as the index it stands at and its words: a row with no room for the strip
+    /// names them all in its menu.
+    #[must_use]
+    pub fn choices(&self) -> Vec<(usize, String)> {
+        self.segments
+            .iter()
+            .enumerate()
+            .map(|(index, segment)| (index, segment.label.clone()))
+            .collect()
     }
 
     /// The choices the strip could not hold whole, as the index they stand at and their words:

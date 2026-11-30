@@ -934,8 +934,11 @@ fn second_line(inputs: &Inputs, g: &NavGeometry, column: Column, m: &Metrics) ->
     }
     let fit = inputs.fit.borrow();
     let fit = &fit[column.index()];
-    if fit.primary_line {
+    if fit.primary_line || fit.switch_on_line {
         return true;
+    }
+    if fit.switch_in_menu {
+        return false;
     }
     let (Some(tabs), Some(worded)) = (fit.tabs, fit.words) else {
         return false;

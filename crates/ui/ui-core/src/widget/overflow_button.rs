@@ -261,6 +261,18 @@ impl OverflowButton {
     /// answers the index it stands for.
     fn take_row_choice(&mut self) -> Option<usize> {
         if let Some((row, nested)) = self.menu.take_submenu_selection() {
+            // A row that stands for one action and opens rows of its own folds a button's menu:
+            // the row chosen in it ran what it runs, and stands for no action of the row.
+            let folded_menu = row.checked_sub(self.app_rows).is_some_and(|row| {
+                matches!(
+                    self.picks.get(row),
+                    Some(tilo_ui_controls::widget::MenuPick::One(_))
+                )
+            });
+            if folded_menu {
+                self.app_chosen = true;
+                return None;
+            }
             return self.pick_of(row, nested);
         }
         let row = self.menu.take_selection()?;

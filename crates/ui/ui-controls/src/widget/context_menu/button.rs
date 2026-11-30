@@ -66,6 +66,13 @@ impl MenuButton {
         self.menu.set_items(items);
     }
 
+    /// The rows the menu lists: a row that folds the button names the same rows, each running
+    /// what it runs here.
+    #[must_use]
+    pub fn items(&self) -> &[MenuItem] {
+        self.menu.items()
+    }
+
     /// The menu, for its selection channel
     /// ([`ContextMenu::take_selection`]).
     pub fn menu_mut(&mut self) -> &mut ContextMenu {

@@ -267,71 +267,101 @@ fn place_header(
         Some(index) => measure(ctx, index, None)?.0.min(m.chip),
         None => 0.0,
     };
-    // The primary action keeps its words whatever room the row has: where they and the view
-    // switch's whole width do not fit together — with the title the row would otherwise name —
-    // the switch stands on the line under the row.
+    // What gives way where the row cannot hold everything it has, first to last: the app's
+    // primary action takes the line under the row; then the view switch takes that line at the
+    // whole width of its choices, or, where the line cannot hold them beside the primary, waits
+    // in the row's menu with every choice named there; then the row's other buttons fold into
+    // its menu; and only a title the row cannot hold whole even alone goes away. A wider row
+    // never shows less than a narrower one, and nothing stands cut to a stub.
     let worded = fit.words;
-    let tabs_line = if !inputs.actions_listed
-        && let (Some(tabs), Some(worded)) = (tabs, worded)
+    // Only the action the app marks primary moves to the line: a row with none folds its buttons.
+    let main_action = worded;
+    // The primary's words, measured now: the width read while the action stood compact is its
+    // icon's, and the row must hold the face it says.
+    let primary_words =
+        match main_action.and_then(|main| items.get(main).map(|item| (main, item.0))) {
+            Some((main, part)) => {
+                let stored = full.get(main).copied().unwrap_or(0.0);
+                let fresh = measure(ctx, part, Some(avail)).map_or(stored, |(width, _)| width);
+                stored.max(fresh)
+            }
+            None => 0.0,
+        };
+    // The switch's whole choices, never the picker it folds to in less room: a switch that fits
+    // only by hiding its choices has given way already. Measuring it first fills a segment
+    // strip's own widths; the strip then says the width its choices take side by side, and a
+    // switch that does not know is weighed at the width it measures.
+    // A line of its own needs only the least width the switch shows every choice in.
+    let (switch_whole, switch_least) = match tabs
+        .and_then(|index| items.get(index))
+        .map(|(part, _, _)| *part)
     {
-        let pair =
-            full.get(worded).copied().unwrap_or(0.0) + full.get(tabs).copied().unwrap_or(0.0) + gap;
-        pair > avail + 0.5 || (title_whole > 0.0 && pair + gap + title_whole > avail + 0.5)
-    } else {
-        false
+        Some(part) => {
+            let measured = measure(ctx, part, None)?.0;
+            let strip = ctx.widget(part).and_then(super::view_switch);
+            let whole = strip
+                .and_then(tilo_ui::widget::ToggleGroup::whole_width)
+                .unwrap_or(measured);
+            let least = strip
+                .and_then(tilo_ui::widget::ToggleGroup::least_whole_width)
+                .map_or(whole, |least| least.min(whole));
+            (whole, least)
+        }
+        None => (0.0, 0.0),
     };
-    // The app's primary action keeps its whole words: where the row cannot hold them and the
-    // controls it cannot fold beside the window's controls — its title gone first — it stands on
-    // the line under the row, with the view switch where that line holds both.
-    let main_action = worded.or(fit.primary);
-    let beside_primary =
-        |index: usize| Some(index) != main_action && (Some(index) != tabs || !tabs_line);
-    let line_controls: Vec<usize> = fit
-        .controls
-        .iter()
-        .copied()
-        .filter(|index| beside_primary(*index) && Some(*index) != more)
+    // The actions from the first the app keeps in the menu on never stand in the row.
+    let menu_from = fit
+        .menu_from
+        .map_or(items.len(), |from| from.min(items.len()));
+    // The row's menu stands whatever the row holds where the app has rows of its own or actions
+    // it keeps there; else only for what folds, which nothing does where everything fits.
+    let menu_kept = more_control.is_some() && (inputs.app_menu || menu_from < items.len());
+    let others: Vec<f64> = (0..menu_from)
+        .filter(|index| Some(*index) != main_action && Some(*index) != tabs)
+        .map(|index| compact.get(index).copied().unwrap_or(0.0))
         .collect();
-    let controls_width: f64 = line_controls
-        .iter()
-        .map(|index| full.get(*index).copied().unwrap_or(0.0))
-        .sum::<f64>()
-        + gap * f64_of_usize(line_controls.len());
-    let more_room = if more_control.is_some() || inputs.app_menu {
-        gap + more_w
-    } else {
-        0.0
-    };
-    // The row's menu keeps its room beside the primary: where the two cannot stand together, the
-    // primary takes the line under the row rather than standing under the menu's own button. A
-    // row whose menu leaves for that line with the view switch charges the primary nothing for it.
-    let menu_beside = if tabs_line || more_control.is_none() {
-        0.0
-    } else {
-        gap + more_w
-    };
-    // What gives way, first to last: the primary action takes the line under the row before the
-    // column loses its title. A title stands whole beside the primary while the two fit; where
-    // they do not, the primary moves down, and only a title the row cannot hold whole even alone
-    // goes away. An action the row merely stands first is no primary: a mark or a control keeps
-    // its place in the row, narrowed to its face, rather than taking a line of its own. Where the
-    // view switch already gave way to the line under the row, the title is what the row sheds:
-    // moving the primary down too would crowd the switch's line without naming the column.
-    let primary_line = !inputs.actions_listed
-        && worded.is_some_and(|main| {
-            let beside = full.get(main).copied().unwrap_or(0.0) + controls_width + menu_beside;
-            beside > avail + 0.5
-                || (!tabs_line && title_whole > 0.0 && beside + gap + title_whole > avail + 0.5)
-        });
+    let line_avail = (g.line_trail(column, m) - lead).max(0.0);
+    let given = give_way(
+        &RowWidths {
+            title: title_whole,
+            primary: primary_words,
+            switch: switch_whole,
+            switch_least,
+            others: &others,
+            menu: if menu_kept { more_w } else { 0.0 },
+            gap,
+        },
+        avail,
+        line_avail,
+    );
+    let primary_line = !inputs.actions_listed && main_action.is_some() && given.primary_line;
+    let primary_icon = !inputs.actions_listed && given.primary_icon;
+    // A primary at its icon stands in the row at the width its icon takes.
+    if primary_icon && let Some(main) = main_action {
+        let icon = compact.get(main).copied().unwrap_or(0.0);
+        if let Some(slot) = full.get_mut(main) {
+            *slot = icon;
+        }
+    }
+    let switch_place = tabs
+        .filter(|_| !inputs.actions_listed)
+        .map(|_| given.switch);
+    let tabs_line = matches!(switch_place, Some(SwitchPlace::Line | SwitchPlace::Menu));
+    let switch_in_menu = switch_place == Some(SwitchPlace::Menu);
     fit.primary_line = primary_line;
-    // The row's menu stands beside the primary where the two fit the row together; else it
-    // stands at the end of the line under the row, beside the view switch, which leaves it room.
-    let menu_below = !inputs.actions_listed
-        && tabs_line
-        && !primary_line
-        && main_action.is_some_and(|main| {
-            full.get(main).copied().unwrap_or(0.0) + controls_width + more_room > avail + 0.5
-        });
+    fit.switch_on_line = switch_place == Some(SwitchPlace::Line);
+    fit.switch_in_menu = switch_in_menu;
+    // A switch that stands in the row stands at its choices' whole width, never folded.
+    if switch_place == Some(SwitchPlace::Row)
+        && switch_whole > 0.0
+        && let Some(tabs) = tabs
+    {
+        for widths in [&mut full, &mut compact] {
+            if let Some(slot) = widths.get_mut(tabs) {
+                *slot = switch_whole;
+            }
+        }
+    }
     // The row's menu and the switch's overflow are one control wherever both would show: the
     // menu names the views the switch could not hold whole at its top. A row with no menu of
     // its own leaves the switch its overflow, and a switch that holds every view shows none.
@@ -355,7 +385,9 @@ fn place_header(
     let trailing = |widths: &[f64], shown: usize| -> f64 {
         let mut width = run(widths, shown);
         let rest = (0..items.len()).any(|index| in_row(index) && index >= shown);
-        if more_control.is_some() && !menu_below && (rest || inputs.app_menu) {
+        // The row's menu stands for what waits in it: the row's own actions, the app's own rows,
+        // and the view switch's choices where the switch has no line to stand in.
+        if more_control.is_some() && (rest || inputs.app_menu || switch_in_menu) {
             width += if width > 0.0 { gap + more_w } else { more_w };
         }
         width
@@ -371,10 +403,14 @@ fn place_header(
         fit.primary.map_or(0, |primary| primary + 1)
     };
     // The actions the row never gives up: those, every control it hosts, and those before them.
+    // A view switch on the line under the row, or in its menu, holds no place in it.
     let never = if inputs.actions_listed {
         0
     } else {
-        let control = controls.last().map_or(0, |control| control + 1);
+        let control = controls
+            .iter()
+            .rfind(|control| in_row(**control))
+            .map_or(0, |control| control + 1);
         primary_keep.max(control).min(items.len())
     };
     // A column too narrow to hold even those keeps none of them in its row: what it cannot stand
@@ -393,10 +429,22 @@ fn place_header(
     let mut forced: Vec<(usize, f64)> = Vec::new();
     if must == 0 && !inputs.actions_listed {
         // The primary keeps its words even here: it is never the action that folds to its icon.
-        let primary = fit.words.and_then(|worded| {
-            let width = full.get(worded).copied().unwrap_or(0.0);
-            (width > 0.0).then_some((worded, width))
-        });
+        // A row with a whole title keeps it: the controls stand only in what the title leaves,
+        // and a control that does not fit there waits in the row's menu instead of taking the
+        // title's room. The primary stands on the line under, so it is no control of this row.
+        let primary = if primary_line {
+            None
+        } else {
+            fit.words.and_then(|worded| {
+                let width = full.get(worded).copied().unwrap_or(0.0);
+                (width > 0.0).then_some((worded, width))
+            })
+        };
+        let row_avail = if title_whole > 0.0 {
+            (avail - title_whole - gap).max(0.0)
+        } else {
+            avail
+        };
         let mut row_controls: Vec<(usize, f64, bool)> = Vec::with_capacity(controls.len());
         for control in &controls {
             if Some(*control) == tabs && tabs_line {
@@ -414,9 +462,15 @@ fn place_header(
                     >(widget)
                 })
                 .and_then(|narrows| narrows.narrow_width());
-            row_controls.push((*control, narrow.unwrap_or(*natural), hosted));
+            // The view switch stands at its choices' whole width or not in the row at all.
+            let width = if Some(*control) == tabs && switch_whole > 0.0 {
+                switch_whole
+            } else {
+                narrow.unwrap_or(*natural)
+            };
+            row_controls.push((*control, width, hosted));
         }
-        forced = short_row_keeps(primary, &row_controls, avail, more_w, gap);
+        forced = short_row_keeps(primary, &row_controls, row_avail, more_w, gap);
         for (index, width) in &forced {
             if let Some(slot) = full.get_mut(*index) {
                 *slot = *width;
@@ -449,19 +503,45 @@ fn place_header(
     });
     if let Some((index, tw, th)) = measured_title {
         let floor = if let Some(forced) = &forced {
-            forced_row_floor(forced, primary_keep, &strips, gap, more_w)
+            if title_whole > 0.0 {
+                // A title the row keeps whole leaves the controls only the row's menu beside it:
+                // what the menu does not need is the title's, and the primary's words count only
+                // where it still stands in the row.
+                let primary_room = if primary_line {
+                    0.0
+                } else {
+                    main_action.map_or(0.0, |main| full.get(main).copied().unwrap_or(0.0) + gap)
+                };
+                primary_room
+                    + if more_control.is_some() || inputs.app_menu {
+                        gap + more_w
+                    } else {
+                        0.0
+                    }
+            } else {
+                let mut floor = forced_row_floor(forced, primary_keep, &strips, gap, more_w);
+                // The primary stands on the line under the row: it takes none of the room the
+                // title reads in, and the title holds its row whole while the controls fit beside
+                // it.
+                if primary_line && let Some(main) = main_action {
+                    let main_w = full.get(main).copied().unwrap_or(0.0);
+                    floor = (floor - main_w - gap).max(0.0);
+                }
+                floor
+            }
         } else {
             // The primary's words are room the title must leave, though no decision above counted
             // them: a row that sized the title against the icon the primary could show lays the
             // title over the words the row stands. One that stands under the row leaves the title
             // the row's room.
-            let floor = trailing(&compact, must)
-                // The row's menu stands in the row, and the title leaves it its room even where
-                // the actions above were counted without it.
-                + if more_control.is_some() && !menu_below {
-                    gap + more_w
-                } else {
-                    0.0
+            // The row's menu stands in the row, and the title leaves it its room once, whether or
+            // not the actions above were counted with it.
+            let kept_run = run(&compact, must);
+            let floor = kept_run
+                + match (more_control.is_some(), kept_run > 0.0) {
+                    (true, true) => gap + more_w,
+                    (true, false) => more_w,
+                    (false, _) => 0.0,
                 };
             if primary_line {
                 floor
@@ -501,8 +581,16 @@ fn place_header(
     let title_starved = title.is_some_and(|(_, width, words, _)| words > 0.5 && width <= 0.5);
     // The form the row stands in: every action's words where they fit, else the secondary ones as
     // icons with the primary saying its words, else the primary alone, else all as icons.
-    let words = fit.words.filter(|words| *words < kept);
-    let (use_compact, words_labelled, shown) = if forced.is_some() {
+    // A primary on the line under the row says its words there: the row weighs no words of it.
+    let words = fit
+        .words
+        .filter(|words| *words < kept && !primary_line && !primary_icon);
+    let menu_stands = menu_kept || (more_control.is_some() && switch_in_menu);
+    let row_widths: Vec<(usize, f64)> = (0..menu_from)
+        .filter(|index| in_row(*index))
+        .map(|index| (index, compact.get(index).copied().unwrap_or(0.0)))
+        .collect();
+    let (mut use_compact, words_labelled, shown) = if forced.is_some() {
         // The primary and the controls stand, the primary at its icon: every other button waits
         // in the menu.
         (true, false, primary_keep)
@@ -523,7 +611,14 @@ fn place_header(
     } else {
         // The toolkit's one overflow rule: how many of the row's controls fit beside the API's own
         // button. What does not fit is named in the menu, never dropped from the row.
-        let fits = tilo_ui::widget::plan_overflow(band, compact.iter().copied(), gap, gap + more_w);
+        let fits = shown_in_row(
+            &row_widths,
+            items.len(),
+            band,
+            gap,
+            gap + more_w,
+            menu_stands,
+        );
         (true, false, fits.min(kept).max(must).max(primary_keep))
     };
     // What the row never gives up stands, whatever form it settled on: the primary and the
@@ -534,14 +629,21 @@ fn place_header(
     // there, so the column keeps the title it has.
     if title_starved && least > 0.0 && !tabs_line {
         let room = (band - least - gap).max(0.0);
-        let beside =
-            tilo_ui::widget::plan_overflow(room, compact.iter().copied(), gap, gap + more_w);
+        let beside = shown_in_row(
+            &row_widths,
+            items.len(),
+            room,
+            gap,
+            gap + more_w,
+            menu_stands,
+        );
         shown = shown.min(beside).max(must);
     }
+    use_compact |= primary_icon;
     // What each action takes: the row's narrower width, but for the primary where it says its words.
     let mut widths: Vec<f64> = (0..items.len())
         .map(|i| {
-            if Some(i) == worded {
+            if Some(i) == worded && !primary_icon {
                 // The words the primary says, measured now: the width read while the action stood
                 // compact is its icon's, and a face clamped to that cuts the words it says.
                 let fresh = items.get(i).map_or(full[i], |(part, _, _)| {
@@ -558,7 +660,7 @@ fn place_header(
         })
         .collect();
     fit.compact = use_compact;
-    fit.words_labelled = worded.is_some();
+    fit.words_labelled = worded.is_some() && !primary_icon;
     fit.shown = Some(shown);
     fit.control_only = None;
     let primary = fit.primary;
@@ -590,24 +692,9 @@ fn place_header(
     standing.retain(|index| in_row(*index));
     standing.sort_unstable();
     let overflow = (0..items.len()).any(|index| in_row(index) && !standing.contains(&index));
-    // A view switch on the line under the row that cannot hold every view whole in the room the
-    // line leaves it names the rest in the row's one overflow: that button must stand for them
-    // even where every action of the row itself fits, and it takes the room the line leaves.
-    let line_avail = (g.line_trail(column, m) - lead).max(0.0);
-    let main_on_line = main_action.filter(|_| primary_line);
-    let line_kept = if let Some(main) = main_on_line {
-        full.get(main).copied().unwrap_or(0.0) + gap
-    } else if menu_below {
-        gap + more_w
-    } else {
-        0.0
-    };
-    let line_room = (line_avail - line_kept).max(0.0);
-    let tabs_wide = tabs_line
-        && tabs.is_some_and(|tabs| full.get(tabs).copied().unwrap_or(0.0) > line_room + 0.5);
     // The app's own rows keep the More standing even where every action fits: one More per
     // window, the app's rows behind it.
-    let more_size = match (overflow || inputs.app_menu || tabs_wide, more_control) {
+    let more_size = match (overflow || inputs.app_menu || switch_in_menu, more_control) {
         (true, Some(index)) => Some((index, measure(ctx, index, None)?)),
         _ => None,
     };
@@ -619,9 +706,7 @@ fn place_header(
         .map(|index| widths.get(*index).copied().unwrap_or(0.0))
         .sum::<f64>()
         + gap * f64_of_usize(standing.len().saturating_sub(1));
-    if let Some((_, (mw, _))) = more_size
-        && !menu_below
-    {
+    if let Some((_, (mw, _))) = more_size {
         total += if standing.is_empty() { mw } else { gap + mw };
     }
     // The strip folds its own commands: it takes the room the row's buttons leave it, rather than
@@ -749,15 +834,16 @@ fn place_header(
             *slot = Some(rect);
         }
     }
-    // The line under the row holds the primary action's words and the view switch's width where
-    // the row could not: the switch from the line's leading end, the primary at its trailing end,
-    // and the row's menu in the row above. The first pass runs before the plan reserves that
-    // line, so it also steps the column's body down past it.
+    // The line under the row holds the primary action's words and the view switch's whole
+    // choices where the row could not: the switch from the line's leading end, the primary at its
+    // trailing end, and the row's menu in the row above. A switch the line cannot hold whole
+    // stands nowhere: its choices are named in the row's menu. The first pass runs before the
+    // plan reserves that line, so it also steps the column's body down past it.
     if primary_line || tabs_line {
         let y0 = if two_lines { row.y1 } else { header.y1 };
         // The room the primary's words take at the line's trailing end, which the switch leaves.
         let main = main_action.filter(|_| primary_line);
-        let main_w = main.map_or(0.0, |main| full.get(main).copied().unwrap_or(0.0));
+        let main_w = if main.is_some() { primary_words } else { 0.0 };
         let line_end = g.line_trail(column, m).max(lead);
         if let Some(main) = main {
             let (_, _, h) = items[main];
@@ -775,31 +861,25 @@ fn place_header(
             let (part, _, _) = items[tabs];
             // The line under the row runs to the window's edge: the window's own buttons stand
             // on the row alone. The switch takes that room, less the primary's words where they
-            // stand at its trailing end and the row's menu where it stands there too.
-            let line_avail = (g.line_trail(column, m) - lead).max(0.0);
-            let kept = if main.is_some() {
-                main_w + gap
-            } else if menu_below {
-                gap + more_w
+            // stand at its trailing end: each choice stands whole in it.
+            let room = (line_avail - if main.is_some() { main_w + gap } else { 0.0 }).max(0.0);
+            let rect = if switch_in_menu {
+                Rect::ZERO
             } else {
-                0.0
-            };
-            // The switch takes the line's whole width: each choice stands whole in it, and the
-            // row's menu names the ones the line truly cannot hold.
-            let room = (line_avail - kept).max(0.0);
-            let (_, h) = measure(ctx, part, Some(room))?;
-            let w = room;
-            let h = h.min(line);
-            if let Some(slot) = placed.get_mut(part) {
-                *slot = Some(Rect::new(
+                let (_, h) = measure(ctx, part, Some(room))?;
+                let h = h.min(line);
+                Rect::new(
                     lead,
                     y0 + (line - h) / 2.0,
-                    lead + w,
+                    lead + room,
                     y0 + (line + h) / 2.0,
-                ));
+                )
+            };
+            if let Some(slot) = placed.get_mut(part) {
+                *slot = Some(rect);
             }
         }
-        if !two_lines {
+        if !two_lines && (primary_line || !switch_in_menu) {
             for moved in [Part::Body(column), Part::Filter, Part::Controls] {
                 if moved == Part::Filter && g.filter_column(inputs) != Some(column) {
                     continue;
@@ -819,14 +899,6 @@ fn place_header(
     }
     if let Some(index) = more {
         let rect = match more_size {
-            // The switch's line keeps the room the primary's words take: the row's menu stands
-            // at its trailing end, under the row, rather than over the action that fills it.
-            Some((_, (mw, mh))) if menu_below => {
-                let y0 = if two_lines { row.y1 } else { header.y1 };
-                let h = mh.min(line);
-                let end = g.line_trail(column, m).max(lead);
-                Rect::new(end - mw, y0 + (line - h) / 2.0, end, y0 + (line + h) / 2.0)
-            }
             Some((_, (mw, mh))) => {
                 let mw = mw.min(m.chip);
                 let mh = mh.min(m.chip);
@@ -936,6 +1008,105 @@ fn forced_row_floor(
         + more
 }
 
+/// The widths a header row weighs what gives way by, each at the least it stands in: the title's
+/// whole words, the primary action's words, the view switch's whole choices, each other action at
+/// its narrowest, and the row's menu where it stands whatever the row holds. A part the row does
+/// not have is `0`.
+struct RowWidths<'a> {
+    title: f64,
+    primary: f64,
+    switch: f64,
+    /// The least width the switch shows every choice in, which a line of its own must give it.
+    switch_least: f64,
+    others: &'a [f64],
+    menu: f64,
+    gap: f64,
+}
+
+/// Where a header's view switch stands: in the row, on the line under it at its choices' whole
+/// width, or nowhere, its choices named in the row's menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SwitchPlace {
+    Row,
+    Line,
+    Menu,
+}
+
+/// What a header row gives way with ([`give_way`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct GiveWay {
+    primary_line: bool,
+    /// Whether the primary stands in the row at its icon, the line under the row holding the
+    /// switch alone.
+    primary_icon: bool,
+    switch: SwitchPlace,
+}
+
+/// What gives way in a header row `avail` wide, whose line under it is `line` wide, first to
+/// last: the primary action moves to the line under the row where the row cannot hold everything;
+/// then the view switch moves to that line where the row still cannot, and waits in the row's
+/// menu where the line cannot hold its whole choices beside the primary. What else the row cannot
+/// hold after that folds into its menu ([`shown_in_row`]).
+fn give_way(row: &RowWidths<'_>, avail: f64, line: f64) -> GiveWay {
+    let fits = |primary: f64| {
+        let parts = [row.title, primary, row.switch, row.menu];
+        let stands: Vec<f64> = parts
+            .iter()
+            .chain(row.others)
+            .copied()
+            .filter(|width| *width > 0.0)
+            .collect();
+        stands.iter().sum::<f64>() + row.gap * f64_of_usize(stands.len().saturating_sub(1))
+            <= avail + 0.5
+    };
+    let primary_line = row.primary > 0.0 && !fits(row.primary);
+    let left = if primary_line { 0.0 } else { row.primary };
+    let beside = |width: f64| row.switch_least <= line - width + 0.5;
+    let (switch, primary_line, primary_icon) = if row.switch <= 0.0 || fits(left) {
+        (SwitchPlace::Row, primary_line, false)
+    } else if beside(if primary_line {
+        row.primary + row.gap
+    } else {
+        0.0
+    }) {
+        (SwitchPlace::Line, primary_line, false)
+    } else if primary_line && beside(0.0) {
+        // The switch keeps the line to itself, its choices whole: the primary goes back to the
+        // row at its icon, and the row's other buttons fold into its menu to leave it room.
+        (SwitchPlace::Line, false, true)
+    } else {
+        (SwitchPlace::Menu, primary_line, false)
+    };
+    GiveWay {
+        primary_line,
+        primary_icon,
+        switch,
+    }
+}
+
+/// How many of a header's `count` actions stand from its start, as its menu counts them, where
+/// `row` is each action the row itself stands (its index and its width, in the row's order) and
+/// the others stand on the line under it: those `band` holds beside the row's menu, `more` wide
+/// with its gap, by the toolkit's one overflow rule. An action on the line under the row takes
+/// none of the row's room, and a menu that stands whatever folds (`menu_stands`: the app's own
+/// rows, or the view switch's choices) takes its room before any action does.
+fn shown_in_row(
+    row: &[(usize, f64)],
+    count: usize,
+    band: f64,
+    gap: f64,
+    more: f64,
+    menu_stands: bool,
+) -> usize {
+    let widths = row.iter().map(|(_, width)| *width);
+    let fits = if menu_stands {
+        tilo_ui::widget::plan_overflow((band - more).max(0.0), widths, gap, 0.0)
+    } else {
+        tilo_ui::widget::plan_overflow(band, widths, gap, more)
+    };
+    row.get(fits).map_or(count, |(index, _)| *index)
+}
+
 /// What a header row too narrow for its buttons keeps: the app's primary action and each control
 /// that cannot fold what it holds (a window's mark, a view switch), at the narrow width each
 /// takes. `controls` is each control's index, the width it asks (its narrow form where it has
@@ -978,7 +1149,107 @@ fn short_row_keeps(
 
 #[cfg(test)]
 mod tests {
-    use super::{forced_row_floor, short_row_keeps};
+    use super::{
+        GiveWay, RowWidths, SwitchPlace, forced_row_floor, give_way, short_row_keeps, shown_in_row,
+    };
+
+    /// A phone's shelf row: a 46-point title, *Add a book* the primary, a 259-point switch of the
+    /// library's views, *Sort* 96 points and *Hide finished* 48, and the row's 48-point menu, in
+    /// the 228 points a 320-point window leaves of its buttons and the 288 of the line under.
+    const SHELF: [f64; 2] = [96.0, 48.0];
+
+    fn shelf(avail: f64, line: f64) -> GiveWay {
+        give_way(
+            &RowWidths {
+                title: 46.0,
+                primary: 116.0,
+                switch: 259.0,
+                switch_least: 259.0,
+                others: &SHELF,
+                menu: 0.0,
+                gap: 8.0,
+            },
+            avail,
+            line,
+        )
+    }
+
+    /// At 320 points the row cannot hold everything and the line under it cannot hold the
+    /// switch's whole choices beside *Add a book*: the switch takes that line to itself, the
+    /// primary goes back to the row at its 48-point icon, and the title stands whole beside it
+    /// and the menu. *Sort* and *Hide finished* fold into the menu to leave the primary its
+    /// room; nothing stands cut.
+    #[test]
+    fn a_phone_row_folds_what_it_cannot_hold_and_cuts_nothing() {
+        let line_only = GiveWay {
+            primary_line: false,
+            primary_icon: true,
+            switch: SwitchPlace::Line,
+        };
+        assert_eq!(shelf(228.0, 288.0), line_only, "at 320 points");
+        assert_eq!(shelf(298.0, 358.0), line_only, "at 390 points");
+        // The primary at its icon, then Sort and Hide finished; the switch (3) is on the line.
+        let band = 228.0 - 46.0 - 8.0;
+        let row = [(0, 48.0), (1, SHELF[0]), (2, SHELF[1])];
+        // The menu stands for the actions the app keeps in it, so it takes its room first.
+        let shown = shown_in_row(&row, 4, band, 8.0, 8.0 + 48.0, true);
+        assert_eq!(
+            shown, 1,
+            "the primary stands and the buttons wait in the menu"
+        );
+        let standing = 46.0 + 8.0 + 48.0 + 8.0 + 48.0;
+        assert!(
+            standing <= 228.0,
+            "the title, the primary and the menu fit whole"
+        );
+        // At 390 points the wider band holds Sort beside the primary as well.
+        assert_eq!(
+            shown_in_row(&row, 4, 298.0 - 54.0, 8.0, 8.0 + 48.0, true),
+            2
+        );
+        // A line too narrow for the switch's whole choices even alone sends them to the menu,
+        // and the primary keeps its words on the line.
+        assert_eq!(
+            shelf(168.0, 228.0),
+            GiveWay {
+                primary_line: true,
+                primary_icon: false,
+                switch: SwitchPlace::Menu,
+            }
+        );
+    }
+
+    /// A wider row never shows less than a narrower one: the switch leaves the menu for a line
+    /// of its own, then the primary's words join it there, then the switch returns to the row,
+    /// then the primary; and no width puts back in the menu what a narrower one stood.
+    #[test]
+    fn a_wider_row_never_shows_less() {
+        let rank = |given: GiveWay| match (given.switch, given.primary_line, given.primary_icon) {
+            (SwitchPlace::Menu, _, _) => 0,
+            (SwitchPlace::Line, false, true) => 1,
+            (SwitchPlace::Line, true, _) => 2,
+            (SwitchPlace::Row, true, _) => 3,
+            (SwitchPlace::Row, false, false) => 4,
+            other => panic!("no such row: {other:?}"),
+        };
+        let mut last = 0;
+        let mut last_shown = 0;
+        for width in 200..1400 {
+            let avail = f64::from(width) - 92.0;
+            let given = shelf(avail, f64::from(width) - 32.0);
+            let now = rank(given);
+            assert!(
+                now >= last,
+                "at {width} points the row gave way more than narrower: {given:?}"
+            );
+            last = now;
+            let band = avail - 46.0 - 8.0;
+            let shown = shown_in_row(&[(1, SHELF[0]), (2, SHELF[1])], 4, band, 8.0, 56.0, true);
+            assert!(shown >= last_shown, "at {width} points the row folded more");
+            last_shown = shown;
+        }
+        assert_eq!(last, 4, "a desktop row holds everything");
+    }
 
     /// A control the row cannot hold waits in the row's menu rather than shrinking: the primary
     /// keeps its words, every control beside it stands at the narrow width it asked for, and the

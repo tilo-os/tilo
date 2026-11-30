@@ -384,18 +384,23 @@ tilo_test_env::scenario! {
         assert!(deleted.get(), "the chosen action ran through its api");
     }
 
-    // A control the app hosts in its row — a view switcher — has no row of its own in the menu,
-    // so the row keeps it and the buttons before it give way instead, shrinking to their icons.
-    // At a phone's width the switcher stands in its own narrow form: a picker that says what is
-    // chosen and opens the choices, which still switch the window.
+    // A view switcher the app hosts in its row stands at its choices' whole width: the buttons
+    // beside it give way first, shrinking to their icons; then the switcher takes the line under
+    // the row; and where that line cannot hold it either, its choices wait in the row's menu.
     phase a_control_in_the_row_keeps_its_place_as_the_buttons_give_way;
     {
         let chosen = SharedRc::new(Cell::new(None));
+        let sorted = SharedRc::new(Cell::new(false));
         let actions = || {
             let chosen = SharedRc::clone(&chosen);
+            let sorted = SharedRc::clone(&sorted);
             vec![
                 labelled("add", "Add a book", Icon::FilePlus),
-                labelled("sort", "Sort", Icon::ArrowDownWideNarrow),
+                Box::new(
+                    Button::new("sort", "Sort")
+                        .with_icon(Icon::ArrowDownWideNarrow)
+                        .with_menu(vec![MenuItem::action("By title", move || sorted.set(true))]),
+                ) as Element,
                 labelled("hide", "Hide finished", Icon::EyeOff),
                 Box::new(
                     ToggleGroup::new(
@@ -443,83 +448,126 @@ tilo_test_env::scenario! {
             "a button gave its label up instead ({add:?})"
         );
 
-        // A phone's row holds the switcher too, in the form it takes when its choices do not
-        // fit: a picker that names what is chosen, standing beside the primary action the row
-        // never gives up, with the other buttons in the row's menu. What it picks still switches
-        // the window.
+        // A phone's row has no room for the switcher's whole choices beside its title: the
+        // switcher stands on the line under the row at their whole width, never folded into a
+        // picker that shows only the choice it has, and the row keeps its title and its buttons.
+        let folded = |h: &Driver| {
+            h.root::<NavShell>()
+                .test_part(Part::Action(Column::Content, 3))
+                .and_then(Widget::as_any)
+                .and_then(|any| any.downcast_ref::<ToggleGroup>())
+                .map(ToggleGroup::is_folded)
+        };
         let mut h = harness(titled_content(actions()), 420, 700, Theme::dark());
         settle(&mut h, 420, 700);
-        let folded = h
-            .root::<NavShell>()
-            .test_part(Part::Action(Column::Content, 3))
-            .and_then(Widget::as_any)
-            .and_then(|any| any.downcast_ref::<ToggleGroup>())
-            .expect("the row's switcher")
-            .is_folded();
+        let on_line = switcher_of(&h);
+        let add = part_rect(&h, Part::Action(Column::Content, 0));
         assert!(
-            folded,
-            "the switcher folds into its own picker: {:?}",
-            switcher_of(&h)
+            on_line.y0 >= add.y1 - 0.5,
+            "the switcher stands on the line under the row: {on_line:?} under {add:?}"
+        );
+        assert_eq!(folded(&h), Some(false), "the switcher shows every choice");
+        assert!(
+            on_line.width() >= switcher.width() - 0.5,
+            "the switcher stands at its choices' whole width ({on_line:?})"
         );
         assert_eq!(
             h.root::<NavShell>().test_shown_actions(Column::Content),
-            2,
-            "the row stands the switcher and the primary action, and names the rest in the menu"
+            4,
+            "the row keeps its buttons at their icons"
         );
-        assert!(
-            part_rect(&h, Part::Action(Column::Content, 0)).width() > 0.0,
-            "the primary action keeps its place at its icon"
-        );
-        assert!(
-            part_rect(&h, Part::More(Column::Content)).width() > 0.0,
-            "the buttons are behind the row's menu"
-        );
-        h.perform_semantic_named(
-            "What the library shows",
-            None,
-            &tilo_ui_base::a11y::Action::Activate,
-        )
-        .expect("the picker opens its choices");
-        settle(&mut h, 420, 700);
         h.perform_semantic_named("Settings", None, &tilo_ui_base::a11y::Action::Activate)
-            .expect("the choice is one the picker offers");
+            .expect("the switcher offers its choice");
         assert_eq!(
             chosen.get(),
             Some(1),
-            "the picker's choice switches what the window shows"
-        );
-        settle(&mut h, 420, 700);
-        let picker = switcher_of(&h);
-        assert!(
-            picker.width() > 0.0 && picker.width() < switcher.width(),
-            "the folded switcher stands in the picker's width ({picker:?})"
+            "the switcher's choice switches what the window shows"
         );
 
-        // The row a phone has with the window's own search beside the switcher, as the reader's
-        // header has it: the picker stands wide enough to say the choice it shows.
-        let with_search = || {
-            let mut all = actions();
-            all.push(icon("search", Icon::Search, "Search"));
-            all
+        // Narrower still, the line cannot hold the switcher's whole choices: they wait in the
+        // row's menu, which stands for them, with the buttons the row cannot hold beside its
+        // title. Nothing stands cut, and the title keeps its words.
+        let shelf = |actions: Vec<Element>| {
+            NavShell::new()
+                .content(TestLeaf::fill("content").boxed().0)
+                .content_header("Books", actions)
         };
-        let mut h = harness(titled_content(with_search()), 420, 700, Theme::dark());
-        settle(&mut h, 420, 700);
-        let picker = switcher_of(&h);
-        assert!(
-            picker.width() >= 80.0,
-            "the picker says the choice it shows ({picker:?})"
+        let mut h = harness(shelf(actions()), 260, 700, Theme::dark());
+        settle(&mut h, 260, 700);
+        assert_eq!(
+            switcher_of(&h),
+            Rect::ZERO,
+            "the switcher stands nowhere but in the menu"
         );
+        assert!(
+            part_rect(&h, Part::Title(Column::Content)).width() > 0.0,
+            "the title keeps its words"
+        );
+        let more = part_rect(&h, Part::More(Column::Content));
+        assert!(
+            more.width() > 0.0 && more.x1 <= 260.0,
+            "the row's menu stands for the switcher's choices: {more:?}"
+        );
+        let menu = h
+            .a11y_node_named("More actions")
+            .expect("the row keeps its one menu");
+        h.perform_a11y_action(menu, &tilo_ui_base::a11y::Action::Activate)
+            .expect("the row's menu opens");
+        settle(&mut h, 260, 700);
+        let found = h
+            .a11y_node_named("Found online")
+            .expect("the menu names every choice of the switcher");
+        h.perform_a11y_action(found, &tilo_ui_base::a11y::Action::Activate)
+            .expect("choosing the view shows it");
+        settle(&mut h, 260, 700);
+        assert_eq!(
+            chosen.get(),
+            Some(2),
+            "the menu's choice switches what the window shows"
+        );
+
+        // A button that opens a menu folds into the row's menu as a row that opens the same
+        // rows, and choosing one there runs what it runs under the button. A row too narrow for
+        // it beside the title and the menu folds it.
+        let mut h = harness(shelf(actions()), 200, 700, Theme::dark());
+        settle(&mut h, 200, 700);
+        assert!(
+            h.root::<NavShell>()
+                .test_part_hidden(Part::Action(Column::Content, 1)),
+            "the sort button waits in the row's menu"
+        );
+        let menu = h
+            .a11y_node_named("More actions")
+            .expect("the row keeps its one menu");
+        h.perform_a11y_action(menu, &tilo_ui_base::a11y::Action::Activate)
+            .expect("the row's menu opens");
+        settle(&mut h, 200, 700);
+        let sort = h
+            .a11y_node_named("Sort")
+            .expect("the menu names the sort button");
+        h.perform_a11y_action(sort, &tilo_ui_base::a11y::Action::Activate)
+            .expect("the sort row opens its rows");
+        settle(&mut h, 200, 700);
+        let by_title = h
+            .a11y_node_named("By title")
+            .expect("the sort row opens the button's own rows");
+        h.perform_a11y_action(by_title, &tilo_ui_base::a11y::Action::Activate)
+            .expect("the row runs");
+        settle(&mut h, 200, 700);
+        assert!(sorted.get(), "the folded row ran what the button's row runs");
     }
 
     // The window's view switch and its primary action: the primary keeps its words and the switch
-    // keeps its whole width. Where the row cannot hold both, the switch stands on the line under
-    // the row, and neither is folded.
+    // keeps its whole width. Where the row cannot hold everything, the primary takes the line
+    // under the row first, and the switch joins it there; where that line cannot hold the
+    // switch's whole choices beside the primary, the switch keeps the line and the primary goes
+    // back to the row at its icon. The switch is never folded.
     phase a_view_switch_stands_under_the_row_the_primary_action_needs;
     {
-        let actions = || {
+        let actions = |words: &str| {
             vec![
                 Box::new(
-                    Button::new("add", "Add a book to this library of books")
+                    Button::new("add", words)
                         .with_icon(Icon::FilePlus)
                         .role(ButtonRole::Primary)
                         .on_open(|| {}),
@@ -530,24 +578,54 @@ tilo_test_env::scenario! {
                 )) as Element,
             ]
         };
-        let mut h = harness(titled_content(actions()), 390, 700, Theme::dark());
+        let mut h = harness(titled_content(actions("Add a book")), 390, 700, Theme::dark());
         settle(&mut h, 390, 700);
+        let title = part_rect(&h, Part::Title(Column::Content));
         let primary = part_rect(&h, Part::Action(Column::Content, 0));
         let tabs = part_rect(&h, Part::Action(Column::Content, 1));
+        assert!(title.width() > 0.0, "the title keeps its words");
         assert!(
             primary.width() > primary.height() * 1.5,
             "the primary action keeps its words: {primary:?}"
         );
         assert!(
-            tabs.y0 >= primary.y1 - 0.5 || primary.y0 >= tabs.y1 - 0.5,
+            primary.y0 >= title.y1 - 0.5 && tabs.y0 >= title.y1 - 0.5,
+            "the primary and the switch stand on the line under the row: {primary:?}, {tabs:?}"
+        );
+        assert!(
+            tabs.x1 <= primary.x0 + 0.5,
             "the view switch and the primary never cover each other: {primary:?}, {tabs:?}"
         );
         assert!(
             tabs.width() > tabs.height(),
             "the view switch keeps its whole width: {tabs:?}"
         );
+
+        // A primary whose words leave the line no room for the switch's choices: the switch
+        // keeps the line to itself, whole, and the primary stands in the row at its icon, still
+        // named by its words.
+        let long = "Add a book to this library of books";
+        let mut h = harness(titled_content(actions(long)), 390, 700, Theme::dark());
+        settle(&mut h, 390, 700);
+        let primary = part_rect(&h, Part::Action(Column::Content, 0));
+        let tabs = part_rect(&h, Part::Action(Column::Content, 1));
+        assert!(
+            (primary.width() - primary.height()).abs() < 1.0,
+            "the primary stands at its icon: {primary:?}"
+        );
+        assert!(
+            tabs.y0 >= primary.y1 - 0.5 && tabs.width() > tabs.height(),
+            "the switch stands whole on the line under the row: {primary:?}, {tabs:?}"
+        );
+        let name = h
+            .root::<NavShell>()
+            .test_part(Part::Action(Column::Content, 0))
+            .and_then(Widget::accessibility)
+            .and_then(|node| node.name);
+        assert_eq!(name.as_deref(), Some(long), "the primary's words stay its name");
+
         // A row with the room holds both on its one line: the switch is not sent below it.
-        let mut wide = harness(titled_content(actions()), 1280, 800, Theme::dark());
+        let mut wide = harness(titled_content(actions(long)), 1280, 800, Theme::dark());
         settle(&mut wide, 1280, 800);
         let primary = part_rect(&wide, Part::Action(Column::Content, 0));
         let tabs = part_rect(&wide, Part::Action(Column::Content, 1));
