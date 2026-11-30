@@ -1182,6 +1182,7 @@ d-nd2mftjh = Window
     .w-previous-month = Vorheriger Monat
     .w-next-month = Nächster Monat
     .w-pick-a-day = Einen Tag wählen
+    .w-jump = Springen
     .w-new-event-such-as-lunch-with = Neuer Termin, etwa Mittagessen mit Sam Freitag um 13 Uhr
     .w-open = Öffnen
     .w-move-to = Nach { $name } verschieben

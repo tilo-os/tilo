@@ -3096,6 +3096,16 @@ view timeline(
                     on press: next_week(c)
                 }
             }
+            // Weeks by the keyboard, from whichever view the window shows: Up and Down answer
+            // while the menu is shut, as a control's offered commands do.
+            ui.MenuButton(std.say("Jump"), icon: .arrow_up_down) {
+                ui.MenuItem(std.say("Previous week"), key: "ArrowUp") {
+                    on choose: previous_week(c)
+                }
+                ui.MenuItem(std.say("Next week"), key: "ArrowDown") {
+                    on choose: next_week(c)
+                }
+            }
             ui.PopoverButton(std.say("Pick a day"), icon: .calendar_days, side: .below) {
                 ui.DatePicker(
                     bind: picked,
@@ -3107,8 +3117,11 @@ view timeline(
             }
         }
         // A line typed here becomes an event where the window stands: "Lunch with Sam Friday
-        // 1pm" names the day and the hour, and the words nothing else takes are its title.
-        std.add_entry(std.say("New event, such as Lunch with Sam Friday at 1pm"), new_event(c))
+        // 1pm" names the day and the hour, and the words nothing else takes are its title. It
+        // stands on the page's gutter, the edge the grid's days begin at.
+        stack(padding: .section) {
+            std.add_entry(std.say("New event, such as Lunch with Sam Friday at 1pm"), new_event(c))
+        }
         // The timeline draws the hours, the all-day lane, the month's bars and the now line; in a
         // window too short for all its hours it scrolls under the bar that keeps it there.
         ui.Scroll(fill: 1.0, fill_height: true) {
@@ -3598,62 +3611,123 @@ template view event_body(e: Event) {
         stack(gap: .group) {
             stack(gap: .related) {
                 // When it is: one start and end, the end's day shown only where it leaves the
-                // start's, and each day's time inside its own chip.
-                if e.all_day {
-                    row(gap: .tight, align: .center, wrap: true) {
-                        ui.DateField(bind: e.day, label: std.say("Starts")) {
-                            on change(at): change_day(e, at)
-                        }
-                        ui.Text("–", role: .caption, secondary: true)
-                        if e.end_day != e.day {
-                            ui.DateField(bind: e.end_day, label: std.say("Ends")) {
-                                on change(at): move_end_day(e, at)
-                            }
-                        }
-                        ui.Toggle(bind: e.all_day, label: std.say("All day")) {
-                            on check: if e.all_day { give_hours(e) } else { make_all_day(e) }
-                        }
-                        if e.end_day == e.day {
-                            ui.Button(std.say("Add an end date"), icon: .plus) {
-                                on press: end_on_day(e, e.day + 1d)
-                            }
-                        }
-                    }
-                } else {
-                    row(gap: .tight, align: .center, wrap: true) {
-                        ui.DateField(
-                            bind: e.day,
-                            label: std.say("Starts"),
-                            at: e.start.slice(11, 16),
-                        ) {
-                            on change(at): change_day(e, at)
-                            time: {
-                                ui.TimeField(bind: at_time) {
-                                    on change(at): change_start(e, at)
+                // start's, and each day's time inside its own chip. A phone's line is too
+                // narrow for a range, so there each end stands on its own row, named.
+                if space.compact {
+                    stack(gap: .related) {
+                        row(gap: .tight, align: .center) {
+                            ui.Text(std.say("Starts"), role: .caption, secondary: true)
+                            if e.all_day {
+                                ui.DateField(bind: e.day, label: std.say("Starts")) {
+                                    on change(at): change_day(e, at)
+                                }
+                            } else {
+                                ui.DateField(
+                                    bind: e.day,
+                                    label: std.say("Starts"),
+                                    at: e.start.slice(11, 16),
+                                ) {
+                                    on change(at): change_day(e, at)
+                                    time: {
+                                        ui.TimeField(bind: at_time) {
+                                            on change(at): change_start(e, at)
+                                        }
+                                    }
                                 }
                             }
                         }
-                        ui.Text("–", role: .caption, secondary: true)
                         if e.end_day != e.day {
-                            ui.DateField(
-                                bind: e.end_day,
-                                label: std.say("Ends"),
-                                at: e.end.slice(11, 16),
-                            ) {
-                                on change(at): move_end_day(e, at)
-                                time: {
+                            row(gap: .tight, align: .center) {
+                                ui.Text(std.say("Ends"), role: .caption, secondary: true)
+                                if e.all_day {
+                                    ui.DateField(bind: e.end_day, label: std.say("Ends")) {
+                                        on change(at): move_end_day(e, at)
+                                    }
+                                } else {
+                                    ui.DateField(
+                                        bind: e.end_day,
+                                        label: std.say("Ends"),
+                                        at: e.end.slice(11, 16),
+                                    ) {
+                                        on change(at): move_end_day(e, at)
+                                        time: {
+                                            ui.TimeField(bind: to_time) {
+                                                on change(at): change_end(e, at)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if not e.all_day {
+                            row(gap: .tight, align: .center) {
+                                ui.Text(std.say("Ends"), role: .caption, secondary: true)
+                                ui.PopoverButton(wall_clock(e.end), icon: .clock, side: .below) {
                                     ui.TimeField(bind: to_time) {
                                         on change(at): change_end(e, at)
                                     }
                                 }
                             }
-                        } else {
-                            ui.PopoverButton(wall_clock(e.end), icon: .clock, side: .below) {
-                                ui.TimeField(bind: to_time) {
-                                    on change(at): change_end(e, at)
+                        }
+                        row(gap: .tight, align: .center, wrap: true) {
+                            ui.Toggle(bind: e.all_day, label: std.say("All day")) {
+                                on check: if e.all_day { give_hours(e) } else { make_all_day(e) }
+                            }
+                            if e.end_day == e.day {
+                                ui.Button(std.say("Add an end date"), icon: .plus) {
+                                    on press: end_on_day(e, e.day + 1d)
                                 }
                             }
                         }
+                    }
+                } else {
+                    row(gap: .tight, align: .center) {
+                        if e.all_day {
+                            ui.DateField(bind: e.day, label: std.say("Starts")) {
+                                on change(at): change_day(e, at)
+                            }
+                            ui.Text("–", role: .caption, secondary: true)
+                            if e.end_day != e.day {
+                                ui.DateField(bind: e.end_day, label: std.say("Ends")) {
+                                    on change(at): move_end_day(e, at)
+                                }
+                            }
+                        } else {
+                            ui.DateField(
+                                bind: e.day,
+                                label: std.say("Starts"),
+                                at: e.start.slice(11, 16),
+                            ) {
+                                on change(at): change_day(e, at)
+                                time: {
+                                    ui.TimeField(bind: at_time) {
+                                        on change(at): change_start(e, at)
+                                    }
+                                }
+                            }
+                            ui.Text("–", role: .caption, secondary: true)
+                            if e.end_day != e.day {
+                                ui.DateField(
+                                    bind: e.end_day,
+                                    label: std.say("Ends"),
+                                    at: e.end.slice(11, 16),
+                                ) {
+                                    on change(at): move_end_day(e, at)
+                                    time: {
+                                        ui.TimeField(bind: to_time) {
+                                            on change(at): change_end(e, at)
+                                        }
+                                    }
+                                }
+                            } else {
+                                ui.PopoverButton(wall_clock(e.end), icon: .clock, side: .below) {
+                                    ui.TimeField(bind: to_time) {
+                                        on change(at): change_end(e, at)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    row(gap: .tight, align: .center, wrap: true) {
                         ui.Toggle(bind: e.all_day, label: std.say("All day")) {
                             on check: if e.all_day { give_hours(e) } else { make_all_day(e) }
                         }
