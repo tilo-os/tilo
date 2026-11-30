@@ -61,6 +61,7 @@ use tilo_actions::remote::ReportsProgress;
 use tilo_person_services::PersonServices;
 use tilo_person_services::model_answers::{ModelAnswerer, ModelRefusal, Spender};
 use tilo_workspace_service::workspaces::Workspaces;
+use tilo_workspace_service::workspaces::servers::SERVERS;
 use turn_provider::TurnProvider;
 
 pub mod agent_keys;
@@ -166,6 +167,13 @@ const ASKED_CONTEXT_CHARS: usize = 400_000;
 const MOST_RESULT_BYTES: usize = 24 * 1024;
 /// How long the host waits for one of its own record writes (the reply, the comment) to be taken.
 const WRITE_WAIT: Duration = Duration::from_secs(30);
+
+/// Whether `write` may change which agents this device runs or where it runs them: the agents'
+/// own record, or the person's servers, whose entry offers their workspaces' compute and holds
+/// the keys this device asked their root to certify.
+fn reaches_agents(write: &tilo_workspace_service::workspaces::ResourceWrite) -> bool {
+    write.app == AGENTS_OWNER || (write.app == SERVERS.0 && write.record == SERVERS.1)
+}
 
 /// The provider serving one workspace's actions as an [`ActionProvider`]: what the agent's
 /// tools run on, and what its replies are written through.
@@ -1068,7 +1076,7 @@ impl ServerAgents {
                     });
                 }
                 write = writes.recv() => match write {
-                    Ok(write) if write.app != AGENTS_OWNER => {}
+                    Ok(write) if !reaches_agents(&write) => {}
                     Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                         Box::pin(self.read_answering(&mut known)).await;
                     }

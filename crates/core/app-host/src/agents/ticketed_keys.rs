@@ -279,6 +279,12 @@ impl TicketedAgentKeys {
             }
             return true;
         }
+        // The root has the request and has not answered it yet: it certifies where it keeps the
+        // person's root, and this device asks again only when it changes the key or the
+        // certificate it holds stops holding.
+        if ask.is_some_and(|ask| ask.certificate.is_none()) {
+            return true;
+        }
         let renew = ask.is_some();
         if let Err(error) = servers::apply(
             workspaces,
