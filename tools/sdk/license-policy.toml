@@ -151,6 +151,7 @@ toolkit_reaches = [
     "tilo-bounded-command",             # crates/platform/bounded-command
     "tilo-browser-continuity-core",     # crates/core/browser-continuity-core
     "tilo-canonical-json",              # crates/platform/tilo-canonical-json
+    "tilo-capabilities",                # crates/core/capabilities
     "tilo-clipboard",                   # crates/platform/tilo-clipboard
     "tilo-clock",                       # crates/platform/tilo-clock
     "tilo-collab-types",                # crates/core/collab-types
