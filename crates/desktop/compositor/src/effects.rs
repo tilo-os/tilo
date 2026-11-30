@@ -114,6 +114,10 @@ smithay::backend::renderer::element::render_elements! {
     Surface=RoundedElement<RescaleRenderElement<WaylandSurfaceRenderElement<R>>>,
     /// An HDR surface's rendition.
     Hdr=RoundedElement<RescaleRenderElement<MemoryRenderBufferRenderElement<R>>>,
+    /// The picture of a window the session draws itself, drawn on the CPU.
+    Drawn=RoundedElement<MemoryRenderBufferRenderElement<R>>,
+    /// The picture of a window the session draws itself, drawn on the GPU.
+    DrawnGpu=RoundedElement<TextureRenderElement<R::TextureId>>,
 }
 
 /// A closed window's last frame, drawn where the window stood.
@@ -745,6 +749,77 @@ where
             radius: framing.frame.radius,
         },
     )
+}
+
+/// The picture of a window the session draws itself: `frame`, the window's pixels at `size`
+/// (logical) or larger, scaled to fit `picture`'s rect as a client's buffer would be, its corners
+/// cut by `radius` (logical, at the window's own size), on an output whose top left in the
+/// logical layout is `output_origin`. Nothing while the frame holds no pixels yet.
+pub(crate) fn drawn<R>(
+    renderer: &mut R,
+    uploads: &crate::uploads::Uploads,
+    (frame, size): (&tilo_session_core::surface::SurfaceFrame, (f64, f64)),
+    picture: &WindowPicture,
+    radius: f64,
+    output_origin: Point<f64, Logical>,
+    output: (Rectangle<i32, Physical>, f64),
+) -> Option<OutputRenderElement<R>>
+where
+    R: Renderer + ImportAll + ImportMem + smithay::backend::renderer::ImportDma,
+    R::TextureId: Clone + Send + 'static,
+{
+    let (bounds, output_scale) = output;
+    if picture.opacity <= 0.0 {
+        return None;
+    }
+    let (scale, top_left) = fit(size, picture.rect)?;
+    let clip = match picture.clip {
+        None => bounds,
+        Some((x, y, width, height)) => Rectangle::<f64, Logical>::new(
+            Point::from((x, y)) - output_origin,
+            (width, height).into(),
+        )
+        .to_physical(output_scale)
+        .to_i32_round()
+        .intersection(bounds)?,
+    };
+    let placed = Rectangle::<f64, Logical>::new(
+        top_left - output_origin,
+        (size.0 * scale, size.1 * scale).into(),
+    );
+    let at = placed.loc.to_physical(output_scale);
+    let drawn = placed.size.to_i32_round::<i32>();
+    if drawn.w < 1 || drawn.h < 1 {
+        return None;
+    }
+    let (width, height) = frame.size();
+    let element = uploads
+        .element(
+            renderer,
+            frame,
+            crate::uploads::Placed {
+                at,
+                src: Some(Rectangle::new(
+                    Point::from((0.0, 0.0)),
+                    Size::from((f64::from(width), f64::from(height))),
+                )),
+                size: Some(drawn),
+                alpha: (picture.opacity < 1.0).then_some(picture.opacity),
+            },
+        )
+        .inspect_err(|error| tracing::warn!(?error, "window picture: frame not imported"))
+        .ok()??;
+    let radius = radius * scale * output_scale;
+    let scale = Scale::from(output_scale);
+    match element {
+        OutputRenderElement::Memory(element) => Some(OutputRenderElement::Transformed(
+            TransformedElement::Drawn(RoundedElement::new(element, radius, clip, scale)),
+        )),
+        OutputRenderElement::Hosted(element) => Some(OutputRenderElement::Transformed(
+            TransformedElement::DrawnGpu(RoundedElement::new(element, radius, clip, scale)),
+        )),
+        other => Some(other),
+    }
 }
 
 #[cfg(test)]

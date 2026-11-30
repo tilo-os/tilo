@@ -1611,18 +1611,12 @@ impl Shell {
         }
     }
 
-    /// The windows the shell's views picture, each with the rect its picture rests at, logical
-    /// `(x, y, width, height)` : what the compositor draws of them, its own buffers scaled into the
-    /// place a view gives them. Empty while no view pictures a window.
-    pub(crate) fn pictures(&self) -> Vec<(u64, (f64, f64, f64, f64))> {
+    /// The windows the shell's views picture, as the compositor draws them now: what each is drawn
+    /// from and the rect it is drawn at. Empty while no view pictures a window.
+    pub(crate) fn pictures(&self) -> Vec<tilo_session_core::surface::WindowPicture> {
         self.parts
             .iter()
-            .flat_map(|(_, part)| {
-                part.borrow()
-                    .window_pictures()
-                    .into_iter()
-                    .map(|picture| (picture.window, picture.rect))
-            })
+            .flat_map(|(_, part)| part.borrow().window_pictures())
             .collect()
     }
 
@@ -2097,25 +2091,34 @@ fn lend_content(shell: &mut Shell, shared: &crate::Shared, workspaces: Vec<Strin
     shell.lent_content = Some((active, content));
 }
 
-/// The compositor's window for the reading's window `key` (its tab's id), when it may be pictured:
-/// this device draws the window and its app shows no secrets. A window this device does not draw,
-/// or one whose app holds secrets, is pictured by nothing, and its view shows the app's mark
-/// instead.
-fn pictured(handle: &tilo_session_core::desktop::state::DesktopHandle, key: &str) -> Option<u64> {
+/// What the reading's window `key` (its tab's id) is pictured from, when it may be pictured at all:
+/// the compositor's window where a client draws it, else what the shell draws of it itself. A
+/// window whose app holds secrets is pictured by nothing, whoever draws it, and its view shows the
+/// app's mark instead; so is a window that is no tab of the layout.
+fn pictured(
+    handle: &tilo_session_core::desktop::state::DesktopHandle,
+    key: &str,
+) -> Option<crate::shell::part::Pictured> {
+    use crate::shell::part::Pictured;
     use tilo_desktop_model::TileContent;
-    let (app, surface) = handle.read(|tree| {
+    let (app, pictured) = handle.read(|tree| {
         tree.workspaces
             .iter()
             .flat_map(|workspace| &workspace.strips)
             .flat_map(|strip| &strip.window_groups)
             .flat_map(|group| &group.tabs)
             .find(|tab| tab.id.to_string() == key)
-            .and_then(|tab| match &tab.tile {
-                TileContent::Foreign { app_id, surface_id } => Some((app_id.clone(), *surface_id)),
-                _ => None,
+            .map(|tab| match &tab.tile {
+                TileContent::Foreign { app_id, surface_id } => {
+                    (Some(app_id.clone()), Pictured::Client(*surface_id))
+                }
+                tile => (
+                    tilo_desktop_model::apps::canonical_app_id(tile).map(String::from),
+                    Pictured::Drawn,
+                ),
             })
     })?;
-    (!handle.withholds(&app)).then_some(surface)
+    (!app.is_some_and(|app| handle.withholds(&app))).then_some(pictured)
 }
 
 /// `value` as the type the action declares for it: a number given for a text is its digits, and a

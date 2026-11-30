@@ -175,7 +175,9 @@ pub use switch_scan::{Scan, SwitchConfig, SwitchPair};
 pub use text_input::{
     FocusedField, TextCaret, TextEntry, TextField, TextFieldRefusal, TextInsertion,
 };
-use tilo_session_core::surface::{LayerPose, ShellSurface, SurfaceDrag, SurfaceLayer};
+use tilo_session_core::surface::{
+    LayerPose, ShellSurface, SurfaceDrag, SurfaceFrame, SurfaceLayer,
+};
 pub use toplevel_icon::{IconArtwork, IconImage, WindowIcon};
 pub use window_frame::{Edge, Shadow, WindowFrame};
 pub use x11::X11Displays;
@@ -2418,6 +2420,18 @@ impl Compositor {
                 finished |= layer.frame.take_finished();
             }
         }
+        // The pictures a surface renders of the windows it draws itself are drawn the same way,
+        // and show once their draw is done.
+        for surface in &self.data.state.surfaces {
+            for picture in surface.window_pictures() {
+                if let tilo_session_core::surface::PictureSource::Drawn { frame, .. } =
+                    &picture.source
+                {
+                    frame.wake_on_change(&self.frame_waker);
+                    finished |= frame.take_finished();
+                }
+            }
+        }
         if finished {
             drew = true;
             self.data.state.follow_drawn_under_pointer();
@@ -2431,7 +2445,7 @@ impl Compositor {
             .state
             .surfaces
             .iter()
-            .any(|surface| surface.layers().iter().any(|layer| layer.frame.unshown()))
+            .any(|surface| surface.drawn_frames().iter().any(SurfaceFrame::unshown))
     }
 
     /// Draw a frame on every output that can take one and tell clients it was shown.

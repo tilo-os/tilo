@@ -1,5 +1,6 @@
 //! Windows pictured by a surface: live in a rect of their own, with their corners and lift,
-//! and as a placeholder where the window is private.
+//! and as a placeholder where the window is private; and windows the session draws itself,
+//! pictured from the frame it rendered of them the same way.
 
 use super::*;
 
@@ -20,7 +21,7 @@ impl ShellSurface for Pictures {
     fn pointer_button(&mut self, _button: u32, _pressed: bool) {}
 
     fn window_pictures(&self) -> Vec<WindowPicture> {
-        vec![self.0]
+        vec![self.0.clone()]
     }
 }
 
@@ -30,7 +31,7 @@ fn a_surface_surface_pictures_a_window_live_in_a_rect_of_its_own() {
     let mut client = mapped_client(&mut compositor, "red", (200, 100), [255, 0, 0, 255]);
     let (info, _) = compositor.windows()[0].clone();
     compositor.add_surface(Rc::new(RefCell::new(Pictures(WindowPicture {
-        window: info.id,
+        source: PictureSource::Client(info.id),
         rect: (10.0, 10.0, 100.0, 100.0),
         opacity: 1.0,
         clip: None,
@@ -62,7 +63,7 @@ fn a_picture_of_a_window_carries_its_corners_and_its_lift() {
     let _client = mapped_client(&mut compositor, "red", (200, 100), [255, 0, 0, 255]);
     let (info, _) = compositor.windows()[0].clone();
     compositor.add_surface(Rc::new(RefCell::new(Pictures(WindowPicture {
-        window: info.id,
+        source: PictureSource::Client(info.id),
         rect: (10.0, 10.0, 100.0, 100.0),
         opacity: 1.0,
         clip: None,
@@ -121,7 +122,7 @@ fn a_private_window_is_pictured_as_the_placeholder_its_captures_show() {
     );
     let (info, _) = compositor.windows()[0].clone();
     compositor.add_surface(Rc::new(RefCell::new(Pictures(WindowPicture {
-        window: info.id,
+        source: PictureSource::Client(info.id),
         rect: (10.0, 10.0, 100.0, 100.0),
         opacity: 1.0,
         clip: None,
@@ -201,7 +202,7 @@ fn a_picture_of_an_app_that_holds_secrets_is_its_placeholder() {
     );
     let (info, _) = compositor.windows()[0].clone();
     compositor.add_surface(Rc::new(RefCell::new(Pictures(WindowPicture {
-        window: info.id,
+        source: PictureSource::Client(info.id),
         rect: (10.0, 10.0, 100.0, 100.0),
         opacity: 1.0,
         clip: None,
@@ -284,4 +285,55 @@ fn a_private_window_that_closed_is_a_placeholder_in_copies() {
         .read_back_region("HEADLESS-1", (0, 0, 640, 480))
         .expect("a capture of the output");
     assert_eq!(copy.pixel(IN_WINDOW.0, IN_WINDOW.1), Some(BACKGROUND));
+}
+
+/// A window the session draws itself is pictured from the frame it rendered of it, exactly as a
+/// client's buffer is: fitted to the rect with its aspect kept, its corners cut, and showing the
+/// next frame the session renders.
+#[test]
+fn a_window_the_session_draws_is_pictured_from_its_frame() {
+    let mut compositor = headless(Box::new(StackPolicy));
+    let solid = |rgba: [u8; 4]| rgba.repeat(200 * 100);
+    let frame = SurfaceFrame::from_pixels((200, 100), solid([0, 0, 255, 255]));
+    let picture = Rc::new(RefCell::new(Pictures(WindowPicture {
+        source: PictureSource::Drawn {
+            frame: frame.clone(),
+            size: (400.0, 200.0),
+        },
+        rect: (10.0, 10.0, 100.0, 100.0),
+        opacity: 1.0,
+        clip: None,
+    })));
+    compositor.add_surface(picture.clone());
+    compositor.draw_frame().expect("a frame");
+    let shot = compositor.screenshot("HEADLESS-1").unwrap();
+    let pixel = |x, y| shot.pixel(x, y).expect("on the output");
+    // 400 x 200 fits 100 x 100 as 100 x 50 at (10, 35), whatever size the frame was drawn at.
+    for (x, y) in IN_PICTURE {
+        assert_eq!(pixel(x, y), [0, 0, 255, 255], "the picture at ({x}, {y})");
+    }
+    assert_eq!(pixel(60, 20), BACKGROUND, "above the picture");
+    assert_eq!(pixel(60, 95), BACKGROUND, "below it");
+    // Its corners are the desktop's, at the size it is shown at: a quarter of 14 here.
+    assert_ne!(pixel(10, 35), [0, 0, 255, 255], "its corner is cut");
+
+    // A frame the session renders again shows in the picture.
+    frame.set_pixels(
+        &solid([0, 255, 0, 255]),
+        &[tilo_session_core::surface::Region::new(0, 0, 200, 100)],
+    );
+    compositor.draw_frame().expect("a frame");
+    let shot = compositor.screenshot("HEADLESS-1").unwrap();
+    assert_eq!(shot.pixel(60, 60), Some([0, 255, 0, 255]), "the new frame");
+
+    // Clipped where the surface says it may cover no more.
+    picture.borrow_mut().0.clip = Some((0.0, 0.0, 60.0, 480.0));
+    compositor.draw_frame().expect("a frame");
+    let shot = compositor.screenshot("HEADLESS-1").unwrap();
+    assert_eq!(
+        shot.pixel(40, 60),
+        Some([0, 255, 0, 255]),
+        "inside the clip"
+    );
+    assert_eq!(shot.pixel(80, 60), Some(BACKGROUND), "past the clip");
 }

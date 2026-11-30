@@ -1677,11 +1677,13 @@ fn the_switcher_pictures_each_window_above_its_own_title() {
     // app the session left out of the pictures.
     part.show_pictures(
         previews.clone(),
-        Rc::new(
-            |key: &str| {
-                if key == "12" { None } else { key.parse().ok() }
-            },
-        ),
+        Rc::new(|key: &str| {
+            if key == "12" {
+                None
+            } else {
+                key.parse().ok().map(super::Pictured::Client)
+            }
+        }),
     );
     // Holding Alt+Tab opens the switcher: every window the shell holds, in the walk's order.
     let mut reading = super::tests_support::reading_with_windows();
@@ -1707,7 +1709,8 @@ fn the_switcher_pictures_each_window_above_its_own_title() {
         .first()
         .unwrap_or_else(|| panic!("the switcher pictures the window it may: {pictures:?}"));
     assert_eq!(
-        picture.window, 11,
+        picture.source.client(),
+        Some(11),
         "the picture is the compositor's window for the reading's key"
     );
     let (x, y, w, _) = part
@@ -1826,7 +1829,7 @@ fn the_overview_pictures_every_window_of_a_strip_at_its_share() {
     let previews = tilo_ui_window_widgets::Previews::new();
     part.show_pictures(
         previews.clone(),
-        std::rc::Rc::new(|key: &str| key.parse::<u64>().ok()),
+        std::rc::Rc::new(|key: &str| key.parse::<u64>().ok().map(super::Pictured::Client)),
     );
     super::tests_support::publish_windows(&link, &windows);
     super::tests_support::publish_overlays(&link, "overview", false);
@@ -1837,7 +1840,7 @@ fn the_overview_pictures_every_window_of_a_strip_at_its_share() {
     let pictures: Vec<(u64, (f64, f64, f64, f64))> = part
         .window_pictures()
         .into_iter()
-        .map(|picture| (picture.window, picture.rect))
+        .filter_map(|picture| Some((picture.source.client()?, picture.rect)))
         .collect();
     assert_eq!(
         pictures.len(),
@@ -1904,7 +1907,7 @@ fn the_overviews_pictures_fly_from_where_their_windows_stand() {
     let previews = tilo_ui_window_widgets::Previews::new();
     part.show_pictures(
         previews.clone(),
-        std::rc::Rc::new(|key: &str| key.parse::<u64>().ok()),
+        std::rc::Rc::new(|key: &str| key.parse::<u64>().ok().map(super::Pictured::Client)),
     );
     // Where its window stands on the display, which the session read from the compositor.
     let standing = ui::kurbo::Rect::new(40.0, 60.0, 940.0, 560.0);
@@ -2027,7 +2030,7 @@ fn a_picture_with_nowhere_to_fly_from_comes_in_where_it_rests() {
     motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
     part.show_pictures(
         tilo_ui_window_widgets::Previews::new(),
-        std::rc::Rc::new(|key: &str| key.parse::<u64>().ok()),
+        std::rc::Rc::new(|key: &str| key.parse::<u64>().ok().map(super::Pictured::Client)),
     );
     super::tests_support::publish_windows(&link, &windows());
     super::tests_support::publish_overlays(&link, "overview", false);
@@ -2097,7 +2100,7 @@ fn a_picture_under_reduced_motion_comes_in_where_it_rests() {
     motion::note_source(tilo_ui_base::tokens::MotionSource::Pointer);
     reduced.show_pictures(
         tilo_ui_window_widgets::Previews::new(),
-        std::rc::Rc::new(|key: &str| key.parse::<u64>().ok()),
+        std::rc::Rc::new(|key: &str| key.parse::<u64>().ok().map(super::Pictured::Client)),
     );
     reduced.set_window_places(&[(7, ui::kurbo::Rect::new(40.0, 60.0, 940.0, 560.0))]);
     super::tests_support::publish_windows(&link, &windows);

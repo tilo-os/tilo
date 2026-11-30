@@ -84,18 +84,63 @@ impl Region {
     }
 }
 
-/// A window a surface pictures: its live buffer, scaled to fit `rect` (centred, its aspect kept),
-/// clipped to `clip`.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// A window a surface pictures: its pixels, scaled to fit `rect` (centred, its aspect kept),
+/// clipped to `clip`, whatever drew them.
+#[derive(Clone, Debug, PartialEq)]
 pub struct WindowPicture {
-    /// The window, by its id in the layout.
-    pub window: u64,
+    /// Where the window's pixels come from.
+    pub source: PictureSource,
     /// Where the picture rests, logical `(x, y, width, height)`.
     pub rect: (f64, f64, f64, f64),
     /// Its opacity, 0 to 1.
     pub opacity: f32,
     /// What it may cover, logical `(x, y, width, height)`; all of the output when `None`.
     pub clip: Option<(f64, f64, f64, f64)>,
+}
+
+/// Where a window's picture comes from. A surface naming a window resolves it to one of these,
+/// and the shell drawing the picture draws either the same way: whoever shows a window small never
+/// knows which drew it.
+#[derive(Clone, Debug)]
+pub enum PictureSource {
+    /// A client's window, by its id in the layout: its live buffer.
+    Client(u64),
+    /// A window the session draws itself: the frame it rendered of it, at the size it is shown
+    /// at or larger.
+    Drawn {
+        /// The window's pixels.
+        frame: SurfaceFrame,
+        /// The window's own size, logical: the frame is scaled to fit the picture as a client's
+        /// buffer of that size would be.
+        size: (f64, f64),
+    },
+}
+
+impl PictureSource {
+    /// The client window it is, if it is one.
+    #[must_use]
+    pub const fn client(&self) -> Option<u64> {
+        match self {
+            Self::Client(window) => Some(*window),
+            Self::Drawn { .. } => None,
+        }
+    }
+}
+
+impl PartialEq for PictureSource {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Client(a), Self::Client(b)) => a == b,
+            (
+                Self::Drawn { frame, size },
+                Self::Drawn {
+                    frame: other_frame,
+                    size: other_size,
+                },
+            ) => frame.identity() == other_frame.identity() && size == other_size,
+            _ => false,
+        }
+    }
 }
 
 /// What a surface below the windows draws over them for one window: a floating window's card, bar

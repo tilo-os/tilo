@@ -28,139 +28,34 @@ impl ShellSurface for ShellPart {
     }
 
     /// The live pictures the part's views name: each window's own pixels, where the view would
-    /// draw it, for the compositor to draw over the part. A part that draws nothing pictures
-    /// nothing, and a picture never reaches past the part's own display.
-    ///
-    /// A window already standing on the desktop flies into the place a view gives it
-    /// ([`PictureFlight`] on the view's motion, `Zoom::OVERVIEW`): the surface coming up shows
-    /// the windows moving into it, as the desktop's own overview does, rather than them
-    /// appearing in it.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the pictures and the flight that carries them are read in one pass, so a frame \
-                  never sees one without the other"
-    )]
+    /// draw it, for the compositor to draw over the part ([`ShellPart::posed_pictures`]). A
+    /// client's window is its live buffer; a window the shell draws itself is the picture the
+    /// part rendered of it ([`ShellPart::render_drawn_pictures`]), and none until it has one.
     fn window_pictures(&self) -> Vec<tilo_session_core::surface::WindowPicture> {
-        use tilo_ui_base::motion::{Direction, MotionValue, Zoom};
-        use tilo_ui_base::tokens::MotionSource;
-        use ui::kurbo::Rect;
-
-        let Some((previews, windows)) = self.previews.as_ref() else {
-            // No view names a picture: the surface is gone, and the flight is over.
-            self.pictures.borrow_mut().clear();
-            self.flight.set(1.0);
-            self.held_at.set(None);
-            return Vec::new();
-        };
-        if self.hidden() {
-            // A full-screen presenter stands where the part would draw: nothing of the flight
-            // moves meanwhile, and it goes on from where it was once the presenter leaves.
-            if self.held_at.get().is_none() {
-                self.held_at.set(Some(tilo_ui_base::motion::frame_now()));
-            }
-            return Vec::new();
-        }
-        let placement = self.widgets.placement();
-        let (ox, oy) = placement.origin;
-        let display = (
-            f64::from(ox),
-            f64::from(oy),
-            f64::from(placement.size.0),
-            f64::from(placement.size.1),
-        );
-        let motion = self.widgets.theme().motion();
-        let now = tilo_ui_base::motion::frame_now();
-        let source = tilo_ui_base::motion::recent_input(now).unwrap_or(MotionSource::Action);
-        let named = previews.pictures();
-        let mut flights = self.pictures.borrow_mut();
-        // What was held while a presenter stood over the part starts from where it stopped.
-        if let Some(held) = self.held_at.take() {
-            let by = now.saturating_duration_since(held);
-            for flight in flights.values_mut() {
-                flight.rect.defer(by);
-                flight.reveal.defer(by);
-                flight.progress.defer(by);
-            }
-        }
-        // A picture no view names any more goes: it has left the surface that showed it.
-        flights.retain(|key, _| named.iter().any(|(named, _)| named == key));
-        let mut out = Vec::with_capacity(named.len());
-        for (key, rect) in named {
-            let Some(window) = windows(&key) else {
-                continue;
-            };
-            let rest = Rect::new(
-                f64::from(ox) + rect.x0,
-                f64::from(oy) + rect.y0,
-                f64::from(ox) + rect.x1,
-                f64::from(oy) + rect.y1,
-            );
-            if rest.width() <= 0.0 || rest.height() <= 0.0 {
-                continue;
-            }
-            let flight = flights.entry(key).or_insert_with(|| {
-                // It comes from where its window stands on the display, in the compositor's own
-                // coordinates, as the place it rests at is too. A window with no place on screen
-                // (another strip, another display), and every window under reduced motion, stays
-                // where its card rests and comes in there.
-                let place = self.window_places.get(&window).copied();
-                let flies = place.is_some() && !motion.reduced();
-                let from = if flies { place.unwrap_or(rest) } else { rest };
-                let timing = if flies {
-                    Zoom::timing(from, rest, Direction::Enter, motion, source)
-                } else {
-                    tilo_ui_base::motion::Timing::Instant
+        use tilo_session_core::surface::{PictureSource, WindowPicture};
+        let posed = self.posed_pictures();
+        let drawn = self.drawn_pictures.borrow();
+        posed
+            .into_iter()
+            .filter_map(|posed| {
+                let source = match posed.source {
+                    super::Pictured::Client(window) => PictureSource::Client(window),
+                    super::Pictured::Drawn => {
+                        let picture = drawn.get(&posed.key)?;
+                        PictureSource::Drawn {
+                            frame: picture.frames.frame(),
+                            size: picture.size,
+                        }
+                    }
                 };
-                let mut carrying = MotionValue::new(from);
-                carrying.set(rest, timing, now);
-                let mut reveal = MotionValue::new(if flies { 1.0 } else { 0.0 });
-                // What comes in where it rests fades: its change is opacity alone.
-                let fade = Zoom::timing(rest, rest, Direction::Enter, motion, source);
-                reveal.set(1.0, fade, now);
-                let mut progress = MotionValue::new(0.0);
-                progress.set(1.0, if flies { timing } else { fade }, now);
-                super::PictureFlight {
-                    rect: carrying,
-                    reveal,
-                    rest,
-                    progress,
-                }
-            });
-            if flight.rest != rest {
-                let timing = if motion.reduced() {
-                    tilo_ui_base::motion::Timing::Instant
-                } else {
-                    Zoom::timing(flight.rest, rest, Direction::Enter, motion, source)
-                };
-                flight.rect.set(rest, timing, now);
-                flight.rest = rest;
-            }
-            let drawn = flight.rect.get(now);
-            // A picture's opacity is a share of it, 0 to 1: the narrowing loses nothing.
-            #[allow(
-                clippy::cast_possible_truncation,
-                reason = "an opacity is clamped to 0..=1 before it narrows"
-            )]
-            let opacity = flight.reveal.get(now).clamp(0.0, 1.0) as f32;
-            out.push(tilo_session_core::surface::WindowPicture {
-                window,
-                rect: (drawn.x0, drawn.y0, drawn.width(), drawn.height()),
-                opacity,
-                clip: Some(display),
-            });
-        }
-        // How far the pictures have come: the least of them, so the reading is 1 once the last
-        // window rests, and not before. Nothing flying is a finished flight.
-        let progress = flights
-            .values()
-            .map(|flight| flight.progress.get(now))
-            .fold(f64::INFINITY, f64::min);
-        self.flight.set(if progress.is_finite() {
-            progress.clamp(0.0, 1.0)
-        } else {
-            1.0
-        });
-        out
+                Some(WindowPicture {
+                    source,
+                    rect: posed.rect,
+                    opacity: posed.opacity,
+                    clip: posed.clip,
+                })
+            })
+            .collect()
     }
 
     fn claim_key(&mut self, key: &SurfaceKey, locked: bool, _inhibited: bool) -> KeyClaim {
@@ -518,8 +413,25 @@ impl ShellSurface for ShellPart {
         // What the person's wheel or fingers asked of the row in front is the pan the desktop
         // keeps for it: the row they see and the pan beside the tree are one state.
         self.present_pan_asks();
+        // The pictures of the windows the shell draws itself, as the views name them for this
+        // frame: rendered before the compositor draws them.
+        drew |= self.render_drawn_pictures();
         drew
     }
+}
+
+/// A picture a view names, posed for this frame: what it is of and where it is drawn.
+pub(super) struct Posed {
+    /// The window's key in the reading.
+    pub(super) key: String,
+    /// What draws its pixels.
+    pub(super) source: super::Pictured,
+    /// Where it is drawn, logical `(x, y, width, height)`.
+    pub(super) rect: (f64, f64, f64, f64),
+    /// How much of it shows, 0 to 1.
+    pub(super) opacity: f32,
+    /// What it may cover, logical `(x, y, width, height)`.
+    pub(super) clip: Option<(f64, f64, f64, f64)>,
 }
 
 impl super::ShellPart {
@@ -530,6 +442,253 @@ impl super::ShellPart {
             .root_widget()
             .modal_capture()
             .is_some()
+    }
+
+    /// The pictures the part's views name, each where the view would draw it this frame and what
+    /// it is of. A part that draws nothing pictures nothing, and a picture never reaches past the
+    /// part's own display.
+    ///
+    /// A window already standing on the desktop flies into the place a view gives it
+    /// ([`PictureFlight`] on the view's motion, `Zoom::OVERVIEW`): the surface coming up shows
+    /// the windows moving into it, as the desktop's own overview does, rather than them
+    /// appearing in it.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the pictures and the flight that carries them are read in one pass, so a frame \
+                  never sees one without the other"
+    )]
+    pub(super) fn posed_pictures(&self) -> Vec<Posed> {
+        use tilo_ui_base::motion::{Direction, MotionValue, Zoom};
+        use tilo_ui_base::tokens::MotionSource;
+        use ui::kurbo::Rect;
+
+        let Some((previews, windows)) = self.previews.as_ref() else {
+            // No view names a picture: the surface is gone, and the flight is over.
+            self.pictures.borrow_mut().clear();
+            self.drawn_pictures.borrow_mut().clear();
+            self.flight.set(1.0);
+            self.held_at.set(None);
+            return Vec::new();
+        };
+        if self.hidden() {
+            // A full-screen presenter stands where the part would draw: nothing of the flight
+            // moves meanwhile, and it goes on from where it was once the presenter leaves.
+            if self.held_at.get().is_none() {
+                self.held_at.set(Some(tilo_ui_base::motion::frame_now()));
+            }
+            return Vec::new();
+        }
+        let placement = self.widgets.placement();
+        let (ox, oy) = placement.origin;
+        let display = (
+            f64::from(ox),
+            f64::from(oy),
+            f64::from(placement.size.0),
+            f64::from(placement.size.1),
+        );
+        let motion = self.widgets.theme().motion();
+        let now = tilo_ui_base::motion::frame_now();
+        let input = tilo_ui_base::motion::recent_input(now).unwrap_or(MotionSource::Action);
+        let named = previews.pictures();
+        let mut flights = self.pictures.borrow_mut();
+        // What was held while a presenter stood over the part starts from where it stopped.
+        if let Some(held) = self.held_at.take() {
+            let by = now.saturating_duration_since(held);
+            for flight in flights.values_mut() {
+                flight.rect.defer(by);
+                flight.reveal.defer(by);
+                flight.progress.defer(by);
+            }
+        }
+        // A picture no view names any more goes: it has left the surface that showed it.
+        flights.retain(|key, _| named.iter().any(|(named, _)| named == key));
+        let mut out = Vec::with_capacity(named.len());
+        for (key, rect) in named {
+            let Some(source) = self.source_of(&key, windows(&key)) else {
+                continue;
+            };
+            let rest = Rect::new(
+                f64::from(ox) + rect.x0,
+                f64::from(oy) + rect.y0,
+                f64::from(ox) + rect.x1,
+                f64::from(oy) + rect.y1,
+            );
+            if rest.width() <= 0.0 || rest.height() <= 0.0 {
+                continue;
+            }
+            let flight = flights.entry(key.clone()).or_insert_with(|| {
+                // It comes from where its window stands on the display, in the compositor's own
+                // coordinates, as the place it rests at is too. A window with no place on screen
+                // (another strip, another display), and every window under reduced motion, stays
+                // where its card rests and comes in there.
+                let place = match source {
+                    super::Pictured::Client(window) => self.window_places.get(&window).copied(),
+                    super::Pictured::Drawn => self.drawn.standing(&key).map(|stood| {
+                        ui::kurbo::Affine::translate((f64::from(ox), f64::from(oy)))
+                            .transform_rect_bbox(stood)
+                    }),
+                };
+                let flies = place.is_some() && !motion.reduced();
+                let from = if flies { place.unwrap_or(rest) } else { rest };
+                let timing = if flies {
+                    Zoom::timing(from, rest, Direction::Enter, motion, input)
+                } else {
+                    tilo_ui_base::motion::Timing::Instant
+                };
+                let mut carrying = MotionValue::new(from);
+                carrying.set(rest, timing, now);
+                let mut reveal = MotionValue::new(if flies { 1.0 } else { 0.0 });
+                // What comes in where it rests fades: its change is opacity alone.
+                let fade = Zoom::timing(rest, rest, Direction::Enter, motion, input);
+                reveal.set(1.0, fade, now);
+                let mut progress = MotionValue::new(0.0);
+                progress.set(1.0, if flies { timing } else { fade }, now);
+                super::PictureFlight {
+                    rect: carrying,
+                    reveal,
+                    rest,
+                    progress,
+                }
+            });
+            if flight.rest != rest {
+                let timing = if motion.reduced() {
+                    tilo_ui_base::motion::Timing::Instant
+                } else {
+                    Zoom::timing(flight.rest, rest, Direction::Enter, motion, input)
+                };
+                flight.rect.set(rest, timing, now);
+                flight.rest = rest;
+            }
+            let drawn = flight.rect.get(now);
+            // A picture's opacity is a share of it, 0 to 1: the narrowing loses nothing.
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "an opacity is clamped to 0..=1 before it narrows"
+            )]
+            let opacity = flight.reveal.get(now).clamp(0.0, 1.0) as f32;
+            out.push(Posed {
+                key,
+                source,
+                rect: (drawn.x0, drawn.y0, drawn.width(), drawn.height()),
+                opacity,
+                clip: Some(display),
+            });
+        }
+        // How far the pictures have come: the least of them, so the reading is 1 once the last
+        // window rests, and not before. Nothing flying is a finished flight.
+        let progress = flights
+            .values()
+            .map(|flight| flight.progress.get(now))
+            .fold(f64::INFINITY, f64::min);
+        self.flight.set(if progress.is_finite() {
+            progress.clamp(0.0, 1.0)
+        } else {
+            1.0
+        });
+        out
+    }
+
+    /// Where the picture of window `key` comes from, as the session found it (`found`): a
+    /// window the shell drew itself is pictured from that drawing, even where a client's window
+    /// waits for its place offstage, as long as the shell still draws it there; one it never drew
+    /// has no picture.
+    fn source_of(&self, key: &str, found: Option<super::Pictured>) -> Option<super::Pictured> {
+        match found? {
+            super::Pictured::Client(window) if self.drawn.standing(key).is_none() => {
+                Some(super::Pictured::Client(window))
+            }
+            _ if self.drawn.drawing(key).is_some() => Some(super::Pictured::Drawn),
+            super::Pictured::Client(window) => Some(super::Pictured::Client(window)),
+            super::Pictured::Drawn => None,
+        }
+    }
+
+    /// Render the picture of every window the shell draws itself that a view shows, where what
+    /// the window drew changed since its picture was rendered, or the picture is drawn larger
+    /// than it was rendered (or less than half as large). Windows that closed, or may no longer
+    /// be pictured, are forgotten. Whether a picture was rendered.
+    ///
+    /// The picture is rendered from what the window drew in the shell's own frame (its scene),
+    /// scaled: nothing of it is laid out or drawn a second time, and nothing is read back from
+    /// a frame on screen.
+    pub(super) fn render_drawn_pictures(&self) -> bool {
+        let Some((_, windows)) = self.previews.as_ref() else {
+            return false;
+        };
+        if !self.drawn.is_empty() {
+            self.drawn.retain(|key| windows(key).is_some());
+        }
+        let posed = self.posed_pictures();
+        let mut pictures = self.drawn_pictures.borrow_mut();
+        // A picture no view shows any more lets its pixels go.
+        pictures.retain(|key, _| {
+            posed
+                .iter()
+                .any(|posed| posed.key == *key && posed.source == super::Pictured::Drawn)
+        });
+        let mut rendered = false;
+        for posed in posed
+            .iter()
+            .filter(|posed| posed.source == super::Pictured::Drawn)
+        {
+            let Some(drawing) = self.drawn.drawing(&posed.key) else {
+                continue;
+            };
+            let size = drawing.rect.size();
+            if size.width <= 0.0 || size.height <= 0.0 {
+                continue;
+            }
+            let (_, _, width, height) = posed.rect;
+            let wanted = picture_scale((width / size.width).min(height / size.height));
+            if let Some(picture) = pictures.get(&posed.key)
+                && picture.generation == drawing.generation
+                && wanted <= picture.scale
+                && wanted * 2.0 > picture.scale
+            {
+                continue;
+            }
+            let bounds = drawing.bounds();
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a picture's side on a screen, at most a window's"
+            )]
+            let pixels = (
+                (bounds.width() * wanted).ceil().max(1.0) as u32,
+                (bounds.height() * wanted).ceil().max(1.0) as u32,
+            );
+            let mut scene = vello::Scene::new();
+            // The window stands on its surface as a client's window stands on the background it
+            // draws itself: the frame around it paints that surface, so its body is drawn over
+            // it here. Its corners are the compositor's, as every picture's are.
+            scene.fill(
+                vello::peniko::Fill::NonZero,
+                vello::kurbo::Affine::IDENTITY,
+                ui::widget::SurfaceLevel::Window.color(self.widgets.theme()),
+                None,
+                &vello::kurbo::Rect::new(0.0, 0.0, f64::from(pixels.0), f64::from(pixels.1)),
+            );
+            scene.append(
+                &drawing.scene,
+                Some(vello::kurbo::Affine::translate((-bounds.x0, -bounds.y0)).then_scale(wanted)),
+            );
+            let picture =
+                pictures
+                    .entry(posed.key.clone())
+                    .or_insert_with(|| super::DrawnPicture {
+                        frames: crate::platform::surfaces::Frames::new(pixels),
+                        generation: drawing.generation,
+                        scale: wanted,
+                        size: (size.width, size.height),
+                    });
+            picture.frames.resize(pixels);
+            picture.frames.present(&scene, None);
+            picture.generation = drawing.generation;
+            picture.scale = wanted;
+            picture.size = (size.width, size.height);
+            rendered = true;
+        }
+        rendered
     }
 
     /// Present what the person's wheel or fingers asked of the row in front: a bound scroll
@@ -593,6 +752,17 @@ impl super::ShellPart {
         }
         desktop.carry_to(ui::kurbo::Point::new(x, y));
     }
+}
+
+/// The scale a picture shown at `shown` of its window's size is rendered at: never past the
+/// window's own pixels, and up from `shown` to the next half octave, so a picture that grows or
+/// shrinks a little (a card's hover, a flight's last frames) is not rendered again for it.
+fn picture_scale(shown: f64) -> f64 {
+    if !shown.is_finite() || shown >= 1.0 {
+        return 1.0;
+    }
+    let steps = (shown.max(1.0 / 64.0).log2() * 2.0).ceil();
+    2f64.powf(steps / 2.0).min(1.0)
 }
 
 /// The direction `key` asks for, when it is an arrow pressed (or repeating): the step the

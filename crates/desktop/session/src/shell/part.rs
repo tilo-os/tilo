@@ -806,6 +806,12 @@ pub struct ShellPart {
     /// where its view would draw it, and none for a window `windows` leaves out (one that may
     /// not be pictured).
     previews: Option<(tilo_ui_window_widgets::Previews, WindowLookup)>,
+    /// What the windows the shell draws itself drew last, by key
+    /// ([`tilo_ui_window_widgets::DrawnWindow`]): their pictures are rendered from it.
+    drawn: tilo_ui_window_widgets::DrawnWindows,
+    /// The pictures rendered of the windows the shell draws itself, by key, while a view shows
+    /// them ([`DrawnPicture`]).
+    drawn_pictures: RefCell<BTreeMap<String, DrawnPicture>>,
     /// Where each window the compositor holds stands on the display, by its id, as the session
     /// last read them: the place a picture of it flies from when a view names it.
     window_places: BTreeMap<u64, ui::kurbo::Rect>,
@@ -860,8 +866,34 @@ pub enum FocusStep {
     Right,
 }
 
-/// Which of the compositor's windows a view's window key names, if it may be pictured.
-type WindowLookup = Rc<dyn Fn(&str) -> Option<u64>>;
+/// What the window a view's window key names is, as its picture goes: `None` for one that may not
+/// be pictured.
+type WindowLookup = Rc<dyn Fn(&str) -> Option<Pictured>>;
+
+/// The window a view names, as far as where its picture comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pictured {
+    /// A client's window, by its id in the compositor: its live buffer.
+    Client(u64),
+    /// A window no client draws: the shell draws it itself, when it draws it at all
+    /// ([`tilo_ui_window_widgets::DrawnWindow`]).
+    Drawn,
+}
+
+/// The picture of a window the shell draws itself, rendered from what the window drew last at the
+/// size a view shows it at, or up to twice that: a picture flying from its window's full size is
+/// rendered large once and smaller as it lands, and rendered again only when the window draws
+/// again.
+pub(super) struct DrawnPicture {
+    /// The picture's pixels.
+    pub(super) frames: crate::platform::surfaces::Frames,
+    /// What the window drew when it was rendered.
+    pub(super) generation: u64,
+    /// How many of the picture's pixels a pixel the window drew took, 0 to 1.
+    pub(super) scale: f64,
+    /// The window's own size, logical.
+    pub(super) size: (f64, f64),
+}
 
 /// A window's picture on its way from where its window stands into the place a view gives it:
 /// the window flies into the overview's picture of the workspace rather than appearing in it.
@@ -1019,6 +1051,8 @@ impl ShellPart {
             fullscreen: Vec::new(),
             cover: Cover::Below,
             previews: None,
+            drawn: tilo_ui_window_widgets::DrawnWindows::new(),
+            drawn_pictures: RefCell::new(BTreeMap::new()),
             window_places: BTreeMap::new(),
             pictures: RefCell::new(BTreeMap::new()),
             flight: Rc::new(std::cell::Cell::new(1.0)),
@@ -1347,15 +1381,16 @@ impl ShellPart {
 
     /// Show the live pictures of the windows the part's views name
     /// ([`tilo_ui_window_widgets::WindowPreview`]): each preview's rectangle is where the window it names
-    /// stands on this display, and `windows` says which of the compositor's windows that key
-    /// is — `None` for a window that may not be pictured, which shows its view's own mark
-    /// instead.
+    /// stands on this display, and `windows` says what window that key is — a client's, or one
+    /// the shell draws itself — or `None` for a window that may not be pictured, which shows its
+    /// view's own mark instead.
     pub fn show_pictures(
         &mut self,
         previews: tilo_ui_window_widgets::Previews,
         windows: WindowLookup,
     ) {
         self.widgets.install_previews(Some(previews.clone()));
+        self.widgets.install_drawn(Some(self.drawn.clone()));
         self.previews = Some((previews, windows));
     }
 

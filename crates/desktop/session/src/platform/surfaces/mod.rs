@@ -11,7 +11,7 @@ mod desktop;
 #[cfg(target_os = "linux")]
 mod frames;
 #[cfg(target_os = "linux")]
-pub(crate) use frames::draws_on_gpu;
+pub(crate) use frames::{Frames, draws_on_gpu};
 #[cfg(target_os = "linux")]
 mod gestures;
 #[cfg(target_os = "linux")]

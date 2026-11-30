@@ -969,9 +969,8 @@ pub trait ShellSurface {
     fn wait_drawn(&self) {
         loop {
             let drawing: Vec<SurfaceFrame> = self
-                .layers()
+                .drawn_frames()
                 .into_iter()
-                .map(|layer| layer.frame)
                 .filter(SurfaceFrame::in_flight)
                 .collect();
             if drawing.is_empty() {
@@ -981,6 +980,24 @@ pub trait ShellSurface {
                 frame.wait_drawn();
             }
         }
+    }
+
+    /// Every frame this surface draws into: its layers', and those of the windows it draws the
+    /// pictures of itself ([`PictureSource::Drawn`](super::PictureSource::Drawn)). A look at what
+    /// the surface shows waits for all of them.
+    fn drawn_frames(&self) -> Vec<SurfaceFrame> {
+        self.layers()
+            .into_iter()
+            .map(|layer| layer.frame)
+            .chain(
+                self.window_pictures()
+                    .into_iter()
+                    .filter_map(|picture| match picture.source {
+                        super::PictureSource::Drawn { frame, .. } => Some(frame),
+                        super::PictureSource::Client(_) => None,
+                    }),
+            )
+            .collect()
     }
 
     /// How a look that waited on this surface names it, so a capture that left its draw out says
@@ -1007,18 +1024,17 @@ pub trait ShellSurface {
         const SLICE: std::time::Duration = std::time::Duration::from_millis(100);
         let started = std::time::Instant::now();
         let progress = || -> Vec<(u64, u64)> {
-            self.layers()
+            self.drawn_frames()
                 .into_iter()
-                .map(|layer| layer.frame.draw_progress())
+                .map(|frame| frame.draw_progress())
                 .collect()
         };
         let mut last = progress();
         let mut moved_at = started;
         loop {
             let drawing: Vec<SurfaceFrame> = self
-                .layers()
+                .drawn_frames()
                 .into_iter()
-                .map(|layer| layer.frame)
                 .filter(SurfaceFrame::in_flight)
                 .collect();
             if drawing.is_empty() {

@@ -10954,6 +10954,32 @@
       }
     },
     {
+      "name": "DrawnWindow",
+      "doc": "A window the shell draws itself: its body, drawn here as any view is, is also its window's picture wherever a view shows the window small.",
+      "props": [
+        {
+          "name": "window",
+          "doc": "The window it is: its key in the shell's reading (`Win.key`), the place's key.",
+          "type": "text",
+          "required": true,
+          "positional": true,
+          "data": true
+        }
+      ],
+      "parts": [
+        {
+          "name": "body",
+          "doc": "What the window shows.",
+          "accepts": "view",
+          "default": true
+        }
+      ],
+      "semantics": {
+        "role": "Group",
+        "not_in_gallery": "it is a window of the shell's own, which a gallery has none of"
+      }
+    },
+    {
       "name": "FollowFrame",
       "doc": "The frame round the work while following someone.",
       "props": [

@@ -218,6 +218,9 @@ pub struct WidgetSurface {
     /// The previews the tree's views report to as it lays them out: shared
     /// with what names the windows it pictures to the compositor.
     previews: Option<tilo_ui_window_widgets::Previews>,
+    /// Where the windows the tree draws itself hand what they drew: shared with what renders
+    /// their pictures.
+    drawn: Option<tilo_ui_window_widgets::DrawnWindows>,
     /// The controls the last frame this tree drew showed: what the session lists until a frame
     /// draws the tree as it stands now.
     drawn_controls: Option<Vec<ui::window_targets::WindowControl>>,
@@ -299,6 +302,7 @@ impl WidgetSurface {
             revision: 0,
             wells: None,
             previews: None,
+            drawn: None,
             drawn_controls: None,
             name: None,
             asked: std::sync::Arc::default(),
@@ -364,6 +368,12 @@ impl WidgetSurface {
         self.previews = previews;
     }
 
+    /// Hand what each window the tree draws itself ([`tilo_ui_window_widgets::DrawnWindow`])
+    /// draws to `drawn`: the same handle its pictures are rendered from.
+    pub fn install_drawn(&mut self, drawn: Option<tilo_ui_window_widgets::DrawnWindows>) {
+        self.drawn = drawn;
+    }
+
     /// What the tree shows as a host that writes it as semantic HTML reads it
     /// ([`ui::composition`]): each widget an element, what it shows of its own,
     /// and where its children stand.
@@ -399,6 +409,10 @@ impl WidgetSurface {
             .previews
             .clone()
             .map(tilo_ui_window_widgets::window_preview::install);
+        let _drawn = self
+            .drawn
+            .clone()
+            .map(tilo_ui_window_widgets::drawn_window::install);
         // Translucent material records what lies below it; the compositor
         // blurs that and hands it back (`set_backdrops`). The images are
         // this tree's, and the toolkit holds one tree's at a time: every

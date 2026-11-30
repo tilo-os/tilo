@@ -2946,11 +2946,22 @@ impl Session {
         self.shared.published.resources()
     }
 
-    /// The windows the overview pictures as the compositor draws them now: each window's id and
-    /// the rect its picture rests at, logical `(x, y, width, height)` , bottom first. Empty while
-    /// the overview is away, and before a window on the shell has a picture.
+    /// The clients' windows the overview pictures as the compositor draws them now: each window's
+    /// id and the rect its picture rests at, logical `(x, y, width, height)` , bottom first. Empty
+    /// while the overview is away, and before a window on the shell has a picture.
     #[must_use]
     pub fn overview_pictures(&self) -> Vec<(u64, (f64, f64, f64, f64))> {
+        self.window_pictures()
+            .into_iter()
+            .filter_map(|picture| Some((picture.source.client()?, picture.rect)))
+            .collect()
+    }
+
+    /// Every window the shell's views picture as the compositor draws them now, bottom first:
+    /// what each picture is drawn from (a client's buffer, or the frame the shell rendered of a
+    /// window it draws itself) and where. Empty while no view pictures a window.
+    #[must_use]
+    pub fn window_pictures(&self) -> Vec<tilo_session_core::surface::WindowPicture> {
         self.shell
             .as_ref()
             .map(crate::shell::Shell::pictures)

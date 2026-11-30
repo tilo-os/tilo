@@ -29,7 +29,7 @@ use crate::effects::WindowEffect;
 use crate::state::State;
 use crate::uploads::{Placed, Uploads};
 
-use tilo_session_core::surface::SurfaceLayer;
+use tilo_session_core::surface::{PictureSource, SurfaceLayer};
 
 /// The colour behind every window: the desktop's background before a wallpaper surface covers it.
 pub const BACKGROUND: [f32; 4] = [0.102, 0.106, 0.149, 1.0];
@@ -624,6 +624,46 @@ where
     )
 }
 
+/// What draws `picture` over a surface on an output at `output_origin`: a client's window from its
+/// buffer, while it is mapped, and a window the session draws itself from the frame it rendered,
+/// shaped as the desktop shapes every window's corners.
+fn picture_elements<R>(
+    renderer: &mut R,
+    state: &State,
+    picture: &tilo_session_core::surface::WindowPicture,
+    output_origin: Point<f64, Logical>,
+    output: (Rectangle<i32, Physical>, f64),
+) -> Vec<OutputRenderElement<R>>
+where
+    R: Renderer + ImportAll + ImportMem + ImportDma,
+    R::TextureId: Clone + Send + 'static,
+{
+    match &picture.source {
+        PictureSource::Client(id) => state.mapped_window(*id).map_or_else(Vec::new, |window| {
+            crate::effects::pictured(
+                renderer,
+                state.framing(window),
+                window,
+                picture,
+                crate::capture::protected(state, window),
+                output_origin,
+                output,
+            )
+        }),
+        PictureSource::Drawn { frame, size } => crate::effects::drawn(
+            renderer,
+            &state.uploads,
+            (frame, *size),
+            picture,
+            state.frame.radius,
+            output_origin,
+            output,
+        )
+        .into_iter()
+        .collect(),
+    }
+}
+
 /// The scene `output` shows, front first, in its physical pixels: the shell,
 /// the windows and the layers above and below them.
 fn scene_elements<R>(
@@ -642,7 +682,6 @@ where
     let output_scale = output.current_scale().fractional_scale();
     let scale = Scale::from(output_scale);
     let bounds = Rectangle::from_size(geometry.size.to_physical_precise_round(output_scale));
-    let window_of = |id: u64| state.mapped_window(id);
     let locked = state.locked();
     let mut elements: Vec<OutputRenderElement<R>> = dim.into_iter().collect();
     let shell_surfaces = |renderer: &mut R,
@@ -667,17 +706,13 @@ where
                 Vec::new()
             };
             for picture in pictures.iter().rev() {
-                if let Some(window) = window_of(picture.window) {
-                    elements.extend(crate::effects::pictured(
-                        renderer,
-                        state.framing(window),
-                        window,
-                        picture,
-                        crate::capture::protected(state, window),
-                        geometry.loc.to_f64(),
-                        (bounds, output_scale),
-                    ));
-                }
+                elements.extend(picture_elements(
+                    renderer,
+                    state,
+                    picture,
+                    geometry.loc.to_f64(),
+                    (bounds, output_scale),
+                ));
             }
             for layer in surface
                 .layers()

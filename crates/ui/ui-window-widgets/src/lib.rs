@@ -37,6 +37,7 @@ pub mod columns;
 mod decorator;
 pub mod disclosure_band;
 pub mod docked;
+pub mod drawn_window;
 pub mod embedded;
 pub mod follow_frame;
 pub mod fullscreen_view;
@@ -52,6 +53,7 @@ pub mod swapped;
 pub mod window_preview;
 
 pub use columns::Columns;
+pub use drawn_window::{DrawnWindow, DrawnWindowProps, DrawnWindows};
 pub use embedded::Embedded;
 pub use follow_frame::{FollowFrame, FollowFrameProps};
 pub use peer_pointers::{PeerPointerProps, PeerPointers, PeerPointersProps};

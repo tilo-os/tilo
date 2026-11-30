@@ -68,7 +68,7 @@ use tilo_compositor::{
     WindowInfo, WindowPlacement, WindowPolicy,
 };
 use tilo_session_core::surface::{
-    BackdropImage, BackdropRequest, KeyClaim, SurfaceKey, WindowCover, WindowPicture,
+    BackdropImage, BackdropRequest, KeyClaim, PictureSource, SurfaceKey, WindowCover, WindowPicture,
 };
 use tilo_session_core::surface::{
     ShellSurface, SurfaceDrag, SurfaceFrame, SurfaceIme, SurfaceLayer, SurfaceTextInput,

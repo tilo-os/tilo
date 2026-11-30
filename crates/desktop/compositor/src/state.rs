@@ -2316,7 +2316,7 @@ impl State {
             .surfaces
             .iter()
             .flat_map(|surface| surface.window_pictures())
-            .filter(|picture| picture.window == id)
+            .filter(|picture| picture.source.client() == Some(id))
             .map(|picture| {
                 let (x, y, width, height) = picture.rect;
                 [x, y, width, height, f64::from(picture.opacity)]
