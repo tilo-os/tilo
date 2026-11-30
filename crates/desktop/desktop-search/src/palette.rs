@@ -348,6 +348,54 @@ fn placeholder() -> String {
     crate::i18n::t("search-placeholder")
 }
 
+/// Add to `groups` each row of `shown` that still matches `query` and is not in them, so a row
+/// the person can see is not taken away while the search fills in: a source answering first must
+/// not hide the row another source is about to answer with. Only the rows' own text is read, as
+/// the sources read it (without the words a query never has to match), so a row that no longer
+/// matches what is typed is let go.
+fn keep_still_matching(groups: &mut Vec<KindGroup<Hit>>, shown: &[Hit], query: &str) {
+    let needle = ui::search::system::without_filler(query);
+    let words: Vec<String> = needle
+        .split_whitespace()
+        .map(tilo_ui_base::text_match::fold_search_text)
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.is_empty() {
+        return;
+    }
+    for hit in shown {
+        let text = std::iter::once(hit.title.as_str())
+            .chain(hit.subtitle.as_deref())
+            .chain(hit.facts.iter().map(String::as_str))
+            .map(tilo_ui_base::text_match::fold_search_text)
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !words.iter().all(|word| text.contains(word.as_str())) {
+            continue;
+        }
+        // One row per thing: a source answering the typed query replaces the kept row with its
+        // own, rather than listing the same app, window or item twice.
+        let thing = hit.thing();
+        if groups
+            .iter()
+            .any(|group| group.results.iter().any(|new| new.thing() == thing))
+        {
+            continue;
+        }
+        match groups.iter_mut().find(|group| group.kind == hit.kind) {
+            Some(group) => {
+                group.results.push(hit.clone());
+                group.total = group.total.saturating_add(1);
+            }
+            None => groups.push(KindGroup {
+                kind: hit.kind.clone(),
+                results: vec![hit.clone()],
+                total: 1,
+            }),
+        }
+    }
+}
+
 /// One required parameter of a chosen action, as the step that collects it.
 struct NamedField {
     /// The parameter's name, what its value is filed under.
@@ -958,7 +1006,16 @@ impl DesktopSearch {
         // The chips are the kinds this search found, so they stay offered
         // while one is picked: narrowing the rows must never take away the
         // chip that would widen them again.
-        let found = stream.groups();
+        let mut found = stream.groups();
+        let pending = stream.pending();
+        // While a source still owes an answer, a row the person can see that still matches what
+        // they typed stays: the sources answer one at a time, and a first answer from a later
+        // source must not take away a row an earlier one is about to bring back. A press on a
+        // row that was on screen then reaches what it showed, rather than missing it in the frame
+        // between (`launcher launch presses Chat: no control named Chat`).
+        if (pending || self.waiting() || self.answering()) && self.shown_query.is_some() {
+            keep_still_matching(&mut found, &self.rows, query);
+        }
         let facets = kind_facets(&found);
         let picked = self.palette.picked_filters().to_vec();
         self.shown_kinds.clone_from(&picked);
@@ -968,7 +1025,6 @@ impl DesktopSearch {
         if nothing_matched(&groups) {
             groups.clear();
         }
-        let pending = stream.pending();
         // The rows about to be drawn, not the ones the palette still holds:
         // a row with a line under its name is twice as tall, and a list
         // counted in short rows runs past the card.

@@ -13,6 +13,8 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::model::{Held, Hit, Source, Target};
+use tilo_actions::ResourceSpec;
+use ui::search::{SearchCursor, SearchPage, SearchProvider, SearchQuery, SearchResult};
 use ui::time::Duration;
 
 /// A workspace's content that answers only once the test lets it: a records index reading a
@@ -419,5 +421,129 @@ tilo_test_env::scenario! {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         assert_eq!(asked.as_slice(), ["acme"], "the source is asked it once");
+    }
+}
+
+/// An app's content whose answer is ready on the frame, as an index that is already built.
+struct Ready;
+
+impl SearchProvider for Ready {
+    fn name(&self) -> &'static str {
+        "Acme"
+    }
+
+    fn search(&self, _: &str) -> Vec<SearchResult> {
+        Vec::new()
+    }
+
+    fn search_page(
+        &self,
+        query: &SearchQuery,
+        _: Option<&SearchCursor>,
+        _: usize,
+        _: usize,
+    ) -> SearchPage {
+        if !query.text().contains("acme") {
+            return SearchPage::empty();
+        }
+        SearchPage::of(
+            vec![SearchResult::for_action(
+                "Acme",
+                "acme this week",
+                tilo_actions::ActionAddress::new("acme", "open"),
+            )],
+            None,
+        )
+    }
+}
+
+/// A source that puts `Acme contract` on the card before anything is typed, and whose answer to
+/// the typed query comes only once the test lets it: the row is the one a later source's answer
+/// must not take away while this one still owes its own.
+struct Contract {
+    release: Mutex<Receiver<()>>,
+}
+
+impl Source for Contract {
+    fn id(&self) -> &'static str {
+        "contract"
+    }
+
+    fn name(&self) -> String {
+        "Contracts".into()
+    }
+
+    fn query(&self, needle: &str) -> Vec<Hit> {
+        if !needle.trim().is_empty() {
+            let _ = self
+                .release
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .recv();
+        }
+        vec![row("contract", "contract", "Acme contract")]
+    }
+}
+
+fn a_row_that_stays() -> (DesktopSearch, Sender<()>) {
+    let (release, held) = channel();
+    let mut data = super::tests::data();
+    // The content provider's resource and action, so its row resolves as an app's content does.
+    let mut spec = ResourceSpec::new("acme", "acme.item", "Acme");
+    spec.actions
+        .push(tilo_actions::ActionSpec::immediate_encoded(
+            "open",
+            "Open",
+            tilo_actions::ExecutionLocus::ClientLocal,
+            tilo_actions::EncodedAction {
+                type_id: "test.open".into(),
+                payload: Vec::new(),
+            },
+        ));
+    data.resources.push(spec);
+    data.providers.push(Box::new(Ready));
+    data.sources.push(Held::new(Contract {
+        release: Mutex::new(held),
+    }));
+    let mut search = DesktopSearch::new();
+    search.open(data);
+    search.set_room(600.0, 400.0);
+    (search, release)
+}
+
+tilo_test_env::scenario! {
+    fn a_row_that_still_matches_stays_while_the_search_fills_in;
+
+    phase a_later_source_answering_first_does_not_take_the_row_away;
+    // A person types ahead of the sources. The row already on the card that still matches what
+    // they typed stays until the source that holds it answers; otherwise the press they make on
+    // the row they see would miss it in the frame between.
+    {
+        let (mut search, release) = a_row_that_stays();
+        // The contract's row is on the card while nothing is typed.
+        frames_until(&mut search, |search| {
+            titles(search).iter().any(|title| title == "Acme contract")
+        });
+        // The person types "acme": the app's content answers on the frame, and the source that
+        // holds the contract has not answered the typed query yet.
+        search.set_query("acme");
+        let typed = titles(&search);
+        assert!(
+            typed.iter().any(|title| title == "acme this week"),
+            "the typed query's first row is shown at once: {typed:?}"
+        );
+        assert!(
+            typed.iter().any(|title| title == "Acme contract"),
+            "the row that still matches what was typed stays: {typed:?}"
+        );
+        // It stays when its own source answers too, rather than being listed twice.
+        release.send(()).expect("the contract source still waits");
+        frames_until(&mut search, |search| !search.answering());
+        let answered = titles(&search);
+        assert_eq!(
+            answered.iter().filter(|title| *title == "Acme contract").count(),
+            1,
+            "the row is there once, not once per source: {answered:?}"
+        );
     }
 }
