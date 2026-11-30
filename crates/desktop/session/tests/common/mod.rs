@@ -1027,15 +1027,54 @@ fn on_its_daemon_with_apps_and_presentation(
     apps: &[&str],
     options: impl FnOnce(&Device) -> Options,
 ) -> Session {
+    let (session, _store) =
+        on_its_daemon_with_store_and_presentation(outputs, presentation, options, |store| {
+            if !apps.is_empty() {
+                dev_apps::install_named(store, apps);
+                dev_apps::install_runtimes(&store.join("runtimes"));
+            }
+        });
+    session
+}
+
+/// [`on_its_daemon`], answering the session and the store its daemon reads: `install` puts a
+/// package in the store before the daemon starts, and a test that installs one while the session
+/// runs puts it there too, where the daemon watching the store reads it as a device's does.
+///
+/// # Panics
+/// The home, the daemon or the session does not start.
+#[track_caller]
+pub fn on_its_daemon_with_store(
+    outputs: &[OutputConfig],
+    options: Options,
+    install: impl FnOnce(&Path),
+) -> (Session, std::path::PathBuf) {
+    on_its_daemon_with_store_and_presentation(
+        outputs,
+        ui::headless::fixture_runner_inputs,
+        |_| options,
+        install,
+    )
+}
+
+/// [`on_its_daemon_with_apps_and_presentation`] with the packages `install` puts in the store
+/// before the daemon starts, answering the session and the store beside it.
+///
+/// # Panics
+/// The home, the daemon or the session does not start.
+#[track_caller]
+fn on_its_daemon_with_store_and_presentation(
+    outputs: &[OutputConfig],
+    presentation: fn() -> ui::application::ComponentRunnerInputs,
+    options: impl FnOnce(&Device) -> Options,
+    install: impl FnOnce(&Path),
+) -> (Session, std::path::PathBuf) {
     // What the daemon says of the writes it refuses, at `RUST_LOG`'s word (warnings by default).
     people::install_log();
     let within = tilo_test_env::hang_bound();
     let home = device_home();
-    if !apps.is_empty() {
-        let store = home.data().join("tilo-apps");
-        dev_apps::install_named(&store, apps);
-        dev_apps::install_runtimes(&store.join("runtimes"));
-    }
+    let store = home.data().join("tilo-apps");
+    install(&store);
     let device = device_daemon(home, None);
     let options = options(&device);
     let Device {
@@ -1047,7 +1086,7 @@ fn on_its_daemon_with_apps_and_presentation(
     let shell_link = daemon
         .link_shell(within)
         .expect("the daemon makes the session's link");
-    Session::headless(
+    let session = Session::headless(
         Options {
             presentation,
             person,
@@ -1057,7 +1096,8 @@ fn on_its_daemon_with_apps_and_presentation(
         },
         outputs,
     )
-    .expect("session")
+    .expect("session");
+    (session, store)
 }
 
 impl Device {

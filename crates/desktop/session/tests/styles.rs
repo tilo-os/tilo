@@ -37,13 +37,22 @@ fn options() -> Options {
 /// A session as the shell of a device daemon of the test's own: the styles it lists are the ones
 /// the daemon publishes from the device's store.
 fn session() -> Session {
-    let mut session =
-        crate::common::on_its_daemon(&[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)], options());
+    session_with_store(|_| {}).0
+}
+
+/// [`session`], and the store its daemon reads: `install` puts a package there before the daemon
+/// starts, so the styles it offers are the ones the device's store holds.
+fn session_with_store(install: impl FnOnce(&std::path::Path)) -> (Session, std::path::PathBuf) {
+    let (mut session, store) = crate::common::on_its_daemon_with_store(
+        &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
+        options(),
+        install,
+    );
     session.compositor().set_key_repeat(KeyRepeat {
         delay: Duration::from_secs(1),
         rate: 0,
     });
-    session
+    (session, store)
 }
 
 /// Run frames until `done` holds.
@@ -105,7 +114,6 @@ fn style_state(session: &Session, style: &str) -> Option<(bool, String)> {
 #[test]
 fn the_four_shipped_styles_are_listed_and_drawn() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    crate::common::app_store();
     let mut session = session();
     // Frames until the shell has drawn its bar: a part reports its placement once it has, and
     // the bar's own style switch names the style the person shows.
@@ -155,10 +163,9 @@ fn the_four_shipped_styles_are_listed_and_drawn() {
 #[test]
 fn a_style_from_another_installed_package_is_listed_and_draws_the_shell() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    let store = crate::common::app_store();
     // The person's own style package, written into a scratch directory and installed into the
-    // store as any package is: a view of the layout and nothing else, its one line naming
-    // it in the switch.
+    // device's store as any package is: a view of the layout and nothing else, its one line
+    // naming it in the switch.
     let scratch = std::env::temp_dir().join(format!(
         "layout-style-{}-{}",
         std::process::id(),
@@ -183,13 +190,14 @@ view timeline(a: shell.Layout) {
 "#,
     )
     .expect("the style package");
-    let installed = crate::common::dev_apps::install_package(&source, store);
-    assert_eq!(installed, "atest.timeline", "the style package installs");
 
-    let mut session = session();
+    let (mut session, _store) = session_with_store(|store| {
+        let installed = crate::common::dev_apps::install_package(&source, store);
+        assert_eq!(installed, "atest.timeline", "the style package installs");
+    });
     until(&mut session, |session| !session.shell_parts().is_empty());
-    // The store moved, so the session reads it again: the styles it lists now hold the person's
-    // own beside the shell's four.
+    // The daemon read the store as it started, and published what it holds: the styles it lists
+    // now stand with the person's own beside the shell's four.
     until(&mut session, |session| {
         crate::common::styles(session)
             .iter()
@@ -244,8 +252,7 @@ view timeline(a: shell.Layout) {
 #[test]
 fn a_style_installed_while_the_session_runs_is_listed_without_a_restart() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    let store = crate::common::app_store();
-    let mut session = session();
+    let (mut session, store) = session_with_store(|_| {});
     until(&mut session, |session| !session.shell_parts().is_empty());
     until(&mut session, |session| {
         style_state(session, "so.tilo.shell:frames").is_some()
@@ -255,7 +262,7 @@ fn a_style_installed_while_the_session_runs_is_listed_without_a_restart() {
         "the style is not offered before its package is installed"
     );
     let scratch = Scratch::new("layout-style-later");
-    let installed = scratch.install("later", LATER_STYLE, store);
+    let installed = scratch.install("later", LATER_STYLE, &store);
     assert_eq!(installed, "atest.later", "the style package installs");
     let (loads, reason) = crate::common::wait_for(
         &mut session,
@@ -289,15 +296,16 @@ view later(a: shell.Layout) {
 #[test]
 fn a_style_whose_package_does_not_load_shows_the_strips_and_a_notice_and_keeps_the_choice() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    let store = crate::common::app_store();
     let scratch = Scratch::new("layout-style-broken");
-    let installed = scratch.install("broken", WORKING_STYLE, store);
-    assert_eq!(installed, "atest.broken", "the style package installs");
-    // The payload's module is taken away: the store still names the package, the manifest and
-    // the row stand, and reading its module fails — what a store holds after a damaged install,
-    // and the "does not compile against the installed shell and session" path at the session.
-    omit_module(store, "atest.broken");
-    let mut session = session();
+    let (mut session, _store) = session_with_store(|store| {
+        let installed = scratch.install("broken", WORKING_STYLE, store);
+        assert_eq!(installed, "atest.broken", "the style package installs");
+        // The payload's module is taken away: the store still names the package, the manifest and
+        // the row stand, and reading its module fails — what a store holds after a damaged
+        // install, and the "does not compile against the installed shell and session" path at the
+        // session.
+        omit_module(store, "atest.broken");
+    });
     until(&mut session, |session| !session.shell_parts().is_empty());
     until(&mut session, |session| {
         style_state(session, "atest.broken:broken").is_some()
@@ -446,11 +454,11 @@ view trapping(a: shell.Layout) {
 #[test]
 fn a_style_whose_view_traps_shows_the_strips_and_a_notice() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    let store = crate::common::app_store();
     let scratch = Scratch::new("layout-style-trapping");
-    let installed = scratch.install("trapping", TRAPPING, store);
-    assert_eq!(installed, "atest.trapping", "the style package installs");
-    let mut session = session();
+    let (mut session, _store) = session_with_store(|store| {
+        let installed = scratch.install("trapping", TRAPPING, store);
+        assert_eq!(installed, "atest.trapping", "the style package installs");
+    });
     until(&mut session, |session| !session.shell_parts().is_empty());
     until(&mut session, |session| {
         style_state(session, "atest.trapping:trapping").is_some()
@@ -487,11 +495,11 @@ fn a_style_whose_view_traps_shows_the_strips_and_a_notice() {
 #[test]
 fn a_fixed_style_package_brings_the_style_back_live() {
     let _settled = tilo_ui_base::motion::testing::settled();
-    let store = crate::common::app_store();
     let scratch = Scratch::new("layout-style-fixed");
-    let installed = scratch.install("fixed", TRAPPING, store);
-    assert_eq!(installed, "atest.trapping", "the style package installs");
-    let mut session = session();
+    let (mut session, store) = session_with_store(|store| {
+        let installed = scratch.install("fixed", TRAPPING, store);
+        assert_eq!(installed, "atest.trapping", "the style package installs");
+    });
     until(&mut session, |session| !session.shell_parts().is_empty());
     until(&mut session, |session| {
         style_state(session, "atest.trapping:trapping").is_some()
@@ -504,7 +512,7 @@ fn a_fixed_style_package_brings_the_style_back_live() {
     );
     // The same package, fixed and installed again: the store moved, the session read it again,
     // and the shell loads the fixed package. The layout returns to the style with no restart.
-    let fixed = scratch.install("fixed-again", WORKING, store);
+    let fixed = scratch.install("fixed-again", WORKING, &store);
     assert_eq!(
         fixed, "atest.trapping",
         "the fixed package installs as the same app"
@@ -544,7 +552,6 @@ view trapping(a: shell.Layout) {
 fn a_style_chosen_by_a_named_press_draws_within_a_frame_or_two() {
     use ui::window_targets::TargetAction;
     let _settled = tilo_ui_base::motion::testing::settled();
-    crate::common::app_store();
     let mut session = session();
     until(&mut session, |session| {
         session
