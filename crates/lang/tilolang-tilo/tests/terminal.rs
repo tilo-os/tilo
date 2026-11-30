@@ -13,7 +13,8 @@ mod cases {
     use tilolang_runtime::files::{Entry, FilesHost};
     use tilolang_runtime::host_work::{EngineHost, JobHandlers};
     use tilolang_runtime::{
-        Actor, InvokeOutcome, ResourceRef, Runtime, UiNode, Value, ViewEvent, ViewInstance,
+        Actor, EditOutcome, InvokeOutcome, ResourceRef, Runtime, UiNode, Value, ViewEvent,
+        ViewInstance,
     };
 
     const SOURCE: &str = include_str!("../../../../apps/tl/terminal/app.tl");
@@ -191,6 +192,13 @@ mod cases {
                         asked["test"].as_str().unwrap_or_default(),
                     ),
                     "test": asked["test"],
+                })
+                .to_string()),
+                "inspect_editor" => Ok(json!({
+                    "editor": "hx",
+                    "path": "src/main.rs",
+                    "selection": "fn main",
+                    "lease": "lease-1",
                 })
                 .to_string()),
                 "read_screen" => Ok(json!({
@@ -2075,6 +2083,140 @@ mod cases {
             assert_eq!(t.engine.asked_of("send")["text"], "cargo bu");
             t.call("paste", &[("s", t.s()), ("text", Value::text("ls\n"))]);
             assert_eq!(t.engine.asked_of("paste")["text"], "ls\n");
+        }
+    }
+
+    tilo_test_env::scenario! {
+        fn the_window_copies_stops_and_reaches_the_editor_its_shell_runs;
+
+        phase copy_puts_what_the_screen_shows_on_the_clipboard;
+        {
+            let t = Term::opened();
+            let clipboard = Clipboard::default();
+            t.rt.set_clipboard(clipboard.clone());
+            let window = t.window();
+            let copy = node_with(window.tree(), "ui.MenuItem", "label", "Copy").key.clone();
+            // Nothing on the screen yet: nothing is copied, and what the person had stays.
+            clipboard.put("text/plain", b"what Ada copied before");
+            assert!(matches!(window.fire(&copy, "choose").unwrap(), InvokeOutcome::Done(_)));
+            assert_eq!(clipboard.text(), "what Ada copied before");
+            "$ cargo build\n   Compiling tilo v0.1.0".clone_into(&mut t.engine.screen.borrow_mut());
+            assert!(matches!(window.fire(&copy, "choose").unwrap(), InvokeOutcome::Done(_)));
+            assert_eq!(clipboard.text(), "$ cargo build\n   Compiling tilo v0.1.0");
+            assert_eq!(t.engine.asked_of("read_screen")["shell"], "shell-1");
+        }
+
+        phase stop_interrupts_what_runs_in_the_shell;
+        {
+            let t = Term::opened();
+            let stopped = t
+                .rt
+                .invoke_approved_through(
+                    &me(),
+                    None,
+                    (t.app.action("stop").as_str(), vec![t.s()]),
+                    None,
+                )
+                .unwrap();
+            assert!(matches!(stopped, InvokeOutcome::Done(_)), "{stopped:?}");
+            assert_eq!(t.engine.asked_of("interrupt")["shell"], "shell-1");
+            assert_eq!(t.state(), "open: Default environment", "the shell itself stays open");
+        }
+
+        phase the_editor_in_the_shell_is_read_and_its_selection_replaced;
+        {
+            let t = Term::opened();
+            let said = t.answer(&me(), "inspect_editor", &[("s", t.s())]);
+            let editor: Json = serde_json::from_str(&said).expect("the editor, as the shell reads it");
+            assert_eq!(editor["selection"], "fn main", "{said}");
+            assert_eq!(t.engine.asked_of("inspect_editor")["shell"], "shell-1");
+            let replaced = t
+                .rt
+                .invoke_approved_through(
+                    &me(),
+                    None,
+                    (
+                        t.app.action("replace_editor_selection").as_str(),
+                        vec![t.s(), Value::text("lease-1"), Value::text("fn start")],
+                    ),
+                    None,
+                )
+                .unwrap();
+            assert!(
+                matches!(replaced, InvokeOutcome::Done(Value::Text(ref said)) if said == "replaced"),
+                "{replaced:?}"
+            );
+            let asked = t.engine.asked_of("replace_editor_selection");
+            assert_eq!(asked["lease"], "lease-1", "{asked}");
+            assert_eq!(asked["text"], "fn start", "{asked}");
+        }
+
+        phase copy_on_select_is_kept_as_the_persons_preference;
+        {
+            let t = Term::opened();
+            t.dispatch.keeps("copy_on_select");
+            let window = t.window();
+            assert!(!flag(of_kind(window.tree(), "ui.Terminal")[0], "copy_on_select"));
+            let item = node_with(window.tree(), "ui.MenuItem", "label", "Copy on select").key.clone();
+            assert!(
+                matches!(window.edit(&item, &Value::Bool(true)), Ok(EditOutcome::Applied)),
+                "the menu's check edits the person's preference"
+            );
+            // The settings service keeps it and publishes it back to every window of the person's.
+            assert_eq!(t.dispatch.edits_of("copy_on_select"), vec![Value::Bool(true)]);
+        }
+
+        phase environments_are_made_renamed_and_given_folders;
+        {
+            let t = Term::opened();
+            for verb in ["create", "rename", "grant-dir"] {
+                t.dispatch.runs(verb);
+            }
+            let mut menu = t.target_menu(&me(), &t.session);
+            let manage = node_with(menu.tree(), "ui.MenuItem", "label", "Manage environments…").key.clone();
+            menu.fire(&manage, "choose").expect("the environments open");
+            menu.poll_patches().unwrap();
+            let dialog = of_kind(menu.tree(), "ui.ModalDialog")[0].key.clone();
+            let name = of_kind(menu.tree(), "ui.TextInput")[0].key.clone();
+            menu.edit(&name, &Value::text("Rust")).expect("a name is typed");
+            assert!(matches!(menu.fire(&dialog, "act_primary").unwrap(), InvokeOutcome::Done(_)));
+            let made = t.dispatch.calls_of("create");
+            assert_eq!(made.len(), 1, "one environment is made");
+            assert!(made[0].iter().any(|(_, value)| *value == Value::text("Rust")), "{made:?}");
+            menu.poll_patches().unwrap();
+            assert_eq!(
+                menu.bound_value(&name),
+                Some(Value::text("")),
+                "the name clears for the next one"
+            );
+
+            t.call(
+                "rename_environment",
+                &[("record", Value::text("env-1")), ("name", Value::text("Rust nightly"))],
+            );
+            let renamed = t.dispatch.calls_of("rename");
+            assert!(
+                renamed[0].iter().any(|(_, value)| *value == Value::text("Rust nightly")),
+                "{renamed:?}"
+            );
+            t.call(
+                "grant_folder",
+                &[
+                    ("record", Value::text("env-1")),
+                    ("path", Value::text("/home/ada/src")),
+                    ("write", Value::Bool(true)),
+                ],
+            );
+            let granted = t.dispatch.calls_of("grant-dir");
+            assert!(
+                granted[0].iter().any(|(_, value)| *value == Value::text("/home/ada/src")),
+                "{granted:?}"
+            );
+            t.refused("create_environment", &[("name", Value::text(""))]);
+            t.refused(
+                "grant_folder",
+                &[("record", Value::text("env-1")), ("path", Value::text("")), ("write", Value::Bool(false))],
+            );
         }
     }
 

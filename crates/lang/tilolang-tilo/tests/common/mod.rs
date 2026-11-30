@@ -449,11 +449,57 @@ pub fn counter_meta() -> Meta {
 #[derive(Clone, Default)]
 pub struct Dispatch {
     calls: Rc<RefCell<Vec<Invocation>>>,
+    /// The actions, by the name their app publishes, and the fields another app holds, whose calls
+    /// and edits nobody is asked about this host runs as the app that holds them would, answering
+    /// each done.
+    runs: Rc<RefCell<Vec<String>>>,
 }
 
 impl Dispatch {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Run the calls of the action `name` nobody is asked about, as the app that holds it does:
+    /// another app's action this test's app calls, whose own work is not this test's.
+    pub fn runs(&self, name: &str) {
+        self.runs.borrow_mut().push(name.to_owned());
+    }
+
+    /// The calls of the action `name` sent on, each with its arguments by their names.
+    pub fn calls_of(&self, name: &str) -> Vec<Vec<(String, Value)>> {
+        self.calls
+            .borrow()
+            .iter()
+            .filter_map(|call| match call {
+                Invocation::Action {
+                    name: called, args, ..
+                } if called == name => Some(args.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Keep the edits of the field `field` another app holds nobody is asked about, as that app
+    /// does: a preference the settings service keeps, say.
+    pub fn keeps(&self, field: &str) {
+        self.runs.borrow_mut().push(field.to_owned());
+    }
+
+    /// The values the edits of the field `field` sent on gave it, in order.
+    pub fn edits_of(&self, field: &str) -> Vec<Value> {
+        self.calls
+            .borrow()
+            .iter()
+            .filter_map(|call| match call {
+                Invocation::Edit {
+                    field: edited,
+                    value,
+                    ..
+                } if edited == field => Some(value.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The calls sent on, in the order they were made.
@@ -526,6 +572,11 @@ impl Invoker for Dispatch {
         let n = calls.len();
         match invocation {
             Invocation::Action { asks: true, .. } => Invoked::Pending(format!("call-{n}")),
+            Invocation::Action { name, .. } | Invocation::Edit { field: name, .. }
+                if self.runs.borrow().contains(name) =>
+            {
+                Invoked::Done(Value::Unit)
+            }
             // The tests' packages run their own actions; a call nobody is asked about is not one
             // this test host runs.
             _ => Invoked::Refused(format!("the test dispatch runs no call {n} unasked")),
