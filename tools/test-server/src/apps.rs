@@ -97,7 +97,7 @@ pub fn install(root: &Path, data: &Path, apps: &[&str]) -> Vec<(&'static str, Os
 /// Build the package `source` (an `app.tl`), written into a scratch directory as `name`, and
 /// install it into the store the device's process names (`TILO_APPS_DATA_DIR`), as a person or
 /// their agent installs a package while the device runs: signed by the publisher [`install`]
-/// made, and built against the packages it installed. Answers the `.tapp` it built, which a
+/// made, and built against the tree's packages it uses. Answers the `.tapp` it built, which a
 /// workspace install names.
 ///
 /// # Panics
@@ -118,7 +118,8 @@ pub fn install_source(name: &str, source: &str) -> PathBuf {
     let built = package::build(
         &BuildOptions {
             dir,
-            search: vec![root.join("tl"), packages()],
+            // The packages it uses are the tree's: the run's build keeps only what it built.
+            search: vec![packages()],
             out: root.join("tapps"),
             tilo_runtime: package::DEFAULT_TILO_RUNTIME.to_owned(),
             tilolang_runtime: package::default_tilolang_runtime(),
