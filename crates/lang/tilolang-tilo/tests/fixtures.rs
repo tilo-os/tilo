@@ -54,18 +54,38 @@ pub const TASKS_SOURCE: &str = concat!(
     include_str!("../../../../apps/tl/tasks/0016-a-task-that-changed-since-you-looked.scenario.tl"),
 );
 
-/// The Discussion package (`apps/tl/discussion`): the threads under a task and a note.
+/// The Discussion package (`apps/tl/discussion`): the threads under a task and a note, and the
+/// scenarios staged beside it.
 pub const DISCUSSION: (&str, &str) = (
-    include_str!("../../../../apps/tl/discussion/app.tl"),
+    concat!(
+        include_str!("../../../../apps/tl/discussion/app.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/discussion/0001-what-people-said-lately.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/discussion/0002-a-reply-to-a-comment.scenario.tl"),
+    ),
     include_str!("../../../../apps/tl/discussion/app.ids"),
 );
 
-/// The Contacts package (`apps/tl/contacts`): its book and the directory's account panel.
+/// The Contacts package (`apps/tl/contacts`): its book and the directory's account panel, and
+/// the scenarios staged beside it.
 pub const CONTACTS: (&str, &str) = (
     concat!(
         include_str!("../../../../apps/tl/contacts/app.tl"),
         "\n",
-        include_str!("../../../../apps/tl/contacts/identities.tl")
+        include_str!("../../../../apps/tl/contacts/identities.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/contacts/0001-a-shared-address-book.scenario.tl"),
+        "\n",
+        include_str!(
+            "../../../../apps/tl/contacts/0002-a-card-that-says-more-about-a-contact.scenario.tl"
+        ),
+        "\n",
+        include_str!("../../../../apps/tl/contacts/0003-two-cards-of-one-person.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/contacts/0004-an-empty-address-book.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/contacts/0005-a-contact.scenario.tl"),
     ),
     include_str!("../../../../apps/tl/contacts/app.ids"),
 );
@@ -114,16 +134,59 @@ pub const WEATHER: (&str, &str) = (
 
 /// The Mail package (`apps/tl/mail`), and the Contacts package it reads an address as.
 pub const MAIL: (&str, &str) = (
-    include_str!("../../../../apps/tl/mail/app.tl"),
+    concat!(
+        include_str!("../../../../apps/tl/mail/app.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/mail/0001-a-busy-inbox.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/mail/0002-a-reply-being-written.scenario.tl"),
+        "\n",
+        include_str!(
+            "../../../../apps/tl/mail/0003-a-reply-with-no-account-to-send-it.scenario.tl"
+        ),
+        "\n",
+        include_str!("../../../../apps/tl/mail/0004-no-account-yet.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/mail/0005-messages-waiting-to-go.scenario.tl"),
+        "\n",
+        include_str!(
+            "../../../../apps/tl/mail/0006-mail-recovered-from-the-last-account.scenario.tl"
+        ),
+        "\n",
+        include_str!("../../../../apps/tl/mail/0007-an-account-that-cannot-be-reached.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/mail/0008-a-mailbox-on-its-own.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/mail/0009-a-letter-with-its-papers.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/mail/0010-an-opened-letter.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/mail/0011-a-mailbox-with-its-trash.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/mail/0012-a-conversation-in-the-trash.scenario.tl"),
+    ),
     include_str!("../../../../apps/tl/mail/app.ids"),
 );
 
 /// The packages a host loads to run Mail.
 pub const MAIL_SET: &[(&str, &str)] = &[CONTACTS, MAIL];
 
-/// The Calendar package (`apps/tl/calendar`), and the Mail and Contacts packages it reads.
+/// The Calendar package (`apps/tl/calendar`), and the Mail and Contacts packages it reads, with
+/// the scenarios staged beside it.
 pub const CALENDAR: (&str, &str) = (
-    include_str!("../../../../apps/tl/calendar/app.tl"),
+    concat!(
+        include_str!("../../../../apps/tl/calendar/app.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/calendar/0001-a-week-of-work.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/calendar/0002-an-event.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/calendar/0003-a-moment.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/calendar/0004-a-task.scenario.tl"),
+        "\n",
+        include_str!("../../../../apps/tl/calendar/0005-a-week-of-two-accounts.scenario.tl"),
+    ),
     include_str!("../../../../apps/tl/calendar/app.ids"),
 );
 
