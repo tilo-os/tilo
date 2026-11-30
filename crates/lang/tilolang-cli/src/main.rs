@@ -92,8 +92,9 @@ const USAGE: &[(&str, &str)] = &[
       --fleet prints it as the catalogue fleet reads it instead (JSON): the id, name, category,
       tag line, other-language names and keywords, the kinds of record it declares, the actions
       it offers while closed and the surface it ships, or null for a package that declares no app
-      --write writes each app's catalogue entry beside it instead, as fleet.json (`DIR`: the root
-      of a checkout, with apps/), and --check says whether the committed ones are current",
+      --write writes the app in DIR's catalogue entry beside it instead, as fleet.json, or every
+      app's when DIR is the root of a checkout (with apps/), and --check says whether the
+      committed one is current",
     ),
     (
         "repl",
@@ -596,19 +597,37 @@ fn describe_command(args: &[String]) -> Result<(), String> {
     }
     if write || check {
         // Each app's entry beside it, rather than one printed here: a change to an app writes
-        // the one file of that app, never a file every app shares. The index beside them names
-        // the files, so it changes only when an app is added or removed.
+        // the one file of that app, never a file every app shares. DIR names that app; a
+        // checkout root writes all of them, for an app added or removed.
         if write && check {
             return Err(format!(
                 "--write and --check are one or the other\n{}",
                 usage("describe")
             ));
         }
-        if check {
-            tilolang_cli::describe::check_fleet(&dir, &search)?;
+        let dir = dir
+            .canonicalize()
+            .map_err(|error| format!("{}: {error}", dir.display()))?;
+        if dir.join("apps").is_dir() {
+            if check {
+                tilolang_cli::describe::check_fleet(&dir, &search)?;
+            } else {
+                let written = tilolang_cli::describe::write_fleet(&dir, &search)?;
+                println!("{written} apps' catalogue entries written");
+            }
         } else {
-            let written = tilolang_cli::describe::write_fleet(&dir, &search)?;
-            println!("{written} apps' catalogue entries written");
+            let root = tilolang_cli::describe::checkout_root(&dir).ok_or_else(|| {
+                format!(
+                    "{}: no apps/ directory above it to be an app of",
+                    dir.display()
+                )
+            })?;
+            if check {
+                tilolang_cli::describe::check_fleet_app(&root, &dir, &search)?;
+            } else {
+                tilolang_cli::describe::write_fleet_app(&root, &dir, &search)?;
+                println!("{}'s catalogue entry written", dir.display());
+            }
         }
         return Ok(());
     }

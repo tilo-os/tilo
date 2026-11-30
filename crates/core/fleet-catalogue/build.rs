@@ -2,16 +2,16 @@
 //!
 //! Each app commits its catalogue entry beside itself — `fleet.json` next to a native app's
 //! manifest, next to a tilolang package's `app.tl` — written and checked by `tilolang describe
-//! --fleet --write` and `--check`. This script reads those files, one per app, the surfaces a
-//! native app names, and `apps/fleet-index.json`, which lists the entries: no app is compiled, and
-//! no file every app shares is written from all of them. A change to one app's entry rebuilds this
-//! crate; a change to anything else does not.
+//! --fleet --write` and `--check`. This script finds those files by listing the app directories,
+//! reads them and the surfaces a native app names: no app is compiled, and no file every app
+//! shares is written from all of them. A change to one app's entry rebuilds this crate; a change
+//! to anything else does not.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::error::Error;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -143,23 +143,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
         return write(&render(&[], &[]));
     }
-    // Every app's committed entry, in the order the fleet reads them, from the index the fleet
-    // tooling writes (`tilolang describe --fleet --write`). The entries are what this reads, and
-    // the index is how it learns an app was added or removed: watching the app directories
-    // instead would rerun this script for any file in any app, rebuilding everything above it.
-    let index = root.join("apps/fleet-index.json");
-    watch(&index);
-    let text = fs::read_to_string(&index).map_err(|error| {
-        format!(
-            "{}: {error}; write it with `tilolang describe --fleet --write`",
-            index.display()
-        )
-    })?;
-    let paths: Vec<String> =
-        serde_json::from_str(&text).map_err(|error| format!("{}: {error}", index.display()))?;
+    // Every app's committed entry, in the order the fleet reads them: the `fleet.json` files the
+    // app directories hold. Listing them here is how this learns an app was added or removed,
+    // and each directory is watched for that; a file inside one reruns it through its entry.
     let mut apps: Vec<App> = Vec::new();
-    for path in paths {
-        apps.push(read(&root.join(path))?);
+    for file in entries_of(&root) {
+        apps.push(read(&file)?);
     }
     // Each settings section is a resource of the workspace whichever app shows it, typed by the
     // surface the sections publish: a package in a crate of its own.
@@ -215,6 +204,41 @@ fn read(file: &Path) -> Result<App, Box<dyn Error>> {
 /// Rerun this script when `path` changes.
 fn watch(path: &Path) {
     println!("cargo::rerun-if-changed={}", path.display());
+}
+
+/// Every app's committed entry, in the order the fleet reads them: a native app's entry under
+/// `apps` and a tilolang package's under `apps/tl`, each a `fleet.json` beside its declaration.
+/// Each app directory is watched, so an app added or removed reruns this script; a file inside
+/// one reruns it through the entry's own path, watched when it is read.
+fn entries_of(root: &Path) -> Vec<PathBuf> {
+    let apps = root.join("apps");
+    // The containers are watched for a new app's directory; each app's own directory for the
+    // entry it gains or loses.
+    watch(&apps);
+    watch(&apps.join("tl"));
+    let mut files = Vec::new();
+    for dir in dirs(&apps).into_iter().chain(dirs(&apps.join("tl"))) {
+        watch(&dir);
+        let file = dir.join("fleet.json");
+        if file.is_file() {
+            files.push(file);
+        }
+    }
+    files
+}
+
+/// The directories under `dir`, in the order files sort; none when `dir` does not exist.
+fn dirs(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    found.sort();
+    found
 }
 
 /// Add one line to the module.

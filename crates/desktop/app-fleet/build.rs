@@ -2,21 +2,18 @@
 //! app's manifest or a tilolang package's `app.tl`): whose its windows are and which of its kinds
 //! of record are sealed. The rest of the entry is `fleet_catalogue`'s to read.
 //!
-//! The entries this reads are the ones `apps/fleet-index.json` names (`tilolang describe --fleet
-//! --write`), and those files are all it watches. Watching the app directories instead would rerun
-//! this script for any file in any app, so every edit to an app would rebuild everything above it;
-//! the index is what changes when an app is added or removed.
+//! The entries are the `fleet.json` files the app directories hold, in the order the fleet reads
+//! them, found by listing those directories at build time. Those files are what it watches, and
+//! the app directories' own listing entries beside them, so an app added or removed reruns it.
+//! A file inside an app does not: only that app's directory and entry change.
 
 use std::env;
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
-
-/// The names of every app's entry, in the order the fleet reads them, from the root of the tree.
-const FLEET_INDEX: &str = "apps/fleet-index.json";
 
 /// The fields of an app's entry the policy reads.
 #[derive(Deserialize)]
@@ -34,18 +31,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut entries = Vec::new();
     // A packaged crate carries no apps and compiles none.
     if root.join("apps").is_dir() {
-        let index = root.join(FLEET_INDEX);
-        println!("cargo::rerun-if-changed={}", index.display());
-        let text = fs::read_to_string(&index).map_err(|error| {
-            format!(
-                "{}: {error}; write it with `tilolang describe --fleet --write`",
-                index.display()
-            )
-        })?;
-        let paths: Vec<String> =
-            serde_json::from_str(&text).map_err(|error| format!("{}: {error}", index.display()))?;
-        for path in paths {
-            let file = root.join(path);
+        for file in entries_of(&root) {
             println!("cargo::rerun-if-changed={}", file.display());
             let text = fs::read_to_string(&file)
                 .map_err(|error| format!("{}: {error}", file.display()))?;
@@ -69,4 +55,40 @@ fn main() -> Result<(), Box<dyn Error>> {
     out.push_str("];\n");
     fs::write(Path::new(&env::var("OUT_DIR")?).join("kinds.rs"), out)?;
     Ok(())
+}
+
+/// Every app's committed catalogue entry, in the order the fleet reads them: a native app's
+/// under `apps`, a tilolang package's under `apps/tl`.
+///
+/// Each app directory is watched, so an entry an app gains or loses reruns this script; a file
+/// changed inside one reruns it through the entry's own path, which the caller watches.
+fn entries_of(root: &Path) -> Vec<PathBuf> {
+    let apps = root.join("apps");
+    // The containers are watched for a new app's directory; each app's own directory for the
+    // entry it gains or loses.
+    println!("cargo::rerun-if-changed={}", apps.display());
+    println!("cargo::rerun-if-changed={}", apps.join("tl").display());
+    let mut files = Vec::new();
+    for dir in dirs(&apps).into_iter().chain(dirs(&apps.join("tl"))) {
+        println!("cargo::rerun-if-changed={}", dir.display());
+        let file = dir.join("fleet.json");
+        if file.is_file() {
+            files.push(file);
+        }
+    }
+    files
+}
+
+/// The directories under `dir`, in the order files sort; none when `dir` does not exist.
+fn dirs(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    found.sort();
+    found
 }

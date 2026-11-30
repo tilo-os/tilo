@@ -366,10 +366,10 @@ fn inner_type(ty: &str) -> &str {
 /// search, the Store and a server running none of the app's own programs show for it. The fleet
 /// crate gathers them at build time, one per app, so a change to one app writes one file.
 pub const FLEET_FILE: &str = "fleet.json";
-/// The file naming every app's committed entry, in the order the fleet reads them, from the root
-/// of the tree: what the crates that gather the entries at build time watch to learn an app was
-/// added or removed. Watching the app trees instead would rerun them for any edit to any app.
-pub const FLEET_INDEX: &str = "apps/fleet-index.json";
+/// The file an older tree committed to name every app's entry. The crates that gather the
+/// entries list the app directories themselves now, so nothing reads it; a write removes one a
+/// branch still carries.
+pub const OBSOLETE_FLEET_INDEX: &str = "apps/fleet-index.json";
 /// A native app's compiled surface, beside its manifest.
 const NATIVE_SURFACE_FILE: &str = "surface.json";
 /// Where a native app's manifest names no `platforms`.
@@ -456,13 +456,20 @@ impl FleetFile {
     }
 }
 
+/// The checkout `dir` is in: its nearest ancestor holding `apps/`, as a directory under it.
+pub fn checkout_root(dir: &Path) -> Option<PathBuf> {
+    dir.ancestors()
+        .find(|ancestor| ancestor.join("apps").is_dir())
+        .map(Path::to_path_buf)
+}
+
 /// Write every app's catalogue entry under `root`: one [`FLEET_FILE`] beside each native app's
-/// manifest and each tilolang package of `apps/tl` that declares an app, none for a package that
-/// no longer declares one, and [`FLEET_INDEX`] naming them. Answers how many entries it wrote.
+/// manifest and each tilolang package of `apps/tl` that declares an app, and none for a package
+/// that no longer declares one. Answers how many entries it wrote.
 pub fn write_fleet(root: &Path, search: &[PathBuf]) -> Result<usize, String> {
     let files = fleet_files(root, search)?;
     for (path, text) in &files {
-        std::fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))?;
+        write_if_changed(path, text)?;
     }
     for stale in committed(&root.join("apps")) {
         if !files.iter().any(|(path, _)| *path == stale) {
@@ -470,14 +477,67 @@ pub fn write_fleet(root: &Path, search: &[PathBuf]) -> Result<usize, String> {
                 .map_err(|error| format!("{}: {error}", stale.display()))?;
         }
     }
-    let index = root.join(FLEET_INDEX);
-    std::fs::write(&index, index_text(root, &files)?)
-        .map_err(|error| format!("{}: {error}", index.display()))?;
+    // A branch that still carries the old index loses it with its next write.
+    let obsolete = root.join(OBSOLETE_FLEET_INDEX);
+    if obsolete.is_file() {
+        std::fs::remove_file(&obsolete)
+            .map_err(|error| format!("{}: {error}", obsolete.display()))?;
+    }
     Ok(files.len())
 }
 
-/// Say whether every app's committed catalogue entry is the one its files say, and whether
-/// [`FLEET_INDEX`] names exactly them.
+/// Write the catalogue entry of the single app in `dir` under `root`, or remove the one it
+/// committed when it declares no app any more. Answers whether it wrote one.
+///
+/// # Errors
+/// As [`fleet_file`].
+pub fn write_fleet_app(root: &Path, dir: &Path, search: &[PathBuf]) -> Result<bool, String> {
+    if let Some((path, text)) = fleet_file(root, dir, search)? {
+        write_if_changed(&path, &text)?;
+        return Ok(true);
+    }
+    let path = dir.join(FLEET_FILE);
+    if path.is_file() {
+        std::fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    Ok(false)
+}
+
+/// Say whether the single app in `dir` under `root` commits the entry its files say.
+///
+/// # Errors
+/// Names the file as stale or missing, or as one no app declares any more.
+pub fn check_fleet_app(root: &Path, dir: &Path, search: &[PathBuf]) -> Result<(), String> {
+    let file = fleet_file(root, dir, search)?;
+    let committed = dir.join(FLEET_FILE);
+    let stale = match file {
+        Some((path, text)) => match std::fs::read_to_string(&path) {
+            Ok(current) if current == text => None,
+            Ok(_) => Some(format!("{} is stale", path.display())),
+            Err(_) => Some(format!("{} is missing", path.display())),
+        },
+        None if committed.is_file() => {
+            Some(format!("{} names no app any more", committed.display()))
+        }
+        None => None,
+    };
+    match stale {
+        None => Ok(()),
+        Some(why) => Err(format!(
+            "{why}\nwrite it with `tilolang describe --fleet --write`"
+        )),
+    }
+}
+
+/// Write `text` to `path` when it differs, so an unchanged entry keeps its timestamp.
+fn write_if_changed(path: &Path, text: &str) -> Result<(), String> {
+    if std::fs::read_to_string(path).ok().as_deref() == Some(text) {
+        return Ok(());
+    }
+    std::fs::write(path, text).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Say whether every app's committed catalogue entry is the one its files say.
 ///
 /// # Errors
 /// Says which entries are stale or missing, and the command that writes them.
@@ -502,11 +562,14 @@ pub fn check_fleet(root: &Path, search: &[PathBuf]) -> Result<(), String> {
             stale.push(format!("{} names no app any more", relative(&path)));
         }
     }
-    let index = root.join(FLEET_INDEX);
-    match std::fs::read_to_string(&index) {
-        Ok(current) if current == index_text(root, &files)? => {}
-        Ok(_) => stale.push(format!("{} is stale", relative(&index))),
-        Err(_) => stale.push(format!("{} is missing", relative(&index))),
+    // The app directories are listed at build time now; a branch that still carries the old
+    // index would have it land on main where nothing reads it.
+    let obsolete = root.join(OBSOLETE_FLEET_INDEX);
+    if obsolete.is_file() {
+        stale.push(format!(
+            "{} is obsolete: nothing reads it, delete it",
+            relative(&obsolete)
+        ));
     }
     if stale.is_empty() {
         return Ok(());
@@ -515,22 +578,6 @@ pub fn check_fleet(root: &Path, search: &[PathBuf]) -> Result<(), String> {
         "{}\nwrite them with `tilolang describe --fleet --write`",
         stale.join("\n")
     ))
-}
-
-/// [`FLEET_INDEX`]'s text: every entry's path from `root`, in the order the fleet reads them.
-fn index_text(root: &Path, files: &[(PathBuf, String)]) -> Result<String, String> {
-    let paths: Vec<String> = files
-        .iter()
-        .map(|(path, _)| {
-            path.strip_prefix(root)
-                .unwrap_or(path)
-                .to_string_lossy()
-                .into_owned()
-        })
-        .collect();
-    let mut text = serde_json::to_string_pretty(&paths).map_err(|error| error.to_string())?;
-    text.push('\n');
-    Ok(text)
 }
 
 /// The committed catalogue entry of every app under `root`, by the file it is written to.
@@ -544,33 +591,57 @@ fn fleet_files(root: &Path, search: &[PathBuf]) -> Result<Vec<(PathBuf, String)>
     }
     let platforms = runtime_platforms(root)?;
     let mut files = Vec::new();
-    for dir in sorted_dirs(&apps) {
-        if let Some(entry) = native_fleet(&dir)? {
-            files.push((dir.join(FLEET_FILE), json(&FleetFile::of_native(entry))?));
+    for dir in dirs_of(&apps).into_iter().chain(dirs_of(&apps.join("tl"))) {
+        if let Some(file) = fleet_file_with(&dir, search, &platforms)? {
+            files.push(file);
         }
-    }
-    for dir in sorted_dirs(&apps.join("tl")) {
-        if !dir.join("app.tl").is_file() {
-            continue;
-        }
-        let Some(entry) = fleet(&dir, search)? else {
-            continue;
-        };
-        files.push((
-            dir.join(FLEET_FILE),
-            json(&FleetFile::of_package(entry, platforms.clone()))?,
-        ));
     }
     Ok(files)
+}
+
+/// The entry of the app in `dir`, in the file it is committed to, when it is one.
+fn fleet_file(
+    root: &Path,
+    dir: &Path,
+    search: &[PathBuf],
+) -> Result<Option<(PathBuf, String)>, String> {
+    fleet_file_with(dir, search, &runtime_platforms(root)?)
+}
+
+/// The entry of the app in `dir`, as the platforms its package runs on say. A directory under
+/// `apps/tl` is a tilolang package; a native app's manifest under it is a crate of the runtime,
+/// not an app the fleet lists.
+fn fleet_file_with(
+    dir: &Path,
+    search: &[PathBuf],
+    platforms: &[String],
+) -> Result<Option<(PathBuf, String)>, String> {
+    let package = dir
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name == "tl");
+    if !package && let Some(native) = native_fleet(dir)? {
+        return Ok(Some((
+            dir.join(FLEET_FILE),
+            json(&FleetFile::of_native(native))?,
+        )));
+    }
+    if !dir.join("app.tl").is_file() {
+        return Ok(None);
+    }
+    let Some(entry) = fleet(dir, search)? else {
+        return Ok(None);
+    };
+    Ok(Some((
+        dir.join(FLEET_FILE),
+        json(&FleetFile::of_package(entry, platforms.to_vec()))?,
+    )))
 }
 
 /// The `fleet.json` files the tree commits, an app that no longer declares one included.
 fn committed(apps: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    for dir in sorted_dirs(apps)
-        .into_iter()
-        .chain(sorted_dirs(&apps.join("tl")))
-    {
+    for dir in dirs_of(apps).into_iter().chain(dirs_of(&apps.join("tl"))) {
         let file = dir.join(FLEET_FILE);
         if file.is_file() {
             found.push(file);
@@ -580,7 +651,7 @@ fn committed(apps: &Path) -> Vec<PathBuf> {
 }
 
 /// The directories under `dir`, in the order files sort; none when `dir` does not exist.
-fn sorted_dirs(dir: &Path) -> Vec<PathBuf> {
+fn dirs_of(dir: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -1054,7 +1125,7 @@ mod tests {
         let planner: Arc<dyn Planner> = Arc::new(Unplanned);
         let words = tilolang_tilo::runtime::SourceWords;
         let (mut contracts, mut offered) = (0, 0);
-        for dir in sorted_dirs(&root.join("apps/tl")) {
+        for dir in dirs_of(&root.join("apps/tl")) {
             if !dir.join("app.tl").is_file() {
                 continue;
             }
@@ -1506,18 +1577,6 @@ mod tests {
         assert!(dir.join(FLEET_FILE).is_file());
         assert!(package.join(FLEET_FILE).is_file());
         check_fleet(root.path(), &[]).expect("the committed entries are current");
-        // The index names both entries, in the order the fleet reads them: the native app, then
-        // the tilolang package.
-        let index = || {
-            serde_json::from_str::<Vec<String>>(
-                &std::fs::read_to_string(root.path().join(FLEET_INDEX)).expect("the index writes"),
-            )
-            .expect("the index lists the entries' paths")
-        };
-        assert_eq!(
-            index(),
-            ["apps/leaf/fleet.json", "apps/tl/thing/fleet.json"]
-        );
 
         // The app whose search words changed is the one the check names, and writing it back
         // leaves the other app's entry as it was.
@@ -1529,25 +1588,56 @@ mod tests {
         let stale = check_fleet(root.path(), &[]).expect_err("the changed app's entry is stale");
         assert!(stale.contains("apps/leaf/fleet.json is stale"), "{stale}");
         assert!(!stale.contains("apps/tl/thing/fleet.json"), "{stale}");
-        write_fleet(root.path(), &[]).expect("the entry writes");
+        // One app's entry is written without reading or writing the other app's.
+        let other = std::fs::read(package.join(FLEET_FILE)).unwrap();
+        assert!(write_fleet_app(root.path(), &dir, &[]).expect("the entry writes"));
+        assert!(!std::fs::read(dir.join(FLEET_FILE)).unwrap().is_empty());
+        assert_eq!(std::fs::read(package.join(FLEET_FILE)).unwrap(), other);
         check_fleet(root.path(), &[]).expect("the committed entries are current");
 
-        // The index is a committed file too, and an app added or removed leaves it stale.
+        // An index an older branch committed is not read, and both the check and a write take
+        // it away.
         std::fs::write(
-            root.path().join(FLEET_INDEX),
+            root.path().join(OBSOLETE_FLEET_INDEX),
             "[\"apps/leaf/fleet.json\"]\n",
         )
         .unwrap();
-        let stale = check_fleet(root.path(), &[]).expect_err("the index is stale");
-        assert!(stale.contains("apps/fleet-index.json is stale"), "{stale}");
-        write_fleet(root.path(), &[]).expect("the index writes");
-        check_fleet(root.path(), &[]).expect("the committed entries are current");
+        let stale = check_fleet(root.path(), &[]).expect_err("the obsolete index is named");
+        assert!(stale.contains("obsolete"), "{stale}");
+        write_fleet(root.path(), &[]).expect("the entry writes");
+        assert!(!root.path().join(OBSOLETE_FLEET_INDEX).exists());
 
-        // A package that stops declaring an app loses the entry it committed, and the index
-        // stops naming it.
+        // A package that stops declaring an app loses the entry it committed.
         std::fs::write(package.join("app.tl"), "type Thing {\n    name: Text\n}\n").unwrap();
         write_fleet(root.path(), &[]).expect("the entry goes");
         assert!(!package.join(FLEET_FILE).is_file());
-        assert_eq!(index(), ["apps/leaf/fleet.json"]);
+    }
+
+    #[test]
+    fn a_native_crate_under_apps_tl_is_no_fleet_app() {
+        // `apps/tl` holds tilolang packages; a native service crate's manifest and surface there
+        // are the runtime's own, not an app the fleet lists or search offers.
+        let root = tempfile::tempdir().unwrap();
+        let leaf = native_app(root.path());
+        let tl = root.path().join("apps/tl");
+        std::fs::create_dir_all(&tl).unwrap();
+        let service = tl.join("leaf");
+        std::fs::rename(&leaf, &service).unwrap();
+        let runtime = root.path().join("crates/lang/tilolang-process");
+        std::fs::create_dir_all(&runtime).unwrap();
+        std::fs::write(
+            runtime.join("tilo-runtime.toml"),
+            "[package]\nplatforms = [\"linux\"]\n",
+        )
+        .unwrap();
+
+        assert!(
+            fleet_file(root.path(), &service, &[])
+                .expect("it reads")
+                .is_none()
+        );
+        assert!(!write_fleet_app(root.path(), &service, &[]).expect("nothing writes"));
+        assert!(!service.join(FLEET_FILE).exists());
+        assert_eq!(write_fleet(root.path(), &[]).expect("no entry writes"), 0);
     }
 }
