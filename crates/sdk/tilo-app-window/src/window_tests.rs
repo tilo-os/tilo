@@ -1628,6 +1628,51 @@ fn a_closed_menus_command_answers_its_key() {
     );
 }
 
+/// The weeks either side of the one the window shows, as Calendar's Jump menu offers them: Up and
+/// Down run them with the menu shut, from whichever view the window shows.
+#[test]
+fn a_jump_menus_weeks_answer_up_and_down_with_the_menu_shut() {
+    let item = |key: &str, label: &str, key_name: &str| {
+        let mut item = UiNode::empty(&kind("MenuItem"), key);
+        item.props.insert("label".to_owned(), Value::text(label));
+        item.props.insert("key".to_owned(), Value::text(key_name));
+        item.events
+            .insert("choose".to_owned(), wire::Event::default());
+        item
+    };
+    let mut menu = file_menu("jump");
+    menu.props.insert("label".to_owned(), Value::text("Jump"));
+    menu.children
+        .push(item("jump#previous", "Previous week", "ArrowUp"));
+    menu.children
+        .push(item("jump#next", "Next week", "ArrowDown"));
+    let (mut app, mut harness) = drawn(&menu_page(menu, Vec::new()));
+    press(&mut harness, &[], "ArrowUp");
+    assert_eq!(
+        fired(&mut app),
+        [ToApp::Fire {
+            level: Level::Root,
+            key: "jump#previous".to_owned(),
+            event: "choose".to_owned(),
+            value: None,
+            gesture: None,
+        }],
+        "Up runs the week before"
+    );
+    press(&mut harness, &[], "ArrowDown");
+    assert_eq!(
+        fired(&mut app),
+        [ToApp::Fire {
+            level: Level::Root,
+            key: "jump#next".to_owned(),
+            event: "choose".to_owned(),
+            value: None,
+            gesture: None,
+        }],
+        "Down runs the week after"
+    );
+}
+
 /// The commands a control offers (`ui.MenuButton(actions: actions(r))`, a bar's) register their
 /// keys the same way: the value names the key and the event that runs it, and the press runs it
 /// with the menu closed.
