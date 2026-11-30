@@ -389,6 +389,11 @@ impl TestDaemon {
             browser_service_sessions: deciding
                 .then(|| Arc::clone(&forwarding.browser_service_sessions)),
             file_clipboard: deciding.then(|| Arc::clone(&forwarding.file_clipboard)),
+            // The device's one store, which the apps it serves write their records in: their
+            // changes are decided against the workspace's policy as a device's are.
+            resources: deciding.then(|| {
+                Arc::new(workspaces.clone()) as Arc<dyn tilo_app_host::services::ResourceServices>
+            }),
             // Where an invocation's evidence is kept while its app answers.
             journal_root: deciding.then(|| dir.path().join("action-journal")),
             // What each app of the session's lists declared it may do on the API: the ceiling an

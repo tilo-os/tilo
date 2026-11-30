@@ -31,6 +31,9 @@ const APP: &str = "so.tilo.notes";
 const NOTE: &str = "tl.so.tilo.notes.Note";
 /// The record of `APP` the apps change.
 const RECORD: &str = "uuid:5c07c075-0000-4000-8000-0000000000aa";
+/// The surface `APP`'s package declares: the note it keeps, the fields the tests write in one,
+/// and the verb a window of it edits with. The store judges the app's changes by it.
+const SURFACE: &str = r#"{"format":2,"resources":[{"fields":[{"path":"from-the-first","type":"text"},{"path":"from-the-second","type":"text"}],"kind":"tl.so.tilo.notes.Note","label":"Note","verbs":[{"id":"type","kind":"undoable","label":"Edit"}],"version":1}]}"#;
 
 /// The workspace the apps run in.
 fn workspace() -> uuid::Uuid {
@@ -62,6 +65,13 @@ struct Served {
 fn served(root: &Path, lists: Lists) -> Served {
     let socket = root.join("collab.sock");
     let daemon = TestDaemon::writing_and_deciding(&[WORKSPACE], &lists);
+    // The app's surface, as installing a package names it to a device: the types the store decides
+    // the app's changes by, and the hash the version the workspace runs names.
+    let surface =
+        collab_types::surface::canonical_json(SURFACE).expect("the app's surface is JSON");
+    daemon
+        .workspaces()
+        .declare_package_surface(APP, surface.as_bytes());
     // The apps are installed in the workspace, as the person installs them there: what gives each
     // its own records.
     for app in [APP, SETTINGS] {
@@ -130,19 +140,22 @@ fn settings_channel() -> String {
     document_channel(SETTINGS)
 }
 
-/// One change of the record: `value` written under `key` , as an app writes it, naming itself as
-/// the app whose write it is.
+/// One change of the record: `value` written under `key` , as a window of the app writes it: under
+/// the verb its surface declares, naming itself as the app whose write it is.
 fn change(key: &str, value: &str) -> Vec<u8> {
     let mut document = automerge::AutoCommit::new();
     document
         .put(automerge::ROOT, key, value)
         .expect("the record takes the key");
+    let acting = tilo_actions::Acting::by_app(APP);
     document.commit_with(
         automerge::transaction::CommitOptions::default().with_message(
-            tilo_actions::ActionContext::whole_edit_by(
-                &tilo_actions::Acting::by_app(APP),
-                &document,
-            ),
+            tilo_resource_store::Stamp {
+                verb: tilo_resource_store::Stamp::TYPE_VERB.to_owned(),
+                invoker: tilo_resource_store::Stamp::by(&acting.by),
+                ..tilo_resource_store::Stamp::default()
+            }
+            .message(),
         ),
     );
     document.save_after(&[])
