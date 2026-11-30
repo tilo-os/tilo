@@ -209,6 +209,7 @@ fn daemon(runtime: &tokio::runtime::Runtime) -> Daemon {
             device_itself: tilo_broker_core::services::DeviceSelf::for_tests(),
             identity: None,
             api: None,
+            native_parts: None,
             live: None,
             vpn: None,
             speakers: None,

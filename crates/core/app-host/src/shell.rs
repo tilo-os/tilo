@@ -641,6 +641,10 @@ impl WritesLog {
     }
 }
 
+/// What serves `stream`, a package's native part's link, as the package of the admitted launch.
+pub type ShellNativeParts =
+    Arc<dyn Fn(&AdmittedLaunch, tilo_socket::Stream) -> Result<(), String> + Send + Sync>;
+
 /// What the daemon's dispatch answers a person's shell with.
 #[derive(Clone)]
 pub struct ShellServices {
@@ -678,6 +682,11 @@ pub struct ShellServices {
     /// agent program of theirs at their agent socket ([`runtime_collab::wire::shell::HandedTo::Agent`]):
     /// `None` where the device serves neither, and the connection is refused.
     pub api: Option<ShellApi>,
+    /// What serves a package's native part's link, handed over as a connection its launcher
+    /// made at the session's native socket ([`runtime_collab::wire::shell::HandedTo::Native`]),
+    /// as the package of the launch the daemon recorded. `None` where the device serves none,
+    /// and the connection is refused.
+    pub native_parts: Option<ShellNativeParts>,
     /// What carries a link of the shell's live session (`tilo_live::link`), handed over as a
     /// connection the shell made for it ([`runtime_collab::wire::shell::HandedTo::Live`]): the
     /// device's live session, which runs its relay. `None` where the device runs none, and a

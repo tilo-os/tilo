@@ -447,6 +447,7 @@ async fn device_carrying(live: Option<crate::shell::LiveLinks>) -> Device {
                 device_itself: crate::services::DeviceSelf::for_tests(),
                 identity: None,
                 api: None,
+                native_parts: None,
                 live,
                 vpn: None,
                 speakers: None,

@@ -117,6 +117,11 @@ pub(crate) const TABLE: &[Row] = &[
         owner: Owner::Module("services::app_wire"),
     },
     Row {
+        name: launcher::services::NATIVE_SERVICE,
+        reach: Reach::Launcher,
+        owner: Owner::Module("services::app_wire"),
+    },
+    Row {
         name: launcher::services::SHELL_UI_SERVICE,
         reach: Reach::Launcher,
         owner: Owner::Module("app_tabs"),

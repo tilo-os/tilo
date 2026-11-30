@@ -504,6 +504,31 @@ fn pinned_program(_: std::os::fd::OwnedFd) -> Result<tilo_socket::peer::Pinned, 
     Err("a program's process is handed over on Linux alone".to_owned())
 }
 
+/// Serve `connection`, a native part's link the shell vouched for with the launch `app` names, as
+/// that launch's package.
+fn serve_native_part(
+    shell: &Shell,
+    app: Option<runtime_collab::wire::shell::VouchedApp>,
+    connection: runtime_portal::descriptors::Owned,
+) -> Result<ShellReply, String> {
+    let vouch = app.ok_or("a native part's link is vouched for by its launch")?;
+    let ticket = vouch.ticket;
+    let process = shell.taken(vouch.process, "app process")?;
+    // Admitted from the daemon's own record of the launch alone, as an app's connection is.
+    let launch = launcher(&shell.services)?
+        .admitted(ticket)
+        .ok_or_else(|| format!("no launch with ticket {ticket} runs here"))?;
+    super::app_process::PeerProcess::handed(process, None)
+        .ok_or("the native part the shell vouched for has ended")?;
+    let parts = shell
+        .services
+        .native_parts
+        .as_ref()
+        .ok_or("this device serves no native part")?;
+    parts(&launch, handed_stream(connection)?)?;
+    Ok(ShellReply::Vouched)
+}
+
 /// Serve the connection `vouch` hands over as the app it names, on `shell`'s broker: the
 /// descriptors it numbers are taken off the shell's link.
 fn vouch_for(
@@ -559,6 +584,9 @@ fn vouch_for(
             return Err("a program's API connection is vouched for by no launch".to_owned());
         }
         return serve_api(shell, connection, to, program);
+    }
+    if to == runtime_collab::wire::shell::HandedTo::Native {
+        return serve_native_part(shell, app, connection);
     }
     if to == runtime_collab::wire::shell::HandedTo::Identity {
         if app.is_some() {

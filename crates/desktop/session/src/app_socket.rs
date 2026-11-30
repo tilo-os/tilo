@@ -27,6 +27,9 @@ use crate::launches::Launches;
 pub(crate) struct AppSocket {
     _socket: seat::AppSocket,
     stop: Option<tokio::sync::oneshot::Sender<()>>,
+    /// The native socket beside the app socket, where a package's native part's launcher
+    /// connects the part's link ([`serve_native`]).
+    native: Option<Box<AppSocket>>,
 }
 
 impl Drop for AppSocket {
@@ -38,7 +41,7 @@ impl Drop for AppSocket {
 }
 
 /// Serve the app socket at `path`: each connection is attested by `launches` and handed to the
-/// daemon over `shell`.
+/// daemon over `shell`. The native socket beside it is served with it ([`serve_native`]).
 ///
 /// # Errors
 /// The socket's directory is not this account's own, another session answers at `path`, or the
@@ -48,11 +51,18 @@ pub(crate) fn serve(
     launches: Arc<Launches>,
     shell: runtime_collab::ShellClient,
 ) -> std::io::Result<AppSocket> {
+    let native = serve_native(
+        &path.with_file_name(format!("{}.sock", launcher::services::NATIVE_SERVICE)),
+        Arc::clone(&launches),
+        shell.clone(),
+    )?;
     // The launcher's handoff is read where the connection is taken, on a thread of its own: a
     // slow or stalled app never holds the session's loop.
-    taking(path, "tilo-app-socket", move |listener, stopped| {
+    let mut socket = taking(path, "tilo-app-socket", move |listener, stopped| {
         accept(listener, launches, shell, stopped)
-    })
+    })?;
+    socket.native = Some(Box::new(native));
+    Ok(socket)
 }
 
 /// Serve the identity socket at `path`: each connection is handed to the daemon's identity
@@ -67,6 +77,23 @@ pub(crate) fn serve_identity(
 ) -> std::io::Result<AppSocket> {
     taking(path, "tilo-identity-socket", move |listener, stopped| {
         hand_identity(listener, shell, stopped)
+    })
+}
+
+/// Serve the native socket at `path`, where the launcher of a package's native part connects the
+/// part's one link to the device, from its own process before the sandbox: each connection is
+/// attested by the launch this session started that process for, and handed to the daemon over
+/// `shell`, which serves it as that launch's package. The session decides nothing the part asks.
+///
+/// # Errors
+/// As [`serve`].
+fn serve_native(
+    path: &std::path::Path,
+    launches: Arc<Launches>,
+    shell: runtime_collab::ShellClient,
+) -> std::io::Result<AppSocket> {
+    taking(path, "tilo-native-socket", move |listener, stopped| {
+        hand_native(listener, launches, shell, stopped)
     })
 }
 
@@ -523,6 +550,7 @@ where
     Ok(AppSocket {
         _socket: socket,
         stop: Some(stop),
+        native: None,
     })
 }
 
@@ -556,6 +584,67 @@ async fn hand_identity(
                 // Error, not warning: the app signs nothing for this, and the default session log
                 // keeps errors only.
                 tracing::error!(%error, "the device's daemon did not take an app's identity connection");
+            }
+        });
+    }
+}
+
+/// Take connections on `listener` until `stopped`, handing each native part's link to the daemon
+/// as the launch whose process made it.
+async fn hand_native(
+    listener: tokio::net::UnixListener,
+    launches: Arc<Launches>,
+    shell: runtime_collab::ShellClient,
+    mut stopped: tokio::sync::oneshot::Receiver<()>,
+) {
+    loop {
+        let stream = tokio::select! {
+            _ = &mut stopped => return,
+            accepted = listener.accept() => match accepted {
+                Ok((stream, _)) => stream,
+                Err(error) => {
+                    tracing::warn!(%error, "the native socket did not take a connection");
+                    continue;
+                }
+            },
+        };
+        let (launches, shell) = (Arc::clone(&launches), shell.clone());
+        tokio::task::spawn_local(async move {
+            // The kernel names the process that connected: a launcher this session started for a
+            // launch the daemon decided, or nothing any launch vouches for.
+            let Some(pid) = stream
+                .peer_cred()
+                .ok()
+                .and_then(|peer| peer.pid())
+                .and_then(|pid| u32::try_from(pid).ok())
+            else {
+                tracing::error!("a native part's link names no process");
+                return;
+            };
+            let Some(process) = tilo_app_launch::kept::pidfd(pid) else {
+                tracing::error!(pid, "a native part's launcher ended as it connected");
+                return;
+            };
+            let Some(ticket) = launches.ticket_of(pid) else {
+                tracing::error!(pid, "a native part's link comes from no launch this session started");
+                return;
+            };
+            if !launches.recorded(ticket).await {
+                tracing::error!(ticket, "a native part's link is vouched for by no launch the daemon recorded");
+                return;
+            }
+            let connection = match stream.into_std() {
+                Ok(connection) => std::os::fd::OwnedFd::from(connection),
+                Err(error) => {
+                    tracing::error!(%error, "a native part's link could not be handed over");
+                    return;
+                }
+            };
+            let app = runtime_collab::wire::shell::VouchedApp { ticket, process: 0 };
+            if let Err(error) = shell.hand_native(connection, (app, process)).await {
+                // Error, not warning: the part ends for this, and the default session log keeps
+                // errors only.
+                tracing::error!(ticket, %error, "the device's daemon did not take a native part's link");
             }
         });
     }

@@ -574,6 +574,21 @@ impl ShellClient {
             .await
     }
 
+    /// Hand the daemon `connection`, the link a launcher of this shell's launch `app` made at the
+    /// session's native socket for the package's native part, to serve as that package's
+    /// ([`HandedTo::Native`]).
+    ///
+    /// # Errors
+    /// The link is down, or the daemon refused the connection.
+    pub async fn hand_native(
+        &self,
+        connection: OwnedFd,
+        app: (VouchedApp, OwnedFd),
+    ) -> Result<(), NotAvailable> {
+        self.hand(HandedTo::Native, connection, Some(app), None)
+            .await
+    }
+
     /// A connection the daemon carries as one link of this shell's live session
     /// (`tilo_live::link`): one end of a pair made here, the other handed over on this link.
     ///

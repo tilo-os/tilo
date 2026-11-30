@@ -196,6 +196,11 @@ pub enum HandedTo {
     /// ([`Vouch::program`]). The daemon serves it as the person's agent for that program, in the
     /// workspace the shell named.
     Agent,
+    /// A package's native part's one link to the device: a connection the launcher of a launch
+    /// this shell started made at the session's native socket, from its own process before the
+    /// sandbox. The daemon serves it as the package of the launch the [`VouchedApp`] names, in
+    /// that launch's workspace: its action frames are the package's own calls.
+    Native,
 }
 
 /// The launch a [`Vouch`] admits its connection as: the daemon decided and recorded the launch

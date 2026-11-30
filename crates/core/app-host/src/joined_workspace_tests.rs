@@ -64,6 +64,7 @@ async fn shell_on_a_joined_workspace(
                 device_itself: crate::services::DeviceSelf::for_tests(),
                 identity: None,
                 api: None,
+                native_parts: None,
                 live: None,
                 vpn: None,
                 speakers: None,

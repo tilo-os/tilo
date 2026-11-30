@@ -1649,6 +1649,28 @@ fn shell_lines(session: &Arc<Daemon>) -> crate::seats::ShellLines {
     })
 }
 
+/// Serve `stream`, the link a package's native part's launcher made, as `app` in `workspace`:
+/// the package's own connection, which acts for the package alone.
+pub(crate) fn serve_native_part(
+    session: &Arc<Daemon>,
+    app: &str,
+    workspace: &str,
+    stream: Stream,
+) -> io::Result<()> {
+    let at = AppAt {
+        app: app.to_owned(),
+        workspace: workspace.to_owned(),
+        pid: 0,
+        acts_for: crate::seats::ActsFor::App,
+    };
+    // The session took the connection on its own runtime, which left it non-blocking: it is
+    // served here a line at a time, as every connection an app makes to the daemon is.
+    stream.set_nonblocking(false)?;
+    // Closed when the person's part ends, as every connection it serves is.
+    let held = session.connections().hold(&stream);
+    serve_as_app(stream, Frames::of_an_app(session, &at), None, held)
+}
+
 /// What finds the app a process the daemon started runs, from the launch records `session`
 /// keeps, as the process connects: the app has connected once it reaches the native endpoint.
 fn app_of(session: &Arc<Daemon>) -> crate::seats::AppOf {

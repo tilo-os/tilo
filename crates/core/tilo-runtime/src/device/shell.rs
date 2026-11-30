@@ -32,7 +32,7 @@ use tilo_actions::remote::{
     InvocationState, InvokeArgument, InvokeRequest, MAX_REMOTE_WAIT, Pending, ReceiptStatus,
 };
 use tilo_app_host::services::{PublishedResources, Reading, ResourceWatch};
-use tilo_app_host::shell::{ShellActions, ShellCaller, ShellDispatch, ShellLinks, ShellServices};
+use tilo_app_host::shell::{AdmittedLaunch, ShellActions, ShellCaller, ShellDispatch, ShellLinks, ShellServices};
 use tilo_desktop_model::WorkspaceId;
 use tilo_server_protocol::servers::person_workspace_id;
 use tilo_user_identity::DeviceCert;
@@ -155,6 +155,7 @@ pub(crate) fn services(
     standing.follow();
     let copies = workspaces.copies().clone();
     let api = Arc::clone(&dispatching);
+    let parts = Arc::clone(&dispatching);
     ShellServices {
         links: Arc::clone(links),
         socket,
@@ -184,6 +185,9 @@ pub(crate) fn services(
         published: Some(published),
         identity: Some(identity),
         agent_sessions: Some(agents as Arc<dyn tilo_app_host::shell::ShellAgentSessions>),
+        native_parts: Some(Arc::new(move |launch: &AdmittedLaunch, stream| {
+            parts.native_part(launch, stream)
+        })),
         api: Some(Arc::new(
             move |shell: &ShellCaller,
                   seat,
@@ -334,6 +338,25 @@ impl Dispatching {
             .get()
             .ok_or("this device serves no agent of its person's yet")?;
         agents(seat, program, stream)
+    }
+
+    /// Serve `stream`, the link a launcher of `launch` made for the package's native part, as that
+    /// package in the launch's workspace: what it changes, it changes through the package's own
+    /// actions, decided with the package's grants alone.
+    fn native_part(
+        &self,
+        launch: &AdmittedLaunch,
+        stream: tilo_socket::Stream,
+    ) -> Result<(), String> {
+        let (_, daemon) = self
+            .api
+            .get()
+            .ok_or("this device serves no native part yet")?;
+        let daemon = daemon
+            .upgrade()
+            .ok_or("this computer's daemon is stopping")?;
+        crate::daemon::serve_native_part(&daemon, &launch.app, &launch.workspace, stream)
+            .map_err(|error| format!("a native part's link cannot be served: {error}"))
     }
 
     /// Serve `stream`, a connection `program` made at the API socket of `shell`'s person, on the
