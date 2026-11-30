@@ -4644,6 +4644,7 @@ struct ReadingsHere {
     online: Arc<dyn PublishedResources>,
     lan: Arc<dyn PublishedResources>,
     workspace_sync: Arc<dyn PublishedResources>,
+    still_arriving: Arc<dyn PublishedResources>,
     live: Arc<dyn PublishedResources>,
     window_notes: Arc<dyn PublishedResources>,
     vault_codes: Arc<dyn PublishedResources>,
@@ -4693,6 +4694,10 @@ fn readings_here(parts: &BrokerParts<'_>) -> ReadingsHere {
     let lan: Arc<dyn PublishedResources> = Arc::new(parts.lan.published());
     // Where this device's member workspaces stand, read by their shell for the apps in them.
     let workspace_sync: Arc<dyn PublishedResources> = Arc::new(parts.workspace_sync.published());
+    // What this device still waits for, and from which of the person's devices, read by their
+    // shell beside the lists it reads from what has arrived.
+    let still_arriving: Arc<dyn PublishedResources> =
+        Arc::new(super::still_arriving::published(parts.workspaces));
     // What is live in the workspaces this device keeps, which the desktop shows.
     let live: Arc<dyn PublishedResources> = super::live::Published::of(parts.workspaces.copies());
     // The record each window this device runs holds, which its desktop notes beside the window.
@@ -4734,6 +4739,7 @@ fn readings_here(parts: &BrokerParts<'_>) -> ReadingsHere {
         online,
         lan,
         workspace_sync,
+        still_arriving,
         live,
         window_notes,
         vault_codes,
@@ -4777,6 +4783,10 @@ fn kept_here(readings: &ReadingsHere) -> super::published::Published {
     .serving(
         &[tilo_workspace_service::workspaces::sync::RESOURCE],
         Arc::clone(&readings.workspace_sync),
+    )
+    .serving(
+        &[super::still_arriving::RESOURCE],
+        Arc::clone(&readings.still_arriving),
     )
     .serving(
         &[tilo_workspace_service::live::RESOURCE],

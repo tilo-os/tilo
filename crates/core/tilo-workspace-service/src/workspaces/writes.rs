@@ -121,6 +121,7 @@ impl Workspaces {
                 None => match self.sealing_keys(&hosted, app, document).await {
                     Ok(picked) => picked,
                     Err(Unkept::Refused(why)) => return Err(waiting(why)),
+                    Err(Unkept::Behind) => continue,
                     Err(unkept @ (Unkept::Keys(_) | Unkept::Busy(_))) => {
                         drop(hosted);
                         waits.wait(unkept).await.map_err(waiting)?;

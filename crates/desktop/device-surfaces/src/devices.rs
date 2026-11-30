@@ -209,6 +209,34 @@ pub struct DevicesView {
     /// the person's, or lends one, while it does.
     #[serde(default)]
     pub remote: Vec<RemoteUseView>,
+    /// What this device is still waiting for from another of the person's devices: a list read
+    /// from what has arrived is not whole until it has.
+    #[serde(default)]
+    pub arriving: Vec<StillArrivingFrom>,
+}
+
+/// One of the person's devices this device is still waiting on: for the keys their own records
+/// open with, which it keeps what it writes of their own for, or for records it holds and cannot
+/// open yet.
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    tilo_resource::JsonSchema,
+)]
+pub struct StillArrivingFrom {
+    /// The device, its key in lowercase hex.
+    pub device: String,
+    /// The device as the person named it.
+    pub label: String,
+    /// Whether this device waits on it for the keys of the person's own records.
+    pub keys: bool,
+    /// How many records this device waits on it for.
+    pub records: i64,
 }
 
 /// A camera, microphone, scanner or game controller one of the person's devices uses of another.

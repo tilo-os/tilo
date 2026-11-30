@@ -283,6 +283,7 @@ session-device-and = { $first } and { $second }
 session-continuity = Continue from another device
 session-speakers = Speakers
 session-devices-press = Press one of your devices
+session-devices-another = another of your devices
 session-tether-app = Connection sharing
 session-tether-asked = Asking { $device } for its connection
 session-tether-asked-body = Its owner says yes on it, and this device joins its hotspot.

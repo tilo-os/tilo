@@ -107,6 +107,7 @@ mod member;
 pub use member::describe;
 pub use member::{AdmittedWrite, CONFINED_HOLDS_NONE, MemberDevice, MemberMaterial, holds_copies};
 mod run_admission;
+pub mod still_arriving;
 pub use run_admission::{Refusal, SessionAdmission};
 mod carried;
 mod host_invitations;
@@ -1278,6 +1279,8 @@ struct WorkspacesInner {
     /// What devices handing a workspace over sent of a round of its frames so far
     /// ([`Workspaces::take_frames_from`]), by the device and the upload it named.
     frames_arriving: std::sync::Mutex<FramesArriving>,
+    /// What this device still waits for, and from which device ([`still_arriving`]).
+    arrivals: still_arriving::Arrivals,
     /// What each served workspace's follower answers once it took in every frame its link told
     /// it before the ask ([`Workspaces::followed`]), by the workspace.
     followers: std::sync::Mutex<HashMap<String, Follower>>,
@@ -1957,6 +1960,7 @@ impl Workspaces {
                 founding_registries: host.founding_registries.clone(),
                 live: std::sync::OnceLock::new(),
                 frames_arriving: std::sync::Mutex::default(),
+                arrivals: still_arriving::Arrivals::default(),
                 followers: std::sync::Mutex::default(),
                 #[cfg(any(test, feature = "test-support"))]
                 takes_no_frames: std::sync::atomic::AtomicBool::new(false),

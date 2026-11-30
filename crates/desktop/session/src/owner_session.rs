@@ -300,6 +300,8 @@ pub(crate) struct OwnerDevices {
     /// The person's servers, as their own workspace keeps each one's offer: what a device view
     /// says it runs of the person's work.
     servers: FollowedResource<Servers>,
+    /// What this device's daemon still waits for from the person's other devices.
+    arriving: crate::devices::Arrivals,
     cert: DeviceCert,
     /// The other devices' sessions as the record last read, by device, and the reading they are of.
     others: RefCell<Others>,
@@ -325,6 +327,12 @@ impl OwnerDevices {
             member.as_str(),
             wake.clone(),
         );
+        let arriving = std::sync::Arc::new(crate::person_store::DaemonReading::follow(
+            daemon,
+            &own,
+            tilo_workspace_service::workspaces::still_arriving::STILL_ARRIVING,
+            wake.clone(),
+        ));
         let servers =
             FollowedResource::follow(daemon, (&own, SERVERS.0, SERVERS.1), member.as_str(), wake);
         let about = crate::platform::fabric::about(&cert.device_label);
@@ -336,6 +344,7 @@ impl OwnerDevices {
         Self {
             record,
             servers,
+            arriving,
             cert,
             others: RefCell::default(),
             quiet: RefCell::default(),
@@ -347,6 +356,11 @@ impl OwnerDevices {
     /// The person's servers as their own workspace keeps them, each with what it offers.
     pub(crate) fn servers(&self) -> FollowedResource<Servers> {
         self.servers.clone()
+    }
+
+    /// What this device's daemon still waits for from the person's other devices.
+    pub(crate) fn arriving(&self) -> crate::devices::Arrivals {
+        std::sync::Arc::clone(&self.arriving)
     }
 
     /// The record followed, which the activity reads its history from too, and this device's key

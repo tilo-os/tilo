@@ -632,3 +632,201 @@ fn devices_offers_the_backup_and_turns_its_reminder_back_on() {
         "a backed-up identity is reminded of nothing: {shown:?}"
     );
 }
+
+/// The devices reading of a device that joined the person's workspace and still waits on their
+/// desktop: for the keys to their own records, and for three records it holds but can't open.
+fn still_arriving_reading() -> String {
+    let mut reading: serde_json::Value = serde_json::from_str(&devices_reading()).unwrap();
+    reading["arriving"] = serde_json::json!([
+        {"device": "02".repeat(32), "label": "Ada's desktop", "keys": true, "records": 3},
+    ]);
+    reading.to_string()
+}
+
+/// A device still waiting on another of the person's devices says so above the lists, naming the
+/// device, so a list that is not whole yet never reads as all there is.
+#[test]
+fn the_devices_pane_says_what_is_still_arriving_and_from_which_device() {
+    let pane = pane();
+    let shown = texts(&pane.view);
+    assert!(
+        !shown.iter().any(|line| line.contains("Still arriving")),
+        "nothing waits, so nothing says so: {shown:?}"
+    );
+    pane.host
+        .runtime()
+        .set_reading(&devices(), &still_arriving_reading())
+        .expect("the reading is set");
+    let view = devices_pane(&pane.host);
+    let shown = texts(&view);
+    assert!(
+        shown.iter().any(|line| line
+            == "Waiting for Ada's desktop to share the keys to your own records. Anything you write here is kept until they arrive."),
+        "{shown:?}"
+    );
+    assert!(
+        shown.iter().any(|line| line
+            == "Still arriving from Ada's desktop: 3 of your records this device holds but can't open yet."),
+        "{shown:?}"
+    );
+}
+
+/// Captures of the Devices pane waiting on the person's desktop, at a phone's width and a
+/// desktop's, in both themes.
+#[cfg(target_os = "linux")]
+mod still_arriving_shot {
+    use std::rc::Rc;
+
+    use tilo_app_window::AppWindow;
+    use tilo_render_protocol::patch::local::pair;
+    use tilolang_tilo::background::Waker;
+    use tilolang_tilo::host::{Host, RootView};
+    use tilolang_tilo::instance::{Config, Instance, Mode, Platform};
+    use tilolang_tilo::names::Installed;
+    use ui::headless::Driver;
+
+    /// The Settings package as the platform's packages compile it.
+    struct Settings;
+
+    impl Platform for Settings {
+        fn load(&self, host: &Host) -> u64 {
+            let dir =
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl/settings");
+            let source = tilolang::PackageSource::read_dir(&dir).expect("the package reads");
+            let ids = tilolang::IdsLock::parse(
+                &std::fs::read_to_string(dir.join("app.ids")).expect("the package's ids"),
+            )
+            .expect("its ids parse");
+            let metas = crate::fixtures::settings_packages().expect("the platform's packages");
+            let compiled = tilolang::compile_package_source(&source, &ids, &metas)
+                .expect("the package compiles");
+            host.load_compiled(&compiled).expect("the package loads");
+            tilolang_tilo::platform::load(host.runtime(), &compiled.meta.uses);
+            0
+        }
+
+        fn phrase(&self, id: &str, _: &[(String, String)]) -> String {
+            id.to_owned()
+        }
+
+        fn now(&self) -> String {
+            "2026-11-30T09:00:00Z".to_owned()
+        }
+
+        fn waker(&self) -> Waker {
+            std::sync::Arc::new(|| {})
+        }
+    }
+
+    fn captures() -> std::path::PathBuf {
+        std::env::current_exe()
+            .expect("the test's binary")
+            .parent()
+            .expect("its directory")
+            .parent()
+            .expect("the profile's directory")
+            .parent()
+            .expect("the build's directory")
+            .join("settings-still-arriving-shot")
+    }
+
+    /// Let the window and the instance answer each other until neither moves.
+    fn exchange(instance: &mut Instance, harness: &mut Driver) {
+        for _ in 0..8 {
+            instance.settle_pending();
+            let window = harness
+                .root_widget_mut()
+                .as_any_mut()
+                .and_then(|widget| widget.downcast_mut::<AppWindow>())
+                .expect("the app's window");
+            window.flush();
+            let received = window.receive();
+            let moved = instance.update();
+            let owing = window.owes() || instance.pending();
+            harness.relayout();
+            if !moved && !received && !owing {
+                break;
+            }
+        }
+        assert!(
+            harness.settle_for_capture(tilo_process_services::time::Duration::from_secs(30)),
+            "the window comes to rest"
+        );
+    }
+
+    #[test]
+    fn the_devices_pane_still_waiting_at_both_widths_in_both_themes() {
+        let (app_end, window_end) = pair();
+        let mut instance = Instance::new(
+            Config {
+                app: super::APP.to_owned(),
+                me: "ada".into(),
+                mode: Mode::Live,
+                device: None,
+                store: tilolang_tilo::resources::ResourceStore::in_memory(),
+                root: RootView {
+                    root: None,
+                    view: Some("devices_pane".to_owned()),
+                },
+                sink: None,
+                link_home: None,
+            },
+            Rc::new(Settings),
+            Rc::new(Installed),
+            Box::new(app_end),
+        );
+        instance.sync();
+        {
+            let host = instance.host().expect("the host");
+            let runtime = host.runtime();
+            runtime
+                .set_reading(&super::devices(), &super::still_arriving_reading())
+                .expect("the devices reading");
+            runtime
+                .set_reading(&super::server(), &super::server_reading())
+                .expect("the server reading");
+            runtime
+                .set_reading(
+                    &super::identity(),
+                    &serde_json::json!({"colour": null}).to_string(),
+                )
+                .expect("the identity reading");
+            runtime
+                .set_reading(
+                    &super::invite(),
+                    &serde_json::json!({ "workspace": "w1", "ticket": "" }).to_string(),
+                )
+                .expect("the invite reading");
+        }
+        instance.update();
+        let window = AppWindow::new(Box::new(window_end), Vec::new());
+        let mut dark = tilo_ui_base::Theme::dark();
+        dark.reduce_motion = true;
+        let mut harness = Driver::new_with_theme(
+            ui::State::new(),
+            Box::new(window),
+            (1280, 800),
+            dark.clone(),
+        );
+        exchange(&mut instance, &mut harness);
+        let out = captures();
+        std::fs::create_dir_all(&out).expect("the captures' directory");
+        let mut light = tilo_ui_base::Theme::light();
+        light.reduce_motion = true;
+        for (width, height) in [(1280, 800), (320, 800)] {
+            for (name, theme) in [("dark", dark.clone()), ("light", light.clone())] {
+                harness
+                    .relayout_themed((width, height), theme)
+                    .expect("the frame");
+                exchange(&mut instance, &mut harness);
+                let path = out.join(format!("devices-still-arriving-{width}-{name}.png"));
+                harness.render_png(&path);
+                assert!(
+                    std::fs::metadata(&path).is_ok_and(|held| held.len() > 0),
+                    "the capture is written: {}",
+                    path.display()
+                );
+            }
+        }
+    }
+}

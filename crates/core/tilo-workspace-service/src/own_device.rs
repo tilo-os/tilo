@@ -234,6 +234,11 @@ impl GroupKeys for DeviceGroupKeys {
         })
     }
 
+    fn join_group<'a>(&'a self, workspace: &'a str, readers: &'a str) -> GroupKeysAnswerFuture<'a> {
+        // No service yet is no answer yet: the caller asks again once one runs.
+        Box::pin(async move { self.keys.join_group(workspace, readers).await })
+    }
+
     fn group_keys_now<'a>(
         &'a self,
         workspace: &'a str,

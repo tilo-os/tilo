@@ -293,6 +293,56 @@ fn access(
         .collect()
 }
 
+/// What the daemon still waits for from the person's other devices, read over the shell link.
+pub(crate) type Arrivals = Arc<
+    crate::person_store::DaemonReading<
+        tilo_workspace_service::workspaces::still_arriving::StillArriving,
+    >,
+>;
+
+/// What `arriving` waits for, by the device it waits on, each named as the person named it: as
+/// the workspace certifies it, else as the devices the fabric knows call it.
+fn still_arriving(
+    arriving: &tilo_workspace_service::workspaces::still_arriving::StillArriving,
+    devices: &[PersonalDevice],
+) -> Vec<tilo_device_surfaces::devices::StillArrivingFrom> {
+    use tilo_workspace_service::workspaces::still_arriving::WaitingFor;
+    let mut from: Vec<tilo_device_surfaces::devices::StillArrivingFrom> = Vec::new();
+    for wait in &arriving.waits {
+        if !from.iter().any(|known| known.device == wait.device) {
+            let label = if wait.label.is_empty() {
+                devices
+                    .iter()
+                    .find(|device| device.id == wait.device)
+                    .map_or_else(
+                        || t("session-devices-another"),
+                        |device| device.label.clone(),
+                    )
+            } else {
+                wait.label.clone()
+            };
+            from.push(tilo_device_surfaces::devices::StillArrivingFrom {
+                device: wait.device.clone(),
+                label,
+                keys: false,
+                records: 0,
+            });
+        }
+        let Some(entry) = from.iter_mut().find(|known| known.device == wait.device) else {
+            continue;
+        };
+        match wait.what {
+            WaitingFor::Keys => entry.keys = true,
+            WaitingFor::Records => {
+                entry.records = entry
+                    .records
+                    .saturating_add(i64::try_from(wait.count).unwrap_or(i64::MAX));
+            }
+        }
+    }
+    from
+}
+
 /// `ns` nanoseconds since the epoch in milliseconds, for a list that shows a day.
 fn milliseconds(ns: u64) -> i64 {
     i64::try_from(ns / 1_000_000).unwrap_or(i64::MAX)
@@ -322,6 +372,8 @@ pub(crate) struct Served {
     record: Option<(FollowedResource<DevicesRecord>, [u8; 32])>,
     /// The person's servers, as their own workspace keeps each one's offer.
     servers: Option<FollowedResource<Servers>>,
+    /// What this device's daemon still waits for from the person's other devices.
+    arriving: Option<Arrivals>,
     fabric: SharedLink,
     /// The person's layout, whose workspaces the reading lists.
     handle: DesktopHandle,
@@ -392,6 +444,8 @@ pub(crate) struct Parts {
     /// The person's servers, as their own workspace keeps each one's offer: what a device view
     /// says it runs of the person's work.
     pub(crate) servers: Option<FollowedResource<Servers>>,
+    /// What this device's daemon still waits for from the person's other devices.
+    pub(crate) arriving: Option<Arrivals>,
     pub(crate) handle: DesktopHandle,
     pub(crate) readings: crate::status::Shared,
     pub(crate) chosen: Rc<RefCell<Option<u64>>>,
@@ -412,6 +466,7 @@ impl Served {
             fabric,
             record,
             servers,
+            arriving,
             handle,
             readings,
             chosen,
@@ -426,6 +481,7 @@ impl Served {
             fabric,
             record,
             servers,
+            arriving,
             handle,
             readings,
             chosen,
@@ -492,6 +548,11 @@ impl Served {
         });
         reading.picked = !reading.workspace.is_empty();
         reading.refused.clone_from(&self.refused.lock_recover());
+        reading.arriving = self
+            .arriving
+            .as_ref()
+            .map(|arriving| still_arriving(&arriving.get(), &reading.devices))
+            .unwrap_or_default();
         if let (Some((record, _)), Some((local, _))) =
             (&self.record, self.fabric.local_device_fabric_identity())
         {
@@ -861,6 +922,7 @@ impl From<&DevicesReading> for DevicesView {
             refused: reading.refused.clone(),
             connection: reading.connection.clone(),
             remote: reading.remote.clone(),
+            arriving: reading.arriving.clone(),
         }
     }
 }
@@ -926,6 +988,7 @@ mod surface_tests {
                 .collect::<std::collections::BTreeSet<&str>>(),
             std::collections::BTreeSet::from([
                 "access",
+                "arriving",
                 "asks",
                 "chosen",
                 "connection",
@@ -1016,7 +1079,8 @@ mod surface_tests {
                 "held_back",
                 "refused",
                 "connection",
-                "remote"
+                "remote",
+                "arriving"
             ]
         );
         assert!(

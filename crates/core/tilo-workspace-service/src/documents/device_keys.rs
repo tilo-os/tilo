@@ -67,6 +67,14 @@ pub trait GroupKeys: collab_types::signer::MaybeSendSync + 'static {
         create: bool,
     ) -> GroupKeysAnswerFuture<'a>;
 
+    /// The content keys of the group of `readers` in `workspace`, asked for and waited for without
+    /// ever founding the group, now or on a later [`Self::group_keys`] of it: what a copy of a
+    /// workspace that arrived by join asks of its person's own reader set, which the device that
+    /// made the workspace founds. `None` while the device can take no part in the group yet.
+    fn join_group<'a>(&'a self, workspace: &'a str, readers: &'a str) -> GroupKeysAnswerFuture<'a> {
+        self.group_keys(workspace, readers, false)
+    }
+
     /// [`Self::group_keys`] as a lookup that never waits for the device's key service: the keys
     /// it holds now, and [`Err`] while that service is busy with a pass of its own. What reads a
     /// record's keys under a workspace's lock asks, so that lock never waits on the service,

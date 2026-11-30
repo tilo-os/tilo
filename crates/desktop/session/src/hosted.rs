@@ -297,6 +297,9 @@ pub struct DevicesReading {
     /// the person's, or lends one, while it does.
     #[serde(default)]
     pub remote: Vec<tilo_device_surfaces::devices::RemoteUseView>,
+    /// What this device is still waiting for from another of the person's devices.
+    #[serde(default)]
+    pub arriving: Vec<tilo_device_surfaces::devices::StillArrivingFrom>,
 }
 
 impl DevicesReading {

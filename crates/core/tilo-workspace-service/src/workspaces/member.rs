@@ -2613,19 +2613,27 @@ impl Workspaces {
             let Ok(state) = service.workspace(&workspace).await else {
                 return;
             };
-            {
+            let joined = {
                 let hosted = state.lock().await;
                 // A store of the workspace's ciphertext is never let into its group.
                 if service.holds_as_store(&hosted) {
                     return;
                 }
-            }
+                person.and_then(|person| served_by_persons_device(&hosted, person))
+            };
             let held = Arc::downgrade(&state);
+            // A copy that arrived by join asks for its person's own reader group from the start,
+            // and never founds it: the device that made the workspace founded it, and its frames
+            // may still be on their way. Asked before anything here reads or writes under it, so
+            // neither founds a second genesis meanwhile.
+            if let (Some(person), Some(serving)) = (person, joined) {
+                service.own_group_joined(&keys, &workspace, person, serving);
+            }
             drop((service, state));
             if !super::sealed_documents::wait_for_group_keys(&keys, &workspace).await {
                 return;
             }
-            if let Some(person) = person {
+            if let (Some(person), None) = (person, joined) {
                 own_group_founded(&keys, &workspace, person);
             }
             // Where the keys stood at the last look, and what the last replay left waiting: a pass
@@ -2734,10 +2742,11 @@ impl Workspaces {
             // start ([`Self::recall_member_resources`]).
             if collab_types::is_store_document(document_id) {
                 self.follow_member_document(&mut hosted, frame.author, &message);
-                match self
+                let restored = self
                     .replay_resource_write(&mut hosted, frame.author, &message)
-                    .await
-                {
+                    .await;
+                self.note_restored(&hosted, frame.author, &message, restored);
+                match restored {
                     Restored::Taken | Restored::Held => took = true,
                     Restored::Waiting(metadata) => {
                         // The oldest epoch kept waiting is the one to wait for.
@@ -2771,6 +2780,63 @@ impl Workspaces {
         waiting
     }
 
+    /// Note what became of `author`'s write `message` this copy took in ([`Restored`]): a write it
+    /// holds and cannot open yet, of a record this device's person reads, is one it still waits
+    /// for from `author` ([`super::still_arriving`]); one it took in, or held already, is here.
+    fn note_restored(
+        &self,
+        hosted: &HostedWorkspace,
+        author: [u8; 32],
+        message: &NeighbourMsg,
+        restored: Restored,
+    ) {
+        let NeighbourMsg::AppDocument {
+            document_id,
+            readers,
+            ..
+        } = message
+        else {
+            return;
+        };
+        let arrivals = &self.inner.arrivals;
+        let records = super::still_arriving::WaitingFor::Records;
+        match restored {
+            Restored::Taken | Restored::Held => {
+                arrivals.arrived(hosted.workspace(), records, document_id);
+            }
+            Restored::Waiting(_)
+                if hosted.member.is_some() && self.reads_here(document_id, readers.as_deref()) =>
+            {
+                arrivals.hold(hosted.workspace(), author, records, document_id);
+            }
+            Restored::Waiting(_) | Restored::NotOurs => {}
+        }
+    }
+
+    /// Whether this device's person reads the store document `document`, `named` the reader set
+    /// its write names in the clear: a write of it this device cannot open is one it waits for,
+    /// not one sealed away from it.
+    fn reads_here(&self, document: &str, named: Option<&str>) -> bool {
+        if collab_types::store_document_readers(document) == Some(collab_types::EVERY_MEMBER) {
+            return true;
+        }
+        let Some(person) = self
+            .inner
+            .member
+            .device()
+            .map(|device| device.cert.user_public_key)
+        else {
+            return false;
+        };
+        match named.and_then(collab_types::Readers::parse) {
+            Some(collab_types::Readers::EveryMember) => true,
+            Some(
+                collab_types::Readers::People(people) | collab_types::Readers::Role { people, .. },
+            ) => people.contains(&person),
+            Some(collab_types::Readers::Device(_)) | None => false,
+        }
+    }
+
     /// Project this copy's retained resource frames before starting its link.
     pub(super) async fn recall_member_resources(
         &self,
@@ -2786,11 +2852,11 @@ impl Workspaces {
                 if collab_types::is_store_document(document_id))
             {
                 self.follow_member_document(hosted, frame.author, &message);
-                let admitted = !matches!(
-                    self.replay_resource_write(hosted, frame.author, &message)
-                        .await,
-                    Restored::NotOurs
-                );
+                let restored = self
+                    .replay_resource_write(hosted, frame.author, &message)
+                    .await;
+                self.note_restored(hosted, frame.author, &message, restored);
+                let admitted = !matches!(restored, Restored::NotOurs);
                 if admitted
                     && self.member_device_key() == Some(frame.author)
                     && let Some(link) = link
@@ -2962,6 +3028,7 @@ impl Workspaces {
                 let restored = self
                     .replay_resource_write(&mut hosted, author, message)
                     .await;
+                self.note_restored(&hosted, author, message, restored);
                 // Sealed under an epoch whose key is not here yet, or not placed yet: the copy's
                 // wait for keys takes it in once they advance.
                 watch_keys = !matches!(restored, Restored::Taken | Restored::Held);
@@ -3144,6 +3211,76 @@ fn named_copy(reading: &super::readings::Reading) -> (String, StatePeer) {
     let peer = reading.replica.read(StatePeer::clone);
     let name = peer.governance().workspace_name().unwrap_or_default();
     (name, peer)
+}
+
+/// Whether `hosted` is a copy that arrived by join from a device of `person`'s own: their own
+/// workspace, which only their devices hold, or one whose serving device their root certified.
+/// That device founds the person's own reader group as it comes to hold the workspace, so this
+/// copy joins it and never founds one. A copy another person's device serves founds its person's
+/// group as before: no device of that person holds the workspace to found it.
+/// Answers that serving device's key.
+fn served_by_persons_device(hosted: &HostedWorkspace, person: [u8; 32]) -> Option<[u8; 32]> {
+    let serving = *hosted.member.as_ref()?.addr.id.as_bytes();
+    let own = hosted.workspace() == collab_types::person_workspace(&person).to_string()
+        || hosted
+            .peer()
+            .certificates()
+            .iter()
+            .any(|cert| cert.device_public_key == serving && cert.user_public_key == person);
+    own.then_some(serving)
+}
+
+/// Ask to be let into the group of `person`'s own reader set in `workspace`, never founding it, on
+/// a task of its own: what a copy that arrived by join does as it comes to hold the workspace
+/// ([`super::GroupKeys::join_group`]). The device that made the workspace founded the group; its
+/// key holders let this device in once its frames and its own ask meet. Asked again each time the
+/// device's keys of the workspace change while the group cannot be named yet (the workspace's
+/// policy does not name this device so far), never on a timer.
+///
+/// Until the keys are here this device waits on `serving`, the device serving the copy, for them
+/// ([`super::still_arriving`]), and what it writes of the person's own waits with them.
+impl Workspaces {
+    fn own_group_joined(
+        &self,
+        keys: &super::DeviceKeys,
+        workspace: &str,
+        person: [u8; 32],
+        serving: [u8; 32],
+    ) {
+        let Some(readers) = collab_types::Readers::people([person]).map(|set| set.text()) else {
+            return;
+        };
+        let keys = Arc::clone(keys);
+        let workspace = workspace.to_owned();
+        let workspaces = self.downgrade();
+        let keys_wait = super::still_arriving::WaitingFor::Keys;
+        self.inner
+            .arrivals
+            .hold(&workspace, serving, keys_wait, &readers);
+        tokio::spawn(async move {
+            let mut seen = 0;
+            loop {
+                match keys.join_group(&workspace, &readers).await {
+                    Some(Ok(_)) => break,
+                    Some(Err(error)) => {
+                        tracing::debug!(%workspace, %error, "the person's own reader group is not held");
+                        break;
+                    }
+                    None => {}
+                }
+                match keys.keys_changed(&workspace, seen).await {
+                    Some(next) => seen = next,
+                    None => break,
+                }
+            }
+            if let Some(workspaces) = workspaces.upgrade() {
+                workspaces
+                    .inner
+                    .arrivals
+                    .arrived(&workspace, keys_wait, &readers);
+            }
+        });
+    }
 }
 
 /// Found, or join, the group of `person`'s own reader set in `workspace`

@@ -100,6 +100,9 @@ pub(in crate::workspaces) enum Unkept {
     /// the lookup waited the pass out, and the write is made again. Unlike [`Self::Keys`], the
     /// same keys may answer again: they were never absent.
     Busy(WantedKeys),
+    /// It was drafted against a store that had not taken in a record the workspace holds: the
+    /// store took it in, and the write is drafted again at once.
+    Behind,
 }
 
 impl From<String> for Unkept {
@@ -121,6 +124,7 @@ impl std::fmt::Debug for Unkept {
             Self::Keys(wanted) | Self::Busy(wanted) => {
                 write!(f, "waiting for the keys of {}", wanted.group)
             }
+            Self::Behind => f.write_str("drafted before a record it changes was taken in"),
         }
     }
 }
@@ -140,6 +144,7 @@ impl KeyWaits {
     pub(in crate::workspaces) async fn wait(&mut self, unkept: Unkept) -> Result<(), String> {
         let wanted = match unkept {
             Unkept::Refused(why) => return Err(why),
+            Unkept::Behind => return Ok(()),
             Unkept::Keys(wanted) => wanted,
             // The keys were here and the pass that hid them is waited out: they are no arrival
             // the write looked for and found gone, so they are not kept against it.

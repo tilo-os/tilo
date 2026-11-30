@@ -4117,6 +4117,31 @@ impl Workspaces {
             .map_err(|refusal| refused_words(&refusal))
     }
 
+    /// Take in, on a copy whose keys just arrived, a record the workspace holds that `writes` were
+    /// drafted to found because its store had not taken it in yet, which the keys open now:
+    /// [`Unkept::Behind`] when it did, so the write is drafted again on top of it rather than
+    /// founding it a second time. Whether it took anything in.
+    async fn took_in_behind(
+        &self,
+        hosted: &mut HostedWorkspace,
+        app: &str,
+        writes: &[tilo_resource_store::Written],
+    ) -> Result<bool, Unkept> {
+        let founds_held = |hosted: &HostedWorkspace, write: &tilo_resource_store::Written| {
+            write.change.deps().is_empty() && hosted.peer().holds_document(app, &write.doc)
+        };
+        if hosted.member.is_none() || !writes.iter().any(|write| founds_held(hosted, write)) {
+            return Ok(false);
+        }
+        self.recall_member_resources(hosted, None).await?;
+        if writes.iter().any(|write| {
+            write.change.deps().is_empty() && self.store_of(hosted).document(&write.doc).is_some()
+        }) {
+            return Err(Unkept::Behind);
+        }
+        Ok(true)
+    }
+
     /// Admit `writes`, drafted against `hosted`'s store, and keep them in order as `device`'s
     /// writes for `app`: the store applies each as it is kept, and every holder is sent it.
     ///
@@ -4173,6 +4198,9 @@ impl Workspaces {
             } else {
                 self.recall(&mut hosted).await?;
             }
+            candidate = hosted.peer().clone();
+        }
+        if self.took_in_behind(&mut hosted, &app, &writes).await? {
             candidate = hosted.peer().clone();
         }
         let batches: Vec<&[tilo_resource_store::Written]> =

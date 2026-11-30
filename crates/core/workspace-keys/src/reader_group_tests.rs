@@ -802,3 +802,102 @@ fn two_readers_that_create_a_group_at_once_settle_on_one_once() {
         }
     }
 }
+
+/// Ada's phone comes to her workspace after her laptop founded her own reader set's group, and
+/// hears that group's frames as it catches up, before anything on it asked about the group. They
+/// are held rather than dropped: the group is seen, so when the phone needs its keys it founds
+/// no second genesis, and takes the frames in once it takes part.
+#[test]
+fn frames_of_a_group_heard_before_it_was_asked_about_are_kept_and_no_second_genesis_is_made() {
+    let workspace = Arc::new(Workspace::default());
+    let workspace_id = WorkspaceId::new();
+    let policy = people_policy([1, 4]);
+    let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let mut now = Instant::now();
+    let mut laptop = device(&workspace, workspace_id, 0, 1, &policy, dirs[0].path());
+    let mut phone = device(&workspace, workspace_id, 1, 4, &policy, dirs[1].path());
+    assert!(ready_epoch(&create(&mut laptop, workspace_id, now)).is_some());
+    phone.service.access(workspace_id, now);
+    pump_for(&mut [&mut laptop, &mut phone], &mut now, 20);
+    let readers = collab_types::Readers::people([person_of(1)])
+        .unwrap()
+        .text();
+    let group = collab_types::reader_group(workspace_id, &readers).unwrap();
+
+    // The laptop founds the group; the phone hears it without having asked about it.
+    reader_access(&mut laptop, workspace_id, &readers, now);
+    pump_for(&mut [&mut laptop, &mut phone], &mut now, 5);
+    assert_eq!(genesis_signer(&laptop, group), Some(public(1)));
+    assert!(
+        phone.service.unnamed.contains_key(&group),
+        "the frames the phone heard before it named the group are held"
+    );
+
+    // A read on the phone asks for the group as a write would: it founds nothing.
+    reader_access(&mut phone, workspace_id, &readers, now);
+    pump_for(&mut [&mut laptop, &mut phone], &mut now, 30);
+    assert_eq!(
+        genesis_signer(&phone, group),
+        Some(public(1)),
+        "the phone holds the laptop's genesis, not one of its own"
+    );
+    assert!(
+        reader_keys(&mut phone, workspace_id, &readers, now).same_write_key(&reader_keys(
+            &mut laptop,
+            workspace_id,
+            &readers,
+            now
+        )),
+        "both seal under one key"
+    );
+    assert!(
+        !phone.service.unnamed.contains_key(&group),
+        "the held frames were taken in once the phone took part"
+    );
+}
+
+/// A device that only joins a group founds none, however long no genesis reaches it: its key
+/// holders are off. Once one of them comes up and founds the group, the device is let into that.
+#[test]
+fn a_device_that_joins_a_group_founds_none_and_is_let_into_the_founders() {
+    let workspace = Arc::new(Workspace::default());
+    let workspace_id = WorkspaceId::new();
+    let policy = people_policy([1, 4]);
+    let dirs = [(); 2].map(|()| tempfile::tempdir().unwrap());
+    let mut now = Instant::now();
+    let mut laptop = device(&workspace, workspace_id, 0, 1, &policy, dirs[0].path());
+    let mut phone = device(&workspace, workspace_id, 1, 4, &policy, dirs[1].path());
+    assert!(ready_epoch(&create(&mut laptop, workspace_id, now)).is_some());
+    phone.service.access(workspace_id, now);
+    pump_for(&mut [&mut laptop, &mut phone], &mut now, 20);
+    let readers = collab_types::Readers::people([person_of(1)])
+        .unwrap()
+        .text();
+    let group = phone
+        .service
+        .reader_group(workspace_id, &readers)
+        .expect("a reader set");
+
+    // The laptop is off: the phone asks and waits, and a later ask that would found does not.
+    assert!(matches!(phone.service.join(group, now), KeyAccess::Waiting));
+    pump_for(&mut [&mut phone], &mut now, 60);
+    assert!(matches!(
+        reader_access(&mut phone, workspace_id, &readers, now),
+        KeyAccess::Waiting
+    ));
+    pump_for(&mut [&mut phone], &mut now, 10);
+    assert_eq!(
+        genesis_signer(&phone, group),
+        None,
+        "the phone founded nothing"
+    );
+
+    // The laptop comes up and founds the group: the phone is let in.
+    reader_access(&mut laptop, workspace_id, &readers, now);
+    pump_for(&mut [&mut laptop, &mut phone], &mut now, 60);
+    assert_eq!(genesis_signer(&phone, group), Some(public(1)));
+    assert!(matches!(
+        reader_access(&mut phone, workspace_id, &readers, now),
+        KeyAccess::Ready(_)
+    ));
+}

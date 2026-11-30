@@ -523,7 +523,8 @@ impl HostedWorkspace {
             })?;
         let keys = match self.document_keys(app, document).await {
             Ok(Some(keys)) => keys,
-            Ok(None) => return Err(BehindRefusal::Keys),
+            // Only a write drafts against a store that is behind.
+            Ok(None) | Err(super::wanted_keys::Unkept::Behind) => return Err(BehindRefusal::Keys),
             // Asked for with the lock let go: the compaction is taken once they are here.
             Err(
                 super::wanted_keys::Unkept::Keys(wanted) | super::wanted_keys::Unkept::Busy(wanted),

@@ -744,6 +744,15 @@ pub struct WorkspaceKeys {
     /// Groups whose frames arrived while this device took no part in
     /// them: they have a group, so this device never creates one.
     groups_seen: std::collections::HashSet<WorkspaceId>,
+    /// Groups this device asks to be let into and never creates ([`Self::join`]): a copy of a
+    /// workspace that arrived by join waits for the genesis its person's other devices made, as
+    /// one it founded itself would be a second.
+    joining: BTreeSet<WorkspaceId>,
+    /// Frames of a reader set's group that arrived in their workspace before anything here asked
+    /// about the group, so before it could be named: held, by group, with the workspace they came
+    /// in, until the group is named here and this device takes part in it
+    /// ([`Self::take_in_unnamed`]). The group is seen, so it is never created here.
+    unnamed: HashMap<WorkspaceId, (WorkspaceId, Vec<MlsGovernanceFrame>)>,
     /// The policy epoch the last pass read, while the directory announces
     /// its changes: a request that went unanswered under the policy before
     /// it is asked again at once when it moves, rather than waiting out a
@@ -786,6 +795,8 @@ impl WorkspaceKeys {
         self.unopened.remove(&workspace);
         self.registered.remove(&workspace);
         self.groups_seen.remove(&workspace);
+        self.joining.remove(&workspace);
+        self.unnamed.remove(&workspace);
         self.waiting_scopes
             .retain(|waiting| waiting.workspace() != workspace);
         self.settled.remove(&workspace);
@@ -839,6 +850,8 @@ impl WorkspaceKeys {
             settled: BTreeSet::new(),
             registered: HashMap::new(),
             groups_seen: std::collections::HashSet::new(),
+            joining: BTreeSet::new(),
+            unnamed: HashMap::new(),
             policy_epoch: None,
             copied: HashMap::new(),
             kept_groups: BTreeSet::new(),
@@ -897,6 +910,70 @@ impl WorkspaceKeys {
     /// the group's own.
     pub fn carrier(&self, group: WorkspaceId) -> WorkspaceId {
         self.directory.carrier(group)
+    }
+
+    /// [`Self::access`] for a group this device asks to be let into and never creates, however
+    /// long no genesis reaches it: what a copy of a workspace that arrived by join asks of its
+    /// person's own reader set, whose group the device that made the workspace founds. A later
+    /// [`Self::access`] of the group creates nothing either.
+    pub fn join(&mut self, workspace: WorkspaceId, now: Instant) -> KeyAccess {
+        self.joining.insert(workspace);
+        self.access(workspace, now)
+    }
+
+    /// Whether this device asks to be let into `group` and never creates it ([`Self::join`]).
+    #[must_use]
+    pub fn joins(&self, group: WorkspaceId) -> bool {
+        self.joining.contains(&group)
+    }
+
+    /// Hold `frame`, which came in `workspace` for a group nothing here named yet: a reader set's
+    /// group this device has not asked about. Dropped, a genesis the device that made the
+    /// workspace sent during a catch-up would leave this device founding a second one once it
+    /// asks; held, the group is seen and the frames are taken in once it is named.
+    fn hold_unnamed(&mut self, workspace: WorkspaceId, frame: MlsGovernanceFrame) {
+        if self.groups_seen.len() < MAX_GROUPS_SEEN {
+            self.groups_seen.insert(frame.workspace);
+        }
+        if !self.unnamed.contains_key(&frame.workspace) && self.unnamed.len() >= MAX_GROUPS_SEEN {
+            return;
+        }
+        let (_, held) = self
+            .unnamed
+            .entry(frame.workspace)
+            .or_insert_with(|| (workspace, Vec::new()));
+        if held.contains(&frame) {
+            return;
+        }
+        // The oldest go first: a genesis and the commits after it, which a device asking now is
+        // answered from again by the group's key holders.
+        if held.len() == MAX_HELD_FRAMES {
+            held.remove(0);
+        }
+        held.push(frame);
+    }
+
+    /// Take in the frames held for groups nothing had named ([`Self::hold_unnamed`]) whose group
+    /// is named here now and that this device takes part in: as they would have been, had the
+    /// group been named when they came.
+    fn take_in_unnamed(&mut self, now: Instant, wall: u64) {
+        let named: Vec<WorkspaceId> = self
+            .unnamed
+            .iter()
+            .filter(|(group, (workspace, _))| {
+                self.directory.arrived(*workspace, **group).is_some()
+                    && self.peers.contains_key(group)
+            })
+            .map(|(group, _)| *group)
+            .collect();
+        for group in named {
+            let Some((_, frames)) = self.unnamed.remove(&group) else {
+                continue;
+            };
+            for frame in frames {
+                self.receive_frame(group, frame, now, wall);
+            }
+        }
     }
 
     /// What an endpoint of this device may do with `workspace`'s group. The
@@ -1410,6 +1487,7 @@ impl WorkspaceKeys {
             .reconcile
             .due(now, epoch.unwrap_or(0))
             .is_some_and(|due| due <= now);
+        self.take_in_unnamed(now, wall);
         let workspaces: Vec<WorkspaceId> = self.peers.keys().copied().collect();
         let mut reconciled = false;
         for workspace in workspaces {
@@ -1544,6 +1622,10 @@ impl WorkspaceKeys {
             InboundGovernance::Frame { workspace, frame } => {
                 if let Some(group) = self.directory.arrived(workspace, frame.workspace) {
                     self.receive_frame(group, *frame, now, wall);
+                } else if self.directory.carrier(frame.workspace) == frame.workspace
+                    && frame.workspace != workspace
+                {
+                    self.hold_unnamed(workspace, *frame);
                 }
             }
             InboundGovernance::AccessRequest { workspace, request } => {
@@ -2277,6 +2359,7 @@ impl WorkspaceKeys {
         if entry.peer.knows_group()
             || entry.signing.is_some()
             || self.groups_seen.contains(&workspace)
+            || self.joining.contains(&workspace)
             || !self.settles(workspace)
         {
             return;
@@ -2749,6 +2832,29 @@ impl SharedKeys {
         self.access_at(workspace, tilo_clock::now())
     }
 
+    /// Whether this device asks to be let into `group` and never creates it
+    /// ([`WorkspaceKeys::joins`]).
+    #[must_use]
+    pub fn joins_group(&self, group: WorkspaceId) -> bool {
+        self.with_service(|service| service.joins(group))
+            .unwrap_or(false)
+    }
+
+    /// [`WorkspaceKeys::join`] on the shared service: the group's access, asked for without ever
+    /// creating the group.
+    pub fn join(&self, group: WorkspaceId) -> KeyAccess {
+        let Some((access, queued)) = self.with_service(|service| {
+            let access = service.join(group, tilo_clock::now());
+            (access, std::mem::take(&mut service.queued))
+        }) else {
+            return KeyAccess::Unavailable;
+        };
+        if queued && let Some(wake) = &self.wake {
+            wake();
+        }
+        access
+    }
+
     /// [`Self::access`] at the caller's own `now`.
     pub fn access_at(&self, workspace: WorkspaceId, now: Instant) -> (KeyAccess, u64) {
         let Some((access, generation, queued)) = self.with_service(|service| {
@@ -3084,6 +3190,41 @@ impl KeyProvider {
         self.open_record(workspace, wait).await
     }
 
+    /// The keys of the group of `readers` in `workspace`, as [`Self::group_keys`] reads them, asked
+    /// for without ever creating the group ([`WorkspaceKeys::join`]) and waited for until they
+    /// arrive: a copy of a workspace that arrived by join asks this of its person's own reader set,
+    /// whose genesis the device that made the workspace founded. `None` when this device takes no
+    /// part in the group yet, or `readers` names no set; [`Err`] once this device was removed.
+    pub async fn join_group(
+        &self,
+        workspace: &str,
+        readers: &str,
+    ) -> Option<Result<ContentKeys, String>> {
+        let service = self.get()?;
+        let group = match KeyScope::parse(workspace)? {
+            KeyScope::Workspace(workspace) => service.reader_group(workspace, readers)?,
+            KeyScope::Document { .. } => return None,
+        };
+        loop {
+            let access = self.get()?;
+            // Read before the ask: a change between the two is no wait at all.
+            let after = access.workspace_change(group);
+            match access.join(group) {
+                KeyAccess::Ready(keys) if access.settled(group) => return Some(Ok(keys)),
+                KeyAccess::Ready(_) | KeyAccess::Waiting => {}
+                KeyAccess::Removed => {
+                    return Some(Err(
+                        "this device was removed from the workspace's group".into()
+                    ));
+                }
+                KeyAccess::Unavailable | KeyAccess::NoSecretStore => return None,
+            }
+            // No deadline: the group is never created here, so its keys come from the devices
+            // that hold it, whenever they answer.
+            self.workspace_changed(group, after).await;
+        }
+    }
+
     /// [`Self::group_keys`] with `create` false and answered without waiting for the key
     /// service: the keys of the group of `readers` in `workspace` as this device holds them now,
     /// and [`Err`] while the service is busy with a pass of its own. What reads a record's keys
@@ -3149,6 +3290,12 @@ impl KeyProvider {
                     ));
                 }
                 KeyAccess::Unavailable | KeyAccess::NoSecretStore => return None,
+            }
+            // A group this device never creates is waited for until its key holders answer: a
+            // write made meanwhile is held until then rather than refused.
+            if access.joins_group(workspace) {
+                self.workspace_changed(workspace, after).await;
+                continue;
             }
             let remaining = deadline.saturating_duration_since(tilo_clock::now());
             if remaining.is_zero() {

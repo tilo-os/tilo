@@ -752,7 +752,7 @@ impl Workspaces {
                 wanted.ask_later();
                 return Ok(());
             }
-            Ok(None) | Err(Unkept::Refused(_)) => return Ok(()),
+            Ok(None) | Err(Unkept::Refused(_) | Unkept::Behind) => return Ok(()),
         };
         let Some((checkpoint, holds)) = workspace
             .peer()
@@ -869,7 +869,7 @@ impl Workspaces {
                     (&self.inner.host.cert, &self.inner.host.key),
                     now,
                 ),
-                Ok(None) => continue,
+                Ok(None) | Err(Unkept::Behind) => continue,
                 Err(Unkept::Keys(wanted) | Unkept::Busy(wanted)) => {
                     wanted.ask_later();
                     Err("its keys are not here yet".to_owned())

@@ -1896,6 +1896,8 @@ d-jgu2wdwn = Updates pane
     .w-there-is-nothing-to-go-back = Es gibt nichts, wohin man zurückkönnte.
 
 d-turaaosk = Bereich Geräte
+    .w-waiting-for-to-share-the-keys = Warte darauf, dass { $label } die Schlüssel zu deinen eigenen Einträgen teilt. Was du hier schreibst, wird aufbewahrt, bis sie ankommen.
+    .w-still-arriving-from-of-your-records = Noch unterwegs von { $label }: { $records } deiner Einträge, die dieses Gerät hat, aber noch nicht öffnen kann.
     .w-add-this-device = Dieses Gerät hinzufügen
     .w-this-device-is-not-one-of = Dieses Gerät gehört noch zu niemandem, also handelt hier nichts als du. Füge es mit einem Code von einem deiner anderen Geräte hinzu.
     .w-add-a-device = Ein Gerät hinzufügen

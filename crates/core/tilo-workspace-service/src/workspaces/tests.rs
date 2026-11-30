@@ -27,6 +27,7 @@ mod host_address;
 #[cfg(all(feature = "apps", feature = "test-support"))]
 mod installed_surfaces;
 mod invitation_read;
+mod joined_copy;
 #[cfg(all(feature = "apps", feature = "test-support"))]
 mod keys_outside_the_lock;
 pub(crate) mod large_document;

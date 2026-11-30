@@ -206,6 +206,13 @@ pub struct TestGroupKeys {
     /// Whether the lookup answered last was one the pass hid the keys from, for
     /// [`GroupKeys::in_a_pass`].
     pass_answered: std::sync::atomic::AtomicUsize,
+    /// Whether each reader set of a workspace has a group of its own, as on a device: else every
+    /// reader set reads under the workspace's group.
+    reader_sets: bool,
+    /// The groups the device asks to be let into and never founds ([`GroupKeys::join_group`]).
+    joining: Mutex<std::collections::BTreeSet<String>>,
+    /// Each group the device founded itself, by how many times: a genesis of its own.
+    founded: Mutex<BTreeMap<String, usize>>,
 }
 
 impl Default for TestGroupKeys {
@@ -219,6 +226,9 @@ impl Default for TestGroupKeys {
             openings: tokio::sync::watch::Sender::new((false, 0)),
             passes: std::sync::atomic::AtomicUsize::new(0),
             pass_answered: std::sync::atomic::AtomicUsize::new(0),
+            reader_sets: false,
+            joining: Mutex::default(),
+            founded: Mutex::default(),
         }
     }
 }
@@ -255,6 +265,94 @@ impl TestGroupKeys {
             .store(0, std::sync::atomic::Ordering::Release);
         self.passes
             .store(lookups, std::sync::atomic::Ordering::Release);
+    }
+
+    /// A device's keys whose every reader set of a workspace has a group of its own, as on a
+    /// device: a person's own records seal under a group the workspace's every member does not
+    /// hold.
+    #[must_use]
+    pub fn of_reader_sets() -> Self {
+        Self {
+            reader_sets: true,
+            ..Self::default()
+        }
+    }
+
+    /// The group `readers` of `workspace` (a key scope) read under, as this fixture keys it.
+    fn group_of(&self, workspace: &str, readers: &str) -> String {
+        let scope = neighbour_wire::KeyScope::parse(workspace).expect("a key scope");
+        match scope {
+            // A set the fixture cannot name a group of (none yet, or a device's own) reads under
+            // the workspace's.
+            neighbour_wire::KeyScope::Workspace(id) if self.reader_sets => {
+                collab_types::reader_group(id, readers)
+                    .unwrap_or(id)
+                    .to_string()
+            }
+            scope => scope.group().to_string(),
+        }
+    }
+
+    /// How many geneses of `readers`' group in `workspace` this device founded itself.
+    ///
+    /// # Panics
+    /// `workspace` is no workspace's id, or `readers` names no set.
+    #[must_use]
+    pub fn founded(&self, workspace: &str, readers: &str) -> usize {
+        let group = reader_group_of(workspace, readers);
+        self.founded
+            .lock()
+            .expect("the fixture's geneses")
+            .get(&group)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Whether the device asks to be let into `readers`' group in `workspace` without founding it.
+    ///
+    /// # Panics
+    /// As [`Self::founded`].
+    #[must_use]
+    pub fn joins(&self, workspace: &str, readers: &str) -> bool {
+        self.joining
+            .lock()
+            .expect("the fixture's joins")
+            .contains(&reader_group_of(workspace, readers))
+    }
+
+    /// Hand the fixture the keys of `readers`' group in `workspace` that `other` holds, as the
+    /// group's key holders let this device in.
+    ///
+    /// # Panics
+    /// As [`Self::founded`], or `other` holds no keys of the group.
+    pub fn hand_group_of(&self, other: &Self, workspace: &str, readers: &str) {
+        let group = reader_group_of(workspace, readers);
+        let keys = other
+            .held
+            .lock()
+            .expect("the other fixture's keys")
+            .get(&group)
+            .expect("the other fixture holds the group's keys")
+            .clone();
+        self.held
+            .lock()
+            .expect("the fixture's keys")
+            .insert(group, keys);
+        self.handed
+            .send_modify(|handed| *handed = handed.wrapping_add(1));
+    }
+
+    /// Wait until the keys of `group` are handed to the device.
+    async fn handed_keys(&self, group: &str) -> ContentKeys {
+        let mut handed = self.handed.subscribe();
+        loop {
+            if let Some(keys) = self.held.lock().expect("the fixture's keys").get(group) {
+                return keys.clone();
+            }
+            if handed.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
     }
 
     /// Simulate startup of a device service whose persisted keys are not open yet.
@@ -343,10 +441,7 @@ impl GroupKeys for TestGroupKeys {
             if self.paused.load(std::sync::atomic::Ordering::Acquire) {
                 return Some(Err("the fixture's key service is not ready".into()));
             }
-            let group = neighbour_wire::KeyScope::parse(workspace)
-                .expect("a key scope")
-                .group()
-                .to_string();
+            let group = self.group_of(workspace, readers);
             let workspace = group.as_str();
             let held = {
                 let keys = self.held.lock().expect("the fixture's keys");
@@ -354,6 +449,16 @@ impl GroupKeys for TestGroupKeys {
             };
             if let Some(keys) = held {
                 return Some(Ok(keys));
+            }
+            // A group the device only joins is waited for, never founded.
+            if create
+                && self
+                    .joining
+                    .lock()
+                    .expect("the fixture's joins")
+                    .contains(workspace)
+            {
+                return Some(Ok(self.handed_keys(workspace).await));
             }
             if !create
                 || self
@@ -384,7 +489,22 @@ impl GroupKeys for TestGroupKeys {
                 .lock()
                 .expect("the fixture's keys")
                 .insert(workspace.to_owned(), keys.clone());
+            let mut founded = self.founded.lock().expect("the fixture's geneses");
+            let count = founded.entry(workspace.to_owned()).or_default();
+            *count = count.saturating_add(1);
+            drop(founded);
             Some(Ok(keys))
+        })
+    }
+
+    fn join_group<'a>(&'a self, workspace: &'a str, readers: &'a str) -> GroupKeysAnswerFuture<'a> {
+        Box::pin(async move {
+            let group = self.group_of(workspace, readers);
+            self.joining
+                .lock()
+                .expect("the fixture's joins")
+                .insert(group.clone());
+            Some(Ok(self.handed_keys(&group).await))
         })
     }
 
@@ -410,10 +530,7 @@ impl GroupKeys for TestGroupKeys {
             return Box::pin(std::future::ready(None));
         }
         let _ = readers;
-        let group = neighbour_wire::KeyScope::parse(workspace)
-            .expect("a key scope")
-            .group()
-            .to_string();
+        let group = self.group_of(workspace, readers);
         let held = {
             let keys = self.held.lock().expect("the fixture's keys");
             keys.get(&group).cloned()
@@ -3455,4 +3572,14 @@ pub fn loopback_addr(endpoint: &iroh::Endpoint) -> iroh::EndpointAddr {
         std::net::Ipv4Addr::LOCALHOST,
         port,
     )))
+}
+
+/// The id of `readers`' group in `workspace`, as the fixture keys it.
+fn reader_group_of(workspace: &str, readers: &str) -> String {
+    collab_types::reader_group(
+        collab_types::WorkspaceId::parse(workspace).expect("a workspace id"),
+        readers,
+    )
+    .expect("a reader set")
+    .to_string()
 }

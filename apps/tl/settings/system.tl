@@ -177,6 +177,22 @@ view devices_pane() {
             }
         }
     } else {
+        // What this device still waits for from another of the person's devices: the lists below
+        // are read from what has arrived, so they are not whole until it has.
+        for from in listed.arriving {
+            if from.keys {
+                ui.StatusLine(
+                    "Waiting for {from.label} to share the keys to your own records. Anything you write here is kept until they arrive.",
+                    status: .active,
+                )
+            }
+            if from.records > 0 {
+                ui.StatusLine(
+                    "Still arriving from {from.label}: {from.records} of your records this device holds but can't open yet.",
+                    status: .active,
+                )
+            }
+        }
         ui.Section("Everything that can act as you") {
             ui.Text("Remove anything you don't recognize.", role: .caption, secondary: true)
             row(gap: .related, align: .center, wrap: true) {
