@@ -19,7 +19,6 @@ use super::super::fixtures::{
 use super::MemberDevice;
 use ed25519_dalek::SigningKey;
 use neighbour_wire::NeighbourMsg;
-use tilo_lock::MutexRecover as _;
 use tilo_server_protocol::WorkspaceId;
 use tilo_user_identity::DeviceCapabilities;
 
@@ -1657,6 +1656,7 @@ async fn a_member_copy_says_when_it_caught_up_with_its_serving_device() {
 #[cfg(feature = "files")]
 #[tokio::test]
 async fn a_folder_waits_for_a_workspace_this_device_does_not_hold_yet() {
+    use tilo_lock::MutexRecover as _;
     let serving_state = tempfile::tempdir().unwrap();
     let member_state = tempfile::tempdir().unwrap();
     let (serving, device, created, invitation) = shared(serving_state.path(), "Waiting", 46).await;
