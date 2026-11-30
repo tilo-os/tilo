@@ -529,7 +529,38 @@ impl SignedCall {
             None => argument_hash(argument) == self.signed.statement.arguments,
         })
     }
+
+    /// What this act signs a press for, where it is a press at a window: the call its control
+    /// makes, as the person saw it ([`super::press_arguments::PressArguments`]), and the text each
+    /// of its fields showed, by the field's key. Whoever decides what the press admits fills
+    /// the one with the other and admits that call alone. `None` for any other call, and for an
+    /// act whose kept argument is not the one signed.
+    #[must_use]
+    pub fn pressed(
+        &self,
+    ) -> Option<(
+        super::press_arguments::PressArguments,
+        std::collections::BTreeMap<String, String>,
+    )> {
+        if self.argument_signed() != Some(true) {
+            return None;
+        }
+        let InvokeArgument::Json(act) = self.argument.as_ref()? else {
+            return None;
+        };
+        let press = serde_json::from_value(act.get(PRESS_TEMPLATE)?.clone()).ok()?;
+        let texts = match act.get(PRESS_TEXTS) {
+            Some(texts) => serde_json::from_value(texts.clone()).ok()?,
+            None => std::collections::BTreeMap::new(),
+        };
+        Some((press, texts))
+    }
 }
+
+/// Where a press's act names the call its control makes ([`SignedCall::pressed`]).
+pub const PRESS_TEMPLATE: &str = "press";
+/// Where a press's act names the text each of its fields showed ([`SignedCall::pressed`]).
+pub const PRESS_TEXTS: &str = "texts";
 
 /// The envelope on the wire: the statement's fields, the signature and the
 /// certificate, the byte strings as lower-case hex so the envelope reads the

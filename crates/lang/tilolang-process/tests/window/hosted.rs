@@ -2923,6 +2923,48 @@ pub(crate) fn signed_press(
     SignedCall::of(&request).expect("a signed request is the call its writes keep")
 }
 
+/// The presses of the app's own actions the instance told the dispatch, by the action each ran:
+/// each one the person's device signed an act for makes the call that act signs, filled with the
+/// texts its fields showed ([`ui::tilo_actions::remote::SignedCall::pressed`]), as the window drew
+/// it and the instance built it from one template. A press whose act names no call, or another
+/// call, fails the test.
+pub(crate) fn presses_make_their_signed_calls(session: &Session) -> Vec<String> {
+    use ui::tilo_actions::remote::{OWN_PROVIDER, RemoteActionMessage};
+    let mut made = Vec::new();
+    for request in session.sent.borrow().iter() {
+        let CollabRequest::RemoteAction {
+            message: RemoteActionMessage::Invoke(press),
+            ..
+        } = request
+        else {
+            continue;
+        };
+        let Some(act) = press
+            .context
+            .as_ref()
+            .and_then(|context| context.signed.as_deref())
+            .filter(|_| press.target.provider == OWN_PROVIDER)
+        else {
+            continue;
+        };
+        let (call, texts) = act.pressed().unwrap_or_else(|| {
+            panic!(
+                "the act signed for the press of {:?} names the call it makes: {:?}",
+                press.target.address, act.argument
+            )
+        });
+        assert!(
+            call.makes(&texts, &press.target.address, &press.argument),
+            "the press of {:?} makes the call its act signs: signed {call:?} showing {texts:?}, \
+             made {:?}",
+            press.target.address,
+            press.argument
+        );
+        made.push(press.target.address.action.clone());
+    }
+    made
+}
+
 /// An action the person runs from the window's palette, and their undo, are theirs as much as a
 /// press of a control: each is carried out, in the frame after the one it came in, under the call
 /// their device signed for it, so what it writes is theirs and not the app's shared process's.
@@ -3007,6 +3049,13 @@ fn a_palette_action_and_an_undo_run_under_the_call_the_person_signed() {
         signed_for(before, &["invoke"]) > 0,
         "the palette's Complete is written under the call the person signed for it: {:?}",
         bus.workspace().written()[before..].to_vec()
+    );
+    // Each press made the call its act was signed for: the two tasks the form added, with the
+    // titles its field showed, and the palette's Complete with what it was given there.
+    let made = presses_make_their_signed_calls(&session);
+    assert!(
+        made.len() >= 3,
+        "the form's two adds and the palette's Complete are presses of the calls signed: {made:?}"
     );
 }
 

@@ -440,6 +440,13 @@ fn a_message_a_signed_press_sends_is_its_persons_and_theirs_to_edit() {
         assert_eq!(statement.target.address.resource, CHAT);
         assert!(presses.borrow().contains(&stamp.invocation), "{stamp:?}");
     }
+    // The send is the call the person's device signed it for: the composer's control makes the
+    // call the drawn view gave it, with the draft and the reply it showed.
+    let made = super::presses_make_their_signed_calls(&session);
+    assert!(
+        made.iter().any(|action| action == "send"),
+        "the send is a press of the call its act signs: {made:?}"
+    );
 
     let shown = transcript(&mut session);
     let sent = shown.last().expect("the transcript draws the message");

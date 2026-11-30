@@ -312,10 +312,11 @@ pub struct Invocation {
     pub key: Option<String>,
     /// The action as the app publishes it there (`new_note`).
     pub action: String,
-    /// The one call a press of the control makes, as the interpreter that laid the view out reads
-    /// it ([`tilo_actions::remote::press_call`]): the action's address and the arguments the view
-    /// gives it. A page writes it on the control, and the press a person signs there is for that
-    /// call alone. `None` where the window laying the view out does not say.
+    /// The call a press of the control makes, as the interpreter that laid the view out reads it:
+    /// the action's address and the arguments the drawn view gives it, as JSON
+    /// ([`tilo_actions::remote::press_arguments::PressArguments`]). The press a person signs at
+    /// the control is for that call alone. `None` where the view gives the action something only
+    /// the moment of the press says, which no press is signed for.
     pub press: Option<String>,
     /// The press fires the control's whole event, of which `action` is the first step
     /// (`answer(t, draft).then(set(draft, ""))`): the control names that action so a person, an
@@ -580,6 +581,12 @@ pub struct Form {
     /// Each field's control in `tree` by key, in order, with the text it holds now (what the
     /// person typed, else the default): the window shows it when the form opens.
     pub fields: Vec<(String, String)>,
+    /// The call submitting the form makes, as JSON
+    /// ([`tilo_actions::remote::press_arguments::PressArguments`]): what the control that ran
+    /// the action gave it, and each field by its key in `fields`, whose text the person's submit
+    /// signs. `None` for an action no press of the app's runs; a field no press carries (a
+    /// secret, a person typed out) fills no call, so its submit is no press.
+    pub press: Option<String>,
     /// Every field is short (one line, a switch or a choice): a popover can hold them.
     pub short: bool,
     /// The controls whose choice answers the form by itself, by key: a form's quick choices,

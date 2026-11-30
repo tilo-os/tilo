@@ -257,6 +257,8 @@ impl Pending {
                 .collect(),
             short,
             answers,
+            press: super::press::arguments(host, &self.meta.app, &self.aref, &self.fields)
+                .and_then(|press| serde_json::to_string(&press).ok()),
             tree: node("form", KEY, BTreeMap::new(), None, children),
         }
     }

@@ -45,6 +45,11 @@ pub struct Shown {
     /// Whether the footer offers the submit button: a form its quick choices answer shows Cancel
     /// alone until the person types or picks by hand.
     confirm: bool,
+    /// The call submitting the form makes, as the app last said it ([`wire::Form::press`]).
+    press: Option<String>,
+    /// Each field's text as the app last said it, by key: what a field shows that holds no text
+    /// of its own (a choice) is what the app drew there.
+    fields: Vec<(String, String)>,
 }
 
 /// The dialog the window mounts: the fields, in a pane the reconciler reaches again.
@@ -82,6 +87,8 @@ impl Shown {
             answers,
             submit: form.submit.clone(),
             confirm: true,
+            press: form.press.clone(),
+            fields: form.fields.clone(),
         };
         shown.show_confirm(&mut sheet, form.confirm);
         (shown, sheet)
@@ -117,11 +124,48 @@ impl Shown {
         self.tree = tree;
         self.ready.set(form.ready);
         self.completes.clone_from(&form.answers);
+        self.press.clone_from(&form.press);
+        self.fields.clone_from(&form.fields);
         if self.submit != form.submit {
             self.submit.clone_from(&form.submit);
             self.confirm = !form.confirm;
         }
         self.show_confirm(sheet, form.confirm);
+    }
+
+    /// What the person's submit of the form signs: the call it makes, and the text each of its
+    /// fields shows the person now, by key. A field that holds no text of its own (a choice, a
+    /// day the calendar picked) shows what the app last drew in it. `None` for a form whose
+    /// submit makes no call a press is signed for.
+    #[must_use]
+    pub fn signed(
+        &self,
+        reconciler: &Reconciler,
+    ) -> Option<(serde_json::Value, BTreeMap<String, String>)> {
+        use tilo_actions::remote::press_arguments::{PressArguments, PressSlot};
+        let press: PressArguments = serde_json::from_str(self.press.as_deref()?).ok()?;
+        let mut texts = BTreeMap::new();
+        for (_, slot) in &press.slots {
+            let PressSlot::Field { key, ty } = slot else {
+                continue;
+            };
+            let switch = matches!(ty, tilo_actions::field_type::FieldType::Bool);
+            let shown = if switch {
+                reconciler.shown_flag(key).map(|on| on.to_string())
+            } else {
+                reconciler.shown_text(key)
+            };
+            let drawn = || {
+                self.fields
+                    .iter()
+                    .find(|(field, _)| field == key)
+                    .map(|(_, text)| text.clone())
+            };
+            if let Some(text) = shown.or_else(drawn) {
+                texts.insert(key.clone(), text);
+            }
+        }
+        Some((serde_json::to_value(&press).ok()?, texts))
     }
 
     pub fn take_answer(&self) -> Option<ToApp> {
@@ -240,6 +284,7 @@ mod tests {
             short: false,
             answers: vec!["form~when~quick".to_owned()],
             confirm: false,
+            press: None,
             tree: UiNode {
                 kind: "form".to_owned(),
                 key: KEY.to_owned(),

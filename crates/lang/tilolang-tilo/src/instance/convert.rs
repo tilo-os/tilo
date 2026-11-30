@@ -509,11 +509,12 @@ pub(crate) fn invokes(
         return None;
     }
     // The call a press of the control makes, read here from the view the host runs, never
-    // from anything the app's code says: what a page writes on the control and the person's
-    // browser signs, so the device lets that press make this call and no other.
+    // from anything the app's code says: what the person's device signs for the press, so the
+    // press makes this call and no other.
     let press = view
-        .event_action(key, event)
-        .and_then(|pressed| super::press::call(host, &pressed));
+        .event_action_now(key, event)
+        .and_then(|pressed| super::press::call(host, pressed.acting()))
+        .and_then(|press| serde_json::to_string(&press).ok());
     Some(wire::Invoked {
         resource: on?,
         key: aref.args.get(..given).and_then(call_key),

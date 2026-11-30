@@ -609,12 +609,39 @@ pub fn press_of(message: &ToApp) -> Option<serde_json::Map<String, serde_json::V
     }
 }
 
+/// What a press signs of the call it makes, as the person saw it: the call
+/// ([`tilo_actions::remote::press_arguments::PressArguments`]) and the text each of its fields
+/// showed, by key.
+type Pressed = (serde_json::Value, std::collections::BTreeMap<String, String>);
+
 /// `messages` with each press in them served under the call `sign` signs for it: the instance
-/// serves it while it carries the press out, and serves none right after.
-fn signed_presses(messages: Vec<ToApp>, sign: &mut PressSigner) -> Vec<ToApp> {
+/// serves it while it carries the press out, and serves none right after. A press names the call
+/// it makes, as `pressed` reads it from what the window drew: the act signed for it admits that
+/// call and no other.
+fn signed_presses(
+    messages: Vec<ToApp>,
+    sign: &mut PressSigner,
+    pressed: &dyn Fn(&ToApp) -> Option<Pressed>,
+) -> Vec<ToApp> {
+    use tilo_actions::remote::signed_invocation::{PRESS_TEMPLATE, PRESS_TEXTS};
     let mut signed = Vec::with_capacity(messages.len());
     for message in messages {
-        let Some((call, invoker)) = press_of(&message).and_then(|press| sign(&press)) else {
+        let press = press_of(&message).map(|mut press| {
+            if let Some((call, texts)) = pressed(&message) {
+                press.insert(PRESS_TEMPLATE.to_owned(), call);
+                press.insert(
+                    PRESS_TEXTS.to_owned(),
+                    serde_json::Value::Object(
+                        texts
+                            .into_iter()
+                            .map(|(key, text)| (key, serde_json::Value::String(text)))
+                            .collect(),
+                    ),
+                );
+            }
+            press
+        });
+        let Some((call, invoker)) = press.and_then(|press| sign(&press)) else {
             signed.push(message);
             continue;
         };
@@ -629,6 +656,38 @@ fn signed_presses(messages: Vec<ToApp>, sign: &mut PressSigner) -> Vec<ToApp> {
         });
     }
     signed
+}
+
+/// The call the press `message` makes, as the window drew it: a control's, as the view laid it
+/// out; a form's submit, with the text its fields show; a command the window's bar or palette
+/// runs, with the arguments it was given there. `None` for a press that makes no call a press is
+/// signed for.
+fn pressed_call(
+    message: &ToApp,
+    reconciler: &crate::reconcile::Reconciler,
+    form: Option<&crate::form::Shown>,
+) -> Option<Pressed> {
+    use tilo_actions::remote::InvokeArgument;
+    use tilo_actions::remote::press_arguments::PressArguments;
+    match message {
+        ToApp::Fire {
+            level, key, event, ..
+        } => {
+            let press = reconciler
+                .adapter()
+                .pressed(&composed_key(*level, key), event)?;
+            Some((serde_json::from_str(&press).ok()?, std::collections::BTreeMap::new()))
+        }
+        ToApp::FormSubmit { form: id } => form.filter(|form| form.id == *id)?.signed(reconciler),
+        ToApp::Invoke { address, argument } => {
+            let press = PressArguments::given(
+                address.clone(),
+                &InvokeArgument::from_slot(argument.as_deref()),
+            )?;
+            Some((serde_json::to_value(press).ok()?, std::collections::BTreeMap::new()))
+        }
+        _ => None,
+    }
 }
 
 impl AppWindow {
@@ -2558,7 +2617,11 @@ impl AppWindow {
         }
         let mut messages = std::mem::take(&mut self.out);
         if let Some(sign) = self.signs_presses.as_mut() {
-            messages = signed_presses(messages, sign);
+            let reconciler = self.reconciler.borrow();
+            let form = self.form.as_ref();
+            messages = signed_presses(messages, sign, &|message| {
+                pressed_call(message, &reconciler, form)
+            });
         }
         match wire::encode_batch(&messages) {
             Ok(batch) => {

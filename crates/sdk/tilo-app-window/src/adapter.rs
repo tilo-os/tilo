@@ -121,6 +121,10 @@ pub struct Adapter {
     /// runs each as the person's own step, so the window tells it the press as that action's
     /// invocation rather than as a view event.
     app_invoked: Rc<RefCell<HashMap<(String, String), tilo_actions::ActionAddress>>>,
+    /// The call each press makes, by the node key and event, as the interpreter that laid the
+    /// view out read it ([`tilo_render_protocol::patch::Invocation::press`]): what the act the
+    /// person's device signs for a press names, so the press makes that call and no other.
+    pressed: Rc<RefCell<HashMap<(String, String), String>>>,
 }
 
 #[derive(Default)]
@@ -434,7 +438,8 @@ impl Published {
         let call = calls.next()??;
         calls
             .all(|other| other == Some(call))
-            .then(|| call.to_owned())
+            .then(|| page_call(call))
+            .flatten()
     }
 
     /// What the field a bound control edits is, as the address anyone runs its edit by: the record
@@ -500,9 +505,17 @@ impl Adapter {
         &self,
         key: &str,
         name: &str,
-        address: Option<tilo_actions::ActionAddress>,
+        (address, press): (Option<tilo_actions::ActionAddress>, Option<String>),
     ) {
         let at = (key.to_owned(), name.to_owned());
+        match press {
+            Some(press) => {
+                self.pressed.borrow_mut().insert(at.clone(), press);
+            }
+            None => {
+                self.pressed.borrow_mut().remove(&at);
+            }
+        }
         let mut held = self.app_invoked.borrow_mut();
         match address {
             Some(address) => {
@@ -512,6 +525,16 @@ impl Adapter {
                 held.remove(&at);
             }
         }
+    }
+
+    /// The call a press of the event `name` on the node `key` makes, as the view says it
+    /// ([`tilo_actions::remote::press_arguments::PressArguments`], as JSON): what the act signed
+    /// for that press names.
+    pub(crate) fn pressed(&self, key: &str, name: &str) -> Option<String> {
+        self.pressed
+            .borrow()
+            .get(&(key.to_owned(), name.to_owned()))
+            .cloned()
     }
 
     /// The action the press of the event `name` on the node `key` hands to the app, when it does.
@@ -1161,24 +1184,27 @@ impl Source for NodeSource<'_> {
             // stays the view's own, and the control names the action it stands for, so a person, an
             // agent or a reader finds it where that action is. A view event, and an action the app
             // has not published, stays the view's own.
-            if let Some(binding) = self.published(name) {
-                self.reconciler
-                    .adapter()
-                    .note_app_invoked(&self.node.key, name, None);
-                return Event::Action(ui::Bind::bound(binding));
-            }
-            // The one call the event makes, as the interpreter read it: a page writes it on the
-            // control the event is a press of.
+            // The call the event makes, as the interpreter read it: what the person's device
+            // signs for its press, and what a page writes on the control the event is a press of.
             let press = self
                 .node
                 .events
                 .get(name)
                 .and_then(|event| event.invokes.as_ref())
                 .and_then(|invoked| invoked.press.clone());
+            if let Some(binding) = self.published(name) {
+                self.reconciler
+                    .adapter()
+                    .note_app_invoked(&self.node.key, name, (None, press));
+                return Event::Action(ui::Bind::bound(binding));
+            }
             let handed = self.app_invokes(name);
-            self.reconciler
-                .adapter()
-                .note_app_invoked(&self.node.key, name, handed);
+            self.reconciler.adapter().note_app_invoked(
+                &self.node.key,
+                name,
+                (handed, press.clone()),
+            );
+            let press = press.as_deref().and_then(page_call);
             // What the control does, said on its own event too: a widget that draws this node as a
             // part of its own (a sidebar's place, a menu's command) says it where it draws it. An
             // action the control offers by a prop (`actions`) is no event of the node's own, and
@@ -1416,6 +1442,17 @@ pub fn views_of<'a>(node: &'a UiNode, description: &'a Description) -> Vec<(&'a 
         .collect()
 }
 
+/// The call `press`, a press's call as the view says it
+/// ([`tilo_actions::remote::press_arguments::PressArguments`], as JSON), makes with nothing typed,
+/// as [`tilo_actions::remote::press_call`] hashes it: what a page writes on the control, and the
+/// press a person signs there is for.
+fn page_call(press: &str) -> Option<String> {
+    serde_json::from_str::<tilo_actions::remote::press_arguments::PressArguments>(press)
+        .ok()?
+        .call(&std::collections::BTreeMap::new())
+        .ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1572,3 +1609,4 @@ mod tests {
         );
     }
 }
+

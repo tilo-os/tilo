@@ -330,6 +330,9 @@ impl<'a> Validator<'a> {
                 if let Some((_, key)) = &form.from {
                     self.key(key)?;
                 }
+                if let Some(press) = &form.press {
+                    self.string(press)?;
+                }
                 if form.fields.len() > self.limits.messages as usize {
                     return Err(Refused::invalid(concat!(
                         "over the limit of ",
@@ -561,7 +564,7 @@ impl<'a> Validator<'a> {
             self.key(&invoked.resource)?;
             self.key(&invoked.action)?;
             if let Some(press) = &invoked.press {
-                self.key(press)?;
+                self.string(press)?;
             }
         }
         Ok(())

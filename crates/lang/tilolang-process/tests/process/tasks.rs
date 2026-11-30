@@ -185,8 +185,33 @@ fn a_reminder_asks_when(host: &mut TilolangProcess, window: &mut Window) {
         held.parse::<jiff::Timestamp>().is_ok(),
         "the field holds the instant the words name: {held:?}"
     );
+    the_submit_signs_the_moment(window, &held);
     type_into(window, "form~when~text", "");
     settle(host, window);
+}
+
+/// The submit is a press of the moment the words read as: the call the form says its submit
+/// makes, filled with what its fields show, is the reminder at `held`, the instant its field
+/// holds, so the person's device signs that call and the press asks nothing.
+fn the_submit_signs_the_moment(window: &Window, held: &str) {
+    let form = window.form.as_ref().expect("the form");
+    let press: tilo_actions::remote::press_arguments::PressArguments = serde_json::from_str(
+        form.press
+            .as_deref()
+            .expect("the reminder's submit is a press of its call"),
+    )
+    .expect("the call reads");
+    let shown: std::collections::BTreeMap<String, String> = form.fields.iter().cloned().collect();
+    let tilo_actions::remote::InvokeArgument::Json(filled) =
+        press.fill(&shown).expect("the call fills with what the form shows")
+    else {
+        panic!("the reminder is given when");
+    };
+    assert_eq!(
+        filled.get("when").and_then(serde_json::Value::as_str),
+        Some(held),
+        "the press signs the instant the field shows, not the words: {filled:?}"
+    );
 }
 
 /// The person picks a moment from the ones the form offers, and that pick answers the form: the

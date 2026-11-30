@@ -5,6 +5,7 @@
 //! starts names a call the device already has.
 
 use tilo_actions::remote::InvokeArgument;
+use tilo_actions::remote::press_arguments::{PressArguments, PressSlot};
 use tilo_actions::{ActionAddress, InvocationId};
 
 use crate::host::Host;
@@ -96,45 +97,87 @@ pub(super) fn address(host: &Host, app: &str, aref: &ActionRef) -> Option<Action
 
 /// What the press of `aref`, an action of `app`'s, gives the action besides the resource it runs
 /// on: every argument after the first by its parameter's name, as an agent or another device
-/// calls it, and nothing for an action given nothing more.
+/// calls it, and nothing for an action given nothing more. It is the call [`arguments`] makes
+/// with no field to fill.
 pub(super) fn argument(host: &Host, app: &str, aref: &ActionRef) -> InvokeArgument {
+    arguments(host, app, aref, &[])
+        .and_then(|press| press.fill(&std::collections::BTreeMap::new()).ok())
+        .unwrap_or_default()
+}
+
+/// The call a press of `aref`, an action of `app`'s, makes, as the person sees it: where the action
+/// is published, each argument the view gave it as the value it was drawn with, and each of the
+/// form's `fields` as the field whose text the person typed. The one way a press's call is built:
+/// the window signs it with the texts it showed, the instance tells the dispatch the call it
+/// fills, and whoever decides the press fills it again ([`PressArguments::fill`]).
+///
+/// `None` for an action no package of `app`'s declares, and for one the view gives a value that
+/// only the moment of the press says (what an event carries, what a field held then), which is
+/// no part of what the person saw.
+pub(crate) fn arguments(
+    host: &Host,
+    app: &str,
+    aref: &ActionRef,
+    fields: &[super::form::Field],
+) -> Option<PressArguments> {
     use crate::runtime::meta::parse_ty;
-    let Some(package) = host.loaded(app) else {
-        return InvokeArgument::None;
-    };
+    let address = address(host, app, aref)?;
+    let package = host.loaded(app)?;
     let meta = &package.meta;
-    let Some(declared) = meta.actions.iter().find(|action| action.id == aref.action) else {
-        return InvokeArgument::None;
-    };
+    let declared = meta.actions.iter().find(|action| action.id == aref.action)?;
     let owner = |other: &str| {
         host.loaded(other)
             .map(|package| package.meta.clone())
             .ok_or_else(|| format!("no package of {other} is loaded"))
     };
-    let mut arguments = serde_json::Map::new();
-    for (param, value) in declared.params.iter().zip(&aref.args).skip(1) {
-        if *value == Value::Missing {
+    let mut slots = Vec::new();
+    for (at, param) in declared.params.iter().enumerate().skip(1) {
+        if let Some(field) = fields.iter().find(|field| field.at == at) {
+            // A case that carries values is no single text a field shows.
+            if let Ok(crate::runtime::meta::Ty::Enum(key)) = parse_ty(&param.ty, &meta.app)
+                && meta.enums.iter().any(|declared| {
+                    declared.name == key.name
+                        && declared.variants.iter().any(|case| !case.fields.is_empty())
+                })
+            {
+                return None;
+            }
+            slots.push((
+                param.name.clone(),
+                PressSlot::Field {
+                    key: field.key.clone(),
+                    ty: field.field_type.clone(),
+                },
+            ));
             continue;
+        }
+        let Some(value) = aref.args.get(at) else {
+            continue;
+        };
+        match value {
+            Value::Missing => continue,
+            Value::Event
+            | Value::EventPart(_)
+            | Value::EventPress
+            | Value::State { .. }
+            | Value::AtEvent { .. } => return None,
+            _ => {}
         }
         let Ok(ty) = parse_ty(&param.ty, &meta.app) else {
             continue;
         };
         if let Ok(value) = crate::host::argument_json(&owner, meta, value, &ty) {
-            arguments.insert(param.name.clone(), value);
+            slots.push((param.name.clone(), PressSlot::Fixed(value)));
         }
     }
-    if arguments.is_empty() {
-        InvokeArgument::None
-    } else {
-        InvokeArgument::Json(arguments)
-    }
+    Some(PressArguments { address, slots })
 }
 
-/// The call a press of `aref` makes, as [`tilo_actions::remote::press_call`] hashes it: what the
-/// host that lays the app's view out writes on the control that runs it, so the press a person
-/// signs on a page is for that call and no other. `None` for an action no package of the app's
-/// declares, which no press of the app's runs.
-pub(crate) fn call(host: &Host, aref: &ActionRef) -> Option<String> {
+/// The call a press of `aref` makes ([`arguments`]), as the host that lays the app's view out
+/// writes it on the control that runs it, so the press a person signs is for that call and no
+/// other. `None` for an action no package of the app's declares, which no press of the app's
+/// runs, and for one no press is signed for.
+pub(crate) fn call(host: &Host, aref: &ActionRef) -> Option<PressArguments> {
     let app = host.find_in_packages(|package| {
         package
             .meta
@@ -143,11 +186,7 @@ pub(crate) fn call(host: &Host, aref: &ActionRef) -> Option<String> {
             .any(|action| action.id == aref.action)
             .then(|| package.meta.app.clone())
     })?;
-    let address = address(host, &app, aref)?;
-    Some(tilo_actions::remote::press_call(
-        &address,
-        &argument(host, &app, aref),
-    ))
+    arguments(host, &app, aref, &[])
 }
 
 /// Begin the press of `aref` through `calls`, when it is a press of `app`'s action: the call it
@@ -224,4 +263,81 @@ pub(super) fn own_record_call(
         ActionAddress::new(resource, declared.name.clone()),
         arguments,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::runtime::meta::{EnumMeta, Meta, VariantMeta, parse_ty};
+
+    /// Every field a form asks for is one whose text the person's press signs, so a form's submit
+    /// is the call the person saw: a form that gains a field typed out as a structured value (a
+    /// list, a map, a document) fails here before its submit turns into a question. A person is
+    /// picked from the members the window draws, and is the one field no press carries yet.
+    #[test]
+    fn every_field_a_form_asks_for_is_one_a_press_carries() {
+        let case = |name: &str, fields| VariantMeta {
+            id: name.to_owned(),
+            name: name.to_owned(),
+            doc: String::new(),
+            label: String::new(),
+            icon: None,
+            tone: None,
+            fields,
+        };
+        let meta = Meta {
+            app: "so.tilo.test".to_owned(),
+            enums: vec![EnumMeta {
+                id: "Priority".to_owned(),
+                name: "Priority".to_owned(),
+                doc: String::new(),
+                tag: None,
+                variants: vec![case("low", Vec::new()), case("high", Vec::new())],
+            }],
+            ..Meta::default()
+        };
+        let mut asked = Vec::new();
+        for ty in [
+            "Int",
+            "Float",
+            "Bool",
+            "Text",
+            "RichText",
+            "Date",
+            "Time",
+            "Duration",
+            "Identifier",
+            "Actor",
+            "Json",
+            "Bytes",
+            "File",
+            "Priority",
+            "Option<Text>",
+            "Option<Time>",
+            "Option<Option<Text>>",
+            "List<Text>",
+            "Set<Text>",
+            "Map<Text>",
+            "List<Priority>",
+        ] {
+            let parsed = parse_ty(ty, &meta.app).unwrap_or_else(|why| panic!("{ty}: {why}"));
+            if !crate::runtime::platform::form_asks(&meta, ty) {
+                continue;
+            }
+            asked.push(ty);
+            let field = crate::surface::field_type_of_type(
+                &meta,
+                ty,
+                &mut tilo_actions::surface::TypeSet::default(),
+            );
+            assert!(
+                tilo_actions::remote::press_arguments::carries(&field)
+                    || parsed == crate::runtime::meta::Ty::Actor,
+                "a form asks for {ty} ({field:?}), which no press carries"
+            );
+        }
+        assert!(
+            asked.contains(&"Time") && asked.contains(&"Priority"),
+            "{asked:?}"
+        );
+    }
 }

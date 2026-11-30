@@ -609,6 +609,17 @@ impl ViewInstance {
         }
     }
 
+    /// The action reference the event `event` of the node `key` applies, with the arguments it
+    /// reads from view state read as that state is now ([`Self::event_action`]): what a press of
+    /// it now would run, but for a value the event itself carries. `None` where reading one
+    /// fails.
+    #[must_use]
+    pub fn event_action_now(&self, key: &str, event: &str) -> Option<ActionRef> {
+        let mut aref = self.event_action(key, event)?;
+        self.read_states(&mut aref).ok()?;
+        Some(aref)
+    }
+
     /// Fire the event `event` of the node with `key`, carrying `value`: the action reference
     /// takes it where it holds the event's value (`open(x)` on `select(x)`).
     ///

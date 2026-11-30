@@ -120,22 +120,35 @@ pub(super) struct Presses {
 }
 
 impl Presses {
-    /// Keep `act`, the call the person's device signed for the press `press`, which the
-    /// compositor attested: the calls the press makes carry it ([`Self::signed_for`]). A signed
-    /// call for another invocation than the press is no proof of it, and kept for nothing.
+    /// Keep `act`, the call the person's device signed for the press `press` makes, which the
+    /// compositor attested: the calls the press makes carry it ([`Self::signed_for`]). The act
+    /// proves the press only where it signs that very call: the press's invocation, made in the
+    /// app, for the call its control makes as the person saw it, filled with the texts its
+    /// fields showed ([`tilo_actions::remote::SignedCall::pressed`]). Any other is kept for
+    /// nothing, and what the press makes is the app's.
     pub(super) fn keep_signed(
         &self,
-        press: tilo_actions::InvocationId,
+        press: &tilo_actions::remote::InvokeRequest,
         act: tilo_actions::remote::SignedCall,
     ) {
-        if act.signed.statement().invocation != press || act.signed.pressed_in().is_none() {
+        let makes = act.pressed().is_some_and(|(call, texts)| {
+            call.makes(&texts, &press.target.address, &press.argument)
+        });
+        if act.signed.statement().invocation != press.invocation
+            || act.signed.pressed_in().is_none()
+            || !makes
+        {
+            tracing::warn!(
+                press = %press.invocation.0,
+                "the act signed for a press is for another call: the press proves nothing"
+            );
             return;
         }
         let now = tilo_clock::unix_now_ns();
         let mut signed = self.signed.lock_recover();
         // A press past its freshness proves nothing to whoever decides its calls.
         signed.retain(|_, act| act.signed.statement().fresh_at(now));
-        signed.insert(press, Arc::new(act));
+        signed.insert(press.invocation, Arc::new(act));
     }
 
     /// The call the person's device signed for the press `press` attested here, while it is kept.
@@ -542,6 +555,111 @@ mod tests {
         assert!(
             !presses.take(Some(7), Some(12)).await,
             "a serial the compositor did not issue to it proves nothing"
+        );
+    }
+
+    /// A press of the person's at a window proves the calls it makes with the act their device
+    /// signed for it only where that act's call, filled with the texts its fields showed, is the
+    /// call the press makes: an act for another action, another text, or one that names no call
+    /// proves nothing, and what that press makes is the app's own.
+    #[test]
+    fn a_press_at_a_window_proves_only_the_call_its_act_was_signed_for() {
+        use tilo_actions::field_type::FieldType;
+        use tilo_actions::remote::press_arguments::{PressArguments, PressSlot};
+        use tilo_actions::remote::{InvokeArgument, InvokeRequest, RemoteActionTarget};
+        let root = ed25519_dalek::SigningKey::from_bytes(&[3; 32]);
+        let key = ed25519_dalek::SigningKey::from_bytes(&[4; 32]);
+        let cert = tilo_peer_state::fixture::member_cert_with(&root, &key, "Ada's laptop", 0, None);
+        let app = "so.tilo.passwords";
+        let add = tilo_actions::ActionAddress::new("tl:so.tilo.passwords", "new item");
+        let lock = tilo_actions::ActionAddress::new("tl:so.tilo.passwords", "lock");
+        let template = PressArguments {
+            address: add.clone(),
+            slots: vec![(
+                "title".to_owned(),
+                PressSlot::Field {
+                    key: "form~title".to_owned(),
+                    ty: FieldType::Text,
+                },
+            )],
+        };
+        let typed = |title: &str| {
+            InvokeArgument::Json(serde_json::Map::from_iter([(
+                "title".to_owned(),
+                serde_json::json!(title),
+            )]))
+        };
+        let act_for = |press: Option<&PressArguments>, title: &str| {
+            let mut act = serde_json::Map::from_iter([("form".to_owned(), serde_json::json!(1))]);
+            if let Some(press) = press {
+                act.insert("press".to_owned(), serde_json::to_value(press).unwrap());
+                act.insert("texts".to_owned(), serde_json::json!({"form~title": title}));
+            }
+            tilo_server_protocol::invocation::sign_act_now(
+                ("2b9e1f4c-0000-4000-8000-000000000001", app),
+                act,
+                &cert,
+                &key,
+                tilo_clock::unix_now_ns(),
+            )
+            .expect("the device signs its person's press")
+        };
+        let press_of = |act: &tilo_actions::remote::SignedCall,
+                        address: &tilo_actions::ActionAddress,
+                        argument: InvokeArgument| InvokeRequest {
+            asks: false,
+            invocation: act.signed.statement().invocation,
+            target: RemoteActionTarget {
+                provider: tilo_actions::remote::OWN_PROVIDER.to_owned(),
+                address: address.clone(),
+            },
+            argument,
+            context: None,
+            confirmation: None,
+            revision: None,
+            on_behalf_of: None,
+            wait_ms: None,
+            appearance: None,
+            signed: Some(Box::new(act.signed.clone())),
+        };
+        let kept = |presses: &Presses, act: &tilo_actions::remote::SignedCall| {
+            presses
+                .signed_for(act.signed.statement().invocation)
+                .is_some_and(|kept| kept.signed.signature() == act.signed.signature())
+        };
+        let presses = Presses::default();
+        let act = act_for(Some(&template), "Branch mail");
+        presses.keep_signed(&press_of(&act, &add, typed("Branch mail")), act.clone());
+        assert!(
+            kept(&presses, &act),
+            "the act whose call, filled with what its field showed, is the press's proves it"
+        );
+        let other_text = act_for(Some(&template), "Branch mail");
+        presses.keep_signed(
+            &press_of(&other_text, &add, typed("Bank")),
+            other_text.clone(),
+        );
+        assert!(
+            !kept(&presses, &other_text),
+            "a press that makes the call with words its field never showed proves nothing"
+        );
+        let elsewhere = act_for(Some(&template), "Branch mail");
+        presses.keep_signed(
+            &press_of(&elsewhere, &lock, typed("Branch mail")),
+            elsewhere.clone(),
+        );
+        assert!(
+            !kept(&presses, &elsewhere),
+            "an act signed for another action than the press runs proves nothing"
+        );
+        let unnamed = act_for(None, "Branch mail");
+        presses.keep_signed(
+            &press_of(&unnamed, &add, typed("Branch mail")),
+            unnamed.clone(),
+        );
+        assert!(
+            !kept(&presses, &unnamed),
+            "an act that names no call proves nothing"
         );
     }
 

@@ -174,6 +174,14 @@ impl PressLine {
         address: &ActionAddress,
         argument: InvokeArgument,
     ) {
+        // The act the person's device signed for the press, when it signed one: the dispatch
+        // keeps it with the press where it signs the call the press makes, and each call the
+        // press makes carries it there as the proof that the person pressed.
+        let act = self
+            .store
+            .serving_signed()
+            .filter(|_| self.signed_by_the_person())
+            .filter(|act| act.signed.statement().invocation == invocation);
         let request = InvokeRequest {
             asks: false,
             invocation,
@@ -182,7 +190,10 @@ impl PressLine {
                 address: address.clone(),
             },
             argument,
-            context: None,
+            context: act.as_ref().map(|act| tilo_actions::ActionContext {
+                signed: Some(act.clone()),
+                ..tilo_actions::ActionContext::default()
+            }),
             // A press says nothing of a yes: where its action asks, the dispatch keeps it as its
             // asked record, which only the person's answer on the system's confirm view approves.
             confirmation: None,
@@ -190,15 +201,7 @@ impl PressLine {
             on_behalf_of: None,
             wait_ms: None,
             appearance: None,
-            // The call the person's device signed for the press, when it signed one: the
-            // dispatch keeps it with the press, and each call the press makes carries it there
-            // as the proof that the person pressed.
-            signed: self
-                .store
-                .serving_signed()
-                .filter(|_| self.signed_by_the_person())
-                .map(|call| Box::new(call.signed))
-                .filter(|press| press.statement().invocation == invocation),
+            signed: act.map(|act| Box::new(act.signed)),
         };
         let message = RemoteActionMessage::Invoke(request);
         let press = self.presses.borrow().serial(invocation);

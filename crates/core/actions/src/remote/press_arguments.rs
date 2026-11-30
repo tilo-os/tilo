@@ -93,6 +93,66 @@ impl PressArguments {
     pub fn call(&self, texts: &BTreeMap<String, String>) -> Result<String, PressFillError> {
         Ok(press_call(&self.address, &self.fill(texts)?))
     }
+
+    /// The press of a call whose arguments were all given before it was pressed (a command the
+    /// palette runs with what the person picked there): each argument fixed. `None` for an
+    /// argument that names no parameters, which no press carries.
+    #[must_use]
+    pub fn given(address: ActionAddress, argument: &InvokeArgument) -> Option<Self> {
+        let slots = match argument {
+            InvokeArgument::None => Vec::new(),
+            InvokeArgument::Json(arguments) => arguments
+                .iter()
+                .map(|(name, value)| (name.clone(), PressSlot::Fixed(value.clone())))
+                .collect(),
+            InvokeArgument::Text(_) => return None,
+        };
+        Some(Self { address, slots })
+    }
+
+    /// Whether this press, its fields showing `texts`, is the call of the action at `address`
+    /// given `argument`: the one call it admits.
+    #[must_use]
+    pub fn makes(
+        &self,
+        texts: &BTreeMap<String, String>,
+        address: &ActionAddress,
+        argument: &InvokeArgument,
+    ) -> bool {
+        let given = |argument: &InvokeArgument| match argument {
+            InvokeArgument::Json(arguments) if arguments.is_empty() => InvokeArgument::None,
+            other => other.clone(),
+        };
+        self.fill(texts).is_ok_and(|filled| {
+            press_call(&self.address, &given(&filled)) == press_call(address, &given(argument))
+        })
+    }
+}
+
+/// Whether a press carries a field of type `ty`: one whose text a person sees and the press signs
+/// ([`PressArguments::fill`] reads it). A secret is never signed, a person is picked rather than
+/// typed, and a structured value is no single text.
+#[must_use]
+pub fn carries(ty: &FieldType) -> bool {
+    let ty = match ty {
+        FieldType::Option(inner) => &**inner,
+        ty => ty,
+    };
+    matches!(
+        ty,
+        FieldType::Text
+            | FieldType::RichText
+            | FieldType::Any
+            | FieldType::Identifier
+            | FieldType::Resource(_)
+            | FieldType::Named(_)
+            | FieldType::Bool
+            | FieldType::Int
+            | FieldType::Float
+            | FieldType::Date
+            | FieldType::Time
+            | FieldType::Duration
+    )
 }
 
 /// `text`, typed into the field `key` of type `ty`, as the value it stands for. Read the same
@@ -104,6 +164,9 @@ fn read(key: &str, ty: &FieldType, text: &str) -> Result<serde_json::Value, Pres
         key: key.to_owned(),
         expected,
     };
+    if !carries(ty) {
+        return Err(PressFillError::Unsigned(key.to_owned()));
+    }
     let (ty, optional) = match ty {
         FieldType::Option(inner) => (&**inner, true),
         ty => (ty, false),
@@ -120,9 +183,24 @@ fn read(key: &str, ty: &FieldType, text: &str) -> Result<serde_json::Value, Pres
     Ok(match ty {
         // Text is kept as typed, its spaces too.
         FieldType::Text | FieldType::RichText => Value::String(text.to_owned()),
-        FieldType::Any | FieldType::Identifier | FieldType::Resource(_) => {
+        // A case of a plain enum is chosen by its name: what a choice's option is.
+        FieldType::Any | FieldType::Identifier | FieldType::Named(_) => {
             Value::String(trimmed.to_owned())
         }
+        // A record of a tilolang app's is given as the reference the app publishes it under; a
+        // resource of any other kind by its id.
+        FieldType::Resource(kind) => match kind
+            .strip_prefix("tl.")
+            .and_then(|kind| kind.rsplit_once('.'))
+        {
+            Some((app, _)) => serde_json::json!({
+                "app": app,
+                "kind": kind,
+                "id": trimmed,
+                "label": "",
+            }),
+            None => Value::String(trimmed.to_owned()),
+        },
         FieldType::Bool => Value::Bool(trimmed == "true"),
         FieldType::Int => trimmed
             .parse::<i64>()
@@ -150,18 +228,7 @@ fn read(key: &str, ty: &FieldType, text: &str) -> Result<serde_json::Value, Pres
             .parse::<u64>()
             .map(Value::from)
             .map_err(|_| unread("a number of seconds"))?,
-        FieldType::Secret
-        | FieldType::Actor
-        | FieldType::Named(_)
-        | FieldType::Json
-        | FieldType::Option(_)
-        | FieldType::List(_)
-        | FieldType::Set(_)
-        | FieldType::Collection(_)
-        | FieldType::Map(_)
-        | FieldType::Union(_)
-        | FieldType::Reactions
-        | FieldType::Outbox(_) => return Err(PressFillError::Unsigned(key.to_owned())),
+        _ => return Err(PressFillError::Unsigned(key.to_owned())),
     })
 }
 
@@ -274,6 +341,54 @@ mod tests {
             one(FieldType::Resource("note".to_owned()), " note-1 ").unwrap(),
             json!("note-1")
         );
+        assert_eq!(
+            one(
+                FieldType::Resource("tl.so.tilo.tasks.Place".to_owned()),
+                "place-2"
+            )
+            .unwrap(),
+            json!({"app": "so.tilo.tasks", "kind": "tl.so.tilo.tasks.Place", "id": "place-2", "label": ""}),
+            "a tilolang record is given as the reference its app publishes"
+        );
+        assert_eq!(
+            one(FieldType::Named("Priority".to_owned()), " high ").unwrap(),
+            json!("high"),
+            "a choice is the case it names"
+        );
+    }
+
+    /// A command given whole is the call of each argument it was given, and a press admits the
+    /// call it fills and no other.
+    #[test]
+    fn a_press_makes_the_call_it_fills_and_no_other() {
+        let address = ActionAddress::new("tl:so.tilo.tasks", "move");
+        let argument = InvokeArgument::Json(serde_json::Map::from_iter([(
+            "to".to_owned(),
+            json!("done"),
+        )]));
+        let press = PressArguments::given(address.clone(), &argument).unwrap();
+        assert!(press.makes(&texts(&[]), &address, &argument));
+        let other = InvokeArgument::Json(serde_json::Map::from_iter([(
+            "to".to_owned(),
+            json!("backlog"),
+        )]));
+        assert!(!press.makes(&texts(&[]), &address, &other));
+        assert!(!press.makes(
+            &texts(&[]),
+            &ActionAddress::new("tl:so.tilo.tasks", "delete"),
+            &argument
+        ));
+        let bare = PressArguments::given(address.clone(), &InvokeArgument::None).unwrap();
+        assert!(
+            bare.makes(&texts(&[]), &address, &InvokeArgument::Json(serde_json::Map::new())),
+            "no arguments and an empty set of them are one call"
+        );
+        assert!(PressArguments::given(address, &InvokeArgument::Text("x".to_owned())).is_none());
+        let typed = add_item();
+        let shown = texts(&[("title", "Branch mail")]);
+        let made = typed.fill(&shown).unwrap();
+        assert!(typed.makes(&shown, &typed.address, &made));
+        assert!(!typed.makes(&texts(&[("title", "Other")]), &typed.address, &made));
     }
 
     #[test]
@@ -337,7 +452,6 @@ mod tests {
         for ty in [
             FieldType::Secret,
             FieldType::Actor,
-            FieldType::Named("Tag".to_owned()),
             FieldType::Json,
             FieldType::List(Box::new(FieldType::Text)),
             FieldType::Set(Box::new(FieldType::Text)),

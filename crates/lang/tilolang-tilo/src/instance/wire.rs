@@ -39,7 +39,7 @@ pub struct Invoked {
     pub resource: String,
     pub key: Option<String>,
     pub action: String,
-    /// The one call a press of the control makes ([`super::press::call`]).
+    /// The call a press of the control makes, as JSON ([`super::press::call`]).
     pub press: Option<String>,
     /// The press fires the control's whole event, of which `action` is the first step.
     pub whole: bool,

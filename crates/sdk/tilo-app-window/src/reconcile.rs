@@ -1123,6 +1123,18 @@ impl Reconciler {
         self.navigation.clone()
     }
 
+    /// The text the control `key` shows now, where it holds one.
+    #[must_use]
+    pub fn shown_text(&self, key: &str) -> Option<String> {
+        self.texts.get(key).map(|state| state.with(Clone::clone))
+    }
+
+    /// Whether the switch `key` shows on now, where it holds one.
+    #[must_use]
+    pub fn shown_flag(&self, key: &str) -> Option<bool> {
+        self.flags.get(key).map(LocalState::get)
+    }
+
     pub fn set_text(&self, key: &str, text: &str) -> bool {
         if let Some(state) = self.texts.get(key)
             && state.with(|shown| shown != text)

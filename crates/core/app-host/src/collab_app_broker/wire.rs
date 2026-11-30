@@ -919,8 +919,20 @@ impl JoinedChannel {
             // press is attested here, and carried by the calls that continue it.
             let caller = match &request.message {
                 tilo_actions::remote::RemoteActionMessage::Invoke(invoke) if their_press => {
-                    if pressed && let Some(act) = tilo_actions::remote::SignedCall::of(invoke) {
-                        state.presses.keep_signed(invoke.invocation, act);
+                    // The act comes whole, its argument with it, as the call's context: kept
+                    // where it is the one the press's signature names.
+                    let act = invoke
+                        .context
+                        .as_ref()
+                        .and_then(|context| context.signed.as_deref())
+                        .filter(|act| {
+                            invoke
+                                .signed
+                                .as_deref()
+                                .is_some_and(|signed| signed.signature() == act.signed.signature())
+                        });
+                    if pressed && let Some(act) = act {
+                        state.presses.keep_signed(invoke, act.clone());
                     }
                     match invoke
                         .on_behalf_of
