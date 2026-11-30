@@ -144,7 +144,8 @@ pub enum ShareEffect {
     },
     /// Open one of this device's programs in a window shared with a workspace: answered with the
     /// window once it shows
-    #[effect(kind = "undoable", label = "session-window-share-open")]
+    // Outside: it starts a program on this device, which no Undo stops.
+    #[effect(kind = "outside", label = "session-window-share-open")]
     Open {
         /// The program, by the id this device lists it under
         #[param("The program, by the id this device lists it under")]
@@ -154,7 +155,8 @@ pub enum ShareEffect {
         workspace: String,
     },
     /// Close a window opened from another device: its share ends with it
-    #[effect(kind = "undoable", label = "session-window-share-close")]
+    // Outside: it ends the program's window, which no Undo brings back.
+    #[effect(kind = "outside", label = "session-window-share-close")]
     Close {
         /// The tab this device shows the window in
         #[param("The tab this device shows the window in")]
