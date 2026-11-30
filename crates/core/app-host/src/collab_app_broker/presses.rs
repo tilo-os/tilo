@@ -268,14 +268,20 @@ impl Presses {
             {
                 return Looked::Answered(found);
             }
-            // The compositor attested a later press in this window: its serials are ordered, so
-            // this one will never come.
-            if self
+            let newest = self
                 .newest
                 .lock()
-                .is_ok_and(|newest| newest.get(&window).is_some_and(|newest| *newest > serial))
-            {
+                .ok()
+                .and_then(|newest| newest.get(&window).copied());
+            // The compositor attested a later press in this window: its serials are ordered, so
+            // this one will never come.
+            if newest.is_some_and(|newest| newest > serial) {
                 return Looked::PressedPast;
+            }
+            // The compositor attested this very press, and it has grown too old since: it proves
+            // nothing now, and waiting would hold the call open until the next press.
+            if newest == Some(serial) {
+                return Looked::NotThere;
             }
             tokio::select! {
                 () = attested => {}
@@ -670,6 +676,36 @@ mod tests {
             "the window went away and proves nothing"
         );
         departing.await.expect("the window goes");
+    }
+
+    /// A call names the window's newest press after it grew too old (a control the person
+    /// reached without pressing again, as an accessibility action does): it proves nothing, and
+    /// the call is decided at once rather than held until the next press.
+    #[tokio::test]
+    async fn a_press_that_grew_old_is_not_waited_for() {
+        let presses = Presses::default();
+        let old = tilo_clock::now()
+            .checked_sub(MAX_PRESS_AGE)
+            .and_then(|at| at.checked_sub(Duration::from_millis(1)))
+            .expect("the test's clock is past its press window");
+        presses.note(7, 40, None, tilo_clock::now());
+        assert!(
+            presses.take(Some(7), Some(40)).await,
+            "fresh, it proves its call"
+        );
+        // The same press, kept past its age, as the clock moves on.
+        if let Ok(mut seen) = presses.seen.lock() {
+            for press in seen.iter_mut() {
+                press.at = old;
+            }
+        }
+        let taken = tokio::time::timeout(
+            Duration::from_secs(5),
+            presses.taken(Some(7), Some(40), None),
+        )
+        .await
+        .expect("the call is decided at once");
+        assert!(taken.is_none(), "an old press proves nothing: {taken:?}");
     }
 
     /// A call names a serial the compositor never attested. Once the compositor attests a later
