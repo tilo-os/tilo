@@ -3,8 +3,8 @@
 //! composition is rendered as the HTML the page is sent (`Page::render`), and what changed since
 //! the page last answered is sent as patches onto the elements it holds (`Page::patch`).
 
+use crate::change_marks::TestApp;
 use base64::Engine as _;
-use tilo_app_test_host::TestApp;
 use tilolang_process::window::app::TlApp;
 use ui::a11y::Role;
 use ui::composition::page::{Page, PageAction, Patch};

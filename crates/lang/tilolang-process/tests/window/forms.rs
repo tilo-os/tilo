@@ -7,8 +7,8 @@
 //! With `TILO_FORMS_SHOTS=<dir>` the test `shots` writes the open form at desktop and phone
 //! sizes, light and dark.
 
+use crate::change_marks::TestApp;
 use crate::change_marks::{at_rest as settle, right_click};
-use tilo_app_test_host::TestApp;
 use tilolang_process::window::app::TlApp;
 
 const DESKTOP: (u32, u32) = (1280, 800);

@@ -196,6 +196,14 @@ impl LaunchArgs {
         self
     }
 
+    /// These arguments naming the app's option `option` with `value` too, as `--option value`
+    /// does: what a host or a test launches with.
+    #[must_use]
+    pub fn with_option(mut self, option: &str, value: impl Into<String>) -> Self {
+        self.values.push((option.to_owned(), value.into()));
+        self
+    }
+
     /// Value supplied for an app-specific option allow-listed by the launch specification.
     pub fn value(&self, option: &str) -> Option<&str> {
         self.values
@@ -354,6 +362,37 @@ impl LaunchSpec {
     #[cfg(feature = "host")]
     pub fn build_window(&self, args: &LaunchArgs) -> Result<crate::App, LaunchError> {
         window_join::build_window(self, args)
+    }
+
+    /// The display-less window a capture (`--shots`) or a `--data-dir` launch draws, on the same
+    /// prepared profile the native runner uses, its capture scenario staged when it names one:
+    /// returned rather than drawn or closed, for a tool or a test that drives the window.
+    ///
+    /// # Errors
+    /// The app could not be prepared or mounted, or its scenario did not stage.
+    #[cfg(feature = "host")]
+    pub fn build_displayless_window(&self, args: &LaunchArgs) -> Result<Driver, LaunchError> {
+        validate_spec_args(args, self)?;
+        let prepare = self
+            .component_host
+            .ok_or(LaunchError::MissingComponentHost)?;
+        let prepared = prepare(self.definition, args)?;
+        let component =
+            self.prepare_component(args, prepared.context, prepared.target, prepared.restore)?;
+        let viewport = args.viewport.unwrap_or_else(|| (self.shot_viewport)(args));
+        let mut driver = Driver::from_component(component, viewport, prepared.runner_inputs)?;
+        // A capture or a drive stages the scenario it names; a `--data-dir` window opens on what
+        // the profile holds and stages none.
+        let staged =
+            args.shots.is_some() || args.responsive_matrix.is_some() || args.headless.is_some();
+        if staged
+            && let Some(stage) = self.component_capture_scenario
+            && let Err(source) = stage(&mut driver, args)
+        {
+            driver.close_components();
+            return Err(source);
+        }
+        Ok(driver)
     }
 
     /// The live window `args` launch, built again after it gave its place to join the workspace

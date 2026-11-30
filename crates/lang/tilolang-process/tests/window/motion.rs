@@ -18,7 +18,7 @@
 )]
 
 use crate::change_marks::Driven;
-use tilo_app_test_host::TestApp;
+use crate::change_marks::TestApp;
 use tilolang_process::window::app::TlApp;
 use ui::headless::InspectionNode;
 use ui::time::testing::with_monotonic_time;
@@ -678,16 +678,6 @@ pub(crate) trait Framed: Driven {
     /// The boundaries the window's views have rendered since the window opened: a mark's frames
     /// render none of them again.
     fn renders(&mut self) -> u64;
-}
-
-impl Driven for TestApp<TlApp> {
-    fn harness(&mut self) -> &mut ui::headless::Driver {
-        TestApp::harness(self)
-    }
-
-    fn settle(&mut self) {
-        settle(self);
-    }
 }
 
 /// The box of the opened task's done toggle: the change mark a person sees fill.

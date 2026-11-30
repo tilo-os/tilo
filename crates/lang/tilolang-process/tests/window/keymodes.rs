@@ -2,8 +2,8 @@
 //! keyboard, exactly as a click does, so a mode switch is as reachable as pressing its button.
 //! Only the controls the view draws now answer.
 
+use crate::change_marks::TestApp;
 use crate::change_marks::at_rest as settle;
-use tilo_app_test_host::TestApp;
 use tilolang_process::window::app::TlApp;
 
 const DESKTOP: (u32, u32) = (1280, 800);

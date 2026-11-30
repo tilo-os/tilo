@@ -1,6 +1,10 @@
 //! What tests of change marks read of a window: the marks it shows, their pixels, and the
 //! api the run goes through.
 
+use std::marker::PhantomData;
+
+use tilolang_process::window::app::TlApp;
+use ui::headless::Driver;
 use ui::tilo_actions::{ActionContext, ActionInvoker};
 
 pub(crate) const RUN: &str = "issue-7@8000000000000001";
@@ -40,15 +44,122 @@ pub(crate) fn at_rest(app: &mut impl Driven) {
     captured(app, 8);
 }
 
+/// A window the installed package's app runs, in a display-less driver: the window `--shots`,
+/// `--headless-drive` and `--data-dir` open.
+pub(crate) struct TestApp<A> {
+    /// The display-less driver the window is drawn in.
+    driver: Box<Driver>,
+    /// While held, every motion reads arrived: what a capture photographs is the window at rest.
+    _settled: Option<ui::motion::testing::Settled>,
+    _app: PhantomData<fn() -> A>,
+}
+
+impl<A> TestApp<A> {
+    /// The window `--shots --scenario` draws: the package installed in this process's app on a
+    /// fresh profile, the scenario staged, at `viewport`, at rest.
+    pub(crate) fn capture_at(scenario: Option<&str>, viewport: (u32, u32)) -> Result<Self, String> {
+        let settled = ui::motion::testing::settled();
+        Self::open(None, Some(settled), scenario, viewport, false)
+    }
+
+    /// The window `--headless-drive --scenario` drives: the same fixtures staged as a capture's,
+    /// in a window that moves as a person drives it, at `viewport`.
+    pub(crate) fn drive_at(scenario: &str, viewport: (u32, u32)) -> Result<Self, String> {
+        Self::open(None, None, Some(scenario), viewport, true)
+    }
+
+    /// The window `--data-dir` opens: the app on `directory`, with the records an earlier window
+    /// of it left there.
+    pub(crate) fn open_data_dir(directory: &std::path::Path) -> Result<Self, String> {
+        Self::open(Some(directory), None, None, (1280, 800), false)
+    }
+
+    /// The window the installed package's app draws on the profile `data_dir` names (a fresh
+    /// capture profile when it names none), with `scenario` staged when one is named: the launch
+    /// the native runner takes, without a window on screen. `driven` is a window a person drives,
+    /// as `--headless-drive` opens one, rather than a capture at rest.
+    fn open(
+        data_dir: Option<&std::path::Path>,
+        settled: Option<ui::motion::testing::Settled>,
+        scenario: Option<&str>,
+        viewport: (u32, u32),
+        driven: bool,
+    ) -> Result<Self, String> {
+        // The runner answers the calls a window makes of a provider in this process; a window
+        // opened without it (a capture, a drive) needs that answered too.
+        ui::remote_actions::install_serve(tilo_action_calls::serve);
+        let spec = tilolang_process::window::launch_spec();
+        let mut args = ui::launch::LaunchArgs::component();
+        args.viewport = Some(viewport);
+        args.scenario = scenario.map(str::to_owned);
+        if let Some(directory) = data_dir {
+            args = args.with_option("--data-dir", directory.to_string_lossy());
+        } else if driven {
+            // A drive stages its scenario on a profile of its own and plays its motion, as
+            // `--headless-drive` does.
+            args.headless = Some(ui::headless::Spec::default());
+        } else {
+            // A capture stages its scenario on a profile of its own, as `--shots` does.
+            args.shots = Some(std::path::PathBuf::new());
+        }
+        let window = spec
+            .build_displayless_window(&args)
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            driver: Box::new(window),
+            _settled: settled,
+            _app: PhantomData,
+        })
+    }
+
+    /// The display-less driver the window is drawn in.
+    pub(crate) fn harness(&mut self) -> &mut Driver {
+        &mut self.driver
+    }
+
+    /// Its frames until the host owes nothing and the window drew what its instance sent.
+    pub(crate) fn settle(&mut self) {
+        for _ in 0..3 {
+            self.driver.relayout();
+            self.driver.persist_tick();
+            self.driver.relayout();
+            self.driver.idle();
+        }
+    }
+
+    /// The frames the window asks for at rest, as a live window runs them.
+    pub(crate) fn idle(&mut self) {
+        self.driver.idle();
+    }
+
+    /// The frame the window draws when something asks for one, and one drawn now when none did.
+    pub(crate) fn frame(&mut self) {
+        if !self.frame_if_owed() {
+            self.driver.relayout();
+        }
+    }
+
+    /// The frame the window draws when something asks for one, and none when nothing does.
+    pub(crate) fn frame_if_owed(&mut self) -> bool {
+        self.driver.poll_frame().unwrap_or(false)
+    }
+}
+
+impl<A> Driven for TestApp<A> {
+    fn harness(&mut self) -> &mut Driver {
+        &mut self.driver
+    }
+
+    fn settle(&mut self) {
+        TestApp::settle(self);
+    }
+}
+
 /// The package `name` installed and its scenario `scenario` staged at `viewport`, at rest.
-pub(crate) fn staged(
-    name: &str,
-    scenario: &str,
-    viewport: (u32, u32),
-) -> tilo_app_test_host::TestApp<tilolang_process::window::app::TlApp> {
+pub(crate) fn staged(name: &str, scenario: &str, viewport: (u32, u32)) -> TestApp<TlApp> {
     crate::support::installed(name);
-    let mut app = tilo_app_test_host::TestApp::capture_at(Some(scenario), viewport)
-        .expect("the scenario stages");
+    let mut app =
+        TestApp::<TlApp>::capture_at(Some(scenario), viewport).expect("the scenario stages");
     at_rest(&mut app);
     app
 }

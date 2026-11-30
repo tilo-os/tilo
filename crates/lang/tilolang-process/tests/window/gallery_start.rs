@@ -7,7 +7,7 @@
 use std::path::Path;
 use std::process::Command;
 
-use tilo_app_test_host::TestApp;
+use crate::change_marks::TestApp;
 use tilo_test_env::SpawnUnderEnvLock;
 use tilolang_process::window::app::TlApp;
 use ui::tilo_resource::profiling::observe;

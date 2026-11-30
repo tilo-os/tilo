@@ -3,8 +3,8 @@
 //! Both are the window's detail level, in the app's plain window with no session
 //! (`tilolang dev`'s) — the same one path a session's window takes.
 
+use crate::change_marks::TestApp;
 use crate::change_marks::at_rest as settle;
-use tilo_app_test_host::TestApp;
 use tilolang_process::window::app::TlApp;
 
 const DESKTOP: (u32, u32) = (1280, 800);

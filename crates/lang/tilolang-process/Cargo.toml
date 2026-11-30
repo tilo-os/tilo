@@ -243,14 +243,15 @@ tilo-workspace-search = { path = "../../core/workspace-search" }
 tilo-workspace-records = { path = "../../core/workspace-records" }
 # The native app's data home a test grants the host, as the session does.
 tempfile.workspace = true
+# What answers a window's calls to a provider in this process, as the runner installs it: a
+# window these tests open without the runner has the providers it serves answered.
+tilo-action-calls = { path = "../../core/action-calls", features = ["answer-reads"] }
 # The replies the test's broker awaits from the instance's action directory.
 tokio = { workspace = true, features = ["sync"] }
 # An app's windows as the framework runs them, in the headless frame harness. The window tests
 # drive them embedded in a host's scene (`ui::app::EmbeddedApp`, `drive_live_embedded`, the
 # window controls), which only the desktop toolkit has; the process itself links none of it.
 ui = { package = "tilo-app", path = "../../sdk/tilo-app", default-features = false, features = ["test-support", "native"] }
-# The headless test host the tests open the app in, as a person's device hosts it.
-tilo-app-test-host = { path = "../../sdk/tilo-app-test-host" }
 # Mail's engine, and the stand-in IMAP and SMTP servers Mail's windows run against.
 mail-engine = { path = "../../integrations/mail-engine", features = ["test-support"] }
 tilo-account-probe = { path = "../../integrations/account-probe", features = ["test-support"] }
