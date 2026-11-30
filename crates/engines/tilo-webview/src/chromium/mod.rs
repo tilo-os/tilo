@@ -38,6 +38,7 @@ use super::{
 };
 use menus::{MENU_ROWS, decode_context_items, decode_extension_menu};
 use serde_json::{Value, json};
+use tilo_actions::remote::MAX_REMOTE_WAIT_MS;
 use tilo_lock::MutexRecover as _;
 
 /// How long the engine holds a page's departure for an answer: the longest it
@@ -424,11 +425,15 @@ struct Shared {
     remote: Option<Arc<shared::Outbox>>,
 }
 
-/// How long a page ask waits for its tab's first document: about what Chromium needs to make a
-/// tab and finish the page's first load. One still waiting then is answered as the page that has
-/// not shown, never left waiting for good.
+/// How long a page ask waits for its tab's first document: half of the longest a caller holds a
+/// waiting answer for ([`tilo_actions::remote::MAX_REMOTE_WAIT`]), the other half being the
+/// call's way in — the app's turn, its window's next frame — and its answer's way back. One
+/// still waiting then is answered as the page that has not shown, never left waiting for good. A
+/// hold as long as the caller's own wait is never delivered to it: the caller stops waiting
+/// first and is answered the invocation's admission receipt, as though nothing were on its way.
+const HELD_PAGE_WAIT_AT_PACE: Duration = Duration::from_millis(MAX_REMOTE_WAIT_MS as u64 / 2);
 #[cfg(not(test))]
-const HELD_PAGE_WAIT: Duration = Duration::from_secs(10);
+const HELD_PAGE_WAIT: Duration = HELD_PAGE_WAIT_AT_PACE;
 #[cfg(test)]
 const HELD_PAGE_WAIT: Duration = Duration::from_millis(300);
 

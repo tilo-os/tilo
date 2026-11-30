@@ -3158,3 +3158,67 @@ tilo_test_env::scenario! {
         });
     }
 }
+
+/// A page ask is answered inside the wait its caller holds an answer for: the tab's first
+/// document is waited for at most [`HELD_PAGE_WAIT_AT_PACE`], and the rest of the caller's wait
+/// is the call's way to the tab and the answer's way back. A hold as long as that wait is never
+/// delivered: the caller stops waiting first and is answered the invocation's admission receipt,
+/// never the page or the refusal that says it has not shown.
+#[test]
+fn a_held_page_ask_is_answered_before_a_callers_wait_ends() {
+    let caller_holds = tilo_actions::remote::MAX_REMOTE_WAIT;
+    assert!(
+        HELD_PAGE_WAIT_AT_PACE * 2 <= caller_holds,
+        "a page ask held for {HELD_PAGE_WAIT_AT_PACE:?} cannot answer a caller that holds an \
+         answer for {caller_holds:?} and still gets both legs of the call back"
+    );
+}
+
+tilo_test_env::scenario! {
+    #[cfg(unix)]
+    fn a_page_read_that_waits_for_its_document_answers_the_page;
+
+    phase a_page_read_that_waits_for_its_document_answers_the_page;
+    {
+        use crate::PageRequest;
+        // A read asked a moment after a navigation: the tab has no document yet, and the one it
+        // is making — and the answer the read asked of it — arrive after the read was asked.
+        let mut packets = Vec::new();
+        for event in [
+            json!({"event":"uri","tab":1,"url":"http://127.0.0.1:9/links.html"}),
+            json!({"event":"page_result","tab":1,"request_id":1,"ok":true,
+                "url":"http://127.0.0.1:9/links.html","message":"Read","navigated":false,
+                "loading":false,"outline":"First section\nSecond section"}),
+        ] {
+            protocol::write_json(&mut packets, &event).unwrap();
+        }
+        let (dir, host) = shared_fixture(&packets);
+        let profile = dir.path().join("profile");
+        let engine = ChromiumEngine::with_host(&host, &profile).unwrap();
+        engine.send(WebViewCommand::Page {
+            request_id: 1,
+            actor: None,
+            request: PageRequest::Outline {
+                from: None,
+                frame: None,
+            },
+        });
+        assert!(
+            !engine
+                .drain_events()
+                .iter()
+                .any(|event| matches!(event, WebViewEvent::PageResult { .. })),
+            "the read waits for the document rather than being answered a page that shows nothing"
+        );
+        std::fs::write(profile.join("emit"), "1").unwrap();
+        tilo_test_env::wait_until("the read to answer the page", || {
+            engine.drain_events().into_iter().any(|event| {
+                matches!(
+                    event,
+                    WebViewEvent::PageResult { request_id: 1, result: Ok(reply) }
+                        if reply.outline.as_deref().is_some_and(|outline| outline.contains("First section"))
+                )
+            })
+        });
+    }
+}
