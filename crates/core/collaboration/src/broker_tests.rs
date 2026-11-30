@@ -3280,6 +3280,104 @@ fn store_commands_are_answered_without_waiting_for_each_other() {
     thread.join().unwrap();
 }
 
+/// A route joining asks for its channel's keys beside the shovel's loop: a store command asked
+/// while that round is out goes out and is answered, and the route learns its keys when they
+/// answer.
+#[cfg(unix)]
+#[test]
+fn a_store_command_goes_out_while_a_joins_channel_keys_are_fetched() {
+    use std::sync::mpsc::channel;
+    // The workspace seals its records, so each route asks for its channel's keys.
+    let captures = Arc::new(std::sync::Mutex::new(Captures {
+        record_sealed: true,
+        ..Captures::default()
+    }));
+    let broker = FakeBroker {
+        captures: Arc::clone(&captures),
+        ..FakeBroker::default()
+    };
+    let (fd, _captures, thread) = stand_up_fake_broker(broker);
+    // The primary route's round answers at once; the round a record route's join starts holds
+    // until the test lets it answer.
+    let (reached, reached_rx) = channel::<()>();
+    let (release, held) = channel::<()>();
+    let held = std::sync::Mutex::new(held);
+    let asks = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let keys: super::EndpointChannelKeys = std::sync::Arc::new(move |_, _, _, known| {
+        if asks.fetch_add(1, std::sync::atomic::Ordering::AcqRel) > 0 {
+            let _ = reached.send(());
+            if let Ok(held) = held.lock() {
+                let _ = held.recv();
+            }
+        }
+        Ok(tilo_identity_client::wire::ChannelKeysReply {
+            access: tilo_identity_client::wire::KeyAccess::Waiting,
+            generation: known,
+            keys: None,
+        })
+    });
+    let workspace = Uuid::new_v4();
+    let mut manager = super::CollaborationManager::with_transport(Box::new(
+        super::CollaborationManager::spawn_sdk(
+            super::SdkConnectSource::Fd(fd),
+            Some(super::SdkJoinIdentity {
+                member_kind: "person",
+                signer: super::SdkDocumentSigner::Harness(Some(keys)),
+            }),
+        )
+        .expect("the fixture's transport"),
+    ));
+    assert!(manager.send(CollabRequest::Hello {
+        app_id: "so.tilo.held".to_owned(),
+        cluster_id: workspace,
+        record: None,
+        resource_type: None,
+        handle: crate::local_identity::own_name(),
+    }));
+    manager
+        .await_primary_route()
+        .expect("the fixture's primary route joins");
+    // A record's route joins: its key round holds at the test's word.
+    manager.join_route(
+        super::RouteSpec::document("so.tilo.held", workspace, "record-1"),
+        collab_types::document::ResourceType::new("tilo.held"),
+    );
+    tilo_test_env::recv("the record route's key round to be asked", &reached_rx);
+    // The store command asked meanwhile reaches the store while the round is out.
+    let command = serde_json::to_vec(&collab_types::store::wire::Command::RecordChanges {
+        record: None,
+        after: Vec::new(),
+        from: 0,
+    })
+    .unwrap();
+    assert!(
+        manager.send(CollabRequest::ResourceCommand {
+            request_id: 1,
+            command,
+        }),
+        "the fixture's connection takes the store command"
+    );
+    let deadline = crate::time::now() + Duration::from_millis(1500);
+    loop {
+        if manager.poll().iter().any(|event| {
+            matches!(
+                event,
+                CollabEvent::ResourceCommandResult { request_id: 1, .. }
+            )
+        }) {
+            break;
+        }
+        assert!(
+            crate::time::now() < deadline,
+            "the store answers while the joined route's keys are fetched"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let _ = release.send(());
+    drop(manager);
+    thread.join().unwrap();
+}
+
 /// A store command is a command to the workspace's store, and a document the app queued that
 /// waits for the app to take in its route's first read is no part of it: the app's thread is
 /// busy with the command while that read waits, so a command made to wait for the document is

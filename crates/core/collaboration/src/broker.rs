@@ -3162,19 +3162,21 @@ async fn drive_shovel(
                         // The owner holding changes for the route hears it
                         // opened.
                         inbound_tx.state.notify_events();
-                        if asks_channel_keys {
-                            // The route learns its keys (or that it waits)
-                            // before the content that waited for it is stored.
-                            if let Some(fetch) = key_fetch.take() {
-                                apply_fetched_keys(&routes, fetch.await, &inbound_tx);
-                            }
-                            let round = key_schedule.join_round();
-                            let mut signing = signer.lock().await;
-                            if let Some(fetch) =
-                                Box::pin(refresh_keys(&routes, &mut signing, &inbound_tx, &round)).await
-                            {
-                                apply_fetched_keys(&routes, fetch.await, &inbound_tx);
-                            }
+                        if asks_channel_keys
+                            && routes.get(&key).is_some_and(|route| {
+                                route
+                                    .encryption
+                                    .lock()
+                                    .is_ok_and(|keys| keys.asks_identity_service())
+                            })
+                        {
+                            // The route's keys are asked beside this loop, and the
+                            // route learns them (or that it waits) when the round
+                            // answers: a round still out is applied by the loop's
+                            // own arm, and this round follows it. What waited for
+                            // the join, and every other route's command — a store
+                            // command's answer among them — goes on meanwhile.
+                            let _ = key_signals.send(KeySignal::Changed(key.clone()));
                         }
                     }
                     Err(reason) => {
