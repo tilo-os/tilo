@@ -61,7 +61,7 @@ disk=$check/disk.qcow2
 [[ -s $disk && -s $check/image-digest ]] \
   || { echo "no installed dev disk in $check: the check needs os-dev-disk-$arch" >&2; exit 1; }
 [[ -x $tilo_vm ]] || { echo "no $tilo_vm: the check needs tilo-vm-binary-$arch" >&2; exit 1; }
-install -m 0755 -t /usr/local/bin "$tilo_vm" "${tilo_vm%/*}/tilo" "${tilo_vm%/*}/tilo-runtime"
+bash tools/ci/vm-host-programs.sh
 commit=${TILO_ACCEPTANCE_COMMIT:-$(git rev-parse HEAD)}
 echo "boxes from ${commit:0:12}'s dev image $(cat "$check/image-digest")"
 
@@ -83,6 +83,9 @@ chown "$run_user:" "/home/$run_user/.config/libvirt/qemu.conf"
 # tilo-vm keeps its run receipts under the tree's target/dev-runs, which the session user writes.
 mkdir -p target/dev-runs
 chown -R "$run_user:" "$work" "$out" target/dev-runs
+# The person's own session on this host, where adding a box as their device is confirmed
+# (tools/ci/vm-host-person.sh): what each `tilo-vm vm start` answers its asking card through.
+export TILO_HOST_CONTROL=/run/user/$uid/tilo-host-control.sock
 keep=$(env | sed -n 's/^\(TILO_[A-Z0-9_]*\|T_[A-Z0-9_]*\)=.*/\1/p' | paste -sd, -)
 as_user() { sudo -n -u "$run_user" -H --preserve-env="$keep" env "XDG_RUNTIME_DIR=/run/user/$uid" "PATH=$PATH" "$@"; }
 caps=$(as_user virsh --connect qemu:///session capabilities)

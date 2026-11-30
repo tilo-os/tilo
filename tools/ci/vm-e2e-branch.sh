@@ -37,7 +37,7 @@ disk=$check/disk.qcow2
   || { echo "no installed dev disk in $check: the check needs os-dev-disk-$arch" >&2; exit 1; }
 [[ -x $tilo_vm ]] || { echo "no $tilo_vm: the check needs tilo-vm-binary-$arch" >&2; exit 1; }
 commit=${TILO_ACCEPTANCE_COMMIT:-$(git rev-parse HEAD)}
-install -m 0755 -t /usr/local/bin "$tilo_vm" "${tilo_vm%/*}/tilo" "${tilo_vm%/*}/tilo-runtime"
+bash tools/ci/vm-host-programs.sh
 echo "branching a box of ${commit:0:12}'s dev image $(cat "$check/image-digest")"
 
 # The installed disk is never booted: box's disk is a qcow2 overlay of it the session user owns.
@@ -55,7 +55,10 @@ chown "$run_user:" "/home/$run_user/.config/libvirt/qemu.conf"
 mkdir -p target/dev-runs
 chown -R "$run_user:" "$work" "$reports" target
 
-as_user() { sudo -n -u "$run_user" -H env "XDG_RUNTIME_DIR=/run/user/$uid" "PATH=$PATH" "$@"; }
+# The person's own session on this host, where adding a box as their device is confirmed
+# (tools/ci/vm-host-person.sh): what each `tilo-vm vm start` answers its asking card through.
+export TILO_HOST_CONTROL=/run/user/$uid/tilo-host-control.sock
+as_user() { sudo -n -u "$run_user" -H env "XDG_RUNTIME_DIR=/run/user/$uid" "TILO_HOST_CONTROL=$TILO_HOST_CONTROL" "PATH=$PATH" "$@"; }
 caps=$(as_user virsh --connect qemu:///session capabilities)
 grep -q "<domain type='kvm'" <<<"$caps" || { echo "libvirt's session daemon offers no KVM domain" >&2; exit 1; }
 as_user bash tools/ci/vm-host-person.sh "$work/tilo-runtime.log"

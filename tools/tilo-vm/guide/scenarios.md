@@ -232,6 +232,17 @@ person's workspace and shares the window back to A, and B's window bar says it w
 A, with the way to close it. A closes it from here, then opens it again and closes it on B by
 B's own Close. A real OpenGL program does its own rendering on the device that runs it.
 
+### The person the boxes join
+
+`tilo-vm vm start` joins a box that is no device yet to the host's person with
+`tilo device add`, and adding a device is that person's to confirm on the asking card their
+own shell shows. On a workstation they press its yes themselves. The checks above, and
+`e2e-branch`, `e2e-agents`, `e2e-ws-branch` and `vm-acceptance`, make that person in the
+micro-VM as a workstation has one (`tools/ci/vm-host-person.sh`): the daemon, a login, and
+their shell, a headless `tilo-session` the daemon starts. While each `vm start` waits, the run
+presses the card's yes through that session's control socket (`TILO_HOST_CONTROL`), as a
+person presses it (`scripts/vm-acceptance/acceptance/vm.py`, `HostShell`).
+
 ## The console channel
 
 The installer and the greeter run under `cage`, straight from greetd, before

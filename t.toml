@@ -2519,7 +2519,7 @@ name = "vm-acceptance/{shard}"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/install-packages.sh tools/ci/packages/vm-acceptance.txt && bash tools/ci/vm-acceptance.sh"
-needs = ["os-dev-disk-x86_64", "tilo-vm-binary-x86_64"]
+needs = ["os-dev-disk-x86_64", "tilo-vm-binary-x86_64", "session-host", "font-seed"]
 env = { T_SHARDS = "{shard}" }
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
@@ -3015,7 +3015,7 @@ name = "vm-acceptance-cohort"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/install-packages.sh tools/ci/packages/vm-acceptance.txt && bash tools/ci/vm-acceptance.sh cohort"
-needs = ["os-dev-disk-x86_64", "tilo-vm-binary-x86_64", "vm-cohort-x86_64", "vm-cohort-verifier-x86_64"]
+needs = ["os-dev-disk-x86_64", "tilo-vm-binary-x86_64", "vm-cohort-x86_64", "vm-cohort-verifier-x86_64", "session-host", "font-seed"]
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/vm-acceptance/report/**"]
@@ -3090,7 +3090,7 @@ name = "e2e-branch"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/vm-e2e-branch.sh"
-needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64"]
+needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64", "session-host", "font-seed"]
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/e2e-branch/**"]
@@ -3109,7 +3109,7 @@ egress = { to = ["0.0.0.0/0", "::/0"] }
 # in each environment's shell, the person's answers on the sheet and their Stop
 # (scripts/vm-acceptance/acceptance/checks/agents_e2e.py).
 run = "bash tools/ci/install-packages.sh tools/ci/packages/vm-acceptance.txt && bash tools/ci/vm-acceptance.sh e2e-agents"
-needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64"]
+needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64", "session-host", "font-seed"]
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/e2e-agents/report/**"]
@@ -3129,7 +3129,7 @@ egress = { to = ["0.0.0.0/0", "::/0"] }
 # restarts; an agent in a branch's environment acts there alone
 # (scripts/vm-acceptance/acceptance/checks/ws_branch_e2e.py).
 run = "bash tools/ci/install-packages.sh tools/ci/packages/vm-acceptance.txt && bash tools/ci/vm-acceptance.sh e2e-ws-branch"
-needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64"]
+needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64", "session-host", "font-seed"]
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/e2e-ws-branch/report/**"]
@@ -3146,7 +3146,7 @@ name = "e2e-remote"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/e2e-remote.sh"
-needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64"]
+needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64", "session-host", "font-seed"]
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/e2e-remote/**"]
@@ -3163,7 +3163,7 @@ name = "e2e-remote-use"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/e2e-remote.sh remote-use"
-needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64"]
+needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64", "session-host", "font-seed"]
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/e2e-remote-use/**"]
@@ -3180,7 +3180,7 @@ name = "e2e-remote-programs"
 # dnf installs from Fedora's mirrors, which are no fixed host list.
 egress = { to = ["0.0.0.0/0", "::/0"] }
 run = "bash tools/ci/e2e-remote.sh remote-programs"
-needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64"]
+needs = ["os-dev-disk-lean-x86_64", "tilo-vm-binary-x86_64", "session-host", "font-seed"]
 requires = ["arch=x86_64", "/dev/kvm", "disk-100g"]
 isolation = "vm"
 outputs = ["/target/e2e-remote-programs/**"]

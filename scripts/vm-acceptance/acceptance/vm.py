@@ -9,11 +9,13 @@ here uses raw ssh or copies files into the VM.
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import os
 import shlex
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import NamedTuple
@@ -411,7 +413,79 @@ class TiloVm:
                       + (f' && mv -f {q}.acc-tmp {q}' if last else ''))
 
     def vm_cmd(self, *args: str, timeout: float = 900, check: bool = True) -> str:
-        return self.run("vm", *args, timeout=timeout, check=check, account=False)
+        # A VM that is no device yet joins the host's person as `tilo-vm vm start` boots it,
+        # which waits for their yes on the asking card of their own shell there.
+        host = HostShell.here(self.log) if args[:1] == ("start",) else None
+        if host is None:
+            return self.run("vm", *args, timeout=timeout, check=check, account=False)
+        with host.confirming_devices():
+            return self.run("vm", *args, timeout=timeout, check=check, account=False)
+
+
+# Where the host person's own session takes its control (tools/ci/vm-host-person.sh), when the
+# run has one: a workstation's person answers their own desktop's card instead.
+HOST_CONTROL_ENV = "TILO_HOST_CONTROL"
+# The yes on the asking card for adding a device, as the person's shell names it: the card's
+# answers are the controls that resolve its asked record (`<record>\x1fapprove\x1fresolve`).
+DEVICE_YES = "Add a device"
+APPROVE = "approve"
+
+
+class HostShell:
+    """The host person's own shell, which confirms each VM tilo-vm adds as their device: the yes
+    on its asking card is pressed through the session's control socket, as a person presses it,
+    while `tilo-vm vm start` waits for it."""
+
+    def __init__(self, socket: str, log: Path):
+        self.socket = socket
+        self.log = log
+
+    @classmethod
+    def here(cls, log: Path) -> "HostShell | None":
+        socket = os.environ.get(HOST_CONTROL_ENV)
+        return cls(socket, log) if socket else None
+
+    def ask(self, op: dict):
+        cmd = ["tilo-control", "--socket", self.socket, "raw", json.dumps(op)]
+        proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=30)
+        if proc.returncode != 0:
+            raise VmError(f"the host's session refused {op['op']}: {(proc.stderr or proc.stdout).strip()}")
+        return first_json(proc.stdout)
+
+    def card_yes(self) -> str | None:
+        """The identity of the yes on an asking card for adding a device, while one is up."""
+        answers = self.ask({"op": "list_targets", "doing": "resolve"})["targets"]
+        return next((t["identity"] for t in answers
+                     if t.get("name") == DEVICE_YES
+                     and t.get("identity", "").split("\x1f")[-2:-1] == [APPROVE]), None)
+
+    @contextlib.contextmanager
+    def confirming_devices(self):
+        """For as long as the block runs, say yes on every asking card for adding a device."""
+        done = threading.Event()
+        thread = threading.Thread(target=self._confirm, args=(done,), daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            done.set()
+            thread.join(timeout=35)
+
+    def _confirm(self, done: threading.Event) -> None:
+        pressed = None
+        while not done.wait(0.5):
+            try:
+                yes = self.card_yes()
+                if yes is None or yes == pressed:
+                    continue
+                self.ask({"op": "click_named", "identity": yes})
+                pressed = yes
+                with self.log.open("a") as f:
+                    f.write(f"# the host's person pressed {DEVICE_YES!r} on the asking card\n")
+            except (VmError, subprocess.TimeoutExpired, KeyError, OSError) as exc:
+                with self.log.open("a") as f:
+                    f.write(f"# the host's session: {exc}\n")
+                done.wait(2)
 
 
 def wait_until(predicate, timeout: float, interval: float = 0.5):

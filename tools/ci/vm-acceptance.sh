@@ -174,7 +174,7 @@ budgets=${T_INPUT_BUDGETS:-report}
 echo "testing ${target:0:12} on its own dev image $oci_digest; swap: ${swap:-nothing}; checks: ${only:-all}; gl=$gl; budgets: $budgets"
 
 export TILO_TEST_ASSET_CACHE=${TILO_TEST_ASSET_CACHE:-$work/test-assets}
-install -m 0755 -t /usr/local/bin "$tilo_vm" "${tilo_vm%/*}/tilo" "${tilo_vm%/*}/tilo-runtime"
+bash tools/ci/vm-host-programs.sh
 
 # The swaps build as the session user, in a copy of the tree it owns, with the
 # builder's toolchain (rust-toolchain.toml's) and a download cache of its own.
@@ -212,6 +212,9 @@ install -d -o "$run_user" -g "$run_user" "/home/$run_user/.config" "/home/$run_u
 printf 'max_core = 0\n' > "/home/$run_user/.config/libvirt/qemu.conf"
 chown "$run_user:" "/home/$run_user/.config/libvirt/qemu.conf"
 chown -R "$run_user:" "$work" "$reports" "$src/target"
+# The person's own session on this host, where adding a box as their device is confirmed
+# (tools/ci/vm-host-person.sh): what each `tilo-vm vm start` answers its asking card through.
+export TILO_HOST_CONTROL=/run/user/$uid/tilo-host-control.sock
 keep=$(env | sed -n 's/^\(RUSTC_WRAPPER\|SCCACHE_[A-Z0-9_]*\|CARGO_[A-Z0-9_]*\|RUSTUP_HOME\|TILO_[A-Z0-9_]*\)=.*/\1/p' \
   | grep -vx CARGO_TARGET_DIR | paste -sd, -)
 as_user() { sudo -n -u "$run_user" -H --preserve-env="$keep" env "XDG_RUNTIME_DIR=/run/user/$uid" "PATH=$PATH" "$@"; }
