@@ -624,11 +624,11 @@ view banners_over(roomy: Bool) {
     let rising = (device.notifications.banner ?? -1) != -1 or not asked_elsewhere().is_empty()
     if rising and on_primary() {
         if not roomy {
-            stack(at: .top, fill, padding: .sibling) {
+            stack(at: .top, fill, padding: .sibling, motion: .standard) {
                 banner(roomy: false)
             }
         } else {
-            stack(at: .top_trailing, padding: .related) {
+            stack(at: .top_trailing, padding: .related, motion: .standard) {
                 banner(roomy: true)
             }
         }

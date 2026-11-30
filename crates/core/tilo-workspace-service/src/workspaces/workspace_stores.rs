@@ -94,6 +94,26 @@ impl Store {
         service: tilo_action_services::workspace_events::PROVIDER,
     };
 
+    /// The kinds of the stores whose records `app` is the app of: its vault's items, the mail
+    /// accounts it lists, the model providers it holds, the connections and events it saves, and
+    /// what its agents learned. Those records are the app's own, though its code publishes none of
+    /// their kinds, so the dispatch reaches them as the app itself ([`Self::node`]).
+    #[must_use]
+    pub fn kinds_of(app: &str) -> Vec<&'static str> {
+        [
+            Self::MAIL,
+            Self::VAULT,
+            Self::MODELS,
+            Self::CONNECTIONS,
+            Self::LEARNED,
+            Self::EVENTS,
+        ]
+        .into_iter()
+        .filter(|store| store.app == app)
+        .map(|store| store.kind)
+        .collect()
+    }
+
     /// The node `action` of this store stands at in `workspace`.
     pub(super) fn node(self, workspace: &str, action: &str) -> TreePath {
         TreePath::workspace(workspace)

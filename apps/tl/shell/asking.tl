@@ -216,7 +216,9 @@ view asked_banners(roomy: Bool) {
         let shown = if roomy { 2 } else { 1 }
         let more = asked.len() - shown
         let last = asked.take(shown).last()
-        stack(gap: .related) {
+        // The card a question rises as leaves the way a notice's does, on the shared motion: a
+        // phone's card spans the display, so it is carried out rather than cut from the frame.
+        stack(gap: .related, motion: .standard) {
             for q in asked.take(shown) {
                 // The count of the questions that do not fit is the last card's own foot: the
                 // banner and its way to the rest are one surface, never a line standing under it.
@@ -598,6 +600,15 @@ fn changes_of(form: List<invocations.FormField>, written: List<Text>) -> Option<
     }
 }
 
+/// The workspace the question acts in, by the name the shell lists it under: its id where this
+/// device lists no such workspace (a question asked in one it is not in).
+fn workspace_named(a: invocations.Asked) -> Text {
+    if let w = device.devices.workspaces.find(w -> w.key == a.workspace) {
+        return w.name
+    }
+    return a.workspace_name
+}
+
 /// Who asks, by name: an agent's, a device's or a program's, or an app's title.
 fn asker_name(a: invocations.Asked) -> Text {
     if let agent = a.by.agent {
@@ -642,7 +653,7 @@ view asker(a: invocations.Asked) {
             }
         }
         spacer
-        ui.Text(a.workspace_name, role: .caption, secondary: true, lines: 1, truncate)
+        ui.Text(workspace_named(a), role: .caption, secondary: true, lines: 1, truncate)
     }
 }
 

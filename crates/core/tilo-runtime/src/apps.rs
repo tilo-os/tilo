@@ -788,11 +788,22 @@ impl Apps {
         Arc::new(move |app_id| apps.declared_access(app_id))
     }
 
-    /// [`Self::declared_resource_kinds`] as the broker asks it.
+    /// [`Self::declared_resource_kinds`] as the broker asks it, with the kinds of the workspace
+    /// stores `app_id` is the app of beside them (`Store::kinds_of`): its vault's items and the
+    /// rest are the app's own records, whatever its code publishes, and the dispatch reaches them
+    /// as the app itself.
     #[must_use]
     pub fn resource_kinds_resolver(self: &Arc<Self>) -> AppResourceKindsResolver {
         let apps = Arc::clone(self);
-        Arc::new(move |app_id| apps.declared_resource_kinds(app_id).unwrap_or_default())
+        Arc::new(move |app_id| {
+            let mut kinds = apps.declared_resource_kinds(app_id).unwrap_or_default();
+            for kind in tilo_workspace_service::workspaces::Store::kinds_of(app_id) {
+                if !kinds.iter().any(|held| held.as_str() == kind) {
+                    kinds.push(kind.to_owned());
+                }
+            }
+            kinds
+        })
     }
 
     /// What people call `app_id`: its installed name, else one derived from

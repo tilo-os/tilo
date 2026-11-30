@@ -34,16 +34,29 @@ pub(crate) fn calendar_rows() -> Vec<CatalogueRow> {
     calendars::rows()
 }
 
-/// The providers the person services answer, each under its own id and granted as that
-/// application.
-const PROVIDED: [&str; 6] = [
-    tilo_workspace_records::accounts::PROVIDER,
-    model_providers::PROVIDER,
-    tilo_workspace_records::vault::PROVIDER,
-    crate::person_telling::PROVIDER,
-    tilo_workspace_records::connections::PROVIDER,
+/// The providers the person services answer, by id and the application whose grants decide its
+/// calls: the store's own app (`Store::VAULT`), which is the provider's id for every one but the
+/// vault, whose items are Passwords' records and reached at Passwords' node.
+const PROVIDED: [(&str, &str); 6] = [
+    (
+        tilo_workspace_records::accounts::PROVIDER,
+        tilo_workspace_records::accounts::PROVIDER,
+    ),
+    (model_providers::PROVIDER, model_providers::PROVIDER),
+    (
+        tilo_workspace_records::vault::PROVIDER,
+        tilo_app_id::apps::PASSWORDS,
+    ),
+    (
+        crate::person_telling::PROVIDER,
+        crate::person_telling::PROVIDER,
+    ),
+    (
+        tilo_workspace_records::connections::PROVIDER,
+        tilo_workspace_records::connections::PROVIDER,
+    ),
     // What the workspace's agents learned about the person.
-    LEARNED,
+    (LEARNED, LEARNED),
 ];
 
 /// Register the person services on `workspaces` as they open: an embedder names it among its
@@ -59,10 +72,10 @@ impl PersonServices {
     /// its workspaces' vaults before into them, as the workspaces open ([`register`]).
     fn register(&self) {
         let providers = self.providers();
-        for provider in PROVIDED {
+        for (provider, app) in PROVIDED {
             providers.answer_in_workspaces(
                 provider,
-                provider,
+                app,
                 Arc::new(Provided {
                     services: self.downgrade(),
                     provider,
