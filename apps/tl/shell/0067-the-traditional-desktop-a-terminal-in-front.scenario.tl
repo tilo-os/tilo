@@ -31,6 +31,7 @@ scenario "the traditional desktop, a terminal in front" {
     apply(s, .windows_desktop)
     let v = viewing
     v.style = "so.tilo.shell:desktop"
+    stage(styles.installed, shell_styles("so.tilo.shell:desktop"))
     let a = root Layout
     let row = a_front_workspace(a, "Main")
     a_workspace(a, "Errands")

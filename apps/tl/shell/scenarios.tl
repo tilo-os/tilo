@@ -261,6 +261,50 @@ fn agent_models() -> settings.AgentModels {
     )
 }
 
+/// The styles the shell's own build ships, as a device with it installed lists them, and the one
+/// the person's record names as what they show (`installed.current`): the session reads that
+/// choice from the record and publishes it, and a staged window has no session, so a scenario
+/// that shows a style other than the built-in strips stages this reading itself.
+fn shell_styles(current: Text) -> styles.Styles {
+    return styles.Styles(
+        offered: [
+            styles.Style(
+                style: "so.tilo.shell:strips",
+                package: "so.tilo.shell",
+                name: "strips",
+                line: "Strips",
+                loads: true,
+                reason: "",
+            ),
+            styles.Style(
+                style: "so.tilo.shell:frames",
+                package: "so.tilo.shell",
+                name: "frames",
+                line: "Frames",
+                loads: true,
+                reason: "",
+            ),
+            styles.Style(
+                style: "so.tilo.shell:frameless",
+                package: "so.tilo.shell",
+                name: "frameless",
+                line: "Frameless",
+                loads: true,
+                reason: "",
+            ),
+            styles.Style(
+                style: "so.tilo.shell:desktop",
+                package: "so.tilo.shell",
+                name: "desktop",
+                line: "Desktop",
+                loads: true,
+                reason: "",
+            ),
+        ],
+        current: current,
+    )
+}
+
 /// A shell of one note in the style named, with that place in front, and the style's own settings
 /// open over it: what a person sees who opens them from the bar's style menu.
 action a_style_settings(style: Text) -> Layout {

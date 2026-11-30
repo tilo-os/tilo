@@ -2,6 +2,7 @@
 scenario "the frameless style's settings" -> Layout {
     // The note has its point on the canvas, so the shot shows the style the panel belongs to
     // standing behind it.
+    stage(styles.installed, shell_styles("so.tilo.shell:frameless"))
     stage(settings.agent_models, agent_models())
     let a = a_style_settings("so.tilo.shell:frameless")
     if let strip = a.strips.first() {

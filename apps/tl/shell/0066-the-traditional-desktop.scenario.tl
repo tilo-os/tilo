@@ -20,6 +20,7 @@ scenario "the traditional desktop" {
     let channel = channel_named("design")
     let v = viewing
     v.style = "so.tilo.shell:desktop"
+    stage(styles.installed, shell_styles("so.tilo.shell:desktop"))
     let a = root Layout
     let row = a_front_workspace(a, "Main")
     let main = a_strip(a, row, "Main", 667)

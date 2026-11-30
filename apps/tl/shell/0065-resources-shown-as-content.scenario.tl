@@ -4,6 +4,7 @@
 scenario "resources shown as content" -> Layout {
     let v = viewing
     v.style = "so.tilo.shell:frameless"
+    stage(styles.installed, shell_styles("so.tilo.shell:frameless"))
     let a = root Layout
     let row = a_workspace(a, "Main")
     let s = a_strip(a, row, "Frameless", 667)

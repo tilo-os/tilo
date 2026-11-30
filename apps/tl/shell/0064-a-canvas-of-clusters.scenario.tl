@@ -4,6 +4,7 @@
 scenario "a canvas of clusters" -> Layout {
     let v = viewing
     v.style = "so.tilo.shell:frames"
+    stage(styles.installed, shell_styles("so.tilo.shell:frames"))
     let a = root Layout
     let row = a_workspace(a, "Main")
     let s = a_strip(a, row, "Canvas", 667)
