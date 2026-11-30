@@ -222,17 +222,24 @@ async fn flow_signs_in_and_controls_all_workspaces_without_tilosh() {
         .as_str()
         .expect("the new workspace's id")
         .to_owned();
-    let listed = laptop
-        .person_workspaces(&WorkspaceLabels::new(), None)
-        .await
-        .expect("the list grew by the workspace");
-    assert!(
-        listed
-            .workspaces
-            .iter()
-            .any(|listed| listed.workspace == garden),
-        "the person lists the workspace their laptop made on their member server: {listed:?}"
-    );
+    // The make is answered once the workspace is founded and placed here; the person's list is
+    // their own computer's, which writes it with the placement and reaches this server after:
+    // what every device of theirs reads there a moment later.
+    crate::support::wait_for(
+        "the person lists the workspace their laptop made on their member server",
+        || async {
+            let listed = laptop
+                .person_workspaces(&WorkspaceLabels::new(), None)
+                .await
+                .ok()?;
+            listed
+                .workspaces
+                .iter()
+                .any(|listed| listed.workspace == garden)
+                .then_some(listed)
+        },
+    )
+    .await;
 }
 
 /// Nothing of a server's reaches tilo.sh or a public relay: it is its devices' relay, and they
