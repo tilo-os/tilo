@@ -104,10 +104,9 @@ impl ActionDescriptor {
         }
     }
 
-    /// The parameter one line of typed text fills, when the action is a
-    /// capture: it declares an entry (`title: Text (entry)`), what a person
-    /// writes down from wherever they are and what a palette offers as "New
-    /// task", run with the line they typed.
+    /// The parameter one line of typed text fills: what a person writes down from
+    /// wherever they are, and what a palette offers as "New task" when the action
+    /// is a capture ([`crate::CAPTURE_TAG`]), run with the line they typed.
     #[must_use]
     pub fn entry_param(&self) -> Option<&str> {
         self.params

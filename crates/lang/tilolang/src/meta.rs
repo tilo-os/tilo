@@ -154,6 +154,9 @@ pub struct PackageMeta {
     #[serde(default, skip_serializing)]
     pub words: Vec<WordMeta>,
     pub actions: Vec<ActionMeta>,
+    /// The actions a view offers as its entry's (`std.add_entry`, an `entry:`): the captures.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub captures: Vec<String>,
     pub views: Vec<ViewMeta>,
     /// The views the module expands where they are called: a `view` taking `State`, functions or
     /// views of an item, a generic one, or one with defaults. It has no function of the module and

@@ -367,6 +367,9 @@ pub const SEARCH_TAG: &str = "search";
 /// (`search_kind:tl.so.tilo.ebook.Found`): the type its `search:` names.
 pub const SEARCH_KIND_PREFIX: &str = "search_kind:";
 
+/// The tag of an action a view offers as its entry's: the palette's capture, run with a line.
+pub const CAPTURE_TAG: &str = "capture";
+
 /// Facet the executor writes on a change made by a verb its app marks
 /// `#[action(incoming_message)]`: a message someone received. The
 /// `IncomingMessage` trigger fires on it without knowing the app's schema.

@@ -694,6 +694,93 @@ fn places_of(places: &[crate::ir::ViewPlace], view: &Callable, app: &str) -> Vec
         .collect()
 }
 
+/// The actions a view offers as its entry's ([`crate::entry`]): what the palette offers as a
+/// capture, not every action that happens to take one line of text.
+fn capture_actions(module: &ast::Module) -> std::collections::BTreeSet<String> {
+    let actions: std::collections::BTreeSet<&str> = module
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Action(a) => Some(a.name.name.as_str()),
+            _ => None,
+        })
+        .collect();
+    let mut out = std::collections::BTreeSet::new();
+    for view in module.items.iter().filter_map(|item| match item {
+        Item::View(view) => Some(view),
+        _ => None,
+    }) {
+        entries_in(&view.body, &actions, &mut out);
+    }
+    out
+}
+
+fn entries_in(
+    stmts: &[ast::UiStmt],
+    actions: &std::collections::BTreeSet<&str>,
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    for stmt in stmts {
+        match &stmt.kind {
+            ast::UiKind::Call(call) => {
+                if let ast::ExprKind::Call { callee, args, .. } = &call.call.kind {
+                    let add = called_name(callee) == Some("add_entry");
+                    for (at, arg) in args.iter().enumerate() {
+                        if arg.name.as_ref().is_some_and(|name| name.name == "entry")
+                            || (add && at == 1)
+                        {
+                            entry_action(&arg.value, actions, out);
+                        }
+                    }
+                }
+                if let Some(block) = &call.block {
+                    entries_in(block, actions, out);
+                }
+            }
+            ast::UiKind::For { body, .. } | ast::UiKind::Part { body, .. } => {
+                entries_in(body, actions, out);
+            }
+            ast::UiKind::If { then, els, .. } | ast::UiKind::IfLet { then, els, .. } => {
+                entries_in(then, actions, out);
+                entries_in(els.as_deref().unwrap_or_default(), actions, out);
+            }
+            ast::UiKind::Match { arms, .. } => {
+                for arm in arms {
+                    entries_in(&arm.body, actions, out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The action an entry names, itself or one `.some(...)` of it, where it is the app's own.
+fn entry_action(
+    value: &ast::Expr,
+    actions: &std::collections::BTreeSet<&str>,
+    out: &mut std::collections::BTreeSet<String>,
+) {
+    let value = match &value.kind {
+        ast::ExprKind::Variant {
+            args: Some(args), ..
+        } if args.len() == 1 => &args[0].value,
+        _ => value,
+    };
+    if let ast::ExprKind::Call { callee, .. } = &value.kind
+        && let Some(name) = called_name(callee).filter(|name| actions.contains(name))
+    {
+        out.insert(name.to_owned());
+    }
+}
+
+fn called_name(callee: &ast::Expr) -> Option<&str> {
+    match &callee.kind {
+        ast::ExprKind::Ident(name) => Some(name.as_str()),
+        ast::ExprKind::Field { name, .. } => Some(name.name.as_str()),
+        _ => None,
+    }
+}
+
 fn build_meta(
     module: &ast::Module,
     env: &Env,
@@ -869,6 +956,7 @@ fn build_meta(
             .copied()
             .unwrap_or(crate::types::EffectClass::Read)
     };
+    meta.captures = capture_actions(module).into_iter().collect();
     for item in &module.items {
         match item {
             Item::Use(_)
@@ -1414,6 +1502,35 @@ fn toggled_field(env: &Env, action: &ast::ActionDecl, params: &[ParamInfo]) -> O
     };
     let field = env.type_info(key)?.field(&name.name)?;
     (field.ty == Ty::Bool).then(|| field.id.clone())
+}
+
+#[cfg(test)]
+mod capture_tests {
+    use super::*;
+
+    const APP: &str = r#"app probe.capture "Capture"
+type Item {
+    title: Text
+}
+view main(item: Item) {
+    stack {
+        std.add_entry("New item", add_item(item))
+    }
+}
+action add_item(item: Item, title: Text = "") { item.title = title }
+action rename(item: Item, title: Text) { }
+"#;
+
+    #[test]
+    fn only_an_action_a_view_offers_as_its_entry_is_a_capture() {
+        let compiled = compile_package_source(
+            &PackageSource::single(APP),
+            &crate::ids::IdsLock::new(),
+            &[],
+        )
+        .expect("the app compiles");
+        assert_eq!(compiled.meta.captures, ["add_item"]);
+    }
 }
 
 #[cfg(test)]

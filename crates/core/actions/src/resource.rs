@@ -1641,11 +1641,17 @@ impl ActionSpec {
         build: impl Fn(&Target, &str) -> EncodedAction + Send + Sync + 'static,
     ) -> Self {
         let mut seed = Declared::new(id.into(), label.into(), locus, OperationKind::Document);
+        // The parameter the line fills declares a capture: the palette reads it off the
+        // published contract ([`crate::CAPTURE_TAG`]).
+        let mut contract = ActionContract::default();
+        if param.entry {
+            contract.tags.push(crate::CAPTURE_TAG.into());
+        }
         let prompt = param.description.to_string();
         seed.params = vec![param];
         Self::declared(
             seed,
-            unnamed_kind(ActionContract::default()),
+            unnamed_kind(contract),
             InputMode::Prompted {
                 prompt,
                 placeholder: placeholder.into(),

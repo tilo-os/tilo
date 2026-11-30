@@ -125,3 +125,8 @@ search-kind-devices = Geräte
 search-kind-accounts = Konten
 search-row-message = { $sender } in { $conversation }, { $age }
 search-row-message-unnamed = In { $conversation }, { $age }
+relative-ago-just-now = gerade eben
+relative-ago-days = { $count ->
+        [one] vor { $count } Tag
+       *[other] vor { $count } Tagen
+    }

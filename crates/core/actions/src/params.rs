@@ -334,10 +334,9 @@ pub struct ActionParam {
     /// not invent one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub required: bool,
-    /// Whether one line of typed text fills this parameter, and the others
-    /// the words it says (`title: Text (entry)`). An action with one is
-    /// offered as a capture: a person types "call landlord fri 10am" and the
-    /// action's own field types read the rest.
+    /// Whether one line of typed text fills this parameter, and the others the
+    /// words it says: what a capture's line fills. The action is a capture where
+    /// it declares one ([`crate::CAPTURE_TAG`]).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub entry: bool,
     pub description: Str,

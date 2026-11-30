@@ -583,6 +583,13 @@ fn described(
         spec.type_mut().state.shortcut = Some(key.clone());
     }
     tag_asks(&mut spec.type_mut().contract, action, search);
+    // A view offers it as its entry's ([`Meta::captures`]): what the palette offers as a capture.
+    if meta.captures.contains(&action.name) {
+        spec.type_mut()
+            .contract
+            .tags
+            .push(tilo_actions::CAPTURE_TAG.into());
+    }
     // What it returns: the shape an invocation of it is held to, so a caller reads the value as
     // the data the declaration says it returns (`-> Note` as the resource it made).
     if let Some(schema) = result_schema(meta, action) {

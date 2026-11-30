@@ -497,19 +497,25 @@ pub fn types_of(resources: &[ResourceSpec]) -> BTreeMap<String, tilo_actions::Re
     out
 }
 
-/// The parameter a create action's one line of typed text fills, when the
-/// action takes one ([`tilo_actions::ActionParam::entry`]): what makes it a
-/// capture — a person writes "call landlord fri 10am" from wherever they
-/// are and the action's own field types read the rest.
+/// The parameter a create action's one line of typed text fills, when the action is a capture
+/// ([`tilo_actions::CAPTURE_TAG`]): "call landlord fri 10am" runs with the action's own field
+/// types reading the rest. An action that only takes one line of text is no capture.
 fn capture_param(action: &tilo_actions::ActionDescriptor) -> Option<&str> {
-    action.entry_param()?;
-    action.prompt_param()
+    let declared = action
+        .contract
+        .tags
+        .iter()
+        .any(|tag| tag == tilo_actions::CAPTURE_TAG);
+    (declared && action.prompt_param().is_some())
+        .then_some(action.entry_param())
+        .flatten()
 }
 
 /// How strongly the workspace's captures are offered for text that names
-/// none of them: enough to stay on the card under what does match, so a
-/// sentence a person wrote has somewhere to go.
-const CAPTURE_SCORE: i32 = 40;
+/// none of them: below every row that matches — a message found by its words,
+/// an app, a setting — so a sentence still has somewhere to go without pushing
+/// out what the person typed to find.
+const CAPTURE_SCORE: i32 = 1;
 
 /// The actions providers publish through the session's action host, the
 /// same surface their own controls, agents and other devices invoke:
