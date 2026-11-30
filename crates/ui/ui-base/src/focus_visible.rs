@@ -48,6 +48,13 @@ pub fn note(event: &WindowEvent) {
     POINTER_LAST.with(|last| last.set(pointer));
 }
 
+/// Hide the ring until a key brings it back: a window reached by a finger, whose controls take
+/// focus from a touch, never rings on the first focus it places itself. Like [`note`], it holds
+/// for every window this thread hosts (a shell's embedded parts with it), not one window alone.
+pub fn hide() {
+    POINTER_LAST.with(|last| last.set(true));
+}
+
 /// Whether a focus ring should show now: the last focusing input was the keyboard (or there has been
 /// none yet).
 #[must_use]

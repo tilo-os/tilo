@@ -238,6 +238,8 @@ mod tile_host_tests;
 mod toolbar_framed_tests;
 #[path = "touch_gestures_test.rs"]
 mod touch_gestures_test;
+#[path = "touch_has_no_focus_ring.rs"]
+mod touch_has_no_focus_ring;
 #[path = "widgets/tree_component_tests.rs"]
 mod tree_component_tests;
 #[path = "typography_visual_regression.rs"]

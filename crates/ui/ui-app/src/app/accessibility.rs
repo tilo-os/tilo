@@ -77,6 +77,13 @@ impl App {
             self.layout.layout_dirty = true;
         }
         self.root_widget.set_interaction_environment(environment);
+        // A finger never rings what it focuses: the ring is the keyboard's alone until a key
+        // brings it back. It is the modality that says a finger was last, not the missing hover:
+        // a window with no hover that has just taken a key is still the keyboard's, and the key's
+        // ring must stand.
+        if environment.modality == tilo_ui_base::interaction::InputModality::Touch {
+            tilo_ui_base::focus_visible::hide();
+        }
         self.invalidate_widget_resource_cache();
         // A widget takes up the way it is reached when it is built (a finger's target, a hover's
         // fade), and the composites around it pass the environment on at that same build. A
