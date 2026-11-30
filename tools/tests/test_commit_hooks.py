@@ -10,6 +10,18 @@ from hang import HANG_BOUND
 
 ROOT = Path(__file__).resolve().parents[2]
 
+IDS_HEADER = "# tilolang ids: generated, commit it. Edit only through `tilolang ids --rename`.\n"
+
+
+def lock_ids(path):
+    """The live entries of a tilolang ids lock, name to id."""
+    ids = {}
+    for line in path.read_text().splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            name, _, id = line.partition("=")
+            ids[name.strip()] = id.strip()
+    return ids
+
 
 class CommitHookTests(unittest.TestCase):
     def setUp(self):
@@ -512,6 +524,107 @@ class CommitHookTests(unittest.TestCase):
         self.assertEqual((package / "app.tl").stat().st_mode & 0o777, 0o644)
         self.assertEqual((package / "run.tl").stat().st_mode & 0o777, 0o755)
         self.assertEqual(self.git("diff", "--name-only").stdout, "", "the working files match the index")
+
+    def test_a_staged_view_change_keeps_every_other_views_id(self):
+        """The ids generator reads the ids the person's lock holds, not only the commit's copy."""
+        package = self.root / "apps/tl/one"
+        package.mkdir(parents=True)
+        (package / "views.tl").write_text("view one() { }\nview two() { }\n")
+        (package / "app.ids").write_text(IDS_HEADER + "one = aaaaaaaa\ntwo = bbbbbbbb\n")
+        self.git("add", "--", "apps/tl/one")
+        self.git("commit", "--no-verify", "-qm", "test: a package with its ids")
+        # The person adds a view and writes its id by hand; the commit stages the view and the
+        # lock from before it, as a mixed reset or a forgotten `git add` leaves them.
+        (package / "views.tl").write_text("view one() { }\nview two() { }\nview three() { }\n")
+        (package / "app.ids").write_text(
+            IDS_HEADER + "one = aaaaaaaa\ntwo = bbbbbbbb\nthree = cccccccc\n")
+        self.git("add", "--", "apps/tl/one/views.tl")
+        out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        result = subprocess.run(
+            [shutil.which("bash"), str(ROOT / "tools/hooks/staged_ids_package.sh"),
+             "apps/tl/one", str(out)],
+            cwd=self.root, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((out / "apps/tl/one/views.tl").read_text(),
+                         "view one() { }\nview two() { }\nview three() { }\n")
+        self.assertEqual(lock_ids(out / "apps/tl/one/app.ids"),
+                         {"one": "aaaaaaaa", "two": "bbbbbbbb", "three": "cccccccc"})
+        # An entry the commit stages is the one it lands.
+        (package / "app.ids").write_text(IDS_HEADER + "one = aaaaaaaa\ntwo = dddddddd\n")
+        self.git("add", "--", "apps/tl/one/app.ids")
+        (package / "app.ids").write_text(
+            IDS_HEADER + "one = aaaaaaaa\ntwo = bbbbbbbb\nthree = cccccccc\n")
+        result = subprocess.run(
+            [shutil.which("bash"), str(ROOT / "tools/hooks/staged_ids_package.sh"),
+             "apps/tl/one", str(out)],
+            cwd=self.root, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(lock_ids(out / "apps/tl/one/app.ids"),
+                         {"one": "aaaaaaaa", "two": "dddddddd", "three": "cccccccc"})
+
+    def test_the_merged_lock_keeps_an_id_neither_lock_may_hand_out_again(self):
+        """A name only the working lock retired stays retired in the copy the generator reads."""
+        staged = self.root / "staged.ids"
+        working = self.root / "working.ids"
+        staged.write_text(IDS_HEADER + "one = aaaaaaaa\n")
+        working.write_text(IDS_HEADER + "one = aaaaaaaa\n\n# retired\nold = bbbbbbbb\n")
+        result = subprocess.run(
+            ["python3", str(ROOT / "tools/hooks/merge_ids_lock.py"), str(staged), str(working)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("# retired\nold = bbbbbbbb\n", result.stdout)
+
+    def test_the_answer_for_the_generated_lock_lands_over_a_working_edit(self):
+        """The lock a commit's sources give is written whatever the working lock held."""
+        package = self.root / "apps/tl/one"
+        package.mkdir(parents=True)
+        (package / "app.tl").write_text("view one() { }\n")
+        (package / "app.ids").write_text(IDS_HEADER + "one = aaaaaaaa\n")
+        self.git("add", "--", "apps/tl/one")
+        self.git("commit", "--no-verify", "-qm", "test: a package")
+        answer = IDS_HEADER + "one = aaaaaaaa\ntwo = bbbbbbbb\n"
+        (package / "app.ids").write_text(IDS_HEADER + "one = aaaaaaaa\ntwo = cccccccc\n")
+        out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        (out / "apps/tl/one").mkdir(parents=True)
+        (out / "apps/tl/one/app.tl").write_text("view one() { }\n")
+        (out / "apps/tl/one/app.ids").write_text(answer)
+        result = subprocess.run(
+            [shutil.which("bash"), str(ROOT / "tools/hooks/restage_package.sh"),
+             "apps/tl/one", str(out), "apps/tl/one/app.ids"],
+            cwd=self.root, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((package / "app.ids").read_text(), answer)
+        self.assertEqual(self.git("show", ":apps/tl/one/app.ids").stdout, answer)
+
+    def test_an_answer_that_changes_nothing_keeps_a_working_edit_silently(self):
+        """A file the answer leaves alone is not the formatter's to refuse or to rewrite."""
+        package = self.root / "apps/tl/one"
+        package.mkdir(parents=True)
+        (package / "app.tl").write_text("view one() { }\n")
+        (package / "notes.tl").write_text("view notes() { }\n")
+        self.git("add", "--", "apps/tl/one")
+        self.git("commit", "--no-verify", "-qm", "test: a package")
+        (package / "notes.tl").write_text("view notes() { }\nview more() { }\n")
+        out = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, out)
+        (out / "apps/tl/one").mkdir(parents=True)
+        (out / "apps/tl/one/app.tl").write_text("view formatted() { }\n")
+        (out / "apps/tl/one/notes.tl").write_text("view notes() { }\n")
+        result = subprocess.run(
+            [shutil.which("bash"), str(ROOT / "tools/hooks/restage_package.sh"),
+             "apps/tl/one", str(out)],
+            cwd=self.root, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((package / "notes.tl").read_text(),
+                         "view notes() { }\nview more() { }\n")
+        self.assertEqual((package / "app.tl").read_text(), "view formatted() { }\n")
 
 @unittest.skipIf(
     any(Path(p).exists() for p in ("/opt/homebrew/bin/python3", "/usr/local/bin/python3")),

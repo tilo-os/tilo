@@ -579,7 +579,11 @@ for line in sys.stdin:
     tl_unformatted=""
     while IFS= read -r d; do
       [ -n "$d" ] || continue
-      if GIT_INDEX_FILE="$full_index" git diff --quiet -- "$d"; then
+      # A lock or a catalogue the person has edited and not staged is not an edit the formatter
+      # writes: it formats `.tl` files, so only those hold the package back (the ids step below
+      # writes the lock and allows the same files).
+      if GIT_INDEX_FILE="$full_index" git diff --quiet -- "$d" \
+           ":(exclude)$d/app.ids" ":(exclude)$d/locales"; then
         # Formatting is not a judgement call, so do it rather than ask. The package is written
         # from the index first: what this commit stages is formatted, never an unstaged edit of
         # the same file, and the answer is judged against the index alone.
@@ -638,7 +642,11 @@ rest and commit again:"
   # generator cannot run now keeps what it has, and the compiler's own test,
   # which compares every package under apps/tl with its sources, still holds it
   # on CI. The generated files themselves do not count as edits to guard: they
-  # are whatever the sources give.
+  # are whatever the sources give. The lock is an input too, since it says which
+  # id each declaration already has and translations are keyed by those ids, so
+  # the copy the generator reads takes the working lock's entries the staged one
+  # lacks (staged_ids_package.sh), and the lock it writes replaces the working
+  # file whatever that file held.
   if [ -n "$tl_locked_packages" ] && [ "${#tl_candidates[@]}" -eq 0 ]; then
     note "tilolang ids: couldn't build the generator to write the staged packages' app.ids: $tl_failed; \
 run 'tilolang check --write-ids <dir>' on each and commit again"
@@ -655,7 +663,7 @@ run 'tilolang check --write-ids <dir>' on each and commit again"
       fi
       tl_lock_why=""
       tl_lock_dir=$(mktemp -d)
-      GIT_INDEX_FILE="$full_index" bash "$root/tools/hooks/staged_package.sh" "$d" "$tl_lock_dir"
+      GIT_INDEX_FILE="$full_index" bash "$root/tools/hooks/staged_ids_package.sh" "$d" "$tl_lock_dir"
       for c in "${tl_candidates[@]}"; do
         # The package's own directory is the staged copy, and the packages it reads are the
         # tree's: a `use` is resolved from `apps/tl` as the whole tree lays it out.
@@ -672,7 +680,7 @@ run 'tilolang check --write-ids <dir>' on each and commit again"
         continue
       fi
       tl_status=0
-      tl_dirty=$(GIT_INDEX_FILE="$full_index" bash "$root/tools/hooks/restage_package.sh" "$d" "$tl_lock_dir") || tl_status=$?
+      tl_dirty=$(GIT_INDEX_FILE="$full_index" bash "$root/tools/hooks/restage_package.sh" "$d" "$tl_lock_dir" "$d/app.ids") || tl_status=$?
       rm -rf -- "$tl_lock_dir"
       if [ "$tl_status" -ne 0 ]; then
         note "tilolang ids: the ids changed files with unstaged edits, stage or stash the rest \
