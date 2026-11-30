@@ -19,12 +19,8 @@
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
-use tilo_actions::remote::admitted::top_level;
 use tilo_actions::remote::{Admitted, Caller, InvokeArgument, InvokeRequest, Outcome, Pending};
-use tilo_actions::{
-    ActionAddress, ActionContract, ActionDescriptor, ActionFailure, ActionOutput, ActionState,
-    ExecutionLocus, InputSpec, OperationKind,
-};
+use tilo_actions::{ActionAddress, ActionFailure, ActionOutput};
 use tilo_desktop_model::WorkspaceId;
 use tilo_resource::Effect as _;
 use tilo_workspace_records::models::{self as model_providers, ModelsAction};
@@ -52,34 +48,14 @@ impl ModelSteps {
     }
 }
 
-/// The step `decl` declares, described for the broker's catalogue: its kind, the arguments it
-/// takes, and what its own declaration says an invocation answers with, so the dispatch checks
-/// the call and its answer against the action the action really keeps.
-fn descriptor(decl: &tilo_resource::EffectDecl) -> ActionDescriptor {
-    let (kind, mut contract) = if decl.action_kind == tilo_actions::ActionKind::Read {
-        (OperationKind::View, ActionContract::view())
-    } else {
-        (OperationKind::Effect, ActionContract::default())
-    };
-    contract.result = decl.result_contract();
-    ActionDescriptor {
-        did: None,
-        state: ActionState::default(),
-        semantic_identity: None,
-        address: ActionAddress::new(model_providers::RESOURCE, decl.id),
-        resource_kind: model_providers::RESOURCE.into(),
-        resource_label: "Agent models".into(),
-        action_label: decl.label.read(),
-        keywords: Vec::new(),
-        icon: None,
-        description: None,
-        locus: ExecutionLocus::default(),
-        kind,
-        contract,
-        input: InputSpec::None,
-        params: decl.params.clone(),
-        view: None,
-    }
+/// The package's rows as the seat lists them: the resources its declaration publishes, read
+/// through the one place that builds them from the declarations ([`model_providers::PACKAGE`]),
+/// less the turn the workspace's host alone answers.
+fn rows() -> Vec<tilo_actions::api::PlacedAction> {
+    tilo_actions::api::survey_placed(&model_providers::resources())
+        .into_iter()
+        .filter(|placed| placed.action.address.action != model_providers::ASK)
+        .collect()
 }
 
 /// The arguments the step carries.
@@ -113,7 +89,7 @@ impl tilo_actions::remote::Admits for ModelSteps {
     const APP: &'static str = settings_sections::APP_ID;
 
     fn rows(&self) -> Vec<tilo_actions::api::PlacedAction> {
-        top_level(steps().map(|decl| descriptor(&decl)).collect())
+        rows()
     }
 
     /// Carry out an invocation the device's dispatch admitted for `caller`.

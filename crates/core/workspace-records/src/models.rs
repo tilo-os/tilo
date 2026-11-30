@@ -63,7 +63,7 @@ pub const RESOURCE: &str = "models";
 #[effect(operation = "tilo.models")]
 pub enum ModelsAction {
     /// List model providers
-    #[effect(kind = "read")]
+    #[effect(kind = "read", returns = ModelProviders)]
     List,
     /// Add a model provider, answering it as a [`ProviderView`]: the id every other action
     /// names it by.
@@ -98,7 +98,7 @@ pub enum ModelsAction {
         headers: Option<Vec<RequestHeader>>,
     },
     /// Keep a provider's key
-    #[effect(kind = "undoable")]
+    #[effect(kind = "undoable", returns = ProviderView)]
     SetKey {
         #[param("The provider's id, as the providers list names it.")]
         provider: String,
@@ -127,19 +127,19 @@ pub enum ModelsAction {
         reason: Option<String>,
     },
     /// Remove a provider's key
-    #[effect(kind = "undoable")]
+    #[effect(kind = "undoable", returns = ProviderView)]
     RemoveKey {
         #[param("The provider's id, as the providers list names it.")]
         provider: String,
     },
     /// Remove a model provider
-    #[effect(kind = "undoable")]
+    #[effect(kind = "undoable", returns = ModelProviders)]
     RemoveProvider {
         #[param("The provider's id, as the providers list names it.")]
         provider: String,
     },
     /// Add a ready-made provider
-    #[effect(kind = "undoable")]
+    #[effect(kind = "undoable", returns = ProviderView)]
     AddPreset {
         #[param(
             "The ready-made provider's name: `anthropic`, `gemini`, `openai` or `openrouter`."
@@ -147,7 +147,7 @@ pub enum ModelsAction {
         preset: String,
     },
     /// Offer a provider to agents, or stop
-    #[effect(kind = "undoable")]
+    #[effect(kind = "undoable", returns = ProviderView)]
     SetEnabled {
         #[param("The provider's id, as the providers list names it.")]
         provider: String,
@@ -155,13 +155,13 @@ pub enum ModelsAction {
         enabled: bool,
     },
     /// Ask a provider for its models
-    #[effect(kind = "undoable")]
+    #[effect(kind = "undoable", returns = ListedModels)]
     RefreshModels {
         #[param("The provider's id, as the providers list names it.")]
         provider: String,
     },
     /// Add a model a provider lists nowhere
-    #[effect(kind = "undoable")]
+    #[effect(kind = "undoable", returns = ProviderView)]
     AddModel {
         #[param("The provider's id.")]
         provider: String,
@@ -211,7 +211,7 @@ pub enum ModelsAction {
         tool_calling: Option<bool>,
     },
     /// Choose the model work runs on
-    #[effect(kind = "undoable")]
+    #[effect(kind = "undoable", returns = ModelProviders)]
     SetDefault {
         #[param("The provider's id.")]
         provider: String,
@@ -219,7 +219,7 @@ pub enum ModelsAction {
         model: String,
     },
     /// Choose the model one kind of work runs on
-    #[effect(kind = "undoable")]
+    #[effect(kind = "undoable", returns = ModelProviders)]
     SetAssignment {
         #[param(
             "The kind of work: `one_shot`, `task`, `subtask`, `request`, `classifier` or `dictation`."
@@ -231,7 +231,7 @@ pub enum ModelsAction {
         model: Option<String>,
     },
     /// Choose one model for several kinds of work
-    #[effect(kind = "undoable")]
+    #[effect(kind = "undoable", returns = ModelProviders)]
     SetAssignments {
         #[param(
             "The kinds of work chosen together; both provider and model left out, they follow the default again."
@@ -243,7 +243,7 @@ pub enum ModelsAction {
         model: Option<String>,
     },
     /// Choose how hard a provider's models think
-    #[effect(kind = "undoable")]
+    #[effect(kind = "undoable", returns = ProviderView)]
     SetReasoning {
         #[param("The provider's id.")]
         provider: String,
