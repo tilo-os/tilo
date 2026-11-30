@@ -5,7 +5,9 @@
 //! route's own canonical postcard bytes, so a commit rewrites only the routes
 //! it changed instead of growing the workspace history by the whole map.
 use automerge::transaction::Transactable;
-use automerge::{AutoCommit, ObjId, ObjType, ROOT, ReadDoc, ScalarValue, Value};
+use automerge::{
+    AutoCommit, ObjId, ObjType, ROOT, ReadDoc, ScalarValue, ScalarValueRef, Value, ValueRef,
+};
 use std::collections::BTreeMap;
 
 /// The layout of one route map: its workspace map key.
@@ -30,19 +32,21 @@ pub(crate) fn route_bytes(
     let Some(object) = routes_object(doc, layout)? else {
         return Ok(None);
     };
-    let mut rows = BTreeMap::new();
-    for key in doc.keys(&object) {
-        match doc.get(&object, key.as_str()).map_err(|e| e.to_string())? {
-            Some((Value::Scalar(value), _)) => match value.as_ref() {
-                ScalarValue::Bytes(bytes) => {
-                    rows.insert(key, bytes.clone());
-                }
-                _ => return Err(format!("{} route is not bytes", layout.routes)),
-            },
-            _ => return Err(format!("{} route is not bytes", layout.routes)),
-        }
-    }
-    Ok(Some(rows))
+    // One walk of the map: a lookup per key would search the map again for each.
+    doc.map_range(&object, ..)
+        .map(|item| match item.value {
+            ValueRef::Scalar(ScalarValueRef::Bytes(bytes)) => {
+                Ok((item.key.into_owned(), bytes.into_owned()))
+            }
+            _ => Err(format!("{} route is not bytes", layout.routes)),
+        })
+        .collect::<Result<BTreeMap<_, _>, _>>()
+        .map(Some)
+}
+
+/// The routes of the map, if it exists.
+pub(crate) fn route_keys(doc: &AutoCommit, layout: Layout) -> Result<Option<Vec<String>>, String> {
+    Ok(routes_object(doc, layout)?.map(|object| doc.keys(&object).collect()))
 }
 
 /// The raw bytes of the route `key` (its winning value), if the map holds it.

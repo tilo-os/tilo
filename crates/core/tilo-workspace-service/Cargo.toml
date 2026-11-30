@@ -10,6 +10,10 @@ license = "MIT OR Apache-2.0"
 name = "tilo_workspace_service"
 path = "src/lib.rs"
 
+[package.metadata.cargo-machete]
+# Used only as `#[serde(with = "serde_bytes")]`, a string machete does not read.
+ignored = ["serde_bytes"]
+
 [features]
 # The fixtures the service's tests and its embedders' tests build on: a
 # certified test service and the devices around it, plus the store's test
@@ -85,6 +89,7 @@ tilo-seal = { path = "../tilo-seal" }
 automerge.workspace = true
 tilo-automerge.workspace = true
 serde.workspace = true
+serde_bytes.workspace = true
 serde_json.workspace = true
 postcard = { workspace = true, features = ["use-std"] }
 ed25519-dalek = { workspace = true, features = ["serde", "rand_core"] }

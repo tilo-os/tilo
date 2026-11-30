@@ -348,10 +348,12 @@ type Document = PeerDocument;
 #[derive(Serialize, Deserialize)]
 struct DurableDocument {
     route: Route,
+    #[serde(with = "serde_bytes")]
     bytes: Vec<u8>,
     watermarks: Vec<([u8; 32], u64)>,
     encryption_required: bool,
     covered: BTreeMap<String, u64>,
+    #[serde(with = "serde_bytes")]
     covered_snapshot: Option<Vec<u8>>,
 }
 /// Each encrypted record's sealed writes, in admission order.
@@ -593,13 +595,13 @@ fn resource_type(doc: &impl automerge::ReadDoc) -> Option<String> {
 }
 
 fn check_coverage_snapshot(
-    workspace: Option<&AutoCommit>,
+    rows: &crate::coverage::read::CoverageRows,
     route: &Route,
     covered: &BTreeMap<String, u64>,
     snapshot: Option<&[u8]>,
 ) -> Result<(), String> {
-    use crate::coverage::read::{CoverageMatchError, coverage_snapshot_matches};
-    coverage_snapshot_matches(workspace, (&route.app, &route.record), covered, snapshot)
+    use crate::coverage::read::CoverageMatchError;
+    rows.matches((&route.app, &route.record), covered, snapshot)
     .map(drop)
     .map_err(|error| match error {
         CoverageMatchError::Decode(error) => format!("invalid checkpoint coverage: {error}"),

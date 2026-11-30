@@ -129,6 +129,10 @@ fn stored_as(key: &str, row: &Coverage, bytes: &[u8]) -> bool {
 pub(crate) fn route_values(doc: &AutoCommit) -> Result<BTreeMap<String, Vec<u8>>, String> {
     Ok(crate::route_maps::route_bytes(doc, LAYOUT)?.unwrap_or_default())
 }
+/// The keys of the coverage rows recorded in `doc` ([`route_key`]).
+pub(crate) fn route_keys(doc: &AutoCommit) -> Result<Vec<String>, String> {
+    Ok(crate::route_maps::route_keys(doc, LAYOUT)?.unwrap_or_default())
+}
 /// The coverage rows recorded in `doc`.
 pub fn entries(doc: &AutoCommit) -> Result<BTreeMap<String, Coverage>, String> {
     let mut rows = BTreeMap::new();

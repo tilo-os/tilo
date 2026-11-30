@@ -806,9 +806,10 @@ impl StatePeer {
             restored_governance(durable.workspace_bytes.as_deref(), workspace, owner)?;
         // A record's document opens the first time something reads it: a start reads what the
         // state keeps beside each one, and opens none.
+        let coverage = crate::coverage::read::CoverageRows::of(peer.core.workspace_doc.as_deref());
         for document in durable.documents {
             check_coverage_snapshot(
-                peer.core.workspace_doc.as_deref(),
+                &coverage,
                 &document.route,
                 &document.covered,
                 document.covered_snapshot.as_deref(),

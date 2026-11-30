@@ -52,7 +52,7 @@ const LOGGED_BEFORE_WHOLE: u64 = 1024 * 1024;
 /// One part of a workspace's durable peer state, as the workspace file names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum PeerPart {
-    Inline(Vec<u8>),
+    Inline(#[serde(with = "serde_bytes")] Vec<u8>),
     /// In the workspace's parts directory, named by the hex of `digest`, the
     /// BLAKE3 hash of its `len` bytes.
     Stored {

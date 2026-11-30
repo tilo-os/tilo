@@ -28,9 +28,20 @@ pub(super) fn hold_covered_empty_documents(
     let Some(workspace) = peer.core.workspace_doc.as_deref() else {
         return Ok(0);
     };
-    let coverages = match routes {
-        Some(routes) => crate::coverage::rows_of(Some(workspace), routes)?,
-        None => crate::coverage::entries(workspace)?,
+    let coverages = if let Some(routes) = routes {
+        crate::coverage::rows_of(Some(workspace), routes)?
+    } else {
+        // A row of a record the replica holds decides nothing here: only the others are
+        // decoded, so a governance change in a workspace of many records reads their keys alone.
+        let unheld = crate::coverage::route_keys(workspace)?
+            .into_iter()
+            .filter(|key| {
+                key.split_once('\0').is_none_or(|(app, record)| {
+                    !peer.core.documents.contains_key(&Route::of(app, record))
+                })
+            })
+            .collect();
+        crate::coverage::rows_of(Some(workspace), &unheld)?
     };
     let mut held = 0_usize;
     for coverage in coverages.values() {

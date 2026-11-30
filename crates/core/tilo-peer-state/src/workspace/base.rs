@@ -270,10 +270,12 @@ pub fn root(doc: &mut AutoCommit) -> Option<ChangeHash> {
     if generation(doc) == 0 {
         return None;
     }
-    doc.get_changes(&[])
+    // The changes' metadata, not the changes: building each change whole to read its deps cost
+    // a governance write as much as the workspace held.
+    doc.get_changes_meta(&[])
         .into_iter()
-        .find(|change| change.deps().is_empty())
-        .map(|change| change.hash())
+        .find(|change| change.deps.is_empty())
+        .map(|change| change.hash)
 }
 
 /// Carry onto `adopted`, a newer base, the changes `held_as` made in `before`

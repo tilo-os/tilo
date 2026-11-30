@@ -41,15 +41,9 @@ pub(crate) fn coverage_snapshot_matches(
         return Ok(Listed::Current);
     };
     let mut hosted = Listed::Current;
-    let mut resolve = |row: &super::RouteValue| -> Result<(), CoverageMatchError> {
-        if crate::document::snapshot_hash(snapshot).is_ok_and(|hash| hash == row.payload_hash()) {
-            Ok(())
-        } else if row.admitted_in(covered) {
-            Err(CoverageMatchError::NoMatch)
-        } else {
-            hosted = Listed::Arriving;
-            Ok(())
-        }
+    let mut resolve = |row: &[u8]| -> Result<(), CoverageMatchError> {
+        hosted = row_matches(row, covered, snapshot)?;
+        Ok(())
     };
     // The route's own entry, looked up by its key: a walk of every route's key to find it made
     // a start that checks each record's checkpoint cost the square of the records.
@@ -66,8 +60,7 @@ pub(crate) fn coverage_snapshot_matches(
                 let WorkspaceValue::Bytes(bytes) = entry else {
                     return Ok(());
                 };
-                let row = decode_row(bytes).map_err(CoverageMatchError::Decode)?;
-                resolve(&row)
+                resolve(bytes)
             });
             match inner {
                 Ok(_) | Err(ReadError::Malformed) => Ok(()),
@@ -78,6 +71,59 @@ pub(crate) fn coverage_snapshot_matches(
     match v2 {
         Ok(_) | Err(ReadError::Malformed) => Ok(hosted),
         Err(ReadError::Visitor(error)) => Err(error),
+    }
+}
+
+/// How `snapshot` stands against the coverage row stored as `row`.
+fn row_matches(
+    row: &[u8],
+    covered: &BTreeMap<String, u64>,
+    snapshot: &[u8],
+) -> Result<Listed, CoverageMatchError> {
+    let row = decode_row(row).map_err(CoverageMatchError::Decode)?;
+    if crate::document::snapshot_hash(snapshot).is_ok_and(|hash| hash == row.payload_hash()) {
+        Ok(Listed::Current)
+    } else if row.admitted_in(covered) {
+        Err(CoverageMatchError::NoMatch)
+    } else {
+        Ok(Listed::Arriving)
+    }
+}
+
+/// Every coverage row `workspace` holds as bytes, by its route's key, read in one walk: what
+/// [`coverage_snapshot_matches`] reads one route of, for a caller that checks every record.
+pub(crate) struct CoverageRows(BTreeMap<String, Vec<u8>>);
+
+impl CoverageRows {
+    pub(crate) fn of(workspace: Option<&automerge::AutoCommit>) -> Self {
+        use automerge::{ObjType, ReadDoc as _, ScalarValueRef, Value, ValueRef};
+        let rows = workspace.and_then(|doc| match doc.get(automerge::ROOT, super::FIELD_V2) {
+            Ok(Some((Value::Object(ObjType::Map), object))) => Some(
+                doc.map_range(&object, ..)
+                    .filter_map(|item| match item.value {
+                        ValueRef::Scalar(ScalarValueRef::Bytes(bytes)) => {
+                            Some((item.key.into_owned(), bytes.into_owned()))
+                        }
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        });
+        Self(rows.unwrap_or_default())
+    }
+
+    /// [`coverage_snapshot_matches`] for the route of `app` and `record`.
+    pub(crate) fn matches(
+        &self,
+        (app, record): (&str, &str),
+        covered: &BTreeMap<String, u64>,
+        snapshot: Option<&[u8]>,
+    ) -> Result<Listed, CoverageMatchError> {
+        match (snapshot, self.0.get(&super::route_key(app, record))) {
+            (Some(snapshot), Some(row)) => row_matches(row, covered, snapshot),
+            _ => Ok(Listed::Current),
+        }
     }
 }
 
