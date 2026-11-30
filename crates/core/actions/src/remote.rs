@@ -1850,12 +1850,6 @@ pub fn updated(
 )]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum RemoteActionMessage {
-    /// A retired ask for a feedback report's receipt: nothing answers it but
-    /// [`Self::RetiredFeedbackResponse`]. A report is filed as Chat's
-    /// `report`, answered as any action is.
-    RetiredFeedbackRequest { correlation: u64 },
-    /// The answer to a [`Self::RetiredFeedbackRequest`], refusing it.
-    RetiredFeedbackResponse { correlation: u64 },
     /// Ask for one page of the actions offered to the caller.
     CatalogueRequest {
         correlation: u64,
@@ -2268,7 +2262,6 @@ impl RemoteActionMessage {
                 | Self::Observe { .. }
                 | Self::Cancel { .. }
                 | Self::ResourceRead { .. }
-                | Self::RetiredFeedbackRequest { .. }
                 | Self::ConfirmationRequest { .. }
                 | Self::ContentPutRequest { .. }
                 | Self::ContentGetRequest { .. }
@@ -2410,11 +2403,6 @@ pub fn refuse(
     error: ActionCallError,
 ) -> Option<RemoteActionMessage> {
     Some(match message {
-        RemoteActionMessage::RetiredFeedbackRequest { correlation } => {
-            RemoteActionMessage::RetiredFeedbackResponse {
-                correlation: *correlation,
-            }
-        }
         RemoteActionMessage::CatalogueRequest { correlation, .. } => {
             RemoteActionMessage::CatalogueResponse {
                 correlation: *correlation,

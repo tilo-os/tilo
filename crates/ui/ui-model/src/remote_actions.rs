@@ -1033,8 +1033,6 @@ fn apply(inner: &mut Inner, answer: RemoteActionMessage) -> Option<RemoteActionM
         | RemoteActionMessage::Observe { .. }
         | RemoteActionMessage::Cancel { .. }
         | RemoteActionMessage::ResourceRead { .. }
-        | RemoteActionMessage::RetiredFeedbackRequest { .. }
-        | RemoteActionMessage::RetiredFeedbackResponse { .. }
         | RemoteActionMessage::ConfirmationRequest { .. }
         | RemoteActionMessage::ConfirmationResponse { .. }
         | RemoteActionMessage::ContentPutRequest { .. }

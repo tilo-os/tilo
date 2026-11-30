@@ -13,13 +13,11 @@ use crate::read_answered;
 use crate::wait;
 use crate::wait::settle_with;
 
-/// The refusal of a request [`serve`] keeps nothing for: a retired feedback
-/// ask; uploads over a session, kept by a
+/// The refusal of a request [`serve`] keeps nothing for: uploads over a session, kept by a
 /// provider that keeps them open between steps ([`HostedContentPuts`](tilo_actions::remote::HostedContentPuts)); and
 /// content, read from a store a device keeps. `None` for any other message.
 fn not_kept(message: &RemoteActionMessage) -> Option<RemoteActionMessage> {
     let reason = match message {
-        RemoteActionMessage::RetiredFeedbackRequest { .. } => "feedback receipts are retired",
         RemoteActionMessage::ContentPutRequest { .. } => CONTENT_PUTS_UNAVAILABLE,
         RemoteActionMessage::ContentGetRequest { .. } => CONTENT_GETS_UNAVAILABLE,
         RemoteActionMessage::ContentLinkRequest { .. } => CONTENT_LINKS_UNAVAILABLE,
@@ -244,8 +242,7 @@ pub fn serve<H: ActionProvider + Clone + Send + 'static>(
 /// host's, so one asked here says it carries none.
 fn unprovided(message: &RemoteActionMessage) -> Option<RemoteActionMessage> {
     Some(match *message {
-        RemoteActionMessage::RetiredFeedbackRequest { .. }
-        | RemoteActionMessage::ContentPutRequest { .. }
+        RemoteActionMessage::ContentPutRequest { .. }
         | RemoteActionMessage::ContentGetRequest { .. }
         | RemoteActionMessage::ContentLinkRequest { .. } => not_kept(message)?,
         RemoteActionMessage::ConfirmationRequest { correlation, .. } => {

@@ -73,7 +73,6 @@ fn answered_as_person(message: &tilo_actions::remote::RemoteActionMessage) -> bo
             | RemoteActionMessage::Update { .. }
             | RemoteActionMessage::CancelResponse { .. }
             | RemoteActionMessage::ResourceReading { .. }
-            | RemoteActionMessage::RetiredFeedbackResponse { .. }
             | RemoteActionMessage::ConfirmationResponse { .. }
             | RemoteActionMessage::ContentPutResponse { .. }
             | RemoteActionMessage::ContentGetResponse { .. }
