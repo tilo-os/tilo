@@ -512,9 +512,10 @@ mod tests {
     #[test]
     fn a_running_programs_image_is_the_hash_of_the_file_it_runs() {
         use sha2::Digest as _;
+        use tilo_test_env::SpawnUnderEnvLock as _;
         let mut child = std::process::Command::new("sleep")
             .arg("60")
-            .spawn()
+            .spawn_locked()
             .unwrap();
         let (path, sha256) = image_of(child.id()).expect("the child's image");
         let bytes = std::fs::read(&path).unwrap();

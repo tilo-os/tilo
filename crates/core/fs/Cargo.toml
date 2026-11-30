@@ -159,7 +159,7 @@ tilo-net = { version = "0.1.0", path = "../../platform/tilo-net", optional = tru
 libc = { workspace = true, optional = true }
 rustix = { workspace = true, features = ["fs", "mount", "param", "process", "thread"], optional = true }
 # The confined files service's shim command line, which the launcher's shim reads.
-tilo-sandbox-core = { path = "../../platform/sandbox-core", optional = true }
+tilo-sandbox-core = { version = "0.1.0", path = "../../platform/sandbox-core", optional = true }
 moka.workspace = true
 serde.workspace = true
 serde_bytes = { workspace = true, optional = true }

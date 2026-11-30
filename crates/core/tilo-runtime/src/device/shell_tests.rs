@@ -4,6 +4,7 @@ use tilo_action_policy::{Answer, Authority, Context, Grantee, Role, TreePath};
 use tilo_action_types::ActionKind;
 use tilo_actions::remote::RemoteActionTarget;
 use tilo_peer_state::workspace_membership::WorkspaceMembershipCommand;
+use tilo_test_env::SpawnUnderEnvLock as _;
 
 use super::*;
 
@@ -266,7 +267,7 @@ fn a_handed_over_run_is_known_by_the_start_its_shell_saw_while_it_runs() {
              time.sleep(60)\n",
         ])
         .arg(&path)
-        .spawn()
+        .spawn_locked()
         .expect("the program starts");
     let (stream, _) = listener.accept().expect("the program connects");
     let run = tilo_socket::peer::Pinned::of(&stream).expect("the connection pins its process");
