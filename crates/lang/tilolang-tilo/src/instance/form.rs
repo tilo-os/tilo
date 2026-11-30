@@ -210,8 +210,10 @@ impl Pending {
         // its own beside it.
         let labelled = self.fields.len() > 1;
         let mut children = Vec::with_capacity(self.fields.len());
+        let mut values = Vec::with_capacity(self.fields.len());
         for (at, (field, text)) in self.fields.iter().zip(&texts).enumerate() {
             let read = read(host, &self.meta, field, text);
+            values.push(held(field, text, &read));
             ready &= read.is_ok();
             short &= !matches!(inner(&field.field_type), FieldType::RichText);
             // A form of a field or two stands beside the control that ran it; a day, a moment
@@ -250,8 +252,8 @@ impl Pending {
             fields: self
                 .fields
                 .iter()
-                .zip(texts.iter())
-                .flat_map(|(field, text)| field_parts(field, text))
+                .zip(texts.iter().zip(&values))
+                .flat_map(|(field, (text, value))| field_parts(field, text, value))
                 .collect(),
             short,
             answers,
@@ -301,7 +303,8 @@ impl Pending {
                 parts.push(self.choice_node(host, names, field, text, optional));
             }
             FieldType::Date => {
-                parts.push(moment_row(field, text, optional, false, "Pick a date…"));
+                let value = held(field, text, read);
+                parts.push(moment_row(field, &value, optional, false, "Pick a date…"));
             }
             FieldType::Time => {
                 // The moments a person names, and one way into the rest: the entry they type
@@ -315,7 +318,7 @@ impl Pending {
                 ));
                 parts.push(moment_row(
                     field,
-                    text,
+                    &held(field, text, read),
                     optional,
                     true,
                     "Pick a date and time…",
@@ -557,13 +560,28 @@ fn moments(host: &Host) -> Vec<(String, String)> {
     .collect()
 }
 
+/// The value `field` holds while it shows `text`, read as `read`: for a day, a moment or a length
+/// of time that reads, the value it reads as (an ISO day, an instant, a number of seconds), which
+/// the window draws the person's way and signs a press with, so what they typed ("tomorrow",
+/// "1h 30m") is the value they saw; for any other field, or one that does not read, the text.
+fn held(field: &Field, text: &str, read: &Result<Value, String>) -> String {
+    match (read, inner(&field.field_type)) {
+        (Ok(Value::Text(said)), FieldType::Date | FieldType::Time) if !text.trim().is_empty() => {
+            said.clone()
+        }
+        (Ok(Value::Int(secs)), FieldType::Duration) if !text.trim().is_empty() => secs.to_string(),
+        _ => text.to_owned(),
+    }
+}
+
 /// The parts of `field`'s control as the window keeps them: each key the app sent the field's
-/// text for, so a day, a moment's time of day and the field typed in all show it.
-fn field_parts(field: &Field, text: &str) -> Vec<(String, String)> {
-    let mut parts = vec![(field.key.clone(), text.to_owned())];
+/// text for. The field's own key holds the value it reads as ([`held`]), which a day's calendar
+/// and a moment's time of day show; the entry the person types in keeps what they typed.
+fn field_parts(field: &Field, text: &str, value: &str) -> Vec<(String, String)> {
+    let mut parts = vec![(field.key.clone(), value.to_owned())];
     match inner(&field.field_type) {
         FieldType::Time => {
-            parts.push((format!("{}~time", field.key), text.to_owned()));
+            parts.push((format!("{}~time", field.key), value.to_owned()));
             parts.push((format!("{}~text", field.key), text.to_owned()));
         }
         FieldType::Date | FieldType::Duration => {

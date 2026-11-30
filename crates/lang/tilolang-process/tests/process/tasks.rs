@@ -170,6 +170,23 @@ fn a_reminder_asks_when(host: &mut TilolangProcess, window: &mut Window) {
             .clone()],
         "picking a moment answers the form by itself"
     );
+    // A moment typed in words reads as the instant it names: the entry keeps the words, and the
+    // field holds the instant, which the window draws the person's way and a press is signed
+    // with, so what they typed is a value anyone checking the press reads the same.
+    type_into(window, "form~when~text", "tomorrow 9:30");
+    settle(host, window);
+    assert_eq!(
+        form_text(window, "form~when~text").as_deref(),
+        Some("tomorrow 9:30"),
+        "the entry keeps what was typed"
+    );
+    let held = form_text(window, "form~when").expect("the field holds the moment");
+    assert!(
+        held.parse::<jiff::Timestamp>().is_ok(),
+        "the field holds the instant the words name: {held:?}"
+    );
+    type_into(window, "form~when~text", "");
+    settle(host, window);
 }
 
 /// The person picks a moment from the ones the form offers, and that pick answers the form: the
