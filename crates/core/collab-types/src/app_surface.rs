@@ -323,6 +323,31 @@ impl Surfaces {
     fn surface_of(&self, app_id: &str) -> Option<Arc<crate::surface::SurfaceFile>> {
         self.named.lock_recover().get(app_id)?.file.clone()
     }
+
+    /// The other apps known here whose surface reads a resource kind of `owner`'s
+    /// ([`reads_app`]): the apps whose windows show what `owner` writes.
+    #[must_use]
+    pub fn readers_of(&self, owner: &str) -> Vec<String> {
+        let kinds = self.kinds_of(owner);
+        let kept = |read: &String| {
+            kinds.contains(read)
+                || crate::WORKSPACE_DOCUMENTS
+                    .iter()
+                    .any(|kept| kept.app == owner && kept.kind == read)
+        };
+        self.named
+            .lock_recover()
+            .iter()
+            .filter(|(app, named)| {
+                app.as_str() != owner
+                    && named
+                        .file
+                        .as_ref()
+                        .is_some_and(|file| file.reads.iter().any(kept))
+            })
+            .map(|(app, _)| app.clone())
+            .collect()
+    }
 }
 
 /// How many times an app's surface was named in this process: a change
@@ -528,6 +553,12 @@ pub fn reads_app(reader: &str, owner: &str) -> bool {
                 .iter()
                 .any(|kept| kept.app == owner && kept.kind == read)
     })
+}
+
+/// The other apps whose surface reads a resource kind of `owner`'s ([`Surfaces::readers_of`]).
+#[must_use]
+pub fn readers_of(owner: &str) -> Vec<String> {
+    Surfaces::process().readers_of(owner)
 }
 
 /// Parse a lowercase hex hash, as [`SURFACE_HASH_ENV`] carries it.

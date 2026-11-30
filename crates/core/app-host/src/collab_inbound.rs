@@ -376,7 +376,8 @@ fn announce_document(fanout: &FanoutState, route: &CrdtRoute) {
 /// arrives; a window that keeps no document of its own, whose views read the store a resource at
 /// a time (a tilolang app's window), reads again what it read of the resources named and of no
 /// other. Sent on the app's route, which every window of the app is joined on, whether or not it
-/// already opened the record; but to the connection `by`, which made the write and holds it.
+/// already opened the record, and on the route of each app whose surface reads the app's kinds;
+/// but to the connection `by`, which made the write and holds it.
 fn tell_records_moved(
     fanout: &FanoutState,
     route: &CrdtRoute,
@@ -388,16 +389,22 @@ fn tell_records_moved(
         // windows apply themselves: no store a window reads holds it.
         return;
     }
-    fanout.fanout_to_route(
-        &CollabEvent::RecordsMoved {
-            records: vec![collab_types::store::MovedRecord {
-                record: route.document_id.clone(),
-                items,
-            }],
-        },
-        by.unwrap_or(u64::MAX),
-        &CrdtRoute::app(route.app_id.clone(), route.cluster_id.clone()),
-    );
+    let moved = CollabEvent::RecordsMoved {
+        records: vec![collab_types::store::MovedRecord {
+            record: route.document_id.clone(),
+            items,
+        }],
+    };
+    // The windows of the apps that read the record's kinds show it too: the Assistant's window
+    // on Chat's conversation reads it again when Chat writes to it.
+    let readers = collab_types::app_surface::readers_of(&route.app_id);
+    for app in std::iter::once(route.app_id.clone()).chain(readers) {
+        fanout.fanout_to_route(
+            &moved,
+            by.unwrap_or(u64::MAX),
+            &CrdtRoute::app(app, route.cluster_id.clone()),
+        );
+    }
 }
 
 /// An op that arrived after its redaction: never fanned, but a marker keeps
@@ -997,5 +1004,60 @@ mod tests {
             drop(writes);
             following.await.unwrap();
         });
+    }
+
+    /// A write to an app's record is told to the windows of the apps that read its kinds, as to
+    /// its own app's windows: a window showing another app's records reads them again. An app
+    /// that reads none of them is not told.
+    #[test]
+    fn a_moved_record_is_told_to_the_windows_of_the_apps_that_read_it() {
+        collab_types::app_surface::register_package(
+            "test.moved-chat",
+            br#"{"resources":[{"kind":"test.moved-chat.Direct","label":"Direct","version":1}]}"#,
+        );
+        collab_types::app_surface::register_package(
+            "test.moved-reader",
+            br#"{"reads":["test.moved-chat.Direct"],"resources":[]}"#,
+        );
+        collab_types::app_surface::register_package(
+            "test.moved-other",
+            br#"{"resources":[{"kind":"test.moved-other.Note","label":"Note","version":1}]}"#,
+        );
+        let fanout = FanoutState::new();
+        let broker = crate::collab_app_broker::AppBrokerState::test_state_only(
+            None,
+            crate::services::ProcessServices::default(),
+        );
+        fanout.attach_app_broker(Arc::clone(&broker));
+        let [owner, reader, other] = [
+            (1, "test.moved-chat"),
+            (2, "test.moved-reader"),
+            (3, "test.moved-other"),
+        ]
+        .map(|(peer, app)| {
+            let channel = CrdtRoute::app(app, WORKSPACE).channel_key();
+            broker.ensure_channel(&channel);
+            broker.watch_context(&channel, peer)
+        });
+        tell_records_moved(
+            &fanout,
+            &CrdtRoute::record("test.moved-chat", WORKSPACE, "conversations"),
+            None,
+            None,
+        );
+        let told = |mut window: tokio::sync::mpsc::UnboundedReceiver<
+            runtime_collab::wire::ContextUpdate,
+        >| {
+            std::iter::from_fn(|| window.try_recv().ok()).any(|update| {
+                matches!(
+                    update,
+                    runtime_collab::wire::ContextUpdate::RecordsMoved(records)
+                        if records.iter().any(|moved| moved.record == "conversations")
+                )
+            })
+        };
+        assert!(told(owner), "the app's own window");
+        assert!(told(reader), "the window of an app that reads its kinds");
+        assert!(!told(other), "the window of an app that reads none of them");
     }
 }
