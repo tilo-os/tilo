@@ -381,6 +381,14 @@ pub struct AppWindow {
     /// The text of each bound text control as the app has it, splices sent included: what the next
     /// splice is against.
     texts: HashMap<String, String>,
+    /// The text fields whose first change made the record they edit (`on begin`): what the person
+    /// types into one is that record's text as a whole, never a splice against text the app has
+    /// not sent back.
+    began: HashSet<String>,
+    /// The words the last `begin` made its record with, the level they were typed at, and where
+    /// the person's pointer last was: what the window joined to typing that went on in the field
+    /// the app drew again for that record, under a new key.
+    begun: Option<(Level, String, Option<u64>)>,
     /// The edits of each bound control sent, by key in the composed tree, as the app counts what
     /// it took: a splice and a rich text's value are counted alike.
     seqs: HashMap<String, u64>,
@@ -710,6 +718,8 @@ impl AppWindow {
             rows,
             bound: Rc::default(),
             texts: HashMap::new(),
+            began: HashSet::new(),
+            begun: None,
             seqs: HashMap::new(),
             body: Box::new(body),
             answers: Rc::default(),
@@ -2698,6 +2708,19 @@ impl AppWindow {
             .handed_to_the_app(key, name)
     }
 
+    /// A field's first change begins the record it names, with the words typed: from then on the
+    /// field holds the record's text, so what is typed after it is an edit of that text and not of
+    /// the empty field it began in.
+    fn note_begun_text(&mut self, event: &UiEvent) {
+        if let UiEvent::Fire(key, name, Some(Value::Text(text)), _) = event
+            && name.as_str() == "begin"
+        {
+            self.texts.insert(key.clone(), text.clone());
+            self.began.insert(key.clone());
+            self.begun = Some((level_of(key).0, text.clone(), self.pointed_after));
+        }
+    }
+
     fn event(&mut self, event: UiEvent) {
         // A scroll bound to a host's offset is not the app's event: the host presents the offset
         // the person asked for.
@@ -2749,6 +2772,7 @@ impl AppWindow {
             return;
         }
         if matches!(event, UiEvent::Press(_) | UiEvent::Fire(..)) {
+            self.note_begun_text(&event);
             // What the person typed into a field before this press goes to the app first, through
             // the same splice the app acks: the action the press runs reads the field as they left
             // it, even while the app has not run an earlier press the typing was held for.
@@ -3508,6 +3532,29 @@ impl AppWindow {
         self.out.push(message);
     }
 
+    /// `text` as the whole of the field `field` of the record a `begin` made, whose control is
+    /// `key` in the composed tree: the edit that sets the record's field to it.
+    fn whole_text(
+        &mut self,
+        key: &str,
+        level: Level,
+        field: String,
+        target: ResourceRef,
+        text: String,
+    ) -> ToApp {
+        self.counted(key);
+        self.bound
+            .borrow_mut()
+            .insert(key.to_owned(), Value::Text(text.clone()));
+        self.texts.insert(key.to_owned(), text.clone());
+        ToApp::Edit {
+            level,
+            target,
+            key: field,
+            text,
+        }
+    }
+
     /// Send what the person typed in `key` of `level` into the field the level shows now (`target`),
     /// against what it shows (`shown`).
     fn send_typed_into_field(
@@ -3519,6 +3566,29 @@ impl AppWindow {
         held: &Held,
         shown: &Value,
     ) {
+        // The field the app grew again for the record a `begin` made is a new control, and what
+        // the person typed into the one before it is the record's already: the words typed on
+        // are joined to them, as the record's whole text, when no press moved the person since.
+        if !self.began.contains(key)
+            && let Some((at, begun, pointed)) = self.begun.clone()
+            && at == level
+            && pointed == self.pointed_after
+            && let Held::Text { base, now } = held
+            && base.is_empty()
+            && !now.is_empty()
+        {
+            self.begun = None;
+            let edit = self.whole_text(key, level, field, target, format!("{begun}{now}"));
+            self.out.push(edit);
+            return;
+        }
+        if self.began.contains(key)
+            && let Held::Text { now, .. } = held
+        {
+            let edit = self.whole_text(key, level, field, target, now.clone());
+            self.out.push(edit);
+            return;
+        }
         // What a rich editor holds is the whole of what the person made of it: its paragraphs'
         // kinds, their marks and its words. It goes on as the value it is, base and now, never as
         // a splice of its words: a paragraph they split in two, a heading they set or a run they
@@ -3718,6 +3788,12 @@ impl AppWindow {
         // Of the resource the field belongs to: the app applies it there, whatever the level shows
         // by the time it takes it.
         let target = self.field_target(composed)?;
+        // A field whose first change made the record it edits takes the words typed as that
+        // record's text as a whole: against a splice of text the app has not sent back, the first
+        // letter would land twice or the rest of the burst at its start.
+        if self.began.contains(composed) {
+            return Some(self.whole_text(composed, level, key, target, text));
+        }
         let (at, delete, insert) = splice_between(before, &text);
         let seq = self.counted(composed);
         // What the field shows is what the person typed, whatever the window shows it again from

@@ -1203,9 +1203,18 @@ impl Source for NodeSource<'_> {
                 return None;
             }
             let key = self.node.key.clone();
+            // A field whose first change begins a record (`on begin`) goes on editing it: the
+            // record is made with the first letter, and every change after is the record's, found
+            // by the field's key in the app, so the words typed are the title and never only the
+            // first letter.
+            let edits = self
+                .node
+                .events
+                .contains_key("begin")
+                .then(|| Intent::new(&self.reconciler.adapter().fired, &key, name));
             return Some(BoundValue::Text(Bound {
                 state: self.reconciler.text_state(&key),
-                edits: None,
+                edits,
                 name: String::new(),
                 path: Vec::new(),
                 identity: None,

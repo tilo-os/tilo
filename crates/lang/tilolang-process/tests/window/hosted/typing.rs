@@ -302,6 +302,57 @@ fn a_burst_into_the_calculators_expression_reaches_the_app_whole_in_the_live_win
     a_burst_into_the_expression(Session::open(CALCULATOR, "ada", Window::live));
 }
 
+/// The titles of the tasks the workspace keeps, as its store holds them.
+fn task_titles(session: &mut Session) -> Vec<String> {
+    use tilolang_tilo::runtime::Value;
+    session.settle();
+    let host = session.instance_host();
+    let root = host.root_of(TASKS).expect("the tasks root");
+    let Ok(Value::List(items)) = host.runtime().read(&root, "items") else {
+        return Vec::new();
+    };
+    items
+        .into_iter()
+        .filter_map(|item| match item {
+            Value::Ref(item) => match host.runtime().read(&item.target, "title") {
+                Ok(Value::Text(title)) => Some(title),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+/// A click into a task's "Add a subtask" field takes the words typed straight after it, and the
+/// words make the step: the field begins one with the whole burst, as a person's one act, rather
+/// than the keys reaching only the box on screen.
+#[test]
+fn a_subtask_typed_after_its_field_is_clicked_is_one_task_with_the_whole_words() {
+    let mut session = live_task("Call the landlord");
+    assert_eq!(
+        task_titles(&mut session),
+        ["Call the landlord"],
+        "the task the entry made"
+    );
+    let task = session.named("Call the landlord");
+    session.window.click_at(task.0, task.1);
+    session.settle();
+    let field = session.named("Add a subtask");
+    // The person clicks the field and types at once, before the window drew a frame between.
+    session.window.click_at(field.0, field.1);
+    session.window.type_text("Find the number");
+    session.settle();
+    session
+        .window
+        .press_key(ui::winit::keyboard::NamedKey::Enter);
+    session.settle();
+    let titles = task_titles(&mut session);
+    assert!(
+        titles.iter().any(|title| title == "Find the number"),
+        "the words typed make the step: {titles:?}"
+    );
+}
+
 /// A click that puts the keyboard in a field takes the first keys typed straight after it, with no
 /// frame between: a person who clicks an empty note's title and types at once keeps every letter.
 #[test]
