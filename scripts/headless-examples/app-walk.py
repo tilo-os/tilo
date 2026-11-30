@@ -4552,20 +4552,33 @@ class Walk:
     def op_answer(self, value) -> dict:
         """Answer the question the app asks now with the person's yes: the asked
         record's own `resolve`, as the shell's sheet answers it. `value` is the
-        answer (`"approve"`), or `{"resolution": ..}` names another."""
+        answer (`"approve"`), or `{"resolution": ..}` names another.
+
+        The question the shell draws stands on the display as it is answered, and
+        its shot is the step's evidence that the person was asked, not only that
+        a call waited: `<step>-asked.png`, linked with the step's shots."""
         resolution = value if isinstance(value, str) else (value or {}).get("resolution", "approve")
         question = until_value("the call waiting for the person's yes",
                                self.answerable_question, 30)
         invocation = question.get("id") or ""
         if not invocation:
             raise Failed(f"the question names no asked record: {question!r}")
+        shot = None
+        if self.v.get("id") is not None:
+            shot = f"{self.step_index:02d}-{self.step_id}-asked"
+            asked_shot = self.shots / f"{shot}.png"
+            try:
+                self.session.snapshot(asked_shot)
+                self.shots_held.append({"shot": shot, "path": str(asked_shot)})
+            except Failed:
+                shot = None
         self.session.invoke(INVOCATIONS_APP, invocation, ASKED_RESOLVE,
                             {"resolution": resolution})
         until("the answer to be taken",
               lambda: self.answerable_question() is None, 30)
         asked = question.get("asked") or {}
         return {"answered": asked.get("words") or asked.get("action") or question.get("app") or "",
-                "resolution": resolution, "question": invocation}
+                "resolution": resolution, "question": invocation, **({"shot": shot} if shot else {})}
 
     def op_choose(self, value) -> dict:
         """Answer the app's file request with the file it asked for: the person's
@@ -5244,6 +5257,11 @@ def write_report(report: dict, out: Path) -> Path:
             cell = f"![]({Path(shot).relative_to(out)})" if shot else "—"
             if dark:
                 cell += f" dark: ![]({Path(dark).relative_to(out)})"
+            # What the step saw as it ran: the question `answer` answers, shot while it
+            # stood on the display.
+            for held in record.get("shots_held") or []:
+                if held.get("path"):
+                    cell += f" asked: ![]({Path(held['path']).relative_to(out)})"
             cells.append(cell)
         found = " / ".join(f"{v}: {step_found(steps[v].get(step['id'], {}))}" for v in variants)
         lines.append(f"| **{step['id']}** — {step['said']} | " + " | ".join(cells)
@@ -5552,6 +5570,15 @@ def write_side_by_side(now_dir: Path, base_dir: Path | None, out: Path) -> Path:
                     rel = Path(step[key]).parts
                     at = rel[rel.index("shots"):] if "shots" in rel else rel[-1:]
                     cells.append(f"![]({Path(os.path.relpath(root, out), *at)})")
+            # The other shots the step took as it ran (`answer` shoots the question it
+            # answers): each is evidence of what the person saw at that moment.
+            for held in step.get("shots_held") or []:
+                path = held.get("path")
+                if not path:
+                    continue
+                rel = Path(path).parts
+                at = rel[rel.index("shots"):] if "shots" in rel else rel[-1:]
+                cells.append(f"![]({Path(os.path.relpath(root, out), *at)})")
             mark = "" if "failed" not in step else f" **not walked:** {step['failed']}"
             found[step["id"]] = " ".join(cells) + mark
         return found

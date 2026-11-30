@@ -566,6 +566,45 @@ class ThePageItWrites(unittest.TestCase):
         self.assertIn("answered Send GET example.com? with approve", page)
         self.assertIn('so.tilo.api-tester read answered: status: 200, body: {"ok": true}', page)
 
+    def test_the_question_a_step_answered_shows_in_the_page_as_it_stood(self):
+        """The `answer` op shoots the card before it answers it, and the page links that shot
+        beside the step's: the walk's evidence is what the person was shown, not only that a
+        call waited."""
+        import tempfile
+        out = Path(tempfile.mkdtemp(prefix="app-walk-test-"))
+        report = {
+            "walk": "mail",
+            "steps": [{"id": "discard", "said": "Discard the draft"}],
+            "variants": {"rust": {"app": "so.tilo.mail", "session_start_ms": 900, "steps": [dict(
+                id="discard", said="Discard the draft",
+                ops=[{"answer": "approve", "found": {
+                    "answered": "Delete draft", "resolution": "approve",
+                    "question": "inv-1", "shot": "04-discard-asked"}}],
+                shot=str(out / "shots/rust/04-discard.png"),
+                shots_held=[{"shot": "04-discard-asked",
+                             "path": str(out / "shots/rust/04-discard-asked.png")}])]}},
+        }
+        page = walk.write_report(report, out).read_text()
+        self.assertIn("asked: ![](shots/rust/04-discard-asked.png)", page)
+
+    def test_the_page_beside_main_links_the_question_a_step_answered(self):
+        """The lane's page links every shot the step took, the question among them."""
+        import tempfile
+        now_dir = Path(tempfile.mkdtemp(prefix="app-walk-now-"))
+        out = now_dir / "out"
+        out.mkdir()
+        (now_dir / "walk.json").write_text(json.dumps({
+            "walk": "mail",
+            "steps": [{"id": "discard", "said": "Discard the draft"}],
+            "variants": {"tl": {"app": "so.tilo.mail", "session_start_ms": 900, "steps": [dict(
+                id="discard", said="Discard the draft",
+                shot=str(now_dir / "shots/tl/04-discard.png"),
+                shots_held=[{"shot": "04-discard-asked",
+                             "path": str(now_dir / "shots/tl/04-discard-asked.png")}])]}},
+        }))
+        page = walk.write_side_by_side(now_dir, None, out).read_text()
+        self.assertIn("shots/tl/04-discard-asked.png", page)
+
 
 def found(*steps, live="rust", variant="rust"):
     """A summary as the walk writes one: `steps` are (id, walked, took_ms[, controls])."""

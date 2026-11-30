@@ -294,6 +294,15 @@
           ]
         },
         {
+          "must": {
+            "see": [
+              "Clear recent videos",
+              "Don't allow"
+            ],
+            "within": 10
+          }
+        },
+        {
           "answer": "approve"
         },
         {
