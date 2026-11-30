@@ -490,14 +490,17 @@ mod identity {
         let shell = StagedWindow::staged("a press that needs a yes", (1280, 800), theme);
         // The record the scenario leaves waiting is `share-1` in `studio`; the invocations
         // provider publishes its answer as the record's `resolve`, which is its address there.
-        let resolve = format!("share-1{}resolve", '\u{1f}');
+        // The answer each control gives stands between the record and that action, so the two
+        // answers to one question are controls of their own.
         let answers: Vec<(String, String)> = shell
             .accessible()
             .into_iter()
             .filter_map(|node| Some((node.name?, node.action?)))
             .filter(|(named, _)| named == "Share" || named == "Don't allow")
             .collect();
-        for name in ["Share", "Don't allow"] {
+        let sep = '\u{1f}';
+        for (name, resolution) in [("Share", "approve"), ("Don't allow", "decline")] {
+            let resolve = format!("share-1{sep}{resolution}{sep}resolve");
             assert!(
                 answers
                     .iter()
