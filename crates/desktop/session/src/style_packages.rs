@@ -616,6 +616,61 @@ fn build_out(package: &str) -> PathBuf {
 mod tests {
     use super::*;
 
+    /// "Make it mine" builds the person's copy of a shipped style on this device, against the shell
+    /// it runs, and installs it into a store that holds no shell package: the copy pins the shell's
+    /// module and carries it, so the store keeps that build and the copy runs it.
+    #[test]
+    fn a_copy_made_on_the_device_installs_with_the_shell_build_it_pins() {
+        tilo_test_env::in_own_process(
+            module_path!(),
+            "a_copy_made_on_the_device_installs_with_the_shell_build_it_pins",
+            || {
+                let root =
+                    std::env::temp_dir().join(format!("tilo-style-mine-{}", std::process::id()));
+                let _ = std::fs::remove_dir_all(&root);
+                let mut env = tilo_test_env::ScopedEnv::new();
+                env.set("TILO_APPS_DATA_DIR", root.join("apps"));
+                env.set("XDG_CACHE_HOME", root.join("cache"));
+                env.set("XDG_STATE_HOME", root.join("state"));
+                env.set(WORKSPACE_ENV, root.join("packages"));
+                std::fs::create_dir_all(root.join("apps")).expect("the store's directory");
+
+                let (installed, said) =
+                    make_it_mine(&format!("{}:strips", crate::shell::part::SHELL_APP))
+                        .unwrap_or_else(|why| panic!("the copy installs: {why}"));
+                assert!(said.contains("is yours"), "{said}");
+
+                let store = package_store::PackageStore::at(root.join("apps"));
+                let registry = store.registry().expect("the store's rows read");
+                let row = registry
+                    .find(&installed)
+                    .unwrap_or_else(|| panic!("the store holds {installed}"));
+                let manifest = tilo_app_package::manifest::Manifest::from_toml_str(
+                    &std::fs::read_to_string(&row.manifest_path).expect("its manifest reads"),
+                )
+                .expect("its manifest parses");
+                let pin = manifest
+                    .uses
+                    .get(crate::shell::part::SHELL_APP)
+                    .expect("the copy pins the shell it was built against");
+                let module = tilo_app_package::BlobHash::from_hex(pin).expect("a pin is a hash");
+                let carried = row
+                    .payload_root
+                    .join(tilo_app_package::import_path(crate::shell::part::SHELL_APP));
+                assert_eq!(
+                    tilo_app_package::BlobHash::of(&std::fs::read(&carried).expect("it runs it")),
+                    module,
+                    "the copy runs the shell build it pins"
+                );
+                assert!(
+                    store.layout().module(&module).is_file(),
+                    "the store keeps that build once, for every copy that pins it"
+                );
+                let _ = std::fs::remove_dir_all(&root);
+            },
+        );
+    }
+
     /// Every style this build ships copies into the person's own package and compiles against the
     /// shell the session runs: a copy is the shipped view's body with the shell's names
     /// qualified, so every name that body reaches — the templates it calls, and the views those
