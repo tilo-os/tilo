@@ -351,7 +351,7 @@ fn sandbox_program(
     if x11 {
         wrapped.extend(["windows-x11-sandbox".into(), "--".into()]);
         if audio_graph.is_some() {
-            wrapped.push(crate::plan::tilo_launcher());
+            wrapped.push(crate::plan::tilo_launcher().into());
         }
     }
     if let Some(graph) = audio_graph {
@@ -491,6 +491,7 @@ mod tests {
 
     #[test]
     fn a_sandbox_with_sound_and_a_network_proxy_starts_after_both() {
+        let launcher = crate::plan::tilo_launcher().display().to_string();
         let bwrap_argv = vec!["--die-with-parent".to_owned()];
         let (program, args) = sandbox_program(None, None, false, &bwrap_argv);
         assert_eq!(program, std::path::Path::new("/usr/bin/bwrap"));

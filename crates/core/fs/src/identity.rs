@@ -3,6 +3,9 @@
 //! daemon is the key's one writer — so it asks that daemon which device this computer is
 //! ([`device_public_key`]) and checks the certificate names it. Nothing here reads a key file.
 
+#[cfg(test)]
+use std::path::PathBuf;
+
 use thiserror::Error;
 use tilo_device_identity::login::daemon::{DeviceActions, DeviceRefusal};
 use tilo_device_identity::{IdentityPaths, PersistError};

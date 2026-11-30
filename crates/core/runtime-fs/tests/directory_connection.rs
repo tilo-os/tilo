@@ -606,8 +606,8 @@ fn assert_cursor_limit(source: &DirectoryConnection) {
         .map(|_| source.open_cursor(ROOT_DIRECTORY).unwrap())
         .collect();
     let limit = source.open_cursor(ROOT_DIRECTORY).unwrap_err();
-    assert!(runtime_fs::native_reply::is_operation_refusal(&limit));
-    assert!(!runtime_fs::native_reply::is_native_refusal(&limit));
+    assert!(tilo_fs_client::native_reply::is_operation_refusal(&limit));
+    assert!(!tilo_fs_client::native_reply::is_native_refusal(&limit));
     assert!(source.metadata(ROOT_DIRECTORY).is_ok());
     for cursor in resident {
         source.release_cursor(cursor).unwrap();
@@ -730,7 +730,7 @@ fn independent_connected_cursors_stream_and_read_more_than_1024_files() {
     assert_eq!(first_page.entries.len(), 128);
     assert!(!first_page.done);
     let stale = source.cursor_page(second, 0).unwrap_err();
-    assert!(runtime_fs::native_reply::is_native_refusal(&stale));
+    assert!(tilo_fs_client::native_reply::is_native_refusal(&stale));
     assert!(
         source.metadata(ROOT_DIRECTORY).is_ok(),
         "per-cursor stale position must not retire Home"

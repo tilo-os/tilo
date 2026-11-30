@@ -94,6 +94,7 @@ pub fn cache_directories() -> Vec<PathBuf> {
 /// A value that changes whenever Flatpak replaces a cached `AppStream` file, so a reader knows to
 /// read it again. Only `stat`s.
 #[must_use]
+#[cfg(test)]
 pub(crate) fn cache_stamp(sources: &[AppstreamSource]) -> u64 {
     use std::hash::{Hash as _, Hasher as _};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -369,7 +370,7 @@ impl Parser<'_> {
 }
 
 /// The applications of an `AppStream` collection read from `input`.
-pub fn parse(
+pub(crate) fn parse(
     input: impl BufRead,
     source: &AppstreamSource,
     locale: &str,

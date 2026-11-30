@@ -21,7 +21,7 @@ mod trust_cmd;
 mod workspace;
 use package_actions::{Change, SavedData, Uploaded};
 pub(crate) use package_store::installer::Error;
-use package_store::installer::{self, data_home_root, decode_hex_32, runtime_bundle_present};
+use package_store::installer::{self, data_home_root, runtime_bundle_present};
 use package_store::{InstalledPackage, PackageStore};
 
 /// The verdict of a package file, as `app install` asks before it decides.
@@ -918,11 +918,9 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<str>,
 {
-    let argv = std::iter::once("app".to_owned()).chain(
-        args.into_iter()
-            .map(|argument| argument.as_ref().to_owned()),
-    );
-    let cli = match Cli::try_parse_from(argv) {
+    let words = std::iter::once("app".to_owned())
+        .chain(args.into_iter().map(|value| value.as_ref().to_owned()));
+    let cli = match Cli::try_parse_from(words) {
         Ok(cli) => cli,
         Err(error) => {
             let _ = error.print();

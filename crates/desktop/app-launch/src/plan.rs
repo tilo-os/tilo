@@ -436,9 +436,6 @@ impl Planned {
         })
     }
 
-    /// What a window opens: the file at its path, or the URI, browsing as a visitor when it is
-    /// opened for whoever works the record rather than for the person.
-
     /// A spare window in `workspace` on `runtimes`: a window of no app yet.
     ///
     /// # Errors

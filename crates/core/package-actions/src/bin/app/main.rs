@@ -280,6 +280,10 @@ enum RepoCmd {
     },
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one arm per verb, each printing what the desktop or the installer answered"
+)]
 fn main() -> ExitCode {
     // Settings this process's host installed none of are what the profile's session left
     // for processes outside it.

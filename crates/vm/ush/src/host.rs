@@ -19,7 +19,6 @@ use std::path::{Path, PathBuf};
 
 use tilo_action_types::Lifetime;
 use tilo_device_identity::persist::{IdentityPaths, collaboration_identity_root};
-use tilo_device_identity::persist::{IdentityPaths, collaboration_identity_root};
 
 /// How long the person allows the Host target on this device, as the session last handed it. Their
 /// answer lives in their own store with their other device answers; nothing of it is written here,

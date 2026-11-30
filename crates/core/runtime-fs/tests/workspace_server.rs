@@ -79,7 +79,7 @@ async fn a_served_workspace_is_browsed_and_read_but_not_written() {
     let client_socket = socket.clone();
     tokio::task::LocalSet::new()
         .run_until(async move {
-            let fs = runtime_fs::connect(&client_socket).unwrap();
+            let fs = tilo_fs_client::connect(&client_socket).unwrap();
             let root = fs.list("").await.unwrap();
             let names: Vec<_> = root
                 .iter()

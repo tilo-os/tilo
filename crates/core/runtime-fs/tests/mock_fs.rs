@@ -200,7 +200,7 @@ async fn round_trip_write_read_list_stat_inner() {
 
     // 1. Open two files under docs/ and write to each.
     let notes = fs
-        .open("docs/notes.md", runtime_fs::OpenMode::Write)
+        .open("docs/notes.md", tilo_fs_client::OpenMode::Write)
         .await
         .expect("open notes");
     notes
@@ -209,14 +209,14 @@ async fn round_trip_write_read_list_stat_inner() {
         .expect("write notes");
 
     let plan = fs
-        .open("docs/plan.md", runtime_fs::OpenMode::Write)
+        .open("docs/plan.md", tilo_fs_client::OpenMode::Write)
         .await
         .expect("open plan");
     plan.write_at(0, b"shipping").await.expect("write plan");
 
     // 2. Read notes back and confirm.
     let notes_ro = fs
-        .open("docs/notes.md", runtime_fs::OpenMode::Read)
+        .open("docs/notes.md", tilo_fs_client::OpenMode::Read)
         .await
         .expect("reopen notes");
     let contents = notes_ro.read_all().await.expect("read notes");
@@ -225,7 +225,7 @@ async fn round_trip_write_read_list_stat_inner() {
     // 3. Stat matches.
     let md = fs.stat("docs/notes.md").await.expect("stat notes");
     assert_eq!(md.size, 11);
-    assert_eq!(md.kind, runtime_fs::EntryKind::File);
+    assert_eq!(md.kind, tilo_fs_client::EntryKind::File);
 
     // 4. List docs/ returns both entries by name.
     let listing = fs.list("docs").await.expect("list docs");

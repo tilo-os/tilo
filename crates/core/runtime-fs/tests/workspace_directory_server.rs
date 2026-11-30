@@ -26,10 +26,10 @@ impl WorkspaceBackend for Backend {
     {
         Ok(Some(self.0.clone()))
     }
-    fn list(&self, _: &str) -> Result<Vec<runtime_fs::DirEntry>, String> {
+    fn list(&self, _: &str) -> Result<Vec<tilo_fs_client::DirEntry>, String> {
         Err("use native capability".into())
     }
-    fn stat(&self, _: &str) -> Result<runtime_fs::Metadata, String> {
+    fn stat(&self, _: &str) -> Result<tilo_fs_client::Metadata, String> {
         Err("use native capability".into())
     }
     fn read(&self, _: &str, _: u64, _: u32) -> Result<Vec<u8>, String> {
@@ -259,7 +259,7 @@ async fn directory_rpc_keeps_native_names_rights_and_actual_durable_job_outcomes
     let connection =
         tilo_fs_client::connection::Connection::connect("directory-server-client", client_stream)
             .unwrap();
-    let sdk = runtime_fs::FsClient::from_object(tilo_fs_client::connection::Object::root(
+    let sdk = tilo_fs_client::FsClient::from_object(tilo_fs_client::connection::Object::root(
         Arc::clone(&connection),
     ));
     let directory = sdk.directory().await.unwrap();

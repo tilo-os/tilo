@@ -950,7 +950,7 @@ tilo_test_env::scenario! {
     phase write_chunks_and_lengths_are_bounded_before_any_file_effect;
     {
         let (temp, _authority, session, grant) = selected_write_file(vec![FsRight::Write]);
-        let oversized = vec![b'x'; runtime_fs::MAX_WRITE_CHUNK as usize + 1];
+        let oversized = vec![b'x'; tilo_fs_client::MAX_WRITE_CHUNK as usize + 1];
         assert!(matches!(
             session.write_at(&grant, 0, &oversized),
             Err(FsError::LimitExceeded)

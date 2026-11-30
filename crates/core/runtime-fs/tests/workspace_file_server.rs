@@ -7,10 +7,10 @@ use runtime_fs::{FsOwner, FsRight, NativeGrantAuthority};
 use std::{os::unix::net::UnixStream, sync::Arc};
 use tilo_fs_client::OpenMode;
 
-fn client(stream: UnixStream) -> runtime_fs::FsClient {
+fn client(stream: UnixStream) -> tilo_fs_client::FsClient {
     let connection =
         tilo_fs_client::connection::Connection::connect("file-server-client", stream).unwrap();
-    runtime_fs::FsClient::from_object(tilo_fs_client::connection::Object::root(connection))
+    tilo_fs_client::FsClient::from_object(tilo_fs_client::connection::Object::root(connection))
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn selected_file_private_wire_revokes_existing_handle_and_has_no_sibling_access() {
@@ -146,7 +146,7 @@ async fn selected_file_real_native_write_is_bounded_and_revocation_is_terminal()
             );
             assert!(
                 write
-                    .write_at(0, &vec![7; runtime_fs::MAX_READ_CHUNK as usize + 1])
+                    .write_at(0, &vec![7; tilo_fs_client::MAX_READ_CHUNK as usize + 1])
                     .await
                     .is_err()
             );
@@ -188,10 +188,10 @@ struct CountedBackend {
     hold: Option<Arc<WriteGuard>>,
 }
 impl WorkspaceBackend for CountedBackend {
-    fn list(&self, path: &str) -> Result<Vec<runtime_fs::DirEntry>, String> {
+    fn list(&self, path: &str) -> Result<Vec<tilo_fs_client::DirEntry>, String> {
         self.selected.list(path)
     }
-    fn stat(&self, path: &str) -> Result<runtime_fs::Metadata, String> {
+    fn stat(&self, path: &str) -> Result<tilo_fs_client::Metadata, String> {
         self.selected.stat(path)
     }
     fn read(&self, path: &str, offset: u64, max_len: u32) -> Result<Vec<u8>, String> {
@@ -233,7 +233,7 @@ impl WorkspaceFileBackend for CountedFile {
     fn flush(&self) -> Result<(), String> {
         self.file.flush()
     }
-    fn metadata(&self) -> Result<runtime_fs::Metadata, String> {
+    fn metadata(&self) -> Result<tilo_fs_client::Metadata, String> {
         self.file.metadata()
     }
 }
@@ -340,7 +340,7 @@ async fn blocked_native_pipeline_refuses_excess_write_before_copy_or_invocation(
                     .unwrap();
             }
             assert_eq!(writes.load(Ordering::Acquire), 8);
-            let payload = vec![9; runtime_fs::MAX_READ_CHUNK as usize];
+            let payload = vec![9; tilo_fs_client::MAX_READ_CHUNK as usize];
             let error =
                 tokio::time::timeout(tilo_test_env::hang_bound(), handle.write_at(20, &payload))
                     .await
@@ -531,7 +531,7 @@ async fn existing_read_write_and_atomic_append_use_live_exact_inode_ownership() 
         tilo_fs_client::connection::Connection::connect("selected-file-client", client_stream)
             .unwrap();
     let fs =
-        runtime_fs::FsClient::from_object(tilo_fs_client::connection::Object::root(connection));
+        tilo_fs_client::FsClient::from_object(tilo_fs_client::connection::Object::root(connection));
     {
         let rw = fs.open("file", OpenMode::ReadWriteExisting).await.unwrap();
         assert_eq!(rw.metadata().await.unwrap().size, bytes.len() as u64);
@@ -545,14 +545,14 @@ async fn existing_read_write_and_atomic_append_use_live_exact_inode_ownership() 
         append.flush().await.unwrap();
         assert!(
             append
-                .append(&vec![0; runtime_fs::MAX_WRITE_CHUNK as usize + 1])
+                .append(&vec![0; tilo_fs_client::MAX_WRITE_CHUNK as usize + 1])
                 .await
                 .is_err()
         );
         let oversized = fs.open("file", OpenMode::Append).await.unwrap();
         assert!(
             oversized
-                .append(&vec![0; runtime_fs::MAX_WRITE_CHUNK as usize + 1])
+                .append(&vec![0; tilo_fs_client::MAX_WRITE_CHUNK as usize + 1])
                 .await
                 .is_err()
         );
