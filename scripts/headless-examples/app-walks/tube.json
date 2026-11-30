@@ -56,7 +56,7 @@
         {
           "wait_for": {
             "shown": {
-              "prefix": "lofi"
+              "menuitem": "lofi hip hop radio"
             }
           }
         }
@@ -69,7 +69,7 @@
         {
           "press_any": [
             {
-              "prefix": "lofi"
+              "menuitem": "lofi hip hop radio"
             }
           ]
         },

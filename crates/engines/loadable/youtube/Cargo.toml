@@ -36,6 +36,10 @@ thin = [
     "dep:tilolang-youtube",
     "dep:workspace-hack",
 ]
+# Serve recorded answers instead of asking YouTube, for a test or a walk: compiled in only when a
+# test build turns it on (never a release), so a session runs the connector with no network at all
+# and proves the sandbox holds. It needs `thin`, the build that is a connector.
+recorded = ["dep:serde", "dep:serde_json"]
 
 [dependencies]
 runtime-dylib = { path = "../../../sdk/runtime-dylib", optional = true }
@@ -47,6 +51,9 @@ tilo-engine-loader = { version = "0.1.0", path = "../../../core/engine-loader" }
 # Optional like everything else: an empty build must not link the hack's whole
 # dependency set into a shared object.
 workspace-hack = { version = "0.1", optional = true }
+# The recording the `recorded` feature serves: a fixture embedded read-only.
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 
 [lints]
 workspace = true

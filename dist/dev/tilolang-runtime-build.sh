@@ -36,8 +36,12 @@ export TILO_TEST_ASSET_CACHE=${TILO_TEST_ASSET_CACHE:-$target/test-assets}
 native_packages=$(python3 tools/apps/app_release.py --collection default --native-packages | xargs)
 build_packages=tilolang-process
 [[ -z $with_apps ]] || build_packages="$build_packages $native_packages"
+# The connector answers from a recording in a development build, so a walk of it asks no network
+# and proves the sandbox holds. `APP_FEATURES` is the build's hook for a feature a release never
+# turns on; the release packaging (`dist/apps/package-apps.sh`) passes none.
 INCLUDE_PACKAGES=$native_packages BUILD_PACKAGES=$build_packages \
     TARGET_DIR=$target PROFILE=thin-dev \
+    APP_FEATURES=tilo-youtube-engine/recorded \
     os/scripts/build-thin-apps.sh
 
 rm -rf "$out"

@@ -8,5 +8,10 @@
     "path": "apps/tl/music/media/first-light.wav",
     "oid": "b178cee44e2c5233764b6fef18b17bab13ab0baf",
     "reason": "The tone Music's scenario plays is a WAV, which is bytes, not text; written by apps/tl/music/make-scenario-clip.py. Re-pin it only when the tone itself changes."
+  },
+  {
+    "path": "apps/tl/tube/media/clip.wav",
+    "oid": "a563a28d9fd24bcb334c290b6babecf35b925999",
+    "reason": "The clip Tube's recorded walk plays is a WAV, which is bytes, not text; written by apps/tl/tube/make-scenario-clip.py. Re-pin it only when the clip itself changes."
   }
 ]

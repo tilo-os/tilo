@@ -1,0 +1,92 @@
+{
+  "searches": {
+    "lofi hip hop": {
+      "query": "lofi hip hop",
+      "channels": [
+        {
+          "key": "lofi-girl",
+          "name": "Lofi Girl",
+          "handle": "@LofiGirl",
+          "subscribers": 14200000,
+          "avatar": "",
+          "banner": "",
+          "description": "Relaxing beats to study and chill to, all day, every day.",
+          "verified": true
+        }
+      ],
+      "playlists": [],
+      "videos": [
+        {
+          "key": "lofi-live",
+          "title": "lofi hip hop radio",
+          "channel_key": "lofi-girl",
+          "channel_name": "Lofi Girl",
+          "channel_avatar": "",
+          "views": 18400000,
+          "published": "2026-11-20T00:00:00Z",
+          "duration": 3600,
+          "description": "Beats to relax and study to, from the Lofi Girl channel.",
+          "likes": 960000,
+          "thumbnail": "",
+          "live": false
+        }
+      ]
+    }
+  },
+  "channels": {
+    "lofi-girl": {
+      "channel": {
+        "key": "lofi-girl",
+        "name": "Lofi Girl",
+        "handle": "@LofiGirl",
+        "subscribers": 14200000,
+        "avatar": "",
+        "banner": "",
+        "description": "Relaxing beats to study and chill to, all day, every day.",
+        "verified": true
+      },
+      "videos": [
+        {
+          "key": "lofi-live",
+          "title": "lofi hip hop radio",
+          "channel_key": "lofi-girl",
+          "channel_name": "Lofi Girl",
+          "channel_avatar": "",
+          "views": 18400000,
+          "published": "2026-11-20T00:00:00Z",
+          "duration": 3600,
+          "description": "Beats to relax and study to, from the Lofi Girl channel.",
+          "likes": 960000,
+          "thumbnail": "",
+          "live": false
+        }
+      ]
+    }
+  },
+  "trending": { "videos": [] },
+  "streams": {
+    "lofi-live": "pkg:media/clip.wav"
+  },
+  "comments": {
+    "lofi-live": { "video": "lofi-live", "comments": [] }
+  },
+  "segments": {
+    "lofi-live": { "video": "lofi-live", "segments": [] }
+  },
+  "branding": {
+    "lofi-live": { "video": "lofi-live", "title": "", "thumbnail": "" }
+  },
+  "votes": {
+    "lofi-live": { "video": "lofi-live", "dislikes": 0, "likes": null }
+  },
+  "captions": [
+    {
+      "key": "lofi-live",
+      "language": "",
+      "page": { "video": "lofi-live", "tracks": [], "vtt": "", "trouble": "" }
+    }
+  ],
+  "next": {
+    "lofi-live": { "video": "lofi-live", "videos": [] }
+  }
+}

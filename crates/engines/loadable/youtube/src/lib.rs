@@ -14,6 +14,9 @@
 #[cfg(feature = "thin")]
 extern crate runtime_dylib;
 
+#[cfg(all(feature = "thin", feature = "recorded"))]
+mod recorded;
+
 #[cfg(feature = "thin")]
 mod connector {
     use std::sync::Arc;
@@ -25,9 +28,17 @@ mod connector {
     pub const ORIGIN: &str = "youtube";
 
     /// Run YouTube's connector on the socket the launcher handed this process:
-    /// every instance that attaches has its questions answered by the live
-    /// service, until the session closes the socket.
+    /// every instance that attaches has its questions answered, until the session
+    /// closes the socket.
+    ///
+    /// A test or walk build (`recorded`) answers from a recording embedded read-only, and never
+    /// opens a socket to anywhere: the connector runs with no network at all, so a walk of it also
+    /// proves the sandbox holds. Every other build — every release — asks the live service.
     fn run() -> Result<(), String> {
+        #[cfg(feature = "recorded")]
+        let service: Arc<dyn tilolang_youtube::Service> =
+            tilolang_youtube::scripted(super::recorded::service());
+        #[cfg(not(feature = "recorded"))]
         let service: Arc<dyn tilolang_youtube::Service> = Arc::new(tilolang_youtube::Live::new());
         tilolang_youtube::connector::run(&service)
     }

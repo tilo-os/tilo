@@ -23450,6 +23450,8 @@ name = "tilo-youtube-engine"
 version = "0.1.0"
 dependencies = [
  "runtime-dylib",
+ "serde",
+ "serde_json",
  "tilo-engine-loader",
  "tilolang-youtube",
  "workspace-hack",
