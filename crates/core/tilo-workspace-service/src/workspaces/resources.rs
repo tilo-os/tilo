@@ -4659,9 +4659,19 @@ fn stamp_resource_write(
         return Ok((None, Vec::new()));
     }
     let caller = context.caller();
+    // A view this device opened for a caller of its dispatch (a page's reader) is that caller's,
+    // on the key the view's link verified: each change it makes is theirs where it keeps the call
+    // they signed for the act, and what the app writes of itself their grants decide
+    // ([`may_write_as_viewer`]). Its caller is a caller of another device, so the route's own
+    // signer cannot be theirs; every other route's caller must be.
+    let viewed_for_caller = context.viewer().is_some_and(|viewer| {
+        viewer.user_public_key() == caller.user_public_key()
+            && viewer.device_public_key() == caller.device_public_key()
+    });
     if caller.workspace() != Some(workspace)
-        || caller.user_public_key() != Some(&device.cert.user_public_key)
-        || caller.device_public_key() != Some(&device.device())
+        || (!viewed_for_caller
+            && (caller.user_public_key() != Some(&device.cert.user_public_key)
+                || caller.device_public_key() != Some(&device.device())))
     {
         return Err("the resource write requires the certified caller's own signer".into());
     }

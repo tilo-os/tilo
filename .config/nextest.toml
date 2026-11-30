@@ -247,7 +247,7 @@ command = [
 
 [[profile.default.scripts]]
 platform = { host = 'cfg(target_os = "linux")' }
-filter = "package(tilo-daemon) and binary(it) and (test(language::app_views::) or test(language::keeping_pages::) or test(language::chat::) or test(language::hosted_turns::))"
+filter = "package(tilo-daemon) and binary(it) and (test(language::app_views::) or test(language::desktop_page::) or test(language::keeping_pages::) or test(language::chat::) or test(language::hosted_turns::))"
 setup = "view-siblings"
 
 # The sizes the throughput test fills workspaces to, for that test alone: the same values the
