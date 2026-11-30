@@ -1153,3 +1153,30 @@ fn the_same_control_offered_twice_is_listed_once() {
     assert!(app.press_window_control(&new_note, TargetAction::Activate));
     assert_eq!(pressed.get(), 1, "the press reached it");
 }
+
+/// A menu longer than the room the window has still lists every row it holds: a person, a
+/// screen reader and a walk find a command that waits below the panel's edge.
+#[test]
+fn a_long_menu_lists_every_row_it_holds() {
+    let mut menu = crate::widget::ContextMenu::new();
+    menu.set_items(
+        (0..30)
+            .map(|at| crate::widget::MenuItem::action(format!("Command {at}"), || {}))
+            .collect(),
+    );
+    menu.open_at([20.0, 20.0]);
+    let mut app = app_with_root(crate::State::new(), Box::new(menu));
+    layout(&mut app);
+    let listed: Vec<String> = app
+        .window_controls()
+        .into_iter()
+        .map(|control| control.name)
+        .collect();
+    for at in 0..30 {
+        let name = format!("Command {at}");
+        assert!(
+            listed.contains(&name),
+            "the menu lists {name}, which it draws: {listed:?}"
+        );
+    }
+}
