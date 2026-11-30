@@ -375,9 +375,10 @@ action keep(item: Item, ask: Text) -> Text (icon: .key, label: "Keep the item in
 }
 
 /// Adds a new item to the vault from `ask` (its add, as JSON) and lists it: the item, or nothing
-/// where the vault did not keep it, with why in the vault's notice.
+/// where the vault did not keep it, with what became of it in the vault's notice.
 action add_new(v: Vault, ask: Text) -> Option<Item> (icon: .plus, label: "Add to the vault") {
     if let arguments = parsed(ask) {
+        v.notice = "Keeping the item in the vault…"
         let answer = actions.call(address: vault_at("add"), arguments: arguments)
         if answer.status == .ended {
             if let out = answer.output {
@@ -385,11 +386,16 @@ action add_new(v: Vault, ask: Text) -> Option<Item> (icon: .plus, label: "Add to
                 if id != "" {
                     let made = v.items.insert(Item(entry: id, title: at_text(out, "title")))
                     learn(made, out)
+                    v.notice = ""
                     return .some(made)
                 }
             }
         }
-        v.notice = if let why = answer.failure { why } else { "The vault did not keep it" }
+        // What the call came to, in words a person acts on: one still waiting for them is told
+        // where the question is, never left as an empty window.
+        v.notice = if answer.status == .waiting {
+            "Waiting for you to allow it: open Notifications"
+        } else { "The vault did not keep the item" }
     }
     .none
 }
@@ -1186,43 +1192,51 @@ view vault_window(v: Vault) {
             }
         }
         overview: {
-            ui.Docked {
-                foot: {
-                    stack {
-                        std.add_entry("New item", new_item(v))
-                    }
+            // What the vault said of the item last asked for: keeping it, or why it did not.
+            stack(gap: .tight) {
+                if v.notice != "" {
+                    ui.Banner(v.notice, kind: .info)
                 }
-                if place == "review" or place == "transfer" {
-                    text(
-                        "The tool you chose is in the content beside the list.",
-                        role: .caption,
-                        secondary: true,
-                    )
-                } else if found.is_empty() {
-                    ui.EmptyState(
-                        if all.is_empty() {
-                            "Your vault is empty"
-                        } else if place == "favorites" {
-                            "No favorites yet"
-                        } else { "Nothing of this kind yet" },
-                        icon: if place == "favorites" { .star } else { .shield },
-                        inline: true,
-                    )
-                } else {
-                    ui.VirtualList(selection_follows_focus: true, in_column: true) {
-                        on select(x: Item): set(opened, x)
-                            .then(set(showing, .none))
-                            .then(set(seen, .none))
-                        for i in found {
-                            ui.ListItem(item: i, opens: false) {
-                                ui.ListRow(
-                                    title: i.title,
-                                    secondary: summary(i),
-                                    item: i,
-                                    selected: if let chosen = opened { chosen == i } else { false },
-                                    icon: i.kind.icon(),
-                                    mark: if i.favorite { .star },
-                                )
+                ui.Docked(fill: 1.0) {
+                    foot: {
+                        stack {
+                            std.add_entry("New item", new_item(v))
+                        }
+                    }
+                    if place == "review" or place == "transfer" {
+                        text(
+                            "The tool you chose is in the content beside the list.",
+                            role: .caption,
+                            secondary: true,
+                        )
+                    } else if found.is_empty() {
+                        ui.EmptyState(
+                            if all.is_empty() {
+                                "Your vault is empty"
+                            } else if place == "favorites" {
+                                "No favorites yet"
+                            } else { "Nothing of this kind yet" },
+                            icon: if place == "favorites" { .star } else { .shield },
+                            inline: true,
+                        )
+                    } else {
+                        ui.VirtualList(selection_follows_focus: true, in_column: true) {
+                            on select(x: Item): set(opened, x)
+                                .then(set(showing, .none))
+                                .then(set(seen, .none))
+                            for i in found {
+                                ui.ListItem(item: i, opens: false) {
+                                    ui.ListRow(
+                                        title: i.title,
+                                        secondary: summary(i),
+                                        item: i,
+                                        selected: if let chosen = opened {
+                                            chosen == i
+                                        } else { false },
+                                        icon: i.kind.icon(),
+                                        mark: if i.favorite { .star },
+                                    )
+                                }
                             }
                         }
                     }

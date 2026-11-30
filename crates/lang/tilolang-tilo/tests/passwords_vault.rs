@@ -29,12 +29,23 @@ const APP: &str = "so.tilo.passwords";
 const PASSWORD: &str = "correct horse battery staple";
 const BANK: &str = "0123456789abcdef0123456789abcdef";
 
+/// How the vault answers the next `add`: kept at once, still waiting for the person's answer, or
+/// failed.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Outcome {
+    #[default]
+    Kept,
+    Waiting,
+    Failed,
+}
+
 /// The vault as this test keeps it: what Passwords asked of it, by verb and its arguments, and
 /// the items it lists.
 #[derive(Default)]
 struct Vault {
     asked: RefCell<Vec<(String, Json)>>,
     items: RefCell<Vec<Json>>,
+    outcome: RefCell<Outcome>,
 }
 
 /// What answers Passwords' calls of the vault, as the action registry would.
@@ -73,36 +84,54 @@ impl Invoker for Answering {
             .asked
             .borrow_mut()
             .push((verb.clone(), arguments.clone()));
-        let output = match verb.as_str() {
-            "list" => json!({"items": *self.0.items.borrow()}),
-            "add" => {
-                let id = arguments["item"]
-                    .as_str()
-                    .and_then(|item| item.strip_prefix("vault.item:"))
-                    .unwrap_or(BANK)
-                    .to_owned();
-                let view = json!({
-                    "reference": format!("vault.item:{id}"),
-                    "kind": arguments["kind"],
-                    "title": arguments["title"],
-                    "belongsTo": arguments.get("belongsTo").cloned().unwrap_or_else(|| json!([])),
-                    "addedAt": 1,
-                    "changedAt": 1,
-                });
-                let mut items = self.0.items.borrow_mut();
-                items.retain(|item| item["reference"] != view["reference"]);
-                items.push(view.clone());
-                view
+        let record = match (verb.as_str(), *self.0.outcome.borrow()) {
+            // The call waits for the person's yes, as the dispatch keeps it.
+            ("add", Outcome::Waiting) => json!({
+                "id": "inv-1",
+                "status": "waiting",
+                "started_ms": 1,
+            }),
+            // The person said no, or the vault refused it.
+            ("add", Outcome::Failed) => json!({
+                "id": "inv-1",
+                "status": "failed",
+                "failure": "confirmation_required",
+                "started_ms": 1,
+                "ended_ms": 2,
+            }),
+            (verb, _) => {
+                let output = match verb {
+                    "list" => json!({"items": *self.0.items.borrow()}),
+                    "add" => {
+                        let id = arguments["item"]
+                            .as_str()
+                            .and_then(|item| item.strip_prefix("vault.item:"))
+                            .unwrap_or(BANK)
+                            .to_owned();
+                        let view = json!({
+                            "reference": format!("vault.item:{id}"),
+                            "kind": arguments["kind"],
+                            "title": arguments["title"],
+                            "belongsTo": arguments.get("belongsTo").cloned().unwrap_or_else(|| json!([])),
+                            "addedAt": 1,
+                            "changedAt": 1,
+                        });
+                        let mut items = self.0.items.borrow_mut();
+                        items.retain(|item| item["reference"] != view["reference"]);
+                        items.push(view.clone());
+                        view
+                    }
+                    "reveal" => json!({"value": "shown:made-up-token"}),
+                    _ => json!({}),
+                };
+                json!({
+                    "id": "inv-1",
+                    "status": "ended",
+                    "started_ms": 1,
+                    "output": output,
+                })
             }
-            "reveal" => json!({"value": "shown:made-up-token"}),
-            _ => json!({}),
         };
-        let record = json!({
-            "id": "inv-1",
-            "status": "ended",
-            "started_ms": 1,
-            "output": output,
-        });
         self.1
             .answered(invocation, Answered::Done(json!({"value": record})))
     }
@@ -361,6 +390,47 @@ fn a_new_item_is_the_vaults_and_its_record_holds_no_secret() {
         .retain(|item| item["title"] != "Model key");
     run(&passwords, "settle", vec![Value::resource(&root)]);
     assert_eq!(items(&passwords.host).len(), 1);
+}
+
+/// An item the vault has not kept yet is never an empty window: the window says the item is
+/// still waiting for the person's answer, and a call that failed says it did not keep it.
+#[test]
+fn an_item_the_vault_did_not_keep_says_what_became_of_it() {
+    let (passwords, vault) = passwords(Workspace::new());
+    let root = passwords.host.root_of(APP).expect("the root");
+
+    *vault.outcome.borrow_mut() = Outcome::Waiting;
+    run(
+        &passwords,
+        "new_item",
+        vec![Value::resource(&root), Value::text("Branch mail")],
+    );
+    assert_eq!(vault.of("add").len(), 1, "the item was asked of the vault");
+    assert_eq!(
+        text(&passwords.host, &root, "notice"),
+        "Waiting for you to allow it: open Notifications",
+        "the window says the item waits for the person's yes"
+    );
+    assert!(
+        items(&passwords.host).is_empty(),
+        "nothing is listed before the vault keeps it"
+    );
+
+    *vault.outcome.borrow_mut() = Outcome::Failed;
+    run(
+        &passwords,
+        "new_item",
+        vec![Value::resource(&root), Value::text("Branch mail")],
+    );
+    assert_eq!(
+        text(&passwords.host, &root, "notice"),
+        "The vault did not keep the item",
+        "a call that failed says so in words, not in a code"
+    );
+    assert!(
+        items(&passwords.host).is_empty(),
+        "the vault kept nothing to list"
+    );
 }
 
 /// This device's own older vault, as the engine answers it: one login, and every ask to take an
