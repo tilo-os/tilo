@@ -313,7 +313,7 @@ impl ResourceService {
             None if self.session_document => self.shared.contains_key(app),
             None => {
                 self.shared.contains_key(app)
-                    || self.host.package(app).is_some() && self.offers(app)
+                    || self.keeps_own_resources(app).is_some() && self.offers(app)
             }
         }
     }
@@ -321,10 +321,18 @@ impl ResourceService {
     /// Whether each member keeps `app`'s records in their own workspace: the person's own app
     /// instance publishes them, never the workspace's service. The shell's are the session's.
     fn each_members_own(&self, app: &str) -> bool {
-        self.host
-            .package(app)
-            .is_some_and(|package| package.meta.keeps_own_resources())
+        self.keeps_own_resources(app) == Some(true)
             && !(self.session_document && app == "so.tilo.shell")
+    }
+
+    /// Whether `app`'s loaded package says each member keeps its records; `None` when no package
+    /// of it is loaded. Read where the host keeps the package: the services' page asks this of
+    /// every action it lists, each time it is made again, and a copy of the package each time
+    /// (every view, action and type it declares) held the session's loop for seconds a page.
+    fn keeps_own_resources(&self, app: &str) -> Option<bool> {
+        self.host.find_in_packages(|package| {
+            (package.meta.app == app).then(|| package.meta.keeps_own_resources())
+        })
     }
 
     /// Publish the package `share` names, which the session runs itself, with the apps' this
@@ -1647,10 +1655,11 @@ impl Service for ResourceService {
     }
 
     fn module(&self, app: &str) -> Option<Arc<[u8]>> {
-        self.shared
-            .get(app)
-            .cloned()
-            .or_else(|| self.host.package(app).map(|package| package.wasm))
+        self.shared.get(app).cloned().or_else(|| {
+            self.host.find_in_packages(|package| {
+                (package.meta.app == app).then(|| Arc::clone(&package.wasm))
+            })
+        })
     }
 
     fn apps(&self) -> Vec<String> {
