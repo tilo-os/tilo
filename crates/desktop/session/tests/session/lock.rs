@@ -1282,6 +1282,30 @@ fn a_level_key_pressed_on_the_lock_screen_answers_over_it() {
         },
     );
     let _client = mapped(&mut session, "org.example.Terminal");
+    // What the desktop offers and draws before the lock comes over it, kept to prove that none
+    // of it is offered or drawn once it is: the shell's own words, and the window's pixels.
+    pump(&mut session, &mut [], |session, _| {
+        session
+            .accessible_labels()
+            .iter()
+            .any(|label| label == "Launcher")
+    });
+    let desktop = session.accessible_labels();
+    assert!(
+        desktop.iter().any(|label| label == "Launcher"),
+        "the desktop is offered while it shows: {desktop:?}"
+    );
+    let showing = session
+        .compositor()
+        .screenshot(DISPLAY)
+        .expect("screenshot");
+    assert!(
+        showing
+            .rgba
+            .chunks_exact(4)
+            .any(|pixel| pixel[..3] == [200, 40, 40]),
+        "the window behind the lock is drawn while the desktop shows"
+    );
     let shots = pictures(&mut session, &[DISPLAY]);
     invoke(&mut session, tilo_session::SESSION_RESOURCE, "lock");
     pump(&mut session, &mut [], |session, _| {
@@ -1296,6 +1320,20 @@ fn a_level_key_pressed_on_the_lock_screen_answers_over_it() {
         apart(&picture(&before), &locked[0]) < CLOSE,
         "the locked screen is still the one drawn under the key"
     );
+    // Nothing of the desktop is offered or drawn while it is locked: the shell's words are
+    // withheld, and the window behind the lock is not one pixel of what the screen shows.
+    let offered = session.accessible_labels();
+    assert!(
+        !offered.iter().any(|label| label == "Launcher"),
+        "no part of the desktop is offered while it is locked: {offered:?}"
+    );
+    assert!(
+        !before
+            .rgba
+            .chunks_exact(4)
+            .any(|pixel| pixel[..3] == [200, 40, 40]),
+        "no window behind the lock is drawn over it"
+    );
 
     // The sound key works here: it changes a level and reveals nothing behind
     // the lock. Its readout answers on the screen the key was pressed at.
@@ -1307,9 +1345,18 @@ fn a_level_key_pressed_on_the_lock_screen_answers_over_it() {
     let after = ui::time::testing::with_monotonic_time(ui::time::now(), || {
         tap(&mut session, keys::VOLUME_UP);
         assert_eq!(
-            readout_saying(&mut session, "Speakers"),
+            readout_saying(&mut session, "Speakers, Muted"),
             "Speakers, Muted",
             "the locked session answers the device key, naming the output"
+        );
+        assert_eq!(
+            session
+                .accessible_labels()
+                .iter()
+                .filter(|label| *label == "Speakers, Muted")
+                .count(),
+            1,
+            "the readout is offered once, over the lock, and the shell behind it stays unread"
         );
         // The frame the answer is drawn in, over the lock's own: step until a frame differs from
         // the lock's and the next one is the same, so what is measured is the readout at rest

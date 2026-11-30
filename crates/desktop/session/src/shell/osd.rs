@@ -80,8 +80,9 @@ impl Shown {
         self.hide_at = Instant::now().checked_add(HOLD);
     }
 
-    /// What stands now: the readout while its hold lasts, else an empty one.
-    fn now(&self) -> Readout {
+    /// What stands now: the readout while its hold lasts, else an empty one. What the shell draws
+    /// over the desktop, and what the session stands over the lock.
+    pub(crate) fn now(&self) -> Readout {
         let Some(readout) = &self.readout else {
             return Readout::default();
         };

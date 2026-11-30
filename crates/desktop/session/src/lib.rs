@@ -381,6 +381,8 @@ mod published_workspace;
 #[cfg(target_os = "linux")]
 pub mod quick_settings;
 #[cfg(target_os = "linux")]
+mod readout;
+#[cfg(target_os = "linux")]
 mod ready;
 #[cfg(target_os = "linux")]
 mod record_content;

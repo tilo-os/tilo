@@ -1167,6 +1167,16 @@ impl Session {
         )));
         compositor.add_surface(lock_layer.clone());
         published.add(Rc::clone(&lock_layer) as tilo_session_core::surfaces::Shared);
+        // The hardware keys' readout, ready before the lock comes up: a key pressed at the lock
+        // answers over it at once, as it does over the desktop the shell draws.
+        let readout = Rc::new(RefCell::new(crate::readout::ReadoutLayer::new(
+            options.scale,
+            compositor.waker(),
+            &options.person,
+            warmth.theme().clone(),
+        )));
+        compositor.add_surface(readout.clone());
+        published.add(Rc::clone(&readout) as tilo_session_core::surfaces::Shared);
         // Where a report about Tilo itself goes, as this computer is told:
         // the box a report is written in opens to it.
         let feedback = crate::feedback::Destination::configured();
@@ -2420,6 +2430,7 @@ impl Session {
                 wake: loop_wake,
             },
             lock_layer,
+            readout,
             recovery: options.recovery.take(),
             teardown: std::mem::replace(
                 &mut options.teardown,
@@ -2687,6 +2698,19 @@ impl Session {
         }
         self.displays
             .follow(&mut self.compositor, night_light, turned)
+    }
+
+    /// Stand the readout over the lock while it answers there: a locked session shows nothing of
+    /// the shell, so the session stands the readout's own view up on the display the key was
+    /// pressed at, and takes it down once it stops answering or the lock lifts.
+    pub(crate) fn follow_readout_over_lock(&self) {
+        let locked = self.compositor.locked();
+        let placed = crate::displays::placed(&self.compositor.outputs());
+        let readout = self.shared.osd.borrow().now();
+        let caret = self.caret.get();
+        self.readout
+            .borrow_mut()
+            .follow(locked, &readout, &placed, caret);
     }
 
     /// Keep the readout's facts current: where the person types, and a mode change waiting for the

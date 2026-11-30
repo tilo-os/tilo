@@ -191,8 +191,9 @@ pub fn place(output: (i32, i32, i32, i32), placement: Placement) -> (i32, i32, i
 }
 
 /// How wide a pill may be before it is no longer "under the caret": the longest a readout's content
-/// is drawn, around the middle of the display.
-const READING_HALF_WIDTH: f64 = 240.0;
+/// is drawn, around the middle of the display. A host that gives the readout its own surface sizes
+/// the surface to it, so the pill stands across the middle rather than filling the display.
+pub const READING_HALF_WIDTH: f64 = 240.0;
 
 /// Where a readout on `output` stands so the text caret `caret` (in the same shell coordinates)
 /// keeps clear of it: the bottom, unless the caret is in the way there — typing at the bottom of

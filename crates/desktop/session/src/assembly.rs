@@ -632,6 +632,9 @@ pub struct Session {
     /// The lock screen, over every display while the session is locked.
     #[cfg(target_os = "linux")]
     pub(crate) lock_layer: Rc<RefCell<crate::lock_screen::LockLayer>>,
+    /// The hardware keys' readout, over the lock while it answers there.
+    #[cfg(target_os = "linux")]
+    pub(crate) readout: Rc<RefCell<crate::readout::ReadoutLayer>>,
     /// The login's lock record: the state this session ends in is published
     /// to it, and a session that ends without doing so comes back locked.
     #[cfg(target_os = "linux")]

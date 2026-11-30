@@ -286,6 +286,7 @@ impl Session {
         self.shared.activities.announce(&*self.shared.telling());
         self.follow_readout();
         self.shared.show_answered_readouts();
+        self.follow_readout_over_lock();
         steps.step("readouts");
         // The daemon is reached again after a restart: the shell says so while it asks, over the
         // desktop it keeps showing.

@@ -271,6 +271,7 @@ impl crate::Session {
         // told it below.
         if let Some(theme) = self.warmth.follow_settings(&self.shared.person) {
             crate::captures::layer::set_theme(&theme);
+            self.readout.borrow_mut().set_theme(theme.clone());
             if let Some(shell) = self.shell.as_mut() {
                 shell.set_theme(&theme);
             }
