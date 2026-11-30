@@ -2511,7 +2511,7 @@ view files(f: Files) {
                             ui.EmptyState(
                                 "Waiting for your cloud folders",
                                 icon: .cloud,
-                                message: "The files service is starting; your cloud accounts appear here once it mounts them.",
+                                message: "The files service is starting; your cloud accounts join this folder once it mounts them.",
                             )
                         } else if visible.is_empty() {
                             ui.EmptyState("This folder is empty", icon: .folder)
