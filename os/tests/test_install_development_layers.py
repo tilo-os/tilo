@@ -27,8 +27,13 @@ def block() -> str:
 
 class DevelopmentLayers(unittest.TestCase):
     def test_the_staged_directory_is_the_one_the_installer_reads(self):
+        backend = BACKEND.read_text()
+        # The imager stages at the top of the live root's partition. A live root booted from a
+        # composefs image runs a deployment under /state, whose /etc is not that top, so the
+        # backend reads it below STAGED_TOP, which is empty on a plain live root.
+        self.assertIn('STAGED_TOP=""', backend)
         self.assertIn(
-            "DEVELOPMENT_LAYERS=/etc/tilo/development-layers", BACKEND.read_text()
+            'DEVELOPMENT_LAYERS="$STAGED_TOP/etc/tilo/development-layers"', backend
         )
         self.assertIn(
             'pub const STAGED_DEVELOPMENT_LAYERS_DIR: &str = "/etc/tilo/development-layers";',

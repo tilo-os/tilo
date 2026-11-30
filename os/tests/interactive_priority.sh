@@ -83,8 +83,8 @@ if [ "$mode" = static ]; then
     bad 'the device daemon is capped or demoted below the session it answers'
   fi
   # The files service syncs cloud accounts as batch work. The person's session starts it (there
-  # is no unit of its own to slice), and it runs at the idle priority its own start gives it.
-  grep -Fq 'nice' "$repo/crates/desktop/session/src/cloud_service.rs" \
+  # is no unit of its own to slice), and its start applies the launcher's background hints.
+  grep -Fq 'apply_background_hints' "$repo/crates/desktop/session/src/cloud_service.rs" \
     || bad 'the files service no longer yields as background work'
   # Everything else nobody is waiting on: updates, catalogue and model
   # downloads, cache collection, and the runtime prefetch. A person's launch

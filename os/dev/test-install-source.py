@@ -49,7 +49,8 @@ class InstallSourceTest(unittest.TestCase):
         cleanup = INSTALL.split('cleanup_encrypted_install() {', 1)[1].split('\n  }', 1)[0]
         self.assertLess(cleanup.index('unmount_installed_image'), cleanup.index('"$DISK_ENCRYPT" teardown'))
         self.assertIn('return 1', cleanup.split('"$DISK_ENCRYPT" teardown', 1)[0])
-        self.assertIn('trap cleanup_encrypted_install EXIT', INSTALL)
+        # The trap keeps the install's status for the guided-partition cleanup it chains after.
+        self.assertIn("trap 'status=$?; cleanup_encrypted_install", INSTALL)
         self.assertIn('validate_partition_identity "$ROOT_PARTITION" "$EXPECT_ROOT_PARTUUID"', INSTALL)
         self.assertIn('prepared EFI mount differs from the reviewed target', INSTALL)
 
