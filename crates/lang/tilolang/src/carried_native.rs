@@ -67,9 +67,10 @@ pub fn build(crate_dir: &Path, target: Option<String>) -> Result<Built, String> 
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let mut child = Command::new(&cargo)
         .current_dir(crate_dir)
+        // Run in the crate's directory, which its toolchain file and Cargo's config are read
+        // from: the manifest is named from there, so a package named by a relative path builds.
         .args(["build", "--release", "--bins", "--target", &target])
-        .arg("--manifest-path")
-        .arg(&manifest)
+        .args(["--manifest-path", "Cargo.toml"])
         .arg("--message-format=json-render-diagnostics")
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
