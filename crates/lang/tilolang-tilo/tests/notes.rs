@@ -736,6 +736,54 @@ fn the_notebook_names_renames_and_deletes_the_tags_its_notes_carry() {
     );
 }
 
+/// New tag makes a tag the sidebar lists before any note carries it, under the name the person
+/// typed without its spaces; asking for the same name again gives the tag already there.
+#[test]
+fn a_new_tag_is_listed_before_a_note_carries_it_and_made_once() {
+    let (ada, notebook) = workspace();
+    assert!(shown_tags(&ada).is_empty(), "a new notebook lists no tags");
+    let made = call(
+        &ada,
+        "ada",
+        NOTES_APP,
+        "new_tag",
+        vec![Value::resource(&notebook), Value::text("  reading ")],
+    );
+    ada.commit();
+    assert_eq!(
+        shown_tags(&ada),
+        [("reading".to_owned(), "0".to_owned())],
+        "the sidebar lists the new tag, on no note yet"
+    );
+    let again = call(
+        &ada,
+        "ada",
+        NOTES_APP,
+        "new_tag",
+        vec![Value::resource(&notebook), Value::text("reading")],
+    );
+    ada.commit();
+    assert_eq!(
+        target(&again),
+        target(&made),
+        "the same name gives the same tag"
+    );
+    let book = note(&ada, &notebook, "A book to read");
+    call(
+        &ada,
+        "ada",
+        NOTES_APP,
+        "tag",
+        vec![Value::resource(&book), Value::text("reading")],
+    );
+    ada.commit();
+    assert_eq!(
+        shown_tags(&ada),
+        [("reading".to_owned(), "1".to_owned())],
+        "a note given the tag is counted under the one tag"
+    );
+}
+
 /// A reference or none, as an action's `Option<T>` parameter takes it.
 fn opt(of: Option<&ResourceRef>) -> Value {
     match of {

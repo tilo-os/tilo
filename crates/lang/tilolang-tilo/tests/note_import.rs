@@ -176,7 +176,13 @@ fn parent_of(r: &Replica, note: &ResourceRef) -> Option<ResourceRef> {
 fn imported(r: &Replica, device: &Device, name: &str, text: &str) -> ResourceRef {
     let file = Value::file(device.keeping(name, "text/markdown", text.as_bytes()));
     let nb = r.host.root_of(APP).unwrap();
-    call(r, "import_markdown", vec![Value::resource(&nb), file]);
+    // Dropped on the notebook, as a person brings a file in: the drop imports each file by what
+    // it holds.
+    call(
+        r,
+        "import_dropped",
+        vec![Value::resource(&nb), Value::List(vec![file])],
+    );
     r.commit();
     let all = written(r, &nb);
     all.last().cloned().expect("the note it imported")
