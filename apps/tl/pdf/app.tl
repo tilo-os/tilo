@@ -354,6 +354,11 @@ action read_page(d: Document, p: Page) (label: "Read a page's words") {
     if p.read {
         return
     }
+    // A page whose record is not read yet names no page of the file, and its words are read on a
+    // later pass, once it does.
+    if p.source_page < 1 {
+        return
+    }
     match pdf.text(file_of(d, p), p.source_page) {
         .ok(text) => match json.decode<List<GlyphRow>>(text) {
             .ok(rows) => {
@@ -469,6 +474,12 @@ fn add_run(runs: Runs, word: Text, x1: Float, y1: Float, x2: Float, y2: Float, p
 /// another member of the workspace, does not wait for the engine.
 action show_page(d: Document, p: Page, width: Int) (icon: .image, label: "Draw a page") {
     let wanted = width.clamp(64, 2048)
+    // A page whose record is not read yet names no page of the file. The trigger draws it on a
+    // later pass once it does, rather than asking the engine for page 0 and reading the whole
+    // document as one that cannot open.
+    if p.source_page < 1 {
+        return
+    }
     if d.pictures.any(x -> x.page == p and x.width == wanted) {
         return
     }
