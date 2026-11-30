@@ -721,13 +721,6 @@ readers = ["crates/ui/ui-input-widgets/src/color_picker.rs"]
 
 
 [[cargo]]
-package = "tilo-ui-window-widgets"
-# The floating window's German test reads the base's catalogue.
-inputs = ["crates/ui/ui-base/locales/"]
-readers = ["crates/ui/ui-window-widgets/src/floating_window.rs"]
-
-
-[[cargo]]
 package = "tilo-ui-chrome"
 # The tab bar's German test reads the base's catalogue.
 inputs = ["crates/ui/ui-base/locales/"]
@@ -831,13 +824,15 @@ readers = ["crates/core/package-store/src/interfaces.rs"]
 
 [[cargo]]
 package = "package-actions"
-# The runtime fetch test builds an app against an edited copy of the standard library's source,
-# and the compiled root it checks is the one the release publishes.
-inputs = ["crates/lang/tilolang/std/", "os/publication.env"]
-readers = [
-  "crates/core/package-actions/tests/runtime_fetch.rs",
-  "crates/os/app-cli/src/config.rs",
-]
+# The runtime fetch test builds an app against an edited copy of the standard library's source.
+inputs = ["crates/lang/tilolang/std/"]
+readers = ["crates/core/package-actions/tests/runtime_fetch.rs"]
+
+[[cargo]]
+package = "app-cli"
+# The compiled registry root is checked against the one the release publishes.
+inputs = ["os/publication.env"]
+readers = ["crates/os/app-cli/src/config.rs"]
 
 [[cargo]]
 package = "tilo-api"
@@ -1296,9 +1291,13 @@ readers = [
 
 [[cargo]]
 package = "tilo-crypto"
-# The release-bundle tests parse the shipped release trust.
-inputs = ["keys/release/trust.env"]
-readers = ["crates/core/tilo-crypto/src/release_bundle.rs"]
+# The release-bundle tests parse the shipped release trust, and the binary compiles the OS
+# actions' password handling in as a module of its own.
+inputs = ["keys/release/trust.env", "crates/os/os-actions/src/password.rs"]
+readers = [
+  "crates/core/tilo-crypto/src/release_bundle.rs",
+  "crates/core/tilo-crypto/src/main.rs",
+]
 
 [[cargo]]
 package = "tilo-firstboot-files"
@@ -1853,7 +1852,6 @@ readers = [
   "crates/desktop/session/tests/common/mod.rs",
   "crates/desktop/session/tests/firstboot.rs",
   "crates/desktop/session/tests/origin_connector.rs",
-  "crates/desktop/session/tests/session_package.rs",
   "crates/desktop/session/tests/shared_checklist_between_devices.rs",
   "crates/desktop/session/tests/theme_package.rs",
   "crates/desktop/session/tests/theme_package_process.rs",
