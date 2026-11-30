@@ -44,7 +44,7 @@ pub use crate::app::driver::{ShownDevice, ShownHost};
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::app::driver::{WindowBarNotice, WindowBarNoticeButton};
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "inspection"))]
 pub use crate::app::driver::chrome::SidebarShown;
 
 #[cfg(any(test, feature = "test-support"))]

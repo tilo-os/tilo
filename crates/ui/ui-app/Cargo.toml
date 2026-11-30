@@ -38,8 +38,11 @@ content = ["tilo-ui/content"]
 # framework and goes with it.
 host = ["native", "model", "local-daemons", "broker-transport", "webview", "content", "tilo-ui/host", "dep:runtime-portal", "dep:settings-store", "dep:tilo-content-device", "dep:tilo-webview"]
 broker-transport = ["tilo-ui/broker-transport", "tilo-ui-model?/broker-transport", "local-daemons", "tokio/full"]
+# What a driven window's frames built and the chrome it laid out, read off the headless driver:
+# what a layout check measures. A shipped tool reads them, so they are apart from the fixtures.
+inspection = []
 # The headless driver's fixtures, for the tests above the runner.
-test-support = ["tilo-ui/test-support", "tilo-ui-model?/test-support", "tilo-ui-base/test-support", "collaboration?/test-support", "runtime-collab?/settings-host", "tilo-ui-chrome/test-support"]
+test-support = ["inspection", "tilo-ui/test-support", "tilo-ui-model?/test-support", "tilo-ui-base/test-support", "collaboration?/test-support", "runtime-collab?/settings-host", "tilo-ui-chrome/test-support"]
 # The headless capture may run on a clock its frames move (see the toolkit's `held-clock`).
 held-clock = ["tilo-ui-base/held-clock"]
 realtime-video = ["tilo-ui/realtime-video"]

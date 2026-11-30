@@ -20,7 +20,7 @@ use super::{App, AppSurface, SurfaceDamage};
 mod apps_a;
 mod capture;
 mod cards;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "inspection"))]
 pub(crate) mod chrome;
 pub(crate) mod controls;
 pub(crate) mod drive;
@@ -30,7 +30,7 @@ pub(crate) mod frame;
 mod jobs;
 #[cfg(not(target_arch = "wasm32"))]
 mod launch;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "inspection"))]
 mod layout_check;
 pub(crate) mod metrics;
 #[cfg(feature = "model")]
