@@ -2317,7 +2317,15 @@ impl Widget for VirtualRows {
         }
         if self.request_deferred && self.rect.height() > 0.0 {
             self.request_deferred = false;
-            self.visible_window_changed();
+            // Placed, it asks its model for the rows it shows. Where those are the rows it mounted
+            // before it knew its height, it mounts nothing again for them, and the window is laid
+            // out once.
+            let window = self.mount_window();
+            if window == self.mounted_range {
+                self.request_rows(&window);
+            } else {
+                self.visible_window_changed();
+            }
         }
         let slack = self.end_slack();
         let content = tilo_ui_base::widget::layout::snap_to_device_pixels(

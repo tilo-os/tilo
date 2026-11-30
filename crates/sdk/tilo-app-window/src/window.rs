@@ -1456,7 +1456,9 @@ impl AppWindow {
     }
 
     /// The page the person's press showed is built again with the item: the keyboard goes into it
-    /// once it is there, and once more if the page was built after the first ask.
+    /// once it is there, and once more if the page was built after the first ask. The request is
+    /// the host's to place in the tree it lays out next ([`Widget::take_focus_request`]), where a
+    /// field not built yet is waited for: the window's structure stays as it stands.
     fn keep_page_focus(&mut self) {
         let Some(field) = self.page_focus.clone() else {
             return;
@@ -1466,7 +1468,6 @@ impl AppWindow {
         } else {
             self.page_focus_tries = self.page_focus_tries.saturating_add(1);
             self.focus_request = Some(field);
-            self.structure_dirty = true;
         }
     }
 
@@ -4927,6 +4928,12 @@ fn audio_of(root: &dyn Widget, samples: &mut Vec<i16>) {
 
 impl tilo_ui_base::widget::Decorator for AppWindow {
     type Inner = dyn Widget;
+
+    /// A place for the keyboard the window holds for its host is laid out for: the host answers
+    /// it in the tree its next layout stands on.
+    fn is_layout_dirty(&self) -> bool {
+        self.focus_request.is_some() || self.keys.blur_request || self.body.is_layout_dirty()
+    }
 
     /// A view that declared `protect capture` is left out of captures and streams wherever the
     /// window shows it.

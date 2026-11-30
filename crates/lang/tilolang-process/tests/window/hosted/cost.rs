@@ -1172,7 +1172,14 @@ fn a_row_opens_where_it_stands_after_tasks_are_checked(
         session.window.click_at(x, y);
         session.settle();
     }
-    let title = session.titles().get(1).cloned().expect("a row");
+    // A row they kept: the rows they checked off stand where they stood until they leave the
+    // place, among the rows still in it.
+    let title = session
+        .titles()
+        .into_iter()
+        .skip(1)
+        .find(|title| !checked_off(&mut session, title))
+        .expect("a row not checked off");
     let (x, y) = shown_at(&mut session, &title);
     let shown = session.titles();
     let before = renders(&session);

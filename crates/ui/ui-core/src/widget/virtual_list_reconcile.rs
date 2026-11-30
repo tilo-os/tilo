@@ -264,13 +264,27 @@ impl VirtualRows {
         self.refresh_anchor();
     }
 
+    /// Ask the model for the rows of `range` and the row held open, unless it was asked for them
+    /// already.
+    pub(super) fn request_rows(&mut self, range: &std::ops::Range<usize>) {
+        let open = self.open.clone();
+        if self.request_dirty
+            || self.requested_range.as_ref() != Some(range)
+            || self.requested_open != open
+        {
+            self.model.request_range(range.clone(), open.as_ref());
+            self.requested_range = Some(range.clone());
+            self.requested_open = open;
+            self.request_dirty = false;
+        }
+    }
+
     pub(super) fn reconcile_mounted(&mut self) {
         let interaction = self.interaction;
         let range = self.mount_window();
         let window = range.clone();
         self.shape_tree(&range);
         self.settle_lead();
-        let open = self.open.clone();
         // A list as tall as the space it is given holds the rows of a default height until its
         // layout places it: it asks its model for none of them until it knows the rows it shows,
         // and asks once it is placed. A model with no rows yet is asked at once.
@@ -278,15 +292,8 @@ impl VirtualRows {
             && self.rect.height() <= 0.0
             && self.model.len() > 0;
         self.request_deferred |= unplaced;
-        if !unplaced
-            && (self.request_dirty
-                || self.requested_range.as_ref() != Some(&range)
-                || self.requested_open != open)
-        {
-            self.model.request_range(range.clone(), open.as_ref());
-            self.requested_range = Some(range.clone());
-            self.requested_open = open;
-            self.request_dirty = false;
+        if !unplaced {
+            self.request_rows(&range);
         }
         let old_keys = self
             .mounted
