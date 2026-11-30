@@ -742,6 +742,10 @@ fn resolve_intrinsic_track_sizes<Tree: LayoutPartialTree>(
         let has_min_or_max_content_min_track_sizing_function =
             move |track: &GridTrack| track.min_track_sizing_function.is_min_or_max_content();
         for item in batch.iter_mut() {
+            let tracks = &axis_tracks[item.track_range_excluding_lines(axis)];
+            if !affects_any(is_flex, tracks, has_min_or_max_content_min_track_sizing_function) {
+                continue;
+            }
             let space = item_sizer.min_content_contribution(item);
             let tracks = &mut axis_tracks[item.track_range_excluding_lines(axis)];
             if space > 0.0 {
@@ -802,6 +806,12 @@ fn resolve_intrinsic_track_sizes<Tree: LayoutPartialTree>(
             }
 
             for item in batch.iter_mut() {
+                let tracks = &axis_tracks[item.track_range_excluding_lines(axis)];
+                if !affects_any(is_flex, tracks, has_max_content_min_track_sizing_function)
+                    && !affects_any(is_flex, tracks, has_auto_min_track_sizing_function)
+                {
+                    continue;
+                }
                 let axis_max_content_size = item_sizer.max_content_contribution(item);
                 let limit = item.spanned_track_limit(axis, axis_tracks, axis_inner_node_size, &|val, basis| {
                     item_sizer.calc(val, basis)
@@ -852,6 +862,10 @@ fn resolve_intrinsic_track_sizes<Tree: LayoutPartialTree>(
         let has_max_content_min_track_sizing_function =
             move |track: &GridTrack| track.min_track_sizing_function.is_max_content();
         for item in batch.iter_mut() {
+            let tracks = &axis_tracks[item.track_range_excluding_lines(axis)];
+            if !affects_any(is_flex, tracks, has_max_content_min_track_sizing_function) {
+                continue;
+            }
             let axis_max_content_size = item_sizer.max_content_contribution(item);
             let space = axis_max_content_size;
             let tracks = &mut axis_tracks[item.track_range_excluding_lines(axis)];
@@ -1066,6 +1080,12 @@ fn distribute_item_space_to_base_size(
             track.item_incurred_increase = 0.0;
         }
     }
+}
+
+/// Whether [`distribute_item_space_to_base_size`] would grow any of `tracks` for an item: one that
+/// spans none it affects is given no space, so its contribution need not be measured.
+fn affects_any(is_flex: bool, tracks: &[GridTrack], track_is_affected: impl Fn(&GridTrack) -> bool) -> bool {
+    tracks.iter().any(|track| (!is_flex || track.is_flexible()) && track_is_affected(track))
 }
 
 /// 11.5.1. Distributing Extra Space Across Spanned Tracks

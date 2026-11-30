@@ -1,6 +1,6 @@
 # Tilo: layout on device pixels, flex items measured as laid out
 
-Source: crates.io `taffy` 0.10.1, carried as it ships apart from the three changes below.
+Source: crates.io `taffy` 0.10.1, carried as it ships apart from the changes below.
 
 - Registry checksum: `aea22054047c16c3f34d3ac473a2170be1424b1115b2a3adcf28cfb067c88859`
 - Repository: https://github.com/DioxusLabs/taffy
@@ -129,3 +129,20 @@ never take a frame down.
 
 - `src/tree/taffy_tree.rs`: `mark_dirty` returns early when the node is not in
   the tree.
+
+## A grid measures only the items it can grow a track for
+
+The intrinsic track sizing steps that size tracks to content-based minimums,
+max-content minimums and max-content constraints measured every item of a batch
+before distributing its contribution, and the distribution then gave nothing to
+an item that spans no track the step affects. A `minmax(0, 1fr)` cell (the
+toolkit's `layers`, which the shell stacks every window strip in) has no such
+track, so each of its items was measured under a min-content and a max-content
+constraint for nothing: the item's whole subtree solved twice more, at every
+level such a cell nests. Placing the first window strip in the shell spent
+most of its layout there.
+
+- `src/compute/grid/track_sizing.rs`: `affects_any`; the three steps skip an
+  item whose spanned tracks the step would not grow, before measuring it.
+
+Remove this part once upstream skips the measurement there.
