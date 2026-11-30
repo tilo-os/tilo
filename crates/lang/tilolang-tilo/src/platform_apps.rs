@@ -499,15 +499,17 @@ mod tests {
     use crate::host::Host;
     use crate::resources::ResourceStore;
     use tilolang_runtime::store::UNREADABLE;
-    use tilolang_runtime::value::Value;
     use tilolang_runtime::{Actor, ids::MemberId};
 
-    /// A source whose root answers nothing, ever: a device service that never came up.
-    struct Nothing;
+    /// A source whose root answers nothing: each pass it is asked, it answers nothing once, as a
+    /// service that read nothing new does.
+    struct Nothing(std::sync::Arc<std::sync::atomic::AtomicBool>);
 
     impl Reading for Nothing {
         fn latest(&self) -> Option<Seen> {
-            Some(Seen::Pending)
+            self.0
+                .swap(false, std::sync::atomic::Ordering::Relaxed)
+                .then_some(Seen::Pending)
         }
     }
 
@@ -523,12 +525,21 @@ mod tests {
             || None,
         )
         .expect("a host over the in-memory store");
+        host.load_builtin(
+            "app test.platform \"Roots\"\n\ntype Thing {\n    name: Text\n}\n\nroot thing: Thing\n\nview thing(t: Thing) {\n    text(t.name)\n}\n\ndefault view thing for Thing\n",
+            "",
+        )
+        .expect("the app loads over the in-memory store");
         let target = crate::runtime::ResourceRef::root(
-            "devices/ada/so.tilo.device/root-disks".to_owned(),
-            "so.tilo.device#Disks".to_owned(),
+            "devices/ada/test.platform/root-thing".to_owned(),
+            "test.platform#Thing".to_owned(),
         );
+        let owed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
         let mut roots = Roots {
-            followed: vec![(target.clone(), Box::new(Nothing))],
+            followed: vec![(
+                target.clone(),
+                Box::new(Nothing(std::sync::Arc::clone(&owed))),
+            )],
             ..Roots::default()
         };
         assert!(!roots.read(&host, |_| true), "nothing is said yet");
@@ -538,12 +549,18 @@ mod tests {
             .checked_sub(PENDING_WAIT * 2)
             .expect("a moment in the past");
         roots.pending_since.insert(target.id_string(), since);
+        owed.store(true, std::sync::atomic::Ordering::Relaxed);
         assert!(roots.read(&host, |_| true), "the root is said unreadable");
         assert!(roots.refused.contains(&target.id_string()));
-        match host.runtime().read(&target, UNREADABLE) {
-            Ok(Value::Text(why)) => assert_eq!(why, "the device did not answer"),
-            other => panic!("the unreadable reason: {other:?}"),
-        }
+        let (reading, _) = host
+            .runtime()
+            .reading(&target)
+            .expect("the root holds a reading");
+        assert_eq!(
+            reading.get(UNREADABLE).and_then(serde_json::Value::as_str),
+            Some("the device did not answer"),
+            "the reading says why it could not be read: {reading}"
+        );
         assert!(!roots.read(&host, |_| true), "and it is not said again");
     }
 }
