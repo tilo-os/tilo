@@ -1,5 +1,5 @@
 //! A member's resource writes reach the host's store over the path every member write
-//! takes, are queryable there, and are read back from the store's snapshots after a restart.
+//! takes, are queryable there, and are read back from what the store kept after a restart.
 //! The service here has the language mounted, as the daemon's program mounts it: the types and
 //! verbs of the apps these records are of are declared on it, as a device that runs them declares
 //! them.
@@ -879,7 +879,13 @@ async fn a_views_writes_are_its_callers_and_limited_to_what_they_may_do() {
         ))
         .await
         .unwrap_err();
-    assert!(refused.contains("may not $create"), "{refused}");
+    // Admission refuses the change as the caller's: the person the view writes for is not
+    // granted the action there, whatever the device serving the view is granted.
+    assert!(
+        refused.contains("is not granted Undoable")
+            && refused.contains(&hex::encode(viewer.user_public_key)),
+        "the viewer's own person is refused, not the device: {refused}"
+    );
     assert!(
         title_through_service(&workspaces, &device, "i-2")
             .await
@@ -978,18 +984,10 @@ async fn a_members_resource_writes_are_queryable_on_the_host_and_after_a_restart
 
     drop(workspaces);
     server.shutdown().await;
-    let index = dir
-        .path()
-        .join("workspaces")
-        .join(created.workspace_id.to_string())
-        .join("store")
-        .join("index");
-    assert_eq!(
-        std::fs::read_dir(&index).map_or(0, Iterator::count),
-        1,
-        "the store kept its document's snapshot as it stopped"
-    );
 
+    // The store writes its documents into files apart from the writes, on its own schedule: a
+    // stop before a compaction is due leaves the write in the workspace's change log, which the
+    // start reads it back from.
     let server = test_host_holding(dir.path(), &key, &cert, keys).await;
     let workspaces = server.workspaces().clone();
     assert_eq!(
@@ -998,9 +996,9 @@ async fn a_members_resource_writes_are_queryable_on_the_host_and_after_a_restart
         "a restart reads the store back"
     );
     assert_eq!(
-        workspaces.store_in_memory(&workspace).await,
-        0,
-        "the start read the snapshot, not the document"
+        counted(&workspaces, &workspace, &hex::encode(cert.user_public_key)).await,
+        2,
+        "the restart's index lists the two issues the member's writes placed"
     );
     drop(workspaces);
     server.shutdown().await;
@@ -1197,7 +1195,9 @@ async fn index_retained_checkpoint(
 
     let context = context(workspace, cert);
     let records = workspaces.workspace_documents();
-    let before = records.retained(workspace_id).await.unwrap();
+    // What this device keeps of the app's store documents: the checkpoint taken above, and never
+    // a frame of a write the store refused.
+    let before = whole_writes(&records, workspace_id).await;
     let mut watches = workspaces.document_writes();
     let refused = workspaces
         .resource_command(tilo_app_host::services::Decided::by_the_test_device(
@@ -1215,7 +1215,11 @@ async fn index_retained_checkpoint(
         .await
         .unwrap_err();
     assert!(refused.contains("has not opened this resource's signed history"));
-    assert_eq!(records.retained(workspace_id).await.unwrap(), before);
+    assert_eq!(
+        whole_writes(&records, workspace_id).await,
+        before,
+        "a write refused for the signed history it has not opened retains no frame"
+    );
     assert!(watches.try_recv().is_err());
     assert_eq!(
         title_through_service(workspaces, &context, "i-1").await,
@@ -1486,9 +1490,13 @@ async fn a_first_resource_write_refused_by_retention_leaves_no_row() {
         ))
         .await
         .unwrap_err();
-    assert!(
-        refused.contains("declares no field `undeclared`"),
-        "the refusal names the field its kind does not declare: {refused}"
+    // The store names the field its kind does not declare in its log; the person is told what a
+    // write the app's types do not allow means for them, as every undeclared write is.
+    assert_eq!(
+        refused,
+        "This version of the app can't save this change. Update or reinstall the app, then try \
+         again.",
+        "a write of a field its kind does not declare is refused as the app's"
     );
     assert_eq!(
         whole_writes(&records, created.workspace_id).await,
