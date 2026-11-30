@@ -2,7 +2,8 @@
 
 use crate::widget::TimeValue;
 use tilo_ui_base::{
-    component::Bound, component::Component, component::Described, component::Event,
+    component::Bound, component::Builders, component::Component, component::Described,
+    component::Event,
 };
 
 use super::TimePicker;
@@ -10,16 +11,19 @@ use super::TimePicker;
 /// A time of day, as spinners for hours and minutes, and for seconds when the time holds some:
 /// the arrows step a spinner and so does the wheel over its cell. It is the time in the person's
 /// own zone today.
-#[derive(Component)]
+#[derive(Component, Builders)]
 #[component(name = "TimePicker", role = "Group", label = "label")]
+#[builders(widget = TimePicker)]
 pub struct TimePickerProps {
     /// The moment, as the instant a component binds (its ISO text): today at the time chosen.
     /// A change sets the time kept in it.
     #[component(bind(ty = tilo_ui_base::component::Moment))]
+    #[builders(keep)]
     pub value: Bound<String>,
     /// Its spoken name.
     pub label: Option<String>,
     /// The minutes the wheel and the chevrons step the minute cell by: a quarter hour by default.
+    #[builders(keep)]
     pub step: i64,
     /// The time changed: carries the instant, at the time chosen today.
     #[component(event(value = tilo_ui_base::component::Moment))]
@@ -58,14 +62,11 @@ impl Described for TimePicker {
     type Props = TimePickerProps;
 
     fn from_props(key: &str, props: TimePickerProps) -> Self {
-        let TimePickerProps {
-            value,
-            label,
-            step,
-            changed,
-        } = props;
+        let value = props.value.clone();
+        let label = props.label.clone();
+        let step = props.step;
         let shown = value.clone();
-        let fires = changed;
+        let fires = props.changed.clone();
         let mut picker = Self::from_text_state(&value.state)
             .on_change(move |hours, minutes, seconds| {
                 let time = TimeValue {
@@ -85,13 +86,14 @@ impl Described for TimePicker {
         if let Some(label) = label {
             picker = picker.with_accessible_name(&label);
         }
+        picker.props = props;
         picker
     }
 
     /// The time changes in place.
     fn set_props(&mut self, props: TimePickerProps) -> bool {
-        self.accessible_name = props.label;
         self.set_step(step_of(props.step));
+        self.props = props;
         true
     }
 }

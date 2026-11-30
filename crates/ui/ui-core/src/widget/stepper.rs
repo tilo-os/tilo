@@ -28,10 +28,11 @@ use tilo_ui_base::paint::PaintCtx;
 
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
+use tilo_ui_base::{
+    component::Builders, component::Component, component::Described, component::Event,
+    component::Value,
+};
 use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
-#[path = "stepper_component.rs"]
-mod component;
-pub use component::StepperProps;
 use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
 
 /// The resolved geometry of a stepper in `theme`.
@@ -355,8 +356,7 @@ impl<'a> StepperFace<'a> {
 
 /// A retained stepper. See the module docs.
 pub struct Stepper {
-    steps: Vec<String>,
-    current: Option<usize>,
+    props: StepperProps,
     theme: Option<Theme>,
     rect: Rect,
     dirty: bool,
@@ -375,8 +375,11 @@ pub struct Stepper {
 impl Stepper {
     pub fn new(steps: Vec<String>) -> Self {
         Self {
-            steps,
-            current: Some(0),
+            props: StepperProps {
+                steps,
+                current: Some(0),
+                station: tilo_ui_base::component::Event::None,
+            },
             theme: None,
             rect: Rect::ZERO,
             dirty: true,
@@ -394,16 +397,25 @@ impl Stepper {
     /// See [`StepperFace::new`]: an index, or `None` before the first step.
     #[must_use]
     pub fn current(mut self, index: impl Into<Option<usize>>) -> Self {
-        self.current = index.into();
+        self.props.current = index
+            .into()
+            .map(|index| i64::try_from(index).unwrap_or(i64::MAX));
         self
     }
 
     pub fn set_current(&mut self, index: impl Into<Option<usize>>) {
         let index = index.into();
-        if self.current != index {
-            self.current = index;
+        if self.current_index() != index {
+            self.props.current = index.map(|index| i64::try_from(index).unwrap_or(i64::MAX));
             self.dirty = true;
         }
+    }
+
+    /// The current station, as an index into the steps.
+    fn current_index(&self) -> Option<usize> {
+        self.props
+            .current
+            .and_then(|index| usize::try_from(index).ok())
     }
 
     /// Name the stepper; its stations are `<id>.station.<n>`.
@@ -425,7 +437,7 @@ impl Stepper {
     /// How many steps it shows.
     #[must_use]
     pub fn count(&self) -> usize {
-        self.steps.len()
+        self.props.steps.len()
     }
 
     /// Where each station is (empty in the compact form or before layout).
@@ -436,7 +448,7 @@ impl Stepper {
     /// Whether the person can go to `index`: a step that is done, when the
     /// stepper has [`Self::on_station`].
     pub fn is_station_enabled(&self, index: usize) -> bool {
-        self.on_station.is_some() && self.current.is_some_and(|current| index < current)
+        self.on_station.is_some() && self.current_index().is_some_and(|current| index < current)
     }
 
     fn station_id(&self, index: usize) -> String {
@@ -444,7 +456,7 @@ impl Stepper {
     }
 
     fn enabled_stations(&self) -> Vec<usize> {
-        (0..self.steps.len())
+        (0..self.props.steps.len())
             .filter(|&index| self.is_station_enabled(index))
             .collect()
     }
@@ -481,8 +493,8 @@ impl Stepper {
     }
 
     fn with_face<R>(&self, f: impl FnOnce(&StepperFace<'_>) -> R) -> R {
-        let steps: Vec<&str> = self.steps.iter().map(String::as_str).collect();
-        f(&StepperFace::new(&steps, self.current)
+        let steps: Vec<&str> = self.props.steps.iter().map(String::as_str).collect();
+        f(&StepperFace::new(&steps, self.current_index())
             .hovered(self.hovered)
             .focused(self.focused.then_some(self.focused_station).flatten()))
     }
@@ -668,7 +680,8 @@ impl Widget for Stepper {
         if !matches!(action, tilo_ui_base::a11y::Action::Activate) {
             return false;
         }
-        let Some(index) = (0..self.steps.len()).find(|&i| self.station_id(i) == target) else {
+        let Some(index) = (0..self.props.steps.len()).find(|&i| self.station_id(i) == target)
+        else {
             return false;
         };
         self.go_to(index)
@@ -709,11 +722,12 @@ impl Widget for Stepper {
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
         use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Role};
         let label = self
+            .props
             .steps
             .get(
-                self.current
+                self.current_index()
                     .unwrap_or(0)
-                    .min(self.steps.len().saturating_sub(1)),
+                    .min(self.props.steps.len().saturating_sub(1)),
             )
             .cloned()
             .unwrap_or_default();
@@ -727,7 +741,7 @@ impl Widget for Stepper {
                     .into_iter()
                     .map(|index| {
                         let mut station = AccessNode::new(Role::Button)
-                            .with_name(self.steps.get(index).cloned().unwrap_or_default())
+                            .with_name(self.props.steps.get(index).cloned().unwrap_or_default())
                             .with_state(
                                 AccessState::new()
                                     .focusable(true)
@@ -754,6 +768,55 @@ impl tilo_ui_base::widget::controls::ActionControls for Stepper {
                 tilo_ui_base::widget::ControlBindingMetadata::semantic(self.station_id(index))
             })
             .collect()
+    }
+}
+
+/// Where a person is in a short sequence: a setup wizard's steps, an import's. Each step is a
+/// station with a disc and its name; a done one carries a check and may be gone back to. Too
+/// narrow for its stations, it reads "Step 2 of 4" over the current step.
+#[derive(Component, Default, Builders)]
+#[component(name = "Stepper", role = "Group")]
+#[builders(widget = Stepper, touch = "self.dirty = true")]
+pub struct StepperProps {
+    /// The steps, in order.
+    #[component(required)]
+    pub steps: Vec<String>,
+    /// Which step is current, counted from 0. None before the first step starts: every station
+    /// waits.
+    #[builders(keep)]
+    pub current: Option<i64>,
+    /// The step gone back to: carries its index. Without it, no station takes the pointer.
+    #[component(event(value = i64))]
+    pub station: Event,
+}
+
+impl Described for Stepper {
+    type Props = StepperProps;
+
+    fn from_props(key: &str, props: StepperProps) -> Self {
+        let StepperProps {
+            steps,
+            current,
+            station,
+        } = props;
+        let mut stepper = Self::new(steps)
+            .with_id(key)
+            .current(current.and_then(|index| usize::try_from(index).ok()));
+        if !station.is_none() {
+            stepper = stepper.on_station(move |index| {
+                station.fire(Some(Value::Int(i64::try_from(index).unwrap_or(i64::MAX))));
+            });
+        }
+        stepper
+    }
+
+    /// The current step changes in place; other steps are built again.
+    fn set_props(&mut self, props: StepperProps) -> bool {
+        if props.steps.len() != self.count() {
+            return false;
+        }
+        self.set_current(props.current.and_then(|index| usize::try_from(index).ok()));
+        true
     }
 }
 

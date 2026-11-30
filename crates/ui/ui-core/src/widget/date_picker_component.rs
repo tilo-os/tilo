@@ -1,20 +1,24 @@
 //! [`DatePicker`] as a described component.
 
 use tilo_ui_base::{
-    component::Bound, component::Component, component::Described, component::Event,
+    component::Bound, component::Builders, component::Component, component::Described,
+    component::Event,
 };
 
 use super::DatePicker;
 
 /// A month's calendar: the day chosen is ringed, today marked, and the arrows go between months.
-#[derive(Component)]
+#[derive(Component, Builders)]
 #[component(name = "DatePicker", role = "Group", label = "label")]
+#[builders(widget = DatePicker)]
 pub struct DatePickerProps {
     /// The day chosen, as the moment a component binds (its ISO text), and where choosing one goes.
     #[component(bind(ty = tilo_ui_base::component::Moment))]
+    #[builders(keep)]
     pub value: Bound<String>,
     /// Days that hold something (an event, a note): a dot under the number.
     #[component(data)]
+    #[builders(keep)]
     pub marked: Vec<String>,
     /// Its spoken name.
     pub label: Option<String>,
@@ -38,25 +42,19 @@ impl Described for DatePicker {
     type Props = DatePickerProps;
 
     fn from_props(key: &str, props: DatePickerProps) -> Self {
-        let DatePickerProps {
-            value,
-            marked,
-            label,
-            ..
-        } = props;
+        let value = props.value.clone();
         let shown = value.clone();
         let mut picker = Self::from_text_state(&value.state)
             .on_choose(key, move |day| {
                 shown.edited(tilo_ui_base::component::Value::Text(day.to_string()));
             })
             .marked(
-                marked
+                props
+                    .marked
                     .iter()
                     .filter_map(|day| tilo_ui_base::component::moment_day(day)),
             );
-        if let Some(label) = label {
-            picker = picker.with_accessible_name(&label);
-        }
+        picker.props = props;
         picker
     }
 
@@ -67,7 +65,7 @@ impl Described for DatePicker {
         if !props.marked.is_empty() || self.has_marked() {
             return false;
         }
-        self.accessible_name = props.label;
+        self.props = props;
         true
     }
 }

@@ -25,11 +25,10 @@ use vello::peniko::{
 
 use tilo_ui_base::ColorCompat as _;
 use tilo_ui_base::theme::Theme;
-use tilo_ui_base::{widget::TaffyTreeExt, widget::Widget};
-
-#[path = "backdrop_component.rs"]
-mod component;
-pub use component::BackdropProps;
+use tilo_ui_base::{
+    component::Builders, component::Component, component::Described, widget::TaffyTreeExt,
+    widget::Widget,
+};
 
 /// What a [`Backdrop`] fills its box with.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -47,10 +46,52 @@ pub enum Ground {
     SignIn,
 }
 
+tilo_ui_base::choice!(Ground, "BackdropGround", {
+    Wallpaper => "wallpaper",
+    Trusted => "trusted",
+    Scrim => "scrim",
+    SignIn => "sign_in",
+});
+
+/// What stands under everything a view draws: the shell's wallpaper, the ground of a surface the
+/// system itself draws before anything else (setup), a scrim that dims what it covers, or the
+/// artwork a person signs in on (the lock screen).
+#[derive(Component, Builders)]
+#[component(name = "Backdrop", role = "Image", label = "label")]
+#[builders(widget = Backdrop)]
+pub struct BackdropProps {
+    /// What it shows, for assistive technology; empty reads as nothing.
+    #[component(data)]
+    pub label: Option<String>,
+    /// Which ground it is: the wallpaper unless said.
+    pub ground: Option<Ground>,
+    /// Whether the ground takes the press it was given now.
+    pub enabled: bool,
+    /// Why it cannot be pressed now, where the label does not say (an action whose requirement
+    /// does not hold): read as its description beside the name it announces.
+    pub description: Option<String>,
+    /// The ground was pressed where nothing over it took the press. Without it the backdrop takes
+    /// no press.
+    #[component(event(press))]
+    pub press: tilo_ui_base::component::Event,
+}
+
+impl Default for BackdropProps {
+    fn default() -> Self {
+        Self {
+            label: None,
+            ground: None,
+            enabled: true,
+            description: None,
+            press: tilo_ui_base::component::Event::None,
+        }
+    }
+}
+
 /// The shell's wallpaper, filling the box it is given.
 pub struct Backdrop {
+    props: BackdropProps,
     rect: Rect,
-    ground: Ground,
     /// What a press on the ground asks, when anything: the lock screen brings up its keyboard.
     press: tilo_ui_controls::widget::activation::Activation,
 }
@@ -65,8 +106,8 @@ impl Backdrop {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            props: BackdropProps::default(),
             rect: Rect::ZERO,
-            ground: Ground::Wallpaper,
             press: tilo_ui_controls::widget::activation::Activation::new("backdrop")
                 .keeping_focus(),
         }
@@ -75,7 +116,7 @@ impl Backdrop {
     /// Fill the box with `ground` rather than the wallpaper.
     #[must_use]
     pub fn with_ground(mut self, ground: Ground) -> Self {
-        self.ground = ground;
+        self.props.ground = Some(ground);
         self
     }
 }
@@ -134,7 +175,7 @@ impl Widget for Backdrop {
         if self.rect.width() <= 0.0 || self.rect.height() <= 0.0 || env.should_cull(self.rect) {
             return;
         }
-        match self.ground {
+        match self.props.ground.unwrap_or_default() {
             Ground::Wallpaper => {}
             Ground::Trusted => return paint_trusted(scene, transform, self.rect, theme),
             Ground::Scrim => return paint_scrim(scene, transform, self.rect, theme),
@@ -365,6 +406,32 @@ fn paint_picture(
         &rect,
     );
     scene.pop_layer();
+}
+
+impl Described for Backdrop {
+    type Props = BackdropProps;
+
+    fn from_props(key: &str, props: BackdropProps) -> Self {
+        // The ground has no control face to dim, so a reason it cannot be pressed now has no
+        // paint of its own: assistive technology reads it from the node the view declared.
+        let enabled = props.enabled;
+        let press = props.press.clone();
+        let mut backdrop = Self::new();
+        backdrop.props = props;
+        backdrop.press =
+            tilo_ui_controls::widget::activation::Activation::new(format!("{key}/press"))
+                .keeping_focus();
+        backdrop.press.set_event(press);
+        backdrop.press.state.disabled = !enabled;
+        backdrop
+    }
+
+    fn set_props(&mut self, props: BackdropProps) -> bool {
+        self.press.set_event(props.press.clone());
+        self.press.state.disabled = !props.enabled;
+        self.props = props;
+        true
+    }
 }
 
 #[path = "backdrop_tests.rs"]

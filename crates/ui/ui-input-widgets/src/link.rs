@@ -10,11 +10,11 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::TextRole;
 use tilo_ui_base::widget::TaffyTreeExt;
-use tilo_ui_base::{text_render::TextRenderer, text_render::TextStyle};
-#[path = "link_component.rs"]
-mod component;
-pub use component::LinkProps;
 use tilo_ui_base::widget::Widget;
+use tilo_ui_base::{
+    component::Builders, component::Component, component::Described, component::Event,
+    component::ResourceId, text_render::TextRenderer, text_render::TextStyle,
+};
 
 /// The key of the link's "Copy link" action in its accessibility tree: the one child a link
 /// adds beside itself, so a menu, a screen reader and an agent find the address to copy.
@@ -25,9 +25,7 @@ const COPY_CHILD: u64 = 0;
     reason = "each bool is an independent widget-configuration or ephemeral-UI-state flag (hover/press/focus/enabled), not a state machine; grouping them would misrepresent orthogonal concerns and ripple through every accessor in this file"
 )]
 pub struct Link {
-    url: String,
-    label: String,
-    text_role: TextRole,
+    props: LinkProps,
     style: TextStyle,
     rect: Rect,
     is_hovered: bool,
@@ -47,9 +45,11 @@ impl Link {
     /// A link whose visible text is the URL itself.
     pub fn new(url: &str) -> Self {
         Self {
-            url: url.to_string(),
-            label: url.to_string(),
-            text_role: TextRole::Body,
+            props: LinkProps {
+                url: url.to_string(),
+                label: Some(url.to_string()),
+                ..LinkProps::default()
+            },
             style: tilo_ui_base::tokens::typography::stock().style(TextRole::Body),
             rect: Rect::ZERO,
             is_hovered: false,
@@ -70,7 +70,7 @@ impl Link {
     /// "Open in Files"): link-shaped navigation inside Tilo.
     pub fn action(label: &str, binding: tilo_actions::ActionBinding<()>) -> Self {
         let mut link = Self::new("");
-        link.label = label.to_string();
+        link.props.label = Some(label.to_owned());
         link.action = Some(tilo_ui_base::widget::ActionEmitter::new(
             tilo_ui_controls::Bind::bound(binding),
         ));
@@ -97,7 +97,7 @@ impl Link {
     /// The URL is still what opens and what the accessible value reports.
     #[must_use]
     pub fn with_label(mut self, label: &str) -> Self {
-        self.label = label.to_string();
+        self.props.label = Some(label.to_owned());
         self
     }
 
@@ -105,7 +105,7 @@ impl Link {
     /// around it.
     #[must_use]
     pub fn with_text_role(mut self, role: TextRole) -> Self {
-        self.text_role = role;
+        self.props.role = role;
         self.style = tilo_ui_base::tokens::typography::stock().style(role);
         self
     }
@@ -126,16 +126,17 @@ impl Link {
 
     /// Show another address in place.
     pub fn set_url(&mut self, url: &str) {
-        url.clone_into(&mut self.url);
-        if self.label == self.url {
-            url.clone_into(&mut self.label);
+        let was_its_own_label = self.label_text() == self.props.url.as_str();
+        url.clone_into(&mut self.props.url);
+        if was_its_own_label {
+            self.props.label = Some(url.to_owned());
         }
         self.dirty = true;
     }
 
     /// Say something else in place.
     pub fn set_label(&mut self, label: &str) {
-        label.clone_into(&mut self.label);
+        self.props.label = Some(label.to_owned());
         self.dirty = true;
     }
 
@@ -153,11 +154,16 @@ impl Link {
     }
 
     pub fn url(&self) -> &str {
-        &self.url
+        &self.props.url
     }
 
     pub fn label(&self) -> &str {
-        &self.label
+        self.label_text()
+    }
+
+    /// What it shows: its label, or the address when it has none.
+    fn label_text(&self) -> &str {
+        self.props.label.as_deref().unwrap_or(&self.props.url)
     }
 
     pub fn last_activated(&self) -> Option<&str> {
@@ -167,15 +173,15 @@ impl Link {
     /// Put the address it goes to on the person's clipboard, as its "Copy link" action does:
     /// the address every other thing about the link reports, not the words it shows.
     pub fn copy_address(&self) {
-        if !self.url.is_empty() {
-            tilo_ui_base::text_selection::clipboard_copy(&self.url);
+        if !self.props.url.is_empty() {
+            tilo_ui_base::text_selection::clipboard_copy(&self.props.url);
         }
     }
 
     /// The link's own "Copy link", for a link that goes somewhere: the row a context menu over it
     /// shows beside its owner's, and the child its accessibility tree publishes.
     fn copy_action(&self) -> Option<tilo_ui_base::widget::OwnAction> {
-        (!self.url.is_empty()).then(|| {
+        (!self.props.url.is_empty()).then(|| {
             tilo_ui_base::widget::OwnAction::new(
                 tilo_ui_base::i18n::widget_format("widget-copy-link", &[]),
                 vec![COPY_CHILD],
@@ -208,8 +214,8 @@ impl Link {
             }
             return;
         }
-        self.last_activated = Some(self.url.clone());
-        tilo_ui_base::platform::os_open(&self.url);
+        self.last_activated = Some(self.props.url.clone());
+        tilo_ui_base::platform::os_open(&self.props.url);
     }
 }
 
@@ -218,7 +224,7 @@ impl tilo_ui_base::widget::controls::ActionControls for Link {
     fn control_action_bindings(&self) -> Vec<tilo_ui_base::widget::ControlBindingMetadata> {
         self.action
             .as_ref()
-            .map(|action| vec![action.metadata(self.label.clone())])
+            .map(|action| vec![action.metadata(self.label_text().to_owned())])
             .unwrap_or_default()
     }
     fn has_action_control_bindings(&self) -> bool {
@@ -246,8 +252,8 @@ impl Widget for Link {
         theme: &Theme,
         node_map: &mut std::collections::HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
-        let mut style = theme.text(self.text_role);
-        if self.label == self.url {
+        let mut style = theme.text(self.props.role);
+        if self.label_text() == self.props.url {
             style = style.with_kind(tilo_ui_base::text_render::TextKind::Url);
         }
         if style != self.style {
@@ -269,7 +275,7 @@ impl Widget for Link {
         _available: taffy::Size<taffy::AvailableSpace>,
         text_renderer: &mut TextRenderer,
     ) -> taffy::Size<f32> {
-        let (w, h) = text_renderer.measure_style(&self.label, None, &self.style);
+        let (w, h) = text_renderer.measure_style(self.label_text(), None, &self.style);
         taffy::Size {
             width: w + 0.1,
             height: h,
@@ -313,15 +319,15 @@ impl Widget for Link {
         } else {
             ink
         };
-        let style = theme.text(self.text_role);
-        let (tw, th) = text_renderer.measure_style(&self.label, None, &style);
+        let style = theme.text(self.props.role);
+        let (tw, th) = text_renderer.measure_style(self.label_text(), None, &style);
         let (tw, th) = (f64::from(tw), f64::from(th));
         let x0 = self.rect.x0;
         let y0 = self.rect.y0;
 
         text_renderer.draw_style(
             scene,
-            &self.label,
+            self.label_text(),
             color,
             transform * Affine::translate((x0, y0)),
             None,
@@ -425,7 +431,7 @@ impl Widget for Link {
     }
 
     fn test_id(&self) -> Option<&str> {
-        Some(self.label.as_str())
+        Some(self.label_text())
     }
 
     fn get_rect(&self) -> Rect {
@@ -466,7 +472,10 @@ impl Widget for Link {
         }
         // The link's own "Copy link", the child its tree names: an agent or an assistive
         // technology copies what it goes to without opening it.
-        if key_path == [COPY_CHILD] && matches!(action, Action::Activate) && !self.url.is_empty() {
+        if key_path == [COPY_CHILD]
+            && matches!(action, Action::Activate)
+            && !self.props.url.is_empty()
+        {
             self.copy_address();
             return true;
         }
@@ -486,9 +495,9 @@ impl Widget for Link {
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
         use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Role};
         let mut node = AccessNode::new(Role::Link)
-            .with_name(self.label.clone())
+            .with_name(self.label_text().to_owned())
             .with_bounds(self.target())
-            .with_optional_value((!self.url.is_empty()).then(|| self.url.clone()))
+            .with_optional_value((!self.props.url.is_empty()).then(|| self.props.url.clone()))
             .with_state(
                 AccessState::new()
                     .focusable(self.is_focusable())
@@ -512,6 +521,71 @@ impl Widget for Link {
             Some(id) => node.with_semantic_key(id),
             None => node,
         })
+    }
+}
+
+/// A hyperlink: primary ink with an underline, opening what it names when pressed.
+#[derive(Component, Builders)]
+#[component(name = "Link", role = "Link", label = "label", presents = "item")]
+#[builders(widget = Link, touch = "self.dirty = true")]
+pub struct LinkProps {
+    /// The address it opens (usually also what it says).
+    #[component(required, positional)]
+    #[component(data)]
+    #[builders(keep)]
+    pub url: String,
+    /// What it shows, when that is not the address: "The docs".
+    #[builders(keep)]
+    pub label: Option<String>,
+    /// The resource it goes to: activating it opens the resource.
+    pub item: Option<ResourceId>,
+    /// What it is set in: `body` unless said.
+    pub role: TextRole,
+    /// It was pressed: what pressing it does, instead of opening its address.
+    #[component(event)]
+    #[builders(keep)]
+    pub activate: Event,
+}
+
+impl Default for LinkProps {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            label: None,
+            item: None,
+            role: TextRole::Body,
+            activate: Event::None,
+        }
+    }
+}
+
+impl Described for Link {
+    type Props = LinkProps;
+
+    fn from_props(key: &str, props: LinkProps) -> Self {
+        let LinkProps {
+            url,
+            label,
+            role,
+            activate,
+            ..
+        } = props;
+        let mut link = Self::new(&url).with_id(key).with_text_role(role);
+        if let Some(label) = label {
+            link = link.with_label(&label);
+        }
+        if let Some(mut pressed) = activate.handler() {
+            link = link.on_click(move || pressed());
+        }
+        link
+    }
+
+    fn set_props(&mut self, props: LinkProps) -> bool {
+        self.click = props.activate.clone().handler();
+        self.style = tilo_ui_base::tokens::typography::stock().style(props.role);
+        self.props = props;
+        self.dirty = true;
+        true
     }
 }
 

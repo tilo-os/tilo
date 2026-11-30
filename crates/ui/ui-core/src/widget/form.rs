@@ -2,15 +2,99 @@
 
 use super::{DatePicker, Dropdown, Slider, TimePicker, Toggle, ToggleGroup};
 use tilo_ui_base::tokens::TextRole;
-use tilo_ui_base::widget::Widget;
+use tilo_ui_base::widget::{Element, Widget};
+use tilo_ui_base::{
+    component::Builders, component::Component, component::Described, component::PartViews,
+};
 use tilo_ui_controls::{
     widget::Autocomplete, widget::Checkbox, widget::Column, widget::Row, widget::Text,
     widget::TextInput,
 };
 
-#[path = "labelled_component.rs"]
-mod component;
-pub use component::LabelledProps;
+/// A control a view composed of its own parts (a chooser, a field holding parts of its own),
+/// named by the caption the view places beside it: a screen reader and an agent reach it by the
+/// words the person reads there. A control that names itself keeps its own name.
+#[derive(Component, Default, Builders)]
+#[component(name = "Labelled", role = "Group", label = "label")]
+#[builders(widget = Labelled)]
+pub struct LabelledProps {
+    /// The caption the view shows beside the control, which names it.
+    #[component(positional)]
+    pub label: String,
+    /// A line that explains the control, read after its name.
+    #[builders(keep)]
+    pub description: Option<String>,
+    /// The control it names.
+    #[component(part(default))]
+    pub content: Option<Element>,
+}
+
+fn nothing() -> Element {
+    Box::new(tilo_ui_base::widget::Spacer::token(
+        tilo_ui_base::tokens::SpacingStep::S0,
+    ))
+}
+
+impl Described for Labelled {
+    type Props = LabelledProps;
+
+    fn from_props(_key: &str, props: LabelledProps) -> Self {
+        let LabelledProps {
+            label,
+            description,
+            content,
+        } = props;
+        Self {
+            props: LabelledProps {
+                label,
+                description,
+                content: Some(content.unwrap_or_else(nothing)),
+            },
+            fallback: nothing(),
+        }
+    }
+
+    /// The caption and its line change in place; the control is the part's, which the host
+    /// changes through [`Described::part_views`].
+    fn set_props(&mut self, props: LabelledProps) -> bool {
+        self.props.label = props.label;
+        self.props.description = props.description;
+        true
+    }
+
+    fn part_views(&mut self, part: &str) -> Option<&mut dyn PartViews> {
+        (part == "content").then_some(self as &mut dyn PartViews)
+    }
+}
+
+/// The one control it names.
+impl PartViews for Labelled {
+    fn len(&self) -> usize {
+        1
+    }
+
+    fn view_mut(&mut self, index: usize) -> Option<&mut Element> {
+        if index == 0 {
+            self.props.content.as_mut()
+        } else {
+            None
+        }
+    }
+
+    fn insert(&mut self, _index: usize, view: Element) {
+        self.props.content = Some(view);
+    }
+
+    fn remove(&mut self, _index: usize) {
+        self.props.content = Some(nothing());
+    }
+
+    fn move_view(&mut self, _from: usize, _to: usize) {}
+
+    fn replace(&mut self, _index: usize, view: Element) {
+        self.props.content = Some(view);
+    }
+}
 
 /// `label` names `content`, which is a control composed as plain elements
 /// rather than one [`FormControl`] — a chooser, a field holding parts of its
@@ -22,25 +106,29 @@ pub use component::LabelledProps;
 /// accessibility tree, so a control that carried no name of its own is
 /// reached by the words the person reads beside it.
 pub struct Labelled {
-    label: String,
-    description: String,
-    content: Box<dyn Widget>,
+    props: LabelledProps,
+    /// What stands in for a content part the host emptied: the decorator always has an inner
+    /// view, even at the instant between a remove and an insert.
+    fallback: Element,
 }
 
 impl Labelled {
     #[must_use]
     pub fn new(label: impl Into<String>, content: Box<dyn Widget>) -> Self {
         Self {
-            label: label.into(),
-            description: String::new(),
-            content,
+            props: LabelledProps {
+                label: label.into(),
+                description: Some(String::new()),
+                content: Some(content),
+            },
+            fallback: nothing(),
         }
     }
 
     /// A line that explains the control, read after its name.
     #[must_use]
     pub fn described(mut self, description: impl Into<String>) -> Self {
-        self.description = description.into();
+        self.props.description = Some(description.into());
         self
     }
 }
@@ -49,24 +137,31 @@ impl tilo_ui_base::widget::Decorator for Labelled {
     type Inner = dyn Widget;
 
     fn inner(&self) -> &(dyn Widget + 'static) {
-        self.content.as_ref()
+        match self.props.content.as_deref() {
+            Some(content) => content,
+            None => self.fallback.as_ref(),
+        }
     }
 
     fn inner_mut(&mut self) -> &mut (dyn Widget + 'static) {
-        self.content.as_mut()
+        match self.props.content.as_deref_mut() {
+            Some(content) => content,
+            None => self.fallback.as_mut(),
+        }
     }
 
     /// The control's own node, named by its label where it had no name (or
     /// only the value or placeholder it shows): the visible label is read
     /// once, as the control's name.
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
-        let mut node = self.content.accessibility()?;
+        let mut node = self.inner().accessibility()?;
         if node.name.is_none() || node.name_found {
-            node.name = Some(tilo_ui_base::i18n::widget_text(&self.label));
+            node.name = Some(tilo_ui_base::i18n::widget_text(&self.props.label));
             node.name_found = false;
         }
-        if node.description.is_none() && !self.description.is_empty() {
-            node.description = Some(tilo_ui_base::i18n::widget_text(&self.description));
+        let description = self.props.description.as_deref().unwrap_or_default();
+        if node.description.is_none() && !description.is_empty() {
+            node.description = Some(tilo_ui_base::i18n::widget_text(description));
         }
         Some(node)
     }

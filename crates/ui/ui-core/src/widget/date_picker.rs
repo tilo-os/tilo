@@ -33,7 +33,7 @@ const GRID_COLS: usize = 7;
 pub const WEEKDAY_LABELS: [&str; GRID_COLS] = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 
 pub struct DatePicker {
-    accessible_name: Option<String>,
+    props: DatePickerProps,
     selected: Date,
     month_view: (i16, i8),
     choice: Option<DateChoice>,
@@ -77,7 +77,7 @@ struct Face {
 impl DatePicker {
     pub fn new(initial: Date) -> Self {
         Self {
-            accessible_name: None,
+            props: DatePickerProps::default(),
             selected: initial,
             month_view: (initial.year(), initial.month()),
             choice: None,
@@ -182,7 +182,7 @@ impl DatePicker {
 
     #[must_use]
     pub fn with_accessible_name(mut self, name: impl Into<String>) -> Self {
-        self.accessible_name = Some(name.into());
+        self.props.label = Some(name.into());
         self
     }
 
@@ -682,7 +682,7 @@ impl Widget for DatePicker {
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
         use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Role};
         let node = AccessNode::new(Role::ComboBox)
-            .with_optional_name(self.accessible_name.as_ref().map(|name| widget_text(name)))
+            .with_optional_name(self.props.label.as_ref().map(|name| widget_text(name)))
             .with_value(self.selected.to_string())
             .with_state(
                 AccessState::new()
@@ -694,7 +694,7 @@ impl Widget for DatePicker {
         } else if self.feed.is_some() {
             node.with_action_target(format!(
                 "date-picker:{}",
-                self.accessible_name.as_deref().unwrap_or("date")
+                self.props.label.as_deref().unwrap_or("date")
             ))
         } else {
             node

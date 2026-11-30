@@ -1424,6 +1424,37 @@
       }
     },
     {
+      "name": "Labelled",
+      "doc": "A control a view composed of its own parts (a chooser, a field holding parts of its own), named by the caption the view places beside it: a screen reader and an agent reach it by the words the person reads there. A control that names itself keeps its own name.",
+      "props": [
+        {
+          "name": "label",
+          "doc": "The caption the view shows beside the control, which names it.",
+          "type": "text",
+          "positional": true
+        },
+        {
+          "name": "description",
+          "doc": "A line that explains the control, read after its name.",
+          "type": {
+            "option": "text"
+          }
+        }
+      ],
+      "parts": [
+        {
+          "name": "content",
+          "doc": "The control it names.",
+          "accepts": "view",
+          "default": true
+        }
+      ],
+      "semantics": {
+        "role": "Group",
+        "label": "label"
+      }
+    },
+    {
       "name": "Page",
       "doc": "A page of sections: what it holds stands on the readable column at the leading edge of the column it fills, a group apart, scrolling when it is taller than the room. The shell's header titles it, so the page carries no title of its own.",
       "parts": [
@@ -1675,37 +1706,6 @@
       ],
       "semantics": {
         "role": "StaticText"
-      }
-    },
-    {
-      "name": "Labelled",
-      "doc": "A control a view composed of its own parts (a chooser, a field holding parts of its own), named by the caption the view places beside it: a screen reader and an agent reach it by the words the person reads there. A control that names itself keeps its own name.",
-      "props": [
-        {
-          "name": "label",
-          "doc": "The caption the view shows beside the control, which names it.",
-          "type": "text",
-          "positional": true
-        },
-        {
-          "name": "description",
-          "doc": "A line that explains the control, read after its name.",
-          "type": {
-            "option": "text"
-          }
-        }
-      ],
-      "parts": [
-        {
-          "name": "content",
-          "doc": "The control it names.",
-          "accepts": "view",
-          "default": true
-        }
-      ],
-      "semantics": {
-        "role": "Group",
-        "label": "label"
       }
     },
     {

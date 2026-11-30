@@ -85,13 +85,11 @@ fn time_of(at: &str) -> Option<TimeValue> {
 }
 
 pub struct TimePicker {
+    props: TimePickerProps,
     id: String,
-    accessible_name: Option<String>,
     hours: u8,           // 0..=23
     minutes: u8,         // 0..=59
     seconds: Option<u8>, // Some(0..=59) only when explicitly enabled
-    /// Minutes the pointer steppers move the minute cell by.
-    step: u8,
     on_change: Option<TimeChange>,
     local_state: Option<tilo_ui_base::widget::binding::BoxedBinding<TimeValue>>,
     rect: Rect,
@@ -115,13 +113,12 @@ impl TimePicker {
     /// constructor.
     pub fn new(hours: u8, minutes: u8) -> Self {
         Self {
+            props: TimePickerProps::default(),
             dirty: true,
             id: "time_picker".into(),
-            accessible_name: None,
             hours: hours.min(HOUR_MAX),
             minutes: minutes.min(MINSEC_MAX),
             seconds: None,
-            step: 15,
             on_change: None,
             local_state: None,
             rect: Rect::ZERO,
@@ -164,19 +161,24 @@ impl TimePicker {
 
     #[must_use]
     pub fn with_accessible_name(mut self, name: impl Into<String>) -> Self {
-        self.accessible_name = Some(name.into());
+        self.props.label = Some(name.into());
         self
+    }
+
+    /// The minutes a wheel notch or chevron moves the minute cell by.
+    fn step_minutes(&self) -> i16 {
+        i16::try_from(self.props.step.clamp(1, i64::from(MINSEC_MAX))).unwrap_or(15)
     }
 
     /// The minutes the wheel and the chevrons move the minute cell by.
     #[must_use]
     pub fn with_step(mut self, step: u8) -> Self {
-        self.step = step.clamp(1, MINSEC_MAX);
+        self.props.step = i64::from(step.clamp(1, MINSEC_MAX));
         self
     }
 
     pub fn set_step(&mut self, step: u8) {
-        self.step = step.clamp(1, MINSEC_MAX);
+        self.props.step = i64::from(step.clamp(1, MINSEC_MAX));
     }
 
     #[must_use]
@@ -717,7 +719,7 @@ impl Widget for TimePicker {
             AccessNode::new(Role::ComboBox)
                 .with_semantic_key(&self.id)
                 .with_action_target(&self.id)
-                .with_optional_name(self.accessible_name.as_ref().map(|name| widget_text(name)))
+                .with_optional_name(self.props.label.as_ref().map(|name| widget_text(name)))
                 .with_value(value)
                 .with_state(
                     AccessState::new()
@@ -824,7 +826,7 @@ impl TimePicker {
             if delta != 0 {
                 match which {
                     0 => self.step(TimeCell::Hours, i16::from(delta)),
-                    1 => self.step(TimeCell::Minutes, i16::from(delta) * i16::from(self.step)),
+                    1 => self.step(TimeCell::Minutes, i16::from(delta) * self.step_minutes()),
                     2 => self.step(TimeCell::Seconds, i16::from(delta)),
                     _ => {}
                 }
@@ -961,7 +963,7 @@ impl TimePicker {
             if value_rect.contains(p) {
                 match which {
                     0 => self.step(TimeCell::Hours, i16::from(step)),
-                    1 => self.step(TimeCell::Minutes, i16::from(step) * i16::from(self.step)),
+                    1 => self.step(TimeCell::Minutes, i16::from(step) * self.step_minutes()),
                     2 => self.step(TimeCell::Seconds, i16::from(step)),
                     _ => {}
                 }
