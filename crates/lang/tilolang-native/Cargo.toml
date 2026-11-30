@@ -13,6 +13,7 @@ homepage.workspace = true
 pollster.workspace = true
 serde_json.workspace = true
 tilo-action-line = { version = "0.1.0", path = "../../core/action-line" }
+tilo-actions = { version = "0.1.0", path = "../../core/actions" }
 # Vulkan alone, which every device that runs native parts draws with: a part travels inside its
 # package, so it carries no other backend or shader frontend it does not use.
 wgpu = { package = "tilo-wgpu", version = "29.0.3", path = "../../../vendor/wgpu", default-features = false, features = ["std", "parking_lot", "vulkan"] }

@@ -23628,6 +23628,7 @@ dependencies = [
  "pollster",
  "serde_json",
  "tilo-action-line",
+ "tilo-actions",
  "tilo-wgpu",
  "tilo-winit",
  "workspace-hack",

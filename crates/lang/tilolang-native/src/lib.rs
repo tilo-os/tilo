@@ -44,9 +44,13 @@
 //! ```
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use serde_json::Value;
+use serde_json::{Map, Value};
+use tilo_actions::remote::{
+    ActionCallError, ActionProvider as _, Caller, InvokeRequest, MAX_REMOTE_WAIT_MS, ReadAnswer,
+    ReceiptStatus, RemoteActionMessage, ResourceReadRequest, ResourceReads as _,
+};
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
@@ -55,12 +59,9 @@ use winit::window::{Window, WindowId};
 pub use serde_json;
 pub use wgpu;
 
-/// How often the part looks at the package's record: often enough that a change made anywhere
-/// shows within a frame or two of being seen.
-const FOLLOW_EVERY: Duration = Duration::from_millis(150);
-
 /// The part's link to the device: the package's, as the launcher handed it to this process. The
-/// device answers Tilo's API (`/v1`) on it as the package, in the workspace the part runs in.
+/// device answers the actions and records of the workspace the part runs in on it, deciding each
+/// as the package's.
 pub struct Link {
     line: Arc<tilo_action_line::LineClient>,
     workspace: String,
@@ -87,72 +88,88 @@ impl Link {
         })
     }
 
-    /// Run the package's own action `action` with `args`, as a press in its window runs it: its
-    /// answer, or why it was refused.
+    /// Who asks on the link: the device knows the caller by the link, so the call names nobody,
+    /// only the workspace it acts in.
+    fn caller(&self) -> Caller {
+        Caller::local_person("").in_workspace(&self.workspace)
+    }
+
+    /// Run the package's own action `action` on its root record with `args`, as a press in its
+    /// window runs it: its answer, or why it was refused.
     ///
     /// # Errors
     /// The package has no such action, it refused these arguments, or the person may not run it.
     pub fn act(&self, action: &str, args: &Value) -> Result<Value, String> {
-        let target = format!("{}/actions/{action}", self.resource(""));
-        self.ask(
-            "POST",
-            &target,
-            &serde_json::to_vec(args).unwrap_or_default(),
-        )
-    }
-
-    /// The package's record at `path` under it (empty: its root), as it stands now.
-    ///
-    /// # Errors
-    /// There is no such record, or the package may not read it.
-    pub fn read(&self, path: &str) -> Result<Record, String> {
-        self.ask("GET", &self.resource(path), &[]).map(Record)
-    }
-
-    /// The API's address of the package's record at `path` under it.
-    fn resource(&self, path: &str) -> String {
-        let mut resource = format!("/v1/workspaces/{}/resources/{}", self.workspace, self.app);
-        if !path.is_empty() {
-            resource.push('/');
-            resource.push_str(path);
-        }
-        resource
-    }
-
-    /// Ask the API `method` on `target` with `body`: its answer, or the words of its refusal.
-    fn ask(&self, method: &str, target: &str, body: &[u8]) -> Result<Value, String> {
-        let headers = vec![("content-type".to_owned(), "application/json".to_owned())];
-        let (head, pieces) = self
+        let arguments = match args {
+            Value::Object(fields) => fields.clone(),
+            Value::Null => Map::new(),
+            other => return Err(format!("an action's arguments are an object, not {other}")),
+        };
+        let mut request = InvokeRequest::at_path(format!("{}#{action}", self.app), arguments);
+        // The answer is the action's outcome, in one round trip.
+        request.wait_ms = Some(MAX_REMOTE_WAIT_MS);
+        let receipt = self
             .line
-            .api_request(method, target, headers, body)
-            .map_err(|error| format!("the device did not answer: {error:?}"))?;
-        let mut answer = Vec::new();
-        loop {
-            match pieces.recv() {
-                Ok(tilo_action_line::ApiHeard::Piece(piece)) => answer.extend(piece),
-                Ok(tilo_action_line::ApiHeard::End) => break,
-                Err(_) => return Err("the link to the device ended".to_owned()),
+            .invoke(&self.caller(), request)
+            .wait()
+            .ok_or_else(|| "the link to the device ended".to_owned())?
+            .map_err(said)?;
+        match receipt.status {
+            ReceiptStatus::Completed { output } => Ok(output.value.unwrap_or_default()),
+            // Admitted and still running: what it changes reaches the part as the record does.
+            ReceiptStatus::Accepted => Ok(Value::Null),
+            ReceiptStatus::Failed { error } => Err(error.message),
+            ReceiptStatus::Rejected { error } => Err(said(error)),
+            ReceiptStatus::Cancelled { message } => {
+                Err(message.unwrap_or_else(|| "the action was stopped".to_owned()))
             }
         }
-        let answer: Value = if answer.is_empty() {
-            Value::Null
-        } else {
-            serde_json::from_slice(&answer)
-                .map_err(|error| format!("the device's answer did not read: {error}"))?
+    }
+
+    /// The package's root record as it stands now, by its fields' names: what its own `read`
+    /// answers, as a person's window and an agent read it.
+    ///
+    /// # Errors
+    /// The package may not read it, or the link ended.
+    pub fn read(&self) -> Result<Record, String> {
+        self.act("read", &Value::Null).map(Record)
+    }
+
+    /// The revision of the package's record in the workspace once it moved past `after` (at once
+    /// without one): the device holds the ask until the record is written, so a follower hears
+    /// each change as it lands, whoever made it, and waits on nothing else.
+    fn changed(&self, after: Option<&str>) -> Result<String, String> {
+        let read = ResourceReadRequest {
+            workspace: self.workspace.clone(),
+            app: self.app.clone(),
+            record: String::new(),
+            joined: false,
+            after: after.map(str::to_owned),
+            wait_ms: after.map(|_| MAX_REMOTE_WAIT_MS),
+            answer: ReadAnswer::Reading,
         };
-        if head.status >= 400 {
-            return Err(refusal(&answer));
-        }
-        Ok(answer)
+        let answer =
+            pollster::block_on(Arc::clone(&self.line).answer_read(&self.caller(), 0, read));
+        let readings = match answer {
+            RemoteActionMessage::ResourceReading { result, .. } => result.map_err(said)?,
+            other => return Err(format!("the device answered a read with {other:?}")),
+        };
+        let readings: Value = serde_json::from_str(&readings)
+            .map_err(|error| format!("the device's reading did not read: {error}"))?;
+        readings
+            .get("revision")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| format!("the device's reading names no revision: {readings}"))
     }
 }
 
-/// What a refusal says, in its own words when it has them.
-fn refusal(refused: &Value) -> String {
-    refused
-        .pointer("/error/message")
-        .and_then(Value::as_str)
-        .map_or_else(|| refused.to_string(), str::to_owned)
+/// What a refusal says, in its own words.
+fn said(error: ActionCallError) -> String {
+    match error {
+        ActionCallError::Refused { reason } | ActionCallError::Unavailable { reason } => reason,
+        other => other.to_string(),
+    }
 }
 
 /// A record of the package, as the part follows it.
@@ -278,7 +295,7 @@ pub trait Part: 'static {
 /// made.
 pub fn run(app: &str, title: &str, part: impl Part) -> Result<(), String> {
     let link = Arc::new(Link::handed(app)?);
-    let event_loop = EventLoop::<Record>::with_user_event()
+    let event_loop = EventLoop::<Followed>::with_user_event()
         .build()
         .map_err(|error| format!("no display for the part's window: {error}"))?;
     follow(Arc::clone(&link), event_loop.create_proxy());
@@ -297,23 +314,37 @@ pub fn run(app: &str, title: &str, part: impl Part) -> Result<(), String> {
     running.failed.map_or(Ok(()), Err)
 }
 
-/// Follow the package's root record on a thread of its own, handing each new state to the
-/// window's loop.
-fn follow(link: Arc<Link>, proxy: EventLoopProxy<Record>) {
+/// What the part's follow of the record tells its window.
+enum Followed {
+    /// The record as it stands now, first and after each change.
+    Record(Record),
+    /// The record can no longer be followed, and why: the link ended, or the device refused it.
+    Lost(String),
+}
+
+/// Follow the package's record on a thread of its own, handing each new state to the window's
+/// loop. Each read is held by the device until the record changes, so nothing is asked on a
+/// timer: a change made anywhere reaches the part as it lands.
+fn follow(link: Arc<Link>, proxy: EventLoopProxy<Followed>) {
     std::thread::spawn(move || {
-        let mut last = None;
+        let mut after: Option<String> = None;
         loop {
-            match link.read("") {
-                Ok(record) if last.as_ref() != Some(&record) => {
-                    if proxy.send_event(record.clone()).is_err() {
-                        return;
-                    }
-                    last = Some(record);
+            let followed = link.changed(after.as_deref()).and_then(|revision| {
+                let moved = after.as_ref() != Some(&revision);
+                after = Some(revision);
+                moved.then(|| link.read()).transpose()
+            });
+            let told = match followed {
+                Ok(Some(record)) => proxy.send_event(Followed::Record(record)),
+                Ok(None) => Ok(()),
+                Err(why) => {
+                    let _ = proxy.send_event(Followed::Lost(why));
+                    return;
                 }
-                Ok(_) => {}
-                Err(why) => eprintln!("{}: the record could not be read: {why}", link.app),
+            };
+            if told.is_err() {
+                return;
             }
-            std::thread::sleep(FOLLOW_EVERY);
         }
     });
 }
@@ -408,7 +439,7 @@ impl<P: Part> Running<P> {
     }
 }
 
-impl<P: Part> ApplicationHandler<Record> for Running<P> {
+impl<P: Part> ApplicationHandler<Followed> for Running<P> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.surface.is_some() {
             return;
@@ -426,10 +457,20 @@ impl<P: Part> ApplicationHandler<Record> for Running<P> {
         }
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, record: Record) {
-        self.part.follow(&record);
-        if let Some(surface) = &self.surface {
-            surface.window.request_redraw();
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, followed: Followed) {
+        match followed {
+            Followed::Record(record) => {
+                self.part.follow(&record);
+                if let Some(surface) = &self.surface {
+                    surface.window.request_redraw();
+                }
+            }
+            // A part that cannot follow its package's record shows nothing true: it ends, and
+            // says why.
+            Followed::Lost(why) => {
+                self.failed = Some(format!("{}: its record: {why}", self.link.app));
+                event_loop.exit();
+            }
         }
     }
 
