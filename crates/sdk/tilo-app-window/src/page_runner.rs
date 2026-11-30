@@ -34,6 +34,12 @@ pub fn engine_of(page: &Page) -> SharedEngine {
         session.engine().clone()
     } else {
         let engine = webview::new_page_engine();
+        // What the engine reports — a page's answer, its first frame — arrives off the frame:
+        // the window showing it is woken to take it, so an action waiting on a page call is
+        // answered by the next frame, and a page that loads while nobody touches the window
+        // still shows.
+        let wake = ui::WakeHandle::new();
+        engine.set_waker(Box::new(move || wake.wake()));
         #[cfg_attr(
             target_arch = "wasm32",
             expect(unused_mut, reason = "a web page has no vault")
