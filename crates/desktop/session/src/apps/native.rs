@@ -33,6 +33,14 @@ pub(super) struct NativeParts {
     once: RefCell<BTreeSet<Key>>,
     /// The packages whose part this device cannot run, to tell the person about.
     cannot: RefCell<Vec<String>>,
+    /// The packages a tilolang process here runs a window of: their records are read through the
+    /// package's own actions, which answer only once its process holds a window's instance.
+    hosted: std::sync::Arc<std::sync::Mutex<BTreeSet<Key>>>,
+    /// The parts allowed to start, waiting for their package's process to hold its first window.
+    waiting: RefCell<BTreeSet<Key>>,
+    /// The parts whose launch the daemon is deciding: each starts once, however many windows of
+    /// its package open meanwhile.
+    deciding: RefCell<BTreeSet<Key>>,
 }
 
 /// What became of a question about a native part.
@@ -47,6 +55,44 @@ pub(crate) enum NativeAnswer {
 }
 
 impl Apps {
+    /// What notes that a tilolang process holds a window of `app` in `workspace`, from the thread
+    /// that handed it the instance, and wakes the session's loop to start its part.
+    pub(super) fn native_hosted(&self) -> impl Fn(&str, &str) + Send + 'static {
+        let (hosted, wake) = (
+            std::sync::Arc::clone(&self.native.hosted),
+            self.state.borrow().wake.clone(),
+        );
+        move |app: &str, workspace: &str| {
+            hosted
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert((workspace.to_owned(), app.to_owned()));
+            if let Some(wake) = &wake {
+                wake();
+            }
+        }
+    }
+
+    /// Start `app`'s native part in `workspace` once its package's process holds a window there:
+    /// the part reads the package's record through the package's actions from its first frame.
+    /// A session that hands the package's windows to no process of it has none to wait for.
+    fn start_native_part_when_hosted(&self, app: &str, workspace: &str) {
+        let key = (workspace.to_owned(), app.to_owned());
+        let hands_over = self.runs_in_process(app) && self.device_processes().is_ok();
+        let hosted = !hands_over
+            || self
+            .native
+            .hosted
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(&key);
+        if hosted {
+            self.start_native_part(app, workspace);
+        } else {
+            self.native.waiting.borrow_mut().insert(key);
+        }
+    }
+
     /// A window of `app` opened in `workspace`: start its native part when it carries one for
     /// this machine and the person allowed it here, or ask them the first time.
     pub(super) fn open_native_part(&self, app: &str, workspace: &Workspace) {
@@ -64,7 +110,7 @@ impl Apps {
             return;
         }
         match self.native_answer(app, &workspace.id) {
-            Answer::Allow => self.start_native_part(app, &workspace.id),
+            Answer::Allow => self.start_native_part_when_hosted(app, &workspace.id),
             Answer::Deny => {}
             Answer::Ask => {
                 if !self.native.asked.borrow_mut().insert(key.clone()) {
@@ -128,6 +174,12 @@ impl Apps {
     /// Start `app`'s native part in `workspace`: the package's launch as the daemon decides it,
     /// run as its native part. Made again once the daemon decided, when it is deciding.
     fn start_native_part(&self, app: &str, workspace: &str) {
+        let key = (workspace.to_owned(), app.to_owned());
+        if self.native.running.borrow().contains_key(&key)
+            || self.native.deciding.borrow().contains(&key)
+        {
+            return;
+        }
         let launch = Launch::Package {
             app: app.to_owned(),
             open: None,
@@ -142,12 +194,17 @@ impl Apps {
         let planned = match self.plan(&launch, &placed, false, None) {
             Ok(Planning::Planned(planned)) => planned.native_part(),
             Ok(Planning::Deciding(id)) => {
+                self.native.deciding.borrow_mut().insert(key);
                 let (again, workspace) = (app.to_owned(), workspace.to_owned());
                 self.when_decided(
                     id,
                     app.to_owned(),
                     None,
                     Box::new(move |apps| {
+                        apps.native
+                            .deciding
+                            .borrow_mut()
+                            .remove(&(workspace.clone(), again.clone()));
                         apps.start_native_part(&again, &workspace);
                         Ok(true)
                     }),
@@ -198,7 +255,7 @@ impl Apps {
                             }
                         }
                     }
-                    self.start_native_part(&app, &workspace);
+                    self.start_native_part_when_hosted(&app, &workspace);
                     answered.push((NativeAnswer::Allowed, app));
                 }
                 std::task::Poll::Ready(None) => answered.push((NativeAnswer::Declined, app)),
@@ -215,6 +272,24 @@ impl Apps {
     /// End each native part whose package has no window here any more, or whose answer the
     /// person took back, and forget the ones that ended by themselves.
     pub(super) fn follow_native_parts(&self) {
+        let ready: Vec<Key> = {
+            let hosted = self
+                .native
+                .hosted
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut waiting = self.native.waiting.borrow_mut();
+            let ready = waiting
+                .iter()
+                .filter(|key| hosted.contains(*key))
+                .cloned()
+                .collect();
+            waiting.retain(|key| !hosted.contains(key));
+            ready
+        };
+        for (workspace, app) in ready {
+            self.start_native_part(&app, &workspace);
+        }
         let links = self.state.borrow().links.clone();
         let running: Vec<(Key, u64)> = self
             .native
@@ -244,6 +319,11 @@ impl Apps {
             }
             drop(state);
             let key = (workspace, app);
+            self.native
+                .hosted
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&key);
             self.native.once.borrow_mut().remove(&key);
             self.native.running.borrow_mut().remove(&key);
         }

@@ -941,6 +941,7 @@ impl Apps {
             }
         };
         let link_home = self.link_home(&workspace);
+        let (native_app, native_workspace) = (app.clone(), workspace.clone());
         let fds = HandedFds {
             patch: Some(hosted.patch),
             collaboration: hosted.collaboration,
@@ -980,6 +981,7 @@ impl Apps {
         };
         #[cfg(feature = "test-support")]
         let host = self.state.borrow().run_host.clone();
+        let native_hosted = self.native_hosted();
         // The daemon verifies the package and may start the process: never on the session's
         // loop.
         let handing = std::thread::Builder::new()
@@ -992,12 +994,13 @@ impl Apps {
                     handed,
                     fds,
                 );
-                if let Err(error) = handed {
-                    tracing::error!(
+                match handed {
+                    Ok(_) => native_hosted(&native_app, &native_workspace),
+                    Err(error) => tracing::error!(
                         %error,
                         instance,
                         "a tilolang window's instance was not handed to its process"
-                    );
+                    ),
                 }
             });
         if let Err(error) = handing {
