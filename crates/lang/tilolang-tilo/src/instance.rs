@@ -3922,14 +3922,13 @@ pub fn cases(host: &Host, id: &str) -> Vec<wire::Case> {
 /// failure (a lost connection, a store error) is plumbing: it goes to the log, and the empty text
 /// has the window say only that the change is not stored yet.
 fn refusal_words(why: &str) -> String {
-    match why.strip_prefix("refused: ") {
-        Some(said) => said.to_owned(),
-        None => {
-            tracing::warn!(why, "a write did not reach the workspace");
-            String::new()
-        }
+    if let Some(said) = why.strip_prefix("refused: ") {
+        return said.to_owned();
     }
+    tracing::warn!(why, "a write did not reach the workspace");
+    String::new()
 }
+
 #[cfg(test)]
 mod tests;
 

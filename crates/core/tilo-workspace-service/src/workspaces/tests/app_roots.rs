@@ -98,6 +98,17 @@ async fn make_root(
     app: &str,
     kind: &str,
 ) -> Result<(), String> {
+    write_root(workspaces, workspace, app, kind, "type").await
+}
+
+/// [`make_root`], stamped with the verb `verb`.
+async fn write_root(
+    workspaces: &super::super::Workspaces,
+    workspace: &str,
+    app: &str,
+    kind: &str,
+    verb: &str,
+) -> Result<(), String> {
     workspaces
         .own_resource_command(
             workspace,
@@ -112,7 +123,7 @@ async fn make_root(
                     fields: [("title".to_owned(), Cell::One(Value::Text("root".into())))].into(),
                 },
                 stamp: Stamp {
-                    verb: "type".to_owned(),
+                    verb: verb.to_owned(),
                     invoker: hex::encode(workspaces.device_cert().user_public_key),
                     invocation: format!("root-{kind}"),
                     ..Stamp::default()
@@ -146,6 +157,28 @@ async fn an_installs_version_is_declared_before_its_root_is_written() {
     make_root(workspaces, &workspace, APP, ROOT)
         .await
         .expect("the installed version's root is written");
+    server.shutdown().await;
+}
+
+/// A write stamped with a verb the installed version never declared is refused, and what the
+/// person reads of it says what happened and what to do, never the store's own account.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_write_of_an_undeclared_verb_is_refused_in_words() {
+    const APP: &str = "test.root.verb";
+    const ROOT: &str = "tl.test.verb.App";
+    let (_state, server, workspace) = hosting("Verbs").await;
+    let workspaces = server.workspaces();
+    let surface = surface(&[ROOT]);
+    workspaces.declare_package_surface(APP, &surface);
+    install(workspaces, &workspace, APP, Some(&surface), "1.0.0").await;
+    let refused = write_root(workspaces, &workspace, APP, ROOT, "cgdzmrum")
+        .await
+        .expect_err("no version of the app declares the verb");
+    assert_eq!(refused, undeclared(), "the refusal is said in words");
+    assert!(
+        !refused.contains("cgdzmrum") && !refused.contains("Undeclared"),
+        "no plumbing reaches the person: {refused}"
+    );
     server.shutdown().await;
 }
 
