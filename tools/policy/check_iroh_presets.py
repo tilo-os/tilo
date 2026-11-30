@@ -31,6 +31,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import scope  # noqa: E402
 from rust_source import is_test_file, production_source  # noqa: E402
 
 
@@ -38,7 +39,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # Where the decision lives. This is the only file that may reach for the
 # preset, because reaching for it is what the policy is about.
-DECISION = "crates/core/endpoint-reachability/src/directory.rs"
+DECISION = scope("crates/core/endpoint-reachability/src/directory.rs")
 
 # Production files that still bind `presets::N0`, with why each may. A
 # one-line process or a transport that only dials with the address it was
@@ -47,9 +48,9 @@ EXEMPT = {
     # A client of the device administrator, which chooses its own relays.
     # The initrd's sibling unlock: it asks the siblings named in a token that
     # a boot already holds, and the process ends with the unlock.
-    "crates/os/tilo-auth/src/sibling/exchange.rs": "initrd unlock exchange",
+    scope("crates/os/tilo-auth/src/sibling/exchange.rs"): "initrd unlock exchange",
     # The server daemon's own endpoint, which is what devices dial.
-    "crates/core/tilo-runtime/src/device/keep/server.rs": "server daemon",
+    scope("crates/core/tilo-runtime/src/device/keep/server.rs"): "server daemon",
 }
 
 PRESET = re.compile(r"\bpresets::N0\b")

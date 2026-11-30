@@ -23,7 +23,9 @@ import re
 import sys
 from pathlib import Path
 
-import rust_source as rust
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rust_source as rust  # noqa: E402
+from crate_paths import crate  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -348,12 +350,12 @@ def copy_readers(root: Path, modules: dict[str, Path], crates: list[Path]) -> li
     return readers
 
 
-TOOLKIT = "crates/ui/ui-base"
+TOOLKIT = crate("tilo-ui-base").as_posix()
 # Crates whose copy keys also travel through conditionals and tables, by the
 # namespaces their code picks keys in. The session's desktop picks `activity-`
 # keys in a `match` and in its word builders.
 INDIRECT = {
-    "crates/desktop/session-core": {"activity"},
+    crate("tilo-session-core").as_posix(): {"activity"},
 }
 
 
