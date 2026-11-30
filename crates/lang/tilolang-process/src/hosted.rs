@@ -4376,13 +4376,16 @@ impl Hosted {
             // work: it stays open until the check ends, and is answered then.
             Ok(Ran::Done(output)) if self.checks.continues(id, invocation, &output) => None,
             Ok(Ran::Done(output)) => {
-                // What a call delivered from outside made shows where a person sees it: in a
-                // window of the app when it has none of its own, and in the window for the press
-                // that ran it — another action's answer, the conversation a Join joined. A call
-                // a person did not press, or a primary action's made item (which opens beside the
-                // list for a press at the window), moves nobody's view: an agent's or a script's
-                // note leaves the window as it was.
-                if self.spec.shows == Shows::Nothing || (pressed && !self.is_primary(&address)) {
+                // What a call delivered from outside answered shows where a person sees it: an
+                // app with no window shows the place it opened in the window the system opens on
+                // it (setup's hand-off and a search hit's page run `open_pane` on a closed app),
+                // and the press that ran another action shows its answer in the window — the
+                // conversation a Join joined. A primary action's made item is the person's own
+                // new item, opened only for their press: an agent's or a script's new task opens
+                // no window and moves nobody's view.
+                let windowless = self.spec.shows == Shows::Nothing;
+                let primary = self.is_primary(&address);
+                if (pressed && (windowless || !primary)) || (windowless && !primary) {
                     self.show_what_it_opened(&output);
                 }
                 Some(InvocationUpdate::Succeeded { invocation, output })
