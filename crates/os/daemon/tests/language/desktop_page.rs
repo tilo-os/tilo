@@ -89,8 +89,16 @@ async fn answered<T: Send + 'static>(pending: Pending<T>) -> T {
 
 /// A browser of the person's: a device their root certified, as a page's reader is, and the
 /// certificate it proved on the page's link.
-fn browser(host: &host::Host) -> (Caller, DeviceCert) {
-    host.browser()
+/// The person's browser, listed in `workspace` as a web sign-in lists the device it makes the
+/// browser: a page's app runs as the device that reads it, so the workspace must know it.
+async fn browser(host: &host::Host, workspace: &str) -> (Caller, DeviceCert) {
+    let (key, cert) = host.browser_key();
+    host.daemon()
+        .workspaces()
+        .enter(workspace, (&cert, &key))
+        .await
+        .expect("the browser lists itself in the workspace");
+    host::linked(&cert, workspace)
 }
 
 /// The workspace's desktop page, opened by `reader` in that workspace, as the server opens it
@@ -652,7 +660,7 @@ fn a_window_open_on_a_computer_is_on_the_desktop_page_and_closes_from_there() {
         // Her browser opens the workspace's desktop: the shell's window frame for Tasks is there,
         // and its well shows Tasks' own page. The page is the shell's view written by its
         // widgets, not markup of the device's own.
-        let caller = browser(&host);
+        let caller = browser(&host, &workspace).await;
         let page = Page::of(&daemon, &workspace, &caller).await;
         let tasks_page = format!("src=\"/w/{workspace}/tasks");
         let shown = page
@@ -787,7 +795,13 @@ fn a_signed_act_on_an_apps_page_makes_what_it_asks() {
 fn the_empty_notebooks_own_new_note_makes_the_first_note() {
     host::run_with(&["notes"], |host| async move {
         let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
-        let page = Page::at(&daemon, &workspace, &browser(&host), "notes").await;
+        let page = Page::at(
+            &daemon,
+            &workspace,
+            &browser(&host, &workspace).await,
+            "notes",
+        )
+        .await;
         let shown = page
             .until("the empty notebook's state on Notes' page", |html| {
                 html.contains("Start your first note")
@@ -858,7 +872,7 @@ fn the_front_page_carries_the_workspaces_desktop() {
         let computer = Computer::of(&daemon, &workspace);
         computer.open_first(host.person(), (TASKS, "Tasks")).await;
 
-        let page = Page::at(&daemon, &workspace, &browser(&host), "").await;
+        let page = Page::at(&daemon, &workspace, &browser(&host, &workspace).await, "").await;
         let body = &page.opened.body;
         assert!(
             body.contains(&format!("href=\"/w/{workspace}/search\""))
@@ -972,7 +986,12 @@ async fn presses_close_to_no_avail(computer: &Computer, (page, close): (&Page, u
 /// The person's own press of Close on their desktop page closes the window: the presses refused
 /// before were refused for who pressed, not for what.
 async fn the_persons_press_closes_it(host: &host::Host, computer: &Computer) {
-    let page = Page::of(&host.daemon(), host.workspace(), &browser(host)).await;
+    let page = Page::of(
+        &host.daemon(),
+        host.workspace(),
+        &browser(host, host.workspace()).await,
+    )
+    .await;
     let shown = page
         .until("the person's page shows the window", |html| {
             button_in_window(html, "Tasks", "Close").is_some()
@@ -1163,7 +1182,7 @@ fn a_view_an_agent_shows_is_on_the_persons_desktop_page() {
         let computer = Computer::of(&daemon, &workspace);
         computer.shows(&[TASKS]).await;
 
-        let page = Page::of(&daemon, &workspace, &browser(&host)).await;
+        let page = Page::of(&daemon, &workspace, &browser(&host, &workspace).await).await;
         let tasks_page = format!("src=\"/w/{workspace}/tasks");
         page.until(
             "the window the agent showed is on the page, Tasks' own page in the well",
@@ -1335,7 +1354,7 @@ fn the_desktop_page_draws_the_canvas_a_person_picked() {
             "she picks the canvas: {picked}"
         );
 
-        let page = Page::of(&daemon, &workspace, &browser(&host)).await;
+        let page = Page::of(&daemon, &workspace, &browser(&host, &workspace).await).await;
         let tasks_page = format!("src=\"/w/{workspace}/tasks");
         page.until(
             "the canvas, Tasks' window on it showing Tasks' own page",
@@ -1369,7 +1388,7 @@ fn a_style_installed_while_readers_follow_reaches_each_of_them() {
                 "the device offers the shell's {name}: {offered:?}"
             );
         }
-        let page = Page::of(&daemon, &workspace, &browser(&host)).await;
+        let page = Page::of(&daemon, &workspace, &browser(&host, &workspace).await).await;
 
         // The person's agent installs a package of theirs while both follow the styles.
         tokio::task::spawn_blocking(|| host::apps::install_source("timeline", TIMELINE))
@@ -1458,7 +1477,7 @@ fn an_agents_pick_and_a_press_change_the_shells_record_the_computer_merges() {
             "the person's own workspace has them alone as its member"
         );
 
-        let page = Page::of(&daemon, &workspace, &browser(&host)).await;
+        let page = Page::of(&daemon, &workspace, &browser(&host, &workspace).await).await;
         let canvas = page
             .until("the page draws the canvas the agent picked", |html| {
                 labelled(html, "Canvas").is_some()
@@ -1537,7 +1556,7 @@ fn a_persons_signed_read_of_their_shell_record_answers_what_their_shell_keeps() 
         };
         // As this device's actions are handed a call the person's browser signed and their
         // signature admitted: as that key, from another device, in their own workspace.
-        let (_, cert) = browser(&host);
+        let (_, cert) = browser(&host, &own).await;
         let theirs = Caller::authenticated(cert.user_public_key, cert.device_public_key)
             .from_another_device()
             .in_workspace(&own);
@@ -1728,7 +1747,7 @@ fn a_pages_launcher_lists_exactly_the_apps_its_person_may_open() {
         let computer = Computer::of(&daemon, &workspace);
         computer.open_first(host.person(), (TASKS, "Tasks")).await;
 
-        let page = Page::of(&daemon, &workspace, &browser(&host)).await;
+        let page = Page::of(&daemon, &workspace, &browser(&host, &workspace).await).await;
         let listed = page.open_launcher().await;
         let apps = launcher_apps(&listed);
         assert_eq!(
@@ -1797,7 +1816,7 @@ fn a_pages_dock_focuses_a_window_and_a_stale_press_draws_the_page_again() {
         let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
         let computer = Computer::of(&daemon, &workspace);
         computer.open_first(host.person(), (TASKS, "Tasks")).await;
-        let page = Page::of(&daemon, &workspace, &browser(&host)).await;
+        let page = Page::of(&daemon, &workspace, &browser(&host, &workspace).await).await;
         let shown = page
             .until("the window is on the page", |html| {
                 button_in_window(html, "Tasks", "Close").is_some()
@@ -1867,7 +1886,7 @@ fn a_pages_dock_focuses_a_window_and_a_stale_press_draws_the_page_again() {
 fn an_act_for_an_element_a_page_does_not_number_is_refused() {
     host::run_with(&["shell", "tasks"], |host| async move {
         let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
-        let page = Page::of(&daemon, &workspace, &browser(&host)).await;
+        let page = Page::of(&daemon, &workspace, &browser(&host, &workspace).await).await;
         let refused = page
             .try_act(Some((u32::MAX, PageAction::Activate)))
             .await
