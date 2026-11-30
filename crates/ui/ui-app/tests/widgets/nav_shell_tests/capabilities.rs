@@ -150,9 +150,10 @@ tilo_test_env::scenario! {
 
 
 
-    // The row's order of giving way: an action's label gives way for its icon, then what else stands
-    // in the row for the menu's API, and only then is the title cut — the primary action never
-    // leaves the row, whatever the row's width and whatever language the title speaks.
+    // The row's order of giving way: a secondary action's label gives way for its icon, then what
+    // else stands in the row for the menu's API, and only then is the title cut. The app's primary
+    // action keeps its words and never leaves the row, so the title makes room for them; a
+    // secondary label standing while the title is cut is the fault.
     phase a_title_is_cut_only_once_its_actions_have_given_what_they_can;
     {
         let theme = Theme::dark();
@@ -221,7 +222,9 @@ tilo_test_env::scenario! {
                             .test_part(Part::Action(Column::Content, i))
                             .and_then(|action| button_of(action))
                             .is_some_and(|button| {
-                                button.shrinks_to_icon() && !button.is_shown_compact()
+                                button.shrinks_to_icon()
+                                    && !button.is_shown_compact()
+                                    && !button.is_primary()
                             })
                     });
                     assert!(
@@ -240,9 +243,9 @@ tilo_test_env::scenario! {
 
 
     // A list offers its actions again as what it shows changes: the row takes the ones it is
-    // handed now, so an action that arrives with the icon it draws gives its label up for the
-    // icon, and the title keeps its words instead of being cut beside it.
-    phase a_row_gives_its_labels_up_when_its_actions_are_offered_again;
+    // handed now. The app's primary action is no label the row may drop for its icon, even when
+    // it arrives with one: it keeps its words, and the title keeps the room it had.
+    phase a_row_keeps_the_primarys_words_when_its_actions_are_offered_again;
     {
         let theme = Theme::dark();
         let title = "Quarterly planning for the autumn release, and the review after it";
@@ -263,7 +266,6 @@ tilo_test_env::scenario! {
             );
         let mut h = harness(shell, 560, 700, theme);
         settle(&mut h, 560, 700);
-        let before = part_rect(&h, Part::Title(Column::Content));
         let stood = part_rect(&h, Part::Action(Column::Content, 1));
         assert!(
             stood.width() > stood.height() * 1.5,
@@ -280,13 +282,8 @@ tilo_test_env::scenario! {
         settle(&mut h, 560, 700);
         let action = part_rect(&h, Part::Action(Column::Content, 1));
         assert!(
-            action.width() < action.height() * 1.5,
-            "the action gave its label up ({action:?})"
-        );
-        let after = part_rect(&h, Part::Title(Column::Content));
-        assert!(
-            after.width() > before.width() + (stood.width() - action.width()) / 2.0,
-            "the title took the area the label gave up ({before:?} then {after:?})"
+            action.width() > action.height() * 1.5,
+            "the primary keeps its words when its actions are offered again ({action:?})"
         );
     }
 
@@ -488,6 +485,56 @@ tilo_test_env::scenario! {
         assert!(
             picker.width() >= 80.0,
             "the picker says the choice it shows ({picker:?})"
+        );
+    }
+
+    // The window's view switch and its primary action: the primary keeps its words and the switch
+    // keeps its whole width. Where the row cannot hold both, the switch stands on the line under
+    // the row, and neither is folded.
+    phase a_view_switch_stands_under_the_row_the_primary_action_needs;
+    {
+        let actions = || {
+            vec![
+                Box::new(
+                    Button::new("add", "Add a book to this library of books")
+                        .with_icon(Icon::FilePlus)
+                        .role(ButtonRole::Primary)
+                        .on_open(|| {}),
+                ) as Element,
+                Box::new(ViewTabs::new(
+                    vec![Segment::new("List"), Segment::new("Board")],
+                    0,
+                )) as Element,
+            ]
+        };
+        let mut h = harness(titled_content(actions()), 390, 700, Theme::dark());
+        settle(&mut h, 390, 700);
+        let primary = part_rect(&h, Part::Action(Column::Content, 0));
+        let tabs = part_rect(&h, Part::Action(Column::Content, 1));
+        assert!(
+            primary.width() > primary.height() * 1.5,
+            "the primary action keeps its words: {primary:?}"
+        );
+        assert!(
+            tabs.y0 >= primary.y1 - 0.5,
+            "the view switch stands on the line under the row: {primary:?}, {tabs:?}"
+        );
+        assert!(
+            tabs.width() > tabs.height(),
+            "the view switch keeps its whole width: {tabs:?}"
+        );
+        // A row with the room holds both on its one line: the switch is not sent below it.
+        let mut wide = harness(titled_content(actions()), 1280, 800, Theme::dark());
+        settle(&mut wide, 1280, 800);
+        let primary = part_rect(&wide, Part::Action(Column::Content, 0));
+        let tabs = part_rect(&wide, Part::Action(Column::Content, 1));
+        assert!(
+            tabs.center().y >= primary.y0 - 0.5 && tabs.center().y <= primary.y1 + 0.5,
+            "a row with the room stands the view switch beside the primary: {primary:?}, {tabs:?}"
+        );
+        assert!(
+            tabs.width() > tabs.height(),
+            "the view switch keeps its whole width beside the primary: {tabs:?}"
         );
     }
 }

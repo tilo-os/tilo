@@ -488,6 +488,9 @@ struct ColumnFit {
     words: Option<usize>,
     /// Whether that action keeps its words while the row's secondary actions show their icons.
     words_labelled: bool,
+    /// The action that is the strip of the window's views, when the row has one: it keeps its
+    /// whole width, on the line under the row where the two do not fit beside each other.
+    tabs: Option<usize>,
     header: Option<HeaderRowFacts>,
 }
 
@@ -3981,6 +3984,28 @@ pub fn hosted_toolbar(action: &dyn Widget) -> bool {
     let mut children = action.children().into_iter();
     match (children.next(), children.next()) {
         (Some(only), None) => hosted_toolbar(only),
+        _ => false,
+    }
+}
+
+/// Whether a header action is a strip of the views a window shows: the one control whose choices
+/// are the window's own ([`tilo_ui::widget::ViewTabs`]). It keeps its whole width, and when the
+/// row cannot hold both it and the primary action's words, it stands on the line under the row.
+pub fn view_tabs(action: &dyn Widget) -> bool {
+    if action
+        .as_any()
+        .is_some_and(|any| any.is::<tilo_ui::widget::ViewTabs>())
+    {
+        return true;
+    }
+    if tilo_ui_base::widget::capability::capability::<dyn tilo_ui_base::widget::Decorated>(action)
+        .is_some_and(|inner| view_tabs(inner.decorated()))
+    {
+        return true;
+    }
+    let mut children = action.children().into_iter();
+    match (children.next(), children.next()) {
+        (Some(only), None) => view_tabs(only),
         _ => false,
     }
 }

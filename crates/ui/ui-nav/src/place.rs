@@ -174,13 +174,18 @@ fn place_header(
         return Ok(());
     }
     let m = &inputs.metrics;
-    let cy = header.center().y;
+    // A row whose view switch stands on the line under it is twice the row's height: the title
+    // and the actions stand in the first line, the switch in the second.
+    let line = header.height().min(m.header);
+    let two_lines = header.height() > line + 0.5;
+    let row = Rect::new(header.x0, header.y0, header.x1, header.y0 + line);
+    let cy = row.center().y;
     let lead = g.lead_end(column, m);
     let trail = g.trail_start(column, m).max(lead);
     let avail = trail - lead;
     let gap = m.gap;
     let centred = |x0: f64, w: f64, h: f64| -> Rect {
-        let h = h.min(header.height()).max(0.0);
+        let h = h.min(row.height()).max(0.0);
         Rect::new(x0, cy - h / 2.0, x0 + w.max(0.0), cy + h / 2.0)
     };
 
@@ -203,9 +208,16 @@ fn place_header(
             strips.push(strip);
         }
     }
+    // The strip of the window's views, when it stands in this row.
+    let tabs: Option<usize> = (0..items.len()).find(|i| {
+        items
+            .get(*i)
+            .is_some_and(|(part, _, _)| ctx.widget(*part).is_some_and(super::view_tabs))
+    });
     let fit_cell = Rc::clone(&inputs.fit);
     let mut fits = fit_cell.borrow_mut();
     let fit = at_mut(&mut fits, column);
+    fit.tabs = tabs;
     if fit.capable.len() != items.len() {
         fit.capable.resize(items.len(), false);
         fit.compact_now.resize(items.len(), false);
@@ -227,12 +239,30 @@ fn place_header(
             compact.push(if capable { m.chip } else { *w });
         }
     }
-    let run = |widths: &[f64]| -> f64 {
-        if widths.is_empty() {
-            0.0
-        } else {
-            widths.iter().sum::<f64>() + gap * f64_of_usize(widths.len().saturating_sub(1))
-        }
+    // The primary action keeps its words whatever room the row has: where they and the view
+    // switch's whole width do not fit together, the switch stands on the line under the row.
+    let worded = fit.words;
+    let tabs_line = if !inputs.actions_listed
+        && let (Some(tabs), Some(worded)) = (tabs, worded)
+    {
+        full.get(worded).copied().unwrap_or(0.0) + full.get(tabs).copied().unwrap_or(0.0) + gap
+            > avail + 0.5
+    } else {
+        false
+    };
+    // The view switch stands in the row while it and the primary's words fit there together; it
+    // takes no room of the row's once it stands on the line under it.
+    let in_row = |index: usize| Some(index) != tabs || !tabs_line;
+    // A run of `widths` as the row stands it: the view switch's line is not in it.
+    let run = |widths: &[f64], shown: usize| -> f64 {
+        (0..shown.min(items.len()))
+            .filter(|index| in_row(*index))
+            .enumerate()
+            .map(|(kept, index)| {
+                let width = widths.get(index).copied().unwrap_or(0.0);
+                if kept == 0 { width } else { gap + width }
+            })
+            .sum()
     };
     let more = index_of(Part::More(column));
     let more_control = more.filter(|_| !inputs.actions_listed);
@@ -241,12 +271,16 @@ fn place_header(
         None => 0.0,
     };
     let trailing = |widths: &[f64], shown: usize| -> f64 {
-        let mut width = run(widths.get(..shown).unwrap_or(&[]));
-        if more_control.is_some() && (shown < items.len() || inputs.app_menu) {
-            width += if shown > 0 { gap + more_w } else { more_w };
+        let mut width = run(widths, shown);
+        let rest = (0..items.len()).any(|index| in_row(index) && index >= shown);
+        if more_control.is_some() && !tabs_line && (rest || inputs.app_menu) {
+            width += if width > 0.0 { gap + more_w } else { more_w };
         }
         width
     };
+    // The actions the row never gives up: those, every control it hosts, and those before them.
+    // The view switch is one whatever line it stands on, so the row's menu never names it.
+    let controls: Vec<usize> = fit.controls.clone();
     // The buttons before the app's primary action stand, since a row stands its controls from
     // the start, and the primary itself never leaves the row.
     let primary_keep = if inputs.actions_listed {
@@ -258,7 +292,7 @@ fn place_header(
     let never = if inputs.actions_listed {
         0
     } else {
-        let control = fit.controls.last().map_or(0, |control| control + 1);
+        let control = controls.last().map_or(0, |control| control + 1);
         primary_keep.max(control).min(items.len())
     };
     // A column too narrow to hold even those keeps none of them in its row: what it cannot stand
@@ -276,12 +310,16 @@ fn place_header(
     // the menu, which runs them.
     let mut forced: Vec<(usize, f64)> = Vec::new();
     if must == 0 && !inputs.actions_listed {
-        let primary = fit.primary.and_then(|primary| {
-            let width = compact.get(primary).copied().unwrap_or(0.0);
-            (width > 0.0).then_some((primary, width))
+        // The primary keeps its words even here: it is never the action that folds to its icon.
+        let primary = fit.words.and_then(|worded| {
+            let width = full.get(worded).copied().unwrap_or(0.0);
+            (width > 0.0).then_some((worded, width))
         });
-        let mut controls: Vec<(usize, f64, bool)> = Vec::with_capacity(fit.controls.len());
-        for control in &fit.controls {
+        let mut row_controls: Vec<(usize, f64, bool)> = Vec::with_capacity(controls.len());
+        for control in &controls {
+            if Some(*control) == tabs && tabs_line {
+                continue;
+            }
             let Some((part, natural, _)) = items.get(*control) else {
                 continue;
             };
@@ -294,9 +332,9 @@ fn place_header(
                     >(widget)
                 })
                 .and_then(|narrows| narrows.narrow_width());
-            controls.push((*control, narrow.unwrap_or(*natural), hosted));
+            row_controls.push((*control, narrow.unwrap_or(*natural), hosted));
         }
-        forced = short_row_keeps(primary, &controls, avail, more_w, gap);
+        forced = short_row_keeps(primary, &row_controls, avail, more_w, gap);
         for (index, width) in &forced {
             if let Some(slot) = full.get_mut(*index) {
                 *slot = *width;
@@ -336,10 +374,20 @@ fn place_header(
             .map_or(0.0, super::header_parts::HeaderTitle::least_width)
     });
     if let Some((index, tw, th)) = measured_title {
-        let floor = forced.as_ref().map_or_else(
-            || trailing(&compact, must),
-            |forced| forced_row_floor(forced, primary_keep, &strips, gap, more_w),
-        );
+        let floor = match &forced {
+            Some(forced) => forced_row_floor(forced, primary_keep, &strips, gap, more_w),
+            // The primary's words are room the title must leave, though no decision above
+            // counted them: a row that sized the title against the icon the primary could show
+            // lays the title over the words the row stands.
+            None => {
+                trailing(&compact, must)
+                    + worded.map_or(0.0, |worded| {
+                        (full.get(worded).copied().unwrap_or(0.0)
+                            - compact.get(worded).copied().unwrap_or(0.0))
+                        .max(0.0)
+                    })
+            }
+        };
         let spare = if floor > 0.0 {
             (avail - floor - gap).max(0.0)
         } else {
@@ -396,7 +444,7 @@ fn place_header(
     // A title the row first gave no width at all is never left unnamed for actions that could
     // wait in the row's menu: those that do not fit beside the least width its words read in fold
     // there, so the column keeps the title it has.
-    if title_starved && least > 0.0 {
+    if title_starved && least > 0.0 && !tabs_line {
         let room = (band - least - gap).max(0.0);
         let beside =
             tilo_ui::widget::plan_overflow(room, compact.iter().copied(), gap, gap + more_w);
@@ -405,7 +453,9 @@ fn place_header(
     // What each action takes: the row's narrower width, but for the primary where it says its words.
     let mut widths: Vec<f64> = (0..items.len())
         .map(|i| {
-            if use_compact && !(words_labelled && Some(i) == words) {
+            if Some(i) == worded {
+                full[i]
+            } else if use_compact && !(words_labelled && Some(i) == words) {
                 compact[i]
             } else {
                 full[i]
@@ -413,7 +463,7 @@ fn place_header(
         })
         .collect();
     fit.compact = use_compact;
-    fit.words_labelled = words_labelled;
+    fit.words_labelled = worded.is_some();
     fit.shown = Some(shown);
     fit.control_only = None;
     let primary = fit.primary;
@@ -426,7 +476,10 @@ fn place_header(
         }
     }
     // A control the row hosts always keeps its place: the menu could run none.
-    for control in &fit.controls {
+    for control in &controls {
+        if Some(*control) == tabs && tabs_line {
+            continue;
+        }
         if !standing.contains(control) {
             standing.push(*control);
         }
@@ -439,8 +492,9 @@ fn place_header(
             standing.push(index);
         }
     }
+    standing.retain(|index| in_row(*index));
     standing.sort_unstable();
-    let overflow = standing.len() < items.len();
+    let overflow = (0..items.len()).any(|index| in_row(index) && !standing.contains(&index));
     // The app's own rows keep the More standing even where every action fits: one More per
     // window, the app's rows behind it.
     let more_size = match (overflow || inputs.app_menu, more_control) {
@@ -452,7 +506,9 @@ fn place_header(
         .map(|index| widths.get(*index).copied().unwrap_or(0.0))
         .sum::<f64>()
         + gap * f64_of_usize(standing.len().saturating_sub(1));
-    if let Some((_, (mw, _))) = more_size {
+    if let Some((_, (mw, _))) = more_size
+        && !tabs_line
+    {
         total += if standing.is_empty() { mw } else { gap + mw };
     }
     // The strip folds its own commands: it takes the room the row's buttons leave it, rather than
@@ -500,7 +556,7 @@ fn place_header(
                 *index >= must
                     && Some(*index) != words
                     && Some(*index) != primary
-                    && !fit.controls.contains(index)
+                    && !controls.contains(index)
                     && !strips.get(*index).copied().unwrap_or(false)
                     && forced
                         .as_ref()
@@ -559,6 +615,9 @@ fn place_header(
         }
     }
     for (k, (index, _, h)) in items.iter().enumerate() {
+        if Some(k) == tabs && tabs_line {
+            continue;
+        }
         let rect = if standing.contains(&k) {
             let w = widths.get(k).copied().unwrap_or(0.0);
             let rect = centred(x, w, *h);
@@ -571,8 +630,61 @@ fn place_header(
             *slot = Some(rect);
         }
     }
+    // The view switch keeps its whole width on the line under the row. The first pass runs before
+    // the plan reserves that line, so it also steps the column's body down past it.
+    if let Some(tabs) = tabs
+        && tabs_line
+    {
+        let (part, _, _) = items[tabs];
+        let y0 = if two_lines { row.y1 } else { header.y1 };
+        // The row's menu stands at the line's trailing end beside the switch: the switch takes
+        // the room the menu leaves, measured there, rather than standing under the menu.
+        let kept = match more_size {
+            Some((_, (mw, _))) => gap + mw,
+            None => 0.0,
+        };
+        let (w, h) = measure(ctx, part, Some((avail - kept).max(0.0)))?;
+        let h = h.min(line);
+        if let Some(slot) = placed.get_mut(part) {
+            *slot = Some(Rect::new(
+                lead,
+                y0 + (line - h) / 2.0,
+                lead + w,
+                y0 + (line + h) / 2.0,
+            ));
+        }
+        if !two_lines {
+            for moved in [Part::Body(column), Part::Filter, Part::Controls] {
+                if moved == Part::Filter && g.filter_column(inputs) != Some(column) {
+                    continue;
+                }
+                if moved == Part::Controls && column != Column::Overview {
+                    continue;
+                }
+                if let Some(index) = index_of(moved)
+                    && let Some(Some(rect)) = placed.get_mut(index)
+                    && *rect != Rect::ZERO
+                {
+                    rect.y0 += line;
+                    rect.y1 += line;
+                }
+            }
+        }
+    }
     if let Some(index) = more {
         let rect = match more_size {
+            // The switch's line keeps the room the primary's words take: the row's menu stands
+            // at its trailing end, under the row, rather than over the action that fills it.
+            Some((_, (mw, mh))) if tabs_line => {
+                let y0 = if two_lines { row.y1 } else { header.y1 };
+                let h = mh.min(line);
+                Rect::new(
+                    trail - mw,
+                    y0 + (line - h) / 2.0,
+                    trail,
+                    y0 + (line + h) / 2.0,
+                )
+            }
             Some((_, (mw, mh))) => centred(x.min(trail - mw).max(lead), mw, mh),
             None => Rect::ZERO,
         };
@@ -618,9 +730,12 @@ fn place_header(
                 free_beside_title: free,
                 // An action keeps a label only where it stands in the row saying words it
                 // could drop for its icon: a row whose actions all wait in its menu keeps none.
+                // The app's primary action is no such label: its words are what the row is for,
+                // so its label never counts against the title.
                 labelled_action: standing.iter().any(|&index| {
-                    widths.get(index).copied().unwrap_or(0.0)
-                        > compact.get(index).copied().unwrap_or(0.0) + 0.5
+                    Some(index) != worded
+                        && widths.get(index).copied().unwrap_or(0.0)
+                            > compact.get(index).copied().unwrap_or(0.0) + 0.5
                 }),
                 primary_shown: words
                     .or(primary)
@@ -670,8 +785,8 @@ fn forced_row_floor(
 /// What a header row too narrow for its buttons keeps: the app's primary action and each control
 /// that cannot fold what it holds (a window's mark, a view switch), at the narrow width each
 /// takes. `controls` is each control's index, the width it asks (its narrow form where it has
-/// one) and whether it folds its own commands (a strip the app hosts, a toolbar). What stands
-/// shares the room the row has beside its overflow button.
+/// one) and whether it folds its own commands (a strip the app hosts, a toolbar). The primary
+/// keeps its words; the controls share the room the row has left beside its overflow button.
 fn short_row_keeps(
     primary: Option<(usize, f64)>,
     controls: &[(usize, f64, bool)],
@@ -680,8 +795,12 @@ fn short_row_keeps(
     gap: f64,
 ) -> Vec<(usize, f64)> {
     let mut kept: Vec<(usize, f64)> = Vec::new();
+    let mut primary_index = None;
+    let mut primary_width = 0.0;
     if let Some((index, width)) = primary.filter(|(_, width)| *width > 0.0) {
         kept.push((index, width));
+        primary_index = Some(index);
+        primary_width = width;
     }
     for (index, width, folds_itself) in controls {
         if *folds_itself || *width <= 0.0 || kept.iter().any(|(held, _)| held == index) {
@@ -691,10 +810,17 @@ fn short_row_keeps(
     }
     kept.sort_unstable_by_key(|(index, _)| *index);
     let spaces = kept.len().saturating_sub(1) + usize::from(!kept.is_empty());
-    let room = (avail - more_w - gap * f64_of_usize(spaces)).max(1.0);
-    let wanted: f64 = kept.iter().map(|(_, width)| *width).sum();
+    let room = (avail - more_w - gap * f64_of_usize(spaces) - primary_width).max(1.0);
+    let wanted: f64 = kept
+        .iter()
+        .filter(|(index, _)| Some(*index) != primary_index)
+        .map(|(_, width)| *width)
+        .sum();
     if wanted > room {
-        for (_, width) in &mut kept {
+        for (index, width) in &mut kept {
+            if Some(*index) == primary_index {
+                continue;
+            }
             *width = (*width * room / wanted).max(1.0);
         }
     }

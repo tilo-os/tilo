@@ -872,7 +872,62 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
         let x = g.sidebar_column.x1;
         g.resize_handle = Rect::new(x, row_of(Column::Sidebar), x + 2.0 * m.resize_grip, h);
     }
+    // 11. A strip of the window's views keeps its whole width. Where it and the primary action's
+    // words do not fit the row together, it stands on the line under the row, and the column's
+    // body starts below both.
+    for column in [Column::Overview, Column::Content] {
+        if !tabs_line(inputs, &g, column, &m) {
+            continue;
+        }
+        let line = g.header(column).height();
+        if line <= 0.0 {
+            continue;
+        }
+        if let Some(header) = g.headers.get_mut(column.index()) {
+            header.y1 += line;
+        }
+        if let Some(body) = g.bodies.get_mut(column.index()) {
+            body.y0 = (body.y0 + line).min(body.y1);
+        }
+        if g.filter_column(inputs) == Some(column) && g.filter.width() > 0.0 {
+            g.filter = Rect::new(
+                g.filter.x0,
+                g.filter.y0 + line,
+                g.filter.x1,
+                g.filter.y1 + line,
+            );
+        }
+        if column == Column::Overview && g.controls.width() > 0.0 {
+            g.controls = Rect::new(
+                g.controls.x0,
+                g.controls.y0 + line,
+                g.controls.x1,
+                g.controls.y1 + line,
+            );
+        }
+    }
     g
+}
+
+/// Whether `column`'s header needs the line under it: the app's primary action says its words, the
+/// strip of the window's views keeps its whole width, and the two do not fit the row together.
+fn tabs_line(inputs: &Inputs, g: &NavGeometry, column: Column, m: &Metrics) -> bool {
+    if inputs.actions_listed {
+        return false;
+    }
+    let row = g.header(column);
+    if row.width() <= 0.0 || row.height() <= 0.0 {
+        return false;
+    }
+    let fit = inputs.fit.borrow();
+    let fit = &fit[column.index()];
+    let (Some(tabs), Some(worded)) = (fit.tabs, fit.words) else {
+        return false;
+    };
+    let avail = (g.trail_start(column, m) - g.lead_end(column, m)).max(0.0);
+    let words = fit.full.get(worded).copied().flatten().unwrap_or(0.0);
+    let strip = fit.full.get(tabs).copied().flatten().unwrap_or(0.0);
+    words > 0.0 && strip > 0.0 && words + strip + m.gap > avail + 0.5
 }
 
 pub(super) fn drawer_split(col: Rect, hh: f64, header: bool, pad: f64) -> (Rect, Rect) {

@@ -50,8 +50,11 @@ pub(super) fn place_status_action(
         + inputs.metrics.gap;
     let (w, h) = measure(ctx, index, None)?;
     let rect = if w > 0.0 && x1 - w >= x0 {
-        let h = h.min(row.height()).max(0.0);
-        let cy = row.center().y;
+        // The row that carries the status is the header's first line: a view switch may stand on
+        // the line under it.
+        let line = row.height().min(inputs.metrics.header);
+        let h = h.min(line).max(0.0);
+        let cy = row.y0 + line / 2.0;
         Rect::new(x1 - w, cy - h / 2.0, x1, cy + h / 2.0)
     } else {
         Rect::ZERO
