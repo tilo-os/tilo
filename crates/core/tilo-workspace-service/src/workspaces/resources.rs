@@ -3859,6 +3859,42 @@ impl Workspaces {
         self.keep_writes(hosted, device, app, writes, None).await
     }
 
+    /// Judge `writes` against `hosted`'s store before a frame of their batch is retained: the
+    /// origin's write by the same leave a holder judges it by, so a write this device carries
+    /// for a member is no more than one it would take from them, and every other write against
+    /// what the store holds, as the writes before it in the batch leave it.
+    ///
+    /// One write that builds on what the store holds needs none of it: the store judges it as it
+    /// takes it in ([`Self::take_resource_write`]), before a frame of it is carried, so a write
+    /// it refuses leaves nothing on the wire. A write whose earlier change is not here would be
+    /// held there instead, and the folder must hear that it is not sent.
+    fn check_batch_here(
+        &self,
+        hosted: &mut HostedWorkspace,
+        device: [u8; 32],
+        writes: &[tilo_resource_store::Written],
+        origin: &std::collections::HashMap<String, OriginLeave>,
+    ) -> Result<(), String> {
+        let taken_as_is = {
+            let mut store = self.store_of(hosted);
+            writes.len() == 1
+                && origin.is_empty()
+                && writes.iter().all(|write| {
+                    write
+                        .change
+                        .deps()
+                        .iter()
+                        .all(|dep| store.has_change(&write.doc, dep))
+                })
+        };
+        if taken_as_is {
+            return Ok(());
+        }
+        self.store_of(hosted)
+            .check_batch_with(writes, device, &OriginAdmission { origin })
+            .map_err(|refusal| format!("the resource change was refused: {refusal:?}"))
+    }
+
     /// Admit `writes`, drafted against `hosted`'s store, and keep them in order as `device`'s
     /// writes for `app`: the store applies each as it is kept, and every holder is sent it.
     ///
@@ -3888,13 +3924,7 @@ impl Workspaces {
         // The origin's write is judged by the same leave a holder judges it by, so a write this
         // device carries for a member is no more than one it would take from them.
         let origin = hosted.origin_leaves(device.device(), &writes, true);
-        self.store_of(&mut hosted)
-            .check_batch_with(
-                &writes,
-                device.device(),
-                &OriginAdmission { origin: &origin },
-            )
-            .map_err(|refusal| format!("the resource change was refused: {refusal:?}"))?;
+        self.check_batch_here(&mut hosted, device.device(), &writes, &origin)?;
         // A write of a document that stays on this device is kept here alone: never sealed,
         // retained, written to disk or carried to another device.
         let (here, writes): (Vec<_>, Vec<_>) = writes
