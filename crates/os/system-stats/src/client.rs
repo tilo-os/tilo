@@ -38,7 +38,15 @@ struct Inner {
     pending: Mutex<HashMap<u64, mpsc::Sender<Reply>>>,
     next_id: AtomicU64,
     closed: AtomicBool,
+    /// How long one request waits for its answer: a service that took the request and never
+    /// answered is a failure the caller reads, not a wait that never ends.
+    wait: std::time::Duration,
 }
+
+/// How long a request waits for its answer. Reading the machine's storage lists its block devices
+/// first, which is given ten seconds of its own, so an answer that takes longer than this is one
+/// that is not coming.
+const CALL_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 impl Drop for Inner {
     fn drop(&mut self) {
@@ -118,6 +126,12 @@ impl Drop for ClientSubscription {
 
 impl Client {
     pub fn from_stream(stream: UnixStream) -> std::io::Result<Self> {
+        Self::from_stream_waiting(stream, CALL_WAIT)
+    }
+
+    /// [`Self::from_stream`] with `wait` for a request's answer: the tests that prove a service
+    /// which never answers is a failure rather than a wait that never ends ask with a short one.
+    fn from_stream_waiting(stream: UnixStream, wait: std::time::Duration) -> std::io::Result<Self> {
         let mut reader = stream.try_clone()?;
         let client = Self {
             inner: Arc::new(Inner {
@@ -126,6 +140,7 @@ impl Client {
                 pending: Mutex::new(HashMap::new()),
                 next_id: AtomicU64::new(1),
                 closed: AtomicBool::new(false),
+                wait,
             }),
         };
         let inner = Arc::downgrade(&client.inner);
@@ -252,8 +267,9 @@ impl Client {
         }
     }
 
-    /// Send `make(id)` and wait for its answer. Fails cleanly, never hangs,
-    /// when the connection goes away: the reader drops every waiter then.
+    /// Send `make(id)` and wait for its answer. Fails cleanly, never hangs: when the connection
+    /// goes away the reader drops every waiter, and a service that keeps the connection open but
+    /// answers nothing is a failure the caller reads once [`Inner::wait`] passes.
     fn call(&self, make: impl FnOnce(u64) -> Request) -> Result<Reply, Refusal> {
         let gone = || Refusal::Failed {
             detail: "the system information service is not running".into(),
@@ -269,7 +285,21 @@ impl Client {
             close(&self.inner);
             return Err(gone());
         }
-        rx.recv().map_err(|_| gone())
+        match rx.recv_timeout(self.inner.wait) {
+            Ok(reply) => Ok(reply),
+            // A request this waits on no longer has a waiter: a reply that still comes finds
+            // none and is dropped, and the connection stays open for the others.
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                lock(&self.inner.pending).remove(&id);
+                Err(Refusal::Failed {
+                    detail: format!(
+                        "the system information service did not answer within {}s",
+                        self.inner.wait.as_secs()
+                    ),
+                })
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(gone()),
+        }
     }
 
     pub fn end_process(&self, pid: u32, started_at: u64, force: bool) -> Result<u32, Refusal> {
@@ -384,4 +414,47 @@ fn take_inherited() -> Option<UnixStream> {
     // SAFETY: the launcher handed this slot to this process for this
     // service alone, and `TAKEN` makes this the only owner.
     Some(unsafe { std::os::fd::FromRawFd::from_raw_fd(fd) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::net::UnixStream;
+    use std::time::{Duration, Instant};
+
+    /// A service that takes a request and answers nothing is a failure the caller reads, not a
+    /// wait that never ends: the machine's storage is refused within the wait it was given, and
+    /// the connection stays open for the next call.
+    #[test]
+    fn a_request_the_service_never_answers_is_refused() {
+        let (app, mut service) = UnixStream::pair().unwrap();
+        let client = Client::from_stream_waiting(app, Duration::from_millis(150))
+            .expect("a client on the pair");
+        std::thread::spawn(move || {
+            // Read the request, as a service stuck on a device read of its own does, and never
+            // answer it.
+            let mut buffer = [0u8; 4096];
+            let _ = std::io::Read::read(&mut service, &mut buffer);
+            std::thread::sleep(Duration::from_millis(600));
+        });
+        let began = Instant::now();
+        let refusal = client
+            .storage()
+            .expect_err("a service that answers nothing is refused");
+        assert!(
+            began.elapsed() < Duration::from_secs(1),
+            "the wait is bounded: {:?}",
+            began.elapsed()
+        );
+        match refusal {
+            Refusal::Failed { detail } => {
+                assert!(detail.contains("did not answer"), "{detail}");
+            }
+            other => panic!("a missing answer is a failure: {other:?}"),
+        }
+        assert!(
+            !client.is_closed(),
+            "the connection stays open for the next call"
+        );
+    }
 }
