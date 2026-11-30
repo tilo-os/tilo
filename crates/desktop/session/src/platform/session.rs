@@ -3356,7 +3356,7 @@ impl Session {
                     shell.carry_strip(&self.shared.handle, scroll, pointer);
                 }
             }
-            self.shared.follow_tab_menus();
+            self.shared.follow_window_menus();
             self.shared.follow_window_share_asks();
             self.follow_window_moves();
             tilo_startup_metrics::launch_present_phase("window moves");

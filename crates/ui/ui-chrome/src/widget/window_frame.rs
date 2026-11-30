@@ -43,6 +43,7 @@ use tilo_ui_base::widget::DrawChild;
 use tilo_ui_base::widget::Length;
 use tilo_ui_base::{
     component::Component, component::Described, component::Event, component::PartViews,
+    component::Value,
 };
 use tilo_ui_base::{tokens::Rhythm, tokens::SpacingStep, tokens::TextRole};
 use tilo_ui_base::{widget::Decorator, widget::Element, widget::Spacer, widget::Widget};
@@ -122,6 +123,10 @@ pub struct WindowFrameProps {
     /// the window, which the shell answers by bringing it forward with the keyboard in it.
     #[component(event(press))]
     pub press: Event,
+    /// A secondary press on the window's bar, where nothing on it took the press: the window's
+    /// menu, asked for at that place, in the bar's own logical pixels.
+    #[component(event(value = Vec<i64>))]
+    pub menu: Event,
     /// An edge was carried and let go: the width it is taking, in logical pixels, the width it had
     /// when it was grabbed, which edge it was (`0` leading, `1` trailing), and whether Shift was
     /// held (a trade of width with the window across the border). The shell turns that into the
@@ -156,6 +161,7 @@ impl Default for WindowFrameProps {
             square_leading: false,
             square_trailing: false,
             press: Event::None,
+            menu: Event::None,
             resize: Event::None,
             body: None,
         }
@@ -243,6 +249,9 @@ pub struct WindowFrame {
     square_leading: bool,
     square_trailing: bool,
     resize: Event,
+    /// A secondary press on the bar, where nothing on it took the press: the window's menu, at
+    /// the place it was pressed.
+    menu: Event,
     /// A press on the trailing edge being carried.
     grip: Option<Grip>,
     /// The edge light and the size chip the resize shows.
@@ -418,6 +427,7 @@ impl Described for WindowFrame {
             square_leading,
             square_trailing,
             press,
+            menu,
             resize,
             body,
         } = props;
@@ -483,6 +493,7 @@ impl Described for WindowFrame {
             keep,
             leaving,
             press: tilo_ui_base::widget::Press::of(press),
+            menu,
             enabled,
             description,
             cursor: Point::ZERO,
@@ -531,6 +542,7 @@ impl Described for WindowFrame {
         self.square_leading = props.square_leading;
         self.square_trailing = props.square_trailing;
         self.resize = props.resize;
+        self.menu = props.menu;
         self.press = tilo_ui_base::widget::Press::of(props.press);
         true
     }
@@ -1068,6 +1080,39 @@ impl Decorator for WindowFrame {
         // Its edge comes first: a press there carries the width the window takes, and reaches
         // neither its bar nor its content.
         if self.handle_edge(event, ctx) {
+            return;
+        }
+        // A secondary press on the bar asks for the window's menu at that place, unless
+        // something on the bar — the app's own header — took the press first. The tab bar keeps
+        // the press for the window's menu (a pill's own controls keep their gestures), so its
+        // ask is the window's too.
+        if matches!(
+            event,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            }
+        ) {
+            self.layers.handle_event(event, ctx);
+            let asked =
+                with_tabs_bar(&mut self.layers, &mut |tabs| tabs.take_context_menu()).flatten();
+            let at = asked.map(|(_, at)| at).or_else(|| {
+                (!*ctx.handled && self.enabled && self.bar.contains(self.cursor))
+                    .then_some(self.cursor)
+            });
+            if let Some(at) = at {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "a rounded place on a display, far inside i64"
+                )]
+                let pack = |value: f64| value.round() as i64;
+                self.menu.fire(Some(Value::List(vec![
+                    Value::Int(pack(at.x)),
+                    Value::Int(pack(at.y)),
+                ])));
+                *ctx.handled = true;
+            }
             return;
         }
         if self.carries.is_none() {

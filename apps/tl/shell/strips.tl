@@ -509,6 +509,9 @@ view standing_window(a: Layout, s: LayoutStrip, lists: Bool, resizable: Bool) {
             on resize(at: List<Int>): resize_strip(a, s, at)
             // A press on the window's bar brings it forward, the keyboard in it.
             on press: bring_forward(a, s)
+            // A secondary press on the bar asks for the window's menu: the session presses the
+            // "…" in this bar, so the press opens the one menu Super+F10 opens too.
+            on menu(at: List<Int>): bar_menu(shown, at)
             // The window fills the room the drop target around it is given: the target only
             // takes what is dropped on it, and the window keeps the strip's whole height.
             controls: {
@@ -757,6 +760,29 @@ action bring_forward(a: Layout, s: LayoutStrip) (icon: .app_window, label: "Brin
     if let p = strip_place(a, s) {
         session.activate(place: the_place(p.key))
     }
+}
+
+/// Ask for the menu of the window at `place` from a secondary press on its bar: the session
+/// presses the window's own menu control, the same menu Super+F10 and the bar's "…" open.
+action bar_menu(place: Option<LayoutPlace>, at: List<Int>) (
+    icon: .more_horizontal,
+    label: "This window",
+) {
+    if let p = place {
+        if let w = shown_window(p) {
+            session.window_menu(tab: w.key, anchor: bar_anchor(at))
+        }
+    }
+}
+
+/// Where a press on the bar `at` stands on the shell's whole layout: the frame's own logical
+/// pixels plus the display the shell draws, so a menu on a second display opens where it was
+/// pressed rather than on the first.
+fn bar_anchor(at: List<Int>) -> Text {
+    let screen = device.screen
+    let x = (at.at(0) ?? 0) + screen.x
+    let y = (at.at(1) ?? 0) + screen.y
+    "{x},{y}"
 }
 
 /// A window's own controls, in the pill at the trailing end of its one bar: the window's menu and
@@ -1578,6 +1604,14 @@ fn strip_row(a: Layout, strip: Text) -> Text {
     a.strips.find(s -> s.key == strip)?.row ?? ""
 }
 
+/// The chord the person's shortcut table puts on `id`, in the keyboard's own legends: what a
+/// menu row shows at its end. A row no shortcut runs says nothing.
+fn menu_chord(id: Text) -> Text {
+    if let binding = prefs.shortcuts_table.bindings.find(b -> b.id == id) {
+        binding.chord
+    } else { "" }
+}
+
 /// The window menu: everything the person can do to one window, in the one menu its bar carries
 /// and the overview's cards carry too. Every row is a session action (`so.tilo.session`), so a
 /// press, a script and an agent do the same thing and each change is attributed and undoable.
@@ -1608,29 +1642,33 @@ view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool
             on choose: session.focus(window(w))
         }
         if w.fullscreen {
-            ui.MenuItem("Exit full screen", icon: .minimize_2) {
+            ui.MenuItem(
+                "Exit full screen",
+                icon: .minimize_2,
+                key: menu_chord("toggle-fullscreen"),
+            ) {
                 on choose: session.fullscreen(group: w.group_key, on: false)
             }
         } else {
-            ui.MenuItem("Full screen", icon: .monitor) {
+            ui.MenuItem("Full screen", icon: .monitor, key: menu_chord("toggle-fullscreen")) {
                 on choose: session.fullscreen(group: w.group_key, on: true)
             }
         }
         if strip_maximized(w) {
-            ui.MenuItem("Restore", icon: .minimize_2) {
+            ui.MenuItem("Restore", icon: .minimize_2, key: menu_chord("restore-window")) {
                 on choose: session.maximize_strip(strip: the_strip(layout_strip(w)), on: false)
             }
         } else {
-            ui.MenuItem("Fill the strip", icon: .maximize_2) {
+            ui.MenuItem("Fill the strip", icon: .maximize_2, key: menu_chord("maximize-window")) {
                 on choose: session.maximize_strip(strip: the_strip(layout_strip(w)), on: true)
             }
         }
         if w.floating {
-            ui.MenuItem("Snap back", icon: .layout_grid) {
+            ui.MenuItem("Snap back", icon: .layout_grid, key: menu_chord("toggle-float")) {
                 on choose: session.float(group: w.group_key, on: false)
             }
         } else {
-            ui.MenuItem("Float this window", icon: .layers) {
+            ui.MenuItem("Float this window", icon: .layers, key: menu_chord("toggle-float")) {
                 on choose: session.float(group: w.group_key, on: true)
             }
         }
@@ -1652,7 +1690,12 @@ view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool
         ui.MenuItem("Every window the same") {
             on choose: equal_widths(w)
         }
-        ui.MenuItem("Wider", disabled: strip_width(w) >= 1000, description: "As wide as it gets") {
+        ui.MenuItem(
+            "Wider",
+            disabled: strip_width(w) >= 1000,
+            description: "As wide as it gets",
+            key: menu_chord("resize-wider"),
+        ) {
             on choose: session.resize(
                 the_strip(layout_strip(w)),
                 permille: wider_than(strip_width(w)),
@@ -1662,6 +1705,7 @@ view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool
             "Narrower",
             disabled: strip_width(w) <= 333,
             description: "As narrow as it gets",
+            key: menu_chord("resize-narrower"),
         ) {
             on choose: session.resize(
                 the_strip(layout_strip(w)),
@@ -1671,12 +1715,12 @@ view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool
         ui.MenuSeparator()
         // One place along its strip, where there is a place to go.
         if let b = group_before(w) {
-            ui.MenuItem("Move left", icon: .arrow_left) {
+            ui.MenuItem("Move left", icon: .arrow_left, key: menu_chord("move-group-left")) {
                 on choose: move_before(w, b.group_key)
             }
         }
         if group_after(w) != .none {
-            ui.MenuItem("Move right", icon: .arrow_right) {
+            ui.MenuItem("Move right", icon: .arrow_right, key: menu_chord("move-group-right")) {
                 on choose: move_right(w)
             }
         }
@@ -1743,7 +1787,7 @@ view this_window_menu(w: device.Window, place: Option<LayoutPlace>, listed: Bool
             }
         }
         if tabs_in_group(w) > 1 {
-            ui.MenuItem("Split right", icon: .columns_2) {
+            ui.MenuItem("Split right", icon: .columns_2, key: menu_chord("detach-tab")) {
                 on choose: session.split_right(tab: w.key)
             }
             ui.MenuItem("New group", icon: .app_window) {

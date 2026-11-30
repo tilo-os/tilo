@@ -94,6 +94,7 @@ fn window_reading(
         &app,
         tilo_clock::unix_now(),
     );
+    let opens_tabs = opens_tabs(handle, tab, elsewhere);
     Window {
         key: tab.id.to_string(),
         title: if title.is_empty() {
@@ -152,15 +153,7 @@ fn window_reading(
             tab.tile,
             TileContent::Foreign { .. } | TileContent::HostedWindow { .. }
         ),
-        // A window that runs here opens another tab of its app here, whether its app draws a
-        // surface of its own or a host runs it. One that runs elsewhere opens none.
-        opens_tabs: !elsewhere
-            && matches!(
-                tab.tile,
-                TileContent::Foreign { .. }
-                    | TileContent::LocalApp { .. }
-                    | TileContent::HostedWindow { .. }
-            ),
+        opens_tabs,
         controls_desktop,
         display_id: display,
         bar_location: handle.window_name(tab.id).unwrap_or_default(),
@@ -694,6 +687,19 @@ pub(crate) fn select_switcher(handle: &DesktopHandle, walk: &Overlays, at: i64) 
     };
     let origin = front.map_or(-1, |front| i64::try_from(front).unwrap_or(0));
     walk.select(at.saturating_sub(origin));
+}
+
+/// Whether the window `tab` opens another tab of its app here: its app runs here, and the
+/// desktop's person opens windows and tabs (someone the workspace lets only look opens none).
+fn opens_tabs(handle: &DesktopHandle, tab: &Tab, elsewhere: bool) -> bool {
+    handle.opens()
+        && !elsewhere
+        && matches!(
+            tab.tile,
+            TileContent::Foreign { .. }
+                | TileContent::LocalApp { .. }
+                | TileContent::HostedWindow { .. }
+        )
 }
 
 #[cfg(test)]

@@ -28,7 +28,6 @@ use tilo_compositor::KeyRepeat;
 use tilo_desktop_model::{
     Layout, Strip, StripId, WindowGroup, WindowWidth, Workspace, WorkspaceId,
 };
-use tilo_session::shell::state::WINDOW_MENU;
 use tilo_session::{Options, Session};
 use tilo_session_core::desktop::verbs::{SEARCH_RESOURCE, SHELL_RESOURCE};
 use tilo_test_env::DiesWithTheTest as _;
@@ -1000,10 +999,10 @@ fn a_secondary_click_through_the_socket_opens_the_window_menu() {
     );
     assert!(
         reached(&mut session, |session| session
-            .read(WINDOW_MENU)
-            .is_some_and(|menu| menu["tab"] == json!("20"))),
+            .shell_control("Close this window")
+            .is_some()),
         "the window's menu stands open: {:?}",
-        session.read(WINDOW_MENU)
+        session.accessible_labels()
     );
 }
 

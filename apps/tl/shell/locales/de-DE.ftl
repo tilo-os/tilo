@@ -1115,6 +1115,13 @@ d-n2ez6yop-place = Platz
 
 d-n2ez6yop-at = Bei
 
+d-vejqszpo = Dieses Fenster
+    .doc = Bittet um das Menü des Fensters am Platz `place`, an der Stelle `at` der Leiste: der Druck mit der zweiten Taste, der dasselbe Menü öffnet wie die „…“ und Super+F10.
+
+d-vejqszpo-place = Platz
+
+d-vejqszpo-at = Bei
+
 d-d64rg4sw = Eigenes Fenster
     .doc = Gibt dem Platz `place` ein eigenes Fenster: was das Herausziehen eines Tabs aus seiner Fensterleiste tut, als das eigene `split-right` der Shell für das vordere Fenster.
 

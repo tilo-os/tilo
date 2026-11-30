@@ -53,8 +53,26 @@ impl DesktopHandle {
     /// The windows whose bar was asked for its menu since the last call — a secondary click — in
     /// the order they asked, each with the place on the shell the person pressed, where the menu
     /// stands.
-    pub fn take_tab_menus(&self) -> Vec<(TabId, ui::kurbo::Point)> {
+    pub fn take_window_menus(&self) -> Vec<(TabId, ui::kurbo::Point)> {
         std::mem::take(&mut self.shared.borrow_mut().menus)
+    }
+
+    /// Ask for the menu of the window showing `tab`, at `at` on the shell (at the window's own
+    /// corner when no place is named): what a secondary press on its bar asks for, and the same
+    /// menu the bar's "…" and Super+F10 open. False when no window shows it.
+    pub fn ask_window_menu(&self, tab: TabId, at: Option<ui::kurbo::Point>) -> bool {
+        let Some(rect) = self.window_rect(tab) else {
+            return false;
+        };
+        let at = at.unwrap_or_else(|| ui::kurbo::Point::new(rect.x0, rect.y0));
+        self.shared.borrow_mut().menus.push((tab, at));
+        true
+    }
+
+    /// The tab of the window in front, when one stands there.
+    #[must_use]
+    pub fn focused_tab(&self) -> Option<TabId> {
+        self.read(|tree| crate::desktop::navigation::active_route(tree).map(|ids| ids.tab))
     }
 
     /// Answer what the person may change, and keep who made each strip, by `rules`.
@@ -471,7 +489,7 @@ pub fn rows(tree: &Layout, route: &RouteIds, facts: &Facts) -> Vec<Row> {
     add_group(&mut rows, sharing_rows(facts, own, held()));
     add_group(
         &mut rows,
-        show_rows(tree, route, tab, own, held(), renamable, facts.opens),
+        show_rows(tree, route, tab, own, held(), renamable, facts),
     );
     add_group(&mut rows, closing_rows(tree, route, own, held()));
     if controls_desktop(tree, route) {
@@ -567,14 +585,17 @@ pub fn show_rows(
     own: bool,
     held: Option<String>,
     renamable: bool,
-    opens: bool,
+    facts: &Facts,
 ) -> Vec<Row> {
+    // Another window of the app is the window's own bar's New tab, which a window running on
+    // another device does not offer: its app is not here to open.
     let mut rows = vec![
         Row::offered(NEW_TAB, t("window-menu-new-tab"))
             .with_icon(Icon::Plus)
             .theirs(own, held.clone())
-            .theirs(opens, Some(t("window-menu-not-yours-to-open")))
-            .theirs(app_of(tab).is_some(), Some(t("window-menu-no-app"))),
+            .theirs(facts.opens, Some(t("window-menu-not-yours-to-open")))
+            .theirs(app_of(tab).is_some(), Some(t("window-menu-no-app")))
+            .theirs(facts.local, Some(t("window-menu-elsewhere"))),
     ];
     if renamable {
         rows.push(
@@ -1660,6 +1681,31 @@ mod tests {
         assert_eq!(row(&rows, CLOSE_WINDOW).unwrap().label, "Close this window");
         // A Tilo app's window titles itself, so it offers no name.
         assert!(row(&rows, RENAME).is_none());
+    }
+
+    /// A window running on another device offers no tab of its app here: its bar keeps no New
+    /// tab, and the menu's row says why it cannot.
+    #[test]
+    fn a_window_on_another_device_offers_no_new_tab_here() {
+        let handle = apps_shell(1);
+        let (route, tree) = (first_route(&handle), handle.read(Clone::clone));
+        let elsewhere = Facts {
+            local: false,
+            opens: true,
+            ..Facts::default()
+        };
+        let rows = super::rows(&tree, &route, &elsewhere);
+        let new_tab = row(&rows, NEW_TAB).expect("the row stands, saying why it cannot be chosen");
+        assert!(!new_tab.enabled, "{new_tab:?}");
+        assert_eq!(new_tab.reason.as_deref(), Some("Runs on another device"));
+        // Here it is the bar's own New tab, and the menu offers it.
+        let here = Facts {
+            local: true,
+            opens: true,
+            ..Facts::default()
+        };
+        let rows = super::rows(&tree, &route, &here);
+        assert!(row(&rows, NEW_TAB).expect("the row is offered").enabled);
     }
 
     /// The row of a window asking for the person takes them to it, and is gone once they are there.

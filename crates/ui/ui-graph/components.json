@@ -6278,6 +6278,13 @@
           "press": true
         },
         {
+          "name": "menu",
+          "doc": "A secondary press on the window's bar, where nothing on it took the press: the window's menu, asked for at that place, in the bar's own logical pixels.",
+          "value": {
+            "list": "int"
+          }
+        },
+        {
           "name": "resize",
           "doc": "An edge was carried and let go: the width it is taking, in logical pixels, the width it had when it was grabbed, which edge it was (`0` leading, `1` trailing), and whether Shift was held (a trade of width with the window across the border). The shell turns that into the shares its row gives its windows.",
           "value": {

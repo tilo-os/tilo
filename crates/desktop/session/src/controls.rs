@@ -631,42 +631,9 @@ impl crate::Session {
 
     /// Open the menu of the window in front by pressing the control in its bar that opens it, as
     /// a person's click and an assistive technology's activation press it: the one route by
-    /// which the chord, a controller, an agent and `tilo-control` reach the one menu. A shell that
-    /// draws no menu has none to open, and says so in the log rather than swallowing the chord.
+    /// which the chord, a controller, an agent and `tilo-control` reach the one menu.
     fn open_window_menu(&self) {
-        use ui::window_targets::TargetAction;
-
-        let control = crate::shell::WINDOW_MENU_CONTROL;
-        let front = self.shared.handle.read(|tree| {
-            tilo_session_core::desktop::navigation::active_route(tree).map(|ids| ids.tab)
-        });
-        // The front window's own bar keeps the control: a name every window's bar carries is told
-        // apart by where each stands.
-        let pressed = front
-            .and_then(|tab| self.shared.handle.window_rect(tab))
-            .map(|window| (window.x0, window.y0, window.width(), window.height()))
-            .map_or_else(
-                || {
-                    self.shared
-                        .published
-                        .press_action(control, TargetAction::Activate)
-                },
-                |area| {
-                    self.shared
-                        .published
-                        .press_inside(control, area)
-                        .or_else(|_| {
-                            self.shared
-                                .published
-                                .press_action(control, TargetAction::Activate)
-                        })
-                },
-            );
-        if let Err(error) = pressed {
-            // A shell that draws no window menu has none to open: the chord says so in the log
-            // rather than being swallowed.
-            tracing::warn!(%error, "the window in front's menu did not open");
-        }
+        self.shared.press_window_menu(None);
     }
 
     /// What the session's own resources read of this device, as this pass left it: a key that

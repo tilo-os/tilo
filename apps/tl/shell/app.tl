@@ -2,6 +2,7 @@ app so.tilo.shell "Shell" (icon: .monitor, category: .system, resources: .own)
 
 use so.tilo.session as session
 use desktop as desktop
+use so.tilo.settings.sections as prefs
 use tilo.styles as styles
 
 root layout: Layout

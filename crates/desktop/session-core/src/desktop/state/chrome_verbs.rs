@@ -140,6 +140,7 @@ impl DesktopHandle {
             | ChromeEffect::Recents { .. }
             | ChromeEffect::QuickSettings
             | ChromeEffect::WorkspaceMenu
+            | ChromeEffect::WindowMenu { .. }
             | ChromeEffect::ShowPerson { .. }
             | ChromeEffect::ShowSelf
             | ChromeEffect::TogglePeople

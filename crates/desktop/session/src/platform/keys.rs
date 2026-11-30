@@ -24,7 +24,6 @@ use crate::i18n::t;
 use crate::keys::{DeviceKey, Invocation, Press, SessionKeys};
 use crate::platform::surfaces::ShellGesture;
 use crate::services::app_wire::answered;
-use crate::shell::state::WINDOW_MENU;
 
 /// What plays: the audio service's media, whose own controls reach the player in front.
 pub const MEDIA: &str = tilo_audio_service::media::MEDIA;
@@ -491,17 +490,37 @@ impl Shared {
         carried
     }
 
-    /// What a secondary click on a window's bar asked, as the window menu's own published action:
-    /// that window's menu up, where it was pressed.
-    pub(crate) fn follow_tab_menus(&self) {
-        let tabs = self.desktop.take_tab_menus();
-        let mut invocations = self.invocations.borrow_mut();
-        for (tab, x, y) in tabs {
-            invocations.push(
-                Invocation::new(WINDOW_MENU, "open")
-                    .with("tab", tab.to_string())
-                    .with("anchor", format!("{x},{y}")),
-            );
+    /// What a secondary press on a window's bar asked, as the action the window's own menu
+    /// control runs: the shell draws the window's one menu, so the press opens the same menu the
+    /// bar's "…" and Super+F10 open.
+    pub(crate) fn follow_window_menus(&self) {
+        for (tab, _at) in self.handle.take_window_menus() {
+            self.press_window_menu(Some(tab));
+        }
+    }
+
+    /// Press the window menu's control for `tab` (the window in front when none is named), the
+    /// same action a press on the window's "…" runs. A name every window's bar carries is told
+    /// apart by where each stands.
+    pub(crate) fn press_window_menu(&self, tab: Option<tilo_desktop_model::TabId>) {
+        use ui::window_targets::TargetAction;
+
+        let control = crate::shell::WINDOW_MENU_CONTROL;
+        let tab = tab.or_else(|| self.handle.focused_tab());
+        let area = tab
+            .and_then(|tab| self.handle.window_rect(tab))
+            .map(|window| (window.x0, window.y0, window.width(), window.height()));
+        let pressed = match area {
+            Some(area) => self
+                .published
+                .press_inside(control, area)
+                .or_else(|_| self.published.press_action(control, TargetAction::Activate)),
+            None => self.published.press_action(control, TargetAction::Activate),
+        };
+        if let Err(error) = pressed {
+            // A shell that draws no window menu has none to open: the ask says so in the log
+            // rather than being swallowed.
+            tracing::warn!(%error, "the window in front's menu did not open");
         }
     }
 

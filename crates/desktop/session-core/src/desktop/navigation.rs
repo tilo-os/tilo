@@ -1065,6 +1065,19 @@ pub enum ChromeEffect {
     #[effect(view, own_device, idempotent)]
     WorkspaceMenu,
 
+    /// Open a window's menu
+    /// The menu of the window in front, or of the window named: what a secondary press on its bar
+    /// asks for.
+    #[effect(view, own_device, idempotent)]
+    WindowMenu {
+        /// The window's tab, or none for the window in front.
+        #[param("The window's tab, or none for the window in front")]
+        tab: Option<String>,
+        /// Where on the shell it stands, as `x,y`, or none under the window's own corner.
+        #[param("Where on the shell it stands, as `x,y`")]
+        anchor: Option<String>,
+    },
+
     /// Show this computer's name and which Tilo it runs
     #[effect(view, own_device, idempotent)]
     About {
@@ -1708,6 +1721,7 @@ fn admit_chrome(
         | ChromeEffect::RevealTopBar
         | ChromeEffect::QuickSettings
         | ChromeEffect::WorkspaceMenu
+        | ChromeEffect::WindowMenu { .. }
         | ChromeEffect::About { .. }
         | ChromeEffect::OpenSettings { .. }
         | ChromeEffect::ShowInFiles { .. }

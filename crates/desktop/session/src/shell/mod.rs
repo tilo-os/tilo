@@ -2224,6 +2224,46 @@ impl ShellChrome {
 }
 
 impl ShellChrome {
+    /// Ask for a window's menu at `anchor` (as `x,y` on the shell) for `tab` , or for the window
+    /// in front when none is named: what a secondary press on the window's bar asks for.
+    ///
+    /// # Errors
+    /// For an argument that is not a window's tab or a place on the shell, and for no window in
+    /// front when none is named.
+    fn ask_window_menu(
+        &self,
+        tab: Option<&str>,
+        anchor: Option<&str>,
+    ) -> Result<(), tilo_actions::ApiError> {
+        let tab = match tab.map(str::trim).filter(|text| !text.is_empty()) {
+            Some(text) => text.parse::<tilo_desktop_model::TabId>().map_err(|_| {
+                tilo_actions::ApiError::InvalidArguments(format!("`{text}` is not a window"))
+            })?,
+            None => self
+                .desktop
+                .focused_tab()
+                .ok_or(tilo_actions::ApiError::Unavailable {
+                    code: "no-window".into(),
+                    reason: "No window is in front".into(),
+                })?,
+        };
+        let at = match anchor {
+            Some(text) => {
+                let not_a_place = || {
+                    tilo_actions::ApiError::InvalidArguments(format!(
+                        "`{text}` is not a place on the shell"
+                    ))
+                };
+                let (x, y) = text.split_once(',').ok_or_else(not_a_place)?;
+                let number = |value: &str| value.trim().parse::<f64>().map_err(|_| not_a_place());
+                Some(ui::kurbo::Point::new(number(x)?, number(y)?))
+            }
+            None => None,
+        };
+        self.desktop.ask_window_menu(tab, at);
+        Ok(())
+    }
+
     /// The chrome's verb at `address`, carried out on the desktop the session owns: `Ok(None)` for
     /// one that is a surface only the chrome draws.
     fn carry(
@@ -2263,7 +2303,15 @@ impl ShellChrome {
                     .open(tilo_session_core::desktop::overlays::Overlay::Overview.name());
                 None
             }
-            Carried::Shell => return Ok(None),
+            Carried::Shell => {
+                // A window's menu is the shell's own: the ask names the window and the place its
+                // bar was pressed, and the session opens the menu it draws for that window on its
+                // next pass.
+                if let ChromeEffect::WindowMenu { tab, anchor } = &verb {
+                    self.ask_window_menu(tab.as_deref(), anchor.as_deref())?;
+                }
+                return Ok(None);
+            }
         };
         Ok(Some(
             tilo_ui_base::host_operation::ResourceOperationStart::Completed(

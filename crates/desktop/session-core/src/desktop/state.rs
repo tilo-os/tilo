@@ -686,6 +686,13 @@ impl DesktopHandle {
     /// or move, by tab. Those windows offer no close, resist a drag and name their holder on hover;
     /// every other window behaves as it always does. Applied to the windows on screen in the next
     /// update pass, and to every window built after. Whether that changed anything.
+    /// Whether this desktop's person opens windows and tabs here: someone the workspace lets only
+    /// look is offered no new tab, neither from the bar nor from a window's menu.
+    #[must_use]
+    pub fn opens(&self) -> bool {
+        self.shared.borrow().opens
+    }
+
     /// Tab `tab`'s window is waiting for the person (refused the keyboard,
     /// a dialog where they are not looking): its tab wears a dot until it
     /// has their focus. False when the desktop holds no such tab or it is
