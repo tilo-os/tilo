@@ -1654,7 +1654,10 @@ fn an_origin_connector_runs_at_the_app_host() {
         [parent],
         "the app host started it, never the daemon itself: {launch}"
     );
-    let rest: Vec<&str> = said_lines.collect();
+    let words: Vec<&str> = said_lines.collect();
+    // The launcher's own flags stand before the `--` that hands the app its argv; after it they
+    // would reach the app, and the launcher would look for the services as sockets it never made.
+    let rest = words.split(|arg| *arg == "--").next().unwrap();
     assert!(
         rest.windows(2)
             .any(|pair| pair == ["--tilolang-connector", "imap"]),
@@ -1815,7 +1818,9 @@ fn handed_its_connections(
     app: &str,
 ) {
     let launch = rest.join("\n");
-    let handed: Vec<&str> = rest
+    // Handed to the launcher, ahead of the `--` that hands the app its argv.
+    let launcher_args = rest.split(|arg| *arg == "--").next().unwrap();
+    let handed: Vec<&str> = launcher_args
         .windows(2)
         .filter(|pair| pair[0] == "--handed-service")
         .map(|pair| pair[1])

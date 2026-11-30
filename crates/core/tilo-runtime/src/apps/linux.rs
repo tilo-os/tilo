@@ -108,7 +108,8 @@ fn spawn(
     (shows, open): (super::Shows, Option<&str>),
     runs: &super::Runs,
 ) -> Result<Launch, String> {
-    let (mut command, launcher, grants) = command(apps, app, workspace, sockets, original, None)?;
+    let (mut command, mut run, launcher, grants) =
+        command(apps, app, workspace, sockets, original)?;
     // What this device's timing diagnostics ask of the app: each flag in the launch's
     // environment, and removed where it is measured with none, so the daemon's own never
     // reaches it. The app host is handed the command's environment, so one place covers both
@@ -125,10 +126,8 @@ fn spawn(
         .app_host
         .as_deref()
         .filter(|_| matches!(shows, super::Shows::Connection));
-    if host.is_none()
-        && let Some(grants) = &grants
-    {
-        command.arg("--capabilities").arg(grants);
+    if host.is_none() {
+        run.capabilities.clone_from(&grants);
     }
     if let Some(window) = runs.window {
         // The tab the shell holds for this launch: the app's window takes it.
@@ -136,9 +135,7 @@ fn spawn(
     }
     // The record the call named, handed to the app as its window's is: it opens it, or founds it
     // when nothing wrote it yet.
-    if let Some(uri) = open {
-        command.arg("--open-uri").arg(uri);
-    }
+    run.open_uri = open.map(str::to_owned);
     // The connection to the app's origin connector, handed to the process running the app's code
     // here: it reaches the service the device runs, as a hosted instance is handed its own.
     let origin_reader = runs
@@ -156,9 +153,7 @@ fn spawn(
         // device has one. Where it has none (a server, nobody signed in), the app's own loop
         // takes its actions all the same. It ends after the idle time a tilolang process does;
         // the dispatch starts it again.
-        if let Ok(socket) = wayland_socket() {
-            command.arg("--wayland-socket").arg(socket);
-        }
+        run.wayland_socket = wayland_socket().ok();
         command
             .env(tilo_process::environment::NO_WINDOW_ENV, "1")
             .env(
@@ -169,18 +164,15 @@ fn spawn(
         // No display and no idle end: it keeps the app's connection until the device stops it.
         command.env(tilo_process::environment::NO_WINDOW_ENV, "1");
     } else {
-        command.arg("--wayland-socket").arg(wayland_socket()?);
+        run.wayland_socket = Some(wayland_socket()?);
     }
-    if origin_reader.is_some() {
-        command.arg("--tilolang-origin-reader");
-    }
+    run.tilolang_origin_reader = origin_reader.is_some();
     // A launch the app host starts reaches none of this daemon's sockets: the daemon hands it
     // each connection, and the launch names them to take them.
     let handing = host
         .map(|_| Handing::for_launch(app, workspace, sockets, shows == super::Shows::Connection));
-    for name in handing.iter().flat_map(Handing::names) {
-        command.arg("--handed-service").arg(name);
-    }
+    run.handed_services = handing.iter().flat_map(Handing::names).map(str::to_owned).collect();
+    command.args(run.to_argv());
     start(
         host,
         app,
@@ -591,21 +583,21 @@ pub(super) fn connector(
     original: &super::original::OriginalLaunch,
     (origin, socket): (&str, std::os::fd::BorrowedFd<'_>),
 ) -> Result<(Launch, std::io::PipeReader), String> {
-    let (mut command, launcher, grants) =
-        command(apps, app, workspace, sockets, original, Some(origin))?;
+    let (mut command, mut run, launcher, grants) =
+        command(apps, app, workspace, sockets, original)?;
     let host = apps.app_host.as_deref();
-    if host.is_none()
-        && let Some(grants) = &grants
-    {
-        command.arg("--capabilities").arg(grants);
+    if host.is_none() {
+        run.capabilities.clone_from(&grants);
     }
     // A connector draws nothing, opens nothing and reads no record: no display goes with it, and
-    // it keeps none of the app's records, so no collaboration connection either. Its origin went
-    // in [`command`]'s launcher arguments, where the launcher reads it.
+    // it keeps none of the app's records, so no collaboration connection either. The launcher
+    // reads its origin to give the process the sandbox its manifest declares for that origin, and
+    // names it to the process in the variable the origin contract uses
+    // ([`runtime_portal::origin_connector::ORIGIN_ENV`]).
+    run.tilolang_connector = Some(origin.to_owned());
     let handing = host.map(|_| Handing::for_launch(app, workspace, sockets, false));
-    for name in handing.iter().flat_map(Handing::names) {
-        command.arg("--handed-service").arg(name);
-    }
+    run.handed_services = handing.iter().flat_map(Handing::names).map(str::to_owned).collect();
+    command.args(run.to_argv());
     let socket = socket
         .try_clone_to_owned()
         .map_err(|error| format!("{}'s connector has no socket: {error}", app.app_id))?;
@@ -624,35 +616,30 @@ pub(super) fn connector(
 }
 
 /// The launcher's command for `app` in `workspace`, as installed, with the profile's services,
-/// the launcher it runs, and the file of the person's grants for it, which the caller hands on
-/// (`--capabilities`): a window or a connector adds its own. A connector launch names its origin
-/// here, in the launcher's own arguments: the launcher reads it to give the process the sandbox
-/// its manifest declares for that origin, and names it to the process in the variable the origin
-/// contract uses ([`runtime_portal::origin_connector::ORIGIN_ENV`]).
+/// the launcher it runs, and the file of the person's grants for it. The command carries its
+/// environment only: its caller fills in the launcher's flags it adds of its own (the grants as
+/// `--capabilities`, a window's display, a connector's origin, the services it hands) and then
+/// gives it [`launcher::command::RunArgs::to_argv`], so every flag reaches the launcher ahead of
+/// the app's own arguments after `--`.
 fn command(
     apps: &Apps,
     app: &InstalledApp,
     workspace: &str,
     sockets: &Sockets,
     original: &super::original::OriginalLaunch,
-    connector: Option<&str>,
-) -> Result<(Command, PathBuf, Option<PathBuf>), String> {
+) -> Result<(Command, launcher::command::RunArgs, PathBuf, Option<PathBuf>), String> {
     let launcher = resolve_launcher(&apps.launcher_candidates)?;
     let runtime_dir = service_directory(sockets)
         .map_err(|error| format!("refusing to launch: the launcher's services: {error}"))?;
     let mut command = Command::new(&launcher);
-    command.args(
-        launcher::command::RunArgs {
-            manifest: app.manifest_path.clone(),
-            payload_root: app.payload_root.clone(),
-            workspace_id: Some(workspace.to_owned()),
-            app_id: Some(app.app_id.as_str().to_owned()),
-            expected_package_hash: Some(original.package_hash.clone()),
-            tilolang_connector: connector.map(str::to_owned),
-            ..launcher::command::RunArgs::default()
-        }
-        .to_argv(),
-    );
+    let run = launcher::command::RunArgs {
+        manifest: app.manifest_path.clone(),
+        payload_root: app.payload_root.clone(),
+        workspace_id: Some(workspace.to_owned()),
+        app_id: Some(app.app_id.as_str().to_owned()),
+        expected_package_hash: Some(original.package_hash.clone()),
+        ..launcher::command::RunArgs::default()
+    };
     // The person's grants for this app, in the file the launcher reads them
     // from: the same one a desktop session writes.
     let capabilities = launcher::capabilities::write_capability_file(
@@ -686,7 +673,7 @@ fn command(
             command.env_remove(name);
         }
     }
-    Ok((command, launcher, capabilities))
+    Ok((command, run, launcher, capabilities))
 }
 
 /// `trust` as the launcher reads a workspace's trust list ([`tilo_control::packages::trust`]).
