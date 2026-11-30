@@ -125,6 +125,58 @@ class SchemaTests(unittest.TestCase):
             ):
                 interfaces.load_spec(path)
 
+    def test_a_field_a_module_writes_as_another_type_carries_that_type(self):
+        # A field held as one type and written as another by its `with` module is
+        # recorded as what it carries, so changing the held type alone moves nothing
+        # and changing the carried one is a change to the interface.
+        source = textwrap.dedent('''
+            pub const PROTOCOL: u32 = 1;
+            pub struct Row {
+                #[serde(with = "wire::option")]
+                pub descriptor: Option<Descriptor>,
+            }
+            pub struct Descriptor { address: String, kind: u8 }
+            pub mod wire {
+                pub struct Published { resource: String, operation_kind: u8 }
+            }
+        ''')
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "wire.rs").write_text(source)
+            spec = interfaces.Spec(
+                name="test", version=1, version_const="wire.rs:PROTOCOL", encoding="json",
+                sources=["wire.rs"], roots=["Row"], opaque={}, serves=False,
+                path=root / "interface.toml",
+                written_as={"wire": ("Descriptor", "Published")},
+            )
+            schema = interfaces.schema_of(spec, root)
+        self.assertEqual(schema["Row.descriptor"], "Option<Published> optional with=wire::option")
+        self.assertIn("Published.operation_kind", schema)
+        self.assertNotIn("Descriptor", schema)
+
+    def test_two_types_of_one_name_are_both_recorded(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            (root / "a").mkdir()
+            (root / "b").mkdir()
+            (root / "a/src").mkdir()
+            (root / "b/src").mkdir()
+            (root / "a/src/wire.rs").write_text(
+                "pub const PROTOCOL: u32 = 1;\n"
+                "pub struct Root { presence: State, action: b::contract::State }\n"
+                "pub enum State { Away, Here }\n"
+            )
+            (root / "b/src/contract.rs").write_text("pub struct State { code: String }\n")
+            spec = interfaces.Spec(
+                name="test", version=1, version_const="a/src/wire.rs:PROTOCOL",
+                encoding="json", sources=["a/src/wire.rs", "b/src/contract.rs"],
+                roots=["Root"], opaque={}, serves=False, path=root / "interface.toml",
+            )
+            schema = interfaces.schema_of(spec, root)
+        self.assertEqual(schema["State"], "enum external")
+        self.assertEqual(schema["State@b/src/contract.rs"], "struct")
+        self.assertEqual(schema["State@b/src/contract.rs.code"], "String")
+
     def test_serde_renames_like_serde(self):
         self.assertEqual(interfaces.renamed("MediaPositionV1", "kebab-case", variant=True),
                          "media-position-v1")

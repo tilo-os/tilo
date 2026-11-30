@@ -77,6 +77,7 @@ pub struct ActionDirectoryRow {
     /// [`ResourcePresentation::is_valid`].
     pub presentation: Option<ResourcePresentation>,
     pub action: Option<String>,
+    #[serde(with = "tilo_actions::published::wire::option")]
     pub descriptor: Option<ActionDescriptor>,
     pub has_children: bool,
     /// The permission-bearing action, and its contract, that discloses this

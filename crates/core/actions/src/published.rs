@@ -284,3 +284,210 @@ impl ActionDescriptor {
         }
     }
 }
+
+/// How an action an application publishes crosses the app ↔ runtime interface: its directory
+/// rows and surface publications carry each action as [`wire::PublishedAction`], the wire form
+/// the interface's version fixes, while both sides hold it as an [`ActionDescriptor`]. A
+/// carrier's field names this module (or [`wire::option`], [`wire::keyed`]) in its
+/// `#[serde(with = ...)]`, so the conversion happens there and nowhere else.
+///
+/// The descriptor's own serde form belongs to other interfaces (the peer catalogue, a tree's
+/// listing): changing one never moves the other, and `tools/policy/check_interfaces.py`
+/// records [`wire::PublishedAction`] as what these fields carry.
+pub mod wire {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use crate::{
+        ActionAddress, ActionContract, ActionDescriptor, ActionParam, ActionState, Collects,
+        ExecutionLocus, InputSpec, OperationKind, ResourceSemanticIdentity, ResourceViewDescriptor,
+    };
+
+    /// One inert action an application publishes, without execution authority.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub struct PublishedAction {
+        pub resource: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub semantic_identity: Option<ResourceSemanticIdentity>,
+        pub action: String,
+        pub resource_kind: String,
+        pub resource_label: String,
+        pub action_label: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub keywords: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub did: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub icon: Option<String>,
+        pub description: Option<String>,
+        #[serde(default, skip_serializing_if = "ActionState::is_empty")]
+        pub state: ActionState,
+        pub operation_kind: OperationKind,
+        pub params: Vec<ActionParam>,
+        pub contract: ActionContract,
+        pub view: Option<ResourceViewDescriptor>,
+        pub input: PublishedInput,
+    }
+
+    /// What one published action's invocation must carry ([`InputSpec`] on the wire).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+    pub enum PublishedInput {
+        None,
+        Text {
+            prompt: String,
+            placeholder: String,
+            /// Whether that text names content already in this machine's store rather than
+            /// words somebody says ([`Collects::Content`]).
+            wants_content: bool,
+        },
+    }
+
+    impl From<&ActionDescriptor> for PublishedAction {
+        fn from(descriptor: &ActionDescriptor) -> Self {
+            Self {
+                resource: descriptor.address.resource.clone(),
+                semantic_identity: descriptor.semantic_identity.clone(),
+                action: descriptor.address.action.clone(),
+                resource_kind: descriptor.resource_kind.clone(),
+                resource_label: descriptor.resource_label.clone(),
+                action_label: descriptor.action_label.clone(),
+                keywords: descriptor.keywords.clone(),
+                did: descriptor.did.clone(),
+                icon: descriptor.icon.clone(),
+                description: descriptor.description.clone(),
+                state: descriptor.state.clone(),
+                operation_kind: descriptor.kind,
+                params: descriptor.params.clone(),
+                contract: descriptor.contract.clone(),
+                view: descriptor.view.clone(),
+                input: match &descriptor.input {
+                    InputSpec::None => PublishedInput::None,
+                    InputSpec::Text {
+                        prompt,
+                        placeholder,
+                        collects,
+                    } => PublishedInput::Text {
+                        prompt: prompt.clone(),
+                        placeholder: placeholder.clone(),
+                        wants_content: *collects == Collects::Content,
+                    },
+                },
+            }
+        }
+    }
+
+    /// The descriptor a published action reads as. The wire carries no locus: an application's
+    /// action is applied by the client that invoked it.
+    impl From<PublishedAction> for ActionDescriptor {
+        fn from(action: PublishedAction) -> Self {
+            Self {
+                address: ActionAddress::new(&action.resource, &action.action),
+                semantic_identity: action.semantic_identity,
+                resource_kind: action.resource_kind,
+                resource_label: action.resource_label,
+                action_label: action.action_label,
+                keywords: action.keywords,
+                did: action.did,
+                icon: action.icon,
+                description: action.description,
+                state: action.state,
+                locus: ExecutionLocus::ClientLocal,
+                kind: action.operation_kind,
+                contract: action.contract,
+                input: match action.input {
+                    PublishedInput::None => InputSpec::None,
+                    PublishedInput::Text {
+                        prompt,
+                        placeholder,
+                        wants_content,
+                    } => InputSpec::Text {
+                        prompt,
+                        placeholder,
+                        collects: if wants_content {
+                            Collects::Content
+                        } else {
+                            Collects::Words
+                        },
+                    },
+                },
+                params: action.params,
+                view: action.view,
+            }
+        }
+    }
+
+    /// # Errors
+    /// The serializer refuses the action.
+    pub fn serialize<S: Serializer>(
+        descriptor: &ActionDescriptor,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        PublishedAction::from(descriptor).serialize(serializer)
+    }
+
+    /// # Errors
+    /// What is read is not a published action.
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<ActionDescriptor, D::Error> {
+        PublishedAction::deserialize(deserializer).map(Into::into)
+    }
+
+    /// An optional published action.
+    pub mod option {
+        use super::{ActionDescriptor, PublishedAction};
+        use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+        /// # Errors
+        /// The serializer refuses the action.
+        pub fn serialize<S: Serializer>(
+            descriptor: &Option<ActionDescriptor>,
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            descriptor
+                .as_ref()
+                .map(PublishedAction::from)
+                .serialize(serializer)
+        }
+
+        /// # Errors
+        /// What is read is neither nothing nor a published action.
+        pub fn deserialize<'de, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Option<ActionDescriptor>, D::Error> {
+            Option::<PublishedAction>::deserialize(deserializer)
+                .map(|action| action.map(Into::into))
+        }
+    }
+
+    /// Published actions, each under a key of its own.
+    pub mod keyed {
+        use super::{ActionDescriptor, PublishedAction};
+        use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+        /// # Errors
+        /// The serializer refuses a key or an action.
+        pub fn serialize<K: Serialize, S: Serializer>(
+            actions: &[(K, ActionDescriptor)],
+            serializer: S,
+        ) -> Result<S::Ok, S::Error> {
+            serializer.collect_seq(
+                actions
+                    .iter()
+                    .map(|(key, descriptor)| (key, PublishedAction::from(descriptor))),
+            )
+        }
+
+        /// # Errors
+        /// What is read is not a list of keyed published actions.
+        pub fn deserialize<'de, K: Deserialize<'de>, D: Deserializer<'de>>(
+            deserializer: D,
+        ) -> Result<Vec<(K, ActionDescriptor)>, D::Error> {
+            Vec::<(K, PublishedAction)>::deserialize(deserializer).map(|actions| {
+                actions
+                    .into_iter()
+                    .map(|(key, action)| (key, action.into()))
+                    .collect()
+            })
+        }
+    }
+}

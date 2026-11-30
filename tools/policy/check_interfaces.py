@@ -55,6 +55,17 @@ written like a word list, a line for each import and its signature, so an
 import added, gone or retyped needs a higher version; a table recorded for
 the first time is a new type.
 
+A root may be a payload the frames carry as JSON text inside a string (an
+app's action directory page): the string is opaque to the frame, but what
+each side reads out of it is the interface all the same, so it is a root of
+its own. ``written_as`` names a ``with`` module that writes a field as
+another type than the field holds (``{ replaces = "Held", by = "Carried" }``):
+the schema records and follows the carried type, so a change to the held
+type alone moves nothing, and a field that stops going through the module
+shows as the change of wire it is. Two types of one name are both recorded,
+the one of the earliest listed source under its name and the other as
+``Name@path``.
+
 ``json_roots`` names roots the interface carries as JSON although its
 ``encoding`` is a compact format: a socket can carry two protocols, and this
 check judges every root by the interface's encoding either way, since the
@@ -530,6 +541,26 @@ def type_text(tokens: list[Token]) -> str:
     return text.replace("<>", "")
 
 
+def module_paths(tokens: list[Token]) -> dict[str, str]:
+    """The module path a type is named by, as a file path under its crate's `src`
+    (`remote/asked` for `crate::remote::asked::Shown`), for each type named by one."""
+    paths: dict[str, str] = {}
+    for i, t in enumerate(tokens):
+        if t.kind != "ident" or (i + 1 < len(tokens) and tokens[i + 1].text == "::"):
+            continue
+        segments: list[str] = []
+        j = i
+        while j >= 2 and tokens[j - 1].text == "::" and tokens[j - 2].kind == "ident":
+            segments.insert(0, tokens[j - 2].text)
+            j -= 2
+        segments = [s for s in segments if s not in ("crate", "self", "super")]
+        if segments and segments[0].startswith("tilo_"):
+            segments = segments[1:]
+        if segments:
+            paths[t.text] = "/".join(segments)
+    return paths
+
+
 def named_types(tokens: list[Token]) -> list[str]:
     names = []
     for i, t in enumerate(tokens):
@@ -571,6 +602,11 @@ class Spec:
     # The file whose `imports! { ... }` table is the wasm imports the host offers:
     # written into the schema like a word list, a line an import and its signature.
     imports: str = ""
+    # A `with` module that writes a field as another type than the field holds, by its
+    # path (a module under it counts as it): `{ replaces = "Held", by = "Carried" }`. The
+    # schema records the field as carrying `Carried`, and follows that type, since its
+    # bytes are what goes on the wire.
+    written_as: dict[str, tuple[str, str]] = field(default_factory=dict)
 
 
 def load_spec(path: Path) -> tuple[Spec, dict[str, str]]:
@@ -589,6 +625,10 @@ def load_spec(path: Path) -> tuple[Spec, dict[str, str]]:
         json_roots=list(data.get("json_roots", [])),
         words=list(data.get("words", [])),
         imports=str(data.get("imports", "")),
+        written_as={
+            module: (str(entry["replaces"]), str(entry["by"]))
+            for module, entry in data.get("written_as", {}).items()
+        },
     )
     if spec.encoding not in ENCODINGS:
         raise InterfaceError(f"{path}: encoding must be one of {', '.join(ENCODINGS)}")
@@ -666,22 +706,47 @@ def rust_schema(
     ordered = spec.encoding == "postcard"
 
     def want(tokens: list[Token], params: list[str], at: str, from_path: str) -> None:
+        modules = module_paths(tokens)
         for name in named_types(tokens):
             if name in params or name in STANDARD or name in spec.opaque:
                 continue
             if name in items:
-                pending.append((name, from_path))
+                # A type named by its module path (`crate::remote::asked::Shown`) is the one
+                # that module's file defines, whichever other file defines one of that name.
+                segments = modules[name].split("/") if name in modules else []
+                at_path = next(
+                    (
+                        c.path
+                        for k in range(len(segments))
+                        for c in items[name]
+                        if c.path.endswith(f"/{'/'.join(segments[k:])}.rs")
+                    ),
+                    from_path,
+                )
+                pending.append((name, at_path))
             elif name[:1].isupper():
                 missing.setdefault(name, at)
 
+    def listed(path: str) -> int:
+        return spec.sources.index(path) if path in spec.sources else len(spec.sources)
+
     def resolve(name: str, from_path: str | None) -> Item:
+        """The type `name` names where `from_path` names it: the one that file defines, else
+        the one its own crate defines, else the one the earliest listed source defines (a
+        crate names another's type by the dependency the sources list it from)."""
         candidates = items[name]
         if len(candidates) > 1:
             local = [c for c in candidates if c.path == from_path]
             if len(local) == 1:
                 return local[0]
-            places = ", ".join(sorted({c.path for c in candidates}))
-            raise InterfaceError(f"`{name}` is defined more than once ({places})")
+            if from_path is None:
+                places = ", ".join(sorted({c.path for c in candidates}))
+                raise InterfaceError(f"`{name}` is defined more than once ({places})")
+            crate = from_path.split("/src/")[0] + "/src/"
+            own = [c for c in candidates if c.path.startswith(crate)]
+            if len(own) == 1:
+                return own[0]
+            return min(candidates, key=lambda c: listed(c.path))
         return candidates[0]
 
     def field_line(
@@ -692,7 +757,12 @@ def rust_schema(
         if "skip" in f.serde.flags or "skip_deserializing" in f.serde.flags:
             return None
         wire = f.serde.values.get("rename", renamed(f.name, rule))
-        ty = type_text(f.ty)
+        carried = written_as(f.serde)
+        tokens = f.ty
+        if carried:
+            held, by = carried
+            tokens = tokenize(re.sub(rf"\b{re.escape(held)}\b", by, type_text(f.ty)))
+        ty = type_text(tokens)
         notes = []
         if ordered:
             notes.append(f"#{index}")
@@ -705,19 +775,38 @@ def rust_schema(
         for key in ("with", "deserialize_with"):
             if key in f.serde.values:
                 notes.append(f"{key}={f.serde.values[key]}")
-        if follow_written_by_hand or not written_by_hand(f.serde):
-            want(f.ty, params, f"{owner}.{wire}", path)
+        if carried or follow_written_by_hand or not written_by_hand(f.serde):
+            want(tokens, params, f"{owner}.{wire}", path)
         return f"{owner}.{wire}", " ".join(notes)
+
+    def written_as(serde: Serde) -> tuple[str, str] | None:
+        module = serde.values.get("with", "")
+        for prefix, carried in spec.written_as.items():
+            if module == prefix or module.startswith(f"{prefix}::"):
+                return carried
+        return None
+
+    # Every type reached, by its name: two types of one name are both recorded, the
+    # one of the earliest listed source under its name and the other with its file
+    # (`Name@path`), so neither hides the other.
+    reached: dict[str, set[str]] = {}
+
+    def schema_name(name: str, path: str) -> str:
+        reached.setdefault(name, set()).add(path)
+        return f"{name}@{path}"
 
     while pending:
         name, from_path = pending.pop(0)
+        if name not in items:
+            if name not in seen:
+                seen.add(name)
+                missing.setdefault(name, "roots")
+            continue
+        item = resolve(name, from_path)
+        name = schema_name(name, item.path)
         if name in seen:
             continue
         seen.add(name)
-        if name not in items:
-            missing.setdefault(name, "roots")
-            continue
-        item = resolve(name, from_path)
         serde = item.serde
         container = []
         for key in ("tag", "content", "from", "try_from", "into"):
@@ -786,6 +875,17 @@ def rust_schema(
                 line = field_line(f, findex, vrule, item, owner)
                 if line:
                     schema[line[0]] = line[1]
+    plain = {f"{name}@{min(paths, key=listed)}": name for name, paths in reached.items()}
+
+    def written(key: str) -> str:
+        at = key.find("@")
+        if at < 0:
+            return key
+        end = key.find(".rs", at) + len(".rs")
+        head = key[:end]
+        return plain[head] + key[end:] if head in plain else key
+
+    schema = {written(key): value for key, value in schema.items()}
     if missing:
         listed = ", ".join(f"`{name}` (in {at})" for name, at in sorted(missing.items()))
         raise InterfaceError(

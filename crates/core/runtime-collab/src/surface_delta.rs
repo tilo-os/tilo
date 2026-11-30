@@ -64,6 +64,7 @@ pub struct SurfaceDelta {
     /// Discard the surface published so far before applying the rest.
     pub reset: bool,
     /// Catalogue entries the broker does not hold yet.
+    #[serde(with = "tilo_actions::published::wire::keyed")]
     pub shapes: Vec<(ShapeId, ActionDescriptor)>,
     /// Ordered sets of shapes the broker does not hold yet.
     pub templates: Vec<(ShapeId, Vec<ShapeId>)>,

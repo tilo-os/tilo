@@ -254,11 +254,46 @@ tilo_test_env::scenario! {
         }
     }
 
+    phase a_row_carries_its_action_in_the_published_form;
+    {
+        // What a runtime built at this interface version sends and reads: the address split
+        // into `resource` and `action`, `operation_kind`, no locus, and `wants_content`.
+        let mut row = action_row();
+        if let Some(descriptor) = &mut row.descriptor {
+            descriptor.input = InputSpec::Text {
+                prompt: "Which picture?".into(),
+                placeholder: String::new(),
+                collects: tilo_actions::Collects::Content,
+            };
+        }
+        let sent = serde_json::to_value(page(vec![row])).unwrap();
+        let descriptor = &sent["rows"][0]["descriptor"];
+        assert_eq!(descriptor["resource"], "files.folder:inbox");
+        assert_eq!(descriptor["action"], "erase");
+        assert_eq!(descriptor["operation_kind"], "Effect");
+        assert_eq!(descriptor["input"]["Text"]["wants_content"], true);
+        for moved in ["address", "kind", "locus"] {
+            assert!(descriptor.get(moved).is_none(), "{moved} is not on the wire");
+        }
+        let read = round_trip(&page(vec![action_row()]), |rows| {
+            rows[0]["descriptor"]["input"]["Text"]["wants_content"] = serde_json::json!(true);
+        })
+        .unwrap();
+        assert_eq!(
+            read.rows[0].descriptor.as_ref().map(|d| &d.input),
+            Some(&InputSpec::Text {
+                prompt: "Why?".into(),
+                placeholder: "reason".into(),
+                collects: tilo_actions::Collects::Content,
+            })
+        );
+    }
+
     phase an_unknown_directory_operation_kind_is_refused;
     {
         for kind in ["", "teleport"] {
             round_trip(&page(vec![action_row()]), |rows| {
-                rows[0]["descriptor"]["kind"] = serde_json::json!(kind);
+                rows[0]["descriptor"]["operation_kind"] = serde_json::json!(kind);
             })
             .unwrap_err();
         }
