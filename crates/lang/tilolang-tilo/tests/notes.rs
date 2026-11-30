@@ -2312,6 +2312,9 @@ mod ported {
 
     tilo_test_env::scenario! {
         fn e2e_notes_2;
+        // Two replicas typing in one note before either hears of the other, and the note keeping
+        // both their words once they sync, is the store's to keep: the device's store loses one of
+        // the two, so the phase that asserts both is not here yet.
 
         phase a_pinned_note_says_so_in_its_row;
         // The pinned notes stand in a shelf over the tree, and the shelf is there only while one
@@ -2764,6 +2767,7 @@ mod ported {
                 files.iter().map(|(name, _)| name).collect::<Vec<_>>()
             );
         }
+
     }
 
     /// Ctrl+/ opens the system's keyboard reference: the command runs the session's `shortcut`

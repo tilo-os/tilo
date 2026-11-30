@@ -485,5 +485,69 @@ mod cases {
             t.ended();
             assert_eq!(t.text("label"), "you", "the window is named for the folder measured");
         }
+
+    phase walking_into_a_folder_keeps_the_way_back;
+    {
+        let t = Usage::new();
+        *t.engine.state.borrow_mut() = DONE.to_owned();
+        *t.engine.entries.borrow_mut() = done_entries();
+        t.act("open_place", vec![Value::resource(&t.root), Value::text("/home/you")]);
+        t.ended();
+        let Value::List(items) = t.rt.read(&t.root, "entries").unwrap() else {
+            panic!("entries are a list");
+        };
+        let Some(Value::Ref(projects)) = items.first() else {
+            panic!("a folder stands first");
+        };
+        let projects = (*projects.target).clone();
+        t.act("drill", vec![Value::resource(&t.root), Value::resource(&projects)]);
+        assert_eq!(t.text("folder"), "/home/you/Projects");
+        assert_eq!(t.text("root"), "/home/you", "the chain still starts at the place");
+        t.act("back", vec![Value::resource(&t.root)]);
+        assert_eq!(t.text("folder"), "/home/you", "back one folder");
+        t.act("back", vec![Value::resource(&t.root)]);
+        assert_eq!(t.text("folder"), "", "back from the place shows it again");
+    }
+
+    phase a_measured_folder_is_remembered_on_this_device;
+    {
+        let t = Usage::new();
+        assert!(
+            t.root.doc.starts_with(&format!("devices/local/{}/root-", t.app.meta().app)),
+            "the analyzer is this device's: {}",
+            t.root.doc
+        );
+        *t.engine.state.borrow_mut() = DONE.to_owned();
+        *t.engine.entries.borrow_mut() = "[]".to_owned();
+        for path in ["/home/you", "/home/you"] {
+            t.act("open_place", vec![Value::resource(&t.root), Value::text(path)]);
+            t.ended();
+        }
+        assert_eq!(
+            t.kept("recents", "path"),
+            ["/home/you"],
+            "a folder measured again is remembered once"
+        );
+        t.act("open_place", vec![Value::resource(&t.root), Value::text("/home/you/Videos")]);
+        t.ended();
+        assert_eq!(
+            t.kept("recents", "path"),
+            ["/home/you", "/home/you/Videos"],
+            "the newest is remembered first"
+        );
+
+        // A place is offered as a place, not again among the recent folders.
+        let t = Usage::new();
+        *t.engine.state.borrow_mut() = DONE.to_owned();
+        *t.engine.entries.borrow_mut() = "[]".to_owned();
+        t.act("open_place", vec![Value::resource(&t.root), Value::text("/")]);
+        t.ended();
+        t.act("home", vec![Value::resource(&t.root)]);
+        let view = t.view();
+        assert!(
+            !any_prop_text(view.tree(), "Recent"),
+            "the file system is listed as the place it is"
+        );
+    }
     }
 }

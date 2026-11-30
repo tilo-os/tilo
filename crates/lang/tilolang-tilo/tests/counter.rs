@@ -9,6 +9,9 @@ mod cases {
 
     tilo_test_env::scenario! {
         fn the_counter_app_counts_on_replicas_in_views_and_by_requirement;
+        // Two replicas incrementing at once, and both counting it once they sync, is the store's
+        // to keep: the device's store loses one of the two, so the phase that asserts both is not
+        // here yet.
 
         phase the_view_shows_the_count_and_the_plus_button_bumps_it;
         {
@@ -216,5 +219,6 @@ mod cases {
                 .unwrap();
             assert_eq!(out, InvokeOutcome::Done(Value::Unit));
         }
+
     }
 }

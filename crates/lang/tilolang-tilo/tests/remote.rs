@@ -383,6 +383,8 @@ mod cases {
 
     tilo_test_env::scenario! {
         fn remote_keeps_the_workspaces_connections_and_opens_sessions_as_the_device_says_they_move;
+        // This device's own view of a Tilo machine still says a workspace must open first; the
+        // phase that asserts the device's screen is never streamed is not here until it does.
 
         phase an_empty_workspace_asks_for_the_first_connection;
         {
@@ -644,6 +646,166 @@ mod cases {
             let window = desk.window();
             assert_eq!(of_kind(window.tree(), "ui.ListRow").len(), 300);
         }
+
+    phase a_password_is_kept_in_the_vault_by_what_it_signs_in_with_and_never_by_the_connection;
+    {
+        let desk = Desk::new();
+        let r = Value::resource(&desk.root);
+        let saved = desk.call("save_form", &[
+            ("r", r.clone()), ("editing", Value::none()), ("name", Value::text("NAS")),
+            ("host", Value::text("nas.lan")), ("port", Value::text("22")),
+            ("user", Value::text("ada")), ("kind", desk.case("ConnectionKind", "ssh")),
+            ("auth", desk.case("AuthMethod", "password")), ("group", Value::text("")),
+            ("secret", Value::text("hunter2")),
+        ]);
+        assert!(matches!(saved, InvokeOutcome::Done(Value::Bool(true))), "{saved:?}");
+        let nas = desk.items(&desk.root, "connections").remove(0);
+        let vault: Vec<(String, String)> = desk.device.vault.borrow().clone().into_iter().collect();
+        assert_eq!(vault.len(), 1, "{vault:?}");
+        assert!(vault[0].0.ends_with(":password"), "kept by what it signs in with: {vault:?}");
+        assert_eq!(vault[0].1, "hunter2");
+        let record = desk.rt.project(&Value::resource(&nas)).to_string();
+        assert!(!record.contains("hunter2"), "the connection holds no password: {record}");
+        desk.connect(&nas);
+        let (_, _, input) = desk.device.stream();
+        assert!(!input.to_string().contains("hunter2"), "no ask carries the password: {input}");
+        assert_eq!(desk.device.signs_in_with().as_deref(), Some("hunter2"), "the password signs in");
+        // Signing in with a key now: the password is never handed over as its passphrase.
+        desk.call("change_connection", &[
+            ("c", Value::resource(&nas)), ("name", Value::text("NAS")),
+            ("host", Value::text("nas.lan")), ("kind", desk.case("ConnectionKind", "ssh")),
+            ("port", Value::Int(22)), ("user", Value::text("ada")),
+            ("auth", desk.case("AuthMethod", "public_key")), ("group", Value::text("")),
+        ]);
+        desk.connect(&nas);
+        let (_, _, input) = desk.device.stream();
+        assert_eq!(input["method"], "key");
+        assert_eq!(desk.device.signs_in_with(), None, "no passphrase was kept: {input}");
+        // A form with a bad port saves nothing and keeps nothing.
+        let saved = desk.call("save_form", &[
+            ("r", r), ("editing", Value::none()), ("name", Value::text("Other")),
+            ("host", Value::text("o.lan")), ("port", Value::text("http")),
+            ("user", Value::text("")), ("kind", desk.case("ConnectionKind", "ssh")),
+            ("auth", desk.case("AuthMethod", "password")), ("group", Value::text("")),
+            ("secret", Value::text("x")),
+        ]);
+        assert!(matches!(saved, InvokeOutcome::Done(Value::Bool(false))), "{saved:?}");
+        assert_eq!(desk.device.vault.borrow().len(), 1);
+        assert_eq!(desk.items(&desk.root, "connections").len(), 1);
+    }
+
+    phase an_ssh_session_shows_its_terminal_once_the_shell_is_up_and_ends_on_disconnect;
+    {
+        let desk = Desk::new();
+        let c = desk.add(&[("name", Value::text("Build box")), ("host", Value::text("build.lan")),
+            ("user", Value::some(Value::text("ada")))]);
+        // Activating the row asks first, naming where it goes; Connect opens the session page.
+        let mut window = desk.window();
+        let row = node(window.tree(), "ui.ListRow", "title", "Build box").key.clone();
+        window.fire(&row, "activate").unwrap();
+        window.poll_patches().unwrap();
+        assert!(shows(&window, "Connect to Build box?"), "{}", dump(window.tree()));
+        assert!(shows(&window, "ada@build.lan"));
+        assert!(desk.device.streams.borrow().is_empty(), "nothing is sent before the yes");
+        let dialog = node(window.tree(), "ui.ModalDialog", "title", "Connect to Build box?").key.clone();
+        window.fire(&dialog, "act_primary").unwrap();
+        window.poll_patches().unwrap();
+        let s = desk.sessions().pop().expect("the yes opened a session");
+        let (job, op, input) = desk.device.stream();
+        assert_eq!(op, "ssh");
+        assert_eq!(input["host"], "build.lan");
+        assert_eq!(input["port"], 22);
+        assert_eq!(input["user"], "ada");
+        assert_eq!(input["method"], "password");
+        assert_eq!(input["expected"], Json::Null, "no key is trusted yet");
+        assert_eq!(desk.field(&s, "job"), Value::text(&job));
+        assert!(matches!(desk.field(&c, "last_used"), Value::Opt(Some(_))), "it was used now");
+        assert!(shows(&page(&desk, &c), "Connecting to Build box"));
+        desk.device.say(&job, &json!({"phase": "connected"}));
+        let terminal = page(&desk, &c);
+        assert_eq!(
+            of_kind(terminal.tree(), "ui.Terminal")[0].props.get("session"),
+            Some(&Value::text(format!("term-{job}"))),
+            "the shell is the Terminal's own session"
+        );
+        desk.call("send_text", &[("c", Value::resource(&c)), ("text", Value::text("ls\n"))]);
+        assert_eq!(desk.device.calls("ssh-send"), vec![json!({"job": job, "text": "ls\n"})]);
+        desk.call("put_file", &[("c", Value::resource(&c)), ("local_path", Value::text("/home/ada/a.txt")),
+            ("remote_path", Value::text("/tmp/a.txt"))]);
+        desk.call("fetch_file", &[("c", Value::resource(&c)), ("remote_path", Value::text("/etc/hostname")),
+            ("local_path", Value::text("/home/ada/hostname"))]);
+        assert_eq!(desk.device.calls("put"), vec![json!({"job": job, "local_path": "/home/ada/a.txt", "remote_path": "/tmp/a.txt"})]);
+        assert_eq!(desk.device.calls("fetch"), vec![json!({"job": job, "local_path": "/home/ada/hostname", "remote_path": "/etc/hostname"})]);
+        desk.call("disconnect", &[("c", Value::resource(&c))]);
+        assert_eq!(*desk.device.cancelled.borrow(), vec![job]);
+        assert!(desk.sessions().is_empty(), "the session is gone, the connection stays");
+        assert_eq!(desk.items(&desk.root, "connections").len(), 1);
+        let why = desk.refused("send_text", &[("c", Value::resource(&c)), ("text", Value::text("ls\n"))]);
+        assert!(why.contains("No session to this machine is open here"), "{why}");
+    }
+
+    phase a_machines_first_key_is_trusted_only_as_it_was_shown_and_a_changed_one_is_never_overwritten;
+    {
+        let desk = Desk::new();
+        let c = desk.add(&[("name", Value::text("New box")), ("host", Value::text("new.lan"))]);
+        desk.connect(&c);
+        let (job, _, _) = desk.device.stream();
+        desk.device.say(&job, &json!({
+            "phase": "need-trust",
+            "why": "This is the first connection to new.lan. Check its key before you trust it.",
+            "algorithm": "ssh-ed25519", "fingerprint": "SHA256:abc",
+        }));
+        let refused = page(&desk, &c);
+        assert!(shows(&refused, "Couldn't connect to New box"));
+        assert!(shows(&refused, "Check its key"));
+        assert!(shows(&refused, "Trust key"), "{}", dump(refused.tree()));
+        let why = desk.refused("trust_host_key", &[("c", Value::resource(&c)), ("fingerprint", Value::text("SHA256:other"))]);
+        assert!(why.contains("changed before it was trusted"), "{why}");
+        assert!(kept(&desk, "trusted").is_empty());
+        desk.call("trust_host_key", &[("c", Value::resource(&c)), ("fingerprint", Value::text("SHA256:abc"))]);
+        let trusted = kept(&desk, "trusted");
+        assert_eq!(trusted.len(), 1);
+        assert_eq!(desk.field(&trusted[0], "fingerprint"), Value::text("SHA256:abc"));
+        // Connecting again expects exactly that key: the old stream is stopped.
+        desk.connect(&c);
+        assert_eq!(desk.device.streams.borrow().len(), 2);
+        assert_eq!(*desk.device.cancelled.borrow(), vec![job]);
+        assert_eq!(desk.sessions().len(), 1);
+        let (job, _, input) = desk.device.stream();
+        assert_eq!(input["expected"], json!({"algorithm": "ssh-ed25519", "fingerprint": "SHA256:abc"}));
+        // The machine shows another key: the window offers only to forget the old one.
+        desk.device.say(&job, &json!({
+            "phase": "key-changed",
+            "why": "new.lan shows a different key than the one this device trusted.",
+            "expected": {"algorithm": "ssh-ed25519", "fingerprint": "SHA256:abc"},
+            "observed": {"algorithm": "ssh-ed25519", "fingerprint": "SHA256:evil"},
+        }));
+        let changed = page(&desk, &c);
+        assert!(shows(&changed, "different key"), "{}", dump(changed.tree()));
+        assert!(shows(&changed, "Forget key"));
+        assert!(!shows(&changed, "Trust key"));
+        let why = desk.refused("trust_host_key", &[("c", Value::resource(&c)), ("fingerprint", Value::text("SHA256:evil"))]);
+        assert!(why.contains("no new key"), "{why}");
+        assert_eq!(desk.field(&kept(&desk, "trusted")[0], "fingerprint"), Value::text("SHA256:abc"));
+        desk.call("forget_host_key", &[("c", Value::resource(&c))]);
+        assert!(kept(&desk, "trusted").is_empty(), "the old key is forgotten on the person's word");
+        let why = desk.refused("forget_host_key", &[("c", Value::resource(&c))]);
+        assert!(why.contains("trusts no key"), "{why}");
+    }
+
+    phase deleting_a_connection_ends_its_session;
+    {
+        let desk = Desk::new();
+        let c = desk.add(&[("name", Value::text("Kiosk")), ("host", Value::text("kiosk.lan")),
+            ("kind", desk.case("ConnectionKind", "vnc"))]);
+        desk.call("keep_secret", &[("c", Value::resource(&c)), ("secret", Value::text("pw"))]);
+        desk.connect(&c);
+        let (job, _, _) = desk.device.stream();
+        desk.call("delete_connection", &[("r", Value::resource(&desk.root)), ("c", Value::resource(&c))]);
+        assert_eq!(*desk.device.cancelled.borrow(), vec![job]);
+        assert!(desk.sessions().is_empty());
+        assert!(desk.items(&desk.root, "connections").is_empty());
+    }
     }
 
     // ------------------------------------------------------------ real servers

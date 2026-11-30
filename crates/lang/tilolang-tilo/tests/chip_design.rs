@@ -1275,5 +1275,95 @@ mod cases {
                 );
             }
         }
+
+    phase removing_an_operator_asks_the_device_about_the_design_it_leaves_and_is_one_step;
+    {
+        let c = Chip::new();
+        c.add_operator("x", "input", vec![4, 8], 0, 0, 0);
+        c.add_operator("rms", "rms_norm", vec![4, 8], 0, 280, 0);
+        c.add_operator("silu", "silu", vec![4, 8], 0, 560, 0);
+        c.connect("x", "value", "rms", "value");
+        c.connect("rms", "result", "silu", "value");
+        let asked = c.engine.asked().len();
+        let mut window = c.shown(&c.operator("rms"));
+        assert!(holds(window.tree(), "Node identity"));
+        let before = c.changes();
+
+        let rms = c.operator("rms");
+        c.done(
+            "remove_operator",
+            vec![Value::resource(&c.root), Value::resource(&rms)],
+        );
+
+        // The device is asked once, about the design the removal leaves: the operator and its
+        // own connections are out of the ask already.
+        let asks = c.engine.asked();
+        assert_eq!(asks.len(), asked + 1, "the removal asks the device once");
+        assert_eq!(asks[asked].0, "graph");
+        let design: serde_json::Value = serde_json::from_str(&asks[asked].1).unwrap();
+        assert_eq!(design["nodes"].as_array().unwrap().len(), 2);
+        assert!(!asks[asked].1.contains("\"rms\""));
+        assert!(design["connections"].as_array().unwrap().is_empty());
+
+        assert_eq!(c.operator_nodes(), ["x", "silu"]);
+        assert!(c.records(&c.root, "connections").is_empty());
+        window.poll_patches().unwrap();
+        assert!(
+            !holds(window.tree(), "Node identity"),
+            "the removed operator closes"
+        );
+        assert_eq!(c.text(&c.root, "failure"), "");
+
+        // Every change the removal made, in the project and in the items it held, is one
+        // invocation: one step to undo.
+        let made = c.made_since(&before);
+        assert!(!made.is_empty(), "the removal changed the design");
+        let invocation = &made[0].invocation;
+        assert!(invocation.is_some(), "the removal is a run of its own");
+        assert!(
+            made.iter().all(|note| &note.invocation == invocation),
+            "the removal is one step: {made:?}"
+        );
+    }
+
+    phase disconnecting_an_input_asks_the_device_and_is_one_step;
+    {
+        let c = Chip::new();
+        c.add_operator("x", "input", vec![4, 8], 0, 0, 0);
+        c.add_operator("rms", "rms_norm", vec![4, 8], 0, 280, 0);
+        c.connect("x", "value", "rms", "value");
+        let before = c.changes();
+        let asked = c.engine.asked().len();
+
+        let rms = c.operator("rms");
+        c.done(
+            "disconnect",
+            vec![
+                Value::resource(&c.root),
+                Value::resource(&rms),
+                Value::text("value"),
+            ],
+        );
+
+        let asks = c.engine.asked();
+        assert_eq!(asks.len(), asked + 1, "the disconnect asks the device once");
+        assert_eq!(asks[asked].0, "graph");
+        assert!(
+            !asks[asked].1.contains("from_node"),
+            "the ask holds no connection into that input"
+        );
+        assert_eq!(c.operator_nodes(), ["x", "rms"]);
+        assert!(c.records(&c.root, "connections").is_empty());
+        assert_eq!(c.text(&c.root, "failure"), "");
+
+        let made = c.made_since(&before);
+        assert!(!made.is_empty(), "the disconnect changed the design");
+        let invocation = &made[0].invocation;
+        assert!(invocation.is_some(), "the disconnect is a run of its own");
+        assert!(
+            made.iter().all(|note| &note.invocation == invocation),
+            "the disconnect is one step: {made:?}"
+        );
+    }
     }
 }

@@ -1449,36 +1449,250 @@ mod cases {
     }
 
     tilo_test_env::scenario! {
-        fn a_map_estimates_a_refused_route_and_an_offline_area_size;
+            fn a_map_estimates_a_refused_route_and_an_offline_area_size;
 
-    phase an_offline_area_quotes_the_size_it_will_take;
+        phase an_offline_area_quotes_the_size_it_will_take;
+        {
+            let m = Maps::new();
+            m.call(
+                "estimate_view",
+                vec![
+                    Value::resource(&m.root),
+                    Value::Float(48.18),
+                    Value::Float(48.10),
+                    Value::Float(11.62),
+                    Value::Float(11.55),
+                    Value::Int(14),
+                    Value::Int(14),
+                ],
+            );
+            assert_eq!(
+                m.read(&m.root, "estimate_tiles"),
+                Value::Int(12),
+                "the tiles engine counts the area's pictures"
+            );
+            assert_eq!(
+                m.read(&m.root, "estimate_bytes"),
+                Value::Int(216_000),
+                "and quotes what they take at the size it measures"
+            );
+        }
+
+    phase a_refused_route_is_estimated_on_this_device;
+    {
+        let m = Maps::new();
+        m.search("Marienplatz");
+        *m.web.offline.borrow_mut() = true;
+        m.call(
+            "directions",
+            vec![
+                Value::resource(&m.root),
+                Value::Text("Marienplatz".to_owned()),
+                Value::Text("Café Glockenspiel".to_owned()),
+            ],
+        );
+        assert!(
+            m.routes().is_empty(),
+            "a refused route is never written into the workspace's map"
+        );
+        let estimate = m.device_root("Estimate");
+        let held = m.records(&estimate, "routes");
+        assert_eq!(held.len(), 1, "one estimate stands while no real route does");
+        let route = held[0].clone();
+        assert!(
+            m.float(&route, "distance_m") > 0.0,
+            "the estimate is a real distance between the two places"
+        );
+        assert!(
+            m.float(&route, "duration_s") > 0.0,
+            "and a real time for the mode it travels"
+        );
+        let steps = m.record_values(&route, "steps");
+        assert_eq!(m.text_of(&steps[0], "instruction"), "Head east to start");
+        assert_eq!(
+            m.text_of(&steps[1], "instruction"),
+            "Turn right toward destination"
+        );
+        assert_eq!(
+            m.text_of(&steps[2], "instruction"),
+            "Arrive at your destination"
+        );
+        assert!(
+            m.text(&m.root, "status").contains("The offline estimate is shown."),
+            "the status says the route is an estimate: {}",
+            m.text(&m.root, "status")
+        );
+
+        // A route the service does find replaces the estimate and clears it.
+        *m.web.offline.borrow_mut() = false;
+        m.call(
+            "directions",
+            vec![
+                Value::resource(&m.root),
+                Value::Text("Marienplatz".to_owned()),
+                Value::Text("Café Glockenspiel".to_owned()),
+            ],
+        );
+        assert!(!m.routes().is_empty(), "the service's route is kept");
+        assert!(
+            m.records(&estimate, "routes").is_empty(),
+            "the estimate is cleared once a real route is found"
+        );
+    }
+
+    phase an_area_is_kept_on_the_device_listed_and_removed;
     {
         let m = Maps::new();
         m.call(
-            "estimate_view",
+            "download_view",
             vec![
                 Value::resource(&m.root),
                 Value::Float(48.18),
                 Value::Float(48.10),
                 Value::Float(11.62),
                 Value::Float(11.55),
-                Value::Int(14),
-                Value::Int(14),
+                Value::Int(10),
+                Value::Int(12),
             ],
         );
+        // The device's tiles engine is asked for the box on screen, its levels and the address
+        // its imagery comes from.
+        let Started { job, input: ask, .. } = m.engine.last_started();
+        let ask: serde_json::Value = serde_json::from_str(&ask).expect("the ask reads");
+        assert_eq!(ask["north"], 48.18);
+        assert_eq!(ask["south"], 48.10);
+        assert_eq!(ask["east"], 11.62);
+        assert_eq!(ask["west"], 11.55);
+        assert_eq!(ask["least_zoom"], 10);
+        assert_eq!(ask["most_zoom"], 12);
+        assert!(
+            ask["basemap"]
+                .as_str()
+                .is_some_and(|address| address.contains("tile.openstreetmap.org")),
+            "the area keeps the map's own imagery: {ask}"
+        );
+        // It is listed as this device's while it downloads, and the row stops it.
+        let areas = m.offline();
+        assert_eq!(areas.len(), 1, "the area is listed while it downloads");
+        let area = areas[0].clone();
+        assert_eq!(m.text(&area, "name"), "This view");
         assert_eq!(
-            m.read(&m.root, "estimate_tiles"),
-            Value::Int(12),
-            "the tiles engine counts the area's pictures"
+            m.text(&area, "job"),
+            job,
+            "the area knows the job keeping it"
+        );
+        // What the job says of itself is what the row shows.
+        m.engine.moves(&m.rt, &job, "running", &serde_json::json!({"done": 5, "total": 100}));
+        let mut running = m
+            .rt
+            .open_view(
+                &me(),
+                &m.app.view("area_row"),
+                vec![Value::resource(&m.root), Value::resource(&area)],
+            )
+            .unwrap();
+        running.poll_patches().unwrap();
+        let said: Vec<String> = of_kind(running.tree(), "ui.Text")
+            .iter()
+            .filter_map(|node| match node.props.get("value") {
+                Some(Value::Text(text)) => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            said.iter().any(|text| text == "5 of 100 tiles"),
+            "the row reads the job's record: {said:?}"
+        );
+        let offered: Vec<String> = of_kind(running.tree(), "ui.Button")
+            .iter()
+            .filter_map(|node| match node.props.get("label") {
+                Some(Value::Text(label)) => Some(label.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            offered.iter().any(|label| label == "Stop downloading"),
+            "the row stops a running download: {offered:?}"
+        );
+        // A download the person stops ends, and what it got stays listed and kept.
+        m.call(
+            "stop_offline_area",
+            vec![Value::resource(&m.root), Value::Text("This view".to_owned())],
         );
         assert_eq!(
-            m.read(&m.root, "estimate_bytes"),
-            Value::Int(216_000),
-            "and quotes what they take at the size it measures"
+            m.engine.cancelled().as_slice(),
+            std::slice::from_ref(&job)
         );
+        assert!(m.flag(&area, "stopped"));
+        m.engine.moves(&m.rt, &job, "cancelled", &serde_json::json!({"done": 5, "total": 100}));
+        assert_eq!(
+            m.float(&area, "done").to_bits(),
+            5.0_f64.to_bits(),
+            "what it got before the stop stays"
+        );
+        assert_eq!(m.float(&area, "tiles").to_bits(), 100.0_f64.to_bits());
+        assert!(m.text(&m.root, "status").contains("stay available offline"));
+        // A stopped area's row offers the download again, which starts a new job for the rest.
+        m.call(
+            "continue_offline_area",
+            vec![Value::resource(&m.root), Value::Text("This view".to_owned())],
+        );
+        let Started { job: again, input: again_ask, .. } = m.engine.last_started();
+        assert_ne!(again, job, "continuing starts a job of its own");
+        let again_ask: serde_json::Value = serde_json::from_str(&again_ask).unwrap();
+        assert_eq!(
+            again_ask["area_id"], ask["area_id"],
+            "the same footprint, so its tiles are reused"
+        );
+        m.engine.moves(&m.rt, &again, "done", &serde_json::json!({"done": 100, "total": 100}));
+        assert_eq!(m.float(&area, "done").to_bits(), 100.0_f64.to_bits());
+        assert_eq!(
+            m.text(&m.root, "status"),
+            "Offline area ready (100 tiles)"
+        );
+        assert!(!m.flag(&area, "stopped"));
+        // Deleting the area asks the device to give up its tiles and takes it off the list.
+        m.call(
+            "delete_offline_area",
+            vec![Value::resource(&m.root), Value::Text("This view".to_owned())],
+        );
+        assert!(
+            m.engine.was_asked("forget-area"),
+            "the device gives up the area's tiles: {:?}",
+            m.engine.asked()
+        );
+        assert!(m.offline().is_empty(), "the device lists it no more");
+        // Downloading a place asks the geocoder where it is and keeps that box.
+        m.call(
+            "download_place",
+            vec![
+                Value::resource(&m.root),
+                Value::Text("Café".to_owned()),
+                Value::Int(10),
+                Value::Int(12),
+            ],
+        );
+        assert_eq!(m.offline().len(), 1);
+        assert_eq!(m.text(&m.offline()[0], "name"), "Marienplatz");
+        let Started { job: place_job, input: place_ask, .. } = m.engine.last_started();
+        let place_ask: serde_json::Value = serde_json::from_str(&place_ask).unwrap();
+        assert!(
+            (place_ask["north"].as_f64().unwrap_or_default() - 48.1874).abs() < 1e-6,
+            "the place's box is around where it is: {place_ask}"
+        );
+        m.engine.moves(&m.rt, &place_job, "done", &serde_json::json!({"done": 60, "total": 60}));
+        assert_eq!(m.text(&m.root, "status"), "Offline area ready (60 tiles)");
+        // Clearing asks the device to give up every saved picture and lists none.
+        m.call("clear_offline_areas", vec![Value::resource(&m.root)]);
+        assert!(
+            m.engine.was_asked("clear-saved"),
+            "the device gives up every saved picture: {:?}",
+            m.engine.asked()
+        );
+        assert!(m.offline().is_empty());
     }
 
-    }
+        }
 
     /// The live view of the app's map, by its name.
     fn live_view(m: &Maps) -> String {

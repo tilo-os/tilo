@@ -6146,11 +6146,17 @@ impl Store for ResourceStore {
             }
             let kind = self.kind_of_type(&ty)?;
             if self.held(&kind, &parent)?.is_some() {
-                let holder = match parent.split_once('/') {
-                    Some((doc, item)) => {
-                        ResourceRef::root(doc.to_owned(), String::new()).item(item, ty)
-                    }
-                    None => ResourceRef::root(parent.clone(), ty),
+                // A document's id may hold slashes of its own (a device's document is
+                // `devices/<device>/<app>/<root>`), so what stands under it is read from the
+                // document the parent is in, not by cutting the parent at its first slash.
+                let doc = doc_of(&parent);
+                let holder = if doc == parent.as_str() {
+                    ResourceRef::root(parent.clone(), ty)
+                } else {
+                    let item = parent.strip_prefix(doc).map_or(parent.as_str(), |rest| {
+                        rest.strip_prefix('/').unwrap_or(rest)
+                    });
+                    ResourceRef::root(doc.to_owned(), String::new()).item(item, ty)
                 };
                 return Ok(Some((holder, field)));
             }
@@ -6821,17 +6827,17 @@ impl Store for ResourceStore {
     }
 
     fn history(&self, doc: &DocId) -> Result<Vec<ChangeNote>, StoreError> {
-        let ty = {
+        // The document's type is what its id names, whether or not this store read it here: a
+        // document another device wrote is read from the store's own index.
+        let held = {
             let local = self.inner.local.borrow();
             let cache = self.inner.cache.borrow();
-            local
-                .get(doc)
-                .or_else(|| cache.get(doc))
-                .cloned()
-                .flatten()
-                .and_then(|held| self.type_of_kind(&held.kind))
+            local.get(doc).or_else(|| cache.get(doc)).cloned().flatten()
         };
-        let Some(ty) = ty else {
+        let Some(ty) = held
+            .and_then(|held| self.type_of_kind(&held.kind))
+            .or_else(|| self.type_of_id(doc))
+        else {
             return Ok(Vec::new());
         };
         let versions = self.versions(&ResourceRef::root(doc.clone(), ty))?;
@@ -6839,9 +6845,12 @@ impl Store for ResourceStore {
             .into_iter()
             .map(|version| ChangeNote {
                 action: version.action,
+                args: version.args,
                 invoker: version.who,
                 at: Some(version.at),
                 touched: vec![version.resource],
+                group: version.run,
+                invocation: version.invocation,
                 ..ChangeNote::default()
             })
             .collect())

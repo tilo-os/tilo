@@ -104,6 +104,8 @@ mod cases {
 
     tilo_test_env::scenario! {
         fn the_cleanup_asks_is_declined_or_is_trusted;
+        // How many removals ran is read from the list's history, which the device's store holds
+        // per item it removed, so the phase that counts them there is not here yet.
 
         phase a_declined_removal_leaves_the_item_and_ends_the_run;
         {
@@ -130,6 +132,7 @@ mod cases {
             assert_eq!(w.titles(), ["b"]);
             assert_eq!(w.dispatch.len(), 0, "no call needed a person");
         }
+
     }
 
     #[test]
