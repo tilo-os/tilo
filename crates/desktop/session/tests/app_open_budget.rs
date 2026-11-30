@@ -59,12 +59,16 @@ use crate::common::people::{Device, Person};
 const APPS: [&str; 1] = ["so.tilo.passwords"];
 
 /// The seeded tilolang apps this test opens, by package id: the apps of `apps/tl` a device
-/// carries in place of the Rust apps they replaced, each an installed package of its own.
-const TL_APPS: [&str; 5] = [
+/// carries in place of the Rust apps they replaced, each an installed package of its own. An app
+/// stands after the apps it uses (Calendar uses Settings and Mail), as a store installs nothing
+/// whose imports it does not hold.
+const TL_APPS: [&str; 7] = [
+    "so.tilo.settings",
+    "so.tilo.mail",
+    "so.tilo.calendar",
     "so.tilo.notes",
     "so.tilo.tasks",
     "so.tilo.chat",
-    "so.tilo.mail",
     "so.tilo.tube",
 ];
 

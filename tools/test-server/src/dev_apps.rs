@@ -519,7 +519,13 @@ pub fn install_named(store: &Path, apps: &[&str]) -> Vec<String> {
                 let ids: Vec<&str> = built.apps.iter().map(|app| app.app.as_str()).collect();
                 panic!("this run built no app {name}; it built {ids:?}")
             });
+        let began = std::time::Instant::now();
         install_tapp(&package.tapp, store);
+        println!(
+            "{}: installed in {:.1} ms",
+            package.app,
+            began.elapsed().as_secs_f64() * 1000.0
+        );
         installed.push(package.app.clone());
     }
     installed
