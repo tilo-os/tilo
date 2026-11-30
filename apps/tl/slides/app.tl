@@ -1578,7 +1578,7 @@ view deck(d: Deck) {
                             ) {
                                 on press: set(overview, true)
                             }
-                            ui.MenuButton(zoom_label(zoom), icon: .zoom_in) {
+                            ui.MenuButton(zoom_label(zoom), icon: .zoom_in, icon_only: true) {
                                 ui.MenuItem("Fit", icon: .maximize) {
                                     on choose: set(zoom, 0.0).then(set(pan, [0.0, 0.0]))
                                 }
@@ -1588,27 +1588,6 @@ view deck(d: Deck) {
                                         on choose: set(zoom, step).then(set(pan, [0.0, 0.0]))
                                     }
                                 }
-                            }
-                            ui.Button(
-                                "Slide list",
-                                icon: .panel_left,
-                                icon_only: true,
-                                toggled: rail_shown,
-                                key: "Ctrl+Shift+L",
-                            ) {
-                                on press: if space.compact {
-                                    set(rail_drawer, not rail_drawer)
-                                } else { set(rail_open, not rail_open) }
-                            }
-                            ui.Button(
-                                "Properties",
-                                icon: .panel_right,
-                                icon_only: true,
-                                toggled: properties_shown,
-                            ) {
-                                on press: if space.compact {
-                                    set(properties_drawer, not properties_drawer)
-                                } else { set(properties, not properties) }
                             }
                             ui.Button("Help", icon: .circle_help, icon_only: true, key: "Shift+?") {
                                 on press: set(help, true)

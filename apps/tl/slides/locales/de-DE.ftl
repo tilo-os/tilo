@@ -706,7 +706,6 @@ d-5al7yk7f = Deck
     .w-open = Öffnen
     .w-add-slide = Folie hinzufügen
     .w-present = Präsentieren
-    .w-slide-list = Folienliste
     .w-properties = Eigenschaften
     .w-help = Hilfe
     .w-move-the-slide-up = Folie nach oben
