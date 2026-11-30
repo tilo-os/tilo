@@ -89,8 +89,13 @@ impl<L: CallLink> Invoker for Dispatched<L> {
                 text("action"),
             ),
         };
+        // A call the runtime asks the person about first (a press of what its app marks
+        // destructive, an action its rule asks them of) says so on its way to the dispatch: the
+        // dispatch keeps that call, and no other, as the record they answer, which only it can
+        // do. Left out, the call would run unanswered.
+        let asks = matches!(invocation, Invocation::Action { asks: true, .. });
         let request = InvokeRequest {
-            asks: false,
+            asks,
             invocation: invocation_id,
             target,
             argument: tilo_actions::remote::InvokeArgument::Json(

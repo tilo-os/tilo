@@ -3592,6 +3592,17 @@ fn a_draft_discarded_from_the_mailbox_leaves_no_composer_and_chooses_no_other() 
     let (x, y) = session.named("Discard");
     session.window.click_at(x, y);
     session.settle();
+    // The call the press makes of its own action carries their yes as the ask it sends: the
+    // dispatch keeps that call, and no other, as the record the person answers.
+    let sent: Vec<(String, bool)> = session
+        .asks
+        .iter()
+        .map(|kept| (kept.request.target.address.action.clone(), kept.request.asks))
+        .collect();
+    assert!(
+        sent.iter().any(|(action, asks)| action == "discard" && *asks),
+        "the press sends the call it asks for their yes: {sent:?}"
+    );
     assert_eq!(session.allow_asked(), 1, "throwing a draft away asks first");
     session.settle();
 
