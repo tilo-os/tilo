@@ -979,11 +979,15 @@ requires = ["arch=any"]
 run = "base=$(git rev-parse main)\nif [ \"$base\" = \"$(git rev-parse HEAD)\" ]; then base=$(git rev-parse HEAD^); fi\npython3 tools/policy/check_commit_policy.py \"$base\"\npython3 tools/policy/check_interfaces.py against \"$base\"\npython3 tools/policy/check_format_migrations.py against \"$base\"\npython3 tools/policy/check_resource_placement.py against \"$base\"\npython3 tools/policy/check_wire_enums.py against \"$base\"\npython3 tools/policy/check_wire_attributes.py against \"$base\"\npython3 tools/perf/tapp_size_ratchet.py check-budget --base \"$base\"\npython3 tools/perf/runtime_size_ratchet.py check-budget --base \"$base\"\n"
 git = true
 
+# The lints run `tilolang-cli-binary`'s program rather than building one of their own: an edit to
+# an app then compiles nothing, and the build they share is the one `t run -p tilolang-cli --bin
+# tilolang` asks for, which main keeps warm.
 [[check]]
 name = "app-lints"
-egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- check --lint --all"
-env = { CARGO_PROFILE_DEV_DEBUG = "0" }
+run = "/target/debug/tilolang check --lint --all"
+needs = ["tilolang-cli-binary", "font-seed"]
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
+requires = ["arch=x86_64"]
 on = ["dispatch", "idle", "stable"]
 heavy = true
 
@@ -1006,9 +1010,10 @@ env = { CARGO_PROFILE_DEV_DEBUG = "0" }
 # apps' checks before it lands (tools/ci/pre_push_lint.py).
 [[check]]
 name = "app-lints/tl/{app}"
-egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "cargo run --locked --quiet -p tilolang-cli --bin tilolang -- check --lint apps/tl/{app}"
-env = { CARGO_PROFILE_DEV_DEBUG = "0" }
+run = "/target/debug/tilolang check --lint apps/tl/{app}"
+needs = ["tilolang-cli-binary", "font-seed"]
+env = { TILO_FONT_ASSET_CACHE = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1" }
+requires = ["arch=x86_64"]
 on = ["dispatch", "idle", "stable"]
 [check.matrix]
 app = ["activity", "api-tester", "assistant", "backups", "board", "browser", "calculator", "calendar", "camera", "canvas", "captures", "chat", "chip-design", "clocks", "code-editor", "console", "contacts", "containers", "counter", "db-client", "diffmerge", "discord", "discussion", "disk-usage", "disks", "ebook", "feeds", "files", "firewall", "gallery", "git-client", "hex-editor", "lock", "logs", "mail", "maps", "messages", "migrate", "monitor", "music", "notes", "onboarding", "osk", "passwords", "pdf", "photos", "playback", "poker", "print-centre", "publisher", "remote", "scratchpad", "settings", "sheets", "shell", "shortcuts", "slides", "snippets", "speed-test", "store", "tasks", "terminal", "today", "totp", "tube", "typst-editor", "video", "video-editor", "views", "weather", "windows", "word-processor"]
@@ -8377,11 +8382,20 @@ requires = ["arch=x86_64"]
 default = false
 
 # The `tilolang` tool, which builds an app's package into the signed Tilo app a session installs:
-# an app walk uses it, and the nested-session build makes one of its own for a developer.
+# an app walk uses it, the app lints run it, and the nested-session build makes one of its own for
+# a developer. Its build is exactly the one `t run -p tilolang-cli --bin tilolang` and `t cargo
+# build -p tilolang-cli` ask for, with the seeds `[cargo_builds]` gives those, so an agent's run
+# after an edit starts on the build kept here and compiles only the crates the edit reached. Built
+# of main's newest head before anyone asks (`warm`): unwarmed, every session's first run of the tool
+# after main moved compiled some 90 crates, three to five minutes.
 [[check]]
 name = "tilolang-cli-binary"
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "cargo build --locked -p tilolang-cli --bin tilolang"
+cargo = "build --locked -p tilolang-cli --bin tilolang"
+needs = ["font-seed", "test-assets"]
+env = { TILO_FONT_IMAGE_SEED = "/target/font-seed", TILO_FONT_ASSETS_OFFLINE = "1", TILO_TEST_ASSET_SEED = "/target/test-assets", TILO_TEST_ASSETS_OFFLINE = "1" }
+on = ["warm"]
 outputs = ["/target/debug/tilolang"]
 # A native binary its x86_64 consumers run: built on an aarch64 worker, none of them could exec it.
 requires = ["arch=x86_64"]
