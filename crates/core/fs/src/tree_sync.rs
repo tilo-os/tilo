@@ -441,7 +441,11 @@ pub struct TreeSync {
     passes: Arc<std::sync::atomic::AtomicU64>,
     /// How many passes the sync began, counted as each begins.
     begun: Arc<std::sync::atomic::AtomicU64>,
-    /// Told as each pass ends, once [`Self::passes`] counts it.
+    /// How many passes handed the peer what changed here, counted as each push ends: what a
+    /// change waits for, rather than the rest of its pass.
+    pushed: Arc<std::sync::atomic::AtomicU64>,
+    /// Told as each pass's push ends and as each pass ends, once [`Self::pushed`] and
+    /// [`Self::passes`] count it.
     pass_ended: Arc<tokio::sync::Notify>,
     /// Set by a read that needs the tree as the workspace has it now: the next pass reads every
     /// record again.
@@ -598,6 +602,7 @@ impl TreeSync {
         let passes = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let pass_ended = Arc::new(tokio::sync::Notify::new());
         let begun = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let pushed = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let refresh = Arc::new(AtomicBool::new(false));
         let whole = Arc::new(AtomicBool::new(false));
         let sync = Sync {
@@ -613,6 +618,7 @@ impl TreeSync {
             passes: Arc::clone(&passes),
             pass_ended: Arc::clone(&pass_ended),
             begun: Arc::clone(&begun),
+            pushed: Arc::clone(&pushed),
             refresh: Arc::clone(&refresh),
             whole: Arc::clone(&whole),
             namespace: Arc::clone(&namespace),
@@ -665,6 +671,7 @@ impl TreeSync {
             passes,
             pass_ended,
             begun,
+            pushed,
             refresh,
             whole,
             task: Some(task),
@@ -728,23 +735,25 @@ impl TreeSync {
     ///
     /// What a pass that began after the change says of it is what counts: one under way as the
     /// change was made may have read the tree before it. The sync's task is woken for a pass
-    /// that begins now, and the state is read as each pass from that one on ends, until it says
-    /// the change went out.
+    /// that begins now, and the state is read as the push of each pass from that one on ends,
+    /// until it says the change went out: the rest of the pass (what the folder says of itself)
+    /// is not the change's to wait for.
     ///
     /// # Errors
     /// The changes did not all go out within `within`.
     pub async fn wait_sent(&self, within: Duration) -> Result<(), String> {
         let mut status = self.status_changes();
         let started = Instant::now();
-        // Passes end in the order they begin: once this many ended, so did one that began after
-        // the change. Woken with a permit, the task begins it even when a pass is under way now.
+        // Passes push in the order they begin: once this many pushed, so did one that began
+        // after the change. Woken with a permit, the task begins it even when a pass is under
+        // way now.
         let after = self.begun.load(Ordering::Relaxed).saturating_add(1);
         self.wake.notify_one();
         loop {
             let passed = self.pass_ended.notified();
             tokio::pin!(passed);
             passed.as_mut().enable();
-            if self.passes.load(Ordering::Acquire) >= after && status.borrow().sent {
+            if self.pushed.load(Ordering::Acquire) >= after && status.borrow().sent {
                 return Ok(());
             }
             let left = within.saturating_sub(started.elapsed());
@@ -1007,6 +1016,7 @@ struct Sync {
     wake: Arc<tokio::sync::Notify>,
     passes: Arc<std::sync::atomic::AtomicU64>,
     begun: Arc<std::sync::atomic::AtomicU64>,
+    pushed: Arc<std::sync::atomic::AtomicU64>,
     pass_ended: Arc<tokio::sync::Notify>,
     refresh: Arc<AtomicBool>,
     whole: Arc<AtomicBool>,
@@ -1118,16 +1128,7 @@ impl Sync {
                     self.unread.insert(chunk);
                 }
             }
-            if !self.paused.load(Ordering::Relaxed) {
-                if session_moved || !self.unread.is_empty() {
-                    self.pull_all().await;
-                }
-                self.ask_again();
-                self.confirmations();
-                self.push().await;
-                self.confirm();
-                self.peer.reask_content();
-            }
+            self.exchange(session_moved).await;
             self.say_where_it_stands().await;
             // A change of this namespace's own goes out once its batch is due; the peer's news
             // reads what the records hold. A record the host refused waits its turn without the
@@ -1188,6 +1189,26 @@ impl Sync {
         // module that made it goes with the process.
         self.keep().await;
         self.keep_records();
+    }
+
+    /// What a pass trades with the peer, unless the sync is paused: what the peer brought (all of
+    /// it when `session_moved`) is merged, and what changed here goes out. A change waits for
+    /// its write to go out, not for the rest of the pass ([`Self::say_sent`]).
+    async fn exchange(&mut self, session_moved: bool) {
+        let paused = self.paused.load(Ordering::Relaxed);
+        if !paused {
+            if session_moved || !self.unread.is_empty() {
+                self.pull_all().await;
+            }
+            self.ask_again();
+            self.confirmations();
+            self.push().await;
+        }
+        self.say_sent();
+        if !paused {
+            self.confirm();
+            self.peer.reask_content();
+        }
     }
 
     /// Keep where each record of the tree stood at the workspace when this device last merged
@@ -1837,12 +1858,43 @@ impl Sync {
         }
     }
 
+    /// Say whether every record of the tree was handed to the peer as this pass leaves it, and
+    /// count the pass as one whose push ended: what a change waits for
+    /// ([`TreeSync::wait_sent`]). A namespace the mount holds right now is not read: nothing
+    /// counts as sent, since a change made meanwhile may not have gone, and the next pass comes
+    /// at once to look again.
+    fn say_sent(&self) {
+        let records = self
+            .namespace_now()
+            .map(|mut namespace| namespace.document_heads());
+        if records.is_none() {
+            self.wake.notify_one();
+        }
+        let sent = records.is_some_and(|records| {
+            records.iter().all(|(chunk, heads)| {
+                self.documents
+                    .get(chunk)
+                    .is_some_and(|held| held.sent == *heads)
+            })
+        });
+        let mut status = self.status.lock_recover();
+        let told = status.sent != sent;
+        status.sent = sent;
+        status.state = status.folder_state();
+        drop(status);
+        if told {
+            self.status.publish();
+        }
+        self.pushed.fetch_add(1, Ordering::Release);
+        self.pass_ended.notify_waiters();
+    }
+
     async fn say_where_it_stands(&mut self) {
-        let (heads, records) = {
+        let heads = {
             let Some(mut namespace) = self.namespace_now() else {
                 return;
             };
-            (namespace.heads(), namespace.document_heads())
+            namespace.heads()
         };
         let counted = match self.take_counted() {
             Some(counted) => Some(counted),
@@ -1857,11 +1909,6 @@ impl Sync {
         {
             self.count_files(heads);
         }
-        let sent = records.iter().all(|(chunk, heads)| {
-            self.documents
-                .get(chunk)
-                .is_some_and(|held| held.sent == *heads)
-        });
         let durable = !self.documents.keys().any(|chunk| self.peer.holding(*chunk))
             && self.peer.pending() == 0;
         let mut status = self.status.lock_recover();
@@ -1872,7 +1919,6 @@ impl Sync {
             status.local_bytes = local;
         }
         status.paused = self.paused.load(Ordering::Relaxed);
-        status.sent = sent;
         status.durable = durable;
         status.waiting_for_workspace = self.peer.holds_workspace() == Some(false);
         status.stuck = self.stuck(opened);
