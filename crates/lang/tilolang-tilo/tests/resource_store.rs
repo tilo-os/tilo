@@ -930,6 +930,100 @@ fn a_record_the_store_holds_none_of_is_one_question_however_many_kinds_the_app_h
     assert_eq!(questions, 1, "a removed record's type is one question too");
 }
 
+/// A store that answers nothing while it is down, as a workspace's store that has not answered
+/// yet does.
+struct Down {
+    port: tilo_resource_store::LocalPort,
+    down: std::cell::Cell<bool>,
+}
+
+impl tilo_resource_store::Port for Down {
+    fn command(
+        &self,
+        command: collab_types::store::wire::Command,
+    ) -> Result<collab_types::store::wire::Reply, String> {
+        if self.down.get() {
+            return Err("the workspace's store has not answered yet".to_owned());
+        }
+        tilo_resource_store::Port::command(&self.port, command)
+    }
+
+    fn declare(&self, schema: tilo_resource_store::Schema) {
+        tilo_resource_store::Port::declare(&self.port, schema);
+    }
+
+    fn set_record_reader(&self, reader: std::sync::Arc<dyn tilo_resource_store::RecordReader>) {
+        tilo_resource_store::Port::set_record_reader(&self.port, reader);
+    }
+}
+
+/// A list read while its store answers nothing is read again once it answers: the items it holds
+/// are listed, never the nothing a store that had not answered yet gave.
+#[test]
+fn a_list_read_while_its_store_does_not_answer_is_read_again_once_it_does() {
+    use tilolang_runtime::store::Store as _;
+    let compiled = tilolang::compile_package(TICKS, &tilolang::IdsLock::new(), &[])
+        .unwrap_or_else(|errors| panic!("{errors:#?}"));
+    let port = std::rc::Rc::new(Down {
+        port: tilo_resource_store::LocalPort::in_memory(),
+        down: std::cell::Cell::new(false),
+    });
+    let store = ResourceStore::new(port.clone());
+    store.declare(&compiled.meta);
+    let rt = Runtime::new(store, solo()).unwrap();
+    rt.load_compiled(&compiled).unwrap();
+    let list = rt.create("Ticks").unwrap();
+    let add = &compiled
+        .meta
+        .actions
+        .iter()
+        .find(|held| held.name == "add")
+        .unwrap()
+        .id;
+    for at in 0..3 {
+        rt.invoke_action(
+            &me(),
+            (
+                add.as_str(),
+                vec![Value::resource(&list), Value::text(format!("item {at}"))],
+            ),
+        )
+        .unwrap();
+    }
+    // Read as another process reads it: a store of its own over the same one.
+    let reader = ResourceStore::new(port.clone());
+    reader.declare(&compiled.meta);
+    let items = tilolang_runtime::store::FieldSpec {
+        id: "items".into(),
+        kind: tilolang_runtime::meta::FieldKind::Collection,
+    };
+    let field = compiled
+        .meta
+        .types
+        .iter()
+        .find(|held| held.name == "Ticks")
+        .unwrap()
+        .fields
+        .iter()
+        .find(|field| field.name == "items")
+        .unwrap()
+        .id
+        .clone();
+    let items = tilolang_runtime::store::FieldSpec { id: field, ..items };
+    port.down.set(true);
+    let unanswered = reader.listing(&list, &items).map(|listing| listing.len());
+    assert!(
+        unanswered.as_ref().map_or(true, |len| *len == 0),
+        "a store that answers nothing lists nothing: {unanswered:?}"
+    );
+    port.down.set(false);
+    assert_eq!(
+        reader.listing(&list, &items).unwrap().len(),
+        3,
+        "once the store answers, the list holds the items it was given"
+    );
+}
+
 /// A list whose rows each read who made them, as a conversation's do.
 const LINES: &str = r#"app so.tilo.lines "Lines"
 type Line {
