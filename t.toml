@@ -1087,6 +1087,8 @@ heavy = true
 # measures the compiler's leftovers, not the host's, so the test is ignored in the suites.
 [[check]]
 name = "member-write-cost"
+on = ["dispatch", "idle", "stable"]
+requires = ["arch=any"]
 run = "cargo test --locked --profile fast -p tilo-workspace-service --features device-keys,test-support --lib -- --ignored --exact --nocapture workspaces::tests::write_cost::a_member_write_costs_the_same_at_four_thousand_as_at_five_hundred\n"
 timeout_secs = 1800
 needs = ["font-seed", "test-assets"]
@@ -1099,6 +1101,8 @@ heavy = true
 # leftovers, not the device's, so the test is ignored in the suites.
 [[check]]
 name = "client-write-cost"
+on = ["dispatch", "idle", "stable"]
+requires = ["arch=any"]
 run = "cargo test --locked --profile fast -p tilo-peer-state --lib -- --ignored --exact --nocapture owner::tests::sealed_history::a_clients_write_costs_the_same_at_a_long_history_as_at_a_short\n"
 timeout_secs = 1800
 needs = ["font-seed", "test-assets"]
@@ -1113,6 +1117,8 @@ heavy = true
 # ordinary change's, and a job that reads this number runs it when t has the node to itself.
 [[check]]
 name = "contact-import-cost"
+on = ["dispatch", "idle", "stable"]
+requires = ["arch=any"]
 run = "cargo test --locked --profile fast -p tilolang-tilo --lib -- --ignored --exact --nocapture import_cost::a_card_costs_the_same_at_twenty_thousand_as_at_one_thousand\n"
 timeout_secs = 1800
 heavy = true
@@ -1272,6 +1278,8 @@ arch = ["x86_64", "aarch64"]
 # for it the way a workspace-wide build unifies features. `tilo-app` with every feature off is the
 # app layer's own floor.
 name = "portable"
+on = ["dispatch", "idle", "stable"]
+requires = ["arch=any"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 run = "for feature in '' $(python3 -c 'import tomllib; print(*tomllib.load(open(\"crates/ui/ui-base/Cargo.toml\", \"rb\"))[\"features\"])'); do\n  cargo check --locked -p tilo-ui-base --no-default-features --features \"$feature\" --lib || failed=\"$failed ${feature:-none}\"\ndone\ntest -z \"$failed\" || { echo \"tilo-ui-base does not build with only:$failed\" >&2; exit 1; }\ncargo check --locked -p tilo-ui --lib\ncargo check --locked -p tilo-ui --no-default-features --lib\ncargo check --locked --target wasm32-unknown-unknown -p tilo-ui --no-default-features --lib\ncargo check --locked -p tilo-app --no-default-features --lib\n"
 heavy = true
@@ -7663,11 +7671,11 @@ default = false
 
 [[check]]
 name = "os-compile-x86_64"
-# On main's board: a break only the OS compile catches shows in the commit that made it, not
-# an hour later in the image or installer run. Keyed by what it reads, so a commit that touches
-# none of it is answered from the cache.
+# On main's idle/stable board (bisected to the breaking commit when it fails) and whenever an
+# image or installer check needs it, rather than on every push to main.
 # Pinned: the build image comes by digest, the crates by Cargo.lock, and the font catalog's faces
 # from tilo's package store by the SHA-256 the catalog pins (tools/font-catalog.py).
+on = ["dispatch", "idle", "stable"]
 egress = { to = ["registry.tilo.so:443", "code.tilo.so:443", "tilo-oci-registry-125650147312-us-west-2.s3.us-west-2.amazonaws.com:443"], pinned = true }
 run = "bash os/image/compile.sh /target/os/x86_64/compiled"
 needs = ["test-assets"]
