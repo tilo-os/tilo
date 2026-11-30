@@ -34,15 +34,15 @@ fn a_banners_dismiss_takes_the_card_away_and_keeps_the_notice() {
     crate::common::until(&mut session, "the card leaves", |session| {
         session.shell_text_bounds("Backup finished").is_none()
     });
-    let log = session.notifications();
-    let log = log.log();
-    assert!(
-        log.active().is_empty(),
-        "the card is gone from the stack: {:?}",
-        log.active()
-    );
-    let kept = log
-        .history_entry(id)
-        .unwrap_or_else(|| panic!("the notice waits in the centre: {:?}", log.history()));
-    assert_eq!(kept.title, "Backup finished", "the same notice, kept");
+    // The card leaves the screen at once; the session takes the press on its next turn, and the
+    // centre is where the card goes: off the stack, kept.
+    let kept = crate::common::wait_for(&mut session, "the centre to keep the notice", |session| {
+        let notifications = session.notifications();
+        let log = notifications.log();
+        if !log.active().is_empty() {
+            return None;
+        }
+        log.history_entry(id).map(|kept| kept.title.clone())
+    });
+    assert_eq!(kept, "Backup finished", "the same notice, kept");
 }
