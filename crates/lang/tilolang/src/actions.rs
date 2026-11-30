@@ -149,7 +149,10 @@ fn call_action() -> ActionMeta {
             },
         ],
         result: Some("tilo.invocations.Invocation".to_string()),
-        class: EffectClass::Outside,
+        // A call is a read of the action it names: what it changes is the called action's own
+        // change, decided where that action runs. Classed outside, every call asked the person
+        // first, a read of another provider's state included.
+        class: EffectClass::Read,
         leaves: false,
         reaches: Vec::new(),
         label: "Call an action".to_string(),
@@ -380,6 +383,11 @@ mod tests {
             call.result.as_deref(),
             Some("tilo.invocations.Invocation"),
             "the answer is the workspace's invocation record"
+        );
+        assert_eq!(
+            call.class,
+            EffectClass::Read,
+            "a call reads the action it names; what that action changes is decided where it runs"
         );
     }
 }
