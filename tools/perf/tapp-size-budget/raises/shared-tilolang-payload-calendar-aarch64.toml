@@ -1,0 +1,5 @@
+reason = "No calendar source changed; the bytes are the shared payload every tilolang tapp carries — the std views it compiles against (the wide document page that keeps a phone page's gutter) and the tilolang runtime package. Calendar was measured at 3,172,864 bytes on aarch64, 27,136 over its 3,145,728-byte budget; the app-sizes run r2c4db508b6 measured it. x86_64 stays within its budget."
+run = "r2c4db508b6"
+
+[apps."so.tilo.calendar"]
+aarch64 = 65536
