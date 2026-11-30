@@ -383,7 +383,7 @@ fn compiled_key(packages: &[(&str, &str)]) -> String {
     program.hash(&mut hasher);
     compiled.len().hash(&mut hasher);
     compiled.modified().ok().hash(&mut hasher);
-    "compiled-set-v1".hash(&mut hasher);
+    "compiled-set-v2".hash(&mut hasher);
     for (source, ids) in packages {
         source.hash(&mut hasher);
         ids.hash(&mut hasher);
@@ -408,11 +408,53 @@ fn compile_packages(packages: &[(&str, &str)]) -> Vec<tilolang::Compiled> {
     compiled
 }
 
+/// A package's metadata as the cache writes it: the metadata section leaves the words a build
+/// reads and the actions a view reaches out, so they travel beside it as JSON fields the metadata
+/// itself declares neither, and are put back on the way in.
+fn meta_json(meta: &tilolang::PackageMeta) -> Vec<u8> {
+    let mut value = serde_json::to_value(meta).expect("a package's metadata writes");
+    if let Some(fields) = value.as_object_mut() {
+        fields.insert(
+            "words".to_owned(),
+            serde_json::to_value(&meta.words).expect("a package's words write"),
+        );
+        let reaches: Vec<&Vec<tilolang::meta::Reach>> =
+            meta.views.iter().map(|view| &view.reaches).collect();
+        fields.insert(
+            "reaches".to_owned(),
+            serde_json::to_value(reaches).expect("a view's actions write"),
+        );
+    }
+    serde_json::to_vec(&value).expect("a package's metadata writes")
+}
+
+/// [`meta_json`] read back: the metadata, with the words and each view's reached actions the
+/// metadata section left out restored.
+fn meta_from_json(bytes: &[u8]) -> Option<tilolang::PackageMeta> {
+    let value: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    let words = value
+        .get("words")
+        .and_then(|words| serde_json::from_value(words.clone()).ok())
+        .unwrap_or_default();
+    let reaches: Vec<Vec<tilolang::meta::Reach>> = value
+        .get("reaches")
+        .and_then(|reached| serde_json::from_value(reached.clone()).ok())
+        .unwrap_or_default();
+    let mut meta: tilolang::PackageMeta = serde_json::from_value(value).ok()?;
+    meta.words = words;
+    if reaches.len() == meta.views.len() {
+        for (view, reached) in meta.views.iter_mut().zip(reaches) {
+            view.reaches = reached;
+        }
+    }
+    Some(meta)
+}
+
 /// Write `compiled` to `file`: each package's module, its metadata as JSON, and its ids lock.
 fn write_compiled(file: &Path, compiled: &[tilolang::Compiled]) {
     let mut bytes = Vec::new();
     for package in compiled {
-        let meta = serde_json::to_vec(&package.meta).expect("a package's metadata writes");
+        let meta = meta_json(&package.meta);
         for part in [&package.wasm, &meta, package.ids.to_text().as_bytes()] {
             bytes.extend_from_slice(
                 &u64::try_from(part.len())
@@ -439,7 +481,7 @@ fn read_compiled(file: &Path, count: usize) -> Option<Vec<tilolang::Compiled>> {
         let ids = take(&bytes, &mut at)?;
         compiled.push(tilolang::Compiled {
             wasm: wasm.to_vec(),
-            meta: serde_json::from_slice(meta).ok()?,
+            meta: meta_from_json(meta)?,
             ids: tilolang::IdsLock::parse(std::str::from_utf8(ids).ok()?).ok()?,
         });
     }
