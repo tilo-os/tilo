@@ -36,7 +36,7 @@ view pad_map_card() {
 view pad_drawn(p: device.PadMap) {
     stack(gap: .related, align: .center) {
         pad_edge_row(p.top)
-        row(gap: .section, align: .center) {
+        row(gap: .section, align: .center, wrap: true) {
             pad_edge_column(p.left)
             ui.Drawing(
                 [

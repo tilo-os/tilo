@@ -23,9 +23,11 @@ pub const JUMPS: usize = 2;
 /// rows place the same way back with this, so the pill stands in one place wherever it is drawn.
 #[must_use]
 pub fn pill_rect(area: Rect, gutter: f64, width: f64, height: f64) -> Rect {
-    let width = width.min(area.width());
+    // The pill floats over the rows it covers, so it keeps the width its words need even where
+    // that is wider than the list: it carries a surface of its own rather than cutting what it
+    // says to fit. Its trailing edge stays the gutter in from the list's.
     Rect::new(
-        (area.x1 - gutter - width).max(area.x0),
+        area.x1 - gutter - width,
         (area.y1 - gutter / 2.0 - height).max(area.y0),
         (area.x1 - gutter).max(area.x0),
         (area.y1 - gutter / 2.0).max(area.y0),

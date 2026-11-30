@@ -171,7 +171,11 @@ view strips_view(a: Layout, lists: Bool) {
         }
     } else if let workspace = shown_workspace(a) {
         if workspace_holds_nothing(a, workspace.key) {
-            start_cards()
+            // The page stands as tall as what it holds, so the shell's own scroll moves it down
+            // to the way in at its foot.
+            scroll(axis: .both) {
+                start_cards()
+            }
         } else {
             scroll(axis: .both) {
                 // The room the person sees is this view's, not the scrolled content's: `space`

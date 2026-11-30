@@ -339,10 +339,12 @@ fn unit(words: &[&str], at: usize) -> bool {
             .all(|c| c.is_ascii_digit() || c == '.' || c == ',')
 }
 
+/// Whether `word` is the one-letter name of a binding. A binding is written in lowercase, so a
+/// capital letter standing on its own is a name: a device's model (`Intuos Pro M`), an axis
+/// (`X`), a glyph.
 fn one_letter(word: &str) -> bool {
     let mut chars = word.chars();
-    matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphabetic())
-        && !matches!(word, "a" | "A" | "I")
+    matches!((chars.next(), chars.next()), (Some(c), None) if c.is_lowercase()) && word != "a"
 }
 
 /// The views of `meta` whose name reads as code, each with the words it is called by. A part the
@@ -642,7 +644,16 @@ mod tests {
             ] {
                 assert!(reads_as_code(words).is_some(), "{words}");
             }
-            for words in ["Note editor", "Save draft", "X", "A note", "I pinned this"] {
+            for words in [
+                "Note editor",
+                "Save draft",
+                "X",
+                "A note",
+                "I pinned this",
+                "Share a window",
+                // A model's name is words, however its maker spelt its last letter.
+                "Intuos Pro M",
+            ] {
                 assert!(reads_as_code(words).is_none(), "{words}");
                 assert!(views_named_as_code(&alone(words)).is_empty(), "{words}");
             }

@@ -1482,6 +1482,9 @@ view wave_notice() {
 /// clears it when its moment is over.
 view arrival_notice() {
     let board = device.people
+    // A narrow bar gives the news the room the clock had: there it says the person's name
+    // alone, with the whole sentence as what a reader hears beside it.
+    let terse = space.width < 26.0
     if board.arrived_seen != "" {
         ui.Button(board.arrived_seen, icon: .eye, size: .small, role: .plain, live: .polite) {
             on press: device.show_person(device.people, person: "self")
@@ -1500,12 +1503,14 @@ view arrival_notice() {
         // Whoever nobody named reads as "Someone" here, as a roster row names them: their face is
         // still theirs, found by the person they are and not by the name they arrived with.
         let arriving = board.arrived_keys.first() ?? ""
+        let shown = if terse { short } else { label }
+        let said = if terse { label } else { "" }
         if let face = face_arriving(board, arriving) {
-            ui.Chip(label, faces: [face], tone: .success, live: .polite) {
+            ui.Chip(shown, faces: [face], tone: .success, live: .polite, description: said) {
                 on press: device.show(device.people)
             }
         } else {
-            ui.Chip(label, icon: .users, tone: .success, live: .polite) {
+            ui.Chip(shown, icon: .users, tone: .success, live: .polite, description: said) {
                 on press: device.show(device.people)
             }
         }

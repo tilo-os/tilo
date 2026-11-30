@@ -242,6 +242,10 @@ pub struct FloatingPanel {
     resize: Option<(f64, f64)>,
     /// Its width changed under a drag and its layout must be solved again.
     width_changed: bool,
+    /// The tallest its body's scroll view has been capped at, in logical pixels: the room it is
+    /// given less the header, the footer and the body's inset. A body that outgrows the room
+    /// scrolls inside it, and one that fits keeps its own height.
+    body_cap: f32,
     /// Where its layout put it: held by the person, it stands under the pointer instead, and
     /// springs back here when the drag is called off.
     laid: Rect,
@@ -288,6 +292,28 @@ fn room_of(taffy: &TaffyTree<()>, node: NodeId, origin: Point) -> Option<Rect> {
             f64::from(container.size.height),
         ),
     ))
+}
+
+/// The room a panel that hugs its content may take, in logical pixels: the height of the first box
+/// that holds it at a height of its own, less its padding. A box that hugs what it holds (a column
+/// of banners, a panel's own wrapper) keeps climbing to the box over it, so the ceiling is the band
+/// a page is read in and never the page the panel itself makes.
+fn room_height(taffy: &TaffyTree<()>, node: NodeId) -> Option<f32> {
+    let mut current = taffy.parent(node)?;
+    loop {
+        let held = taffy.layout(current).ok()?;
+        // A box that sizes itself to what it holds offers a panel no ceiling: the room is the
+        // first box over it whose height comes from somewhere else, or the window itself.
+        let given = taffy.style(current).is_ok_and(|style| {
+            style.size.height != taffy::Dimension::auto()
+                || style.flex_grow > 0.0
+                || matches!(style.align_self, Some(taffy::AlignSelf::Stretch))
+        });
+        if given || taffy.parent(current).is_none() {
+            return Some((held.size.height - held.padding.top - held.padding.bottom).max(0.0));
+        }
+        current = taffy.parent(current)?;
+    }
 }
 
 /// The narrowest and widest a person can draw a panel: room for a line of words, and no wider
@@ -362,6 +388,7 @@ impl FloatingPanel {
             resized: None,
             resize: None,
             width_changed: false,
+            body_cap: f32::INFINITY,
             laid: Rect::ZERO,
             edge: None,
             docked: None,
@@ -1004,6 +1031,29 @@ impl Widget for FloatingPanel {
             let node = header.build_layout(taffy, theme, node_map);
             children.push(wrap(taffy, node, slot, 0.0));
         }
+        // A body that outgrows the room scrolls inside it, as one that fills the room does: the
+        // page stands as tall as what it holds up to the room, never past it. Its scroll view
+        // hugs its content until the room caps it (`adjust_layout_style`), so a short page keeps
+        // a short panel.
+        if !self.fill_height
+            && self
+                .body
+                .as_any()
+                .is_none_or(|any| any.downcast_ref::<crate::widget::Scrollable>().is_none())
+        {
+            let body = std::mem::replace(
+                &mut self.body,
+                Box::new(tilo_ui_base::widget::Spacer::token(
+                    tilo_ui_base::tokens::SpacingStep::S0,
+                )),
+            );
+            self.body = Box::new(
+                crate::widget::Scrollable::new_vertical()
+                    .with_content_min_viewport_height()
+                    .with_edge_fade()
+                    .with_child(body),
+            );
+        }
         let body = self.body.build_layout(taffy, theme, node_map);
         children.push(wrap(
             taffy,
@@ -1089,6 +1139,62 @@ impl Widget for FloatingPanel {
             None => style,
         };
         taffy.widget_node(style, &children, node_map, self)
+    }
+
+    fn adjust_layout_style(
+        &mut self,
+        taffy: &mut TaffyTree<()>,
+        node: NodeId,
+        _text: &mut tilo_ui_base::TextRenderer,
+    ) -> bool {
+        // A panel that fills the room takes it; one that hugs its content keeps the room it is
+        // given as a ceiling, so a page that outgrows the band scrolls its body rather than
+        // standing past what holds it.
+        if self.fill_height || self.fit.is_some() {
+            return false;
+        }
+        let Some(room) = room_height(taffy, node) else {
+            return false;
+        };
+        let Ok(wrappers) = taffy.children(node) else {
+            return false;
+        };
+        let body_index = usize::from(self.header.is_some());
+        let Some(&body_wrapper) = wrappers.get(body_index) else {
+            return false;
+        };
+        let mut fixed = 0.0_f32;
+        for (index, wrapper) in wrappers.iter().enumerate() {
+            if index == body_index {
+                continue;
+            }
+            if let Ok(held) = taffy.layout(*wrapper) {
+                fixed += held.size.height;
+            }
+        }
+        // The same inset `build_layout` gives the body's wrapper: it is the wrapper's own padding.
+        let inset = taffy
+            .layout(body_wrapper)
+            .map_or(0.0, |held| held.padding.top + held.padding.bottom);
+        let margin = if self.edge.is_some() {
+            2.0 * tilo_ui_base::num::f32_of_f64(tilo_ui_controls::edge_slots::MARGIN)
+        } else {
+            0.0
+        };
+        let cap = (room - fixed - inset - margin).max(0.0);
+        let Some(scroll) = self
+            .body
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<crate::widget::Scrollable>())
+        else {
+            return false;
+        };
+        if (self.body_cap - cap).abs() <= 0.5 {
+            return false;
+        }
+        self.body_cap = cap;
+        scroll.set_max_height(cap);
+        true
     }
 
     fn apply_layout(&mut self, taffy: &TaffyTree<()>, node: NodeId, origin: Point) {
@@ -1350,7 +1456,9 @@ impl Widget for FloatingPanel {
     }
 
     fn get_rect(&self) -> Rect {
-        self.rect
+        // A panel that is not up is no surface of the window: it keeps its place for when it
+        // comes back, but nothing of it stands on the page.
+        if self.shown { self.rect } else { Rect::ZERO }
     }
 
     fn cursor_shape(&self, point: Point) -> Option<winit::window::CursorIcon> {

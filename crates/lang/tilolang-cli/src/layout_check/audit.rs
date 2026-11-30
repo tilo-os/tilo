@@ -300,7 +300,9 @@ fn pane_sized(pane: Rect, window: Rect) -> bool {
 /// Whether a widget hangs part of itself outside the column it is in by design: a document's block
 /// editor hangs its handle gutter in the margin, so its text lines up with the title above it.
 fn hangs(widget: &str) -> bool {
-    matches!(widget, "BlockEditor")
+    // A stage's places stand in the page's own coordinates, and an editor's blocks in its
+    // document's: each draws them through its own scale, so none of their boxes is the window's.
+    matches!(widget, "BlockEditor" | "Stage")
 }
 
 /// Whether a widget floats over the content it belongs to, shown only on hover or focus (a row's
@@ -680,6 +682,10 @@ struct Walk<'a> {
     group_headings: Vec<GroupHeading>,
     heading: Option<String>,
     days: Vec<String>,
+    /// Inside a widget that places what it holds in coordinates of its own (a stage's page, a
+    /// block editor's document): its boxes are not the window's, so no edge, target or box of
+    /// them is read against the window.
+    placed: bool,
     out: &'a mut Vec<Problem>,
 }
 
@@ -745,6 +751,7 @@ pub fn inspect(
         group_headings: Vec::new(),
         heading: None,
         days: day_words(),
+        placed: false,
         out: &mut out,
     };
     walk.node(
@@ -1063,7 +1070,7 @@ impl Walk<'_> {
         above: &str,
     ) {
         let own = rect(node.rect);
-        let geometric = has_area(own);
+        let geometric = has_area(own) && !self.placed;
         let scrolls = scrolls(node);
         let scrolling = scrolls.down || scrolls.across;
         // The box a scroll view holds its content in is that view, not a container of its own: what
@@ -1136,6 +1143,8 @@ impl Walk<'_> {
             self.navigation(node, keys, own.intersect(inner_clip));
         }
         self.page_checks(node, keys);
+        let outer_placed = self.placed;
+        self.placed = outer_placed || hangs(&node.widget);
         self.walk_children(
             node,
             keys,
@@ -1144,6 +1153,7 @@ impl Walk<'_> {
             inner_scroller,
             scrolling,
         );
+        self.placed = outer_placed;
         self.holds = outer;
         self.page = under_page;
         self.heading = was_heading;

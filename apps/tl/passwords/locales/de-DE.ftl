@@ -139,20 +139,15 @@ d-vlz4ie4r = Adresse
 d-5p7rahwe = Art
     .doc = Welche Art Geheimnis ein Eintrag ist: wofür er ist, was seine Felder und ihre Wörter bestimmt.
 
-d-qjsinpt7 = Eine Anmeldung: ein Benutzername und ein Passwort für eine Seite
-    .doc = Eine Anmeldung: ein Benutzername und ein Passwort für eine Seite.
+d-qjsinpt7 = Anmeldung
 
-d-gajmqxvy = Ein Schlüssel, den eine API annimmt
-    .doc = Ein Schlüssel, den eine API annimmt.
+d-gajmqxvy = API-Schlüssel
 
-d-kjshvwsh = Eine als Geheimnis aufbewahrte Notiz ohne Adresse
-    .doc = Eine als Geheimnis aufbewahrte Notiz ohne Adresse.
+d-kjshvwsh = Geheime Notiz
 
-d-rq6bb2yq = Das Passwort eines WLANs
-    .doc = Das Passwort eines WLANs.
+d-rq6bb2yq = WLAN-Netzwerk
 
-d-lngptrz6 = Jedes andere Geheimnis: ein Lizenzschlüssel, ein Wiederherstellungsschlüssel
-    .doc = Jedes andere Geheimnis: ein Lizenzschlüssel, ein Wiederherstellungsschlüssel.
+d-lngptrz6 = Geheimnis
 
 d-734is3qi = Neuer Eintrag
     .doc = Legt eine Anmeldung an: einen Eintrag im Tresor, benannt nach dem zuerst Getippten, mit einem starken Passwort, das dort gezogen wird, wo der Tresor ist, und das niemand tippt oder sieht.
@@ -400,7 +395,6 @@ d-tlswgjux = Eintragsfenster
     .w-this-item-is-no-longer-in = Dieser Eintrag ist nicht mehr im Tresor
 
 d-p4ndizd3 = Prüfseite
-    .w-password-review = Passwortprüfung
     .w-reused = Wiederverwendet
     .w-weak = Schwach
     .w-not-changed-in-a-year = Seit einem Jahr unverändert
@@ -482,7 +476,6 @@ d-zrnetcoa = Tresor abgleichen
     .doc = Bringt den Tresor und seine Einträge zusammen: ein Eintrag des Tresors, der nicht aufgeführt ist (das Passwort eines Mailkontos, das Token eines Connectors, einer, den ein anderes Gerät hinzufügte), bekommt einen Datensatz, was der Tresor über jeden aufgeführten sagt, erreicht dessen Datensatz, einer, den der Tresor nicht mehr behält, verlässt die Liste, und was ein älteres Passwörter in seinen eigenen Datensätzen hielt, zieht in den Tresor und verlässt den Datensatz.
 
 d-5dzk2p5g = Import und Export
-    .w-import-and-export = Import und Export
     .w-encrypted-backup = Verschlüsseltes Backup
     .w-a-backup-keeps-every-item-note = Ein Backup behält jeden Eintrag, jede Notiz und jedes Feld, verschlüsselt mit einem Passwort, das du auf der Karte des Systems tippst: mindestens 12 Zeichen, zweimal getippt.
     .w-back-up-vault = Tresor sichern…

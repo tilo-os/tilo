@@ -657,7 +657,7 @@ view surface() {
     } else {
         stack(fill, padding: if space.compact { .section } else { .none }) {
             if device.overlays.here == "overview" {
-                overview(fill)
+                overview()
             } else if device.overlays.here == "switcher" {
                 switcher(fill)
             } else if device.overlays.here == "launcher" {
@@ -667,7 +667,7 @@ view surface() {
             } else if device.overlays.here == "quick-settings" {
                 quick_settings(fill)
             } else if device.overlays.here == "workspaces" {
-                workspaces(fill)
+                workspaces()
             } else if device.overlays.here == "history" {
                 history(fill)
             }

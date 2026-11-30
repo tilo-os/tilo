@@ -42,6 +42,7 @@ pub fn text_on_text(
         grounds: Vec::new(),
         keys: Vec::new(),
         next: 0,
+        placed: false,
         out: &mut found,
     };
     walk.node(root, window);
@@ -132,6 +133,9 @@ struct Collecting<'a> {
     grounds: Vec<(usize, Rect)>,
     keys: Vec<String>,
     next: usize,
+    /// Inside a widget whose children stand in coordinates of their own (a stage's page): their
+    /// words are drawn through its scale, so they are not read against the window's.
+    placed: bool,
     out: &'a mut Vec<Word>,
 }
 
@@ -142,7 +146,7 @@ impl Collecting<'_> {
     fn node(&mut self, node: &InspectionNode, clip: Rect) {
         // What floats on the pointer (a row's hover toolbar) is shown for the moment a person is on
         // it, and leaves the geometry it stands for alone.
-        if floats(&node.widget) {
+        if floats(&node.widget) || self.placed {
             return;
         }
         // A menu, a tooltip or a popover stands against the
@@ -204,9 +208,12 @@ impl Collecting<'_> {
             if let Some(here) = here {
                 self.grounds.push(here);
             }
+            let outer_placed = self.placed;
+            self.placed = super::hangs(&node.widget);
             for child in &node.children {
                 self.node(child, inner);
             }
+            self.placed = outer_placed;
             if here.is_some() {
                 self.grounds.pop();
             }

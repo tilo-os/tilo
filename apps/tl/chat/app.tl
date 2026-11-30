@@ -2328,7 +2328,7 @@ view channel(c: TextChannel) {
             // pins stand on, and setting it aside. A press that needs words opens the form that
             // asks for them. What the channel is about stands beside them, so everyone reading
             // it sees the topic without opening the menu that set it.
-            row(distribute: .end, gap: .related, align: .center) {
+            row(distribute: .end, gap: .related, align: .center, wrap: true) {
                 if c.topic != "" {
                     text(c.topic, role: .caption, secondary: true, fill: 1.0, truncate)
                 }

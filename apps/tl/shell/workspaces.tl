@@ -24,15 +24,33 @@ view workspaces() {
                     workspace_card(w)
                 }
             }
-            row(gap: .related, align: .end, wrap: true) {
-                ui.TextInput(bind: name, placeholder: "Name a new workspace", fill) {
-                    on submit: session.new_workspace(name: name).then(set(name, ""))
+            // A phone's column is too narrow for the field and both ways on one line: the field
+            // takes a line of its own above them.
+            if space.compact {
+                stack(gap: .related) {
+                    ui.TextInput(bind: name, placeholder: "Name a new workspace", fill) {
+                        on submit: session.new_workspace(name: name).then(set(name, ""))
+                    }
+                    row(gap: .related, align: .end, wrap: true) {
+                        ui.Button("Create", icon: .plus, role: .primary) {
+                            on press: session.new_workspace(name: name)
+                        }
+                        ui.Button("Join a workspace", icon: .users) {
+                            on press: session.join_workspace()
+                        }
+                    }
                 }
-                ui.Button("Create", icon: .plus, role: .primary) {
-                    on press: session.new_workspace(name: name)
-                }
-                ui.Button("Join a workspace", icon: .users) {
-                    on press: session.join_workspace()
+            } else {
+                row(gap: .related, align: .end, wrap: true) {
+                    ui.TextInput(bind: name, placeholder: "Name a new workspace", fill) {
+                        on submit: session.new_workspace(name: name).then(set(name, ""))
+                    }
+                    ui.Button("Create", icon: .plus, role: .primary) {
+                        on press: session.new_workspace(name: name)
+                    }
+                    ui.Button("Join a workspace", icon: .users) {
+                        on press: session.join_workspace()
+                    }
                 }
             }
             your_tilo()

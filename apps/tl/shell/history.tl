@@ -30,24 +30,28 @@ view history() {
                 }
             }
             body: {
-                if shown.is_empty() {
-                    ui.EmptyState(
-                        "Nothing opened lately",
-                        message: "What you open shows up here",
-                        icon: .history,
-                    )
-                } else if package != "" or kind != "" {
-                    scroll {
-                        for r in shown {
-                            recent_row(r)
+                // One scroll for what the list shows: the panel keeps the band's room, and the
+                // body scrolls what does not fit rather than standing past it.
+                scroll {
+                    if shown.is_empty() {
+                        ui.EmptyState(
+                            "Nothing opened lately",
+                            message: "What you open shows up here",
+                            icon: .history,
+                        )
+                    } else if package != "" or kind != "" {
+                        stack(gap: .related) {
+                            for r in shown {
+                                recent_row(r)
+                            }
                         }
-                    }
-                } else {
-                    scroll {
-                        for a in apps_of(shown) {
-                            ui.Section(a) {
-                                for r in shown.filter(r -> r.app_title == a) {
-                                    recent_row(r)
+                    } else {
+                        stack(gap: .related) {
+                            for a in apps_of(shown) {
+                                ui.Section(a) {
+                                    for r in shown.filter(r -> r.app_title == a) {
+                                        recent_row(r)
+                                    }
                                 }
                             }
                         }

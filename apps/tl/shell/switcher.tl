@@ -124,7 +124,9 @@ view window_card(w: device.Window, at: Int, compact: Bool) {
                 // The picture keeps its own slot; the names stand right after it, in the room
                 // the slot leaves.
                 window_face(w, compact, fill: 0)
-                window_names(w)
+                // The names take the room beside the picture, so a title too long for it is
+                // elided there rather than widening the card past its slot.
+                window_names(w, fill)
             }
         } else {
             stack(gap: .tight) {
@@ -156,7 +158,7 @@ view window_names(w: device.Window) {
 /// app's glyph. A window that may not be pictured (its app holds secrets) shows the glyph alone,
 /// marked as withheld. `compact` is the room the cards stand in, as `window_card` says.
 view window_face(w: device.Window, compact: Bool) {
-    layers(min: if compact { 4rem } else { 11rem }, aspect: window_aspect(w)) {
+    layers(fill, min: if compact { 4rem } else { 11rem }, aspect: window_aspect(w)) {
         window_picture(w)
     }
 }

@@ -261,38 +261,40 @@ view live_cards(compact: Bool) {
         } else {
             let corner = shell.cards_corner
             let top = corner == .top_leading or corner == .top_trailing
+            let docked = cards.filter(r -> r.x == .none)
+            let moved = cards.filter(r -> r.x != .none)
             layers(fill) {
                 // A docked card stands in the column at the chosen corner of the band under the
                 // bar.
-                stack(
-                    at: if corner == .top_leading {
-                        .top_leading
-                    } else if corner == .top_trailing {
-                        .top_trailing
-                    } else if corner == .bottom_leading {
-                        .bottom_leading
-                    } else { .bottom_trailing },
-                    fill,
-                    padding: .group,
-                    gap: .related,
-                    align: if corner == .top_leading or corner == .bottom_leading {
-                        .start
-                    } else { .end },
-                    motion: .standard,
-                ) {
-                    for r in cards
-                        .filter(r -> r.x == .none)
-                        .sort_by(
-                            r -> if top { r.place } else { 0 - r.place },
-                        ) {
-                        live_card(r, compact)
+                if not docked.is_empty() {
+                    stack(
+                        at: if corner == .top_leading {
+                            .top_leading
+                        } else if corner == .top_trailing {
+                            .top_trailing
+                        } else if corner == .bottom_leading {
+                            .bottom_leading
+                        } else { .bottom_trailing },
+                        fill,
+                        padding: .group,
+                        gap: .related,
+                        align: if corner == .top_leading or corner == .bottom_leading {
+                            .start
+                        } else { .end },
+                        motion: .standard,
+                    ) {
+                        for r in docked.sort_by(r -> if top { r.place } else { 0 - r.place }) {
+                            live_card(r, compact)
+                        }
                     }
                 }
                 // A card the person moved stands where they left it, in the whole band: the room
                 // it is dragged in.
-                stack(fill, padding: .group) {
-                    for r in cards.filter(r -> r.x != .none) {
-                        live_card(r, compact)
+                if not moved.is_empty() {
+                    stack(fill, padding: .group) {
+                        for r in moved {
+                            live_card(r, compact)
+                        }
                     }
                 }
             }

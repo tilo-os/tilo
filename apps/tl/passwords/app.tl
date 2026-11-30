@@ -23,15 +23,15 @@ op "vault-device-remove"
 /// What kind of secret an item is: what it is for, which sets the fields it has and the words
 /// that name them.
 enum Kind {
-    /// A login: a username and a password for a site.
+    /// Login
     login (icon: .globe)
-    /// A key an API takes.
+    /// API key
     api_key (icon: .code)
-    /// A note kept as a secret, with no address.
+    /// Secure note
     note (icon: .file_text)
-    /// The password of a Wi-Fi network.
+    /// Wi-Fi network
     wifi (icon: .wifi)
-    /// Any other secret: a licence code, a recovery key.
+    /// Secret
     secret (icon: .shield)
 }
 
@@ -1236,7 +1236,9 @@ view vault_window(v: Vault) {
                 transfer_page(v)
             } else if let item = opened {
                 if item.entry != "" {
-                    item_page(v, item, showing, shown, seen, ask_delete)
+                    ui.Scroll(fill_height: true) {
+                        item_page(v, item, showing, shown, seen, ask_delete)
+                    }
                 } else {
                     ui.EmptyState("This item is no longer in the vault", icon: .shield)
                 }
@@ -1562,7 +1564,6 @@ view review_page(v: Vault) {
     ui.Scroll(fill_height: true) {
         page {
             stack(gap: .group) {
-                text("Password review", role: .title)
                 if total > 0 {
                     ui.StatGroup {
                         ui.StatTile(
@@ -1625,7 +1626,6 @@ view transfer_page(v: Vault) {
     ui.Scroll(fill_height: true) {
         page {
             stack(gap: .group) {
-                text("Import and export", role: .title)
                 if v.notice != "" {
                     ui.Banner(v.notice, kind: .info)
                 }

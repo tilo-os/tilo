@@ -58,31 +58,36 @@ view notice_list() {
                 }
             }
             body: {
-                if let why = device.notifications.quiet {
-                    ui.Text(why, role: .caption, secondary: true)
-                }
-                if device.notifications.undo {
-                    undo_band()
-                }
-                asking_list()
-                if all.is_empty() {
-                    if asked_count() == 0 {
-                        ui.EmptyState("Nothing to catch up on", icon: .bell)
-                    }
-                } else {
-                    ui.TextInput(bind: query, placeholder: "Search notifications")
-                    if shown.is_empty() {
-                        ui.EmptyState(
-                            "Nothing matches that",
-                            message: "Clear the search to see every notice",
-                            icon: .search,
-                            inline: true,
-                        )
-                    }
-                    scroll {
-                        for g in groups_of(shown) {
-                            ui.DisclosureBand {
-                                notice_group(g, shown.filter(n -> n.from == g))
+                // The centre's own page: one scroll from what the person was told down to the
+                // last notice, so the panel keeps the room it is given rather than growing past
+                // the band with what has arrived.
+                scroll {
+                    stack(gap: .related) {
+                        if let why = device.notifications.quiet {
+                            ui.Text(why, role: .caption, secondary: true)
+                        }
+                        if device.notifications.undo {
+                            undo_band()
+                        }
+                        asking_list()
+                        if all.is_empty() {
+                            if asked_count() == 0 {
+                                ui.EmptyState("Nothing to catch up on", icon: .bell)
+                            }
+                        } else {
+                            ui.TextInput(bind: query, placeholder: "Search notifications")
+                            if shown.is_empty() {
+                                ui.EmptyState(
+                                    "Nothing matches that",
+                                    message: "Clear the search to see every notice",
+                                    icon: .search,
+                                    inline: true,
+                                )
+                            }
+                            for g in groups_of(shown) {
+                                ui.DisclosureBand {
+                                    notice_group(g, shown.filter(n -> n.from == g))
+                                }
                             }
                         }
                     }
@@ -230,7 +235,10 @@ view banner(roomy: Bool) {
     if (centre.quiet ?? "") == "" {
         let ids = standing_banners(centre)
         if not ids.is_empty() {
-            let shown = ids.take(3)
+            // A corner keeps three banners; a display too narrow for a corner (a phone, or a
+            // tablet at large text) takes one across it, where a stack of them would run past
+            // the band. The rest wait behind it, counted in the row that opens the centre.
+            let shown = ids.take(if roomy { 3 } else { 1 })
             let more = ids.len() - shown.len()
             stack(gap: .related) {
                 for id in shown {

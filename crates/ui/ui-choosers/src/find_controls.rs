@@ -411,7 +411,9 @@ impl FindControls {
         row = row.push(Box::new(
             Container::new()
                 .with_no_padding()
-                .with_width(FIELD_WIDTH)
+                // A bar's find reads well at this width, and a bar too narrow for it shrinks
+                // it rather than pushing what steps the find past the window's edge.
+                .with_max_width(FIELD_WIDTH)
                 .with_child(Box::new(field)),
         ));
         let count_label = Text::dynamic({
@@ -473,7 +475,7 @@ impl FindControls {
             row = row.push(Box::new(
                 Container::new()
                     .with_no_padding()
-                    .with_width(FIELD_WIDTH)
+                    .with_max_width(FIELD_WIDTH)
                     .with_child(Box::new(replacement)),
             ));
             let fired = props.replace.clone();

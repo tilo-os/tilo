@@ -2182,60 +2182,62 @@ view timeline_page(lib: Library, viewing: State<Text>, month: State<Text>, day: 
         p -> (month == "" or capture_month(p.captured_at) == month)
             and (day == "" or day_word(capture_day(p.captured_at)) == day),
     )
-    stack(gap: .section, fill) {
-        row(gap: .tight, align: .center, wrap: true) {
-            ui.MenuButton(if month == "" { "All months" } else { month }, icon: .calendar) {
-                ui.MenuItem("All months") {
-                    on choose: set(month, "").then(set(day, ""))
-                }
-                for m in months {
-                    ui.MenuItem(m) {
-                        on choose: set(month, m).then(set(day, ""))
+    ui.Scroll(fill_height: true) {
+        stack(gap: .section, fill) {
+            row(gap: .tight, align: .center, wrap: true) {
+                ui.MenuButton(if month == "" { "All months" } else { month }, icon: .calendar) {
+                    ui.MenuItem("All months") {
+                        on choose: set(month, "").then(set(day, ""))
+                    }
+                    for m in months {
+                        ui.MenuItem(m) {
+                            on choose: set(month, m).then(set(day, ""))
+                        }
                     }
                 }
-            }
-            if month != "" {
-                ui.MenuButton(if day == "" { "Every day" } else { day }, icon: .calendar) {
-                    ui.MenuItem("Every day") {
-                        on choose: set(day, "")
-                    }
-                    for d in days {
-                        ui.MenuItem(d) {
-                            on choose: set(day, d)
+                if month != "" {
+                    ui.MenuButton(if day == "" { "Every day" } else { day }, icon: .calendar) {
+                        ui.MenuItem("Every day") {
+                            on choose: set(day, "")
+                        }
+                        for d in days {
+                            ui.MenuItem(d) {
+                                on choose: set(day, d)
+                            }
                         }
                     }
                 }
             }
-        }
-        for d in opened.group(p -> capture_day(p.captured_at)).sort_by(g -> g.key, desc) {
-            stack(gap: .related) {
-                ui.Text(day_word(d.key), role: .subheading)
-                ui.MediaGrid(size: .small, fill) {
-                    for p in d.items {
-                        ui.MediaCard(
-                            p,
-                            title: p.name,
-                            picture: card_picture(p),
-                            meta: card_state(p),
-                        ) {
-                            on activate: set(viewing, p.id)
+            for d in opened.group(p -> capture_day(p.captured_at)).sort_by(g -> g.key, desc) {
+                stack(gap: .related) {
+                    ui.Text(day_word(d.key), role: .subheading)
+                    ui.MediaGrid(size: .small, fill) {
+                        for p in d.items {
+                            ui.MediaCard(
+                                p,
+                                title: p.name,
+                                picture: card_picture(p),
+                                meta: card_state(p),
+                            ) {
+                                on activate: set(viewing, p.id)
+                            }
                         }
                     }
                 }
             }
-        }
-        if not undated.is_empty() and month == "" and day == "" {
-            stack(gap: .related) {
-                ui.Text("No capture date", role: .subheading)
-                ui.MediaGrid(size: .small, fill) {
-                    for p in undated {
-                        ui.MediaCard(
-                            p,
-                            title: p.name,
-                            picture: card_picture(p),
-                            meta: card_state(p),
-                        ) {
-                            on activate: set(viewing, p.id)
+            if not undated.is_empty() and month == "" and day == "" {
+                stack(gap: .related) {
+                    ui.Text("No capture date", role: .subheading)
+                    ui.MediaGrid(size: .small, fill) {
+                        for p in undated {
+                            ui.MediaCard(
+                                p,
+                                title: p.name,
+                                picture: card_picture(p),
+                                meta: card_state(p),
+                            ) {
+                                on activate: set(viewing, p.id)
+                            }
                         }
                     }
                 }
@@ -2838,44 +2840,46 @@ view photo(p: Photo) {
     state zoom: Float = 1.0
     ui.NavShell(content_kind: .page, title: p.name) {
         content: {
-            stack(padding: .group, gap: .related, max: 72rem) {
-                row(gap: .related, align: .center, wrap: true) {
-                    ui.Button("Zoom out", icon: .minus, icon_only: true) {
-                        on press: set(zoom, (zoom - 0.25).max(1.0))
+            ui.Scroll(fill_height: true) {
+                stack(padding: .group, gap: .related, max: 72rem) {
+                    row(gap: .related, align: .center, wrap: true) {
+                        ui.Button("Zoom out", icon: .minus, icon_only: true) {
+                            on press: set(zoom, (zoom - 0.25).max(1.0))
+                        }
+                        ui.Button("Zoom in", icon: .plus, icon_only: true) {
+                            on press: set(zoom, (zoom + 0.25).min(4.0))
+                        }
+                        ui.Button("Actual size", icon: .maximize_2, icon_only: true) {
+                            on press: set(zoom, 1.0)
+                        }
                     }
-                    ui.Button("Zoom in", icon: .plus, icon_only: true) {
-                        on press: set(zoom, (zoom + 0.25).min(4.0))
+                    if p.picture_state == "waiting" {
+                        ui.EmptyState(
+                            "Waiting for the photo",
+                            message: "It is still arriving from another device.",
+                            icon: .cloud_download,
+                        )
+                    } else if p.picture_state == "unreadable" {
+                        ui.EmptyState(
+                            "Could not open this photo",
+                            message: "The file is not an image Photos can read.",
+                            icon: .circle_alert,
+                            error: true,
+                        )
+                    } else {
+                        ui.ImageViewer(shown_picture(p), alt: p.name, aspect: 1.5, zoom: zoom)
                     }
-                    ui.Button("Actual size", icon: .maximize_2, icon_only: true) {
-                        on press: set(zoom, 1.0)
+                    ui.Text(p.name, role: .title)
+                    if p.captured_at != "" {
+                        ui.Text(p.captured_at, role: .caption, secondary: true)
                     }
-                }
-                if p.picture_state == "waiting" {
-                    ui.EmptyState(
-                        "Waiting for the photo",
-                        message: "It is still arriving from another device.",
-                        icon: .cloud_download,
-                    )
-                } else if p.picture_state == "unreadable" {
-                    ui.EmptyState(
-                        "Could not open this photo",
-                        message: "The file is not an image Photos can read.",
-                        icon: .circle_alert,
-                        error: true,
-                    )
-                } else {
-                    ui.ImageViewer(shown_picture(p), alt: p.name, aspect: 1.5, zoom: zoom)
-                }
-                ui.Text(p.name, role: .title)
-                if p.captured_at != "" {
-                    ui.Text(p.captured_at, role: .caption, secondary: true)
-                }
-                row(gap: .related) {
-                    ui.Button(
-                        if p.favorite { "Remove from favorites" } else { "Favorite" },
-                        icon: .star,
-                    ) {
-                        on press: toggle_favorite(p)
+                    row(gap: .related) {
+                        ui.Button(
+                            if p.favorite { "Remove from favorites" } else { "Favorite" },
+                            icon: .star,
+                        ) {
+                            on press: toggle_favorite(p)
+                        }
                     }
                 }
             }

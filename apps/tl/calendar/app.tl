@@ -2815,8 +2815,10 @@ view window(c: Calendars) {
             if place == "accounts" {
                 // The accounts' own pane, scoped to the calendars they feed: the same one
                 // Settings shows, standing where a person adds or repairs a calendar account.
-                stack(padding: .group, gap: .related, fill: true) {
-                    settings.accounts_pane(kind: .some(.calendar))
+                ui.Scroll(fill_height: true) {
+                    stack(padding: .group, gap: .related, fill: true) {
+                        settings.accounts_pane(kind: .some(.calendar))
+                    }
                 }
             } else if place == "agenda" {
                 agenda(c, chosen, searched, hidden, place)
@@ -3067,7 +3069,7 @@ view timeline(
     let shown = between(c, chosen, first, last, hidden).filter(e -> named(e, searched))
     let repeats = repeating_in(c, chosen, hidden).filter(e -> named(e, searched))
     stack(gap: .group, fill: true) {
-        row(gap: .tight) {
+        row(gap: .tight, wrap: true) {
             if place == "day" {
                 ui.Button(
                     "",
