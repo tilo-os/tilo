@@ -11,6 +11,25 @@
 # VM, where the walk stages the mail provider's host names, trust bundles and
 # mail ports; the session and everything it starts are the account's
 # (scripts/headless-examples/real_apps.py, $TILO_SESSION_USER).
+# The machine's udev: a device's systemd records every block device's filesystem facts in
+# `/run/udev/data` as it appears, and `lsblk`, which the session reads the drives with, answers
+# from that record. A check's VM boots no udev, so the seat writes the same record from `blkid`:
+# a drive's name and size come from sysfs, but its filesystem, label and uuid come only from the
+# device itself, which the session's own account may not open. A record udev already wrote is
+# kept, so a machine that has one is not told otherwise.
+record_block_devices() {
+    command -v blkid >/dev/null || return 0
+    local sys node record
+    mkdir -p /run/udev/data
+    for sys in /sys/class/block/*; do
+        node=/dev/${sys##*/}
+        [[ -b $node ]] || continue
+        record=/run/udev/data/b$(<"$sys/dev")
+        [[ -e $record ]] && continue
+        { echo "I:1000000"; blkid -o udev "$node" 2>/dev/null | sed 's/^/E:/'; } >"$record"
+    done
+}
+
 seat_up() {
     [[ $(id -u) == 0 ]] || return 0
     walk_account=${TILO_SESSION_USER:-walker}
@@ -72,6 +91,7 @@ seat_up() {
     if [[ -x /usr/bin/fusermount3 ]] && [[ ! -u /usr/bin/fusermount3 ]]; then
         chmod u+s /usr/bin/fusermount3 2>/dev/null || true
     fi
+    record_block_devices
     # A mount a walk that ended badly left behind answers nothing, and the directory cannot be
     # mounted again until it is gone.
     if mountpoint -q /var/workspace 2>/dev/null; then
