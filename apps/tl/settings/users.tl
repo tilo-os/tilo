@@ -264,7 +264,9 @@ fn identity_protection_words(protection: Text) -> Text {
 }
 
 /// Asks the device's identity store which identities it keeps, and keeps its answer for the pane.
-/// The daemon holds the store: no window reads a key or signs with one.
+/// The daemon holds the store: no window reads a key or signs with one. The read is the person's
+/// own ask, never a clock's: another provider's action is one the person is asked to allow, so a
+/// trigger making it every few seconds would leave the window waiting on a yes nobody gave.
 action read_identities(s: Settings) (icon: .refresh, label: "Read your identities") {
     if let empty = empty_ask() {
         let answer = actions.call(address: "tilo.device/devices#identities", arguments: empty)
@@ -302,7 +304,3 @@ fn ask_identity(id: Text) -> Option<json.Value> {
         .err(why) => .none,
     }
 }
-
-/// The pane reads the identities while it is open, so a step taken here or on another device
-/// shows as it lands.
-trigger listing_identities(s: Settings) every 10s: read_identities(s)

@@ -137,7 +137,10 @@ view settings_window(s: Settings) {
                         on select: open_pane("shortcuts")
                     }
                     ui.NavItem("region", "Region and formats", icon: .globe) {
-                        on select: open_pane("region")
+                        // The page reads the languages the workspace offers when the person opens
+                        // it, never from a clock: the read is another provider's action, which the
+                        // person allows.
+                        on select: open_pane("region").then(read_language_offers())
                     }
                     ui.NavItem("spelling", "Spelling and text", icon: .spell_check) {
                         on select: open_pane("spelling")
@@ -165,7 +168,9 @@ view settings_window(s: Settings) {
                         on select: open_pane("billing")
                     }
                     ui.NavItem("users", "Users", icon: .user) {
-                        on select: open_pane("users")
+                        // The pane reads the identities when the person opens it, never from a
+                        // clock: the read is another provider's action, which the person allows.
+                        on select: open_pane("users").then(read_identities(s))
                     }
                     ui.NavItem("permissions", "Permissions", icon: .shield) {
                         on select: open_pane("permissions")

@@ -216,7 +216,9 @@ fn workspace_apps() -> Text {
 }
 
 /// Asks the workspace's registries what language packs they offer, and keeps the answer for the
-/// page. Nothing is asked while another page is in front.
+/// page. Nothing is asked while another page is in front, and the page asks it when the person
+/// opens it: the call is another provider's action, which the person allows, so a clock making it
+/// would leave the window waiting on a yes nobody gave.
 action read_language_offers() (icon: .refresh, label: "Read the languages your workspace offers") {
     let s = root Settings
     if s.pane == "region" and workspace_apps() != "" {
@@ -294,7 +296,3 @@ fn install_ask(
         .err(why) => .none,
     }
 }
-
-/// The page reads the offers while it is open, so a pack another device's registry offered shows
-/// without reopening Settings.
-trigger listing_language_offers(s: Settings) every 30s: read_language_offers()

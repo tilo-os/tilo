@@ -1852,6 +1852,26 @@ fn word(node: &UiNode, prop: &str) -> Option<String> {
     }
 }
 
+/// No clock reads another provider for the settings window: the identities and the workspace's
+/// language offers are other providers' actions, which the person is asked to allow, so each page
+/// asks its read when the person opens it and never by itself. A trigger making one would leave
+/// the window waiting on a yes nobody gave.
+#[test]
+fn no_clock_reads_another_provider_for_the_window() {
+    let (host, _) = settings();
+    let sent = Rc::new(RefCell::new(Vec::new()));
+    host.runtime().set_foreign_invoker(Sent(Rc::clone(&sent)));
+    let _window = open_window(&host);
+    for at in [1_796_000_000, 1_796_000_010, 1_796_000_020] {
+        host.run_triggers(at);
+    }
+    assert!(
+        sent.borrow().is_empty(),
+        "nothing reads another provider without the person: {:?}",
+        sent.borrow()
+    );
+}
+
 /// The identities the device's store lists, as its answer: one key kept in a private file that
 /// is not encrypted, so the pane offers using it, protecting it and removing it.
 fn listed_identities() -> serde_json::Value {
