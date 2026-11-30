@@ -638,6 +638,8 @@ impl TreeSync {
             lacking: BTreeSet::new(),
             waiting: BTreeSet::new(),
             held_until: None,
+            repair: false,
+            reauthored: false,
             dirty_since: None,
             unsent: 0,
             kept: Arc::clone(&kept),
@@ -1013,6 +1015,13 @@ struct Sync {
     waiting: BTreeSet<TreeChunk>,
     /// When the first record the host refused may write again, while one waits.
     held_until: Option<Instant>,
+    /// Whether the host refused the tree's kept changes for naming a person it does not know the
+    /// device as: the next pass writes them again under the person it does
+    /// ([`Namespace::reauthored_as`]).
+    repair: bool,
+    /// Whether the tree was re-authored once already: a refused history is replaced once, never
+    /// in a loop.
+    reauthored: bool,
     /// When the oldest change not yet handed to the peer was made: what the next write waits
     /// [`BATCH`] after.
     dirty_since: Option<Instant>,
@@ -1075,6 +1084,11 @@ impl Sync {
                     .act_as(tilo_actions::MemberId::person(
                         tilo_actions::PersonId::from_root(person),
                     ));
+            }
+            // A kept history its workspace refused for naming another person is written again as
+            // the person it knows, once.
+            if std::mem::take(&mut self.repair) {
+                self.repair_kept_tree();
             }
             // A reader asked for the tree as the workspace has it now: every record the tree
             // lists is asked of the workspace again, which answers each that did not change in
@@ -1331,6 +1345,46 @@ impl Sync {
         if held.refused.refused(now) {
             tracing::warn!(%reason, workspace = %self.workspace, chunk, "the workspace refused a change to its files; it goes again after a wait");
         }
+        // A write refused for naming a person the workspace does not know the device as is a
+        // kept change of another person's: it is written again as this one, once.
+        let made_for_a_caller = reason.to_string().contains("carries no invocation");
+        self.repair = !self.reauthored && made_for_a_caller && self.peer.acting_as().is_some();
+    }
+
+    /// Write the tree again as the person the workspace knows this device as, from the entries it
+    /// holds: a kept change the host refused for naming another person is dropped, every entry
+    /// stays, and the records go out as this device's.
+    fn repair_kept_tree(&mut self) {
+        let Some(person) = self.peer.acting_as() else {
+            return;
+        };
+        let person = tilo_actions::MemberId::person(tilo_actions::PersonId::from_root(person));
+        let mut namespace = self.namespace.lock_recover();
+        let author = namespace.author().to_owned();
+        let fresh = match namespace.reauthored_as(person, &author) {
+            Ok(fresh) => fresh,
+            Err(error) => {
+                tracing::warn!(%error, workspace = %self.workspace, "the folder's kept history could not be written again");
+                return;
+            }
+        };
+        *namespace = fresh;
+        drop(namespace);
+        self.reauthored = true;
+        // Every record stands anew: what was sent is not this tree's, and what the workspace
+        // holds is read again into it.
+        for held in self.documents.values_mut() {
+            held.sent.clear();
+            held.merged = None;
+            held.founded = false;
+        }
+        self.unread.extend(self.documents.keys().copied());
+        self.dirty_since = Some(Instant::now());
+        self.whole.store(true, Ordering::Relaxed);
+        tracing::warn!(
+            workspace = %self.workspace,
+            "the folder's kept history names a person its workspace refused; its entries are written again as the person the workspace knows"
+        );
     }
 
     /// Write `changes` to record `chunk` through the writer. A write that did not end within

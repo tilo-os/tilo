@@ -617,6 +617,82 @@ impl Namespace {
         self.person = Some(person);
     }
 
+    /// This tree, written again as `person`'s certified device `author` names it: its records are
+    /// founded from the derivation every copy shares, and the entries the root reaches are made
+    /// again as this copy's changes, parents before children. A kept change that named a person
+    /// the workspace refused is dropped, and every entry stays.
+    ///
+    /// # Errors
+    ///
+    /// An entry the tree holds cannot be read, or the new records cannot be made.
+    pub fn reauthored_as(
+        &self,
+        person: tilo_actions::MemberId,
+        author: &str,
+    ) -> Result<Self, String> {
+        let mount = MountAuthor::in_workspace(
+            self.doc.workspace().to_owned(),
+            author.to_owned(),
+            Some(person),
+        );
+        let mut fresh = Self::new(mount).map_err(|error| error.to_string())?;
+        // The tree's root keeps the stable record id every copy knows it by.
+        if let Some(root) = self.root_document_id() {
+            fresh
+                .doc
+                .put(&Obj::index(), ROOT_DOCUMENT_ID_KEY, root.0.to_string())
+                .map_err(|error| error.to_string())?;
+        }
+        // Every entry under the root, its parent made before it.
+        let mut children: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for id in self.live_node_ids() {
+            if let Some((parent, _)) = self.node_parent_name(&id) {
+                children.entry(parent).or_default().push(id);
+            }
+        }
+        let mut pending = vec![(ROOT_ID.to_owned(), ROOT_INO)];
+        while let Some((parent, parent_ino)) = pending.pop() {
+            for id in children.remove(&parent).unwrap_or_default() {
+                let Some(entry) = self.entry(&id) else {
+                    continue;
+                };
+                let made = if entry.kind == NodeKind::Dir {
+                    fresh.create_projected_dir(
+                        parent_ino,
+                        entry.name.as_bytes(),
+                        entry.document_id,
+                        entry.mtime,
+                    )
+                } else {
+                    fresh.create_projected_file(
+                        parent_ino,
+                        entry.name.as_bytes(),
+                        entry.document_id,
+                        entry.hash.as_ref(),
+                        entry.size,
+                        entry.mtime,
+                    )
+                };
+                let Some(ino) = made else {
+                    tracing::warn!(node = %id, "an entry could not be made again in the tree");
+                    continue;
+                };
+                if entry.kind == NodeKind::File {
+                    fresh.set_content(ino, entry.hash.as_ref(), entry.size, entry.mtime);
+                }
+                if let Some(thumb) = self
+                    .id_to_ino
+                    .get(&id)
+                    .and_then(|original| self.thumb_hash(*original))
+                {
+                    fresh.set_thumb(ino, &thumb);
+                }
+                pending.push((id, ino));
+            }
+        }
+        Ok(fresh)
+    }
+
     /// A namespace over `doc`, its documents already in place, with only the root bound and
     /// every derived index empty.
     fn over(mut doc: Chunks, mount: MountAuthor, next_id: u64) -> Self {

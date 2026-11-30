@@ -922,3 +922,74 @@ fn a_change_made_before_the_tree_learns_who_it_writes_as_names_them() {
     );
     assert!(!named.is_empty(), "the mount's change is committed");
 }
+
+/// A kept tree wrote its changes naming a person its workspace refused. Written again as the
+/// person the workspace knows, it keeps every entry and its content, and none of the refused
+/// person's changes remain: the record can go out.
+#[test]
+fn a_refused_tree_is_written_again_as_the_person_its_workspace_knows() {
+    let refused = tilo_actions::MemberId::person(tilo_actions::PersonId::from_root([1; 32]));
+    let known = tilo_actions::MemberId::person(tilo_actions::PersonId::from_root([2; 32]));
+    let mut namespace = Namespace::new(MountAuthor::in_workspace(
+        "w",
+        "device",
+        Some(refused.clone()),
+    ))
+    .unwrap();
+    namespace.create_dir(ROOT_INO, "notes", 1).unwrap();
+    let plan = namespace
+        .create_file(ROOT_INO, "plan.md", Some(&h(2)), 4, 2)
+        .unwrap();
+    let notes = namespace.lookup(ROOT_INO, "notes").unwrap().ino.0;
+    let inner = namespace
+        .create_file(notes, "inner.txt", Some(&h(3)), 5, 3)
+        .unwrap();
+    let mut fresh = namespace.reauthored_as(known.clone(), "device").unwrap();
+    let fresh_notes = fresh.lookup(ROOT_INO, "notes").unwrap().ino.0;
+    // Every entry, its record and its content, as they were.
+    for (parent, name, original) in [
+        (ROOT_INO, "notes", notes),
+        (ROOT_INO, "plan.md", plan),
+        (fresh_notes, "inner.txt", inner),
+    ] {
+        let entry = fresh
+            .lookup(parent, name)
+            .unwrap_or_else(|| panic!("{name} is in the tree written again"));
+        assert_eq!(
+            fresh.document_id_for(entry.ino.0),
+            namespace.document_id_for(original),
+            "{name} keeps its record"
+        );
+    }
+    let fresh_plan = fresh.lookup(ROOT_INO, "plan.md").unwrap().ino.0;
+    assert_eq!(fresh.hash_for(fresh_plan), Some(h(2)), "the content stays");
+    assert_eq!(
+        fresh.root_document_id(),
+        namespace.root_document_id(),
+        "the root keeps the record every copy knows it by"
+    );
+    // None of the refused person's changes remain, and every entry names the person it learns.
+    let mut named = Vec::new();
+    for write in fresh.document_writes(&std::collections::BTreeMap::new()) {
+        for change in tilo_automerge_isolate::parse_changes(&write.changes).unwrap() {
+            if let Some(context) = change
+                .message()
+                .and_then(tilo_actions::ActionContext::from_change_message)
+            {
+                named.push(
+                    context
+                        .invoker
+                        .and_then(|invoker| invoker.acting.member_id().cloned()),
+                );
+            }
+        }
+    }
+    assert!(
+        named.iter().all(|invoker| invoker.as_ref() == Some(&known)),
+        "every change names the person the workspace knows: {named:?}"
+    );
+    assert!(
+        !named.contains(&Some(refused)),
+        "the refused person leaves no change"
+    );
+}
