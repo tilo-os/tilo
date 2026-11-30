@@ -73,15 +73,15 @@ fn cell_render_receives_text_renderer_and_rect() {
             },
         )
         .unwrap();
-    taffy
-        .compute_layout(
-            root,
-            taffy::Size {
-                width: taffy::AvailableSpace::Definite(400.0),
-                height: taffy::AvailableSpace::Definite(200.0),
-            },
-        )
-        .unwrap();
+    tilo_ui_base::widget::solve_test_layout(
+        &mut taffy,
+        root,
+        Some((
+            taffy::AvailableSpace::Definite(400.0),
+            taffy::AvailableSpace::Definite(200.0),
+        )),
+    )
+    .unwrap();
     t.apply_layout(&taffy, root, Point::ZERO);
 
     let mut tr = TextRenderer::new();

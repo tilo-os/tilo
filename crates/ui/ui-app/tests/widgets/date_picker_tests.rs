@@ -8,7 +8,6 @@ use std::rc::*;
 use std::sync::atomic::*;
 use std::sync::*;
 use std::time::*;
-use taffy::prelude::TaffyMaxContent;
 use tilo_ui_app::app::driver::Driver;
 use tilo_ui_app::headless::*;
 use tilo_ui_app::kurbo::*;
@@ -315,9 +314,7 @@ fn picker_color_fills(focused: bool) -> usize {
     let mut node_map: std::collections::HashMap<NodeId, *mut dyn Widget> =
         std::collections::HashMap::new();
     let node = dp.build_layout(&mut taffy, &theme, &mut node_map);
-    taffy
-        .compute_layout(node, taffy::Size::MAX_CONTENT)
-        .unwrap();
+    tilo_ui_base::widget::solve_test_layout(&mut taffy, node, None).unwrap();
     dp.apply_layout(&taffy, node, Point::ZERO);
     dp.set_focus(focused);
 

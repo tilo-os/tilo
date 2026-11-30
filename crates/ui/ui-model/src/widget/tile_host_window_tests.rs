@@ -81,7 +81,6 @@ impl crate::widget::AppWidget for DialogApp {
 /// sheet spilled past the window's edge.
 #[test]
 fn an_apps_dialog_centres_inside_its_window_not_the_screen() {
-    use taffy::prelude::TaffyMaxContent;
     let _settled = tilo_ui_base::motion::testing::settled();
     let theme = Theme::dark();
     let seen = std::rc::Rc::new(std::cell::Cell::new(Rect::ZERO));
@@ -120,7 +119,7 @@ fn an_apps_dialog_centres_inside_its_window_not_the_screen() {
         },
         &[tile],
     );
-    tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+    tilo_ui_base::widget::solve_test_layout(&mut tree, root, None).unwrap();
     host.apply_layout(&tree, tile, Point::ORIGIN);
     let window = host.get_rect();
     assert_eq!(window, Rect::new(0.0, 40.0, 960.0, 900.0));

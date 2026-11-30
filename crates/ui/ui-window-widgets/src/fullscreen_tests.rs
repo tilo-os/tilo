@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use taffy::{AvailableSpace, NodeId, Size, TaffyTree};
+use taffy::{AvailableSpace, NodeId, TaffyTree};
 use vello::kurbo::Point;
 use winit::dpi::PhysicalPosition;
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -39,15 +39,15 @@ impl Laid {
         let mut taffy = TaffyTree::<()>::new();
         let mut nodes = HashMap::new();
         let node = Widget::build_layout(&mut widget, &mut taffy, &Theme::dark(), &mut nodes);
-        taffy
-            .compute_layout(
-                node,
-                Size {
-                    width: AvailableSpace::Definite(800.0),
-                    height: AvailableSpace::Definite(600.0),
-                },
-            )
-            .expect("the view solves its layout");
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                AvailableSpace::Definite(800.0),
+                AvailableSpace::Definite(600.0),
+            )),
+        )
+        .expect("the view solves its layout");
         Widget::apply_layout(&mut widget, &taffy, node, Point::ZERO);
         Self {
             widget: Box::new(widget),

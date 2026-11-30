@@ -1231,14 +1231,7 @@ mod tests {
                 &Theme::dark(),
                 &mut node_map,
             );
-            taffy
-                .compute_layout(
-                    root_node,
-                    Size {
-                        width: taffy::AvailableSpace::MaxContent,
-                        height: taffy::AvailableSpace::MaxContent,
-                    },
-                )
+            tilo_ui_base::widget::solve_test_layout(&mut taffy, root_node, Some((taffy::AvailableSpace::MaxContent, taffy::AvailableSpace::MaxContent)))
                 .unwrap();
             let node = *taffy
                 .children(root_node)

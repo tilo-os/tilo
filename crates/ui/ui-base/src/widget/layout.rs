@@ -598,6 +598,24 @@ pub fn lay_out_alone(
 pub(crate) type MeasureNode<'a> =
     dyn FnMut(Size<Option<f32>>, Size<AvailableSpace>, NodeId) -> Size<f32> + 'a;
 
+/// Solve a test's built layout from `root`: at a definite `(width, height)` in points, or at the
+/// content's own size when `size` is `None`. The one solve a test that lays one widget out alone
+/// calls, instead of hand-writing the taffy call.
+pub fn solve_test_layout(
+    taffy: &mut TaffyTree<()>,
+    root: NodeId,
+    size: Option<(AvailableSpace, AvailableSpace)>,
+) -> taffy::TaffyResult<()> {
+    let available = size.map_or(
+        taffy::Size {
+            width: AvailableSpace::MaxContent,
+            height: AvailableSpace::MaxContent,
+        },
+        |(width, height)| taffy::Size { width, height },
+    );
+    taffy.compute_layout(root, available)
+}
+
 /// Solve `taffy` from `root`, measuring leaves with `measure`.
 #[inline(never)]
 pub fn solve_layout(

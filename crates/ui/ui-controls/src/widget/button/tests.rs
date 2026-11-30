@@ -387,12 +387,13 @@ fn disabled_faces_are_neutral_and_reject_input() {
         let mut node_map = std::collections::HashMap::new();
         let theme = Theme::dark();
         let node = b.build_layout(&mut tree, &theme, &mut node_map);
-        tree.compute_layout(
+        tilo_ui_base::widget::solve_test_layout(
+            &mut tree,
             node,
-            taffy::Size {
-                width: taffy::AvailableSpace::Definite(200.0),
-                height: taffy::AvailableSpace::Definite(60.0),
-            },
+            Some((
+                taffy::AvailableSpace::Definite(200.0),
+                taffy::AvailableSpace::Definite(60.0),
+            )),
         )
         .unwrap();
         b.apply_layout(&tree, node, Point::ZERO);
@@ -583,13 +584,7 @@ tilo_test_env::scenario! {
             let mut node_map = std::collections::HashMap::new();
             let theme = Theme::dark();
             let node = b.build_layout(&mut tree, &theme, &mut node_map);
-            tree.compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(200.0),
-                    height: taffy::AvailableSpace::Definite(60.0),
-                },
-            )
+            tilo_ui_base::widget::solve_test_layout(&mut tree, node, Some((taffy::AvailableSpace::Definite(200.0), taffy::AvailableSpace::Definite(60.0))))
             .unwrap();
             b.apply_layout(&tree, node, Point::ZERO);
 
@@ -620,13 +615,7 @@ tilo_test_env::scenario! {
             let mut node_map = std::collections::HashMap::new();
             let theme = Theme::dark();
             let node = b.build_layout(&mut tree, &theme, &mut node_map);
-            tree.compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(200.0),
-                    height: taffy::AvailableSpace::Definite(60.0),
-                },
-            )
+            tilo_ui_base::widget::solve_test_layout(&mut tree, node, Some((taffy::AvailableSpace::Definite(200.0), taffy::AvailableSpace::Definite(60.0))))
             .unwrap();
             b.apply_layout(&tree, node, Point::ZERO);
 

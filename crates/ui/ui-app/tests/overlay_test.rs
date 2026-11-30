@@ -171,7 +171,7 @@ fn lay_out(widget: &mut dyn Widget, theme: &Theme) {
     let mut taffy: TaffyTree<()> = TaffyTree::new();
     let mut map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
     let node = widget.build_layout(&mut taffy, theme, &mut map);
-    taffy.compute_layout(node, Size::max_content()).unwrap();
+    tilo_ui_base::widget::solve_test_layout(&mut taffy, node, None).unwrap();
     widget.apply_layout(&taffy, node, Point::ZERO);
 }
 

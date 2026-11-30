@@ -1134,12 +1134,13 @@ mod tests {
             let mut node_map = std::collections::HashMap::new();
             let theme = Theme::dark();
             let node = c.build_layout(&mut tree, &theme, &mut node_map);
-            tree.compute_layout(
+            tilo_ui_base::widget::solve_test_layout(
+                &mut tree,
                 node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(50.0),
-                    height: taffy::AvailableSpace::Definite(50.0),
-                },
+                Some((
+                    taffy::AvailableSpace::Definite(50.0),
+                    taffy::AvailableSpace::Definite(50.0),
+                )),
             )
             .unwrap();
             c.apply_layout(&tree, node, Point::ZERO);
@@ -1305,8 +1306,7 @@ mod tests {
             &Theme::dark(),
             &mut std::collections::HashMap::new(),
         );
-        tree.compute_layout(node, taffy::prelude::TaffyMaxContent::MAX_CONTENT)
-            .unwrap();
+        tilo_ui_base::widget::solve_test_layout(&mut tree, node, None).unwrap();
         checkbox.apply_layout(&tree, node, Point::ZERO);
     }
 

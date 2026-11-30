@@ -604,15 +604,15 @@ mod tests {
         let mut taffy = taffy::TaffyTree::<()>::new();
         let mut map = std::collections::HashMap::new();
         let node = editor.build_layout(&mut taffy, &theme, &mut map);
-        taffy
-            .compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(400.0),
-                    height: taffy::AvailableSpace::MaxContent,
-                },
-            )
-            .expect("block editor layout");
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(400.0),
+                taffy::AvailableSpace::MaxContent,
+            )),
+        )
+        .expect("block editor layout");
         editor.apply_layout(&taffy, node, Point::ZERO);
         let render = |editor: &mut BlockEditor, caret_in: Option<&str>| {
             let mut presence = tilo_ui_base::presence::PresenceCtx::empty();

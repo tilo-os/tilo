@@ -652,15 +652,15 @@ mod tests {
         let mut node_map: HashMap<NodeId, *mut dyn tilo_ui_base::widget::Widget> = HashMap::new();
         let mut well = WindowWell::new("7");
         let node = well.build_layout(&mut taffy, &Theme::dark(), &mut node_map);
-        taffy
-            .compute_layout(
-                node,
-                Size {
-                    width: AvailableSpace::Definite(800.0),
-                    height: AvailableSpace::Definite(500.0),
-                },
-            )
-            .unwrap();
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                AvailableSpace::Definite(800.0),
+                AvailableSpace::Definite(500.0),
+            )),
+        )
+        .unwrap();
         {
             let _installed = super::install(wells.for_part(""));
             well.apply_layout(&taffy, node, vello::kurbo::Point::new(0.0, 80.0));
@@ -706,15 +706,12 @@ mod tests {
         let mut node_map: HashMap<NodeId, *mut dyn tilo_ui_base::widget::Widget> = HashMap::new();
         let node = WindowWell::new("place").build_layout(&mut taffy, &Theme::dark(), &mut node_map);
         let column = taffy.new_with_children(container, &[node]).unwrap();
-        taffy
-            .compute_layout(
-                column,
-                Size {
-                    width: AvailableSpace::Definite(800.0),
-                    height: AvailableSpace::MaxContent,
-                },
-            )
-            .unwrap();
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            column,
+            Some((AvailableSpace::Definite(800.0), AvailableSpace::MaxContent)),
+        )
+        .unwrap();
         let size = taffy.layout(node).unwrap().size;
         (size.width, size.height)
     }

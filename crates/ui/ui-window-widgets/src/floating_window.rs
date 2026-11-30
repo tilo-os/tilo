@@ -1707,15 +1707,15 @@ mod tests {
         let mut taffy = TaffyTree::<()>::new();
         let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
         let node = w.build_layout(&mut taffy, &theme, &mut node_map);
-        taffy
-            .compute_layout(
-                node,
-                Size {
-                    width: taffy::AvailableSpace::Definite(1000.0),
-                    height: taffy::AvailableSpace::Definite(800.0),
-                },
-            )
-            .unwrap();
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(1000.0),
+                taffy::AvailableSpace::Definite(800.0),
+            )),
+        )
+        .unwrap();
         w.apply_layout(&taffy, node, Point::ZERO);
         (w, events)
     }

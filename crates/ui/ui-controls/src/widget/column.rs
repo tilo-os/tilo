@@ -480,14 +480,7 @@ mod tests {
                 assert_eq!(outer.flow.children[1].get_rect().y0, 130.0);
                 assert_eq!(outer.get_rect().height(), 140.0);
 
-                taffy
-                    .compute_layout(
-                        node,
-                        taffy::Size {
-                            width: taffy::AvailableSpace::Definite(800.0),
-                            height: taffy::AvailableSpace::Definite(600.0),
-                        },
-                    )
+                tilo_ui_base::widget::solve_test_layout(&mut taffy, node, Some((taffy::AvailableSpace::Definite(800.0), taffy::AvailableSpace::Definite(600.0))))
                     .unwrap();
                 outer.apply_layout(&taffy, node, Point::ZERO);
                 assert_eq!(

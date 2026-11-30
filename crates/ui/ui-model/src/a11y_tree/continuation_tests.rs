@@ -8,15 +8,15 @@ fn projected() -> (SemanticTree, SemanticId) {
     let mut taffy = taffy::TaffyTree::<()>::new();
     let mut map = HashMap::new();
     let root = field.build_layout(&mut taffy, &tilo_ui_base::theme::Theme::dark(), &mut map);
-    taffy
-        .compute_layout(
-            root,
-            taffy::Size {
-                width: taffy::AvailableSpace::Definite(800.),
-                height: taffy::AvailableSpace::Definite(600.),
-            },
-        )
-        .unwrap();
+    tilo_ui_base::widget::solve_test_layout(
+        &mut taffy,
+        root,
+        Some((
+            taffy::AvailableSpace::Definite(800.),
+            taffy::AvailableSpace::Definite(600.),
+        )),
+    )
+    .unwrap();
     field.apply_layout(&taffy, root, vello::kurbo::Point::ZERO);
     let mut tree = SemanticTree::new();
     tree.refresh(&field, &map, None, &[]);

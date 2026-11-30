@@ -2120,15 +2120,15 @@ mod tests {
         let mut taffy = TaffyTree::<()>::new();
         let mut node_map = HashMap::new();
         let node = line.build_layout(&mut taffy, theme, &mut node_map);
-        taffy
-            .compute_layout(
-                node,
-                Size {
-                    width: taffy::AvailableSpace::Definite(width),
-                    height: taffy::AvailableSpace::MaxContent,
-                },
-            )
-            .expect("rich line layout");
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(width),
+                taffy::AvailableSpace::MaxContent,
+            )),
+        )
+        .expect("rich line layout");
         line.apply_layout(&taffy, node, Point::ZERO);
 
         let mut renderer = TextRenderer::new();

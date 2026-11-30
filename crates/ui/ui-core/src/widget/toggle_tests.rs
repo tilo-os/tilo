@@ -152,12 +152,13 @@ fn toggle_bindings_route_activation_unless_disabled() {
         let mut node_map = std::collections::HashMap::new();
         let theme = Theme::dark();
         let node = t.build_layout(&mut tree, &theme, &mut node_map);
-        tree.compute_layout(
+        tilo_ui_base::widget::solve_test_layout(
+            &mut tree,
             node,
-            taffy::Size {
-                width: taffy::AvailableSpace::Definite(60.0),
-                height: taffy::AvailableSpace::Definite(40.0),
-            },
+            Some((
+                taffy::AvailableSpace::Definite(60.0),
+                taffy::AvailableSpace::Definite(40.0),
+            )),
         )
         .unwrap();
         t.apply_layout(&tree, node, Point::ZERO);

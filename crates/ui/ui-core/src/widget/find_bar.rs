@@ -1961,15 +1961,15 @@ mod tests {
         let mut taffy = TaffyTree::<()>::new();
         let mut node_map = HashMap::new();
         let node = scope.build_layout(&mut taffy, &theme, &mut node_map);
-        taffy
-            .compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(640.0),
-                    height: taffy::AvailableSpace::Definite(400.0),
-                },
-            )
-            .unwrap();
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(640.0),
+                taffy::AvailableSpace::Definite(400.0),
+            )),
+        )
+        .unwrap();
         scope.apply_layout(&taffy, node, Point::ZERO);
         Dispatch::new()
             .modifiers(modifiers)

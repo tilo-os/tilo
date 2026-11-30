@@ -74,15 +74,15 @@ fn row(leading: Option<SwipeActionProps>, trailing: Option<SwipeActionProps>) ->
     let mut taffy = TaffyTree::<()>::new();
     let mut nodes = HashMap::new();
     let node = Widget::build_layout(&mut row, &mut taffy, &Theme::dark(), &mut nodes);
-    taffy
-        .compute_layout(
-            node,
-            taffy::Size {
-                width: taffy::AvailableSpace::Definite(WIDTH),
-                height: taffy::AvailableSpace::Definite(48.0),
-            },
-        )
-        .expect("the row lays out");
+    tilo_ui_base::widget::solve_test_layout(
+        &mut taffy,
+        node,
+        Some((
+            taffy::AvailableSpace::Definite(WIDTH),
+            taffy::AvailableSpace::Definite(48.0),
+        )),
+    )
+    .expect("the row lays out");
     Widget::apply_layout(&mut row, &taffy, node, Point::ZERO);
     Laid { row, taffy, node }
 }

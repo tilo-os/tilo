@@ -39,12 +39,13 @@ fn history_status_and_recovery_keep_the_existing_bar_geometry() {
             let mut tree = taffy::TaffyTree::new();
             let mut nodes = std::collections::HashMap::new();
             let root = history.build_composition(&mut live, &mut tree, &theme, &mut nodes);
-            tree.compute_layout(
+            tilo_ui_base::widget::solve_test_layout(
+                &mut tree,
                 root,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(tilo_ui_base::num::f32_of_f64(width)),
-                    height: taffy::AvailableSpace::Definite(650.0),
-                },
+                Some((
+                    taffy::AvailableSpace::Definite(tilo_ui_base::num::f32_of_f64(width)),
+                    taffy::AvailableSpace::Definite(650.0),
+                )),
             )
             .unwrap();
             history.apply_composition(&mut live, &tree, root, vello::kurbo::Point::ZERO);

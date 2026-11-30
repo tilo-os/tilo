@@ -585,11 +585,7 @@ mod tests {
         let mut map = std::collections::HashMap::new();
         let theme = Theme::dark();
         let node = avatar.build_layout(&mut tree, &theme, &mut map);
-        tree.compute_layout(
-            node,
-            <taffy::Size<taffy::AvailableSpace> as taffy::prelude::TaffyMaxContent>::MAX_CONTENT,
-        )
-        .unwrap();
+        tilo_ui_base::widget::solve_test_layout(&mut tree, node, None).unwrap();
         avatar.apply_layout(&tree, node, Point::ZERO);
         let mut scene = Scene::new();
         avatar.draw(&mut tilo_ui_base::draw::DrawCtx::new(

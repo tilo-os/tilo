@@ -1044,8 +1044,7 @@ pub mod test_support {
             &Theme::dark(),
             &mut std::collections::HashMap::new(),
         );
-        tree.compute_layout(node, taffy::prelude::TaffyMaxContent::MAX_CONTENT)
-            .unwrap();
+        tilo_ui_base::widget::solve_test_layout(&mut tree, node, None).unwrap();
         t.apply_layout(&tree, node, Point::ZERO);
     }
     pub fn present(t: &mut Toggle, theme: &Theme) {

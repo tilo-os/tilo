@@ -1599,14 +1599,7 @@ mod tests {
                 style.size = taffy::Size::from_lengths(480.0_f32, 360.0_f32);
                 let _ = taffy.set_style(node, style);
             }
-            taffy
-                .compute_layout(
-                    node,
-                    taffy::Size {
-                        width: taffy::AvailableSpace::Definite(480.0),
-                        height: taffy::AvailableSpace::Definite(360.0),
-                    },
-                )
+            tilo_ui_base::widget::solve_test_layout(&mut taffy, node, Some((taffy::AvailableSpace::Definite(480.0), taffy::AvailableSpace::Definite(360.0))))
                 .expect("the window solves its layout");
             Widget::apply_layout(frame.as_mut(), &taffy, node, rect.origin());
             let bar = frame.bar;
@@ -2008,15 +2001,15 @@ mod tests {
                 style.size = taffy::Size::from_lengths(900.0_f32, 360.0_f32);
                 let _ = taffy.set_style(node, style);
             }
-            taffy
-                .compute_layout(
-                    node,
-                    taffy::Size {
-                        width: taffy::AvailableSpace::Definite(900.0),
-                        height: taffy::AvailableSpace::Definite(360.0),
-                    },
-                )
-                .expect("the window solves its layout");
+            tilo_ui_base::widget::solve_test_layout(
+                &mut taffy,
+                node,
+                Some((
+                    taffy::AvailableSpace::Definite(900.0),
+                    taffy::AvailableSpace::Definite(360.0),
+                )),
+            )
+            .expect("the window solves its layout");
             Widget::apply_layout(&mut frame, &taffy, node, Point::ZERO);
             let _ = drawn(&theme, &mut frame);
         }
@@ -2322,15 +2315,15 @@ mod tests {
             style.size = taffy::Size::from_lengths(480.0_f32, 360.0_f32);
             let _ = taffy.set_style(node, style);
         }
-        taffy
-            .compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(480.0),
-                    height: taffy::AvailableSpace::Definite(360.0),
-                },
-            )
-            .expect("the window solves its layout");
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(480.0),
+                taffy::AvailableSpace::Definite(360.0),
+            )),
+        )
+        .expect("the window solves its layout");
         Widget::apply_layout(frame.as_mut(), &taffy, node, rect.origin());
         let bar = frame.bar;
         assert!(bar.height() > 0.0, "the frame draws a bar: {bar:?}");
@@ -2405,15 +2398,15 @@ mod tests {
             style.size = taffy::Size::from_lengths(480.0_f32, 360.0_f32);
             let _ = taffy.set_style(node, style);
         }
-        taffy
-            .compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(480.0),
-                    height: taffy::AvailableSpace::Definite(360.0),
-                },
-            )
-            .expect("the window solves its layout");
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(480.0),
+                taffy::AvailableSpace::Definite(360.0),
+            )),
+        )
+        .expect("the window solves its layout");
         Widget::apply_layout(frame.as_mut(), &taffy, node, rect.origin());
         let bar = frame.bar;
         assert!(bar.height() > 0.0, "the frame draws a bar: {bar:?}");
@@ -2519,15 +2512,15 @@ mod tests {
             style.size = taffy::Size::from_lengths(480.0_f32, 360.0_f32);
             let _ = taffy.set_style(node, style);
         }
-        taffy
-            .compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(480.0),
-                    height: taffy::AvailableSpace::Definite(360.0),
-                },
-            )
-            .expect("the window solves its layout");
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(480.0),
+                taffy::AvailableSpace::Definite(360.0),
+            )),
+        )
+        .expect("the window solves its layout");
         Widget::apply_layout(frame.as_mut(), &taffy, node, rect.origin());
         let bar = frame.bar;
         let mut send = |event: &WindowEvent| {
@@ -2643,15 +2636,15 @@ mod tests {
             style.size = taffy::Size::from_lengths(480.0_f32, 360.0_f32);
             let _ = taffy.set_style(node, style);
         }
-        taffy
-            .compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(480.0),
-                    height: taffy::AvailableSpace::Definite(360.0),
-                },
-            )
-            .expect("the window solves its layout");
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(480.0),
+                taffy::AvailableSpace::Definite(360.0),
+            )),
+        )
+        .expect("the window solves its layout");
         Widget::apply_layout(frame.as_mut(), &taffy, node, rect.origin());
         fn send(frame: &mut dyn Widget, taffy: &TaffyTree<()>, node: NodeId, event: &WindowEvent) {
             let mut doc = automerge::AutoCommit::new();
@@ -2737,15 +2730,15 @@ mod tests {
             style.size = taffy::Size::from_lengths(480.0_f32, 360.0_f32);
             let _ = taffy.set_style(node, style);
         }
-        taffy
-            .compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(480.0),
-                    height: taffy::AvailableSpace::Definite(360.0),
-                },
-            )
-            .expect("the window solves its layout");
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(480.0),
+                taffy::AvailableSpace::Definite(360.0),
+            )),
+        )
+        .expect("the window solves its layout");
         Widget::apply_layout(frame.as_mut(), &taffy, node, rect.origin());
         fn send(frame: &mut dyn Widget, taffy: &TaffyTree<()>, node: NodeId, event: &WindowEvent) {
             let mut doc = automerge::AutoCommit::new();
@@ -2843,15 +2836,15 @@ mod tests {
             style.size = taffy::Size::from_lengths(480.0_f32, 360.0_f32);
             let _ = taffy.set_style(node, style);
         }
-        taffy
-            .compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(480.0),
-                    height: taffy::AvailableSpace::Definite(360.0),
-                },
-            )
-            .expect("the window solves its layout");
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(480.0),
+                taffy::AvailableSpace::Definite(360.0),
+            )),
+        )
+        .expect("the window solves its layout");
         Widget::apply_layout(frame.as_mut(), &taffy, node, rect.origin());
         fn send(frame: &mut dyn Widget, taffy: &TaffyTree<()>, node: NodeId, event: &WindowEvent) {
             let mut doc = automerge::AutoCommit::new();
@@ -2934,15 +2927,15 @@ mod tests {
             style.size = taffy::Size::from_lengths(340.0_f32, 360.0_f32);
             let _ = taffy.set_style(node, style);
         }
-        taffy
-            .compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(340.0),
-                    height: taffy::AvailableSpace::Definite(360.0),
-                },
-            )
-            .expect("the window solves its layout");
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(340.0),
+                taffy::AvailableSpace::Definite(360.0),
+            )),
+        )
+        .expect("the window solves its layout");
         Widget::apply_layout(frame.as_mut(), &taffy, node, rect.origin());
         fn send(frame: &mut dyn Widget, taffy: &TaffyTree<()>, node: NodeId, event: &WindowEvent) {
             let mut doc = automerge::AutoCommit::new();

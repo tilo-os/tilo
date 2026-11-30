@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 
 use automerge::AutoCommit;
-use taffy::{AvailableSpace, NodeId, Size, TaffyTree};
+use taffy::{AvailableSpace, NodeId, TaffyTree};
 use tilo_ui_app::ColorCompat;
 use tilo_ui_input_widgets::ColorPicker;
 
@@ -21,15 +21,15 @@ fn layout_picker(picker: &mut ColorPicker) -> (TaffyTree<()>, NodeId) {
         &tilo_ui_base::theme::Theme::dark(),
         &mut node_map,
     );
-    taffy
-        .compute_layout(
-            root_node,
-            Size {
-                width: AvailableSpace::Definite(500.0),
-                height: AvailableSpace::Definite(400.0),
-            },
-        )
-        .unwrap();
+    tilo_ui_base::widget::solve_test_layout(
+        &mut taffy,
+        root_node,
+        Some((
+            AvailableSpace::Definite(500.0),
+            AvailableSpace::Definite(400.0),
+        )),
+    )
+    .unwrap();
     (picker as &mut dyn Widget).apply_layout(&taffy, root_node, vello::kurbo::Point::ZERO);
     (taffy, root_node)
 }

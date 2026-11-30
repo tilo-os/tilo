@@ -81,15 +81,15 @@ fn lay_out_tree(
         &tilo_ui_base::theme::Theme::dark(),
         &mut nodes,
     );
-    taffy
-        .compute_layout(
-            node,
-            taffy::Size {
-                width: taffy::AvailableSpace::Definite(300.0),
-                height: taffy::AvailableSpace::Definite(height),
-            },
-        )
-        .unwrap();
+    tilo_ui_base::widget::solve_test_layout(
+        &mut taffy,
+        node,
+        Some((
+            taffy::AvailableSpace::Definite(300.0),
+            taffy::AvailableSpace::Definite(height),
+        )),
+    )
+    .unwrap();
     Widget::apply_layout(list, &taffy, node, Point::ZERO);
     (taffy, node)
 }

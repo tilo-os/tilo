@@ -13,15 +13,15 @@ fn laid_out(bar: &mut HoverToolbar) -> (TaffyTree<()>, taffy::NodeId) {
     let mut taffy = TaffyTree::<()>::new();
     let mut nodes = HashMap::new();
     let node = Widget::build_layout(bar, &mut taffy, &Theme::dark(), &mut nodes);
-    taffy
-        .compute_layout(
-            node,
-            taffy::Size {
-                width: taffy::AvailableSpace::Definite(600.0),
-                height: taffy::AvailableSpace::Definite(200.0),
-            },
-        )
-        .expect("it lays out");
+    tilo_ui_base::widget::solve_test_layout(
+        &mut taffy,
+        node,
+        Some((
+            taffy::AvailableSpace::Definite(600.0),
+            taffy::AvailableSpace::Definite(200.0),
+        )),
+    )
+    .expect("it lays out");
     Widget::apply_layout(bar, &taffy, node, Point::ZERO);
     (taffy, node)
 }

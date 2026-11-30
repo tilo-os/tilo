@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use super::*;
 use crate::widget::scrollable::Scrollable;
 use crate::{widget::DragSource, widget::drag_bus};
-use taffy::{AvailableSpace, NodeId, Size, TaffyTree};
+use taffy::{AvailableSpace, NodeId, TaffyTree};
 use tilo_ui_base::Theme;
 use tilo_ui_base::{widget::Spacer, widget::Widget};
 
@@ -27,15 +27,15 @@ impl Laid {
         let mut taffy = TaffyTree::<()>::new();
         let mut nodes = HashMap::new();
         let node = widget.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
-        taffy
-            .compute_layout(
-                node,
-                Size {
-                    width: AvailableSpace::Definite(width),
-                    height: AvailableSpace::Definite(height),
-                },
-            )
-            .expect("the widget solves its layout");
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                AvailableSpace::Definite(width),
+                AvailableSpace::Definite(height),
+            )),
+        )
+        .expect("the widget solves its layout");
         widget.apply_layout(&taffy, node, Point::ZERO);
         Self {
             widget: Box::new(widget),

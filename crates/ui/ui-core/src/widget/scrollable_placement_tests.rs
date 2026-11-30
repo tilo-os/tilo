@@ -115,15 +115,15 @@ fn rows(count: usize) -> Rows {
     let mut taffy = TaffyTree::new();
     let mut nodes = HashMap::new();
     let node = scroll.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
-    taffy
-        .compute_layout(
-            node,
-            Size {
-                width: taffy::AvailableSpace::Definite(200.0),
-                height: taffy::AvailableSpace::Definite(VIEW),
-            },
-        )
-        .unwrap();
+    tilo_ui_base::widget::solve_test_layout(
+        &mut taffy,
+        node,
+        Some((
+            taffy::AvailableSpace::Definite(200.0),
+            taffy::AvailableSpace::Definite(VIEW),
+        )),
+    )
+    .unwrap();
     scroll.apply_layout(&taffy, node, Point::ZERO);
     Rows {
         scroll,

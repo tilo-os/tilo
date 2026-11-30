@@ -47,12 +47,7 @@ fn the_thumb_slides_to_a_clicked_segment_and_lands_on_a_key() {
         },
         &[node],
     );
-    taffy
-        .compute_layout(
-            root,
-            <taffy::Size<taffy::AvailableSpace> as taffy::prelude::TaffyMaxContent>::MAX_CONTENT,
-        )
-        .unwrap();
+    tilo_ui_base::widget::solve_test_layout(&mut taffy, root, None).unwrap();
     g.apply_layout(&taffy, node, Point::ZERO);
     let mut tr = TextRenderer::new();
     let presence = tilo_ui_base::presence::PresenceCtx::default();

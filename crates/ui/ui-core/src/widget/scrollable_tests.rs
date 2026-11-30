@@ -867,14 +867,7 @@ tilo_test_env::scenario! {
         let mut taffy = TaffyTree::new();
         let mut nodes = HashMap::new();
         let node = scroll.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
-        taffy
-            .compute_layout(
-                node,
-                Size {
-                    width: taffy::AvailableSpace::Definite(200.0),
-                    height: taffy::AvailableSpace::Definite(300.0),
-                },
-            )
+        tilo_ui_base::widget::solve_test_layout(&mut taffy, node, Some((taffy::AvailableSpace::Definite(200.0), taffy::AvailableSpace::Definite(300.0))))
             .unwrap();
         scroll.apply_layout(&taffy, node, Point::ZERO);
         assert!(
@@ -1181,15 +1174,15 @@ fn a_scroll_keeps_the_named_descendant_in_view() {
     let mut taffy = TaffyTree::new();
     let mut nodes = HashMap::new();
     let node = scroll.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
-    taffy
-        .compute_layout(
-            node,
-            Size {
-                width: taffy::AvailableSpace::Definite(400.0),
-                height: taffy::AvailableSpace::Definite(400.0),
-            },
-        )
-        .unwrap();
+    tilo_ui_base::widget::solve_test_layout(
+        &mut taffy,
+        node,
+        Some((
+            taffy::AvailableSpace::Definite(400.0),
+            taffy::AvailableSpace::Definite(400.0),
+        )),
+    )
+    .unwrap();
     scroll.apply_layout(&taffy, node, Point::ZERO);
     let moved = scroll.offset_x();
     assert!(
@@ -1285,15 +1278,15 @@ fn a_wheel_a_scroll_refuses_reaches_the_row_above_it() {
     let mut taffy = TaffyTree::new();
     let mut nodes = HashMap::new();
     let node = row.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
-    taffy
-        .compute_layout(
-            node,
-            Size {
-                width: taffy::AvailableSpace::Definite(400.0),
-                height: taffy::AvailableSpace::Definite(400.0),
-            },
-        )
-        .unwrap();
+    tilo_ui_base::widget::solve_test_layout(
+        &mut taffy,
+        node,
+        Some((
+            taffy::AvailableSpace::Definite(400.0),
+            taffy::AvailableSpace::Definite(400.0),
+        )),
+    )
+    .unwrap();
     row.apply_layout(&taffy, node, Point::ZERO);
     let inner_offset = |row: &Scrollable| {
         row.children()[0].children()[0].children()[0]

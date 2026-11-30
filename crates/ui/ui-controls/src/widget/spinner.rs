@@ -233,7 +233,6 @@ impl Widget for Spinner {
 mod tests {
     use super::*;
     use std::collections::HashMap;
-    use taffy::prelude::TaffyMaxContent;
     use tilo_ui_base::presence::PresenceCtx;
     use tilo_ui_base::text_render::TextRenderer;
     use vello::Scene;
@@ -256,8 +255,7 @@ mod tests {
                 let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
                 let node = s.build_layout(&mut taffy, &Theme::dark(), &mut node_map);
                 let root = taffy.parent_node(Style::default(), &[node]);
-                taffy
-                    .compute_layout(root, taffy::Size::MAX_CONTENT)
+                tilo_ui_base::widget::solve_test_layout(&mut taffy, root, None)
                     .unwrap();
                 s.apply_layout(&taffy, node, Point::ZERO);
 
@@ -277,8 +275,7 @@ mod tests {
                 let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
                 let node = s.build_layout(&mut taffy, &theme, &mut node_map);
                 let root = taffy.parent_node(Style::default(), &[node]);
-                taffy
-                    .compute_layout(root, taffy::Size::MAX_CONTENT)
+                tilo_ui_base::widget::solve_test_layout(&mut taffy, root, None)
                     .unwrap();
                 s.apply_layout(&taffy, node, Point::ZERO);
                 assert!((s.get_rect().height() - f64::from(line)).abs() <= 0.5);
@@ -303,8 +300,7 @@ mod tests {
                 let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
                 let node = s.build_layout(&mut taffy, &Theme::dark(), &mut node_map);
                 let root = taffy.parent_node(Style::default(), &[node]);
-                taffy
-                    .compute_layout(root, taffy::Size::MAX_CONTENT)
+                tilo_ui_base::widget::solve_test_layout(&mut taffy, root, None)
                     .unwrap();
                 s.apply_layout(&taffy, node, Point::ZERO);
 

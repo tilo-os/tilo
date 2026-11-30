@@ -65,15 +65,15 @@ struct Host {
 fn lay_out(tile: &mut EmbeddedApp, theme: &Theme) {
     let mut taffy = TaffyTree::new();
     let node = tile.build_layout(&mut taffy, theme, &mut HashMap::new());
-    taffy
-        .compute_layout(
-            node,
-            taffy::Size {
-                width: taffy::AvailableSpace::Definite(REGION.width() as f32),
-                height: taffy::AvailableSpace::Definite(REGION.height() as f32),
-            },
-        )
-        .unwrap();
+    tilo_ui_base::widget::solve_test_layout(
+        &mut taffy,
+        node,
+        Some((
+            taffy::AvailableSpace::Definite(REGION.width() as f32),
+            taffy::AvailableSpace::Definite(REGION.height() as f32),
+        )),
+    )
+    .unwrap();
     tile.apply_layout(&taffy, node, REGION.origin());
 }
 

@@ -3293,15 +3293,15 @@ pub mod test_support {
         let mut taffy = TaffyTree::new();
         let mut node_map = HashMap::new();
         let node = list.build_layout(&mut taffy, &Theme::dark(), &mut node_map);
-        taffy
-            .compute_layout(
-                node,
-                Size {
-                    width: AvailableSpace::Definite(width),
-                    height: AvailableSpace::Definite(px(list.viewport.viewport())),
-                },
-            )
-            .unwrap();
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                AvailableSpace::Definite(width),
+                AvailableSpace::Definite(px(list.viewport.viewport())),
+            )),
+        )
+        .unwrap();
         list.apply_layout(&taffy, node, Point::ZERO);
         (taffy, node)
     }

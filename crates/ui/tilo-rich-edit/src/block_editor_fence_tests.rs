@@ -41,13 +41,7 @@ tilo_test_env::scenario! {
             let mut tree = TaffyTree::new();
             let theme = Theme::dark();
             let node = editor.build_layout(&mut tree, &theme, &mut HashMap::new());
-            tree.compute_layout(
-                node,
-                Size {
-                    width: taffy::AvailableSpace::Definite(360.0),
-                    height: taffy::AvailableSpace::MaxContent,
-                },
-            )
+            tilo_ui_base::widget::solve_test_layout(&mut tree, node, Some((taffy::AvailableSpace::Definite(360.0), taffy::AvailableSpace::MaxContent)))
             .unwrap();
             editor.apply_layout(&tree, node, Point::ZERO);
             let mut text = TextRenderer::new();
@@ -86,13 +80,7 @@ tilo_test_env::scenario! {
                 ]);
                 let mut tree = TaffyTree::new();
                 let node = editor.build_layout(&mut tree, &theme, &mut HashMap::new());
-                tree.compute_layout(
-                    node,
-                    Size {
-                        width: taffy::AvailableSpace::Definite(260.0),
-                        height: taffy::AvailableSpace::MaxContent,
-                    },
-                )
+                tilo_ui_base::widget::solve_test_layout(&mut tree, node, Some((taffy::AvailableSpace::Definite(260.0), taffy::AvailableSpace::MaxContent)))
                 .unwrap();
                 editor.apply_layout(&tree, node, Point::ZERO);
                 editor.draw(&mut tilo_ui_base::DrawCtx::new(&mut Scene::new(), Affine::IDENTITY, &mut TextRenderer::new(), &theme, PresenceCtx::empty().draw_env()));

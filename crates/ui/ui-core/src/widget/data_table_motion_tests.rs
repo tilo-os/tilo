@@ -66,12 +66,13 @@ fn frame(table: &mut DataTable<R>, theme: &Theme) {
             },
             &[node],
         );
-        tree.compute_layout(
+        tilo_ui_base::widget::solve_test_layout(
+            &mut tree,
             root,
-            Size {
-                width: taffy::AvailableSpace::Definite(300.0),
-                height: taffy::AvailableSpace::Definite(400.0),
-            },
+            Some((
+                taffy::AvailableSpace::Definite(300.0),
+                taffy::AvailableSpace::Definite(400.0),
+            )),
         )
         .expect("layout");
         table.apply_layout(&tree, node, Point::ZERO);

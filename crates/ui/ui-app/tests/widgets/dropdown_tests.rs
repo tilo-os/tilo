@@ -8,7 +8,6 @@ use std::rc::*;
 use std::sync::atomic::*;
 use std::sync::*;
 use std::time::*;
-use taffy::Size;
 use tilo_ui_app::app::driver::Driver;
 use tilo_ui_app::headless::*;
 use tilo_ui_app::kurbo::*;
@@ -138,14 +137,7 @@ tilo_test_env::scenario! {
             let mut taffy = TaffyTree::<()>::new();
             let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
             let node = row.build_layout(&mut taffy, &theme, &mut node_map);
-            taffy
-                .compute_layout(
-                    node,
-                    Size {
-                        width: taffy::AvailableSpace::Definite(600.0),
-                        height: taffy::AvailableSpace::Definite(80.0),
-                    },
-                )
+            tilo_ui_base::widget::solve_test_layout(&mut taffy, node, Some((taffy::AvailableSpace::Definite(600.0), taffy::AvailableSpace::Definite(80.0))))
                 .unwrap();
             row.apply_layout(&taffy, node, Point::ZERO);
             let rects: Vec<Rect> = row.children().iter().map(|c| c.get_rect()).collect();
@@ -179,14 +171,7 @@ tilo_test_env::scenario! {
             let mut taffy = TaffyTree::new();
             let mut node_map = HashMap::new();
             let node = dd.build_layout(&mut taffy, &theme, &mut node_map);
-            taffy
-                .compute_layout(
-                    node,
-                    Size {
-                        width: taffy::AvailableSpace::Definite(300.0),
-                        height: taffy::AvailableSpace::Definite(200.0),
-                    },
-                )
+            tilo_ui_base::widget::solve_test_layout(&mut taffy, node, Some((taffy::AvailableSpace::Definite(300.0), taffy::AvailableSpace::Definite(200.0))))
                 .unwrap();
             dd.apply_layout(&taffy, node, Point::ZERO);
             let field = tilo_ui_app::widget::ControlSize::Regular.height(&theme);

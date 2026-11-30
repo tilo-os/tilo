@@ -3076,15 +3076,15 @@ mod tests {
         let mut taffy = TaffyTree::new();
         let mut nodes = HashMap::new();
         let node = embedded.build_layout(&mut taffy, &Theme::default(), &mut nodes);
-        taffy
-            .compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(320.0),
-                    height: taffy::AvailableSpace::Definite(200.0),
-                },
-            )
-            .unwrap();
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(320.0),
+                taffy::AvailableSpace::Definite(200.0),
+            )),
+        )
+        .unwrap();
         embedded.apply_layout(&taffy, node, Point::new(100.0, 50.0));
         let mut text = TextRenderer::new();
         let mut scene = Scene::new();
@@ -3153,15 +3153,15 @@ mod tests {
         let mut taffy = TaffyTree::new();
         let mut nodes = HashMap::new();
         let node = embedded.build_layout(&mut taffy, &Theme::default(), &mut nodes);
-        taffy
-            .compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(320.0),
-                    height: taffy::AvailableSpace::Definite(200.0),
-                },
-            )
-            .unwrap();
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(320.0),
+                taffy::AvailableSpace::Definite(200.0),
+            )),
+        )
+        .unwrap();
         embedded.apply_layout(&taffy, node, Point::new(100.0, 50.0));
         embedded.draw(&mut tilo_ui_base::draw::DrawCtx::new(
             &mut Scene::new(),

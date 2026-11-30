@@ -166,15 +166,15 @@ fn a_middle_press_runs_the_cards_own_command_over_its_content() {
         let mut taffy = TaffyTree::<()>::new();
         let mut nodes = HashMap::new();
         let node = card.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
-        taffy
-            .compute_layout(
-                node,
-                Size {
-                    width: taffy::AvailableSpace::Definite(width),
-                    height: taffy::AvailableSpace::Definite(height),
-                },
-            )
-            .expect("the card solves its layout");
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(width),
+                taffy::AvailableSpace::Definite(height),
+            )),
+        )
+        .expect("the card solves its layout");
         card.apply_layout(&taffy, node, Point::ZERO);
         (card, taffy, node)
     }

@@ -1250,7 +1250,7 @@ mod tests {
             let theme = Theme::dark();
             let mut tree = TaffyTree::new();
             let node = picker.build_layout(&mut tree, &theme, &mut HashMap::new());
-            tree.compute_layout(node, taffy::prelude::TaffyMaxContent::MAX_CONTENT)
+            tilo_ui_base::widget::solve_test_layout(&mut tree, node, None)
                 .unwrap();
             picker.apply_layout(&tree, node, Point::new(24.0, 10.0));
             assert_eq!(picker.swatch_rects[0].x0, 24.0);

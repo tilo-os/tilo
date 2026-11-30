@@ -1370,15 +1370,15 @@ mod theme_repaint_tests {
     pub(super) fn layout(tile: &mut EmbeddedApp, theme: &Theme) {
         let mut taffy = TaffyTree::new();
         let node = tile.build_layout(&mut taffy, theme, &mut HashMap::new());
-        taffy
-            .compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(300.0),
-                    height: taffy::AvailableSpace::Definite(100.0),
-                },
-            )
-            .unwrap();
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(300.0),
+                taffy::AvailableSpace::Definite(100.0),
+            )),
+        )
+        .unwrap();
         tile.apply_layout(&taffy, node, Point::ZERO);
     }
 

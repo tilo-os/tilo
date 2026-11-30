@@ -998,7 +998,6 @@ mod tests {
     }
 
     fn picker_with_layout(tp: &mut TimePicker) {
-        use taffy::prelude::TaffyMaxContent;
         let mut taffy = TaffyTree::<()>::new();
         let mut node_map: std::collections::HashMap<NodeId, *mut dyn Widget> =
             std::collections::HashMap::new();
@@ -1008,9 +1007,7 @@ mod tests {
             &mut node_map,
         );
         let root = taffy.parent_node(Style::default(), &[node]);
-        taffy
-            .compute_layout(root, taffy::Size::MAX_CONTENT)
-            .unwrap();
+        tilo_ui_base::widget::solve_test_layout(&mut taffy, root, None).unwrap();
         tp.apply_layout(&taffy, node, Point::ZERO);
     }
 

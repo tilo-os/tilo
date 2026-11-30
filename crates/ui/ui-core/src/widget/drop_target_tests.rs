@@ -9,7 +9,7 @@ use crate::time::Duration;
 use crate::time::Instant;
 use crate::widget::arrange::{Row, Stack};
 use crate::widget::drag_bus;
-use taffy::{AvailableSpace, Size, TaffyTree};
+use taffy::{AvailableSpace, TaffyTree};
 use tilo_ui_base::Theme;
 use tilo_ui_base::component::Event;
 use tilo_ui_base::component::{Fired, Intent};
@@ -29,15 +29,15 @@ impl Laid {
         let mut taffy = TaffyTree::<()>::new();
         let mut nodes = HashMap::new();
         let node = widget.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
-        taffy
-            .compute_layout(
-                node,
-                Size {
-                    width: AvailableSpace::Definite(200.0),
-                    height: AvailableSpace::Definite(120.0),
-                },
-            )
-            .expect("the widget solves its layout");
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                AvailableSpace::Definite(200.0),
+                AvailableSpace::Definite(120.0),
+            )),
+        )
+        .expect("the widget solves its layout");
         widget.apply_layout(&taffy, node, Point::ZERO);
         Self {
             widget: Box::new(widget),

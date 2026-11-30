@@ -809,15 +809,15 @@ mod tests {
         let mut taffy = TaffyTree::<()>::new();
         let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
         let node = c.build_layout(&mut taffy, &theme, &mut node_map);
-        taffy
-            .compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(800.0),
-                    height: taffy::AvailableSpace::Definite(600.0),
-                },
-            )
-            .unwrap();
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(800.0),
+                taffy::AvailableSpace::Definite(600.0),
+            )),
+        )
+        .unwrap();
         c.apply_layout(&taffy, node, Point::ZERO);
         let r = c.get_rect();
         (c, r)
@@ -851,14 +851,7 @@ mod tests {
                 let mut taffy = TaffyTree::<()>::new();
                 let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
                 let node = outer.build_layout(&mut taffy, &theme, &mut node_map);
-                taffy
-                    .compute_layout(
-                        node,
-                        taffy::Size {
-                            width: taffy::AvailableSpace::Definite(2400.0),
-                            height: taffy::AvailableSpace::Definite(600.0),
-                        },
-                    )
+                tilo_ui_base::widget::solve_test_layout(&mut taffy, node, Some((taffy::AvailableSpace::Definite(2400.0), taffy::AvailableSpace::Definite(600.0))))
                     .unwrap();
                 outer.apply_layout(&taffy, node, Point::ZERO);
                 let inner = outer.children()[0].get_rect();

@@ -5684,7 +5684,6 @@ mod tests {
                 use tilo_ui_base::theme::Theme;
                 use std::collections::HashMap;
                 use taffy::Style;
-                use taffy::prelude::TaffyMaxContent;
 
                 let mut b = TabBar::new(
                     "g1",
@@ -5704,8 +5703,7 @@ mod tests {
                 let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
                 let node = b.build_layout(&mut taffy, &theme, &mut node_map);
                 let root = taffy.parent_node(Style::default(), &[node]);
-                taffy
-                    .compute_layout(root, taffy::Size::MAX_CONTENT)
+                tilo_ui_base::widget::solve_test_layout(&mut taffy, root, None)
                     .unwrap();
                 b.apply_layout(&taffy, node, Point::ZERO);
 
@@ -5751,7 +5749,6 @@ mod tests {
                 use tilo_ui_base::theme::Theme;
                 use std::collections::HashMap;
                 use taffy::Style;
-                use taffy::prelude::TaffyMaxContent;
 
                 let mut b = TabBar::new(
                     "g1",
@@ -5767,8 +5764,7 @@ mod tests {
                 let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
                 let node = b.build_layout(&mut taffy, &theme, &mut node_map);
                 let root = taffy.parent_node(Style::default(), &[node]);
-                taffy
-                    .compute_layout(root, taffy::Size::MAX_CONTENT)
+                tilo_ui_base::widget::solve_test_layout(&mut taffy, root, None)
                     .unwrap();
                 b.apply_layout(&taffy, node, Point::ZERO);
 
@@ -6153,15 +6149,15 @@ mod tests {
             },
             &[node],
         );
-        taffy
-            .compute_layout(
-                root,
-                taffy::Size {
-                    width: AvailableSpace::Definite(width as f32),
-                    height: AvailableSpace::Definite(TAB_BAR_HEIGHT as f32),
-                },
-            )
-            .unwrap();
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            root,
+            Some((
+                AvailableSpace::Definite(width as f32),
+                AvailableSpace::Definite(TAB_BAR_HEIGHT as f32),
+            )),
+        )
+        .unwrap();
         b.apply_layout(&taffy, node, Point::ZERO);
     }
 

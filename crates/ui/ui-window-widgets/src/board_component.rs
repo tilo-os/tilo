@@ -484,14 +484,7 @@ mod tests {
             let mut taffy = taffy::TaffyTree::<()>::new();
             let mut nodes = HashMap::new();
             let node = card.build_layout(&mut taffy, &Theme::dark(), &mut nodes);
-            taffy
-                .compute_layout(
-                    node,
-                    taffy::Size {
-                        width: taffy::AvailableSpace::Definite(240.0),
-                        height: taffy::AvailableSpace::Definite(200.0),
-                    },
-                )
+            tilo_ui_base::widget::solve_test_layout(&mut taffy, node, Some((taffy::AvailableSpace::Definite(240.0), taffy::AvailableSpace::Definite(200.0))))
                 .expect("a card solves its layout");
             card.apply_layout(&taffy, node, tilo_ui_base::vello::kurbo::Point::ZERO);
             let at = card.get_rect().center();

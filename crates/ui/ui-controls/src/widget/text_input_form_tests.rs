@@ -703,15 +703,15 @@ fn a_fields_message_stands_on_its_inset_and_moves_nothing() {
         let mut taffy = TaffyTree::<()>::new();
         let mut node_map = std::collections::HashMap::new();
         let node = Widget::build_layout(input, &mut taffy, &theme, &mut node_map);
-        taffy
-            .compute_layout(
-                node,
-                taffy::Size {
-                    width: taffy::AvailableSpace::Definite(240.0),
-                    height: taffy::AvailableSpace::MaxContent,
-                },
-            )
-            .expect("the field lays out");
+        tilo_ui_base::widget::solve_test_layout(
+            &mut taffy,
+            node,
+            Some((
+                taffy::AvailableSpace::Definite(240.0),
+                taffy::AvailableSpace::MaxContent,
+            )),
+        )
+        .expect("the field lays out");
         Widget::apply_layout(input, &taffy, node, Point::ZERO);
     };
     place(&mut told);

@@ -1408,8 +1408,8 @@ pub use {
     layout::WidgetLayoutError, layout::compute_widget_layout, layout::device_scale,
     layout::enter_device_scale, layout::insets, layout::insets_all, layout::insets_xy,
     layout::layout_clip, layout::placing_again, layout::solve_built_layout,
-    layout::take_unsettled_layout, layout::take_unsettled_report, layout::text_control_height,
-    layout::with_layout_clip,
+    layout::solve_test_layout, layout::take_unsettled_layout, layout::take_unsettled_report,
+    layout::text_control_height, layout::with_layout_clip,
 };
 
 mod cached_paint;

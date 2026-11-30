@@ -44,14 +44,7 @@ tilo_test_env::scenario! {
             let mut taffy = taffy::TaffyTree::<()>::new();
             let node =
                 widget.build_layout(&mut taffy, &theme, &mut std::collections::HashMap::new());
-            taffy
-                .compute_layout(
-                    node,
-                    taffy::Size {
-                        width: taffy::AvailableSpace::Definite(240.0),
-                        height: taffy::AvailableSpace::MaxContent,
-                    },
-                )
+            tilo_ui_base::widget::solve_test_layout(&mut taffy, node, Some((taffy::AvailableSpace::Definite(240.0), taffy::AvailableSpace::MaxContent)))
                 .unwrap();
             widget.apply_layout(&taffy, node, vello::kurbo::Point::ZERO);
             let mut scene = vello::Scene::new();

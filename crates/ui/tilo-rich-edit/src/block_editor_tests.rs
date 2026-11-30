@@ -314,15 +314,15 @@ fn layout_and_draw_editor(editor: &mut BlockEditor, theme: &Theme) {
     let mut taffy = TaffyTree::<()>::new();
     let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
     let node = editor.build_layout(&mut taffy, theme, &mut node_map);
-    taffy
-        .compute_layout(
-            node,
-            Size {
-                width: taffy::AvailableSpace::Definite(640.0),
-                height: taffy::AvailableSpace::MaxContent,
-            },
-        )
-        .expect("block editor layout");
+    tilo_ui_base::widget::solve_test_layout(
+        &mut taffy,
+        node,
+        Some((
+            taffy::AvailableSpace::Definite(640.0),
+            taffy::AvailableSpace::MaxContent,
+        )),
+    )
+    .expect("block editor layout");
     editor.apply_layout(&taffy, node, Point::ZERO);
     let mut renderer = TextRenderer::new();
     renderer.set_text_scale(theme.text_scale);
@@ -659,15 +659,15 @@ fn presence_paths(editor: &mut BlockEditor, presence: &PresenceCtx) -> usize {
     let mut taffy = TaffyTree::<()>::new();
     let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
     let node = editor.build_layout(&mut taffy, &theme, &mut node_map);
-    taffy
-        .compute_layout(
-            node,
-            Size {
-                width: taffy::AvailableSpace::Definite(640.0),
-                height: taffy::AvailableSpace::MaxContent,
-            },
-        )
-        .expect("block editor layout");
+    tilo_ui_base::widget::solve_test_layout(
+        &mut taffy,
+        node,
+        Some((
+            taffy::AvailableSpace::Definite(640.0),
+            taffy::AvailableSpace::MaxContent,
+        )),
+    )
+    .expect("block editor layout");
     editor.apply_layout(&taffy, node, Point::ZERO);
     let mut renderer = TextRenderer::new();
     let mut scene = Scene::new();
@@ -2134,14 +2134,7 @@ tilo_test_env::scenario! {
             let mut taffy = TaffyTree::<()>::new();
             let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
             let node = editor.build_layout(&mut taffy, &theme, &mut node_map);
-            taffy
-                .compute_layout(
-                    node,
-                    Size {
-                        width: taffy::AvailableSpace::Definite(640.0),
-                        height: taffy::AvailableSpace::MaxContent,
-                    },
-                )
+            tilo_ui_base::widget::solve_test_layout(&mut taffy, node, Some((taffy::AvailableSpace::Definite(640.0), taffy::AvailableSpace::MaxContent)))
                 .unwrap();
             editor.apply_layout(&taffy, node, Point::ZERO);
 
@@ -2308,14 +2301,7 @@ tilo_test_env::scenario! {
             let mut taffy = TaffyTree::<()>::new();
             let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
             let node = editor.build_layout(&mut taffy, &theme, &mut node_map);
-            taffy
-                .compute_layout(
-                    node,
-                    Size {
-                        width: taffy::AvailableSpace::Definite(640.0),
-                        height: taffy::AvailableSpace::MaxContent,
-                    },
-                )
+            tilo_ui_base::widget::solve_test_layout(&mut taffy, node, Some((taffy::AvailableSpace::Definite(640.0), taffy::AvailableSpace::MaxContent)))
                 .unwrap();
             editor.apply_layout(&taffy, node, Point::ZERO);
 
