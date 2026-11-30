@@ -16,7 +16,7 @@ use crate::desktop::navigation::{self, Admitted, NotificationsState};
 use crate::desktop::session::{ActivityAsk, ActivityReads, ActivityRequests};
 
 use super::history::{ActivityPaneCode, HistorySource, Served};
-use super::notices::{AppInbox, NotificationOutcome};
+use super::notices::NotificationOutcome;
 use super::search::{
     CLOSE_WINDOW, MAXIMIZE_WINDOW, SearchRequest, SearchRow, ShownSearch, TypedAhead, TypedAsk,
     TypedRefusal, commands, host_choice, scope_name, typed_field, window_app, windows,
@@ -43,8 +43,6 @@ pub struct DesktopPass {
     activity_requests: Option<ActivityRequests>,
     /// The activity model, while a window follows it or asks of it.
     activity: Option<Box<dyn Served>>,
-    /// Applications' notifications, when the host routes them here.
-    inbox: Option<AppInbox>,
 }
 
 impl DesktopPass {
@@ -59,7 +57,6 @@ impl DesktopPass {
             history: None,
             activity_requests: None,
             activity: None,
-            inbox: None,
         }
     }
 
@@ -97,12 +94,6 @@ impl DesktopPass {
     pub fn set_notifications(&mut self, notifications: DesktopNotifications) {
         self.handle.shared.borrow_mut().notifications = Some(notifications);
         self.refresh_notifications();
-    }
-
-    /// Show applications' notifications from `inbox`, attributed to the window that posted each.
-    /// Choosing one focuses that application's window and hands the application its activation.
-    pub fn set_app_notifications(&mut self, inbox: AppInbox) {
-        self.inbox = Some(inbox);
     }
 
     /// The action a row chosen in search runs, for the host's action API to run as the app's own
@@ -289,24 +280,10 @@ impl DesktopPass {
 
     /// Retire banners that ran out, open what the centre asked to, and record what the
     /// notifications show.
-    fn refresh_notifications(&mut self) {
+    fn refresh_notifications(&self) {
         let Some(notifications) = self.handle.shared.borrow().notifications.clone() else {
             return;
         };
-        if let Some(inbox) = self.inbox.as_mut() {
-            let shared = self.handle.shared.borrow();
-            let tree = &shared.tree;
-            inbox.drain(&notifications, &|tab| {
-                let ids = route_of(tree, tab)?;
-                let (workspace, model) = super::find_tab(tree, ids.strip, tab)?;
-                match &model.tile {
-                    tilo_desktop_model::TileContent::LocalApp { app_id, label, .. } => {
-                        Some((app_id.clone(), label.clone(), Some(workspace.id())))
-                    }
-                    _ => None,
-                }
-            });
-        }
         notifications.expire(ui::time::now());
         let mut open_app = notifications.take_open_app();
         for outcome in notifications.take_outcomes() {
@@ -324,13 +301,6 @@ impl DesktopPass {
                     .host_choices
                     .push(choice.to_owned());
                 continue;
-            }
-            if let Some(uri) = self
-                .inbox
-                .as_mut()
-                .and_then(|inbox| inbox.take_activation(notification.id))
-            {
-                ui::notify::report_activation(&uri);
             }
             if let Some(app) = notification.app_id {
                 open_app = Some(app);

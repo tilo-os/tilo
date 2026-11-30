@@ -64,7 +64,7 @@ pub mod workspace_share;
 pub use history::{ActivityModel, ActivityPaneCode, HistorySource, OpenActivity, open_activity};
 pub use launch::{StripPart, part_among};
 pub use liveness::LivenessChoice;
-pub use notices::{AppInbox, AppNotifier, DesktopNotifications, NotificationOutcome};
+pub use notices::{DesktopNotifications, NotificationOutcome};
 pub use personal_ask::PersonalAsk;
 pub use search::{
     HostAction, HostActionSource, PALETTE_EDGE, SearchHost, SearchHostFeed, SearchRow, TypedField,

@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use tilo_ui_base::theme::Theme;
 use ui::time::{Duration, Instant};
-use ui::widget::toast::{Dwell, ToastKind};
+use ui::widget::toast::Dwell;
 
 use crate::desktop::i18n::t_args;
 
@@ -35,16 +35,6 @@ impl NotificationSeverity {
             Self::Info => theme.tokens.colors.semantic.info,
             Self::Warning => theme.tokens.colors.semantic.warning,
             Self::Error => theme.tokens.colors.semantic.danger,
-        }
-    }
-
-    /// Maps onto the shared notice ramp so a desktop notification and a window bar's notice tint
-    /// identically.
-    pub fn toast_kind(self) -> ToastKind {
-        match self {
-            Self::Info => ToastKind::Info,
-            Self::Warning => ToastKind::Warning,
-            Self::Error => ToastKind::Error,
         }
     }
 }
@@ -355,11 +345,6 @@ impl Notification {
     /// never shown never expires.
     pub fn is_expired_at(&self, now: Instant) -> bool {
         self.dwell.is_over(self.dismiss_after, now)
-    }
-
-    /// What is left of the banner's time on screen at `now` .
-    pub fn time_left(&self, now: Instant) -> Duration {
-        self.dwell.left(self.dismiss_after, now)
     }
 
     /// The name every surface attributes this notification to: the sending app's own name, its

@@ -6,7 +6,6 @@
 //! person chose is handed back to the host as [`NotificationOutcome`]s: only the host can answer
 //! the application that sent a notification.
 use std::cell::{Cell, Ref, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use ui::time::Instant;
@@ -14,9 +13,7 @@ use ui::time::Instant;
 use crate::desktop::notifications::NotificationHost;
 use crate::desktop::notifications::{
     ContinuityNotificationId, HistoryActivation, Notification, NotificationLog,
-    NotificationSeverity,
 };
-use tilo_lock::MutexRecover as _;
 
 /// What the person did with a notification that its sender should hear.
 #[derive(Clone, Debug)]
@@ -46,8 +43,6 @@ pub struct NoticeState {
     pub centre_asked: Cell<Option<bool>>,
     /// An app a row of the centre asked to open: the shell focuses its window.
     pub open_app: RefCell<Option<String>>,
-    /// Where the shown windows' content starts: banners stand below it.
-    pub clear_top: Cell<f64>,
     /// Notifications posted since the person last looked at the centre, by id: what the bell
     /// counts.
     pub unread: RefCell<std::collections::BTreeSet<u64>>,
@@ -541,14 +536,6 @@ impl DesktopNotifications {
         self.log.open_app.borrow_mut().take()
     }
 
-    /// Banners begin below `y` , where the shown windows' content starts.
-    pub fn set_clear_top(&self, y: f64) {
-        if self.log.clear_top.get().to_bits() != y.to_bits() {
-            self.log.clear_top.set(y);
-            self.log.touch();
-        }
-    }
-
     /// What the person chose since the last call, oldest first.
     pub fn take_outcomes(&self) -> Vec<NotificationOutcome> {
         std::mem::take(&mut *self.log.outcomes.borrow_mut())
@@ -636,233 +623,6 @@ impl DesktopNotifications {
 
     pub fn host(&self) -> &dyn NotificationHost {
         &*self.log
-    }
-}
-
-/// What an application asked of the desktop's notifications, queued until a surface's next update:
-/// applications post from wherever their code runs, the surface attributes and shows on its own
-/// thread.
-#[derive(Debug)]
-pub enum AppRequest {
-    Show {
-        /// The window whose application code was running.
-        tab: Option<u64>,
-        /// Boxed, so a queued withdrawal, which is only a tag, is not as large as a
-        /// notification with its sender and app.
-        notification: Box<ui::notify::Notification>,
-    },
-    Withdraw {
-        tab: Option<u64>,
-        tag: String,
-    },
-}
-
-/// Requests and how many surfaces passed them over: a window another surface shows is that
-/// surface's to attribute.
-pub type Queue = std::sync::Arc<std::sync::Mutex<Vec<(AppRequest, u8)>>>;
-
-/// Surfaces that pass a request over this many times show it unattributed: the window that posted
-/// it has closed.
-pub const UNCLAIMED_PASSES: u8 = 4;
-
-/// Applications' notifications for desktops that show them themselves: the
-/// [`Notifier`](ui::notify::Notifier) a host installs as its services' notifications. Each surface
-/// showing them takes an [`AppInbox`]; each request is attributed to the window whose application
-/// code made it.
-/// With no surface attached (an application mounted on its own), requests go straight to `forward`
-/// , the platform's notifications. While the page is in the background they also go there, where
-/// the person can see them.
-pub struct AppNotifier {
-    queue: Queue,
-    inboxes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    forward: std::sync::Arc<dyn ui::notify::Notifier>,
-    background: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    wake: std::sync::Arc<dyn Fn() + Send + Sync>,
-}
-
-/// One surface's side of an [`AppNotifier`].
-pub struct AppInbox {
-    queue: Queue,
-    inboxes: std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    /// The banner each application's tag shows, so showing a tag again replaces it.
-    shown: HashMap<(String, String), u64>,
-    /// The activation URI each shown notification carries.
-    activations: HashMap<u64, String>,
-}
-
-impl Drop for AppInbox {
-    fn drop(&mut self) {
-        self.inboxes
-            .fetch_sub(1, std::sync::atomic::Ordering::AcqRel);
-    }
-}
-
-impl AppNotifier {
-    /// `background` is set by the host while the page cannot be seen and the person allows
-    /// `forward` 's notifications; `wake` schedules every surface's next update.
-    pub fn new(
-        forward: std::sync::Arc<dyn ui::notify::Notifier>,
-        background: std::sync::Arc<std::sync::atomic::AtomicBool>,
-        wake: std::sync::Arc<dyn Fn() + Send + Sync>,
-    ) -> Self {
-        Self {
-            queue: Queue::default(),
-            inboxes: std::sync::Arc::default(),
-            forward,
-            background,
-            wake,
-        }
-    }
-
-    /// A surface's inbox of this notifier's requests.
-    pub fn inbox(&self) -> AppInbox {
-        self.inboxes
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        AppInbox {
-            queue: std::sync::Arc::clone(&self.queue),
-            inboxes: std::sync::Arc::clone(&self.inboxes),
-            shown: HashMap::new(),
-            activations: HashMap::new(),
-        }
-    }
-
-    fn attached(&self) -> bool {
-        self.inboxes.load(std::sync::atomic::Ordering::Acquire) > 0
-    }
-
-    fn push(&self, request: AppRequest) {
-        self.queue.lock_recover().push((request, 0));
-        (self.wake)();
-    }
-}
-
-impl ui::notify::Notifier for AppNotifier {
-    fn show(&self, notification: &ui::notify::Notification) -> Result<(), ui::notify::NotifyError> {
-        if !self.attached() {
-            return self.forward.show(notification);
-        }
-        if notification.tag.is_empty() {
-            return Err(ui::notify::NotifyError::Invalid(
-                "a notification needs a tag",
-            ));
-        }
-        if notification.title.trim().is_empty() {
-            return Err(ui::notify::NotifyError::Invalid(
-                "a notification needs a title",
-            ));
-        }
-        if self.background.load(std::sync::atomic::Ordering::Acquire) {
-            // The desktop keeps it either way; the platform copy is for a page nobody is looking
-            // at.
-            let _ = self.forward.show(notification);
-        }
-        self.push(AppRequest::Show {
-            tab: tilo_ui_base::widget::panic_scope::current(),
-            notification: Box::new(notification.clone()),
-        });
-        Ok(())
-    }
-
-    fn withdraw(&self, tag: &str) -> Result<(), ui::notify::NotifyError> {
-        if !self.attached() {
-            return self.forward.withdraw(tag);
-        }
-        if tag.is_empty() {
-            return Err(ui::notify::NotifyError::Invalid(
-                "a notification needs a tag",
-            ));
-        }
-        let _ = self.forward.withdraw(tag);
-        self.push(AppRequest::Withdraw {
-            tab: tilo_ui_base::widget::panic_scope::current(),
-            tag: tag.to_owned(),
-        });
-        Ok(())
-    }
-}
-
-/// The application a window runs: its id, display name and workspace.
-pub type AppOf<'a> =
-    &'a dyn Fn(u64) -> Option<(String, String, Option<tilo_desktop_model::WorkspaceId>)>;
-
-impl AppInbox {
-    /// Show and withdraw what applications asked since the last call. `app_of` names the
-    /// application a window of this surface runs; a request from a window it does not show is left
-    /// for the surface that does. Returns whether anything changed.
-    pub fn drain(&mut self, notifications: &DesktopNotifications, app_of: AppOf<'_>) -> bool {
-        let requests = std::mem::take(&mut *self.queue.lock_recover());
-        let mut changed = false;
-        let mut passed = Vec::new();
-        for (request, passes) in requests {
-            let tab = match &request {
-                AppRequest::Show { tab, .. } | AppRequest::Withdraw { tab, .. } => *tab,
-            };
-            let app = tab.and_then(app_of);
-            if let (Some(_), None) = (tab, &app)
-                && passes < UNCLAIMED_PASSES
-            {
-                passed.push((request, passes.saturating_add(1)));
-                continue;
-            }
-            changed = true;
-            let app_id = app.as_ref().map(|(id, ..)| id.clone()).unwrap_or_default();
-            match request {
-                AppRequest::Show { notification, .. } => {
-                    let notification = *notification;
-                    let key = (app_id, notification.tag.clone());
-                    if let Some(earlier) = self.shown.remove(&key) {
-                        notifications.withdraw(earlier);
-                        self.activations.remove(&earlier);
-                    }
-                    let mut shown = Notification::new(notification.title, notification.body);
-                    if let Some((id, name, workspace)) = app {
-                        shown.app_id = Some(id);
-                        shown.app_name = Some(name);
-                        shown.source_workspace = workspace;
-                    }
-                    if shown.app_name.is_none() {
-                        shown.app_name = notification.app;
-                    }
-                    if let Some(from) = notification.from {
-                        shown = if from.agent {
-                            shown.with_agent_from(from.name, from.id)
-                        } else {
-                            shown.with_from(from.name, from.id)
-                        };
-                    }
-                    shown.severity = match notification.severity {
-                        ui::notify::Severity::Info => NotificationSeverity::Info,
-                        ui::notify::Severity::Warning => NotificationSeverity::Warning,
-                        ui::notify::Severity::Error => NotificationSeverity::Error,
-                    };
-                    if let Some(uri) = notification.activation {
-                        // A click opens it; an activation the app named ("Try again") is a button
-                        // too.
-                        if let Some(label) = notification.action {
-                            shown.actions = vec![("default".into(), label)];
-                        }
-                        self.activations.insert(shown.id, uri);
-                    }
-                    self.shown.insert(key, notifications.post(shown));
-                }
-                AppRequest::Withdraw { tag, .. } => {
-                    if let Some(id) = self.shown.remove(&(app_id, tag)) {
-                        notifications.withdraw(id);
-                        self.activations.remove(&id);
-                    }
-                }
-            }
-        }
-        if !passed.is_empty() {
-            self.queue.lock_recover().extend(passed);
-        }
-        changed
-    }
-
-    /// The activation URI notification `id` carries, once.
-    pub fn take_activation(&mut self, id: u64) -> Option<String> {
-        self.shown.retain(|_, shown| *shown != id);
-        self.activations.remove(&id)
     }
 }
 

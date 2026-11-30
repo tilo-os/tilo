@@ -10,13 +10,9 @@
 use std::collections::{HashMap, HashSet};
 
 use tilo_desktop_model::{Layout, TabId};
-use ui::time::{Duration, Instant};
+use ui::time::Instant;
 
 use super::DesktopHandle;
-
-/// How long a hint stays: long enough to notice from the corner of an eye and decide whether to
-/// look, short enough not to linger as clutter.
-pub const ARRIVAL_HOLD: Duration = Duration::from_secs(8);
 
 /// A window someone else opened, and when it arrived here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

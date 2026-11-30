@@ -60,12 +60,6 @@ impl BannerFeed {
             .find(|banner| banner.notification.id == id)
     }
 
-    /// A call rings now: an incoming-call banner is up and the session is unlocked. Its card is on
-    /// the display in use; the other displays show a quiet edge.
-    pub fn call_ringing(&self) -> bool {
-        !self.locked && self.banners.iter().any(|banner| banner.notification.rings)
-    }
-
     /// Age the banners as the host does for the same report ([`NotificationLog::present`]).
     /// Whether that changed them.
     ///
