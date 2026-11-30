@@ -315,7 +315,7 @@ fi
 if [[ -z ${TILO_NESTED_SESSION_ON_T:-} ]]; then
     "$repo_root/dist/dev/build-provenance.sh" verify "$build_out" "$thin"
 fi
-for name in tilo-session tilo-runtime tilo-launcher tilo-install tilo-app-package tilo-runtime-bundle \
+for name in tilo-session tilo-runtime tilo-launcher app tilo-app-package tilo-runtime-bundle \
             tilo-model-gateway tilo-ush tilo-control fs; do
     [[ -f $bin/$name ]] || die "missing $bin/$name (run without --no-build)"
     # A build handed over is already executable, and its files are its owner's: only a build

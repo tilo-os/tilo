@@ -144,7 +144,7 @@ host_build=(
     -p nested-session-bus --bin nested-session-bus
     -p tilo-unlock-helper --bin tilo-unlock-helper
     -p tilo-model-gateway --bin tilo-model-gateway
-    --features "tilo-session/dev-overrides,tilo-daemon/dev-overrides,launcher/dev-overrides,install/dev-overrides,ush/dev-overrides,tilo-model-gateway/server,tilo-model-gateway/host-backend,tilo-model-gateway/local-models,tilo-model-gateway/runtime-client"
+    --features "tilo-session/dev-overrides,tilo-daemon/dev-overrides,launcher/dev-overrides,package-actions/dev-overrides,ush/dev-overrides,tilo-model-gateway/server,tilo-model-gateway/host-backend,tilo-model-gateway/local-models,tilo-model-gateway/runtime-client"
 )
 # The tilolang host, in a build of its own: built with the session, the features the session turns
 # on in the crates both use (media, the toolkit's services) would unify into it, and its binary
@@ -178,7 +178,7 @@ profile_args=()
 # What the session's directory holds of each build: cargo's file under the profile's directory,
 # and the name the session runs it under.
 pieces=(host tilolang cli audio examples)
-host_files=(tilo-session tilo-runtime tilo-launcher tilo-install tilo-ush tilo-app-package
+host_files=(tilo-session tilo-runtime tilo-launcher app tilo-ush tilo-app-package
             tilo-runtime-bundle tilo-control tilo fs projector-stand-in fake-model-providers
             nested-session-bus tilo-unlock-helper tilo-model-gateway)
 tilolang_files=(tilolang-process)
