@@ -64,7 +64,11 @@ fn endpoint() -> (tempfile::TempDir, PathBuf, HeldHost) {
         acting: None,
     };
     std::thread::spawn(move || {
-        super::accept(&listener, |stream, slot| endpoint.take(stream, slot, None))
+        super::accept(
+            &listener,
+            || false,
+            |stream, slot| endpoint.take(stream, slot, None),
+        )
     });
     (directory, socket, host)
 }

@@ -831,11 +831,10 @@ impl Running {
     /// Serve until the daemon is told to stop, by [`Self::stop`] or a signal, or another takes
     /// the device over.
     fn wait(mut self) -> io::Result<()> {
-        let served = self.serving.take().map_or(Ok(()), |serving| {
-            serving
-                .join()
-                .unwrap_or_else(|_| Err(io::Error::other("the daemon's thread panicked")))
-        });
+        let served = self
+            .serving
+            .take()
+            .map_or(Ok(()), |serving| joined(serving, &self.stop));
         self.close();
         served
     }
@@ -845,6 +844,9 @@ impl Running {
     fn close(&mut self) {
         self.endpoint.closing.store(true, Ordering::Relaxed);
         if let Some(accepting) = self.accepting.take() {
+            // Wakes the accept loop now rather than on its next look: every daemon this process
+            // starts binds the endpoint at the same path, so a socket gone with its directory is
+            // no error here, and the loop ends by its own stop either way.
             drop(tilo_socket::connect(&self.native));
             let _ = accepting.join();
         }
@@ -867,13 +869,60 @@ impl Running {
 }
 
 impl Drop for Running {
+    #[expect(
+        clippy::panic,
+        reason = "a daemon told to stop that does not must fail where it is dropped, naming the \
+                  wait that held it, rather than hang for a bound nobody chose"
+    )]
     fn drop(&mut self) {
-        if let Some(serving) = self.serving.take() {
+        let served = self.serving.take().map(|serving| {
             self.stop.tell();
-            let _ = serving.join();
-        }
+            joined(serving, &self.stop)
+        });
         self.close();
+        if let Some(Err(error)) = served {
+            if std::thread::panicking() {
+                tracing::error!(%error, "a daemon told to stop did not end");
+            } else {
+                // A daemon that cannot stop must not pass for one that did: the error names the
+                // step it was in, and failing here is faster than hanging.
+                panic!("{error}");
+            }
+        }
     }
+}
+
+/// How long a daemon told to stop may take to end: every wait of its stop together
+/// ([`crate::device::serve::STOPPED_WITHIN`]), its part ending, this device's endpoint closing,
+/// and a moment for its serving thread to return from them.
+const STOP_TAKES: Duration = crate::device::serve::STOPPED_WITHIN
+    .saturating_add(PART_ENDS)
+    .saturating_add(CLOSING_ENDPOINT)
+    .saturating_add(Duration::from_secs(10));
+
+/// Wait for the serving thread to end, and for no longer than a stop may take. A daemon told to
+/// stop has to stop: one that has not by then is reported with the step it was in, rather than
+/// joined for as long as the thread lives.
+fn joined(
+    serving: std::thread::JoinHandle<io::Result<()>>,
+    stop: &crate::device::serve::Stop,
+) -> io::Result<()> {
+    let deadline = Instant::now()
+        .checked_add(STOP_TAKES)
+        .unwrap_or_else(Instant::now);
+    while !serving.is_finished() {
+        if Instant::now() >= deadline {
+            return Err(io::Error::other(format!(
+                "the daemon was told to stop and had not ended {}s later; it was {}",
+                STOP_TAKES.as_secs(),
+                stop.waited_on()
+            )));
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    serving
+        .join()
+        .unwrap_or_else(|_| Err(io::Error::other("the daemon's thread panicked")))
 }
 
 /// This computer's daemon with the person's shell started over its link, as a sign-in starts
@@ -1076,6 +1125,7 @@ fn serve_device(
         // A part serves from here: a stop told now is the part's to take up, with its folders to
         // unmount and its trees to keep.
         stop.serving(true);
+        stop.waiting_on("serving this device");
         // The device is served until the daemon is told to stop, another takes the device over,
         // or this computer logs in with a ticket: its person's part starts again as that device,
         // the device's own part (the native endpoint, the device's lock) staying up meanwhile.
@@ -1100,10 +1150,13 @@ fn serve_device(
             // with its runtime rather than closed for a start that will not come. The endpoint
             // closes last, once nothing of the part is left to keep it: the address it bound is
             // free when this returns, so a daemon started next in this process binds it.
+            stop.waiting_on("closing the connections its person's part served");
             let closed = session.connections().end();
             tracing::info!(closed, "the person's part closed the connections it served");
             drop(session);
+            stop.waiting_on("ending the person's part");
             part.end(PART_ENDS);
+            stop.waiting_on("closing this device's endpoint");
             drop(DeviceEndpoint(endpoint.0.take()));
             return Ok(());
         }
@@ -2022,16 +2075,20 @@ impl Native {
     /// Serve each connection to `listener` as whatever answers when it comes ([`accept`]): an
     /// account the daemon does not serve is answered the device's own actions alone.
     pub(crate) fn accept(self: &Arc<Self>, listener: &Listener) -> io::Result<()> {
-        accept(listener, |stream, slot| {
-            if self.closing.load(Ordering::Relaxed) {
-                return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "the native endpoint closed",
-                ));
-            }
-            let seated = Seated::new(self.seats.seat(&stream), Arc::clone(&self.seats));
-            self.take(stream, slot, seated)
-        })
+        accept(
+            listener,
+            || self.closing.load(Ordering::Relaxed),
+            |stream, slot| {
+                if self.closing.load(Ordering::Relaxed) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Interrupted,
+                        "the native endpoint closed",
+                    ));
+                }
+                let seated = Seated::new(self.seats.seat(&stream), Arc::clone(&self.seats));
+                self.take(stream, slot, seated)
+            },
+        )
     }
 
     fn take(
@@ -2269,28 +2326,32 @@ impl TenantServing {
     /// Take each connection: the tenant's account is served once the person's services run, as
     /// the person's unnamed agent, and every other account is told this socket is not theirs.
     pub(crate) fn accept(self: &Arc<Self>, listener: &Listener) -> io::Result<()> {
-        accept(listener, |stream, slot| {
-            if self.closing.load(Ordering::Relaxed) {
-                return Err(io::Error::new(
-                    io::ErrorKind::Interrupted,
-                    "the tenant's endpoint closed",
-                ));
-            }
-            let peer = match crate::seats::Peer::of(&stream) {
-                Ok(peer) => peer.uid,
-                Err(error) => {
-                    tracing::debug!(%error, "a tenant connection's account is not known");
-                    refuse_tenant(&stream, self.uid, None);
+        accept(
+            listener,
+            || self.closing.load(Ordering::Relaxed),
+            |stream, slot| {
+                if self.closing.load(Ordering::Relaxed) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Interrupted,
+                        "the tenant's endpoint closed",
+                    ));
+                }
+                let peer = match crate::seats::Peer::of(&stream) {
+                    Ok(peer) => peer.uid,
+                    Err(error) => {
+                        tracing::debug!(%error, "a tenant connection's account is not known");
+                        refuse_tenant(&stream, self.uid, None);
+                        return Ok(());
+                    }
+                };
+                if peer != self.uid {
+                    refuse_tenant(&stream, self.uid, Some(peer));
                     return Ok(());
                 }
-            };
-            if peer != self.uid {
-                refuse_tenant(&stream, self.uid, Some(peer));
-                return Ok(());
-            }
-            self.take(stream, slot);
-            Ok(())
-        })
+                self.take(stream, slot);
+                Ok(())
+            },
+        )
     }
 
     /// Serve `stream` once the person's services run: one that comes while they start waits for
@@ -2373,12 +2434,63 @@ fn the_tenant(session: &Arc<Daemon>) -> Endpoint<<Daemon as RuntimeServices>::Ac
     }
 }
 
+/// How often the accept loop looks whether it was told to stop while nothing connects.
+const ACCEPT_POLL: Duration = Duration::from_millis(100);
+
 /// Hand each connection to `listener` to `take`, at most [`MAX_CONNECTIONS`] at once. One more
-/// is told there is no room and closed ([`refuse_busy`]).
+/// is told there is no room and closed ([`refuse_busy`]). It ends once `closed` says the daemon
+/// is stopping, looking for a connection and for its stop alike: a daemon whose endpoint nobody
+/// can reach any more — the directory it was bound in has gone — still stops.
+#[cfg(unix)]
 fn accept(
     listener: &Listener,
+    closed: impl Fn() -> bool,
     take: impl Fn(Stream, ConnectionSlot) -> io::Result<()>,
 ) -> io::Result<()> {
+    use std::os::fd::AsRawFd as _;
+    let active = Arc::new(AtomicUsize::new(0));
+    let moment = i32::try_from(ACCEPT_POLL.as_millis()).unwrap_or(i32::MAX);
+    loop {
+        if closed() {
+            return Ok(());
+        }
+        let mut waiting = libc::pollfd {
+            fd: listener.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one `pollfd` the kernel writes `revents` into, for a moment, with no signal
+        // mask.
+        let ready = unsafe { libc::poll(&raw mut waiting, 1, moment) };
+        if ready < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(error);
+        }
+        if ready == 0 {
+            continue;
+        }
+        let (stream, _) = listener.accept()?;
+        if active.load(Ordering::Relaxed) >= MAX_CONNECTIONS {
+            refuse_busy(stream);
+            continue;
+        }
+        active.fetch_add(1, Ordering::Relaxed);
+        take(stream, ConnectionSlot(Arc::clone(&active)))?;
+    }
+}
+
+/// [`accept`] where the system has no poll of its own: a connection that arrives wakes it, and a
+/// stop told to the endpoint closes it.
+#[cfg(not(unix))]
+fn accept(
+    listener: &Listener,
+    closed: impl Fn() -> bool,
+    take: impl Fn(Stream, ConnectionSlot) -> io::Result<()>,
+) -> io::Result<()> {
+    let _ = closed;
     let active = Arc::new(AtomicUsize::new(0));
     for stream in listener.incoming() {
         let stream = stream?;

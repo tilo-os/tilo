@@ -386,8 +386,9 @@ impl Stop {
         *self.0.step.lock_recover() = Some(what.into());
     }
 
-    /// What the daemon was doing when a stop was told.
-    fn waited_on(&self) -> String {
+    /// What the daemon was doing when a stop was told, as its log and a join that names the
+    /// wait say it.
+    pub(crate) fn waited_on(&self) -> String {
         self.0
             .step
             .lock_recover()
@@ -398,7 +399,11 @@ impl Stop {
     /// Return once the daemon is told to stop.
     async fn heard(&self) {
         loop {
+            // Registered before the stop is read: a stop told between the two wakes this, rather
+            // than being left for nothing to wake it again.
             let heard = self.0.heard.notified();
+            tokio::pin!(heard);
+            heard.as_mut().enable();
             if self.told() {
                 return;
             }
@@ -554,6 +559,7 @@ async fn serve_device(
     if let Some(peer) = peer() {
         // Unmounting and keeping the trees wait for the mounts' and trees' own steps, which
         // cannot be interrupted; both are bounded, so a stop ends inside the unit's timeout.
+        stop.waiting_on("unmounting the folders it served and keeping their trees");
         peer.stop(STOPPING).await;
     }
     // A stop ends the process, and its workspace service with it: what it holds is already
@@ -562,8 +568,10 @@ async fn serve_device(
     // part that is gone. A part that ends for the next one closes the service itself, before
     // that part starts.
     if stop.told() {
+        stop.waiting_on("closing its workspace service");
         daemon.serving().shutdown_service().await;
     }
+    stop.waiting_on("closing its presence");
     socket.presence.close().await;
     Ok(held)
 }
