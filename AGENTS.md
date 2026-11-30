@@ -112,84 +112,49 @@ ask whether the larger thing could be done a better way; if it could, say so bef
 
 ## Build and test
 
-- Do not set `CARGO_TARGET_DIR`, or point two worktrees at one target directory.
-- Do not regenerate `Cargo.lock`; `cargo update -p NAME --precise VERSION`.
-  Lock-only changes and generated files: `docs/policies.md`.
-- Build and test on a build server, never on the machine you edit on: `t test` covers
-  the checks your change reaches, `t test <check>` one of them, `t cargo test --locked
-  -p NAME` the tests of the packages you touched, and `t test policy` the policy suite
-  (one step: `t test policy/<step>`). t gives each its own job there, keyed by what it
-  reads, and keeps the builds those jobs use.
-- Extensive checks (images, macOS, VMs, `layout-check`, `nested-session`) only when you
-  change what they test, and narrowed to it (`layout-check` runs one scenario per check:
-  `t test layout-check/NAME/SCENARIO`).
-  Each takes cores from every other agent's builds on the shared server.
-- Session: `t cargo test --locked -p tilo-session MODULE::` names one of the session's
-  tests (the desktop, its windows and its strips) there; `t cargo check --locked -p
-  tilo-session --tests` type-checks them while you iterate. A test that starts another
-  app (the lock screen, the on-screen keyboard) belongs to
-  `t test`: t builds those apps for the job (`t.toml` `starts`), which a plain
-  `cargo test` does not.
-- Browser crates: `t cargo check --locked --target wasm32-unknown-unknown -p NAME` too.
-- Never ignore a failure, weaken an assertion, or lean on a tautological helper.
-- Test through production interfaces, including cancellation and denial.
+- Don't set `CARGO_TARGET_DIR`. Don't regenerate `Cargo.lock`: `cargo update -p NAME
+  --precise VERSION` (lock-only changes and generated files: `docs/policies.md`).
+- Build and test through t: `t cargo check --locked -p NAME`, `t cargo test --locked -p
+  NAME [FILTER]`, `t test <check>`, `t test` for every check your change reaches, and
+  `t test policy[/<step>]`. Browser crates also `--target wasm32-unknown-unknown`.
+- Run images, macOS, VMs, `layout-check` and `nested-session` only when you change what
+  they test, narrowed to it (`t test layout-check/NAME/SCENARIO`). A session test that
+  starts another app (lock screen, keyboard) runs under `t test`, which builds that app.
+- Never ignore a failure, weaken an assertion, or lean on a tautological helper. Test
+  through production interfaces, including cancellation and denial.
 
 ## Run and inspect
 
-- Tilo is primarily a native desktop/OS. Iterate against a headless session that
-  stays up on the build server between edits, one per worktree (`cargo headless`
-  there; `TILO_DEV_EXEC` names how to run a program in your worktree's copy on
-  it, unset runs here). Each loop below is one command and takes seconds:
+- Iterate against a headless session that stays up on the build server between edits,
+  one per worktree. Each step is one command and takes seconds:
 
   ```
   tools/dev/headless.sh up --apps notes          # once: build and start it
   tools/dev/headless.sh swap notes               # a .tl app: reloaded in its window, state kept
   tools/dev/headless.sh swap tilo-session        # a program: built incrementally, restarted alone
   tools/dev/headless.sh step notes write         # walk steps (app-walks/notes.json): shots, walk.json
-  tools/dev/headless.sh tilolang check apps/tl/notes   # files it writes come back here
+  tools/dev/headless.sh tilolang check apps/tl/notes
   tools/dev/headless.sh control snapshot         # tilo-control: click "New note", type "hello"
   tools/dev/headless.sh shot shot.png            # a PNG of the screen, brought back
   ```
 
-  Prefer actions to pointer input (`tilo mcp`, `tilo do`; `--help` on each);
-  `cargo headless --check --apps notes` is the smoke test. Use `cargo desktop`
-  for a window on the developer's desktop.
-- A daemon or CLI to copy onto a VM or machine: `t build --locked --profile
-  lounge-local -p tilo-daemon -p tilo-cli --bin tilo-runtime --bin tilo`. It
-  starts on main's kept build and rebuilds only what you changed (minutes);
-  `--release` builds everything again.
-- An app's end-to-end walk: `t test app-walk/apps/NAME`. It reuses main's
-  session build and rebuilds only the programs you changed.
-- Use `cargo web` and headless Chromium only when changing web/WASM code, never
-  as a substitute for native headless testing. Never leave persistent browser
-  driver servers running; always close browsers on exit with a short timeout.
-- Prefer `tilo` / `tilo-control` resources and actions to pointer automation;
-  inject input only to test input, hit-testing or painting.
-- Images come from `shots` or a disposable headless session, never the user's
-  desktop.
-- Check visual changes in more than one theme.
-- Clean up every compositor, browser, runtime directory, container and VM you
-  start.
-- `tilo device` owns dev VM lifecycle and swaps; no SSH/SCP deployment path.
-  `tilo device guide images|kernel|scenarios` for those changes.
+  Prefer actions (`tilo mcp`, `tilo do`) to pointer input; inject input only to test
+  input, hit-testing or painting. `cargo desktop` gives a window on your desktop.
+- A daemon or CLI for a VM or machine: `t build --locked --profile lounge-local -p
+  tilo-daemon -p tilo-cli --bin tilo-runtime --bin tilo`. An app's walk: `t test
+  app-walk/apps/NAME`.
+- `cargo web` and headless Chromium only for web/WASM changes; close browsers on exit.
+- Images come from `shots` or a headless session, never the user's desktop; check
+  visual changes in more than one theme. Clean up everything you start.
+- `tilo device` owns dev VMs and swaps (`tilo device guide images|kernel|scenarios`).
 
 ## Git and delivery
 
-- `main` is the unstable integration branch, with fairly minimal testing.
-  Releases are cut from it onto a release branch, which takes the fixes and
-  stabilization until it ships; every fix made there is ported back to `main`.
-- Commit small and push straight to `main`, rebased onto it. There
-  is no merge queue and no branch in front of `main`. The pre-commit hook is
-  fast and reads only what the commit stages; the pre-push hook lints the
-  packages the push changes through t's per-package clippy checks, and compiles the packages that build directly
-  on them in one `t cargo check` (only a compile error there refuses),
-  answered from t's cache when a rebase changed nothing they read (or `$CARGO`,
-  any cargo drop-in, when set). Neither covers the policy suite or a package's
-  tests: those are t's, above.
-- No tests while iterating. Run the focused tests once, when the work is done,
-  then push.
-- A red `main` is fixed by the next commit, never by a revert or a hold.
-- Per-package tests run on `main` only when t has room (bisected to the commit
-  that broke them) and at every `stable` head, so run your change's focused
-  tests before pushing. After it lands, watch CI on `main`; fix what you broke.
-- App packaging is affected-only; full image builds stay explicit or scheduled.
+- `main` is the unstable integration branch. Releases branch off it; fixes made there
+  are ported back.
+- Commit small and push straight to `main`, rebased onto it. The pre-push hook lints
+  and compiles what the push changes, through t.
+- No tests while iterating: run the focused tests once when the work is done, then
+  push. Watch `main`'s CI after it lands and fix what you broke with the next commit,
+  never a revert or a hold.
+- App packaging is affected-only; full image builds are explicit or scheduled.
