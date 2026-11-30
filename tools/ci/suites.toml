@@ -146,7 +146,6 @@ suites = [
   "os/dev/test-assemble-app-runtime.py",
   "os/dev/test-sysext-image.py",
   "os/dev/test-runtime-font-payload.py",
-  "os/dev/test-export-sdk-compiler.py",
   "os/dev/test-install-source.py",
   "os/kernel/tests/test-cc-wrapper.sh",
   "os/kernel/tests/test_check_patches.py",
@@ -895,7 +894,6 @@ readers = [
   "crates/lang/tilolang-cli/src/layout_check.rs",
   "crates/lang/tilolang-cli/tests/json_output.rs",
   "crates/lang/tilolang-cli/tests/outside_repo.rs",
-  "crates/lang/tilolang-cli/tests/native_sdk.rs",
   "crates/lang/tilolang-cli/src/layout_check/stage.rs",
   "crates/lang/tilolang-cli/src/layout_check/windows.rs",
   "crates/lang/tilolang-cli/tests/support/mod.rs",
@@ -905,7 +903,6 @@ readers = [
   "crates/lang/tilolang-cli/src/describe.rs",
   "crates/lang/tilolang-cli/src/examples.rs",
   "crates/lang/tilolang-cli/src/action_routes.rs",
-  "crates/lang/tilolang-cli/tests/package_platform.rs",
 ]
 
 
@@ -1506,7 +1503,6 @@ inputs = [
   "tools/policy/app_capability_usage.toml",
   # Standalone apps take the SDK's toolchain and lock file.
   "rust-toolchain.toml", "Cargo.lock",
-  "tools/ci/rustc-sdk-consumer.sh", "os/dev/export-sdk-compiler.py",
   "os/dev/assemble-app-runtime.py", "tools/ci/rustc-thin-app-wrapper.sh",
   # The outside-repository test builds a generated app against the checkout.
   "Cargo.toml", "crates/sdk/", "crates/platform/", "vendor/",
@@ -1586,15 +1582,9 @@ readers = [
   # Android packaging copies the standalone font catalog out of the SDK.
   "crates/lang/tilo-app-builder/src/android.rs",
   "crates/lang/tilo-app-builder/src/resource_kinds.rs",
-  "crates/lang/tilo-app-builder/src/native_sdk/tests.rs",
   # The window surface binds the actions collab-types declares.
   "crates/lang/tilo-app-builder/src/surface.rs",
 ]
-
-[[cargo]]
-package = "tilo-app-template-smoke"
-inputs = ["crates/lang/tilo-app-builder/templates/starter.ftl", "crates/lang/tilo-app-builder/templates/starter.rs", "crates/lang/tilo-app-builder/templates/tests/starter.rs", "crates/lang/tilo-app-builder/templates/tests/native.rs"]
-readers = ["tools/tilo-app-template-smoke/src/lib.rs"]
 
 [[cargo]]
 package = "tilo-device-identity"

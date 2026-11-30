@@ -106,9 +106,6 @@ enum Command {
     Inspect(InspectArgs),
     /// Build, assemble, sign, and verify an installable Tilo package.
     Package(PackageArgs),
-    /// Capture and seal a reusable compiler interface for an exact native SDK.
-    #[cfg(target_os = "linux")]
-    Sdk(SdkArgs),
     /// Create or show the publisher key that signs packages and entries.
     Keys(publishing::KeysArgs),
     /// Ask a registry to let your key publish under namespaces you prove.
@@ -118,44 +115,6 @@ enum Command {
     /// Run a build of this app, or a bot's program, in a running workspace,
     /// for everyone in it.
     Push(tilo_app_builder::push::PushArgs),
-}
-
-#[cfg(target_os = "linux")]
-#[derive(clap::Args)]
-struct SdkArgs {
-    #[command(subcommand)]
-    command: SdkCommand,
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Subcommand)]
-enum SdkCommand {
-    /// Read the canonical source SDK resource declarations without running app code.
-    Declarations,
-    /// Capture metadata from the actual canonical Cargo artifact stream (on its builder).
-    Capture {
-        #[arg(long)]
-        units: PathBuf,
-        #[arg(long)]
-        output: PathBuf,
-    },
-    /// Sign a captured compiler interface bound to an independently verified runtime.
-    Export {
-        #[arg(long)]
-        capture: PathBuf,
-        #[arg(long)]
-        sdk_bundle: PathBuf,
-        #[arg(long)]
-        sdk_publisher: String,
-        #[arg(long)]
-        sdk_root: String,
-        #[arg(long)]
-        identity: PathBuf,
-        #[arg(long)]
-        bundle_tool: PathBuf,
-        #[arg(long)]
-        output: PathBuf,
-    },
 }
 
 #[derive(clap::Args)]
@@ -717,31 +676,6 @@ struct PackageArgs {
     #[arg(long)]
     identity: Option<PathBuf>,
 
-    /// Signed native SDK directory. Its publisher and root must be selected independently.
-    #[cfg(target_os = "linux")]
-    #[arg(long, requires_all = ["sdk_publisher", "sdk_root"])]
-    sdk_bundle: Option<PathBuf>,
-
-    /// Expected SDK publisher public key, from the authenticated SDK receipt.
-    #[cfg(target_os = "linux")]
-    #[arg(long, requires = "sdk_bundle")]
-    sdk_publisher: Option<String>,
-
-    /// Expected signed SDK payload root, from the authenticated SDK receipt.
-    #[cfg(target_os = "linux")]
-    #[arg(long, requires = "sdk_bundle")]
-    sdk_root: Option<String>,
-
-    /// Separately signed compiler interface bound to the selected SDK.
-    #[cfg(target_os = "linux")]
-    #[arg(long, requires_all = ["sdk_bundle", "sdk_compiler_root"])]
-    sdk_compiler_bundle: Option<PathBuf>,
-
-    /// Independently selected compiler-interface content root.
-    #[cfg(target_os = "linux")]
-    #[arg(long, requires = "sdk_compiler_bundle")]
-    sdk_compiler_root: Option<String>,
-
     /// Cargo profile used to build the declared entrypoints. Defaults to
     /// `thin-app`, or `release` with `--static`.
     #[arg(long)]
@@ -808,7 +742,7 @@ struct AndroidPackageArgs {
 #[derive(clap::Args)]
 #[expect(
     clippy::struct_excessive_bools,
-    reason = "each is one command-line switch the person chooses: a Rust starter, a template list, a preview, or the dev loop"
+    reason = "each is one command-line switch the person chooses: a carried Rust crate, a template list, a preview, or the dev loop"
 )]
 struct NewArgs {
     /// App name, for example `reading-list`.
@@ -825,20 +759,14 @@ struct NewArgs {
     title: Option<String>,
 
     /// Starter shape to generate; `--list-templates` describes each.
-    #[arg(long, value_enum, conflicts_with_all = ["from_example", "rust", "rust_framework"])]
+    #[arg(long, value_enum, conflicts_with_all = ["from_example", "rust"])]
     template: Option<TemplateArg>,
 
     /// Create a tilolang package that carries its own Rust crate in `rust/`: an op its actions
     /// ask and a view it draws from Tilo's components, built to wasm with the package and run in
     /// its sandbox. The crate builds against the `tilolang-rust` SDK.
-    #[arg(long, conflicts_with_all = ["from_example", "template", "rust_framework"])]
-    rust: bool,
-
-    /// Create the Rust starter crate on the app framework instead of a tilolang package. It is
-    /// built on the framework's `ApplicationDefinition` and `AppComponent`, launched by the SDK's
-    /// shared launcher, and publishes the same actions a tilolang app does.
     #[arg(long, conflicts_with_all = ["from_example", "template"])]
-    rust_framework: bool,
+    rust: bool,
 
     /// Start from a complete example package (tilolang) instead of a
     /// template, renamed to this app; `tilolang examples` lists them.
@@ -847,14 +775,13 @@ struct NewArgs {
 
     /// List the templates `--template` accepts, then exit.
     #[arg(long, conflicts_with_all = [
-        "name", "id", "title", "template", "from_example", "rust", "rust_framework", "directory",
+        "name", "id", "title", "template", "from_example", "rust", "directory",
         "ui_path", "sdk_git",
         "sdk_rev", "dry_run", "dev",
     ])]
     list_templates: bool,
 
-    /// Destination directory. Defaults to `apps/tl/<name>` in a Tilo checkout, or
-    /// `apps/<name>` with `--rust`.
+    /// Destination directory. Defaults to `apps/tl/<name>` in a Tilo checkout.
     #[arg(long)]
     directory: Option<PathBuf>,
 
@@ -895,8 +822,7 @@ struct NewArgs {
 }
 
 /// Every template writes a tilolang package: a typed resource, its actions and a view
-/// bound to them. `--rust` adds a Rust crate the package carries; `--rust-framework` writes the
-/// Rust starter on the app framework instead.
+/// bound to them. `--rust` adds a Rust crate the package carries.
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum TemplateArg {
     /// One resource, one action and one bound field: the smallest correct app.
@@ -984,8 +910,6 @@ fn run_command(command: Command, interactive: bool) -> Result<Value> {
         Command::Shot(args) => run_shot(args),
         Command::Inspect(args) => run_inspect(args),
         Command::Package(args) => run_package(args),
-        #[cfg(target_os = "linux")]
-        Command::Sdk(args) => run_sdk(args, interactive),
         Command::Keys(args) => publishing::run_keys(args),
         Command::Apply(args) => publishing::run_apply(args),
         Command::Publish(args) => publishing::run_publish(args),
@@ -1146,8 +1070,6 @@ impl Command {
             Self::Shot(_) => "shot",
             Self::Inspect(_) => "inspect",
             Self::Package(_) => "package",
-            #[cfg(target_os = "linux")]
-            Self::Sdk(_) => "sdk",
             Self::Keys(_) => "keys",
             Self::Apply(_) => "apply",
             Self::Publish(_) => "publish",
@@ -1360,79 +1282,6 @@ fn package_arch(arch: Option<ArchArg>) -> Option<tilo_app_builder::PackageArch> 
     })
 }
 
-#[cfg(target_os = "linux")]
-fn run_sdk(args: SdkArgs, interactive: bool) -> Result<Value> {
-    let cwd = std::env::current_dir()?;
-    let repo = cwd
-        .ancestors()
-        .find(|path| path.join("os/dev/export-sdk-compiler.py").is_file())
-        .context("SDK export requires its canonical checkout")?;
-    let mut command = std::process::Command::new("python3");
-    command
-        .arg(repo.join("os/dev/export-sdk-compiler.py"))
-        .current_dir(repo);
-    let mut resource_file = None;
-    match args.command {
-        SdkCommand::Declarations => {
-            let report = json!({"resources": tilo_app_builder::native_sdk::compiler::capture_resources(repo)?});
-            if interactive {
-                println!("{}", serde_json::to_string_pretty(&report)?);
-            }
-            return Ok(report);
-        }
-        SdkCommand::Capture { units, output } => {
-            let resources = tilo_app_builder::native_sdk::compiler::capture_resources(repo)?;
-            let temporary = tempfile::NamedTempFile::new()?;
-            std::fs::write(temporary.path(), serde_json::to_vec(&resources)?)?;
-            command.arg("--resources").arg(temporary.path());
-            resource_file = Some(temporary);
-            command
-                .args(["--capture-only", "--repo"])
-                .arg(repo)
-                .arg("--units")
-                .arg(units)
-                .arg("--capture")
-                .arg(output);
-        }
-        SdkCommand::Export {
-            capture,
-            sdk_bundle,
-            sdk_publisher,
-            sdk_root,
-            identity,
-            bundle_tool,
-            output,
-        } => {
-            command
-                .arg("--capture")
-                .arg(capture)
-                .arg("--sdk")
-                .arg(sdk_bundle)
-                .arg("--sdk-publisher")
-                .arg(sdk_publisher)
-                .arg("--sdk-root")
-                .arg(sdk_root)
-                .arg("--identity")
-                .arg(identity)
-                .arg("--bundle-tool")
-                .arg(bundle_tool)
-                .arg("--out-root")
-                .arg(output);
-        }
-    }
-    let output = command.output()?;
-    drop(resource_file);
-    std::io::Write::write_all(&mut std::io::stderr(), &output.stderr)?;
-    if !output.status.success() {
-        anyhow::bail!("SDK compiler capture/export failed");
-    }
-    let report: Value = serde_json::from_slice(&output.stdout)?;
-    if interactive {
-        println!("{}", serde_json::to_string_pretty(&report)?);
-    }
-    Ok(report)
-}
-
 fn run_package(args: PackageArgs) -> Result<Value> {
     let path = args.path.map_or_else(std::env::current_dir, Ok)?;
     let sdk_target = match args.target.as_deref() {
@@ -1441,12 +1290,6 @@ fn run_package(args: PackageArgs) -> Result<Value> {
         _ => None,
     };
     if let Some(target) = sdk_target {
-        #[cfg(target_os = "linux")]
-        if args.sdk_bundle.is_some() {
-            anyhow::bail!(
-                "--sdk-bundle requires --platform tilo and a Rust target triple, not an SDK target alias"
-            );
-        }
         let mut build = tilo_app_builder::targets::TargetRequest::new(target);
         build.allow_planned = args.allow_planned;
         build.features = args.features;
@@ -1478,31 +1321,7 @@ fn run_package(args: PackageArgs) -> Result<Value> {
     {
         anyhow::bail!("--keystore and --no-bundle are for --platform android");
     }
-    #[cfg(target_os = "linux")]
-    let sdk = match (args.sdk_bundle, args.sdk_publisher, args.sdk_root) {
-        (Some(bundle), Some(publisher), Some(root)) => {
-            Some(tilo_app_builder::native_sdk::SdkSelection {
-                compiler: match (args.sdk_compiler_bundle, args.sdk_compiler_root) {
-                    (Some(bundle), Some(root)) => {
-                        Some(tilo_app_builder::native_sdk::compiler::CompilerSelection {
-                            bundle,
-                            root,
-                        })
-                    }
-                    (None, None) => None,
-                    _ => anyhow::bail!("compiler bundle and root must be selected together"),
-                },
-                bundle,
-                publisher,
-                root,
-            })
-        }
-        (None, None, None) => None,
-        _ => anyhow::bail!("native SDK selection requires bundle, publisher and root"),
-    };
     let request = tilo_app_builder::PackageRequest {
-        #[cfg(target_os = "linux")]
-        sdk,
         output: args.output,
         identity: args.identity,
         profile: args.profile,
@@ -1756,8 +1575,6 @@ fn build_native(
     let build = tilo_app_builder::build_native(
         path,
         &tilo_app_builder::PackageRequest {
-            #[cfg(target_os = "linux")]
-            sdk: None,
             output: None,
             identity: None,
             profile: args.profile.clone(),
@@ -2599,24 +2416,21 @@ fn run_new(args: NewArgs, interactive: bool) -> Result<Value> {
         return new_from_example(example, &args);
     }
     if !args.rust
-        && !args.rust_framework
         && (args.ui_path.is_some()
             || args.sdk_git.is_some()
             || args.sdk_rev.is_some()
             || args.sdk_version.is_some())
     {
         anyhow::bail!(
-            "a tilolang package builds on the tilolang runtime and needs no SDK; pass `--rust` to carry a Rust crate, or `--rust-framework` to create the Rust starter"
+            "a tilolang package builds on the tilolang runtime and needs no SDK; pass `--rust` to carry a Rust crate"
         );
     }
     let start_dev = args.dev;
-    let rust = args.rust_framework;
     let request = tilo_app_builder::NewAppRequest {
         name: args.name,
         app_id: args.id,
         title: args.title,
         template: args.template.map(TemplateArg::template).transpose()?,
-        rust,
         carries_rust: args.rust,
         directory: args.directory,
         ui_path: args.ui_path,
@@ -2632,12 +2446,10 @@ fn run_new(args: NewArgs, interactive: bool) -> Result<Value> {
     };
     // A tilolang package's ids are drawn from a compile of its own sources, so two packages never
     // share a declaration id. A dry run lists the lock it would write.
-    if !rust {
-        if !outcome.dry_run {
-            draw_package_ids(&outcome.destination)?;
-        }
-        outcome.files.push(PathBuf::from("app.ids"));
+    if !outcome.dry_run {
+        draw_package_ids(&outcome.destination)?;
     }
+    outcome.files.push(PathBuf::from("app.ids"));
     let report = outcome.to_json();
     if start_dev {
         println!("{}", outcome.headline());
@@ -2769,7 +2581,7 @@ fn list_templates() -> Value {
         );
     }
     println!(
-        "\nCreate one with `tilolang new NAME --template NAME`, a package carrying its own Rust with `tilolang new NAME --rust`, or a Rust starter on the app framework with `tilolang new NAME --rust-framework`."
+        "\nCreate one with `tilolang new NAME --template NAME`, or a package carrying its own Rust with `tilolang new NAME --rust`."
     );
     json!({ "templates": templates })
 }
@@ -3033,64 +2845,6 @@ mod tests {
             panic!("expected package command");
         };
         assert_eq!(package.features, ["sqlite", "telemetry"]);
-
-        // A signed native SDK is a Linux package path: its runtime is named by bundle,
-        // publisher and root together, a compiler interface only beside a runtime, and an SDK
-        // target alias is refused when the package is made.
-        #[cfg(target_os = "linux")]
-        {
-            for flags in [
-                &["--sdk-compiler-bundle", "compiler"][..],
-                &["--sdk-compiler-root", "root"],
-                &[
-                    "--sdk-compiler-bundle",
-                    "compiler",
-                    "--sdk-compiler-root",
-                    "root",
-                ],
-                &["--sdk-bundle", "sdk"],
-                &["--sdk-publisher", "publisher"],
-            ] {
-                let args = [&["tilolang", "package"], flags].concat();
-                assert!(Cli::try_parse_from(&args).is_err(), "{args:?}");
-            }
-            parse(&[
-                "tilolang",
-                "package",
-                "--sdk-bundle",
-                "runtime",
-                "--sdk-root",
-                "runtime-root",
-                "--sdk-publisher",
-                "publisher",
-                "--sdk-compiler-bundle",
-                "compiler",
-                "--sdk-compiler-root",
-                "compiler-root",
-            ]);
-            for alias in ["linux", "macos"] {
-                let Command::Package(args) = parse(&[
-                    "tilolang",
-                    "package",
-                    "--sdk-bundle",
-                    "sdk",
-                    "--sdk-publisher",
-                    "publisher",
-                    "--sdk-root",
-                    "root",
-                    "--target",
-                    alias,
-                ]) else {
-                    panic!("package command");
-                };
-                assert!(
-                    run_package(args)
-                        .unwrap_err()
-                        .to_string()
-                        .contains("not an SDK target alias")
-                );
-            }
-        }
     }
 
     tilo_test_env::scenario! {
@@ -3190,7 +2944,6 @@ mod tests {
                     title: None,
                     template: Some(template),
                     rust: false,
-                    rust_framework: false,
                     from_example: None,
                     list_templates: false,
                     directory: Some(directory.clone()),
@@ -3235,7 +2988,6 @@ mod tests {
                 title: None,
                 template: None,
                 rust: true,
-                rust_framework: false,
                 from_example: None,
                 list_templates: false,
                 directory: Some(directory),
@@ -3258,38 +3010,5 @@ mod tests {
         ] {
             assert!(files.contains(file), "{file} in {files}");
         }
-    }
-
-    /// `--rust-framework` writes the Rust starter crate on the app framework, not a tilolang
-    /// package.
-    #[test]
-    fn new_rust_framework_writes_the_starter_crate() {
-        let temp = tempfile::tempdir().unwrap();
-        let directory = temp.path().join("a-rust");
-        run_new(
-            NewArgs {
-                name: Some("a-rust".into()),
-                id: None,
-                title: None,
-                template: None,
-                rust: false,
-                rust_framework: true,
-                from_example: None,
-                list_templates: false,
-                directory: Some(directory.clone()),
-                ui_path: Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/ui-core")),
-                sdk_git: None,
-                sdk_rev: None,
-                sdk_version: None,
-                dry_run: false,
-                dev: false,
-            },
-            false,
-        )
-        .unwrap_or_else(|error| panic!("{error:#}"));
-        assert!(directory.join("Cargo.toml").is_file());
-        assert!(directory.join("src/lib.rs").is_file());
-        assert!(directory.join("tests/app.rs").is_file());
-        assert!(!directory.join("app.tl").exists());
     }
 }

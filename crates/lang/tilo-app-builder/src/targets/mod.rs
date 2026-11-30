@@ -521,8 +521,6 @@ pub fn package(start: &Path, request: &TargetPackageRequest) -> Result<PathBuf> 
             let outcome = crate::package_app(
                 start,
                 &crate::PackageRequest {
-                    #[cfg(target_os = "linux")]
-                    sdk: None,
                     output: request.output.clone(),
                     identity: request.identity.clone(),
                     profile: None,

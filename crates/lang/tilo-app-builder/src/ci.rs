@@ -566,8 +566,6 @@ mod tests {
 
         phase the_revision_step_reads_the_lock_then_the_app_manifest;
         {
-            use crate::standalone::{Baseline, SdkSource, Standalone};
-
             let text = workflow(Forge::Forgejo, "docker", "apps/editor", "Cargo.lock");
             let yaml: serde_yaml::Value = serde_yaml::from_str(&text).expect("valid YAML");
             let step = yaml["jobs"]["check"]["steps"]
@@ -583,13 +581,6 @@ mod tests {
             let script = step["run"].as_str().expect("its script");
 
             let pinned = "0123456789abcdef0123456789abcdef01234567";
-            let scaffold = Standalone {
-                source: SdkSource::Git {
-                    url: SDK_GIT.to_owned(),
-                    rev: Some(pinned.to_owned()),
-                },
-                baseline: Baseline::embedded().expect("the embedded baseline"),
-            };
             let temp = tempfile::tempdir().expect("tempdir");
             let manifest = temp.path().join("Cargo.toml");
             let lock = temp.path().join("Cargo.lock");
@@ -612,8 +603,7 @@ mod tests {
             std::fs::write(
                 &manifest,
                 format!(
-                    "[package]\nname = \"editor\"\n\n[dependencies]\n{}",
-                    scaffold.dependencies()
+                    "[package]\nname = \"editor\"\n\n[dependencies]\nui = {{ package = \"tilo-app\", git = {SDK_GIT:?}, rev = {pinned:?} }}\n"
                 ),
             )
             .expect("manifest");

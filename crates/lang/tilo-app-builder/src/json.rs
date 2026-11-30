@@ -43,7 +43,6 @@ impl CreateOutcome {
             "package": self.package_name,
             "app_id": self.app_id,
             "dry_run": self.dry_run,
-            "workspace_member": self.workspace_member,
             "sdk": self.sdk.as_ref().map(sdk_json),
             "git_initialized": self.git_initialized,
             "files": self.files.iter().map(|path| shown(&self.destination, path)).collect::<Vec<_>>(),

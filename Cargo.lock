@@ -15692,14 +15692,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tilo-app-template-smoke"
-version = "0.1.0"
-dependencies = [
- "tilo-app",
- "workspace-hack",
-]
-
-[[package]]
 name = "tilo-app-test-host"
 version = "0.1.0"
 dependencies = [
@@ -29031,7 +29023,6 @@ dependencies = [
  "tilo-app-module",
  "tilo-app-package",
  "tilo-app-registry",
- "tilo-app-template-smoke",
  "tilo-app-test-host",
  "tilo-app-window",
  "tilo-appearance",

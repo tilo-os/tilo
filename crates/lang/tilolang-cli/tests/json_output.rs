@@ -154,25 +154,36 @@ tilo_test_env::scenario! {
 
 #[test]
 fn new_dry_run_lists_every_planned_file_in_both_modes() {
+    let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/ui-core");
+    let ui = ui.to_str().expect("a UTF-8 checkout path");
     let dir = tempfile::tempdir().unwrap();
     let human = tilo_app(
         dir.path(),
-        &["new", "notes", "--rust-framework", "--dry-run"],
+        &["new", "notes", "--rust", "--ui-path", ui, "--dry-run"],
     );
     assert!(human.status.success());
     let human = String::from_utf8(human.stdout).unwrap();
     for file in [
-        "Cargo.toml",
-        "src/lib.rs",
-        "tilo-app.toml",
-        "locales/en-US.ftl",
+        "app.tl",
+        "README.md",
+        "rust/Cargo.toml",
+        "rust/src/lib.rs",
+        "app.ids",
     ] {
         assert!(human.contains(&format!("\n  {file}")), "{human}");
     }
 
     let output = tilo_app(
         dir.path(),
-        &["new", "notes", "--rust-framework", "--dry-run", "--json"],
+        &[
+            "new",
+            "notes",
+            "--rust",
+            "--ui-path",
+            ui,
+            "--dry-run",
+            "--json",
+        ],
     );
     assert!(output.status.success());
     let report = document(&output);
@@ -180,7 +191,7 @@ fn new_dry_run_lists_every_planned_file_in_both_modes() {
     assert_eq!(report["command"], "new");
     assert_eq!(report["result"]["dry_run"], true);
     let files = report["result"]["files"].as_array().unwrap();
-    assert!(files.iter().any(|file| file == "Cargo.toml"), "{report}");
+    assert!(files.iter().any(|file| file == "app.tl"), "{report}");
     assert!(
         Path::new(report["result"]["app_dir"].as_str().unwrap()).is_absolute(),
         "{report}"
@@ -404,9 +415,18 @@ tilo_test_env::scenario! {
     phase a_failed_verdict_still_carries_its_report;
     {
         let dir = tempfile::tempdir().unwrap();
-        let created = tilo_app(dir.path(), &["new", "notes", "--rust-framework", "--json"]);
-        assert_eq!(document(&created)["ok"], true);
-        std::fs::remove_file(dir.path().join("notes/src/main.rs")).unwrap();
+        let ui = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ui/ui-core");
+        let ui = ui.to_str().expect("a UTF-8 checkout path");
+        let created = tilo_app(
+            dir.path(),
+            &["new", "notes", "--rust", "--ui-path", ui, "--json"],
+        );
+        assert_eq!(
+            document(&created)["ok"],
+            true,
+            "stderr: {}",
+            String::from_utf8_lossy(&created.stderr)
+        );
 
         let output = tilo_app(dir.path(), &["doctor", "notes", "--json"]);
         assert!(!output.status.success());
@@ -420,88 +440,4 @@ tilo_test_env::scenario! {
             "{report}"
         );
     }
-}
-
-#[cfg(all(unix, not(target_os = "macos")))]
-#[test]
-fn a_machine_without_fonts_checks_its_apps_in_tilos_catalog() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let dir = tempfile::tempdir().unwrap();
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(3)
-        .unwrap();
-    let app = dir.path().join("demo");
-    let new = Command::new(tilo_test_env::package_binary!("tilolang"))
-        .args([
-            "new",
-            "demo",
-            "--id",
-            "org.example.demo",
-            "--rust-framework",
-            "--directory",
-        ])
-        .arg(&app)
-        .arg("--ui-path")
-        .arg(checkout.join("crates/ui/ui-core"))
-        .current_dir(dir.path())
-        .env_remove("TILO_UI_PATH")
-        .output_locked()
-        .unwrap();
-    assert!(new.status.success(), "{new:?}");
-
-    let marker = dir.path().join("cargo-invoked");
-    let cargo = dir.path().join("cargo-guard");
-    std::fs::write(&cargo, "#!/bin/sh\n: > \"$CARGO_GUARD_MARKER\"\nexit 91\n").unwrap();
-    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let output = Command::new(checkout.join("tools/with-test-environment.sh"))
-        .arg("env")
-        .arg(format!("XDG_DATA_DIRS={}", dir.path().display()))
-        .arg(format!("XDG_DATA_HOME={}", dir.path().display()))
-        .arg(tilo_test_env::package_binary!("tilolang"))
-        .args(["check", "--json"])
-        .arg(&app)
-        .env("CARGO", &cargo)
-        .env("CARGO_GUARD_MARKER", &marker)
-        .output_locked()
-        .unwrap();
-    // No font in any directory the machine's fonts live in: the app's tests set text in Tilo's
-    // catalog, so the fonts stage passes and the check goes on to Cargo, which the guard stops.
-    assert!(!output.status.success(), "{output:?}");
-    let report = document(&output);
-    let progress = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        progress.contains("Tilo's fonts: "),
-        "the fonts stage named no catalog: {progress}"
-    );
-    assert!(
-        report["error"]
-            .as_str()
-            .is_some_and(|error| error.starts_with("Rust formatting failed")),
-        "{report}"
-    );
-    assert!(
-        marker.exists(),
-        "the check stopped before Cargo on a machine without fonts: {report}"
-    );
-
-    // Without Rust either, the check says to install it rather than that a program is missing.
-    let output = Command::new(checkout.join("tools/with-test-environment.sh"))
-        .arg("env")
-        .arg(format!("XDG_DATA_DIRS={}", dir.path().display()))
-        .arg(format!("XDG_DATA_HOME={}", dir.path().display()))
-        .arg(tilo_test_env::package_binary!("tilolang"))
-        .args(["check", "--json"])
-        .arg(&app)
-        .env("CARGO", dir.path().join("no-rust/cargo"))
-        .output_locked()
-        .unwrap();
-    assert!(!output.status.success(), "{output:?}");
-    let report = document(&output);
-    let error = report["error"].as_str().unwrap_or_default();
-    assert!(
-        error.contains("Rust isn't installed") && error.contains("https://rustup.rs"),
-        "{report}"
-    );
 }

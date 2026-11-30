@@ -1764,8 +1764,10 @@ run = "export TILO_TEST_ASSET_CACHE=$CARGO_TARGET_DIR/test-assets\npython3 -I to
 [[check]]
 name = "sdk-linux"
 egress = { to = ["code.tilo.so:443"], pinned = true }
-# Its `outside_repo` test runs `tilolang check`, which reads the new app's public surface in a
-# network namespace of its own: a user namespace the job's own sandbox gives only nested.
+# Its `outside_repo` test makes a package carrying its own Rust crate outside the workspace,
+# builds the crate to wasm into a signed `.tapp`, and opens the installed package in a window,
+# which runs in a network namespace of its own: a user namespace the job's own sandbox gives only
+# nested.
 isolation = "nested"
 run = "cargo test --locked -p tilo-caps\ncargo test --locked -p tilo-app-builder --lib targets::\ncargo build --locked -p tilolang-cli -p tilo-app-package-cli --bin tilolang --bin tilo-app-package\nbin=$CARGO_TARGET_DIR/debug\ncargo test --locked -p tilolang-cli --test it outside_repo -- --ignored --nocapture\n"
 on = ["dispatch", "idle", "stable"]
@@ -2315,9 +2317,8 @@ env = { CARGO_NET_OFFLINE = "false", TILO_FONT_IMAGE_SEED = "/target/font-seed" 
 needs = ["font-seed"]
 run = "set -eu\n# The project's environment picks Mesa's Vulkan CPU driver for Linux; on the Mac wgpu picks Metal.\nunset WGPU_BACKEND WGPU_ADAPTER_NAME\n# The Mac's own tilo test cache, which outlives jobs as the Linux nodes' does (font-catalog.py's\n# default): $TMPDIR is each job's own, and the fonts were downloaded again in every run. The\n# generated app's build embeds the page's cuts, so its web catalog is prepared as well.\nfonts=\"${TILO_TEST_CACHE_DIR:-$HOME/.cache/tilo/test-env}/font-artifacts\"\npython3 -I tools/font-catalog.py root crates/ui/ui-core/assets/fonts --scope fixtures --cache \"$fonts\"\npython3 -I tools/font-catalog.py root crates/ui/ui-core/assets/fonts --scope web --cache \"$fonts\"\nexport TILO_FONT_ASSET_CACHE=\"$fonts\" TILO_FONT_ASSETS_OFFLINE=1\ncargo build --locked -p tilolang-cli -p tilo-app-package-cli --bin tilolang --bin tilo-app-package\nbin=${CARGO_TARGET_DIR:-$PWD/target}/debug\nrustup target add wasm32-unknown-unknown\n# The template takes the SDK from this tree as a git repository (`--sdk-git file://\u2026`, at HEAD):\n# commit the tree here, so HEAD is exactly the files checked, a working tree's changes included.\nif ! git rev-parse --git-dir >/dev/null 2>&1; then\n  git init -q\n  git add -A\n  GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@localhost GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@localhost git commit -q -m 'the checked tree'\nfi\nTILO_SDK_SOURCE=git cargo test --locked -p tilolang-cli --test it outside_repo -- --ignored --nocapture\n"
 requires = ["os=macos", "arch=arm64"]
-# The generated app builds the whole SDK from its git checkout, and a Rust app's macOS build
-# builds the runtime host beside it in the app's own target directory: two cold builds of the
-# same tree, one after the other.
+# The package's Rust crate builds the SDK it was made with from its git checkout, and the crate
+# itself for wasm: cold builds of the same tree, one after the other.
 timeout_secs = 7200
 on = ["dispatch", "idle", "stable"]
 heavy = true

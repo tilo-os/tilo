@@ -142,7 +142,114 @@ while read -r name; do echo "entry:$name" >> "$archive"; done
         "checkout/crates/ui/ui-core/assets/fonts/manifest.toml",
         "[[font]]\nscope = \"product\"\nfile = \"Inter.ttf\"\n",
     ),
+    (
+        "checkout/crates/sdk/tilo-app/Cargo.toml",
+        "[package]\nname = \"tilo-app\"\nversion = \"0.1.0\"\n",
+    ),
 ];
+
+/// A small native app, shaped like `crates/desktop/phone`: a library whose `dev_reload_entry!`
+/// defines the Android entry, and `[package.metadata.tilo-app]` naming what the APK carries.
+fn write_app(app: &Path) {
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(app.join("Cargo.toml"), APP_CARGO).unwrap();
+    std::fs::write(app.join("src/lib.rs"), APP_LIB).unwrap();
+    std::fs::write(app.join("tilo-app.toml"), APP_TILO_MANIFEST).unwrap();
+}
+
+const APP_CARGO: &str = r#"[package]
+name = "notes"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "AGPL-3.0-only"
+
+[lib]
+name = "notes"
+path = "src/lib.rs"
+
+[package.metadata.tilo-app]
+tilolang = []
+
+[features]
+thin = ["dep:runtime-dylib"]
+
+[dependencies]
+ui = { package = "tilo-app", path = "../checkout/crates/sdk/tilo-app" }
+runtime-dylib = { path = "../checkout/crates/sdk/runtime-dylib", optional = true }
+"#;
+
+const APP_LIB: &str = r#"use ui::prelude::*;
+
+#[derive(Model, Default, Debug, Clone, PartialEq)]
+pub struct Notes {
+    pub text: String,
+}
+
+#[resource(kind = "local.dev.notes.greeting")]
+impl Notes {
+    #[action]
+    pub fn clear(&mut self) {
+        self.text.clear();
+    }
+}
+
+pub struct App;
+
+impl ResourceApp for App {
+    type Resource = Notes;
+    const ID: &'static str = "local.dev.notes";
+    const TITLE: &'static str = "Notes";
+
+    fn view(cx: &mut ViewCx<Notes>) -> Element {
+        let text = cx.text(|state| state.text.clone()).with_id("text");
+        Box::new(text)
+    }
+}
+
+ui::dev_reload_entry!(App);
+"#;
+
+const APP_TILO_MANIFEST: &str = r#"[package]
+id = "local.dev.notes"
+name = "Notes"
+category = "Utility"
+version = "0.1.0"
+kind = "app"
+runtime = "tilo-runtime/2026.07"
+
+[package.isa]
+x86_64 = "v3"
+aarch64 = "aarch64"
+
+[resources]
+kinds = ["local.dev.notes.greeting"]
+
+[publisher]
+identity = "ed25519:0000000000000000000000000000000000000000000000000000000000000000"
+signature = ""
+
+[sandbox]
+namespaces = ["user", "pid", "uts", "ipc", "mount"]
+seccomp = "tilo-default"
+landlock = "strict"
+
+[sandbox.net]
+mode = "off"
+
+[sandbox.portals]
+
+[sandbox.services]
+
+[entrypoint]
+bin = "bin/notes"
+type = "gui"
+splash-budget = 250
+
+[providers]
+mime = []
+ext = []
+"#;
 
 struct Fixture {
     dir: tempfile::TempDir,
@@ -162,8 +269,7 @@ impl Fixture {
             app: root.join("notes"),
             dir,
         };
-        let created = fixture.tilo_app(fixture.root(), &["new", "notes", "--rust-framework"]);
-        assert!(created.status.success(), "{}", stderr(&created));
+        write_app(&fixture.app);
         fixture
     }
 

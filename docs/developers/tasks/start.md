@@ -17,10 +17,10 @@ change them, and its view binds shared controls to both. Words a person reads ar
 declarations' text and labels, not a private key table. Keep sample data in capture
 scenarios, so a real app starts empty.
 
-An app that needs Rust takes the one starter crate instead:
-`tilolang new reading-list --rust-framework`. It is built on the app framework's
-`ApplicationDefinition` and `AppComponent`, launched by the SDK's shared launcher, and
-publishes the same actions a tilolang app does.
+An app that needs Rust takes a crate of its own instead: `tilolang new reading-list
+--rust` writes a package that carries a `rust/` crate built against the `tilolang-rust`
+SDK, and `tilolang build` compiles it to wasm into the package. It publishes the same
+actions a tilolang app does.
 
 Normal native dev builds reload in place and keep the open document; a failed
 rebuild keeps the working app. Other Cargo profiles may restart it. `--timings`
@@ -39,10 +39,9 @@ command arguments still go through the app's parser; this default-view
 activation path does not discard or reinterpret them.
 
 The generated package ships a scenario that stages its window for screenshots and
-`tilolang check`. The Rust starter's generated tests cover action dispatch, undo,
-persistence and headless interaction, and its own tests prove peer edits and
-per-author undo. Transport, workspace membership and sign-in still need host
-integration tests.
+`tilolang check`. The package's actions, history and undo are proved with it, and its
+carried crate's own tests run beside it. Transport, workspace membership and sign-in
+still need host integration tests.
 
 Next: `tilolang guide actions` or `tilolang guide verify`.
 More: [Build an app](../../app-development.md).

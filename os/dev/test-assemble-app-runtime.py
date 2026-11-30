@@ -298,24 +298,6 @@ class AssemblyNamespaces(unittest.TestCase):
             self.assertNotIn('COHORT_TAPP_DIR', run.call_args.kwargs['env'])
             self.assertEqual(run.call_args.kwargs['env']['COHORT_APPS'], 'discord')
 
-    def test_developer_capture_is_readable_in_owned_namespace_but_outside_component_tree(self):
-        with tempfile.TemporaryDirectory(prefix='assembly-compiler-') as directory:
-            stage = Path(directory)
-            capture = stage / 'compiler-capture'
-            capture.mkdir()
-            (capture / 'manifest.json').write_text('actual captured unit inventory')
-            argv = ASSEMBLER.namespace_command(SOURCE.parents[2], stage, stage,
-                                               'thin-app', compiler=capture)
-            self.assertEqual(argv[argv.index('--compiler-capture') + 1], str(capture))
-            self.assertFalse(capture.is_relative_to(stage / 'tree'))
-            output = Path(argv[argv.index('--compiler-interface-out') + 1])
-            self.assertFalse(output.is_relative_to(stage / 'tree'))
-            inside = argv.index('python3')
-            script = "from pathlib import Path; assert Path(" + repr(str(capture / 'manifest.json')) + ").read_text() == 'actual captured unit inventory'"
-            result = subprocess.run(argv[:inside] + ['python3', '-c', script],
-                                    capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stderr)
-
     def test_catalogue_uses_all_native_manifests_and_one_release(self):
         rows = ASSEMBLER.applications(SOURCE.parents[2])
         self.assertEqual(len(rows), len(list((SOURCE.parents[2]/'apps').glob('*/tilo-app.toml'))))
@@ -472,8 +454,7 @@ class EngineRuntimeShips(unittest.TestCase):
             (target / 'thin-app/notes').write_text('')
             cohort, _ = ASSEMBLER.cohort_entries(repo, {})
             args = SimpleNamespace(repo=repo, target_dir=target, profile='thin-app',
-                                   features='', compiler_interface_out=None,
-                                   compiler_capture=None)
+                                   features='')
             with patch.object(ASSEMBLER, 'run') as run:
                 ASSEMBLER.prepare_applications(args, cohort)
             self.assertEqual(run.call_args.kwargs['env']['EXCLUDE_PACKAGES'], 'browser')
@@ -546,7 +527,6 @@ class PackagingBudgets(unittest.TestCase):
             (stage / 'work/runtime-version').write_text('2026.07\n')
             args = SimpleNamespace(repo=repo, target_dir=target, stage=stage,
                                    profile='thin-app', features='', app=None, cohort=None,
-                                   compiler_interface_out=None, compiler_capture=None,
                                    plan=None, app_plan=None)
             with patch.object(ASSEMBLER, 'run') as run:
                 ASSEMBLER.package_inside(args)
@@ -602,7 +582,6 @@ class TilolangPackages(unittest.TestCase):
             args = SimpleNamespace(
                 repo=SOURCE.parents[2], target_dir=stage, stage=stage,
                 profile='thin-app', features='', app=None, cohort='discord',
-                compiler_interface_out=None, compiler_capture=None,
                 plan=self.PLAN, app_plan=plan_path)
             with patch.object(ASSEMBLER, 'run') as run:
                 ASSEMBLER.package_inside(args)
@@ -615,12 +594,11 @@ class TilolangPackages(unittest.TestCase):
     def test_the_tilolang_tool_is_built_only_for_tilolang_packages(self):
         # The runtime's one binary is a thin app the cohort's graph builds; the
         # tools build only `tilolang build`.
-        args = SimpleNamespace(compiler_interface_out=None)
         with patch.object(ASSEMBLER, 'run') as run:
-            ASSEMBLER.prepare_tools(args)
+            ASSEMBLER.prepare_tools()
         self.assertNotIn('tilolang-cli', run.call_args.args[0])
         with patch.object(ASSEMBLER, 'run') as run:
-            ASSEMBLER.prepare_tools(args, tilolang=True)
+            ASSEMBLER.prepare_tools(tilolang=True)
         argv = run.call_args.args[0]
         self.assertIn('tilolang-cli', argv)
         self.assertNotIn('tilolang-process', argv)

@@ -157,7 +157,7 @@ def private_ancestors(path, outputs):
     return argv
 
 
-def namespace_command(repo, stage, tools, profile, *, packaging=False, app=None, compiler=None,
+def namespace_command(repo, stage, tools, profile, *, packaging=False, app=None,
                       source_inventory=None, cohort=None, app_plan=None):
     """Final-path binds preserve registry paths, with only owned outputs writable."""
     tree = stage / 'tree'
@@ -214,9 +214,6 @@ def namespace_command(repo, stage, tools, profile, *, packaging=False, app=None,
         argv += ['--app-plan', str(app_plan)]
     if app is not None:
         argv += ['--app', app]
-    if compiler is not None:
-        argv += ['--compiler-interface-out', str(stage / 'work/compiler-bundles'),
-                 '--compiler-capture', str(compiler)]
     if packaging:
         argv += ['--packaging']
     return argv
@@ -438,19 +435,6 @@ def assemble_inside(args):
             run([str(bundle), 'verify', str(Path('/usr/lib/tilo-runtime') / tilolang_version),
                  '--require-publisher', publisher, '--require-signature',
                  '--require-arch', platform.machine()])
-        if args.compiler_interface_out is not None:
-            # Seal the runtime first; only then bind a separate developer bundle.
-            # It is outside the component tree and never reaches end users.
-            runtime = Path('/usr/lib/tilo-runtime') / version_file.read_text().strip()
-            manifest = tomllib.loads((runtime / 'bundle.toml').read_text())
-            output = run([str(target / 'release/tilo-app'), '--json', 'sdk', 'export',
-                          '--capture', str(args.compiler_capture),
-                          '--sdk-bundle', str(runtime), '--sdk-root', manifest['root_hash'],
-                          '--sdk-publisher', publisher, '--identity', str(identity),
-                          '--bundle-tool', str(bundle), '--output', str(args.compiler_interface_out)],
-                         capture=True).stdout
-            (stage / 'work/compiler-receipt.json').write_text(output)
-
     finally:
         identity.unlink(missing_ok=True)
     version = version_file.read_text().strip()
@@ -624,7 +608,7 @@ def package_inside(args):
     run(['bash', str(repo / 'os/scripts/pack-apps.sh')], env=env)
 
 
-def prepare_tools(args, tilolang=False):
+def prepare_tools(tilolang=False):
     """The tools this assembly runs itself, including the registry fallback for
     a pinned engine: locating one is what decides the cohort."""
     cargo = os.environ.get('CARGO', 'cargo')
@@ -639,8 +623,6 @@ def prepare_tools(args, tilolang=False):
         # tilolang package, and `tilolang-std`, which compiles the standard
         # library its runtime bundle carries.
         tools += ['-p', 'tilolang-cli', '-p', 'tilolang']
-    if args.compiler_interface_out is not None:
-        tools += ['-p', 'tilolang-cli']
     run(tools, env=tools_env)
 
 
@@ -655,8 +637,6 @@ def application_build_env(args, entries):
     # never exists to be packaged.
     env['EXCLUDE_PACKAGES'] = ' '.join(
         entry['package'] for entry in application_entries(repo) if entry not in entries)
-    if args.compiler_interface_out is not None:
-        env['SDK_COMPILER_UNITS'] = str(args.compiler_capture.parent / 'compiler-units.jsonl')
     return env
 
 
@@ -664,10 +644,6 @@ def prepare_applications(args, entries):
     repo, target = args.repo.resolve(), args.target_dir.resolve()
     env = application_build_env(args, entries)
     run(['bash', str(repo / 'os/scripts/build-thin-apps.sh')], env=env)
-    if args.compiler_interface_out is not None:
-        run([str(target / 'release/tilo-app'), 'sdk', 'capture',
-             '--units', str(args.compiler_capture.parent / 'compiler-units.jsonl'),
-             '--output', str(args.compiler_capture)])
 
     for entry in entries:
         if not (target / profile_directory(args.profile) / entry['binary']).is_file():
@@ -684,8 +660,6 @@ def prepare_tilolang_applications(args, entries):
     selecting every app."""
     repo, target = args.repo.resolve(), args.target_dir.resolve()
     env = dict(application_build_env(args, entries), BUILD_PACKAGES='tilolang-process')
-    # The developer SDK's unit inventory is the cohort's apps, already captured.
-    env.pop('SDK_COMPILER_UNITS', None)
     run(['bash', str(repo / 'os/scripts/build-thin-apps.sh')], env=env)
     binary = target / profile_directory(args.profile) / 'tilolang-process'
     if not binary.is_file():
@@ -699,8 +673,6 @@ def assemble(args):
     target.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='app-runtime-', dir=target) as directory:
         stage = Path(directory)
-        args.compiler_capture = (stage / 'compiler-capture'
-                                 if args.compiler_interface_out is not None else None)
         # The plan the image's packing reads, written where both namespaces can
         # read it. A single selected app ships alone, so it plans nothing.
         args.plan = None
@@ -711,7 +683,7 @@ def assemble(args):
             args.app_plan = stage / 'work/app-plan.json'
             args.app_plan.write_text(json.dumps(args.plan, indent=2) + '\n')
         tilolang = bool(tilolang_apps(args.plan)) if args.plan is not None else False
-        prepare_tools(args, tilolang=tilolang)
+        prepare_tools(tilolang=tilolang)
         fetch_runtime_fonts(repo, target)
         sources, unavailable = engine_sources(repo, stage, target / 'release/app')
         entries, left_out = cohort_entries(repo, sources, args.app)
@@ -721,7 +693,7 @@ def assemble(args):
             prepare_tilolang_applications(args, entries)
         cohort = ','.join(entry['dir'] for entry in entries)
         run(namespace_command(repo, stage, target, args.profile, app=args.app,
-                              compiler=args.compiler_capture, app_plan=args.app_plan,
+                              app_plan=args.app_plan,
                               source_inventory=args.source_inventory, cohort=cohort))
         if args.app is None:
             stage_engine_runtimes(stage, target / 'release/tilo-runtime-bundle', sources)
@@ -735,11 +707,6 @@ def assemble(args):
                 path.chmod(0o755)
         # The ephemeral keys/home/work are outside tree and never exported.
         shutil.copytree(stage / 'tree', args.dest, dirs_exist_ok=True)
-        if args.compiler_interface_out is not None:
-            shutil.copytree(stage / 'work/compiler-bundles', args.compiler_interface_out)
-            receipt = json.loads((stage / 'work/compiler-receipt.json').read_text())
-            receipt['result']['bundle'] = str(args.compiler_interface_out / Path(receipt['result']['bundle']).name)
-            (args.compiler_interface_out / 'receipt.json').write_text(json.dumps(receipt, sort_keys=True) + '\n')
 
 
 
@@ -755,8 +722,6 @@ def main():
     parser.add_argument('--cohort', help='the app directories this assembly ships')
     parser.add_argument('--tapp-out', type=Path)
     parser.add_argument('--dest', type=Path)
-    parser.add_argument('--compiler-interface-out', type=Path, help='separate signed developer SDK; never part of the userspace layer')
-    parser.add_argument('--compiler-capture', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--inside', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--stage', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--packaging', action='store_true', help=argparse.SUPPRESS)
@@ -769,12 +734,6 @@ def main():
         parser.error('selected app must use the canonical cohort profile')
     if args.app is not None:
         named_applications(args.repo, None, args.app)
-    if args.compiler_interface_out is not None and not args.inside:
-        args.compiler_interface_out = args.compiler_interface_out.resolve()
-        if args.app is not None or args.compiler_interface_out.exists():
-            parser.error('compiler interface requires full SDK assembly and a new output directory')
-        if args.dest is not None and args.compiler_interface_out.is_relative_to(args.dest.resolve()):
-            parser.error('developer compiler interface must stay outside the userspace layer')
     if args.inside:
         if args.stage is None:
             parser.error('private assembly needs its owned stage')

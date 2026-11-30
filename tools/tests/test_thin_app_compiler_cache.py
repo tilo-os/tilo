@@ -54,7 +54,7 @@ class ThinAppCompilerCacheTests(unittest.TestCase):
             for tool in (root / "bin").iterdir():
                 tool.chmod(0o755)
             env = dict(os.environ, REPO=str(root), PATH=str(root / "bin") + os.pathsep + os.environ['PATH'])
-            for key in ('RUSTC', 'CARGO_BUILD_RUSTC', 'RUSTC_WRAPPER', 'TILO_THIN_SCCACHE', 'T_CACHE_SOCKET', 'CARGO', 'CARGO_TARGET_DIR', 'TARGET_DIR', 'PROFILE', 'INCLUDE_PACKAGES', 'BUILD_PACKAGES', 'EXCLUDE_PACKAGES', 'SDK_COMPILER_UNITS'):
+            for key in ('RUSTC', 'CARGO_BUILD_RUSTC', 'RUSTC_WRAPPER', 'TILO_THIN_SCCACHE', 'T_CACHE_SOCKET', 'CARGO', 'CARGO_TARGET_DIR', 'TARGET_DIR', 'PROFILE', 'INCLUDE_PACKAGES', 'BUILD_PACKAGES', 'EXCLUDE_PACKAGES'):
                 env.pop(key, None)
             env['CARGO_HOME'] = str(root / 'cargo-home')
             env['EXTRA_CARGO_ARGS'] = extra

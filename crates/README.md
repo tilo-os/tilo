@@ -31,7 +31,6 @@ applications; `core/fs/` owns the collaborative filesystem service, and
 - `../tools/click-test-client`: `tilo-loadclient`, the Wayland client the frame and typing measurements draw with.
 - `../tools/collab-probe`: sandboxed collaboration test app, driven by
   `scripts/headless-examples/tilolang-e2e.py`.
-- `../tools/tilo-app-template-smoke`: compiles the Rust starter `tilolang new --rust-framework` writes, and runs its generated tests.
 - `../tools/copy-lint`: the source scan that keeps English copy literals out of UI builders,
   run from the shell's and desktop's tests with their own allow-lists.
 - `../examples/packaging/hello` and `../examples/packaging/notes-cli`: executable

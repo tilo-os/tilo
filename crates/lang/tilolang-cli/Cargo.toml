@@ -97,15 +97,6 @@ launcher = { path = "../../core/launcher" }
 [lints]
 workspace = true
 
-[features]
-# Explicit expensive real generated-app/toolkit/package qualification.
-native-sdk-qualification = []
-
-[[test]]
-name = "native-sdk"
-path = "tests/native_sdk.rs"
-required-features = ["native-sdk-qualification"]
-
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 workspace-hack = { version = "0.1" }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }

@@ -1,10 +1,9 @@
-//! What an app outside the Tilo workspace needs to build the code the
-//! workspace tests: the SDK's `[patch]` set, its lockfile, toolchain, target
-//! flags and profiles. All of it is derived from the SDK's own workspace files,
-//! read from the checkout the app builds against or, for a git SDK, embedded in
-//! this CLI at the commit the dependency is pinned to. An app on the published
-//! SDK needs only the toolchain, target flags and profiles: its crates name
-//! their dependencies by version and carry no `[patch]`.
+//! What a package's Rust crate outside the Tilo workspace needs to build against the SDK: the
+//! SDK's `[patch]` set, its lockfile and its toolchain, for a crate that stands beside the
+//! package's sources. All of it is derived from the SDK's own workspace files, read from the
+//! checkout the package builds against or, for a git SDK, embedded in this CLI at the commit the
+//! dependency is pinned to. A package on the published SDK needs only the toolchain: its crate
+//! names its dependencies by version and carries no `[patch]`.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -27,14 +26,10 @@ pub const RELEASE: Option<&str> = option_env!("TILO_SDK_RELEASE");
 const EMBEDDED_MANIFEST: &str = include_str!("../../../../Cargo.toml");
 const EMBEDDED_LOCK: &str = include_str!("../../../../Cargo.lock");
 const EMBEDDED_TOOLCHAIN: &str = include_str!("../../../../rust-toolchain.toml");
-const EMBEDDED_CARGO_CONFIG: &str = include_str!("../../../../.cargo/config.toml");
 const EMBEDDED_SDK_MANIFEST: &str = include_str!("../../../../crates/sdk/tilo-app/Cargo.toml");
 
-const SDK_ROOTS: [&str; 2] = ["tilo-app", "runtime-dylib"];
 /// The SDK a package's Rust crate builds against.
 const PACKAGE_RUST_SDK: &str = "tilolang-rust";
-/// Profiles an app build selects. `thin-app` inherits `release`.
-const APP_PROFILES: [&str; 4] = ["dev", "test", "release", "thin-app"];
 /// hakari's feature union spans the whole monorepo; an app gets the empty
 /// crate written beside it instead.
 const STUBBED: [&str; 1] = ["workspace-hack"];
@@ -104,7 +99,6 @@ pub struct Baseline {
     manifest: toml::Table,
     lock: String,
     toolchain: toml::Table,
-    cargo_config: toml::Table,
     sdk_version: Option<String>,
 }
 
@@ -114,7 +108,6 @@ impl Baseline {
             EMBEDDED_MANIFEST,
             EMBEDDED_LOCK.to_owned(),
             EMBEDDED_TOOLCHAIN,
-            EMBEDDED_CARGO_CONFIG,
             EMBEDDED_SDK_MANIFEST,
         )
     }
@@ -129,22 +122,13 @@ impl Baseline {
             &read("Cargo.toml", EMBEDDED_MANIFEST),
             read("Cargo.lock", EMBEDDED_LOCK),
             &read("rust-toolchain.toml", EMBEDDED_TOOLCHAIN),
-            &read(".cargo/config.toml", EMBEDDED_CARGO_CONFIG),
             &read("crates/sdk/tilo-app/Cargo.toml", EMBEDDED_SDK_MANIFEST),
         )
     }
 
-    fn parse(
-        manifest: &str,
-        lock: String,
-        toolchain: &str,
-        cargo_config: &str,
-        sdk_manifest: &str,
-    ) -> Result<Self> {
+    fn parse(manifest: &str, lock: String, toolchain: &str, sdk_manifest: &str) -> Result<Self> {
         let manifest = toml::from_str(manifest).context("parsing the SDK workspace Cargo.toml")?;
         let toolchain = toml::from_str(toolchain).context("parsing the SDK rust-toolchain.toml")?;
-        let cargo_config =
-            toml::from_str(cargo_config).context("parsing the SDK .cargo/config.toml")?;
         let sdk_manifest: toml::Table =
             toml::from_str(sdk_manifest).context("parsing the tilo-app Cargo.toml")?;
         let sdk_version = sdk_manifest
@@ -156,7 +140,6 @@ impl Baseline {
             manifest,
             lock,
             toolchain,
-            cargo_config,
             sdk_version,
         })
     }
@@ -211,42 +194,6 @@ pub struct Standalone {
 }
 
 impl Standalone {
-    /// The `[dependencies]` entries for the SDK and, from a checkout or git,
-    /// the optional shared toolkit.
-    #[must_use]
-    pub fn dependencies(&self) -> String {
-        if self.source.is_registry() {
-            return format!(
-                "ui = {{ package = \"tilo-app\", {} }}\n",
-                self.source.locate("crates/sdk/tilo-app")
-            );
-        }
-        format!(
-            "ui = {{ package = \"tilo-app\", {} }}\nruntime-dylib = {{ {}, optional = true }}\n",
-            self.source.locate("crates/sdk/tilo-app"),
-            self.source.locate("crates/sdk/runtime-dylib"),
-        )
-    }
-
-    /// The `[patch.crates-io]` and `[profile.*]` tables that follow the
-    /// dependencies. `[patch]` in the SDK workspace does not reach an app that
-    /// depends on it, so each patch the SDK's graph uses is repeated here.
-    pub fn manifest_tail(&self) -> Result<String> {
-        let packages = self.baseline.locked_packages();
-        let closure = Baseline::sdk_closure(&packages, &SDK_ROOTS);
-        let mut tail = self.patches(&closure);
-        let profiles = self.profiles(&closure);
-        if !profiles.is_empty() {
-            let mut table = toml::Table::new();
-            table.insert("profile".to_owned(), toml::Value::Table(profiles));
-            tail.push_str(
-                "\n# Tilo's own profiles. `thin-app` builds against the toolkit the OS ships.\n",
-            );
-            tail.push_str(&toml::to_string(&table).context("rendering app profiles")?);
-        }
-        Ok(tail)
-    }
-
     /// The `[patch.crates-io]` table for a graph that reaches `closure`: each patch the SDK's
     /// workspace makes that the graph uses, and the empty `workspace-hack`.
     fn patches(&self, closure: &BTreeSet<String>) -> String {
@@ -366,105 +313,6 @@ impl Standalone {
             files.push((Path::new(STUB_DIR).join("src/lib.rs"), String::new()));
         }
         Ok(files)
-    }
-
-    fn profiles(&self, closure: &BTreeSet<String>) -> toml::Table {
-        let Some(workspace) = self
-            .baseline
-            .manifest
-            .get("profile")
-            .and_then(toml::Value::as_table)
-        else {
-            return toml::Table::new();
-        };
-        let mut profiles = toml::Table::new();
-        for name in APP_PROFILES {
-            let Some(mut profile) = workspace.get(name).and_then(toml::Value::as_table).cloned()
-            else {
-                continue;
-            };
-            if let Some(toml::Value::Table(packages)) = profile.get_mut("package") {
-                packages.retain(|package, _| package == "*" || closure.contains(package));
-                if packages.is_empty() {
-                    profile.remove("package");
-                }
-            }
-            profiles.insert(name.to_owned(), toml::Value::Table(profile));
-        }
-        profiles
-    }
-
-    pub fn files(&self) -> Result<Vec<(PathBuf, String)>> {
-        let mut files = vec![
-            (PathBuf::from("rust-toolchain.toml"), self.toolchain()?),
-            (PathBuf::from(".cargo/config.toml"), self.cargo_config()?),
-            (PathBuf::from(".gitignore"), "/target\n".to_owned()),
-        ];
-        // The workspace's lockfile names its own path crates; published crates
-        // resolve from the registry on the first build.
-        if !self.source.is_registry() {
-            files.insert(0, (PathBuf::from("Cargo.lock"), self.baseline.lock.clone()));
-            files.push((
-                Path::new(STUB_DIR).join("Cargo.toml"),
-                STUB_MANIFEST.to_owned(),
-            ));
-            files.push((Path::new(STUB_DIR).join("src/lib.rs"), String::new()));
-        }
-        Ok(files)
-    }
-
-    /// The SDK's compiler. A thin app links the toolkit dylib the OS ships,
-    /// whose symbols are only stable for the compiler that built it.
-    fn toolchain(&self) -> Result<String> {
-        let mut toolchain = toml::Table::new();
-        if let Some(channel) = self
-            .baseline
-            .toolchain
-            .get("toolchain")
-            .and_then(|table| table.get("channel"))
-        {
-            toolchain.insert("channel".to_owned(), channel.clone());
-        }
-        toolchain.insert(
-            "components".to_owned(),
-            toml::Value::Array(vec!["rustfmt".into(), "clippy".into()]),
-        );
-        toolchain.insert("profile".to_owned(), "minimal".into());
-        let mut document = toml::Table::new();
-        document.insert("toolchain".to_owned(), toml::Value::Table(toolchain));
-        Ok(format!(
-            "# The compiler Tilo is built with; thin apps must match it.\n{}",
-            toml::to_string(&document).context("rendering rust-toolchain.toml")?
-        ))
-    }
-
-    /// The SDK workspace's target flags, without its repository-local runner
-    /// and job settings, and its C compiler hardening. Apps then compile for the
-    /// CPU floor and hardening the OS image uses.
-    fn cargo_config(&self) -> Result<String> {
-        let mut targets = toml::Table::new();
-        let workspace_targets = self
-            .baseline
-            .cargo_config
-            .get("target")
-            .and_then(toml::Value::as_table);
-        for (target, settings) in workspace_targets.into_iter().flatten() {
-            let Some(rustflags) = settings.get("rustflags") else {
-                continue;
-            };
-            let mut kept = toml::Table::new();
-            kept.insert("rustflags".to_owned(), rustflags.clone());
-            targets.insert(target.clone(), toml::Value::Table(kept));
-        }
-        let mut document = toml::Table::new();
-        document.insert("target".to_owned(), toml::Value::Table(targets));
-        if let Some(env) = self.baseline.cargo_config.get("env") {
-            document.insert("env".to_owned(), env.clone());
-        }
-        Ok(format!(
-            "# Tilo's target flags: the CPU floor and hardening the OS image is built with.\n{}",
-            toml::to_string(&document).context("rendering .cargo/config.toml")?
-        ))
     }
 }
 

@@ -66,9 +66,7 @@ it draws from Tilo's components with `engine.view`, whose controls run the
 package's actions. The crate builds against the `tilolang-rust` SDK; `tilolang
 build` compiles it to `wasm32-unknown-unknown` and carries it in the package,
 and the runtime runs it in the package's sandbox with nothing to import, so it
-holds no more authority than the package's tilolang. `tilolang new NAME
---rust-framework` writes the older Rust starter crate on the app framework's
-`ApplicationDefinition` and `AppComponent`.
+holds no more authority than the package's tilolang.
 
 `tilolang dev` builds the app, opens it and rebuilds on every save; the open
 document, screen and caret carry over, and a failed build leaves the last good

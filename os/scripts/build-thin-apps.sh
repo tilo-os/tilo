@@ -366,13 +366,6 @@ elif [ "$under_t" -eq 1 ]; then
     wrapper_config=(--config 'build.rustc-wrapper="tools/ci/rustc-thin-app-wrapper.sh"')
 fi
 message_format=()
-if [ "$BUILD_PHASE" != verify ] && [ -n "${SDK_COMPILER_UNITS:-}" ]; then
-    message_format=(--message-format=json-render-diagnostics)
-    # Keep the actual unit identities on the producing machine; no runtime bytes change.
-    exec 3>&1
-    exec > >(tee "$SDK_COMPILER_UNITS" >&3)
-    sdk_compiler_stream_pid=$!
-fi
 keep_symbols=()
 [ "$strip" = none ] && keep_symbols=(--config "profile.$PROFILE.strip=\"none\"")
 if [ "$BUILD_PHASE" != verify ]; then
@@ -410,10 +403,6 @@ if [[ -f $runtime_dylib ]] && ! nm -D --defined-only "$runtime_dylib" | grep -q 
 fi
 fi
 if [ "$BUILD_PHASE" = build ]; then
-    if [ -n "${SDK_COMPILER_UNITS:-}" ]; then
-        exec 1>&3 3>&-
-        wait "$sdk_compiler_stream_pid"
-    fi
     printf 'thin graph compiled; native verification still required\n'
     exit 0
 fi
@@ -578,10 +567,3 @@ engine_count=${#listed[@]}
 
 printf 'built %s thin tapp apps with %s and %s runtime engines\n' \
     "${#binaries[@]}" "$TARGET_DIR/$PROFILE/libruntime_dylib.so" "$engine_count"
-
-# The producer may capture the unit stream immediately after this script exits.
-# Join its writer rather than exposing a still-being-written inventory.
-if [ "$BUILD_PHASE" != verify ] && [ -n "${SDK_COMPILER_UNITS:-}" ]; then
-    exec 1>&3 3>&-
-    wait "$sdk_compiler_stream_pid"
-fi
