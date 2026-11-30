@@ -18,7 +18,7 @@ use tilo_actions::InvocationId;
 use tilo_actions::remote::asked::{Asked, AskedKeeping, AskedRecords as _, Offer, Resolve};
 use tilo_actions::remote::{Caller, InvokeArgument, InvokeRequest, RemoteActionTarget};
 use tilo_device_identity::login::{
-    NO_ROOT_DEVICE, PROVIDER, RELEASE_HALF, RESOURCE, UNLOCK_DECLINED,
+    CERTIFY_KEY, NO_ROOT_DEVICE, PROVIDER, RELEASE_HALF, RESOURCE, UNLOCK_DECLINED,
 };
 use tilo_invocations::Invocations;
 use tilo_peer_state::actions::{ActionService, NoActions};
@@ -446,4 +446,194 @@ async fn a_computer_without_the_root_sets_up_its_disk_unlock_through_one_that_ke
         laptop_asks.asked_of(&person).is_empty(),
         "nothing waits for the person"
     );
+}
+
+/// The desk asks the person's root to certify a key, as its boot unlock does, and the person
+/// answers on the laptop. The desk reads how it ended and forgets its record of the call before
+/// it looks whether a device that keeps the root took the call up, as it does when the laptop's
+/// mark that it took the call in reaches the desk's copy with that end: the desk still knows a
+/// device that keeps the root took it up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "two devices set up and walked through one certificate, read top to bottom"
+)]
+async fn a_computer_knows_the_root_took_its_call_up_once_it_read_how_it_ended() {
+    let mut home = tilo_test_env::TestHome::new().unwrap();
+    home.env()
+        .set(tilo_identity::provisioning::FILE_SECRETS_ENV, "1");
+    let account = rustix::process::geteuid().as_raw();
+    let (laptop_service, _state, laptop_key, laptop_cert, _paths) =
+        super::workspaces::ServiceWorkspaces::test_of_account_person(account).await;
+    let account_dir = super::services::account_identity_dir(account).unwrap();
+    let person = laptop_cert.user_public_key;
+    let own = tilo_server_protocol::servers::person_workspace_id(&person);
+    let copies = laptop_service.copies();
+    person_workspace::found_named_by_the_fixture(copies)
+        .await
+        .expect("the person's own workspace is founded here");
+    laptop_service
+        .found(
+            super::first_workspace::own_workspace(&person),
+            super::first_workspace::FOUNDED_NAME,
+        )
+        .await
+        .expect("the person's workspace is founded");
+    let root = root_in(account_dir.clone())().unwrap().unwrap();
+    let desk_key = SigningKey::generate(&mut getrandom::rand_core::UnwrapErr(getrandom::SysRng));
+    let mut desk_cert = DeviceCert {
+        user_public_key: person,
+        device_public_key: desk_key.verifying_key().to_bytes(),
+        device_label: "The desk".into(),
+        capabilities: DeviceCapabilities::member(),
+        issued_at_ns: tilo_clock::unix_now_ns().saturating_sub(60 * 1_000_000_000),
+        expires_at_ns: None,
+        signature: [0; 64],
+        issuer: None,
+    };
+    sign_device_cert(&mut desk_cert, &root).unwrap();
+    devices::keep(copies, &desk_cert)
+        .await
+        .expect("the desk is in the person's devices");
+    copies
+        .enter(&own, (&desk_cert, &desk_key))
+        .await
+        .expect("the desk enters the person's workspace");
+
+    // The laptop runs what waits for the person's root; the desk keeps none.
+    let laptop = Tickets::new(
+        (laptop_key.clone(), laptop_cert.clone()),
+        laptop_service.endpoint(),
+        None,
+        root_in(account_dir),
+        None,
+        Some(Arc::clone(&laptop_service)),
+        tilo_device_identity::login::Place::at(
+            home.root().join("laptop"),
+            tilo_device_identity::IdentityPaths::under(home.root().join("laptop-keys")),
+        ),
+        copies.action_service(),
+    );
+    copies.provide(PROVIDER, Arc::new(OnThisDevice(laptop.clone())));
+    let (laptop_asks, _, laptop_asked) = dispatch(copies, laptop_cert.device_public_key);
+    laptop_asked.serve_at_root(&laptop_service, laptop.clone());
+    let desk_endpoint = endpoint(&desk_key).await;
+    let desk_tickets = Tickets::new(
+        (desk_key.clone(), desk_cert.clone()),
+        desk_endpoint.clone(),
+        None,
+        no_root(),
+        Some(super::first_workspace::FirstWorkspace::founded(
+            Arc::clone(&laptop_service),
+            super::first_workspace::own_workspace(&person),
+        )),
+        Some(Arc::clone(&laptop_service)),
+        tilo_device_identity::login::Place::at(
+            home.root().join("desk"),
+            tilo_device_identity::IdentityPaths::under(home.root().join("desk-keys")),
+        ),
+        ActionService::new(desk_key.clone(), Arc::new(NoActions)),
+    );
+    let (_, desk_invocations, desk_asked) = dispatch(copies, desk_cert.device_public_key);
+    for asked in [&laptop_asked, &desk_asked] {
+        let follows = Arc::downgrade(asked);
+        copies.follow_asked_at_root(move |asks| {
+            if let Some(asked) = follows.upgrade() {
+                asked.kept_changed(asks);
+            }
+        });
+    }
+    let router = serve(&laptop_service, copies.action_service());
+
+    // The desk asks the person's root to certify a key: it keeps no root, so the call waits for
+    // the laptop.
+    let laptop_store = home.config().to_owned();
+    let desk_store = home.root().join("desk-config");
+    std::fs::create_dir_all(&desk_store).unwrap();
+    home.env().set("XDG_CONFIG_HOME", &desk_store);
+    let caller = Caller::authenticated(person, desk_cert.device_public_key);
+    let invocation = InvocationId::new();
+    let request = InvokeRequest {
+        asks: false,
+        on_behalf_of: None,
+        invocation,
+        target: RemoteActionTarget {
+            provider: PROVIDER.to_owned(),
+            address: tilo_actions::ActionAddress::new(RESOURCE, CERTIFY_KEY),
+        },
+        argument: InvokeArgument::Json(serde_json::Map::new()),
+        context: None,
+        confirmation: None,
+        revision: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    let receipt = super::services::device_action(
+        (&desk_invocations, Some(&desk_asked)),
+        &desk_tickets,
+        &caller,
+        &caller,
+        request,
+        &own,
+    )
+    .await
+    .expect("the certificate is taken")
+    .expect("the certificate is admitted");
+    assert!(
+        matches!(
+            receipt.status,
+            tilo_actions::remote::ReceiptStatus::Accepted
+        ),
+        "the certificate waits for a device that keeps the root: {:?}",
+        receipt.status
+    );
+
+    // The person answers it on the laptop, where it runs under their root.
+    let asked = asked_on_the_laptop(&laptop_asked, &person).await;
+    home.env().set("XDG_CONFIG_HOME", &laptop_store);
+    laptop_asks
+        .resolve(
+            &asked.record,
+            &Caller::authenticated(person, laptop_cert.device_public_key),
+            &Resolve::default(),
+        )
+        .await
+        .expect("the answer is decided at once")
+        .expect("the person's yes is taken on the laptop");
+
+    // The desk reads how it ended there, and forgets the record of it.
+    let started = Instant::now();
+    loop {
+        let ended = desk_invocations
+            .observe(&caller, &invocation)
+            .is_some_and(|state| state.update.is_terminal());
+        if ended && copies.asked_record(&own, invocation).await.is_none() {
+            break;
+        }
+        assert!(
+            started.elapsed() < WITHIN,
+            "the desk never reads how its certificate ended"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let desk_unlock = BootUnlock {
+        device: desk_cert.clone(),
+        login: None,
+        tickets: Arc::new(desk_tickets),
+        invocations: desk_invocations,
+        asked: desk_asked,
+        workspaces: Arc::clone(&laptop_service),
+    };
+    let reached = tilo_test_env::within(
+        "the desk says whether a device that keeps the root took its certificate up",
+        desk_unlock.reached_root(&caller, &own, invocation),
+    )
+    .await;
+    assert!(
+        reached.is_ok(),
+        "the desk read how the laptop ran its certificate, so a device that keeps the root took \
+         it up: {reached:?}"
+    );
+    let _ = router.shutdown().await;
 }

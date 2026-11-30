@@ -239,19 +239,25 @@ impl BootUnlock {
 
     /// Whether a device of the person's that keeps their root took up the call `invocation`,
     /// kept in `workspace`'s record for it, within [`REACHED_WITHIN`]: where none did, nobody
-    /// can answer it, so it ends now and nothing waits for the person.
-    async fn reached_root(
+    /// can answer it, so it ends now and nothing waits for the person. A call this device already
+    /// read the end of was taken up: the record no longer says so, since this device forgets it
+    /// as it shows how the call ended, which it does as soon as the end reaches its copy, also
+    /// when the mark that the root took it in reaches it with that end.
+    pub(super) async fn reached_root(
         &self,
         caller: &Caller,
         workspace: &str,
         invocation: InvocationId,
     ) -> Result<(), Refusal> {
-        if self
-            .workspaces
-            .copies()
-            .reached_at_root(workspace, invocation, REACHED_WITHIN)
-            .await
-        {
+        let reached =
+            self.workspaces
+                .copies()
+                .reached_at_root(workspace, invocation, REACHED_WITHIN);
+        let reached = tokio::select! {
+            reached = reached => reached,
+            () = self.ended_here(caller, invocation) => true,
+        };
+        if reached {
             return Ok(());
         }
         if let Some(Err(error)) =
@@ -264,6 +270,24 @@ impl BootUnlock {
             code: NO_ROOT_DEVICE,
             message: crate::i18n::t("boot-unlock-no-root-device"),
         })
+    }
+
+    /// Once the call `invocation` ended as this device follows it; never, while it does not
+    /// follow it.
+    async fn ended_here(&self, caller: &Caller, invocation: InvocationId) {
+        loop {
+            if self
+                .invocations
+                .observe(caller, &invocation)
+                .is_some_and(|state| state.update.is_terminal())
+            {
+                return;
+            }
+            let Some(change) = self.invocations.next_change(caller, &invocation) else {
+                return std::future::pending().await;
+            };
+            change.await;
+        }
     }
 
     /// How the call `invocation` ended, followed where the device records it.
