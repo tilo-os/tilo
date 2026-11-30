@@ -3,7 +3,8 @@
 //! ([`tilo_action_line::LineClient::web_request`]), served as the daemon serves an app's own
 //! connection ([`crate::device::local::Frames`]), decided from the installed app and the
 //! workspace's grants ([`Apps::web_reach`]), and carried by the app's egress proxy to a server
-//! on this machine that presents a certificate of a test authority.
+//! on this machine that presents a certificate of a test authority. A page session of another
+//! person reaches it over its own line, decided the same way, as that person.
 
 use std::io::{Read as _, Write as _};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,7 +16,7 @@ use tilo_actions::remote::{ActionCallError, Caller, TestProvider};
 
 use super::*;
 use crate::device::local::{Frames, serve_app_frames};
-use crate::device::web_lane::{Decides, WebFetches};
+use crate::device::web_lane::{Actor, Decides, Used, WebFetches, WebUse};
 
 /// The app the person let reach `localhost`.
 const GRANTED: &str = "so.tilo.example.fetcher";
@@ -120,6 +121,21 @@ fn answer(tcp: std::net::TcpStream, tls: &Arc<rustls::ServerConfig>, slow_closed
             );
             let _ = stream.write_all(&vec![b'x'; BIG]);
         }
+        // A redirect to a host nobody granted, and one to another page of this server.
+        "/away" => {
+            let _ = write!(
+                stream,
+                "HTTP/1.1 302 Found\r\nLocation: https://elsewhere.example/taken\r\n\
+                 Content-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
+        "/onward" => {
+            let _ = write!(
+                stream,
+                "HTTP/1.1 302 Found\r\nLocation: /hello\r\nContent-Length: 0\r\n\
+                 Connection: close\r\n\r\n"
+            );
+        }
         "/slow" => {
             let _ = write!(
                 stream,
@@ -148,8 +164,28 @@ fn answer(tcp: std::net::TcpStream, tls: &Arc<rustls::ServerConfig>, slow_closed
     let _ = stream.flush();
 }
 
-/// The device's installed apps, both declaring `localhost`, with only [`GRANTED`] granted it.
-fn device() -> (tempfile::TempDir, Arc<Apps>) {
+/// What a broad grant of [`GRANTED`] names: this machine, by its name and its address, and an
+/// address on the local network.
+const NEAR: [&str; 3] = ["localhost", "127.0.0.1", "192.168.1.10"];
+
+/// [`GRANTED`]'s grant of each of `hosts`.
+fn grants_of(hosts: &[&str]) -> Vec<CapOverride> {
+    hosts
+        .iter()
+        .map(|host| {
+            CapOverride::grant(
+                Grantee::person("person-7"),
+                Scope::NetHost((*host).into()),
+                Access::Write,
+            )
+            .through(GRANTED)
+        })
+        .collect()
+}
+
+/// The device's installed apps, both declaring `localhost`, with only [`GRANTED`] granted
+/// `localhost`; and the workspace's grants, which a test changes.
+fn device() -> (tempfile::TempDir, Arc<Apps>, Arc<Granted>) {
     let (temp, root) = canonical_temp();
     let mut store = Store::new(&root);
     for app in [GRANTED, UNGRANTED] {
@@ -160,22 +196,36 @@ fn device() -> (tempfile::TempDir, Arc<Apps>) {
         );
     }
     let apps = Arc::new(installed(&store, &root, Vec::new()));
-    let granted = CapOverride::grant(
-        Grantee::person("person-7"),
-        Scope::NetHost("localhost".into()),
-        Access::Write,
-    )
-    .through(GRANTED);
-    granting(&apps, Arc::new(Granted::new(vec![granted])));
-    (temp, apps)
+    let grants = Arc::new(Granted::new(grants_of(&["localhost"])));
+    granting(&apps, Arc::clone(&grants) as Arc<dyn LaunchGrantsSource>);
+    (temp, apps, grants)
+}
+
+/// What decides the web of an app on `apps`, as the daemon's lines decide it.
+fn decides(apps: &Arc<Apps>) -> Decides {
+    let held = Arc::clone(apps);
+    Arc::new(move |app, workspace| held.web_reach(app, workspace))
+}
+
+/// What each request recorded, and where it is recorded.
+fn records() -> (
+    Arc<std::sync::Mutex<Vec<WebUse>>>,
+    crate::device::web_lane::Records,
+) {
+    let kept = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let keeps = Arc::clone(&kept);
+    (kept, Arc::new(move |used| keeps.lock().unwrap().push(used)))
+}
+
+/// Fetches trusting `server`, recording nowhere a test reads.
+fn fetches(server: &Server) -> Arc<WebFetches> {
+    Arc::new(WebFetches::trusting(server.trust(), records().1))
 }
 
 /// The line of `app`'s process to the device, served as the daemon serves the connection it
 /// makes for an app's process: bound to `app` when it is made, its web decided by `apps` and
 /// carried by `fetches`.
 fn line_of(apps: &Arc<Apps>, fetches: &Arc<WebFetches>, app: &str) -> LineClient {
-    let held = Arc::clone(apps);
-    let decides: Decides = Arc::new(move |app, workspace| held.web_reach(app, workspace));
     let frames = Frames::new(|_| {
         Ok((
             Arc::new(TestProvider::new())
@@ -183,7 +233,32 @@ fn line_of(apps: &Arc<Apps>, fetches: &Arc<WebFetches>, app: &str) -> LineClient
             Caller::local_person("person-7").in_workspace(WORKSPACE),
         ))
     })
-    .fetching((app, WORKSPACE), decides, Arc::clone(fetches));
+    .fetching(
+        (app, WORKSPACE),
+        Actor::App,
+        decides(apps),
+        Arc::clone(fetches),
+    );
+    serve(frames)
+}
+
+/// The line of the process of a page session of `app` that `viewer` opened, served as the daemon
+/// serves it ([`Frames::viewing`]).
+fn page_line_of(
+    apps: &Arc<Apps>,
+    fetches: &Arc<WebFetches>,
+    app: &str,
+    viewer: &str,
+) -> LineClient {
+    serve(Frames::viewing_by(
+        (app, WORKSPACE),
+        viewer,
+        decides(apps),
+        Arc::clone(fetches),
+    ))
+}
+
+fn serve(frames: Frames) -> LineClient {
     let (ours, theirs) = tilo_socket::pair().unwrap();
     let reader = ours.try_clone().unwrap();
     std::thread::spawn(move || serve_app_frames(&frames, ours, reader));
@@ -225,6 +300,16 @@ fn refused(line: &LineClient, request: WebRequest) -> String {
     }
 }
 
+/// The body `line` reads from `url`, which must be made.
+fn reached(line: &LineClient, url: &str) -> Vec<u8> {
+    let reading = line
+        .web_request(get(url, 1024), &[])
+        .unwrap_or_else(|error| panic!("{url} is reached: {error}"));
+    let (body, failed) = read_all(&reading);
+    assert_eq!(failed, None);
+    body
+}
+
 fn name_of(apps: &Apps, app: &str) -> String {
     apps.installed_app(app).unwrap().display_name
 }
@@ -232,8 +317,8 @@ fn name_of(apps: &Apps, app: &str) -> String {
 #[test]
 fn a_granted_apps_request_reaches_a_server_under_a_test_authority() {
     let server = Server::start();
-    let (_temp, apps) = device();
-    let fetches = Arc::new(WebFetches::trusting(server.trust()));
+    let (_temp, apps, _grants) = device();
+    let fetches = fetches(&server);
     let line = line_of(&apps, &fetches, GRANTED);
     let reading = line
         .web_request(get(&server.url("/hello"), 1024), &[])
@@ -258,8 +343,8 @@ fn a_granted_apps_request_reaches_a_server_under_a_test_authority() {
 #[test]
 fn a_host_the_app_was_not_granted_is_refused_naming_the_app() {
     let server = Server::start();
-    let (_temp, apps) = device();
-    let fetches = Arc::new(WebFetches::trusting(server.trust()));
+    let (_temp, apps, _grants) = device();
+    let fetches = fetches(&server);
     let line = line_of(&apps, &fetches, GRANTED);
     let reason = refused(&line, get("https://elsewhere.example/", 1024));
     assert_eq!(
@@ -274,8 +359,8 @@ fn a_host_the_app_was_not_granted_is_refused_naming_the_app() {
 #[test]
 fn an_app_with_no_network_grant_is_refused_naming_the_app() {
     let server = Server::start();
-    let (_temp, apps) = device();
-    let fetches = Arc::new(WebFetches::trusting(server.trust()));
+    let (_temp, apps, _grants) = device();
+    let fetches = fetches(&server);
     let line = line_of(&apps, &fetches, UNGRANTED);
     let reason = refused(&line, get(&server.url("/hello"), 1024));
     assert_eq!(
@@ -293,8 +378,8 @@ fn an_app_with_no_network_grant_is_refused_naming_the_app() {
 #[test]
 fn of_two_apps_only_the_granted_ones_request_is_made() {
     let server = Server::start();
-    let (_temp, apps) = device();
-    let fetches = Arc::new(WebFetches::trusting(server.trust()));
+    let (_temp, apps, _grants) = device();
+    let fetches = fetches(&server);
     let granted = line_of(&apps, &fetches, GRANTED);
     let ungranted = line_of(&apps, &fetches, UNGRANTED);
     let reason = refused(&ungranted, get(&server.url("/hello"), 1024));
@@ -315,8 +400,8 @@ fn of_two_apps_only_the_granted_ones_request_is_made() {
 #[test]
 fn a_reply_longer_than_the_request_reads_is_cut_one_byte_past_it() {
     let server = Server::start();
-    let (_temp, apps) = device();
-    let fetches = Arc::new(WebFetches::trusting(server.trust()));
+    let (_temp, apps, _grants) = device();
+    let fetches = fetches(&server);
     let line = line_of(&apps, &fetches, GRANTED);
     let most = 100_000;
     let reading = line
@@ -336,8 +421,8 @@ fn a_reply_longer_than_the_request_reads_is_cut_one_byte_past_it() {
 #[test]
 fn dropping_a_request_on_its_way_stops_it() {
     let server = Server::start();
-    let (_temp, apps) = device();
-    let fetches = Arc::new(WebFetches::trusting(server.trust()));
+    let (_temp, apps, _grants) = device();
+    let fetches = fetches(&server);
     let line = line_of(&apps, &fetches, GRANTED);
     let reading = line
         .web_request(get(&server.url("/slow"), 1024 * 1024), &[])
@@ -351,4 +436,188 @@ fn dropping_a_request_on_its_way_stops_it() {
     tilo_test_env::wait_until("the server to see the request go", || {
         server.slow_closed.load(Ordering::SeqCst)
     });
+}
+
+/// A page session's line reaches what a native window's does, and is refused exactly as it is:
+/// the same app, decided by the same grants of the workspace that published the page.
+#[test]
+fn a_page_sessions_request_is_granted_and_refused_as_a_native_windows_is() {
+    let server = Server::start();
+    let (_temp, apps, _grants) = device();
+    let fetches = fetches(&server);
+    for app in [GRANTED, UNGRANTED] {
+        let native = line_of(&apps, &fetches, app);
+        let page = page_line_of(&apps, &fetches, app, "visitor-3");
+        for url in [
+            server.url("/hello"),
+            "https://elsewhere.example/".to_owned(),
+        ] {
+            let natively = native
+                .web_request(get(&url, 1024), &[])
+                .map(|reading| read_all(&reading));
+            let on_the_page = page
+                .web_request(get(&url, 1024), &[])
+                .map(|reading| read_all(&reading));
+            assert_eq!(natively, on_the_page, "{app} asking for {url}");
+        }
+    }
+    let page = page_line_of(&apps, &fetches, GRANTED, "visitor-3");
+    assert_eq!(
+        reached(&page, &server.url("/hello")),
+        b"hello from the server"
+    );
+}
+
+/// A page session never reaches this device or its network, whatever the app was granted:
+/// its own name and addresses, and an address on the local network, which a native window of
+/// the same app with the same grant reaches.
+#[test]
+fn a_page_session_reaches_no_local_address_whatever_its_grant() {
+    let server = Server::start();
+    let (_temp, apps, grants) = device();
+    grants.grant_only(grants_of(&NEAR));
+    let fetches = Arc::new(WebFetches::trusting(server.trust(), records().1).public_only());
+    let native = line_of(&apps, &fetches, GRANTED);
+    assert_eq!(
+        reached(&native, &server.url("/hello")),
+        b"hello from the server",
+        "a native window of the app reaches the host it was granted exactly"
+    );
+    let page = page_line_of(&apps, &fetches, GRANTED, "visitor-3");
+    let name = name_of(&apps, GRANTED);
+    for (host, url) in [
+        (
+            "127.0.0.1",
+            format!("https://127.0.0.1:{}/hello", server.port),
+        ),
+        ("192.168.1.10", "http://192.168.1.10/".to_owned()),
+    ] {
+        assert_eq!(
+            refused(&page, get(&url, 1024)),
+            format!(
+                "{name} cannot reach {host} from a shared page: a page reaches only the public \
+                 internet."
+            )
+        );
+    }
+    // A name is resolved by the proxy, which connects it to no address off the public internet.
+    match page.web_request(get(&server.url("/hello"), 1024), &[]) {
+        Ok(reading) => panic!("the page reached this device: {:?}", reading.head),
+        Err(ActionCallError::Unavailable { reason }) => {
+            assert!(
+                reason.starts_with(&format!("{name} could not reach localhost")),
+                "{reason}"
+            );
+        }
+        Err(other) => panic!("not reached for another reason: {other}"),
+    }
+}
+
+/// Each request of a page session is recorded as the person at it, never as the app's own or
+/// the device's.
+#[test]
+fn a_page_sessions_request_is_recorded_as_the_visitors() {
+    let server = Server::start();
+    let (_temp, apps, _grants) = device();
+    let (kept, records) = records();
+    let fetches = Arc::new(WebFetches::trusting(server.trust(), records));
+    let page = page_line_of(&apps, &fetches, GRANTED, "visitor-3");
+    reached(&page, &server.url("/hello"));
+    refused(&page, get("https://elsewhere.example/", 1024));
+    let visitor = Actor::Viewer("visitor-3".to_owned());
+    assert_eq!(
+        *kept.lock().unwrap(),
+        [
+            WebUse {
+                app: GRANTED.to_owned(),
+                workspace: WORKSPACE.to_owned(),
+                actor: visitor.clone(),
+                host: "localhost".to_owned(),
+                used: Used::Answered(200),
+            },
+            WebUse {
+                app: GRANTED.to_owned(),
+                workspace: WORKSPACE.to_owned(),
+                actor: visitor,
+                host: "elsewhere.example".to_owned(),
+                used: Used::Refused(format!(
+                    "{} has no permission to reach elsewhere.example.",
+                    name_of(&apps, GRANTED)
+                )),
+            },
+        ]
+    );
+}
+
+/// A redirect is decided as the request was: one to a host the app was not granted is refused
+/// in the words a request for it is, and one within its grant is followed.
+#[test]
+fn a_redirect_to_a_host_not_granted_is_refused_naming_the_app() {
+    let server = Server::start();
+    let (_temp, apps, _grants) = device();
+    let fetches = fetches(&server);
+    for line in [
+        line_of(&apps, &fetches, GRANTED),
+        page_line_of(&apps, &fetches, GRANTED, "visitor-3"),
+    ] {
+        assert_eq!(
+            refused(&line, get(&server.url("/away"), 1024)),
+            format!(
+                "{} has no permission to reach elsewhere.example.",
+                name_of(&apps, GRANTED)
+            )
+        );
+        assert_eq!(
+            reached(&line, &server.url("/onward")),
+            b"hello from the server"
+        );
+    }
+}
+
+/// A grant taken back while a request streams ends it at once, in the words of the refusal, and
+/// lets its server go.
+#[test]
+fn a_grant_taken_back_ends_an_open_request() {
+    let server = Server::start();
+    let (_temp, apps, grants) = device();
+    let (kept, records) = records();
+    let fetches = Arc::new(WebFetches::trusting(server.trust(), records));
+    let line = line_of(&apps, &fetches, GRANTED);
+    let reading = line
+        .web_request(get(&server.url("/slow"), 1024 * 1024), &[])
+        .expect("the request is made");
+    match reading.body.recv_timeout(Duration::from_secs(20)) {
+        Ok(WebHeard::Piece(piece)) => assert!(piece.starts_with(b"start"), "{piece:?}"),
+        other => panic!("the body's first piece: {other:?}"),
+    }
+    let taken = std::time::Instant::now();
+    grants.grant_only(Vec::new());
+    let name = name_of(&apps, GRANTED);
+    let ended = loop {
+        match reading.body.recv_timeout(Duration::from_secs(20)) {
+            Ok(WebHeard::Piece(_)) => {}
+            Ok(WebHeard::End(failed)) => break failed,
+            Err(error) => panic!("the request was not ended: {error}"),
+        }
+    };
+    assert_eq!(
+        ended,
+        Some(format!("{name} has no permission to use the network."))
+    );
+    assert!(
+        taken.elapsed() < Duration::from_secs(5),
+        "ended at once: {:?}",
+        taken.elapsed()
+    );
+    tilo_test_env::wait_until("the server to see the request go", || {
+        server.slow_closed.load(Ordering::SeqCst)
+    });
+    assert!(
+        kept.lock()
+            .unwrap()
+            .iter()
+            .any(|used| used.used
+                == Used::Cut(format!("{name} has no permission to use the network."))),
+        "the cut is recorded"
+    );
 }

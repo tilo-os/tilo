@@ -102,21 +102,57 @@ impl Frames {
         }
     }
 
-    /// These frames, their connection's web requests made as `app` in `workspace` as `decides`
-    /// says it may, through `fetches`' proxies.
+    /// These frames, their connection's web requests made as `app` in `workspace` for `actor`,
+    /// as `decides` says it may, through `fetches`' proxies.
     pub(crate) fn fetching(
         mut self,
         (app, workspace): (&str, &str),
+        actor: super::web_lane::Actor,
         decides: super::web_lane::Decides,
         fetches: Arc<super::web_lane::WebFetches>,
     ) -> Self {
         self.web = Some(WebReached {
             app: app.to_owned(),
             workspace: workspace.to_owned(),
+            actor,
             decides,
             fetches,
         });
         self
+    }
+
+    /// The frames of the line of a page session of `app` in `workspace`, the process the daemon
+    /// started for `viewer`, another person than the device's: its web requests alone, decided
+    /// as that app's in the workspace that published the page, reaching the public internet
+    /// alone, and recorded as `viewer`'s ([`super::web_lane`]). Every call on it is refused.
+    pub(crate) fn viewing(
+        daemon: &Arc<Daemon>,
+        (app, workspace): (&str, &str),
+        viewer: &str,
+    ) -> Self {
+        Self::viewing_by(
+            (app, workspace),
+            viewer,
+            decides_of(daemon),
+            daemon.apps().web_fetches(),
+        )
+    }
+
+    /// [`Self::viewing`], decided by `decides` and carried by `fetches`.
+    pub(crate) fn viewing_by(
+        (app, workspace): (&str, &str),
+        viewer: &str,
+        decides: super::web_lane::Decides,
+        fetches: Arc<super::web_lane::WebFetches>,
+    ) -> Self {
+        let caller = Caller::local_app(app);
+        Self::new(move |_| Ok((Arc::new(super::web_lane::WebOnly) as Tree, caller.clone())))
+            .fetching(
+                (app, workspace),
+                super::web_lane::Actor::Viewer(viewer.to_owned()),
+                decides,
+                fetches,
+            )
     }
 
     /// What answers the frames of process `pid` instead of the person's own frames, when it is
@@ -278,16 +314,10 @@ impl Frames {
         ));
         // The web the app reaches is decided by the app this connection was made for, never by
         // what its requests say.
-        let held = Arc::downgrade(daemon);
-        let decides: super::web_lane::Decides = Arc::new(move |app, workspace| {
-            held.upgrade()
-                .ok_or_else(|| "this computer's daemon is stopping".to_owned())?
-                .apps()
-                .web_reach(app, workspace)
-        });
         frames.fetching(
             (&at.app, &at.workspace),
-            decides,
+            super::web_lane::Actor::App,
+            decides_of(daemon),
             daemon.apps().web_fetches(),
         )
     }
@@ -414,8 +444,8 @@ impl Frames {
         let web = match (&self.web, &out) {
             (Some(web), Some(out)) => Some(super::web_lane::WebLane::new(
                 (&web.app, &web.workspace),
-                Arc::clone(&web.decides),
-                Arc::clone(&web.fetches),
+                web.actor.clone(),
+                (Arc::clone(&web.decides), Arc::clone(&web.fetches)),
                 Arc::clone(out),
             )),
             _ => None,
@@ -570,8 +600,21 @@ impl io::Write for Lines {
 struct WebReached {
     app: String,
     workspace: String,
+    actor: super::web_lane::Actor,
     decides: super::web_lane::Decides,
     fetches: Arc<super::web_lane::WebFetches>,
+}
+
+/// What decides the web an app reaches from this device: its installed manifest and its
+/// workspace's grants, read when each request is decided.
+fn decides_of(daemon: &Arc<Daemon>) -> super::web_lane::Decides {
+    let held = Arc::downgrade(daemon);
+    Arc::new(move |app, workspace| {
+        held.upgrade()
+            .ok_or_else(|| "this computer's daemon is stopping".to_owned())?
+            .apps()
+            .web_reach(app, workspace)
+    })
 }
 
 /// The lanes a connection carries beside the action wire: the API, and on an app's its web, its

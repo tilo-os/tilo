@@ -1631,7 +1631,7 @@ fn own_line(
     daemon: &Arc<Daemon>,
     (pid, app, workspace): (u32, &str, &str),
 ) -> tilo_action_line::LineClient {
-    let line = crate::daemon::own_lines(daemon)(pid, app, workspace).unwrap();
+    let line = crate::daemon::own_lines(daemon)(pid, app, workspace, None).unwrap();
     tilo_action_line::LineClient::of_stream(UnixStream::from(line)).unwrap()
 }
 

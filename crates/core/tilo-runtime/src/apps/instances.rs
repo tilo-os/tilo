@@ -562,7 +562,7 @@ impl Instances {
             .own_lines
             .get()
             .ok_or_else(|| std::io::Error::other("this daemon hands its apps no line yet"))?;
-        lines(pid, app, workspace)
+        lines(pid, app, workspace, None)
     }
 
     /// Whether this device ever started a tilolang process, for a test that must see that

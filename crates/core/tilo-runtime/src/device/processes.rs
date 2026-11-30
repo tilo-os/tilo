@@ -205,11 +205,18 @@ struct HostKey {
     /// The page session of another person this process runs, apart from every other: named
     /// afresh for each, so no process and no storage is ever shared with the device's own
     /// person's instances or with another session's ([`Instance::apart`]).
-    session: Option<String>,
+    session: Option<Apart>,
     /// The tilolang runtime and the Tilo runtime it runs on: an instance runs only in a process of
     /// the runtimes its package names.
     runtime: String,
     app_runtime: String,
+}
+
+/// A page session of another person than the device's: named afresh, and the person at it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct Apart {
+    named: String,
+    person: String,
 }
 
 impl HostKey {
@@ -232,7 +239,7 @@ impl HostKey {
     fn storage_named(&self) -> String {
         match (&self.alone, &self.session) {
             (Some(Alone::Engines), _) => self.storage_name().to_owned(),
-            (_, Some(session)) => format!("{SPARE_STORAGE}/{session}"),
+            (_, Some(session)) => format!("{SPARE_STORAGE}/{}", session.named),
             (_, None) => format!("{}/{}", self.workspace, self.storage_name()),
         }
     }
@@ -668,8 +675,8 @@ impl Processes {
     }
 
     /// Hand the process of each app's own instances started from now on its daemon line, made by
-    /// `lines`: that process alone, never a task's host or a page's window, which run code that is
-    /// not the app's.
+    /// `lines`: that process, and a page session's (whose line carries its web requests alone),
+    /// never a task's host or a page's window, which run code that is not the app's.
     pub(crate) fn serve_own_lines(&self, lines: OwnLines) {
         let _ = self.own_lines.set(lines);
     }
@@ -1220,9 +1227,10 @@ impl Processes {
             workspace: instance.workspace.clone(),
             app: instance.app.clone(),
             alone: None,
-            session: instance
-                .apart
-                .then(|| uuid::Uuid::new_v4().simple().to_string()),
+            session: instance.apart.then(|| Apart {
+                named: uuid::Uuid::new_v4().simple().to_string(),
+                person: instance.person.clone(),
+            }),
             runtime: verified.runtime,
             app_runtime: verified.app_runtime,
         };
@@ -1713,15 +1721,21 @@ impl Processes {
         // it. One that cannot be released ends here, before anything is handed to it.
         #[cfg(target_os = "linux")]
         started.release()?;
-        // The app's own process, and only it, is handed its daemon line, over the link alone
-        // ([`OwnLines`]): recorded first, so the line answers it from its first call.
-        if key.own()
+        // The app's own process is handed its daemon line, over the link alone ([`OwnLines`]):
+        // recorded first, so the line answers it from its first call. A page session of another
+        // person is handed one that carries its web requests alone, made as that person's.
+        let viewer = match (&key.alone, &key.session) {
+            (None, None) => Some(None),
+            (None, Some(apart)) => Some(Some(apart.person.as_str())),
+            (Some(_), _) => None,
+        };
+        if let Some(viewer) = viewer
             && let Some(lines) = self.own_lines.get()
         {
-            let handed = lines(pid, &key.app, &key.workspace)
+            let handed = lines(pid, &key.app, &key.workspace, viewer)
                 .and_then(|line| ToProcess::Daemon { line }.send(socket));
             if let Err(error) = handed {
-                tracing::warn!(%error, workspace = %key.workspace, app = %key.app, "an app's own tilolang process has no daemon line: it keeps and reads back no secret of its own");
+                tracing::warn!(%error, workspace = %key.workspace, app = %key.app, "an app's tilolang process has no daemon line: it keeps no secret of its own and reaches no web");
             }
         }
         let (processes, followed, key) = (Arc::clone(self), Arc::clone(socket), key.clone());
@@ -2275,11 +2289,12 @@ fn runs_only_its_app(key: &HostKey, request: &InstanceRequest) {
     );
 }
 
-/// What makes the daemon line of the process `pid` the daemon started to run `app`'s own
-/// instances in `workspace`: the daemon's end served as that app's own connection, and the end the
+/// What makes the daemon line of the process `pid` the daemon started to run `app`'s instances in
+/// `workspace`: the daemon's end served as that app's own connection, or, for a page session of
+/// the person `viewer`, as a line that carries that session's web requests alone; and the end the
 /// process is handed (`daemon::own_lines`).
 pub(crate) type OwnLines =
-    Arc<dyn Fn(u32, &str, &str) -> std::io::Result<Descriptor> + Send + Sync>;
+    Arc<dyn Fn(u32, &str, &str, Option<&str>) -> std::io::Result<Descriptor> + Send + Sync>;
 
 /// What waits for a started host to end, and answers how it ended.
 type Wait = Box<dyn FnOnce() -> std::io::Result<std::process::ExitStatus> + Send>;
@@ -3060,15 +3075,19 @@ mod tests {
             }
         }
 
+        /// A daemon line a test device made: the app and workspace, the person at the page
+        /// session if any, and the daemon's end.
+        type MadeLine = (String, String, Option<String>, OwnedFd);
+
         /// A device whose launcher starts this test binary as each process, which says on a pipe what
         /// it was handed, and that runs `NOTES` alone: any other app does not verify.
         struct Device {
             dir: tempfile::TempDir,
             processes: Arc<Processes>,
             _launcher: tilo_test_env::StandIn,
-            /// Each daemon line the device made: the app and workspace it was made for, and the
-            /// daemon's end of it.
-            lines: Arc<Mutex<Vec<(String, String, OwnedFd)>>>,
+            /// Each daemon line the device made: the app and workspace it was made for, the
+            /// person at the page session it was made for if any, and the daemon's end of it.
+            lines: Arc<Mutex<Vec<MadeLine>>>,
             /// The device's app host's hosts, one a launch, where its daemon is the device's.
             hosts: Arc<Mutex<Vec<std::process::Child>>>,
             /// The pid of the host that started each launch, and the launch's own: what the
@@ -3169,14 +3188,18 @@ mod tests {
                 let lines = Arc::new(Mutex::new(Vec::new()));
                 processes.serve_own_lines({
                     let lines = Arc::clone(&lines);
-                    Arc::new(move |_pid, app: &str, workspace: &str| {
-                        let (ours, theirs) = runtime_portal::process_link::pair()?;
-                        lines
-                            .lock()
-                            .unwrap()
-                            .push((app.to_owned(), workspace.to_owned(), ours));
-                        Ok(theirs)
-                    })
+                    Arc::new(
+                        move |_pid, app: &str, workspace: &str, viewer: Option<&str>| {
+                            let (ours, theirs) = runtime_portal::process_link::pair()?;
+                            lines.lock().unwrap().push((
+                                app.to_owned(),
+                                workspace.to_owned(),
+                                viewer.map(str::to_owned),
+                                ours,
+                            ));
+                            Ok(theirs)
+                        },
+                    )
                 });
                 Self {
                     dir,
@@ -3373,10 +3396,11 @@ mod tests {
             // below waits on the process, and the record itself is not held for that.
             let ours = {
                 let mut lines = device.lines.lock().unwrap();
-                let [(app, workspace, ours)] = &mut lines[..] else {
+                let [(app, workspace, viewer, ours)] = &mut lines[..] else {
                     panic!("one line is made, for the one process");
                 };
                 assert_eq!((app.as_str(), workspace.as_str()), (NOTES, WORKSPACE));
+                assert_eq!(*viewer, None, "the app's own process's line is the app's");
                 let ours = ours.try_clone().unwrap();
                 drop(lines);
                 ours
@@ -3591,8 +3615,23 @@ mod tests {
                 owners.storage
             );
             assert!(
-                owners.daemon_line && !session.daemon_line,
-                "the app's own line reaches its own process alone, never another person's session"
+                owners.daemon_line && session.daemon_line,
+                "the app's own process and the session each hold a line"
+            );
+            assert_eq!(
+                device
+                    .lines
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .map(|(app, _, viewer, _)| (app.clone(), viewer.clone()))
+                    .collect::<Vec<_>>(),
+                [
+                    (NOTES.to_owned(), None),
+                    (NOTES.to_owned(), Some("b0".to_owned()))
+                ],
+                "the session's line is made for the person at it, never as the app's own: it \
+                 carries their web requests alone"
             );
             // Its page closes, as the process says once the session's window ended: the process
             // ends at once, never kept idle as the device's own are, and what it kept is gone.
@@ -4317,7 +4356,7 @@ mod tests {
         let made = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         processes.serve_own_lines({
             let made = Arc::clone(&made);
-            Arc::new(move |_pid, _app: &str, _workspace: &str| {
+            Arc::new(move |_pid, _app: &str, _workspace: &str, _: Option<&str>| {
                 made.fetch_add(1, Ordering::SeqCst);
                 let (_ours, theirs) = runtime_portal::process_link::pair()?;
                 Ok(theirs)

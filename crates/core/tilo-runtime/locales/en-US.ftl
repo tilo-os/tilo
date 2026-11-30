@@ -254,3 +254,5 @@ web-not-installed = { $app } is not installed on this computer, so it reaches no
 web-bad-address = { $app } asked for { $url }, which is no web address.
 web-unreachable = { $app } could not reach { $host }: { $reason }
 web-timed-out = { $host } did not answer { $app } within { $seconds } seconds.
+web-private-address = { $app } cannot reach { $host } from a shared page: a page reaches only the public internet.
+web-too-many-redirects = { $host } sent { $app } on through too many redirects.

@@ -271,15 +271,36 @@ pub enum ProxyError {
 pub struct LivePolicy {
     policy: std::sync::RwLock<EgressPolicy>,
     cut: tokio::sync::broadcast::Sender<()>,
+    destinations: Destinations,
+}
+
+/// Which addresses a proxy connects a permitted host to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Destinations {
+    /// Any the host resolves to, except this device's own unless the policy names the host
+    /// exactly: an app on this device reaches what its person granted it.
+    AsGranted,
+    /// Public internet addresses alone, whatever the policy names: never this device, its LAN,
+    /// a link-local or unique-local address. What a page's visitor reaches through the device,
+    /// who must never gain the device's place on its network. `test_loopback` lets a test's
+    /// own server on loopback count as public.
+    PublicOnly { test_loopback: bool },
 }
 
 impl LivePolicy {
     #[must_use]
     pub fn new(policy: EgressPolicy) -> Self {
+        Self::reaching(policy, Destinations::AsGranted)
+    }
+
+    /// `policy`, connecting a permitted host only to `destinations`.
+    #[must_use]
+    pub fn reaching(policy: EgressPolicy, destinations: Destinations) -> Self {
         let (cut, _) = tokio::sync::broadcast::channel(1);
         Self {
             policy: std::sync::RwLock::new(policy),
             cut,
+            destinations,
         }
     }
 
@@ -497,6 +518,14 @@ pub struct LoopbackProxy {
 impl LoopbackProxy {
     /// Bind a free port on `127.0.0.1` and serve `policy` on it until dropped.
     pub fn start(policy: EgressPolicy) -> Result<LoopbackProxy, ProxyError> {
+        Self::start_reaching(policy, Destinations::AsGranted)
+    }
+
+    /// [`Self::start`], connecting a permitted host only to `destinations`.
+    pub fn start_reaching(
+        policy: EgressPolicy,
+        destinations: Destinations,
+    ) -> Result<LoopbackProxy, ProxyError> {
         let bind_error = |source| ProxyError::Bind {
             path: PathBuf::from("127.0.0.1:0"),
             source,
@@ -509,8 +538,8 @@ impl LoopbackProxy {
             let _entered = runtime.enter();
             tokio::net::TcpListener::from_std(listener).map_err(bind_error)?
         };
-        tracing::info!(%addr, hosts = ?policy.describe(), "loopback egress proxy listening");
-        let policy = Arc::new(LivePolicy::new(policy));
+        tracing::info!(%addr, hosts = ?policy.describe(), ?destinations, "loopback egress proxy listening");
+        let policy = Arc::new(LivePolicy::reaching(policy, destinations));
         let (stats, stop) = serve_proxy(
             runtime,
             listener,
@@ -884,9 +913,11 @@ fn udp_reply(from: SocketAddr, data: &[u8]) -> Vec<u8> {
     frame
 }
 
-/// May a call send a datagram to `ip`? A public internet address, never this device or a private,
-/// link-local, multicast or documentation one. `test_loopback` is a test's own echo server.
-fn udp_reachable(ip: IpAddr, test_loopback: bool) -> bool {
+/// Is `ip` a public internet address: never this device or a private, link-local, unique-local,
+/// multicast or documentation one? What a call sends a datagram to, and all a page's visitor
+/// reaches ([`Destinations::PublicOnly`]). `test_loopback` is a test's own server.
+#[must_use]
+pub fn is_public(ip: IpAddr, test_loopback: bool) -> bool {
     let ip = canonical_ip(ip);
     if ip.is_loopback() {
         return test_loopback;
@@ -959,7 +990,7 @@ async fn resolve_udp(state: &Arc<CallsState>, name: &str, port: u16) -> Option<S
             return None;
         }
     };
-    let found = addrs.find(|addr| udp_reachable(addr.ip(), state.test_loopback));
+    let found = addrs.find(|addr| is_public(addr.ip(), state.test_loopback));
     if found.is_none() {
         state.deny("the name has no public address", name);
     }
@@ -1040,7 +1071,7 @@ async fn handle_udp(state: &Arc<CallsState>, frame: &[u8]) {
             target
         }
     };
-    if !udp_reachable(target.ip(), state.test_loopback) {
+    if !is_public(target.ip(), state.test_loopback) {
         state.deny("not a public address", &target.ip().to_string());
         return;
     }
@@ -1485,9 +1516,18 @@ async fn serve_connection<C: AsyncRead + AsyncWrite + Unpin>(
     let first = handshake.received.first().copied().unwrap_or_default();
     let upstream = match detect_protocol(first) {
         Protocol::Socks5 => {
-            open_socks5(&mut handshake, &policy, stats, calls.as_ref(), udp_bound).await?
+            open_socks5(
+                &mut handshake,
+                (&policy, live.destinations),
+                stats,
+                calls.as_ref(),
+                udp_bound,
+            )
+            .await?
         }
-        Protocol::HttpConnect => open_http(&mut handshake, &policy, stats).await?,
+        Protocol::HttpConnect => {
+            open_http(&mut handshake, (&policy, live.destinations), stats).await?
+        }
     };
     let Some(mut upstream) = upstream else {
         return Ok(());
@@ -1514,7 +1554,7 @@ async fn serve_connection<C: AsyncRead + AsyncWrite + Unpin>(
 
 async fn open_socks5<C: AsyncRead + AsyncWrite + Unpin>(
     handshake: &mut Handshake<'_, C>,
-    policy: &EgressPolicy,
+    (policy, destinations): (&EgressPolicy, Destinations),
     stats: &ProxyStats,
     calls: Option<&Arc<CallsState>>,
     udp_bound: SocketAddr,
@@ -1587,7 +1627,7 @@ async fn open_socks5<C: AsyncRead + AsyncWrite + Unpin>(
 
     // Resolution happens here, after the policy decision and per connection — never cached, never
     // pinned.
-    let upstream = match connect_upstream_async(&dest, policy).await {
+    let upstream = match connect_upstream_to(&dest, policy, destinations).await {
         Ok(s) => s,
         Err(e) => {
             stats.failed.fetch_add(1, Ordering::Relaxed);
@@ -1674,7 +1714,7 @@ fn split_host_port(authority: &str, default_port: u16) -> Option<(String, u16)> 
 
 async fn open_http<C: AsyncRead + AsyncWrite + Unpin>(
     handshake: &mut Handshake<'_, C>,
-    policy: &EgressPolicy,
+    (policy, destinations): (&EgressPolicy, Destinations),
     stats: &ProxyStats,
 ) -> io::Result<Option<tokio::net::TcpStream>> {
     const BAD_GATEWAY: &[u8] =
@@ -1702,7 +1742,7 @@ async fn open_http<C: AsyncRead + AsyncWrite + Unpin>(
         return Ok(None);
     }
 
-    let mut upstream = match connect_upstream_async(&req.dest, policy).await {
+    let mut upstream = match connect_upstream_to(&req.dest, policy, destinations).await {
         Ok(s) => s,
         Err(e) => {
             stats.failed.fetch_add(1, Ordering::Relaxed);
@@ -1759,8 +1799,25 @@ fn is_assigned_to_this_host(addr: IpAddr) -> bool {
 }
 
 /// Whether a resolved candidate address may be connected to: one that is this device is dropped unless
-/// the policy named the host exactly.
-fn admit_resolved(addr: SocketAddr, key: &str, policy: &EgressPolicy) -> io::Result<()> {
+/// the policy named the host exactly; for [`Destinations::PublicOnly`], any that is not public.
+fn admit_resolved(
+    addr: SocketAddr,
+    key: &str,
+    policy: &EgressPolicy,
+    destinations: Destinations,
+) -> io::Result<()> {
+    if let Destinations::PublicOnly { test_loopback } = destinations {
+        if is_public(addr.ip(), test_loopback) {
+            return Ok(());
+        }
+        tracing::warn!(
+            host = %key,
+            addr = %addr.ip(),
+            "egress DROPPED: the host resolves to an address off the public internet, which \
+             this connection never reaches"
+        );
+        return Err(io::Error::from_raw_os_error(libc::ENETUNREACH));
+    }
     if policy.permits_device_local(key) || !is_device_local(addr.ip()) {
         return Ok(());
     }
@@ -1785,6 +1842,15 @@ pub async fn connect_upstream_async(
     dest: &Destination,
     policy: &EgressPolicy,
 ) -> io::Result<tokio::net::TcpStream> {
+    connect_upstream_to(dest, policy, Destinations::AsGranted).await
+}
+
+/// [`connect_upstream_async`], to `destinations` alone.
+async fn connect_upstream_to(
+    dest: &Destination,
+    policy: &EgressPolicy,
+    destinations: Destinations,
+) -> io::Result<tokio::net::TcpStream> {
     let addrs: Vec<SocketAddr> = match dest {
         Destination::Domain(host, port) => tokio::net::lookup_host((host.as_str(), *port))
             .await?
@@ -1794,7 +1860,7 @@ pub async fn connect_upstream_async(
     let key = dest.host_key();
     let mut last = no_addresses();
     for addr in addrs {
-        if let Err(e) = admit_resolved(addr, &key, policy) {
+        if let Err(e) = admit_resolved(addr, &key, policy, destinations) {
             last = e;
             continue;
         }

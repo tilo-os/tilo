@@ -239,7 +239,7 @@ fn reachable_manifest(id: &str, mode: &str, hosts: &[&str]) -> String {
 /// person's grants, in place of the service that holds the governance, and whether the
 /// workspace lets an app keep its own records there.
 struct Granted {
-    caps: Vec<CapOverride>,
+    caps: std::sync::Mutex<Vec<CapOverride>>,
     /// Whether the workspace runs the app: [`Self::keeps_records`] says so of the one app these
     /// tests start.
     records: bool,
@@ -250,9 +250,14 @@ impl Granted {
     #[must_use]
     fn new(caps: Vec<CapOverride>) -> Self {
         Self {
-            caps,
+            caps: std::sync::Mutex::new(caps),
             records: true,
         }
+    }
+
+    /// The workspace's grants become `caps`, as a member's change to them does.
+    fn grant_only(&self, caps: Vec<CapOverride>) {
+        *self.caps.lock().unwrap() = caps;
     }
 
     /// The same grants in a workspace that runs no version of the app, or one whose members took
@@ -269,7 +274,7 @@ impl Granted {
 impl LaunchGrantsSource for Granted {
     fn launch_grants(&self, _workspace: &str) -> tilo_capabilities::LaunchGrants {
         tilo_capabilities::LaunchGrants {
-            sandbox: self.caps.clone(),
+            sandbox: self.caps.lock().unwrap().clone(),
         }
     }
 
@@ -1785,13 +1790,15 @@ fn saying_launcher(root: &Path, said: &Path) -> PathBuf {
 fn own_lines_made(apps: &Apps) -> Arc<std::sync::Mutex<Vec<(u32, String, String)>>> {
     let lines = Arc::new(std::sync::Mutex::new(Vec::new()));
     let made = Arc::clone(&lines);
-    apps.serve_own_lines(Arc::new(move |pid, app: &str, workspace: &str| {
-        made.lock()
-            .unwrap()
-            .push((pid, app.to_owned(), workspace.to_owned()));
-        let (_ours, theirs) = std::os::unix::net::UnixStream::pair()?;
-        Ok(theirs.into())
-    }));
+    apps.serve_own_lines(Arc::new(
+        move |pid, app: &str, workspace: &str, _: Option<&str>| {
+            made.lock()
+                .unwrap()
+                .push((pid, app.to_owned(), workspace.to_owned()));
+            let (_ours, theirs) = std::os::unix::net::UnixStream::pair()?;
+            Ok(theirs.into())
+        },
+    ));
     lines
 }
 

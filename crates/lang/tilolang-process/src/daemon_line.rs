@@ -4,7 +4,9 @@
 //! that started it hands it this line over the link (`ToProcess::Daemon`), and only when the
 //! process runs one app's own instances, never a task's host or a page's window. It is the one
 //! path from a tilolang app's process to the daemon, which serves it exactly as the connection of
-//! a sandboxed app it started: as that app, bound to this process. Its Rust host calls on it what
+//! a sandboxed app it started: as that app, bound to this process. A page session of another
+//! person is handed a line that carries its web requests alone, made as that person's, and every
+//! other call on it is refused. Its Rust host calls on it what
 //! a sandboxed app calls on its held connection for itself: keeping and reading back its own
 //! secrets, and the key the device holds for it. Nothing the app's tilolang code holds reaches
 //! it, and no answer of it reaches that code.
