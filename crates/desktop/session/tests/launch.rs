@@ -689,6 +689,9 @@ fn this_computer(home: &mut tilo_test_env::TestHome) -> (tempfile::TempDir, Stri
     let cert = tilo_device_identity::persist::read_owner_cert(&paths)
         .expect("this computer's certificate")
         .expect("the owner's certificate");
+    // The root is this device's, as the daemon's own root-making step makes one: the daemon this
+    // test starts founds the person's workspace here, as it would on the computer that made it.
+    tilo_runtime::device::services::root_made_here(cert.user_public_key);
     (root, hex::encode(cert.user_public_key))
 }
 

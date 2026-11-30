@@ -707,6 +707,18 @@ pub fn found_account_person(
     found_a_person_in(&account_identity_dir(uid)?, keys, name)
 }
 
+/// In a test: `person`'s root was made in this process, as [`found_account_person`] makes one, so
+/// the start of their services that follows founds their own workspace. A test that provisions an
+/// identity itself has made the root its device's, and the daemon the test then starts is that
+/// device; without this it holds no workspace of theirs, and every view of it reads as absent.
+///
+/// Kept for as long as the start that follows, as [`found_account_person`]'s mark is: a later
+/// start founds nothing from it.
+#[cfg(feature = "test-support")]
+pub fn root_made_here(person: [u8; 32]) {
+    ROOTS_MADE_HERE.lock_recover().push(person);
+}
+
 fn found_a_person_in(
     dir: &std::path::Path,
     keys: &tilo_device_identity::IdentityPaths,
