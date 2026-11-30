@@ -1280,11 +1280,9 @@ fn press_group_change(window: &Window, shown: &ViewInstance, label: &str) {
     press_confirmed(&window.host, shown, &person(ADA), "Button", label);
 }
 
-/// The private groups of a `WhatsApp` account: listed, opened with their members' roles and what
-/// was said, written to, and changed — an administrator removes someone else and adds a
-/// reviewed contact; anyone leaves.
-#[test]
-fn private_groups_are_listed_opened_written_to_and_changed() {
+/// A `WhatsApp` account keeping private groups, with Bo reviewed as a contact, its groups listed
+/// and Climbing open: two members, Ada an administrator, and one message said there.
+fn climbing_open() -> Window {
     let device = Device::serving();
     device.grouped.borrow_mut().push(WHATSAPP.to_owned());
     let window = Window::new(device);
@@ -1330,6 +1328,15 @@ fn private_groups_are_listed_opened_written_to_and_changed() {
         "done",
         json!({"group": "g1", "messages": [{"key": "x1", "text": "Saturday at ten?", "incoming": true, "at_ms": 0, "at": "2026-09-21T10:00:00Z", "delivery": "", "author": "cy@s.whatsapp.net"}]}),
     );
+    window
+}
+
+/// The private groups of a `WhatsApp` account: listed, opened with their members' roles and what
+/// was said, written to, and changed — an administrator removes someone else and adds a
+/// reviewed contact; anyone leaves.
+#[test]
+fn private_groups_are_listed_opened_written_to_and_changed() {
+    let window = climbing_open();
     let shown = window.window();
     assert_shows(&shown, "Administrator");
     assert_shows(&shown, "Member");
@@ -1382,6 +1389,55 @@ fn private_groups_are_listed_opened_written_to_and_changed() {
     );
     let (_, asked) = window.device.last("group_change");
     assert_eq!(asked["change"], "leave", "{asked}");
+}
+
+/// An open group's Refresh membership reads who is in it and what was said again, and shows what
+/// was said since; Close groups leaves the groups for the people and conversations.
+#[test]
+fn an_open_group_is_read_again_and_the_groups_close() {
+    let window = climbing_open();
+    let before = window.device.started("group_history").len();
+    press(&window.window(), "Button", "Refresh membership");
+    assert_eq!(
+        window.device.started("group_history").len(),
+        before + 1,
+        "the refresh asks for the group's messages again"
+    );
+    let (membership, asked) = window.device.last("group");
+    assert_eq!(
+        asked["group"], "g1",
+        "the open group is the one read: {asked}"
+    );
+    let (history, _) = window.device.last("group_history");
+    window.ends(
+        &membership,
+        "done",
+        json!({"service": "whatsapp", "account": WHATSAPP, "group": "g1", "title": "Climbing", "announcement": false,
+               "self_member": "me@s.whatsapp.net", "review": "review-2",
+               "members": [{"address": "me@s.whatsapp.net", "role": "admin"}, {"address": "cy@s.whatsapp.net", "role": "member"}]}),
+    );
+    window.ends(
+        &history,
+        "done",
+        json!({"group": "g1", "messages": [
+            {"key": "x1", "text": "Saturday at ten?", "incoming": true, "at_ms": 0, "at": "2026-09-21T10:00:00Z", "delivery": "", "author": "cy@s.whatsapp.net"},
+            {"key": "x2", "text": "Ten works.", "incoming": true, "at_ms": 1, "at": "2026-09-21T10:05:00Z", "delivery": "", "author": "cy@s.whatsapp.net"}]}),
+    );
+    assert_eq!(
+        shown_said(&window.window()),
+        ["Saturday at ten?", "Ten works."],
+        "what was said since shows under what was said before"
+    );
+
+    press(&window.window(), "Button", "Close groups");
+    let shown = window.window();
+    assert_hides(&shown, "WhatsApp groups for Ada's WhatsApp");
+    assert_hides(&shown, "Refresh membership");
+    let refused = window.refused("read_group_history", vec![window.root()]);
+    assert!(
+        refused.contains("Open the private groups first"),
+        "a closed group is read no more: {refused}"
+    );
 }
 
 /// Without the messaging service on this device the setup says why, and offers nothing that
