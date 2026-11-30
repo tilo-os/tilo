@@ -20,6 +20,7 @@
     reason = "test support: a package that does not build is the test's failure, and one builder describes a whole runtime bundle"
 )]
 
+use std::fmt::Write as _;
 use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -110,7 +111,6 @@ pub(crate) struct BuiltApp {
 /// One build of a set of apps: where it stands, and each app's package id with its signed
 /// `.tapp`, in the order they were built.
 struct Built {
-    dir: PathBuf,
     apps: Vec<BuiltApp>,
 }
 
@@ -222,7 +222,7 @@ fn built_dirs(apps: &[&str]) -> Arc<Built> {
             }
         })
         .collect();
-    let held = Arc::new(Built { dir, apps });
+    let held = Arc::new(Built { apps });
     cache
         .lock()
         .expect("the builds this process made")
@@ -855,10 +855,10 @@ fn build_runtimes(root: &Path) {
             },
         )
         .expect("the Tilo runtime");
-        let listed: String = libraries
-            .iter()
-            .map(|library| format!("{}\n", library.display()))
-            .collect();
+        let mut listed = String::new();
+        for library in &libraries {
+            writeln!(listed, "{}", library.display()).expect("writing a path into a string");
+        }
         std::fs::write(root.join(LIBRARIES), listed).expect("the libraries the runtime carries");
         std::fs::write(root.join(RUNTIMES_WHOLE), trusted.display().to_string())
             .expect("the mark of whole runtimes");
