@@ -3,7 +3,7 @@
 /// What the Quick Settings resource offers: the controls the panel shows.
 #[derive(Clone, Debug, PartialEq, tilo_resource::Effect)]
 #[effect(operation = "so.tilo.session.quick-settings")]
-pub enum LayoutAction {
+pub enum QuickSettingsAction {
     /// Show a control on the panel
     #[effect(kind = "outside")]
     #[effect(own_device, idempotent)]
@@ -60,7 +60,7 @@ pub struct QuickSettingsView {
 /// The panel's controls as a view of another language reads them (`device.quick_settings`).
 #[must_use]
 pub(crate) fn controls_surface() -> tilo_resource::surface::Surface {
-    tilo_resource::surface::reading_surface::<QuickSettingsView, LayoutAction>(
+    tilo_resource::surface::reading_surface::<QuickSettingsView, QuickSettingsAction>(
         "quick-settings",
         "Quick settings",
     )

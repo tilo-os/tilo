@@ -130,15 +130,15 @@ pub(crate) fn open_settings(shared: &Shared, link: &str) {
 pub const QUICK_SETTINGS: &str = "session:quick-settings";
 /// The panel's layout as the session publishes it: which controls it shows and in what order.
 #[derive(tilo_resource::Row)]
-#[row(kind = "session.quick-settings", label = "Quick settings", effects = LayoutAction)]
+#[row(kind = "session.quick-settings", label = "Quick settings", effects = QuickSettingsAction)]
 pub(crate) struct QuickSettings;
 
-pub(crate) use tilo_device_surfaces::quick_settings::{LayoutAction, QuickSettingsView};
+pub(crate) use tilo_device_surfaces::quick_settings::{QuickSettingsAction, QuickSettingsView};
 
 /// The Quick Settings resource: which controls the panel shows, read by the panel and by anyone else
 /// who asks.
 fn quick_settings_resource() -> tilo_actions::ResourceSpec {
-    tilo_service::offer::<LayoutAction>(
+    tilo_service::offer::<QuickSettingsAction>(
         tilo_resource::LiveRow::typed::<QuickSettings>(
             QUICK_SETTINGS,
             crate::i18n::t("session-quick-settings"),
@@ -273,15 +273,15 @@ impl QuickSettingsService {
     }
 
     /// Carry `action` out on the person's controls, and keep it: whether they changed.
-    fn carry(&mut self, action: &LayoutAction) -> Result<bool, tilo_actions::ApiError> {
+    fn carry(&mut self, action: &QuickSettingsAction) -> Result<bool, tilo_actions::ApiError> {
         let mut config = self.shown.borrow().clone();
         let changed = match action {
-            LayoutAction::ShowControl { control } => show_control(&mut config, control),
-            LayoutAction::HideControl { control } => hide_control(&mut config, control),
-            LayoutAction::MoveControl { control, before } => {
+            QuickSettingsAction::ShowControl { control } => show_control(&mut config, control),
+            QuickSettingsAction::HideControl { control } => hide_control(&mut config, control),
+            QuickSettingsAction::MoveControl { control, before } => {
                 move_control(&mut config, control, before.as_deref())
             }
-            LayoutAction::ResetControls => reset_controls(&mut config),
+            QuickSettingsAction::ResetControls => reset_controls(&mut config),
         };
         if !changed {
             return Ok(false);
@@ -323,8 +323,12 @@ impl tilo_service::Service for QuickSettingsService {
         action: &str,
         arguments: &serde_json::Map<String, serde_json::Value>,
     ) -> Result<tilo_service::Started, tilo_actions::ApiError> {
-        let action =
-            tilo_service::decode::<LayoutAction>(&self.resources(), resource, action, arguments)?;
+        let action = tilo_service::decode::<QuickSettingsAction>(
+            &self.resources(),
+            resource,
+            action,
+            arguments,
+        )?;
         self.carry(&action)?;
         Ok(tilo_service::Started::Done(
             tilo_actions::ActionOutput::default(),

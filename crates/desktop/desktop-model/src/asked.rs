@@ -2,7 +2,7 @@
 //! until a device that holds the layout puts it there.
 //!
 //! Nothing waits for a window: an action does its work, and the view it attaches is asked for
-//! here. A device that holds the layout places it at once ([`crate::place`]); one that does not
+//! here. A device that holds the layout places it at once (`tilo_layout`); one that does not
 //! (the device serving the workspace, before the person's page has shown it the layout) writes the
 //! ask into the layout's document instead, and the person's page places every view asked of their
 //! layout when it holds it: at once, or when it next comes up. Each ask is its own root entry
@@ -13,8 +13,6 @@ use automerge::transaction::Transactable;
 use automerge::{AutoCommit, ObjType, ROOT, ReadDoc, ScalarValue, Value};
 
 use crate::ownership::OpenedBy;
-use crate::place::{NotPlaced, Opener, View, place_view};
-use tilo_automerge::ApplyIncoming as _;
 
 /// The prefix of a root key that holds an asked view.
 const ASKED: &str = "asked:";
@@ -112,134 +110,4 @@ pub fn asked(doc: &AutoCommit) -> Vec<(String, AskedView)> {
             ))
         })
         .collect()
-}
-
-/// Put every view asked for `person` on the layout `doc` holds, and take each ask out once its
-/// window is there (or a window shows its document already). An ask is left for later while `doc`
-/// holds no layout to place it on. Says whether `doc` changed.
-///
-/// # Errors
-///
-/// Why a view could not be placed on the layout `doc` holds, other than its holding none yet.
-pub fn place_asked(doc: &mut AutoCommit, person: &str, time: i64) -> Result<bool, NotPlaced> {
-    let mut changed = false;
-    for (id, view) in asked(doc) {
-        if view.person != person {
-            continue;
-        }
-        let placed = place_view(
-            doc,
-            &Opener {
-                person: &view.person,
-                opened_by: view.opened_by.clone(),
-            },
-            &View {
-                app_id: &view.app_id,
-                title: &view.title,
-                document: &view.document,
-                beside: None,
-            },
-            time,
-        );
-        match placed {
-            Ok(Some(change)) => {
-                doc.load_incoming(&change)
-                    .map_err(|error| NotPlaced::Unwritten(error.to_string()))?;
-            }
-            Ok(None) => {}
-            Err(NotPlaced::NoLayout) => continue,
-            Err(other) => return Err(other),
-        }
-        doc.delete(ROOT, format!("{ASKED}{id}").as_str())
-            .map_err(|error| NotPlaced::Unwritten(error.to_string()))?;
-        changed = true;
-    }
-    Ok(changed)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// When the tests' changes are made.
-    const AT: i64 = 1_763_000_000;
-    use crate::ownership::SharedDesktop;
-    use crate::{Layout, Strip, StripId, Workspace, WorkspaceId, shared_resource};
-
-    fn layout() -> AutoCommit {
-        let mut workspace = Workspace::new(WorkspaceId::from_u128(1), "Workspace");
-        workspace.strips = vec![Strip::new(StripId(10), "Main")];
-        let desktop = SharedDesktop {
-            tree: Layout {
-                workspaces: vec![workspace],
-                ..Layout::default()
-            },
-            ..SharedDesktop::default()
-        };
-        let mut doc = AutoCommit::new();
-        shared_resource::write(&mut doc, &desktop).unwrap();
-        doc.commit();
-        doc
-    }
-
-    fn notes(person: &str) -> AskedView {
-        AskedView {
-            app_id: "so.tilo.notes".into(),
-            title: "Notes".into(),
-            document: String::new(),
-            person: person.into(),
-            opened_by: Some(OpenedBy {
-                run: "agent-session:1".into(),
-                agent: tilo_member_types::MemberId::agent("claude-code-0a1b2c3d4e", "ada"),
-                label: "Claude Code".into(),
-                title: String::new(),
-            }),
-        }
-    }
-
-    /// A device without the layout asks in a document of its own; the person's page, holding the
-    /// layout, takes the ask in and puts the window there, named as the agent session's, and the
-    /// ask is gone.
-    #[test]
-    fn an_ask_from_a_device_without_the_layout_is_placed_by_the_page_that_holds_it() {
-        let mut asking = AutoCommit::new();
-        ask(&mut asking, "notes", &notes("ada")).unwrap();
-        asking.commit();
-        let mut page = layout();
-        page.merge_incoming(&mut asking).unwrap();
-        assert_eq!(asked(&page).len(), 1);
-        assert!(place_asked(&mut page, "ada", AT).unwrap());
-        page.commit();
-        let desktop = shared_resource::read(&page, None).unwrap();
-        let [(tab, shown)] = desktop.records.as_slice() else {
-            panic!("one window: {desktop:?}");
-        };
-        assert_eq!(shown, "");
-        assert_eq!(
-            desktop
-                .opened_by
-                .get(tab)
-                .map(|session| session.label.as_str()),
-            Some("Claude Code")
-        );
-        assert!(asked(&page).is_empty(), "the ask is taken out once placed");
-        assert!(
-            !place_asked(&mut page, "ada", AT).unwrap(),
-            "nothing left to place"
-        );
-    }
-
-    /// Someone else's page leaves the ask for the person's own; a device with no layout yet keeps
-    /// it for when it has one.
-    #[test]
-    fn an_ask_waits_for_its_persons_layout() {
-        let mut page = layout();
-        ask(&mut page, "notes", &notes("ada")).unwrap();
-        assert!(!place_asked(&mut page, "bo", AT).unwrap());
-        assert_eq!(asked(&page).len(), 1, "Bo's page leaves Ada's ask");
-        let mut bare = AutoCommit::new();
-        ask(&mut bare, "notes", &notes("ada")).unwrap();
-        assert!(!place_asked(&mut bare, "ada", AT).unwrap());
-        assert_eq!(asked(&bare).len(), 1, "kept until a layout is there");
-    }
 }

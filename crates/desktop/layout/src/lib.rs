@@ -6,6 +6,7 @@
 //! document then holds settles it. Both go through [`apply`], so the two never disagree on what an
 //! action does.
 
+mod asked;
 mod document;
 mod tree;
 mod window;
@@ -13,6 +14,7 @@ mod window;
 #[cfg(test)]
 mod tests;
 
+pub use asked::place_asked;
 pub use document::{NotApplied, Written, apply_to_document};
 pub use tree::{clamp_coord, clamp_side, locate};
 
