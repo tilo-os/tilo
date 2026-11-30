@@ -136,7 +136,9 @@
         {
           "must": {
             "see": [
-              "PdfWalk"
+              {
+                "prefix": "PdfWalk"
+              }
             ],
             "within": 30
           }

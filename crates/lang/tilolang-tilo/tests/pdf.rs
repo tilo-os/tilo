@@ -136,7 +136,6 @@ mod cases {
     /// fields have not arrived yet: the engine says the page is not there, and draws it once it
     /// is asked again.
     struct LatePage(Cell<bool>);
-
     impl PdfHost for LatePage {
         fn pages(&self, bytes: &[u8]) -> Result<String, String> {
             Engine.pages(bytes)
@@ -663,7 +662,7 @@ mod cases {
         fn e2e_pdf_3;
 
         phase a_page_that_could_not_be_drawn_is_drawn_once_its_record_arrives;
-        // A window can read a page record before its fields arrived (one instance writes the
+        // A window can read a page record before its fields arrived (one device writes the
         // page, another shows it): the first look says why, and the look after the record is
         // whole draws the page and takes the reason away.
         {

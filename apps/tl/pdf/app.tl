@@ -473,13 +473,13 @@ fn add_run(runs: Runs, word: Text, x1: Float, y1: Float, x2: Float, y2: Float, p
 /// Draws one page as a picture at `width` pixels, kept so a person looking at it again, or
 /// another member of the workspace, does not wait for the engine.
 action show_page(d: Document, p: Page, width: Int) (icon: .image, label: "Draw a page") {
-    let wanted = width.clamp(64, 2048)
     // A page whose record is not read yet names no page of the file. The trigger draws it on a
     // later pass once it does, rather than asking the engine for page 0 and reading the whole
     // document as one that cannot open.
     if p.source_page < 1 {
         return
     }
+    let wanted = width.clamp(64, 2048)
     if d.pictures.any(x -> x.page == p and x.width == wanted) {
         // A picture at this width already says the page draws: why an earlier look failed
         // no longer stands.
@@ -496,8 +496,8 @@ action show_page(d: Document, p: Page, width: Int) (icon: .image, label: "Draw a
             } else {
                 d.pictures.insert(Picture(page: p, width: wanted, url: file.url))
             }
-            // The page drew, so a page whose record arrived after a failed look now shows: the
-            // invariant that every view of a resource shows its change.
+            // The page drew: a page whose record arrived after an earlier look failed shows
+            // now, in this view and every other.
             if d.trouble != "" {
                 d.trouble = ""
             }
