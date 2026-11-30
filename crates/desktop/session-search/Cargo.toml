@@ -1,6 +1,6 @@
 [package]
 name = "tilo-session-search"
-description = "The session's part in the desktop's search: what a host lists as apps, indexes and answers questions with, and the sources only a session has."
+description = "The session's part in the desktop's search: what a host lists as apps and answers questions with, and the sources only a session has."
 version = "0.1.0"
 edition = "2024"
 publish.workspace = true

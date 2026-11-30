@@ -133,13 +133,13 @@ impl DeviceLayouts {
     }
 
     /// The person this device is.
-    fn device_person(&self) -> String {
+    pub(crate) fn device_person(&self) -> String {
         hex::encode(self.workspaces.device_cert().user_public_key)
     }
 
     /// The person `caller` is, as a layout names whose a window is: the person who called, or the
     /// person an agent acts for. A caller acting for nobody acts as this device's person.
-    fn person_of(&self, caller: &Caller) -> String {
+    pub(crate) fn person_of(&self, caller: &Caller) -> String {
         let acting = caller.acting();
         acting
             .person_id()

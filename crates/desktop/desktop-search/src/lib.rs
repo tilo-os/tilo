@@ -13,8 +13,9 @@
 //! - [`answers`]: what a query that is not a name answers: a sum, a unit
 //!   conversion, an address, the web searches it can be.
 //! - [`indexed`]: what apps hold, as the device's search index answers it.
-//! - `files_index` (feature `indexes`): the session's on-disk index of the
-//!   person's files.
+//! - `files_index` and `home_files` (feature `indexes`): the person's home
+//!   folder by name and by content, which the session keeps and answers the
+//!   device's search with.
 //! - [`availability`]: what the manifest registry knows of each app: where
 //!   it runs, its category and the words people know it by.
 //! - [`usage`] and [`preferences`]: what the person chose before, and the
@@ -30,6 +31,8 @@ pub mod answers;
 pub mod availability;
 #[cfg(feature = "indexes")]
 pub mod files_index;
+#[cfg(feature = "indexes")]
+pub mod home_files;
 pub mod i18n;
 pub mod indexed;
 pub mod model;

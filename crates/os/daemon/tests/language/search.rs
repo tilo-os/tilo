@@ -412,3 +412,181 @@ fn a_conversation_sealed_to_its_people_is_found_by_them_alone() {
         );
     });
 }
+
+/// With no desktop session serving this computer, the daemon's `find` still answers at once with
+/// what it holds itself (Settings' pages, the installed apps), and nothing of the person's home
+/// folder: only the session reads that, and the daemon does not wait for one to come.
+#[test]
+fn with_no_session_find_answers_everything_else_at_once_and_no_home_files() {
+    use tilo_workspace_records::search::{
+        FOUND_APP, FOUND_HOME_FILE, FOUND_HOME_FOLDER, FOUND_SETTINGS,
+    };
+    host::run_with(&["notes"], |host| async move {
+        let (palette, caller) = (palette(&host), host.caller());
+        let asks = [("bluetooth", FOUND_SETTINGS), ("notes", FOUND_APP)];
+        // The first ask builds what the daemon answers from (its index's first generation,
+        // Settings' pages); a wait for a session would be paid on every ask, so the second is
+        // timed.
+        for (needle, _) in asks {
+            looked(&palette, &caller, needle).await;
+        }
+        for (needle, kind) in asks {
+            let asked = std::time::Instant::now();
+            let found = looked(&palette, &caller, needle).await;
+            let took = asked.elapsed();
+            assert!(
+                found.iter().any(|found| found.kind == kind),
+                "{needle:?} finds a {kind} row: {found:?}"
+            );
+            assert!(
+                !found
+                    .iter()
+                    .any(|found| found.kind == FOUND_HOME_FILE || found.kind == FOUND_HOME_FOLDER),
+                "no session, no home files: {found:?}"
+            );
+            assert!(
+                took < Duration::from_secs(1),
+                "{needle:?} is answered without waiting for a session: {took:?}"
+            );
+        }
+    });
+}
+
+/// A desktop session serving this computer's seat answers for the person's home folder: the
+/// daemon's `find` asks it with the grant the caller holds, decided at the device's home setting
+/// by the one policy decision, and leaves it to the session to keep to that grant. The device's
+/// own person reaches the whole home folder and finds a home file by its name, and so does an
+/// agent acting for them, as it reaches the rest of their device's settings; for a key the
+/// workspace does not know, the home folder is not asked and nothing of it is found.
+#[test]
+fn the_home_folder_is_asked_with_the_callers_grant_and_a_caller_without_one_finds_none_of_it() {
+    use std::sync::Arc;
+    use tilo_actions::remote::{CataloguePage, InvokeArgument, TestProvider};
+    use tilo_workspace_records::search::{FOUND_HOME_FILE, HomeFind, HomeGrant};
+
+    const PLAN: &str = "zephyr-plan.txt";
+    host::run_with(&["notes"], |host| async move {
+        // The session's part, as `home_files#find` answers it: the plan, where the grant reaches
+        // the folder it is in.
+        let seat = Arc::new(
+            TestProvider::new()
+                .with_catalogue(|_, query| {
+                    Ok(CataloguePage::from_rows("1".into(), Vec::new(), &query))
+                })
+                .completing(|request| {
+                    // The daemon asks the seat for more than the home folder (its settings, its
+                    // screens): this stands in for the session's home folder alone.
+                    if request.target.address.resource != tilo_app_host::seat::calls::HOME_FILES {
+                        return tilo_actions::ActionOutput::default();
+                    }
+                    let InvokeArgument::Json(arguments) = &request.argument else {
+                        panic!("the home folder is asked with a JSON object: {request:?}");
+                    };
+                    let find: HomeFind =
+                        serde_json::from_value(serde_json::Value::Object(arguments.clone()))
+                            .expect("the daemon asks with a home find");
+                    let found = (find.needle.contains("zephyr")
+                        && find.grant.reaches(std::path::Path::new("Documents")))
+                    .then(|| Found {
+                        resource: format!("file:///home/person/Documents/{PLAN}"),
+                        kind: FOUND_HOME_FILE.to_owned(),
+                        label: PLAN.to_owned(),
+                        subtitle: Some("Documents".to_owned()),
+                        rank: Some(100),
+                        ..Found::default()
+                    });
+                    tilo_actions::ActionOutput {
+                        value: Some(json!(found.into_iter().collect::<Vec<_>>())),
+                        ..tilo_actions::ActionOutput::default()
+                    }
+                }),
+        );
+        let link = host.daemon().shell_link().unwrap();
+        link.set_nonblocking(true).unwrap();
+        let shell = ShellClient::open(tokio::net::UnixStream::from_std(link).unwrap()).0;
+        let page = CataloguePage::from_rows("1".into(), Vec::new(), &CatalogueQuery::default());
+        let _served = shell
+            .provide(
+                tilo_app_host::seat::PROVIDER,
+                &page,
+                Arc::clone(&seat) as _,
+                tilo_action_calls::serve,
+            )
+            .await
+            .expect("the seat is served over the shell's link");
+        let asked = |seat: &TestProvider| -> Vec<HomeFind> {
+            seat.asked()
+                .into_iter()
+                .filter(|request| {
+                    request.target.address.resource == tilo_app_host::seat::calls::HOME_FILES
+                })
+                .filter_map(|request| match request.argument {
+                    InvokeArgument::Json(arguments) => {
+                        serde_json::from_value(serde_json::Value::Object(arguments)).ok()
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // The person finds the plan by its name, the session asked with the whole home folder:
+        // their palette asks over the same link that serves the seat, as their session's does.
+        let palette = DaemonSearch(DaemonShell::new(
+            Ok(shell.clone()),
+            tokio::runtime::Handle::current(),
+        ));
+        let found = tilo_test_env::within("the person's home file is found", async {
+            loop {
+                let found = looked(&palette, &host.caller(), "zephyr").await;
+                if found.iter().any(|found| found.label == PLAN) {
+                    return found;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await;
+        let plan = found.iter().find(|found| found.label == PLAN).unwrap();
+        assert_eq!(plan.kind, FOUND_HOME_FILE, "{plan:?}");
+        let grants: Vec<HomeGrant> = asked(&seat).into_iter().map(|find| find.grant).collect();
+        assert!(
+            !grants.is_empty() && grants.iter().all(|grant| *grant == HomeGrant::whole()),
+            "the person's find asks with the whole home folder: {grants:?}"
+        );
+
+        // An agent acting for the person reaches their device's settings, the home folder's
+        // among them, as the person does.
+        let agent = host.agent();
+        let (said, failed) =
+            host::said(&agent.tool("tilo_find", &json!({"query": "zephyr"})).await);
+        assert!(
+            !failed && said.contains(PLAN),
+            "an agent acting for the person finds their home file: {said}"
+        );
+
+        let before = asked(&seat).len();
+
+        // A key the workspace does not know asks the same search over the device link.
+        let visitor = host.visitor(host.workspace()).await;
+        let seen = match visitor
+            .send(request(&SearchAction::Find {
+                needle: "zephyr".to_owned(),
+                within: None,
+            }))
+            .await
+        {
+            Ok(tilo_actions::InvocationUpdate::Succeeded { output, .. }) => {
+                found_in(&output).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        assert!(
+            !seen.iter().any(|found| found.label == PLAN),
+            "a key the workspace does not know finds nothing of the home folder: {seen:?}"
+        );
+        assert_eq!(
+            asked(&seat).len(),
+            before,
+            "the home folder is not asked for a key the workspace does not know"
+        );
+    });
+}

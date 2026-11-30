@@ -20313,6 +20313,7 @@ dependencies = [
  "tilo-crypto",
  "tilo-delivery-protocol",
  "tilo-desktop-model",
+ "tilo-desktop-search",
  "tilo-device-identity",
  "tilo-dialogs",
  "tilo-endpoint-reachability",

@@ -67,10 +67,12 @@ pub(crate) struct SeatParts {
     /// sessions it serves: whom the daemon's broker admits as an agent, and whether a turn's
     /// session goes.
     pub agents: Option<SeatAgents>,
-    /// What the session's loop answers a connection: the desktop's one search, which the palette
-    /// and text typed on the canvas run (what a program of the person's that this session handed
-    /// over finds), and a level of the services' records, which their listing reads.
+    /// What the session's loop answers a connection: a level of the services' records, which
+    /// their listing reads.
     pub services: Option<Arc<crate::session_services::SessionServices>>,
+    /// The person's home folder, which the device's search asks this session for: only the
+    /// person's session reads it.
+    pub home: Option<tilo_desktop_search::home_files::HomeFiles>,
 }
 
 /// What [`SeatParts::agents`] holds.
@@ -398,6 +400,7 @@ impl SeatProvider {
                 Box::pin(std::future::ready(changed))
             }
             (calls::PUBLISHED, call) => self.published(call, &arguments),
+            (calls::HOME_FILES, calls::FIND) => self.home_files(arguments),
             (calls::WORKSPACE_NODES, calls::ASK) => {
                 let Some(nodes) = parts.workspace_nodes.clone() else {
                     return unserved("workspaces' nodes");
@@ -648,9 +651,6 @@ impl SeatProvider {
 
     /// A call of what the session's services publish.
     fn published(&self, call: &str, arguments: &Value) -> Answer {
-        if call == calls::FIND {
-            return self.find(arguments);
-        }
         if call == calls::LEVEL {
             return self.level(arguments);
         }
@@ -750,28 +750,29 @@ impl SeatProvider {
 }
 
 impl SeatProvider {
-    /// What the desktop's one search finds for the `needle` the call names, in the `workspace` it
-    /// names or every one the person sees: answered on the loop's pass, as the palette's search.
-    fn find(&self, arguments: &Value) -> Answer {
-        let Some(search) = self.parts.services.clone() else {
+    /// What the person's home folder holds that the call's words find, within what the asking
+    /// caller's grant reaches, as the device's search asks it: read on a thread of its own, since
+    /// the content index reads the disk.
+    fn home_files(&self, arguments: Value) -> Answer {
+        let Some(home) = self.parts.home.clone() else {
             return Box::pin(std::future::ready(Err(
-                "this session runs no search".to_owned()
+                "this session keeps no home folder".to_owned()
             )));
         };
-        let Some(needle) = arguments["needle"].as_str().map(str::to_owned) else {
-            return Box::pin(std::future::ready(Err(
-                "the search names nothing to find".to_owned()
-            )));
+        let find: tilo_workspace_records::search::HomeFind = match serde_json::from_value(arguments)
+        {
+            Ok(find) => find,
+            Err(error) => {
+                return Box::pin(std::future::ready(Err(format!(
+                    "the search of the home folder does not read: {error}"
+                ))));
+            }
         };
-        let workspace = arguments["workspace"].as_str().map(str::to_owned);
-        let (done, found) = tilo_actions::remote::pending();
-        search.find(needle, workspace, done);
         Box::pin(async move {
-            answered(
-                found
-                    .await
-                    .ok_or("the session ended before its search answered")?,
-            )
+            let found = tokio::task::spawn_blocking(move || home.find(&find))
+                .await
+                .map_err(|error| error.to_string())?;
+            answered(found)
         })
     }
 }
@@ -889,6 +890,7 @@ mod tests {
             file_clipboard: None,
             agents: None,
             services: None,
+            home: None,
         }
     }
 

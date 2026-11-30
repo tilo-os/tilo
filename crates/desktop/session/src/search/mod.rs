@@ -3,8 +3,8 @@
 //! address. A native desktop and the page both host this one role.
 //! The shell lists the windows, the people and its own commands. The search adds what a
 //! session offers beyond the shell: Settings' pages, the apps this host lists and the machine's own
-//! (with the person's switch), the store's catalogue, what apps hold (the content index), the
-//! person's files, where their windows were, the actions open apps publish through the action host
+//! (with the person's switch), the store's catalogue, what apps hold and the person's home files
+//! (the device's one index, which its daemon answers), where their windows were, the actions open apps publish through the action host
 //! and the jobs it runs, and the session's own published actions. A chosen row the session carries
 //! out: its own action through its own published surface, an app's through the action host by
 //! address (the app started first when it is closed), an app's start, an address.
@@ -22,7 +22,6 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use tilo_session_search::apps::{Apps, Reading};
-use tilo_session_search::indexes::Indexes;
 
 /// What the session publishes that search reads, fed every pass.
 #[cfg(target_os = "linux")]
@@ -30,7 +29,7 @@ mod host;
 
 use tilo_action_services::downloaded_apps as downloaded_wire;
 use tilo_actions::ApiError;
-use tilo_actions::remote::{ActionCallError, Caller, RemoteActionTarget, application_open_target};
+use tilo_actions::remote::{Caller, RemoteActionTarget, application_open_target};
 use tilo_desktop_search::preferences;
 use tilo_desktop_search::providers::PublishedActions;
 use tilo_desktop_search::providers::downloaded::Downloaded;
@@ -46,7 +45,7 @@ use tilo_desktop_search::{
     DESKTOP_APP, Held, InvokeTarget, LaunchPlace, SearchPreferences, Source, Target, Usage,
 };
 use tilo_session_core::desktop::state::{SearchHost, SearchHostFeed};
-use tilo_workspace_records::search::{Answers, Found};
+use tilo_workspace_records::search::Answers;
 use ui::search::Scope;
 
 /// The action host as the session's search reaches it: what open apps publish and run, and running
@@ -195,9 +194,12 @@ pub trait AppActions {
 /// What the session's search reaches beyond the desktop.
 #[derive(Default)]
 pub struct SearchOptions {
-    /// What the person's files say, as this host indexes them; `None` where the host keeps no
-    /// index.
-    pub indexes: Option<Arc<dyn Indexes>>,
+    /// The person's home folder, by name and by content, kept in their own cache: what this
+    /// session answers the device's search with when it asks for the files a caller's grant
+    /// reaches. Only the person's session reads their home folder; the device's daemon runs kept
+    /// out of it. `None` where the host has none.
+    #[cfg(target_os = "linux")]
+    pub home: Option<tilo_desktop_search::home_files::HomeFiles>,
     /// The device's search index of what apps hold, as the device's daemon answers it; `None`
     /// where this host reaches none.
     pub index: Option<Arc<dyn Answers>>,
@@ -229,7 +231,6 @@ struct Kept {
     /// The reading of the host's apps the sources below were built from.
     reading: Option<Arc<dyn Reading>>,
     host_apps: Option<Held>,
-    files: Option<Held>,
     /// Settings' pages, the store's catalogue and what the installed apps offer while closed, for
     /// the workspace they were built for.
     workspace: Option<ForWorkspace>,
@@ -378,32 +379,13 @@ impl PendingFind {
     }
 }
 
-/// Who a find was asked for, and so what its hits become when they are in.
-pub(crate) enum FindAnswer {
-    /// A API's find: the resources the hits name, as a caller who addresses them reads them,
-    /// under what a place can show ([`found_all`]).
-    Api {
-        done: FoundSearch,
-        /// What a place can show, read at the ask where the layout is: `'static` by holding
-        /// the catalogue itself, not a borrow of it.
-        shows: Rc<dyn Fn(&str) -> bool>,
-    },
-    /// Text typed on the canvas: the hits in the ranking's order, which the layout places
-    /// through its own catalogue (never a second reading of what a place can show).
-    Canvas(tilo_session_core::layout::FindDone),
-}
+/// Where text typed on the canvas hears what the search found: the hits in the ranking's order,
+/// which the layout places through its own catalogue, leading with the hit it places.
+type FindAnswer = tilo_session_core::layout::FindDone;
 
-/// Answer `answer` with the hits a search has: an API's find as the resources they name, the
-/// canvas's as the hits themselves. `needle` is what was typed, which [`found_all`] ranks the
-/// lead by.
-fn finish(answer: FindAnswer, needle: &str, hits: &[tilo_desktop_search::Hit]) {
-    match answer {
-        FindAnswer::Api { done, shows } => {
-            let shows = &*shows;
-            done.complete(found_all(needle, hits.to_vec(), shows));
-        }
-        FindAnswer::Canvas(done) => done(hits.to_vec()),
-    }
+/// Answer `answer` with the hits a search has.
+fn finish(answer: FindAnswer, hits: &[tilo_desktop_search::Hit]) {
+    answer(hits.to_vec());
 }
 
 /// What an app is called here, as the host's own lists name it: the answer a row says an app by.
@@ -443,7 +425,8 @@ impl SessionSearch {
         models: Option<Arc<dyn tilo_session_search::Models>>,
     ) -> Self {
         let SearchOptions {
-            indexes,
+            #[cfg(target_os = "linux")]
+                home: _,
             index,
             preferences,
             places,
@@ -454,7 +437,6 @@ impl SessionSearch {
             references,
         } = options;
         let reading = lists.as_ref().map(|lists| lists.reading());
-        let indexed = indexes.as_ref().map(|indexes| indexes.of(person));
         // Rows about what an app holds say who wrote them: the person at this session.
         let content = index.map(|index| {
             let wake = wake.clone().unwrap_or_else(|| Arc::new(|| {}));
@@ -471,7 +453,6 @@ impl SessionSearch {
                 .as_ref()
                 .and_then(|read| read.host_apps(&preferences)),
             reading,
-            files: indexed.as_ref().and_then(|index| index.files()),
             workspace: None,
         };
         // The sources of an API's `find` answer on their own threads, and the wake asks the loop
@@ -761,14 +742,15 @@ impl SessionSearch {
             )));
         }
         // What apps hold, asked from the workspace in front: a record another keeps is also
-        // offered to bring here.
+        // offered to bring here. The same answer holds the person's home files, listed apart.
+        let content = self.content.as_ref().map(|content| content.here(workspace));
         sources.extend(
-            self.content
+            content
                 .as_ref()
-                .map(|content| Held::from(Arc::new(content.here(workspace)))),
+                .map(|here| Held::from(Arc::new(here.home_files()))),
         );
+        sources.extend(content.map(|here| Held::from(Arc::new(here))));
         sources.extend(self.device_source(workspace, self.device_rows.borrow().clone()));
-        sources.extend(kept.files.clone());
         sources.extend(self.workspace_files.clone());
         sources.extend(self.host_search.clone());
         #[cfg(target_os = "linux")]
@@ -868,8 +850,8 @@ impl SessionSearch {
     /// conversation's "Move to inbox").
     ///
     /// Test code only: a session's own caller must never wait for a source on the loop it draws
-    /// from, so the production build has no such entry at all, and its finds ask with
-    /// [`Self::find_soon`] and take the answer on a later pass. The one waiting search left is
+    /// from, so the production build has no such entry at all, and the canvas asks with
+    /// [`Self::place_soon`] and takes the answer on a later pass. The one waiting search left is
     /// `tilo_desktop_search::search`'s, which a test drives on its own thread.
     #[cfg(test)]
     #[must_use]
@@ -919,26 +901,6 @@ impl SessionSearch {
         groups.into_iter().flat_map(|group| group.results).collect()
     }
 
-    /// What [`Self::find_in`] answers, asked by the session's own API on the loop's thread: the
-    /// sources are handed to their workers and the search stays pending (`shows` names what a
-    /// place can show, read here where the layout is), and `done` hears what it found on a
-    /// later pass ([`Self::poll_finds`]), as its answers land.
-    ///
-    /// A source that never answers cuts the find off at `within` with the rows that are in,
-    /// saying so: the caller's own deadline, never the loop's. The loop keeps running at its own
-    /// rate while a search is in flight, which is the point: an MCP `find` over the MCP server
-    /// must not freeze the desktop's frames.
-    pub(crate) fn find_soon(
-        &self,
-        needle: &str,
-        workspace: Option<&str>,
-        shows: Rc<dyn Fn(&str) -> bool>,
-        within: std::time::Duration,
-        done: FoundSearch,
-    ) {
-        self.find_off_loop(needle, workspace, within, FindAnswer::Api { done, shows });
-    }
-
     /// Text typed on the canvas, asked of the same search off the pass that places it: the hits
     /// in the ranking's order reach `done` on a later pass, which places what they name. Never
     /// waits for a source, so a canvas whose index is reading a disk keeps its frames.
@@ -949,7 +911,7 @@ impl SessionSearch {
         within: std::time::Duration,
         done: tilo_session_core::layout::FindDone,
     ) {
-        self.find_off_loop(needle, workspace, within, FindAnswer::Canvas(done));
+        self.find_off_loop(needle, workspace, within, done);
     }
 
     /// The one search a host's find runs: the sources handed to their workers, and `answer` heard
@@ -963,7 +925,7 @@ impl SessionSearch {
     ) {
         let needle = needle.trim();
         if needle.is_empty() {
-            finish(answer, needle, &[]);
+            finish(answer, &[]);
             return;
         }
         let (mut sources, mut published) = self.sources(workspace.unwrap_or(""), &Scope::Workspace);
@@ -1012,7 +974,7 @@ impl SessionSearch {
             return;
         }
         if let Some(answer) = find.answer {
-            finish(answer, needle, &find.stream.rows());
+            finish(answer, &find.stream.rows());
         }
     }
 
@@ -1076,7 +1038,7 @@ impl SessionSearch {
                     "a find answers with the rows that came: a source did not answer in time"
                 );
             }
-            finish(answer, &find.needle, &find.stream.rows());
+            finish(answer, &find.stream.rows());
         }
         *self.pending.borrow_mut() = kept;
     }
@@ -1749,184 +1711,6 @@ fn feed(search: &SessionSearch, workspace: &str, scope: &Scope) -> SearchHostFee
         now: tilo_process_services::time::unix_now(),
         usage: search.usage.borrow().clone(),
     }
-}
-
-/// The desktop's one search as a host that holds it offers it
-/// ([`Answers`]): the same search the palette and text typed on the
-/// canvas run ([`SessionSearch::find_soon`]), so an agent's `find` answers what
-/// those do, in their order — asked on the loop's pass and answered when its
-/// sources answer, never waited for there.
-impl Answers for SearchThrough {
-    fn find(
-        &self,
-        caller: &Caller,
-        needle: &str,
-    ) -> tilo_actions::remote::Pending<Result<Vec<Found>, ActionCallError>> {
-        // An agent finds what the workspace it works in holds: the search is the person's, over
-        // every workspace they see, and an agent is in one.
-        let workspace = if caller.acting().is_person() {
-            None
-        } else {
-            match caller.workspace() {
-                Some(workspace) => Some(workspace.to_owned()),
-                None => {
-                    return tilo_actions::remote::Pending::ready(Err(
-                        ActionCallError::Unavailable {
-                            reason:
-                                "an agent searches the workspace it works in, and works in none"
-                                    .to_owned(),
-                        },
-                    ));
-                }
-            }
-        };
-        let (done, answer) = tilo_actions::remote::pending();
-        self.ask(needle.trim().to_owned(), workspace, done);
-        answer.map(Ok)
-    }
-}
-
-/// A host's [`Answers`] that asks the thread holding the desktop, as the session's own APIs
-/// are asked: the session's search is not `Send` , and every call of it runs on the loop's pass.
-pub(crate) struct SearchThrough(
-    std::sync::Arc<dyn Fn(String, Option<String>, FoundSearch) + Send + Sync>,
-);
-
-/// Where the session's answer to a search goes.
-pub(crate) type FoundSearch = tilo_actions::remote::Completer<Vec<Found>>;
-
-impl SearchThrough {
-    pub fn new(
-        ask: std::sync::Arc<dyn Fn(String, Option<String>, FoundSearch) + Send + Sync>,
-    ) -> Self {
-        Self(ask)
-    }
-
-    /// Ask for what `needle` finds, in `workspace` alone where one is named
-    /// ([`SessionSearch::find_soon`]).
-    fn ask(&self, needle: String, workspace: Option<String>, done: FoundSearch) {
-        (self.0)(needle, workspace, done);
-    }
-}
-
-/// The search hits `found` names, as a caller who addresses resources reads them: the resource each
-/// is about, best first, and never below the one `place_found` places. The canvas stands the hit
-/// [`layout::placed`] chooses; `find` leads with that same hit, so an agent asked for a text
-/// answers with what typing it would place, then with what else the search found under it. Without
-/// one (a file, a command, a window's focus), the resources the search does name stand on their
-/// own.
-pub(crate) fn found_all(
-    text: &str,
-    hits: Vec<tilo_desktop_search::Hit>,
-    shows: impl Fn(&str) -> bool,
-) -> Vec<Found> {
-    // The lead is the hit the canvas places, by the canvas's own ranking of these hits: the top one
-    // that names a resource a place can show. Its own row leads even when another row about the
-    // same resource ranks above it (an action on it), which is what typing the text stands. A row
-    // that names a resource a place cannot show (`session`'s own places, a record no app publishes
-    // as placeable) stands in the way of nothing, exactly as it does on the canvas.
-    let lead = tilo_session_core::layout::placed(&hits, text, shows);
-    let mut out: Vec<Found> = Vec::new();
-    for (at, hit) in hits.into_iter().enumerate() {
-        let Some(found) = found_of(&hit) else {
-            continue;
-        };
-        // Above the lead, only the lead's own resource stands: a row the canvas would step past is
-        // a row the query did not name.
-        if lead.is_some_and(|lead| at < lead) {
-            continue;
-        }
-        // Two rows naming one resource with the arguments that open it are one
-        // result: a page of Settings and another page are distinct resources,
-        // and two items a record holds are distinct anchors.
-        if !out
-            .iter()
-            .any(|seen| seen.resource == found.resource && seen.arguments == found.arguments)
-        {
-            out.push(found);
-        }
-    }
-    out
-}
-
-/// The resource a search hit is about, as an agent addresses it (`None` for
-/// a hit that names no resource an app publishes: a setting's page, a file,
-/// the machine's own app).
-fn found_of(hit: &tilo_desktop_search::Hit) -> Option<Found> {
-    let (resource, open, arguments) = match &hit.target {
-        // A row runs the action its hit names, where the hit names it: the
-        // resource's own action, or the `open` of the resource holding an item,
-        // told the item as its anchor.
-        Target::Invoke(invoke) => (
-            invoke.address.resource.as_str().to_owned(),
-            Some(invoke.address.action.clone()),
-            invoke.arguments.clone(),
-        ),
-        Target::Action(action) => (
-            action.resource.as_str().to_owned(),
-            Some(action.spec.id.clone()),
-            action
-                .preset
-                .as_ref()
-                .map(|(name, value)| {
-                    let mut arguments = serde_json::Map::new();
-                    arguments.insert(name.clone(), value.clone().into());
-                    arguments
-                })
-                .unwrap_or_default(),
-        ),
-        // Everything else (an app to launch, a window, a command, a worked-out answer, a file to
-        // open, a job to stop) is not a resource of an app's that a path names: it is left out, as
-        // the palette's own rows are for a caller that places what it finds.
-        Target::Launch { .. }
-        | Target::Content { .. }
-        | Target::Window { .. }
-        | Target::Command { .. }
-        | Target::Copy { .. }
-        | Target::Open { .. }
-        | Target::Cancel { .. }
-        | Target::Prefer { .. } => return None,
-    };
-    // The app a caller names the resource by: the provider that published the row, unless that is
-    // the desktop publishing on an app's behalf. A workspace's record carries its app in the id it
-    // published it under (`tl:<app>:…`), which a caller lists the app's directory by.
-    let app = match &hit.target {
-        Target::Invoke(invoke) if invoke.app != DESKTOP_APP => Some(invoke.app.clone()),
-        _ => None,
-    }
-    .or_else(|| {
-        resource
-            .strip_prefix("tl:")
-            .and_then(|rest| rest.split_once(':'))
-            .map(|(app, _)| app.to_owned())
-    });
-    // The kind a caller reads is the resource's own when the row says so,
-    // else the palette's word for the row ("Actions"), which names nothing
-    // an agent can act on.
-    let named_kind = hit.kind.label();
-    let (kind, label) = if named_kind.contains('.') {
-        (named_kind.to_owned(), hit.title.clone())
-    } else {
-        match &hit.target {
-            Target::Action(action) => (action.resource_kind.clone(), action.resource_label.clone()),
-            Target::Invoke(invoke) => match &invoke.descriptor {
-                Some(action) => (action.resource_kind.clone(), action.resource_label.clone()),
-                None => (named_kind.to_owned(), hit.title.clone()),
-            },
-            _ => (named_kind.to_owned(), hit.title.clone()),
-        }
-    };
-    Some(Found {
-        resource,
-        kind,
-        label,
-        open,
-        arguments,
-        app,
-        record: None,
-        when: None,
-        ..Found::default()
-    })
 }
 
 #[cfg(test)]

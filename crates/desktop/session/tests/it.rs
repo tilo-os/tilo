@@ -116,8 +116,6 @@ mod do_action;
 mod file_clipboard;
 #[path = "file_question.rs"]
 mod file_question;
-#[path = "find_off_loop.rs"]
-mod find_off_loop;
 #[path = "find_records.rs"]
 mod find_records;
 #[path = "first_app.rs"]
@@ -132,6 +130,8 @@ mod flow_four_devices;
 mod fresh_desktop;
 #[path = "german_surfaces.rs"]
 mod german_surfaces;
+#[path = "home_find.rs"]
+mod home_find;
 #[path = "hosted_browser.rs"]
 mod hosted_browser;
 #[path = "hosted_windows.rs"]

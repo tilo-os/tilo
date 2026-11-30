@@ -10,11 +10,20 @@
 //!
 //! The answer comes from the daemon, so a query asks and returns at once; the answer is kept for
 //! that query, wakes the shell, and the next pass lists it ([`Source::poll`]).
+//!
+//! The same answer holds the files of the person's home folder that the device's search found
+//! through their session ([`FOUND_HOME_FILE`]): those are listed by a source of their own
+//! ([`IndexedContent::home_files`]), which the person switches off as Files, and open where the
+//! host opens files. The windows, the apps and Settings' pages the device's search also answers
+//! are left to the palette's own sources, which list them as the shell has them.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tilo_actions::remote::Caller;
-use tilo_workspace_records::search::{Answers, Found, Within};
+use tilo_workspace_records::search::{
+    Answers, FOUND_APP, FOUND_HOME_FILE, FOUND_HOME_FOLDER, FOUND_SETTINGS, FOUND_WINDOW, Found,
+    Within,
+};
 use tilo_workspace_records::search::{IndexKind, IndexPerson};
 use ui::search::system::{MAX_PROVIDER_SCORE, ResourceKind, provider_score};
 
@@ -38,7 +47,26 @@ struct Asked {
     /// When it was asked.
     at: Option<tilo_process_services::time::Instant>,
     found: Option<Vec<Found>>,
-    fresh: bool,
+    /// Whether the answer came since each part last listed it: the records, the home files.
+    fresh: [bool; 2],
+}
+
+/// Which part of the device's answer a source lists.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    /// What apps hold.
+    Records,
+    /// The files of the person's home folder.
+    HomeFiles,
+}
+
+impl Part {
+    const fn at(self) -> usize {
+        match self {
+            Self::Records => 0,
+            Self::HomeFiles => 1,
+        }
+    }
 }
 
 /// The people, agents and conversations last listed, and whether a listing is on its way.
@@ -74,6 +102,8 @@ pub struct IndexedContent {
     wake: Arc<dyn Fn() + Send + Sync>,
     asked: Arc<Mutex<Asked>>,
     listed: Arc<Mutex<Listed>>,
+    /// What part of the answer this source lists.
+    part: Part,
 }
 
 impl IndexedContent {
@@ -96,6 +126,7 @@ impl IndexedContent {
             wake,
             asked: Arc::default(),
             listed: Arc::default(),
+            part: Part::Records,
         }
     }
 
@@ -118,6 +149,7 @@ impl IndexedContent {
             wake: Arc::clone(&self.wake),
             asked: Arc::default(),
             listed: Arc::default(),
+            part: Part::Records,
         }
     }
 
@@ -135,6 +167,33 @@ impl IndexedContent {
             wake: Arc::clone(&self.wake),
             asked: Arc::clone(&self.asked),
             listed: Arc::clone(&self.listed),
+            part: self.part,
+        }
+    }
+
+    /// The files of the person's home folder in this source's answer, as a source of their own,
+    /// sharing what it asked and was answered: what the person switches off as Files.
+    #[must_use]
+    pub fn home_files(&self) -> Self {
+        Self {
+            part: Part::HomeFiles,
+            ..self.sharing()
+        }
+    }
+
+    /// This source, sharing what it asked and was answered.
+    fn sharing(&self) -> Self {
+        Self {
+            search: Arc::clone(&self.search),
+            caller: self.caller.clone(),
+            within: self.within.clone(),
+            here: self.here.clone(),
+            app_name: Arc::clone(&self.app_name),
+            person: self.person.clone(),
+            wake: Arc::clone(&self.wake),
+            asked: Arc::clone(&self.asked),
+            listed: Arc::clone(&self.listed),
+            part: self.part,
         }
     }
 
@@ -151,12 +210,53 @@ impl IndexedContent {
         found
             .iter()
             .filter_map(|found| {
+                let home = matches!(found.kind.as_str(), FOUND_HOME_FILE | FOUND_HOME_FOLDER);
+                if home != (self.part == Part::HomeFiles) {
+                    return None;
+                }
+                if home {
+                    return Some(self.home_row(found));
+                }
                 if found.locked {
                     return Some(self.unlock_row(found, needle));
+                }
+                // The palette lists these from its own sources, as the shell has them.
+                if matches!(
+                    found.kind.as_str(),
+                    FOUND_WINDOW | FOUND_APP | FOUND_SETTINGS
+                ) {
+                    return None;
                 }
                 self.row(found)
             })
             .collect()
+    }
+
+    /// The row of a file or folder of the person's home folder: by its name, under the folder it
+    /// is in, opened at its address where the host opens files.
+    fn home_row(&self, found: &Found) -> Hit {
+        Hit {
+            row: None,
+            preview: None,
+            faces: Vec::new(),
+            outcome: None,
+            kind: if found.kind == FOUND_HOME_FOLDER {
+                ResourceKind::Folder
+            } else {
+                ResourceKind::File
+            },
+            provider: self.id().into(),
+            id: found.resource.clone(),
+            title: found.label.clone(),
+            subtitle: found.subtitle.clone(),
+            facts: Vec::new(),
+            score: provider_score(found.rank.unwrap_or(0)).clamp(1, MAX_PROVIDER_SCORE),
+            icon: None,
+            target: Target::Open {
+                uri: found.resource.clone(),
+                fallback: None,
+            },
+        }
     }
 
     /// The row for one result: what it is, who it shows, and the action that opens it. The app
@@ -516,7 +616,17 @@ fn party_kind(person: &IndexPerson) -> ui::floating_surface::RecipientKind {
 
 impl Source for IndexedContent {
     fn id(&self) -> &'static str {
-        "app-content"
+        match self.part {
+            Part::Records => "app-content",
+            Part::HomeFiles => "files",
+        }
+    }
+
+    fn name(&self) -> String {
+        match self.part {
+            Part::Records => self.id().to_owned(),
+            Part::HomeFiles => crate::i18n::t("search-source-files"),
+        }
     }
 
     fn query(&self, needle: &str) -> Vec<Hit> {
@@ -536,7 +646,7 @@ impl Source for IndexedContent {
                 needle: needle.to_owned(),
                 at: Some(tilo_process_services::time::now()),
                 found: None,
-                fresh: false,
+                fresh: [false; 2],
             };
         }
         let answer = Arc::clone(&self.asked);
@@ -551,7 +661,7 @@ impl Source for IndexedContent {
                     return;
                 }
                 asked.found = Some(found.and_then(Result::ok).unwrap_or_default());
-                asked.fresh = true;
+                asked.fresh = [true; 2];
                 drop(asked);
                 wake();
             });
@@ -564,7 +674,10 @@ impl Source for IndexedContent {
     }
 
     fn poll(&self) -> bool {
-        std::mem::take(&mut self.asked().fresh)
+        self.asked()
+            .fresh
+            .get_mut(self.part.at())
+            .is_some_and(std::mem::take)
     }
 
     fn waiting(&self) -> bool {

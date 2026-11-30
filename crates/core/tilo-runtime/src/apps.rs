@@ -687,7 +687,7 @@ impl Apps {
 
     /// Every installed package, GUI or not; empty without an app store or
     /// with an unreadable registry.
-    fn installed(&self) -> Arc<[InstalledApp]> {
+    pub(crate) fn installed(&self) -> Arc<[InstalledApp]> {
         self.catalog
             .as_ref()
             .and_then(|catalog| self.catalogue_read.read(catalog).ok())

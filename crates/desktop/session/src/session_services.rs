@@ -34,15 +34,6 @@ pub(crate) use records::ServiceRecords;
 /// What a connection asks of the session's own services: answered on the loop's pass, the only place
 /// that may touch them.
 enum ApiAsk {
-    /// What the session's one search finds by `needle`: the same search the
-    /// palette and text typed on the canvas run, answered here because the
-    /// search lives on the loop's thread.
-    Find {
-        needle: String,
-        /// The workspace an agent asking works in, which alone it finds in; `None` for the person.
-        workspace: Option<String>,
-        done: crate::search::FoundSearch,
-    },
     /// Run one of their actions as a step of an agent's turn, already decided
     /// by the broker where it lands: `slot` is its arguments in their slot
     /// form, as the broker carries them, and `beside` the place the ask is in
@@ -172,12 +163,6 @@ const AWAITED_EVERY: Duration = Duration::from_secs(1);
 /// the modules): the loop answers each pass, so this is only a bound on a frozen session rather
 /// than a wait that should ever reach it.
 const WAIT: Duration = Duration::from_secs(30);
-
-/// How long a service's `find` waits for its sources before answering with the rows that came: a
-/// source reading a disk, a mailbox or a service off the loop has its own time, and the find is
-/// answered with what is in rather than the loop or the caller waiting longer than this. The
-/// answer says in its log which source did not (a called tool reads the rows, not the log).
-const FIND_WITHIN: Duration = Duration::from_secs(10);
 
 impl crate::platform::steps::SessionSteps for SessionServices {
     /// Run the session's own action `address` as `actor` with `slot` (its
@@ -605,21 +590,6 @@ impl SessionServices {
         (self.wake)();
     }
 
-    /// What the session's one search finds by `needle` , answered on the loop's pass: the search
-    /// lives on the thread holding the desktop.
-    pub(crate) fn find(
-        &self,
-        needle: String,
-        workspace: Option<String>,
-        done: crate::search::FoundSearch,
-    ) {
-        self.ask(ApiAsk::Find {
-            needle,
-            workspace,
-            done,
-        });
-    }
-
     /// Read the page `query` asks of a level of the services' records on the loop's next pass,
     /// answering `done` with it.
     pub(crate) fn level(
@@ -633,10 +603,8 @@ impl SessionServices {
         });
     }
 
-    /// Answer what the connections asked since the last pass, from `surfaces`,
-    /// the `services` the session runs, and the one `search`; `shows` names
-    /// the resources a place can show, as the layout holds them, and
-    /// `person` is whose calls are their own, not someone's for them.
+    /// Answer what the connections asked since the last pass, from `surfaces` and the `services`
+    /// the session runs.
     ///
     /// The services are borrowed briefly, one ask at a time: a change they carry out is the
     /// published action's own, so a run never needs the services held across a turn of the
@@ -645,29 +613,11 @@ impl SessionServices {
         &self,
         surfaces: &tilo_session_core::surfaces::Surfaces,
         services: &std::rc::Rc<std::cell::RefCell<tilo_service::Services>>,
-        search: &crate::search::SessionSearch,
-        shows: &std::rc::Rc<dyn Fn(&str) -> bool>,
         look: &mut tilo_session_core::surfaces::Look<'_>,
     ) {
         let asked = std::mem::take(&mut *self.asks.lock_recover());
         for ask in asked {
             match ask {
-                ApiAsk::Find {
-                    needle,
-                    workspace,
-                    done,
-                } => {
-                    // Asked, never waited for here: the sources answer on their own threads, and
-                    // the loop takes the answer up on a later pass ([`crate::search::SessionSearch::poll_finds`]).
-                    // A source that never answers cuts the find off at the caller's own deadline.
-                    search.find_soon(
-                        &needle,
-                        workspace.as_deref(),
-                        std::rc::Rc::clone(shows),
-                        FIND_WITHIN,
-                        done,
-                    );
-                }
                 ApiAsk::Step(step) => {
                     let StepAsked {
                         step:
@@ -765,8 +715,8 @@ pub(crate) struct Host {
     /// The session's broker, once it starts one. Without it (a session in a window of another
     /// desktop) the session's own services are all it offers.
     state: Option<Arc<Dispatch>>,
-    /// What a connection asks the session on its pass: the one search, the records a package
-    /// the session runs itself keeps, and the person's own steps on its actions.
+    /// What a connection asks the session on its pass: the records a package the session runs
+    /// itself keeps, and the person's own steps on its actions.
     session: Arc<SessionServices>,
     /// What the person's own steps answered, by invocation, for a later look.
     answered: Arc<std::sync::Mutex<Answered>>,
@@ -1087,19 +1037,6 @@ impl ActionProvider for Host {
         caller: &Caller,
         request: InvokeRequest,
     ) -> Pending<Result<InvocationReceipt, ActionCallError>> {
-        // The session's one search, answered on the loop's pass: the palette, text typed on the
-        // canvas and an agent's `find` are the same search.
-        if tilo_workspace_records::search::is_search(&request.target) {
-            let session = Arc::clone(&self.session);
-            let search = crate::search::SearchThrough::new(Arc::new(
-                move |needle: String,
-                      workspace: Option<String>,
-                      done: crate::search::FoundSearch| {
-                    session.find(needle, workspace, done);
-                },
-            ));
-            return tilo_workspace_records::search::serve(&search, caller, &request);
-        }
         // A person typing at a REPL is the person at this device: their own step is carried out on
         // the loop's pass, where the layout and the windows are, as their own input is. An agent's
         // step is the turn's, and the device's dispatch decides it exactly as it decides the

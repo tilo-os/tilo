@@ -9,8 +9,6 @@ pub mod ask_agent;
 pub mod catalogue;
 pub mod device_rows;
 pub mod downloaded;
-#[cfg(feature = "indexes")]
-pub mod files;
 pub mod happening;
 pub mod host_actions;
 pub mod host_apps;

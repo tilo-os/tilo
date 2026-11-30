@@ -1,13 +1,10 @@
 //! The session's part in the desktop's search: the sources and answers only a session has, over
 //! what its host offers. A native desktop and the page both host it; what differs between them is
-//! the host's, named here as a service ([`apps::Apps`], [`indexes::Indexes`], [`Models`]) and never
+//! the host's, named here as a service ([`apps::Apps`], [`Models`]) and never
 //! as the platform behind it.
 
 /// What a host lists as apps.
 pub mod apps;
-
-/// What the person's files say, as a host indexes them.
-pub mod indexes;
 
 /// The references the workspaces on this device hold to records of other workspaces.
 pub mod references;

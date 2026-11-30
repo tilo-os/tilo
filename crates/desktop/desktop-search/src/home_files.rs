@@ -1,13 +1,17 @@
-//! The person's files, found by name and, once the content index has read
-//! them, by what they hold ([`crate::files_index`]).
+//! The person's home folder, found by name and, once the content index has read them, by what
+//! its files hold ([`crate::files_index`]): what the session answers the device's search with.
 //!
-//! Names come from a walk of the home folder on a thread of its own
-//! ([`FileNames::scan`]), so opening search never waits for the disk; until
-//! the walk is done, search finds what it has reached. A watch on the same
-//! folders, armed before the walk, keeps the names current after it: a file
-//! or folder made, removed or renamed is found (or no longer found) at the
-//! next search. A row opens the file where the host opens files, as its
-//! `file://` address.
+//! Only the person's session reads their home folder: the device's daemon runs as an account of
+//! its own that is kept out of every home, and keeps what it indexes where every person on the
+//! machine shares it. So the session keeps the names and the content index in the person's own
+//! cache, and the device's one search asks it ([`HomeFiles::find`]), told what the asking
+//! caller's grant reaches of the folder. Nothing past that grant is answered.
+//!
+//! Names come from a walk of the home folder on a thread of its own ([`FileNames::scan`]), so
+//! the session never waits for the disk; until the walk is done, a search finds what it has
+//! reached. A watch on the same folders, armed before the walk, keeps the names current after it:
+//! a file or folder made, removed or renamed is found (or no longer found) at the next search. A
+//! result opens the file where the host opens files, as its `file://` address.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -15,19 +19,21 @@ use std::sync::{Arc, Mutex, PoisonError, RwLock, Weak, mpsc};
 
 use tilo_files::ChangeKind;
 use tilo_files::native::{ChangeWatch, WatchEvent, Watcher};
-use tilo_ui_base::text_match::FieldWeight;
-use ui::search::system::{MAX_PROVIDER_SCORE, ResourceKind, rank_fields};
+use tilo_ui_base::text_match::{FieldWeight, ListIndex};
+use tilo_workspace_records::search::{FOUND_HOME_FILE, FOUND_HOME_FOLDER, Found, HomeFind};
 
 use crate::files_index::{FilesIndex, MAX_DEPTH, should_skip};
-use crate::model::{Hit, Source, Target};
 
 /// The most names kept.
 const MAX_NAMES: usize = 200_000;
-/// The most rows one query offers.
+/// The most results one query answers by name, and the most by content.
 const MAX_ROWS: usize = 64;
-/// A file found by what it holds, not its name: still a match, below any
-/// named one.
-const CONTENT_SCORE: i32 = 10;
+
+/// The rank of a file found by what it holds, not its name: still a match, below any named one
+/// (a tenth of a name's best).
+fn content_rank() -> i32 {
+    ui::search::MatchTier::Prefix.percent() / 10
+}
 
 /// The names found, each with whether it is a folder.
 type Names = BTreeMap<PathBuf, bool>;
@@ -246,17 +252,18 @@ impl Held {
     }
 }
 
-/// One reading of the person's files: the names under the home folder, and what the files hold
-/// through the content index, when the host keeps one.
-pub struct Files {
+/// The person's home folder as the session searches it: the names under it, and what its files
+/// hold through the content index, when the session keeps one.
+#[derive(Clone)]
+pub struct HomeFiles {
     home: PathBuf,
     names: FileNames,
     content: Option<Arc<FilesIndex>>,
 }
 
-impl Files {
-    /// Search `names` under `home`, and what the files hold through
-    /// `content` when the host keeps that index.
+impl HomeFiles {
+    /// Search `names` under `home`, and what its files hold through `content` when the session
+    /// keeps that index.
     #[must_use]
     pub fn new(home: PathBuf, names: FileNames, content: Option<Arc<FilesIndex>>) -> Self {
         Self {
@@ -266,8 +273,71 @@ impl Files {
         }
     }
 
-    fn hit(&self, path: &Path, folder: bool, score: i32) -> Hit {
-        let title = path
+    /// The person's home folder `home`, its names walked and followed and its files' contents
+    /// indexed in the person's own cache, each on a thread of its own: what the session answers
+    /// the device's search with. Without a content index (its directory could not be opened)
+    /// files are still found by name, and the log says why.
+    #[must_use]
+    pub fn open(home: PathBuf) -> Self {
+        let content = FilesIndex::open_or_create(&home)
+            .inspect_err(|error| tracing::warn!(%error, "files are found by name alone"))
+            .ok()
+            .map(Arc::new);
+        let names = FileNames::scan(home.clone());
+        Self::new(home, names, content)
+    }
+
+    /// What `find`'s words find in the home folder, within what its grant reaches: the files and
+    /// folders named so first, best first, then the files whose contents hold the words. Blocks
+    /// on the content index; asked off any loop.
+    #[must_use]
+    pub fn find(&self, find: &HomeFind) -> Vec<Found> {
+        let needle = find.needle.trim();
+        if needle.is_empty() || find.grant.is_empty() {
+            return Vec::new();
+        }
+        let granted = |path: &Path| {
+            path.strip_prefix(&self.home)
+                .is_ok_and(|below| find.grant.reaches(below))
+        };
+        let ranker = ListIndex::default();
+        let mut found: Vec<Found> = self
+            .names
+            .0
+            .read()
+            .iter()
+            .filter(|(path, _)| granted(path))
+            .filter_map(|(path, folder)| {
+                let file = path.file_name()?.to_string_lossy();
+                let rank = ranker
+                    .ranks(needle, [[(file.as_ref(), FieldWeight::TITLE)]])
+                    .into_iter()
+                    .next()
+                    .flatten()?;
+                Some(self.found(path, *folder, rank))
+            })
+            .collect();
+        found.sort_by_key(|found| std::cmp::Reverse(found.rank));
+        found.truncate(MAX_ROWS);
+        if let Some(content) = &self.content {
+            for hit in content.query(needle, MAX_ROWS) {
+                if !granted(&hit.path) {
+                    continue;
+                }
+                let resource = crate::file_uri(&hit.path);
+                if found.iter().any(|found| found.resource == resource) {
+                    continue;
+                }
+                found.push(self.found(&hit.path, false, content_rank()));
+            }
+        }
+        found
+    }
+
+    /// The result naming `path`, a folder when `folder` says so, ranked `rank`: by its name,
+    /// under the folder it is in, below the home folder.
+    fn found(&self, path: &Path, folder: bool, rank: i32) -> Found {
+        let label = path
             .file_name()
             .map_or_else(|| path.to_string_lossy(), |name| name.to_string_lossy())
             .into_owned();
@@ -276,72 +346,26 @@ impl Files {
             .map(|parent| parent.strip_prefix(&self.home).unwrap_or(parent))
             .map(|parent| parent.to_string_lossy().into_owned())
             .filter(|place| !place.is_empty());
-        Hit {
-            row: None,
-            preview: None,
-            faces: Vec::new(),
-            outcome: None,
+        Found {
+            resource: crate::file_uri(path),
             kind: if folder {
-                ResourceKind::Folder
+                FOUND_HOME_FOLDER
             } else {
-                ResourceKind::File
-            },
-            provider: self.id().into(),
-            id: path.to_string_lossy().into_owned(),
-            title,
-            subtitle: place,
-            facts: Vec::new(),
-            score,
-            icon: None,
-            target: Target::Open {
-                uri: crate::file_uri(path),
-                fallback: None,
-            },
-        }
-    }
-}
-
-impl Source for Files {
-    fn id(&self) -> &'static str {
-        "files"
-    }
-
-    fn name(&self) -> String {
-        crate::i18n::t("search-source-files")
-    }
-
-    fn query(&self, needle: &str) -> Vec<Hit> {
-        if needle.trim().is_empty() {
-            return Vec::new();
-        }
-        let mut hits: Vec<Hit> = self
-            .names
-            .0
-            .read()
-            .iter()
-            .filter_map(|(path, folder)| {
-                let file = path.file_name()?.to_string_lossy();
-                let score = rank_fields(needle, &[(&file, FieldWeight::TITLE)])?;
-                Some(self.hit(path, *folder, score))
-            })
-            .collect();
-        hits.sort_by_key(|hit| std::cmp::Reverse(hit.score));
-        hits.truncate(MAX_ROWS);
-        if let Some(content) = &self.content {
-            for found in content.query(needle, MAX_ROWS) {
-                let id = found.path.to_string_lossy();
-                if hits.iter().any(|hit| hit.id == id) {
-                    continue;
-                }
-                hits.push(self.hit(&found.path, false, CONTENT_SCORE.min(MAX_PROVIDER_SCORE)));
+                FOUND_HOME_FILE
             }
+            .to_owned(),
+            label,
+            subtitle: place,
+            rank: Some(rank),
+            ..Found::default()
         }
-        hits
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use tilo_workspace_records::search::HomeGrant;
+
     use super::*;
 
     tilo_test_env::scenario! {
@@ -354,19 +378,42 @@ mod tests {
                 (home.join("Documents/Budget 2026.ods"), false),
                 (home.join("Documents"), true),
             ]);
-            let files = Files::new(home, names, None);
-            let hits = files.query("budget");
-            assert_eq!(hits.len(), 1);
-            assert_eq!(hits[0].subtitle.as_deref(), Some("Documents"));
+            let files = HomeFiles::new(home, names, None);
+            let found = files.find(&whole("budget"));
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].subtitle.as_deref(), Some("Documents"));
+            assert_eq!(found[0].kind, FOUND_HOME_FILE);
             assert_eq!(
-                hits[0].target,
-                Target::Open {
-                    uri: "file:///home/mara/Documents/Budget%202026.ods".into(),
-                    fallback: None
-                }
+                found[0].resource,
+                "file:///home/mara/Documents/Budget%202026.ods"
             );
-            assert_eq!(files.query("documents")[0].kind, ResourceKind::Folder);
-            assert!(files.query("").is_empty());
+            assert_eq!(files.find(&whole("documents"))[0].kind, FOUND_HOME_FOLDER);
+            assert!(files.find(&whole("")).is_empty());
+        }
+
+        phase only_what_the_grant_reaches_is_found;
+        {
+            let home = PathBuf::from("/home/mara");
+            let names = FileNames::from_paths([
+                (home.join("Documents/plan.txt"), false),
+                (home.join("Private/plan-b.txt"), false),
+            ]);
+            let files = HomeFiles::new(home, names, None);
+            let asked = |folders: &[&str]| -> Vec<String> {
+                files
+                    .find(&HomeFind {
+                        needle: "plan".into(),
+                        grant: HomeGrant {
+                            folders: folders.iter().map(|folder| (*folder).to_owned()).collect(),
+                        },
+                    })
+                    .into_iter()
+                    .map(|found| found.label)
+                    .collect()
+            };
+            assert!(asked(&[]).is_empty(), "no grant reaches nothing");
+            assert_eq!(asked(&["Documents"]), ["plan.txt"]);
+            assert_eq!(asked(&[""]).len(), 2, "the whole folder reaches both");
         }
 
         phase the_walk_finds_names_without_hidden_folders;
@@ -377,7 +424,7 @@ mod tests {
             std::fs::write(home.path().join("Notes/plan.txt"), "x").expect("a file");
             std::fs::write(home.path().join(".cache/plan-cache.txt"), "x").expect("a file");
             let names = FileNames::scan(home.path().to_path_buf());
-            let files = Files::new(home.path().to_path_buf(), names, None);
+            let files = HomeFiles::new(home.path().to_path_buf(), names, None);
             let titles = found_when(&files, "plan", |titles| !titles.is_empty());
             assert_eq!(titles, ["plan.txt"]);
         }
@@ -388,7 +435,7 @@ mod tests {
             std::fs::create_dir_all(home.path().join("Notes")).expect("a folder");
             std::fs::write(home.path().join("Notes/plan.txt"), "x").expect("a file");
             let names = FileNames::scan(home.path().to_path_buf());
-            let files = Files::new(home.path().to_path_buf(), names, None);
+            let files = HomeFiles::new(home.path().to_path_buf(), names, None);
             assert_eq!(found_when(&files, "plan", |t| !t.is_empty()), ["plan.txt"]);
 
             std::fs::write(home.path().join("Notes/budget.ods"), "x").expect("a new file");
@@ -426,15 +473,23 @@ mod tests {
         }
     }
 
-    /// The titles `files` finds for `needle` once `done` holds of them, at
-    /// most as long as a loaded machine takes to report a change.
-    fn found_when(files: &Files, needle: &str, done: impl Fn(&[&str]) -> bool) -> Vec<String> {
+    /// `needle` asked with the whole home folder in reach, as the person asks it.
+    fn whole(needle: &str) -> HomeFind {
+        HomeFind {
+            needle: needle.to_owned(),
+            grant: HomeGrant::whole(),
+        }
+    }
+
+    /// The labels `files` finds for `needle` once `done` holds of them, at most as long as a
+    /// loaded machine takes to report a change.
+    fn found_when(files: &HomeFiles, needle: &str, done: impl Fn(&[&str]) -> bool) -> Vec<String> {
         let started = std::time::Instant::now();
         loop {
             let titles: Vec<String> = files
-                .query(needle)
+                .find(&whole(needle))
                 .into_iter()
-                .map(|hit| hit.title)
+                .map(|found| found.label)
                 .collect();
             let borrowed: Vec<&str> = titles.iter().map(String::as_str).collect();
             if done(&borrowed) || started.elapsed() > std::time::Duration::from_secs(10) {

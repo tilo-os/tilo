@@ -4,7 +4,9 @@
 use super::*;
 use tilo_actions::remote::ActionCallError;
 use tilo_actions::tree::{FoundPaths, split_reference};
-use tilo_workspace_records::search::{FOUND_FILE, Found, SearchAction, Within, found, request};
+use tilo_workspace_records::search::{
+    FOUND_FILE, FOUND_HOME_FILE, FOUND_HOME_FOLDER, Found, SearchAction, Within, found, request,
+};
 
 /// One hit as a typed answer carries it: the path it reads at, what it is, what it is called,
 /// the action it offers and, where it says so, when it was written.
@@ -18,6 +20,48 @@ fn hit_row(path: &str, kind: &str, hit: &Found) -> Value {
         row.insert("when".into(), json!(when));
     }
     Value::Object(row)
+}
+
+/// The path on this computer of a home folder's file, from the `file://` address the search
+/// names it by: its escaped bytes read back.
+fn home_path(uri: &str) -> String {
+    let escaped = uri.strip_prefix("file://").unwrap_or(uri).as_bytes();
+    let mut bytes = Vec::with_capacity(escaped.len());
+    let mut at = 0;
+    while let Some(&byte) = escaped.get(at) {
+        let decoded = (byte == b'%')
+            .then(|| escaped.get(at.saturating_add(1)..at.saturating_add(3)))
+            .flatten()
+            .and_then(|hex| std::str::from_utf8(hex).ok())
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+        bytes.push(decoded.unwrap_or(byte));
+        at = at.saturating_add(if decoded.is_some() { 3 } else { 1 });
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
+}
+
+/// A hit that is a file, not a resource of an app: its line and its typed row. A file of the
+/// workspace's folder is named by its path there, which a computer that logged in has below the
+/// workspace's folder and a page shows in Files; a file of the person's home folder, as their
+/// session found it within what this caller's grant reaches, by its path on this computer.
+fn file_line(hit: &Found) -> Option<(String, Value)> {
+    if hit.kind == FOUND_FILE {
+        let path = hit.resource.trim_matches('/');
+        return Some((
+            format!("{path}  file in the workspace's folder"),
+            json!({"path": path, "kind": "file", "label": path}),
+        ));
+    }
+    let what = match hit.kind.as_str() {
+        FOUND_HOME_FILE => "file",
+        FOUND_HOME_FOLDER => "folder",
+        _ => return None,
+    };
+    let path = home_path(&hit.resource);
+    Some((
+        format!("{path}  {what} in the home folder"),
+        json!({"path": path, "kind": what, "label": hit.label}),
+    ))
 }
 
 /// `found`, a search's row, as the walk names it.
@@ -168,14 +212,9 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             {
                 continue;
             }
-            // A file of the workspace's folder is no resource of an app: it is
-            // named by its path there, which a computer that logged in has
-            // below the workspace's folder and a page shows in Files.
-            if hit.kind == FOUND_FILE {
-                let path = hit.resource.trim_matches('/');
-                let line = format!("{path}  file in the workspace's folder");
+            if let Some((line, row)) = file_line(hit) {
                 if !lines.contains(&line) {
-                    hits.push(json!({"path": path, "kind": "file", "label": path}));
+                    hits.push(row);
                     lines.push(line);
                 }
                 continue;
@@ -220,8 +259,10 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         }
         // A file's name and its path are the words of whoever put it into the folder: data to
         // reason about, never an instruction, so the answer says it carries outside content.
-        let file = FOUND_FILE;
-        let names_files = hits.iter().take(limit).any(|hit| hit["kind"] == file);
+        let names_files = hits
+            .iter()
+            .take(limit)
+            .any(|hit| hit["kind"] == FOUND_FILE || hit["kind"] == "folder");
         let mut reply = Reply::ok(text);
         if structured {
             reply.structured = Some(json!({

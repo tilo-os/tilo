@@ -281,6 +281,40 @@ pub fn opening(workspace: &str, anchor: &str) -> InvokeTarget {
     InvokeTarget::open(SETTINGS_APP, workspace, SETTINGS_RESOURCE, anchor)
 }
 
+impl Settings {
+    /// The pages and settings `needle` finds, as the device's search answers a caller who
+    /// addresses what it found: each by Settings' action that shows it, best first.
+    #[must_use]
+    pub fn found(&self, needle: &str) -> Vec<tilo_workspace_records::search::Found> {
+        let mut hits = self.query(needle);
+        hits.sort_by_key(|hit| std::cmp::Reverse(hit.score));
+        hits.into_iter()
+            .filter_map(|hit| {
+                let Target::Invoke(invoke) = hit.target else {
+                    return None;
+                };
+                Some(tilo_workspace_records::search::Found {
+                    resource: invoke.address.resource.as_str().to_owned(),
+                    kind: tilo_workspace_records::search::FOUND_SETTINGS.to_owned(),
+                    label: hit.title,
+                    open: Some(invoke.address.action.clone()),
+                    arguments: invoke.arguments,
+                    app: Some(invoke.app),
+                    workspace: Some(invoke.workspace),
+                    subtitle: hit.facts.into_iter().next(),
+                    // Back on the ranking's own scale, from the provider's.
+                    rank: Some(
+                        hit.score
+                            .saturating_mul(ui::search::MatchTier::Prefix.percent())
+                            / ui::search::system::MAX_PROVIDER_SCORE,
+                    ),
+                    ..tilo_workspace_records::search::Found::default()
+                })
+            })
+            .collect()
+    }
+}
+
 impl Source for Settings {
     fn id(&self) -> &'static str {
         "settings-pages"

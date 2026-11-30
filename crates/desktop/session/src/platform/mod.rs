@@ -41,10 +41,6 @@ pub mod directory;
 #[cfg(target_os = "linux")]
 pub mod fabric;
 
-/// What the person's files say, as this device indexes them.
-#[cfg(target_os = "linux")]
-pub mod indexes;
-
 /// What this host calls the person at it.
 pub mod person;
 

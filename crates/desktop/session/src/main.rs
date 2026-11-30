@@ -1470,15 +1470,9 @@ fn audio_helper() -> Option<std::path::PathBuf> {
 /// records the workspaces hold, and the search sources they switched off.
 #[cfg(target_os = "linux")]
 fn search_options() -> tilo_session::SearchOptions {
-    use std::sync::Arc;
-    use tilo_desktop_search::providers::files::FileNames;
-
-    let files = tilo_paths::home().map(|home| {
-        let content = tilo_desktop_search::files_index::FilesIndex::open_or_create(&home)
-            .ok()
-            .map(Arc::new);
-        (home.clone(), FileNames::scan(home), content)
-    });
+    // The person's home folder, kept by this session in their own cache: the device's search asks
+    // it for what a caller's grant reaches, since only the person's session reads the folder.
+    let home = tilo_paths::home().map(tilo_desktop_search::home_files::HomeFiles::open);
     // What the apps installed here declare, held where a launched app's surface is: the records an
     // app keeps of the person's are known before it runs, so its endpoint — the Files daemon, on
     // the record route — publishes its tree with the app never opened.
@@ -1491,13 +1485,11 @@ fn search_options() -> tilo_session::SearchOptions {
         Err(error) => eprintln!("tilo-session: installed app surfaces: {error}"),
     }
     tilo_session::SearchOptions {
-        indexes: Some(std::sync::Arc::new(
-            tilo_session::platform::indexes::SessionIndexes::new(files),
-        )),
+        home,
         // The device's one search index is its daemon's, which the session reaches once it holds
         // the daemon's link.
         index: None,
-        // A desktop's files are its disk's, which the indexes above read.
+        // A desktop's files are its disk's, which the device's search reads through `home`.
         workspace_files: None,
         // A desktop holds every record of the workspaces it is in: its own records answer.
         host_search: None,

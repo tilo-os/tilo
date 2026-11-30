@@ -158,6 +158,69 @@ pub struct Found {
 /// workspace's folder.
 pub const FOUND_FILE: &str = "file";
 
+/// The kind of a result that is a file in the home folder of the computer the device's person
+/// sits at: its [`Found::resource`] is the file's `file://` address there, which opens where the
+/// host opens files. Only the session that runs as that person reads the folder
+/// ([`HomeFind`]).
+pub const FOUND_HOME_FILE: &str = "home-file";
+
+/// [`FOUND_HOME_FILE`] for a folder.
+pub const FOUND_HOME_FOLDER: &str = "home-folder";
+
+/// The kind of a result that is a window on a workspace's layout: it opens by the layout's
+/// `activate`, told the window.
+pub const FOUND_WINDOW: &str = "window";
+
+/// The kind of a result that is an app the device has installed: it opens by the app's own
+/// `open`. A locked app's unlock result is of this kind too ([`Found::locked`]).
+pub const FOUND_APP: &str = "app";
+
+/// The kind of a result that is a page of Settings, or a setting on one.
+pub const FOUND_SETTINGS: &str = "settings";
+
+/// What the device's search asks the session serving its seat of the person's home folder: the
+/// words, and the part of the folder the caller's grant reaches. The session runs as the person
+/// and is the only part of the device that reads the folder; the device answers only what the
+/// grant reaches, and the session reads no further than it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HomeFind {
+    /// The words to find.
+    pub needle: String,
+    /// What the caller's grant reaches of the home folder.
+    pub grant: HomeGrant,
+}
+
+/// The part of the home folder a caller's grant reaches: folders below it, each by its path
+/// relative to it, the empty path for the whole folder. Empty, it reaches nothing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct HomeGrant {
+    pub folders: Vec<String>,
+}
+
+impl HomeGrant {
+    /// The whole home folder: the person's own reach, or a grant of all of it.
+    #[must_use]
+    pub fn whole() -> Self {
+        Self {
+            folders: vec![String::new()],
+        }
+    }
+
+    /// Whether it reaches nothing.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.folders.is_empty()
+    }
+
+    /// Whether it reaches `relative`, a path below the home folder.
+    #[must_use]
+    pub fn reaches(&self, relative: &std::path::Path) -> bool {
+        self.folders
+            .iter()
+            .any(|folder| relative.starts_with(std::path::Path::new(folder)))
+    }
+}
+
 /// What a search that cannot be narrowed answers one that asks it to.
 pub const NOT_NARROWED: &str =
     "this search cannot be narrowed to a conversation or a time: search by words alone";

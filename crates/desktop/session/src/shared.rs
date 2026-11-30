@@ -490,30 +490,20 @@ impl Shared {
 
     /// Carry out what the person chose in the sheets.
     pub(crate) fn follow_sheets(&self, look: &mut tilo_session_core::surfaces::Look<'_>) {
-        // What a place can show, as the layout published it: an agent's `find` leads with the
-        // resource typing the text would place, so it reads the same catalogue the canvas places
-        // through.
-        let catalog = self.layout.borrow().targets();
         self.session_services.keep_tabs(&self.handle);
         if let Some(view) = &self.view {
             self.session_services.keep_awaiting(&self.handle, view);
         }
-        // What a place can show, as a find's answer holds it: the borrow ends here, since an
-        // answer is heard on a later pass, off the pass that asked.
-        let shows: std::rc::Rc<dyn Fn(&str) -> bool> = {
-            let catalog = std::rc::Rc::clone(&catalog);
-            std::rc::Rc::new(move |resource| catalog.borrow().get(resource).is_some())
-        };
         self.session_services
-            .answer(&self.published, &self.services, &self.search, &shows, look);
+            .answer(&self.published, &self.services, look);
         // A service's `open` changes nothing of its record: opening is the session's arranging
         // step, and the places the services were asked for are stood through the layout's
         // own `open`, as an agent and a view asking the shell are one act
         // (`docs/designs/app-language/one-app-model.md` §3; shell.md §8, "The canvas composes
         // views; it opens nothing").
         self.open_asked_by_services();
-        // The finds the API asked on an earlier pass whose sources answered since: answered here,
-        // where the catalogue a place reads is, and never by the pass that asked them.
+        // The text typed on the canvas on an earlier pass whose sources answered since: placed
+        // here, and never by the pass that asked.
         self.search.poll_finds();
         crate::directory::follow(
             self.directory.as_deref(),

@@ -60,12 +60,23 @@ pub fn reading_records(reads: Arc<dyn ResourceReads>) -> MayRead {
     })
 }
 
+/// What the device finds beside its index for a search by words that narrows nothing: what is
+/// not an entry an app published (the windows on a layout, the apps installed, Settings' pages,
+/// the files in the person's home folder). Each answers as `caller` may read it, and answers
+/// nothing where it has nothing to answer with; it never fails the search.
+pub trait Beside: Send + Sync {
+    /// What `needle` finds that `caller` may read, each with its [`Found::rank`].
+    fn find(&self, caller: &Caller, needle: &str) -> Pending<Vec<Found>>;
+}
+
 /// The device's index, searched for each caller as that caller may read it.
 pub struct IndexSearch {
     index: Arc<AppContentIndex>,
     /// The snapshot built for the generation last seen, shared by every caller.
     snapshot: Mutex<Option<Arc<Snapshot>>>,
     may_read: MayRead,
+    /// What a search by words finds beside the index.
+    beside: Vec<Arc<dyn Beside>>,
 }
 
 impl IndexSearch {
@@ -76,7 +87,16 @@ impl IndexSearch {
             index,
             snapshot: Mutex::new(None),
             may_read,
+            beside: Vec::new(),
         }
+    }
+
+    /// This search, also answering what `beside` finds for a search by words that narrows
+    /// nothing.
+    #[must_use]
+    pub fn with_beside(mut self, beside: Vec<Arc<dyn Beside>>) -> Self {
+        self.beside = beside;
+        self
     }
 
     /// The index this searches.
@@ -107,7 +127,15 @@ impl IndexSearch {
     /// about, every one of those, the most recent first.
     fn finding(&self, caller: &Caller, needle: &str, within: &Within) -> Pending<Vec<Found>> {
         let (needle, within) = (needle.trim().to_owned(), within.clone());
-        self.answer(caller, move |snapshot, reads| {
+        let beside: Vec<Pending<Vec<Found>>> = if needle.is_empty() || !within.is_everything() {
+            Vec::new()
+        } else {
+            self.beside
+                .iter()
+                .map(|beside| beside.find(caller, &needle))
+                .collect()
+        };
+        let indexed = self.answer(caller, move |snapshot, reads| {
             if needle.is_empty() {
                 return if within.about.is_empty() {
                     Vec::new()
@@ -120,7 +148,8 @@ impl IndexSearch {
                 out.extend(snapshot.unlocking(reads, &needle, within.app.as_deref()));
             }
             out
-        })
+        });
+        joined(indexed, beside)
     }
 
     /// [`Self::finding`], as a search whose every decision is made at once answers it.
@@ -249,6 +278,41 @@ impl IndexSearch {
         }
         answered
     }
+}
+
+/// What the index found and what `beside` found, best first: the index's own order holds among
+/// what ranks the same. Each answer is taken as it comes, never waited for on a thread; one that
+/// is abandoned adds nothing.
+fn joined(indexed: Pending<Vec<Found>>, beside: Vec<Pending<Vec<Found>>>) -> Pending<Vec<Found>> {
+    if beside.is_empty() {
+        return indexed;
+    }
+    let parts = beside.len().saturating_add(1);
+    let (done, answer) = tilo_actions::remote::pending();
+    let held = Arc::new(Mutex::new((Some(done), vec![None; parts])));
+    for (at, part) in std::iter::once(indexed).chain(beside).enumerate() {
+        let held = Arc::clone(&held);
+        part.then(move |found| {
+            let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(slot) = held.1.get_mut(at) {
+                *slot = Some(found.unwrap_or_default());
+            }
+            if held.1.iter().all(Option::is_some)
+                && let Some(done) = held.0.take()
+            {
+                let mut found: Vec<Found> = held
+                    .1
+                    .iter_mut()
+                    .filter_map(Option::take)
+                    .flatten()
+                    .collect();
+                drop(held);
+                found.sort_by_key(|found| std::cmp::Reverse(found.rank.unwrap_or(0)));
+                done.complete(found);
+            }
+        });
+    }
+    answer
 }
 
 /// [`IndexSearch::describing`], decided by `reads`.
@@ -684,6 +748,23 @@ fn names_of(entries: &[IndexedEntry]) -> HashMap<(String, String), usize> {
             Some(((indexed.key.workspace.clone(), person.identity.clone()), at))
         })
         .collect()
+}
+
+/// How well `needle` names something read as `fields`, each with what a match in it counts, on
+/// the index's own scale: what a result found beside the index ranks by ([`Beside`]). `None`
+/// where it does not match.
+#[must_use]
+pub fn rank_of(needle: &str, fields: &[(&str, IndexWeight)]) -> Option<i32> {
+    tilo_search::ListIndex::default()
+        .ranks(
+            needle,
+            [fields
+                .iter()
+                .map(|(text, weight)| (*text, field_weight(*weight)))],
+        )
+        .into_iter()
+        .next()
+        .flatten()
 }
 
 /// The entries' texts, each found by its position.

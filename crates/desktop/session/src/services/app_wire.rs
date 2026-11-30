@@ -400,6 +400,7 @@ fn seat_parts(inputs: SeatInputs<'_>) -> crate::seat_services::SeatParts {
         file_clipboard: Some(std::sync::Arc::clone(file_clipboard)),
         agents,
         services,
+        home: options.search.home.clone(),
     }
 }
 
