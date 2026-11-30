@@ -50,13 +50,25 @@ impl AppBrokerState {
     /// # Errors
     /// [`ActionCallError::Refused`], saying why, for a program whose attestation does not hold.
     pub(crate) fn held_launch(&self, caller: &Caller) -> Result<(), ActionCallError> {
+        self.held_launch_by(caller).map(drop)
+    }
+
+    /// [`Self::held_launch`], with the certificate of the device that attests the program: `None`
+    /// for any caller but a program this device started for a connection's holder.
+    ///
+    /// # Errors
+    /// [`ActionCallError::Refused`], saying why, for a program whose attestation does not hold.
+    pub(crate) fn held_launch_by(
+        &self,
+        caller: &Caller,
+    ) -> Result<Option<tilo_user_identity::DeviceCert>, ActionCallError> {
         let refused = |reason: String| ActionCallError::Refused { reason };
         let Some(app) = caller.launched_app() else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(holder) = caller.acting().person_id() else {
             // The app by itself: decided with the grants that name it alone.
-            return Ok(());
+            return Ok(None);
         };
         let Some((launch, line)) = caller.launch_attestation() else {
             return Err(refused(
@@ -113,7 +125,7 @@ impl AppBrokerState {
             &revocations,
             tilo_clock::unix_now_ns(),
         )
-        .map(drop)
+        .map(Some)
         .map_err(|why| refused(why.to_string()))
     }
 }

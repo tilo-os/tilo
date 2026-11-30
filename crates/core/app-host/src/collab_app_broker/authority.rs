@@ -60,7 +60,8 @@ pub(super) fn delegated_agent_name(agent: &str) -> &str {
 pub(super) fn same_root_and_device(owner: &InvocationOwner) -> Option<([u8; 32], [u8; 32])> {
     match owner {
         InvocationOwner::Certified { root, device }
-        | InvocationOwner::AuthenticatedLocal { root, device, .. } => Some((*root, *device)),
+        | InvocationOwner::AuthenticatedLocal { root, device, .. }
+        | InvocationOwner::ConnectionProgram { root, device, .. } => Some((*root, *device)),
         InvocationOwner::Local { .. } => None,
     }
 }

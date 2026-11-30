@@ -77,6 +77,7 @@ impl PreparedEffect {
         let owner_actor = match &record.key.owner {
             InvocationOwner::Local { actor } => Some(actor.clone()),
             InvocationOwner::Certified { root, .. }
+            | InvocationOwner::ConnectionProgram { root, .. }
             | InvocationOwner::AuthenticatedLocal {
                 root, agent: None, ..
             } => Some(

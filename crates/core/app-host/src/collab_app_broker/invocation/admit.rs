@@ -73,6 +73,7 @@ impl AppBrokerState {
             caller,
             execution.as_ref(),
         )?;
+        let context = invoker::holding_connection(context, (actor, caller), &offered.0.app_id);
         // Where an agent works from is what the host verified of its
         // connection: an envelope names no device.
         let context = invoker::working_from(

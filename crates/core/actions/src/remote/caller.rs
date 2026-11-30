@@ -557,6 +557,23 @@ impl Caller {
         self.launch.as_deref().map(|(launch, line)| (launch, line))
     }
 
+    /// Whether this caller is the program this device's daemon launched for the person who holds
+    /// `app`'s connection, carrying the daemon's attestation of that launch ([`Self::attested`]):
+    /// acting as that person through the app it was launched as. The host takes such a caller's
+    /// calls only while the attestation verifies, so a call admitted from it is the connection's
+    /// program.
+    #[must_use]
+    pub fn launched_for_holder(&self, app: &str) -> bool {
+        self.launch.is_some()
+            && self.launched_app.as_ref().is_some_and(|launched| {
+                launched.as_str() == app && self.acting().app() == Some(launched)
+            })
+            && self
+                .acting()
+                .person_id()
+                .is_some_and(|person| !person.is_empty())
+    }
+
     /// The app this device's daemon launched this caller's process as ([`Self::launched`]).
     #[must_use]
     pub const fn launched_app(&self) -> Option<&tilo_member_types::AppId> {

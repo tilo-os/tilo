@@ -38,6 +38,15 @@ pub enum VerifiedActor {
         #[serde(default = "omitted_agent")]
         agent: Option<String>,
     },
+    /// A program this device's daemon launched for the person who holds an app's connection,
+    /// carrying the workspace's changes for them through that app: the person, `root`, by the
+    /// device that signed the launch, `device`, and the app, so what it does reads as the app
+    /// acting for them, never as the person pressing on that device.
+    ConnectionProgram {
+        root: [u8; 32],
+        device: [u8; 32],
+        app: String,
+    },
 }
 
 /// The value an omitted `agent` deserializes to. Serde's default for an
@@ -325,6 +334,11 @@ impl VerifiedActor {
                 || agent.bytes().any(|byte| byte.is_ascii_control()))
         {
             return Err("invalid authenticated local admission agent".into());
+        }
+        if let Self::ConnectionProgram { app, .. } = self
+            && !crate::valid_app(app)
+        {
+            return Err("invalid connection program admission app".into());
         }
         Ok(())
     }

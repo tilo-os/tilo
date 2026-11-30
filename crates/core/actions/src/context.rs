@@ -1472,6 +1472,13 @@ pub struct ActionInvoker {
     /// the run, from the runner's caller, and never taken from a request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<Vec<tilo_action_policy::Rule>>,
+    /// Whether the caller is the program this device's daemon launched for the connection of the
+    /// app it calls through, on behalf of the person who holds that connection: what an app tells
+    /// its own bridge apart from a person pressing in its window by. Set only by the host that
+    /// admitted the call, after it verified the daemon's launch attestation of that program, and
+    /// never taken from a request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub holds_connection: bool,
 }
 
 impl ActionInvoker {
@@ -1485,6 +1492,7 @@ impl ActionInvoker {
             name: None,
             device: None,
             grant: None,
+            holds_connection: false,
         }
     }
 

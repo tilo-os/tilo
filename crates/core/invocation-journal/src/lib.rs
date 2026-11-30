@@ -74,6 +74,15 @@ pub enum InvocationOwner {
         #[serde(default = "omitted_agent")]
         agent: Option<String>,
     },
+    /// A program this device's daemon launched for the person who holds an app's connection,
+    /// carrying the workspace's changes for them through that app: the person, `root`, by the
+    /// device that signed the launch, `device`, and the app, so what it does reads as the app
+    /// acting for them, never as the person pressing on that device.
+    ConnectionProgram {
+        root: [u8; 32],
+        device: [u8; 32],
+        app: String,
+    },
 }
 
 /// The value an omitted `agent` deserializes to. Serde's default for an
@@ -111,6 +120,11 @@ impl InvocationOwner {
                 device: *device,
                 agent: agent.clone(),
             },
+            Self::ConnectionProgram { root, device, app } => Actor::ConnectionProgram {
+                root: *root,
+                device: *device,
+                app: app.clone(),
+            },
         })
     }
     pub fn validate(&self) -> Result<(), String> {
@@ -122,6 +136,11 @@ impl InvocationOwner {
                 || agent.bytes().any(|byte| byte.is_ascii_control()))
         {
             return Err("invalid authenticated local invocation agent".into());
+        }
+        if let Self::ConnectionProgram { app, .. } = self
+            && !valid_app(app)
+        {
+            return Err("invalid connection program invocation app".into());
         }
         Ok(())
     }
@@ -2100,3 +2119,9 @@ mod authenticated_local_tests;
 
 #[cfg(test)]
 mod append_tests;
+
+/// Whether `app` could name the app a connection program was launched as: not empty, bounded, and
+/// free of control characters.
+pub(crate) fn valid_app(app: &str) -> bool {
+    !app.is_empty() && app.len() <= 512 && !app.bytes().any(|byte| byte.is_ascii_control())
+}

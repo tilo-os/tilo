@@ -150,7 +150,7 @@ impl AppBrokerState {
         clippy::too_many_lines,
         reason = "each origin's owner is revalidated against current policy, certificate and workspace in one ordered match"
     )]
-    fn host_action_owner(
+    pub(super) fn host_action_owner(
         &self,
         caller: &Caller,
         origin: Option<&InvocationCaller>,
@@ -288,6 +288,38 @@ impl AppBrokerState {
             Some(InvocationCaller::Shortcut(approval)) => self
                 .current_shortcut_approval(approval, workspace, actor.actor())
                 .map_err(|reason| ActionCallError::Refused { reason })?,
+            None if caller.launch_attestation().is_some() => {
+                // A program this device's daemon started for the person who holds an app's
+                // connection: the device's signed launch is the evidence of that person, checked
+                // again here as on each of its calls, and what it starts is the app's, acting for
+                // them. A launch attested for someone else is no evidence of this actor.
+                let attested = caller
+                    .launch_attestation()
+                    .map(|(launch, _line)| launch.statement().holder.as_str());
+                if actor.actor().person_id() != attested {
+                    return Err(ActionCallError::NotPermitted);
+                }
+                let certificate = self.held_launch_by(caller)?.ok_or_else(|| {
+                    ActionCallError::unavailable(
+                        "action_evidence_unavailable: the launch names no holder",
+                    )
+                })?;
+                if actor.actor().person_id()
+                    != Some(person_id_for_root(certificate.user_public_key).as_str())
+                {
+                    return Err(ActionCallError::NotPermitted);
+                }
+                let app = caller.launched_app().ok_or_else(|| {
+                    ActionCallError::unavailable(
+                        "action_evidence_unavailable: the launch names no app",
+                    )
+                })?;
+                InvocationOwner::ConnectionProgram {
+                    root: certificate.user_public_key,
+                    device: certificate.device_public_key,
+                    app: app.to_string(),
+                }
+            }
             None => {
                 // A transport key is not retained certificate ownership. Do not
                 // silently downgrade a certified caller to actor-only ownership.

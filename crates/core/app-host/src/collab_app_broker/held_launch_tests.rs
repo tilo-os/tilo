@@ -239,6 +239,97 @@ tilo_test_env::scenario! {
         assert_eq!(held.call(&program), None);
     }
 
+    phase the_holders_program_is_evidenced_by_the_holders_device;
+    {
+        // What its call is owned by: the certificate of the device that attests it, the holder's,
+        // and for the app by itself, nothing.
+        let held = held();
+        let (program, _line) = held.started(|_| {});
+        let certificate = held.state.held_launch_by(&program).unwrap().expect("the holder's device");
+        assert_eq!(certificate.user_public_key, held.cert.user_public_key);
+        assert_eq!(certificate.device_public_key, held.cert.device_public_key);
+        let itself = Caller::launched(APP).in_workspace(WORKSPACE);
+        assert!(held.state.held_launch_by(&itself).unwrap().is_none());
+    }
+
+    phase what_the_holders_program_does_is_the_apps_for_the_holder;
+    {
+        // Its invocation is owned by the app acting for the holder, from the device that signed
+        // the launch: never the holder pressing on that device, whose owner names no app.
+        let held = held();
+        let (program, _line) = held.started(|_| {});
+        let owner = held
+            .state
+            .host_action_owner(&program, None, WORKSPACE, tilo_actions::InvocationId::new())
+            .expect("the holder's program is admitted");
+        assert_eq!(
+            owner,
+            tilo_invocation_journal::InvocationOwner::ConnectionProgram {
+                root: held.cert.user_public_key,
+                device: held.cert.device_public_key,
+                app: APP.into(),
+            }
+        );
+        // The admission evidence the invocation's history keeps names the app as well.
+        assert_eq!(
+            owner.verified_actor(),
+            Some(tilo_invocation_journal::action_evidence::VerifiedActor::ConnectionProgram {
+                root: held.cert.user_public_key,
+                device: held.cert.device_public_key,
+                app: APP.into(),
+            })
+        );
+        // And what the action writes says it is Discord's program acting for its holder, where a
+        // press in Discord's window says only that the holder acted in it.
+        let actor = super::super::BrokerActor::for_caller(&program);
+        let context = super::super::invoker::host_set_invoker(None, None, &actor, Some(&program), None)
+            .unwrap();
+        let context = super::super::invoker::holding_connection(context, (&actor, Some(&program)), APP);
+        let invoker = context.and_then(|context| context.invoker).expect("an invoker");
+        assert!(invoker.holds_connection);
+        assert_eq!(invoker.acting.app.as_ref().map(ToString::to_string).as_deref(), Some(APP));
+        let pressed = Caller::launched(APP).acting_for(held.holder.as_str()).in_workspace(WORKSPACE);
+        let actor = super::super::BrokerActor::for_caller(&pressed);
+        let context = super::super::invoker::host_set_invoker(None, None, &actor, Some(&pressed), None)
+            .unwrap();
+        let context = super::super::invoker::holding_connection(context, (&actor, Some(&pressed)), APP);
+        assert!(!context.and_then(|context| context.invoker).expect("an invoker").holds_connection);
+    }
+
+    phase another_persons_call_on_the_holders_launch_is_not_permitted;
+    {
+        // The launch the holder's device attests is no evidence of anyone else.
+        let held = held();
+        let line = held.device.lines.open();
+        let launch = held.attested(&line, |_| {});
+        let bob = hex::encode(person(2).1.user_public_key);
+        let posing = Caller::launched(APP)
+            .acting_for(bob.as_str())
+            .in_workspace(WORKSPACE)
+            .attested(launch, line);
+        assert_eq!(
+            held.state
+                .host_action_owner(&posing, None, WORKSPACE, tilo_actions::InvocationId::new()),
+            Err(ActionCallError::NotPermitted)
+        );
+    }
+
+    phase a_revoked_delegation_is_refused_at_admission;
+    {
+        let held = held();
+        let (program, _line) = held.started(|_| {});
+        held.revoke();
+        match held
+            .state
+            .host_action_owner(&program, None, WORKSPACE, tilo_actions::InvocationId::new())
+        {
+            Err(ActionCallError::Refused { reason }) => {
+                assert!(reason.contains("nobody holds this connection"), "{reason}");
+            }
+            other => panic!("admitted after the delegation was taken back: {other:?}"),
+        }
+    }
+
     phase a_revoked_delegation_is_refused_at_the_next_call;
     {
         let held = held();

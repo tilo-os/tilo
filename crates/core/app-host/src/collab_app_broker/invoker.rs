@@ -127,6 +127,27 @@ pub(super) fn working_from(
     context
 }
 
+/// `context` saying whether its invoker is the program this device's daemon launched for the
+/// connection of `app`, the app the call reaches, on behalf of the person who holds it: `caller`,
+/// admitted as `actor`, with the launch attestation the host verified before it took the call.
+/// It follows [`host_set_invoker`], which built the invoker afresh, so nothing a caller wrote into
+/// its context says so, and a program launched for another app's connection is not this one's.
+pub(super) fn holding_connection(
+    mut context: Option<tilo_actions::ActionContext>,
+    (actor, caller): (&BrokerActor, Option<&tilo_actions::remote::Caller>),
+    app: &str,
+) -> Option<tilo_actions::ActionContext> {
+    if let Some(invoker) = context
+        .as_mut()
+        .and_then(|context| context.invoker.as_mut())
+    {
+        invoker.holds_connection = caller.is_some_and(|caller| {
+            caller.acting().stands_for(actor.actor()) && caller.launched_for_holder(app)
+        });
+    }
+    context
+}
+
 /// The presence a host-set context routes to (see [`host_set_invoker`]).
 pub(super) fn invoker_presence(
     context: Option<&tilo_actions::ActionContext>,
