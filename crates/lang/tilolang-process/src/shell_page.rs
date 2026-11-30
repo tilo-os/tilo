@@ -68,6 +68,10 @@ const DEVICE_APP: &str = tilolang_tilo::platform::DEVICE_APP;
 /// The surface over the windows, as the session publishes it.
 const OVERLAYS: &str = "desktop:overlays";
 
+/// The surface a carried page shows while its person's own devices do not answer; showing it
+/// again asks them once more.
+const UNREACHABLE: &str = "unreachable";
+
 /// What the session publishes a place as (`shell:place:<key>`), its key being the window's.
 const PLACE: &str = "shell:place:";
 
@@ -167,10 +171,12 @@ impl Line {
                 loop {
                     match tilo_server_protocol::page::window::receive::<CarriedAnswer>(&mut reader)
                     {
-                        Ok(Some(answer)) => heard
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .push_back(answer),
+                        Ok(Some(answer)) => {
+                            heard
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .push_back(answer);
+                        }
                         Ok(None) => break,
                         Err(error) => {
                             tracing::warn!(%error, "the page's device answered no carried answer");
@@ -607,6 +613,16 @@ impl ShellPage {
                 self.untold = true;
                 instance.ask_desktop("place", &json!({ "app": app }));
             }
+            // Trying again where the person's devices did not answer asks them once more.
+            Some(Taken::Surface(surface)) if surface == UNREACHABLE => {
+                if let Some(carried) = &mut self.carried
+                    && matches!(carried.reach, Some(Reach::Unreachable(_)))
+                    && !carried.line.closed()
+                {
+                    carried.reach = None;
+                    self.untold = true;
+                }
+            }
             Some(Taken::Surface(surface)) => {
                 self.here = if self.here == surface {
                     String::new()
@@ -640,11 +656,24 @@ impl ShellPage {
         let reading = self.reading();
         let windows = windows_reading(&reading, self.layout.as_ref());
         self.origin.borrow_mut().read(reading);
+        // Where the person's own devices did not answer, the page says so over everything: it
+        // has nothing of theirs to show, and shows nobody else's in its place.
+        let unreachable = self
+            .carried
+            .as_ref()
+            .is_some_and(|carried| matches!(carried.reach, Some(Reach::Unreachable(_))));
+        let here = if unreachable {
+            UNREACHABLE
+        } else if self.here.is_empty() {
+            "none"
+        } else {
+            self.here.as_str()
+        };
         fill(
             instance,
             OVERLAYS,
             &json!({
-                "here": if self.here.is_empty() { "none" } else { self.here.as_str() },
+                "here": here,
                 "switcher_revealed": false,
                 "switcher_scope": "workspace",
                 "spotlight": "",
@@ -1067,5 +1096,59 @@ impl<I: Invoker> Invoker for Taking<I> {
             return Invoked::Done(tilolang_tilo::runtime::Value::Unit);
         }
         self.others.invoke(invocation)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A refusal the page's device answers on a carried shell's line reaches the shell as the
+    /// answer to the ask it carried, and holds no records.
+    #[test]
+    fn a_refusal_on_the_line_reaches_the_shell_as_no_records() {
+        let (mut device, shell) = tilo_socket::pair().unwrap();
+        let (woke, waking) = std::sync::mpsc::channel();
+        let woke = Mutex::new(woke);
+        let mut line = Line::over(
+            shell,
+            Arc::new(move || {
+                let _ = woke.lock().unwrap().send(());
+            }),
+        )
+        .unwrap();
+        let id = line
+            .ask(CarriedAsk::OwnRecord {
+                action: collab_types::ShellRecordCall::Read.action().to_owned(),
+                argument: tilo_actions::remote::InvokeArgument::None,
+            })
+            .unwrap();
+        let asked: CarriedRequest = tilo_server_protocol::page::window::receive(&mut device)
+            .unwrap()
+            .unwrap();
+        assert_eq!(asked.id, id);
+        tilo_server_protocol::page::window::send(
+            &mut device,
+            &CarriedAnswer {
+                id,
+                answer: Err(tilo_actions::remote::ActionCallError::Refused {
+                    reason: "no key here".into(),
+                }),
+            },
+        )
+        .unwrap();
+        waking
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        let answered = line.answered();
+        assert_eq!(answered.len(), 1);
+        let answer = answered.into_iter().next().unwrap();
+        assert_eq!(answer.id, id);
+        assert!(held_records(answer.answer).is_err());
+        drop(device);
+        waking
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert!(line.closed());
     }
 }

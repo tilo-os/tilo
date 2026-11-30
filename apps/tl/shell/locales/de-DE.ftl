@@ -1618,6 +1618,11 @@ d-6rjhuenw = Emoji-Karte
 
 d-wdiwq4yt = Über-Fenster
 
+d-jneanmly = Geräte nicht erreichbar
+    .w-your-devices-aren-t-reachable = Deine Geräte sind nicht erreichbar
+    .w-your-desktop-is-kept-on-your = Dein Desktop liegt auf deinen eigenen Geräten, und keines davon hat geantwortet. Dieser Computer behält keine Kopie davon. Schalte eines davon ein oder prüfe, ob es online ist.
+    .w-try-again = Erneut versuchen
+
 d-tkt6f7u6 = Über-Fenster
     .w-updates = Aktualisierungen
     .w-close = Schließen

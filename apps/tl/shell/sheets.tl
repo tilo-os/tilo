@@ -23,6 +23,21 @@ view about_sheet() {
     }
 }
 
+/// The person's own desktop is kept on their own devices, and none of them answered: a page that
+/// shows it on another member's computer has nothing of theirs to show, and shows nothing of this
+/// computer's in its place. The band says so where their windows would stand, and trying again
+/// asks their devices once more.
+view unreachable_sheet() {
+    ui.EmptyState(
+        "Your devices aren't reachable",
+        message: "Your desktop is kept on your own devices, and none of them answered. This computer keeps no copy of it. Switch one of them on, or check that it is online.",
+        icon: .cloud_off,
+        action: "Try again",
+    ) {
+        on act: device.show_surface(device.overlays, surface: "unreachable")
+    }
+}
+
 /// The About sheet's content, as the session reads what this computer is.
 view about_card(a: device.AboutSheet) {
     ui.ModalDialog(

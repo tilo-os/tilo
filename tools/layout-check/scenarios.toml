@@ -1389,6 +1389,12 @@ file = "apps/tl/shell/0124-the-strips-list.scenario.tl"
 title = "the strips list"
 
 [[scenario]]
+name = "shell/your-devices-not-reachable"
+app = "shell"
+file = "apps/tl/shell/0125-your-devices-not-reachable.scenario.tl"
+title = "your devices not reachable"
+
+[[scenario]]
 name = "shortcuts/a-shortcut-being-written"
 app = "shortcuts"
 file = "apps/tl/shortcuts/0001-a-shortcut-being-written.scenario.tl"

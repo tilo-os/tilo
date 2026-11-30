@@ -230,6 +230,10 @@ template view band(content: View) {
     } else if device.overlays.here == "workspace-settings" and sheet_here() {
         // Workspace settings stand over the windows of the workspace they look after.
         workspace_settings_sheet()
+    } else if device.overlays.here == "unreachable" {
+        // A page of the person's own desktop whose devices did not answer: what it says stands
+        // where the windows would, and nothing of this computer's stands in their place.
+        unreachable_sheet()
     } else if device.overlays.here == "about" {
         // The About sheet stands over the windows, a question the person asked.
         about_sheet()

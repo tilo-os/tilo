@@ -1721,6 +1721,79 @@ fn another_members_page_asks_their_browser_to_sign_the_read_of_their_own_desktop
     });
 }
 
+/// Where the person's own devices give no answer, their page says so and offers to try again: it
+/// shows nothing of the computer's in place of their desktop, and a second try that is answered
+/// shows it.
+#[test]
+fn a_page_whose_persons_devices_do_not_answer_says_so_and_tries_again() {
+    host::run_with(&["shell", "tasks"], |host| async move {
+        let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
+        let computer = Computer::of(&daemon, &workspace);
+        computer.open_first(host.person(), (TASKS, "Tasks")).await;
+        let (_laptop, bo, root) = host
+            .other_member(
+                "Bo's laptop",
+                &workspace,
+                tilo_peer_state::join::Role::Editor,
+            )
+            .await;
+        let browser = host::certified(
+            &root,
+            bo.user_public_key,
+            "Bo's browser",
+            tilo_user_identity::DeviceCapabilities::member(),
+        );
+        let page = Page::of(&daemon, &workspace, &host::linked(&browser.1, &workspace)).await;
+        let pages = daemon.pages().unwrap();
+        let (asking, shown) = (&pages, &page);
+        let ask = move || async move {
+            tilo_test_env::within("Bo's shell asks for his own records", async {
+                loop {
+                    let asked = asking.take_own_record_asks(shown.workspace, shown.opened.page);
+                    if let Some(first) = asked.into_iter().next() {
+                        return first;
+                    }
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+        };
+        let first = ask().await;
+        pages.answer_own_record(
+            page.opened.page,
+            first.request_id,
+            tilo_server_protocol::page::OwnRecordSigned::Refused("no key here".into()),
+        );
+        let html = page
+            .until("his page says his devices gave no answer", |html| {
+                html.contains("Your devices aren&#39;t reachable")
+                    || html.contains("Your devices aren't reachable")
+            })
+            .await;
+        let again = labelled(&html, "Try again").expect("the page offers to try again");
+        page.act(Some((again, PageAction::Activate))).await;
+        let second = ask().await;
+        assert_ne!(
+            second.request_id, first.request_id,
+            "a second call is asked"
+        );
+        pages.answer_own_record(
+            page.opened.page,
+            second.request_id,
+            tilo_server_protocol::page::OwnRecordSigned::Signed(Box::new(signed_own_record(
+                (&browser.0, &browser.1),
+                &second,
+            ))),
+        );
+        page.until(
+            "his page shows his desktop once his devices answer",
+            |html| labelled(html, "Launcher").is_some() && !html.contains("Try again"),
+        )
+        .await;
+        page.close();
+    });
+}
+
 /// The device's styles are read by the person's own workspace's rules: the person reads them where
 /// they are not this device acting for itself, as their desktop page does, and a stranger is
 /// refused; where the device's folders stand is this device's alone.
