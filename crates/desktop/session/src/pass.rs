@@ -1031,12 +1031,15 @@ impl Session {
         // Which apps stopped answering reaches the session, and the person's Wait or Force quit
         // reaches the compositor.
         self.follow_app_liveness();
+        tilo_startup_metrics::launch_present_phase("liveness");
         // The apps the person can see keep the foreground tier; the ones they cannot give memory
         // back first when the machine runs low.
         self.follow_app_tiers();
+        tilo_startup_metrics::launch_present_phase("tiers");
         // The menu the reading says is up has its view over the shell, and the view goes when the
         // menu does.
         self.follow_window_menu();
+        tilo_startup_metrics::launch_present_phase("window menu");
         // Each open window takes the temperature of the workspace it is in, as this pass left it.
         self.follow_window_warmth();
         tilo_startup_metrics::launch_present_phase("windows");

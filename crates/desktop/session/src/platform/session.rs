@@ -3310,6 +3310,7 @@ impl Session {
                 &mut self.compositor,
                 Some(&self.content),
             ));
+            tilo_startup_metrics::launch_present_phase("asks followed");
             // What was plugged in since, and what the person asked of its
             // notice: an open starts Files like any other launch.
             if let Some(drives) = &self.shared.drives {
@@ -3319,6 +3320,7 @@ impl Session {
             if let Some(launch) = &self.shared.launch {
                 launch.follow();
             }
+            tilo_startup_metrics::launch_present_phase("launches followed");
             // What the tools service has to know of this pass — the media
             // attached and the person's apps — and the sheets it left for the
             // loop, which only a pass can put up. A backup of this computer's
@@ -3333,6 +3335,7 @@ impl Session {
                     .unwrap_or_default();
                 backups = self.shared.follow_tools(tools, media);
             }
+            tilo_startup_metrics::launch_present_phase("tools");
             for reply in backups {
                 let _ = reply.send(self.back_up_identity());
             }
@@ -3347,9 +3350,11 @@ impl Session {
             // The windows this device left open, one at a time, each into the
             // tab it was in.
             self.shared.follow_restore();
+            tilo_startup_metrics::launch_present_phase("restore");
             // What the apps asked of their own tabs, and of what a capture
             // may show of them, as the shell commands they are.
             self.follow_app_asks();
+            tilo_startup_metrics::launch_present_phase("app asks");
             let carried = self.shared.follow_gestures();
             if let Some(shell) = &self.shell {
                 let pointer = self.compositor.pointer_location();
@@ -3360,13 +3365,16 @@ impl Session {
             self.shared.follow_tab_menus();
             self.shared.follow_window_share_asks();
             self.follow_window_moves();
+            tilo_startup_metrics::launch_present_phase("window moves");
             self.follow_record_offers();
             self.shared.follow_branches();
+            tilo_startup_metrics::launch_present_phase("branches");
             let locked = self.compositor.locked();
             let ran = {
                 let mut look = crate::look::look(&mut self.compositor, Some(&self.content));
                 self.shared.run_invocations(locked, &mut look)
             };
+            tilo_startup_metrics::launch_present_phase("invocations");
             let commands = std::mem::take(&mut *self.shared.commands.borrow_mut());
             let commanded = !commands.is_empty();
             for command in commands {

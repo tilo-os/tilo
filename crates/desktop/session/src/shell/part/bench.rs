@@ -1,7 +1,8 @@
 //! The shell's share of an app's open, for a benchmark of the instructions it takes: a part of
-//! the shipped shell at rest with two windows, and the frames it draws once the session publishes
-//! a third, the window an open just mapped. Those frames are what the session's loop draws between
-//! mapping a window and presenting it, so their cost is part of every open.
+//! the shipped shell at rest, and the frames it draws once the session publishes the window an
+//! open just mapped, in the layout and among the session's windows as a session publishes it.
+//! Those frames are what the session's loop draws between mapping a window and presenting it, so
+//! their cost is part of every open.
 
 #![allow(
     clippy::expect_used,
@@ -9,7 +10,8 @@
 )]
 
 use super::{
-    LayoutReading, LayoutRowReading, LayoutWorkspaceReading, SessionLink, ShellIdentity, ShellPart,
+    LayoutPlaceReading, LayoutReading, LayoutRowReading, LayoutStripReading,
+    LayoutWorkspaceReading, SessionLink, ShellIdentity, ShellPart,
 };
 use std::rc::Rc;
 use tilo_session_core::surface::ShellSurface as _;
@@ -17,25 +19,59 @@ use tilo_session_core::surface::ShellSurface as _;
 /// The most frames a placement may draw before it is taken as never settling.
 const MOST_FRAMES: usize = 32;
 
+/// A window of the shell's one workspace: its key, its title, its app and whether it is in front.
+struct Open {
+    key: &'static str,
+    title: &'static str,
+    app: &'static str,
+    focused: bool,
+}
+
 /// A shell part of the shipped shell at rest, with the windows the session published to it.
 pub struct ShellAtRest {
     part: ShellPart,
     link: Rc<SessionLink>,
-    windows: Vec<serde_json::Value>,
+    windows: Vec<Open>,
     _settled: tilo_ui_base::motion::testing::Settled,
 }
 
-/// A window of the shell's one workspace, as the session publishes it.
-fn window(key: &str, title: &str, app: &str, focused: bool) -> serde_json::Value {
-    let mut window = tilo_device_surfaces::windows::Window::default();
-    key.clone_into(&mut window.key);
-    title.clone_into(&mut window.title);
-    app.clone_into(&mut window.origin_app);
-    "Main".clone_into(&mut window.strip);
-    "Home".clone_into(&mut window.workspace);
-    "1".clone_into(&mut window.workspace_key);
-    window.focused = focused;
-    serde_json::to_value(window).expect("a window writes as JSON")
+impl Open {
+    /// The window as the session publishes it among its windows.
+    fn window(&self) -> serde_json::Value {
+        let mut window = tilo_device_surfaces::windows::Window::default();
+        self.key.clone_into(&mut window.key);
+        self.title.clone_into(&mut window.title);
+        self.app.clone_into(&mut window.origin_app);
+        "Main".clone_into(&mut window.strip);
+        "Home".clone_into(&mut window.workspace);
+        "1".clone_into(&mut window.workspace_key);
+        window.focused = self.focused;
+        serde_json::to_value(window).expect("a window writes as JSON")
+    }
+
+    /// The strip the window stands in, on the shell's one row.
+    fn strip(&self) -> LayoutStripReading {
+        LayoutStripReading {
+            key: format!("s{}", self.key),
+            workspace: "1".to_owned(),
+            row: "r1".to_owned(),
+            width: 500,
+            active: format!("p{}", self.key),
+            ..LayoutStripReading::default()
+        }
+    }
+
+    /// The place the window is in its strip.
+    fn place(&self) -> LayoutPlaceReading {
+        LayoutPlaceReading {
+            key: format!("p{}", self.key),
+            strip: format!("s{}", self.key),
+            shows: self.app.to_owned(),
+            title: self.title.to_owned(),
+            name: format!("{} — Notes", self.title),
+            ..LayoutPlaceReading::default()
+        }
+    }
 }
 
 impl ShellAtRest {
@@ -43,6 +79,29 @@ impl ShellAtRest {
     /// its one row, drawn until it draws nothing more.
     #[must_use]
     pub fn new() -> Self {
+        Self::with(vec![
+            Open {
+                key: "11",
+                title: "Release planning",
+                app: "so.tilo.notes",
+                focused: true,
+            },
+            Open {
+                key: "12",
+                title: "Inbox",
+                app: "so.tilo.mail",
+                focused: false,
+            },
+        ])
+    }
+
+    /// The shipped shell as a session that just started shows it: no window open yet.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self::with(Vec::new())
+    }
+
+    fn with(windows: Vec<Open>) -> Self {
         let settled = tilo_ui_base::motion::testing::settled();
         let packages = super::compile_shell().expect("the shipped shell compiles");
         let app = packages
@@ -70,27 +129,6 @@ impl ShellAtRest {
                 "switcher_scope": "workspace",
             }),
         );
-        link.publish_layout(LayoutReading {
-            person: "Pat".to_owned(),
-            rows: vec![LayoutRowReading {
-                key: "r1".to_owned(),
-                workspace: "1".to_owned(),
-                name: "Main".to_owned(),
-                current: true,
-                ..LayoutRowReading::default()
-            }],
-            workspaces: vec![LayoutWorkspaceReading {
-                key: "1".to_owned(),
-                name: "Home".to_owned(),
-                current: true,
-                home: String::new(),
-            }],
-            ..LayoutReading::default()
-        });
-        let windows = vec![
-            window("11", "Release planning", "so.tilo.notes", true),
-            window("12", "Inbox", "so.tilo.mail", false),
-        ];
         let mut part = ShellPart::new(
             ShellIdentity {
                 app: &app,
@@ -117,16 +155,45 @@ impl ShellAtRest {
             windows,
             _settled: settled,
         };
-        shell.publish_windows();
+        shell.publish();
         shell.settle();
         shell
     }
 
-    fn publish_windows(&self) {
+    /// Publish the layout and the session's windows as they stand: each window in a strip of its
+    /// own on the one row, the one in front last.
+    fn publish(&self) {
+        let front = self
+            .windows
+            .iter()
+            .find(|open| open.focused)
+            .map(|open| format!("s{}", open.key))
+            .unwrap_or_default();
+        self.link.publish_layout(LayoutReading {
+            person: "Pat".to_owned(),
+            front,
+            rows: vec![LayoutRowReading {
+                key: "r1".to_owned(),
+                workspace: "1".to_owned(),
+                name: "Main".to_owned(),
+                current: true,
+                ..LayoutRowReading::default()
+            }],
+            workspaces: vec![LayoutWorkspaceReading {
+                key: "1".to_owned(),
+                name: "Home".to_owned(),
+                current: true,
+                home: String::new(),
+            }],
+            strips: self.windows.iter().map(Open::strip).collect(),
+            places: self.windows.iter().map(Open::place).collect(),
+            ..LayoutReading::default()
+        });
+        let all: Vec<serde_json::Value> = self.windows.iter().map(Open::window).collect();
         self.link.publish_reading(
             "session:windows",
             "so.tilo.device#Windows",
-            serde_json::json!({ "all": self.windows }),
+            serde_json::json!({ "all": all }),
         );
     }
 
@@ -139,15 +206,20 @@ impl ShellAtRest {
         drew
     }
 
-    /// The session publishes the window an open just mapped, focused, and the shell draws the
-    /// frames that place it until it draws nothing more: how many frames drew.
+    /// The session publishes the window an open just mapped, in front in a strip of its own, and
+    /// the shell draws the frames that place it until it draws nothing more: how many frames
+    /// drew.
     pub fn place_window(&mut self) -> usize {
-        for window in &mut self.windows {
-            window["focused"] = serde_json::json!(false);
+        for open in &mut self.windows {
+            open.focused = false;
         }
-        self.windows
-            .push(window("13", "Q3 plan", "so.tilo.notes", true));
-        self.publish_windows();
+        self.windows.push(Open {
+            key: "13",
+            title: "Q3 plan",
+            app: "so.tilo.notes",
+            focused: true,
+        });
+        self.publish();
         self.settle()
     }
 

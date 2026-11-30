@@ -34,6 +34,20 @@ fn shell_places_a_mapped_window(mut shell: ShellAtRest) -> (usize, ShellAtRest) 
     (frames, shell)
 }
 
+/// The shipped shell as a session that just started shows it, with no window open yet.
+fn shell_with_no_window() -> ShellAtRest {
+    ShellAtRest::empty()
+}
+
+// The frames the shell draws for the first window of a session: the open a person makes first,
+// and the one every open-time test measures.
+#[library_benchmark]
+#[bench::no_windows(shell_with_no_window())]
+fn shell_places_the_first_window(mut shell: ShellAtRest) -> (usize, ShellAtRest) {
+    let frames = black_box(shell.place_window());
+    (frames, shell)
+}
+
 // A frame of the shell at rest, which every pass of the session's loop asks of it, an open's
 // passes included.
 #[library_benchmark]
@@ -45,7 +59,7 @@ fn shell_frame_at_rest(mut shell: ShellAtRest) -> (bool, ShellAtRest) {
 
 library_benchmark_group!(
     name = shell;
-    benchmarks = shell_places_a_mapped_window, shell_frame_at_rest
+    benchmarks = shell_places_a_mapped_window, shell_places_the_first_window, shell_frame_at_rest
 );
 
 main!(library_benchmark_groups = shell);
