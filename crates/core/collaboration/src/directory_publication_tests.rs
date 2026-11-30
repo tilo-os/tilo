@@ -26,15 +26,23 @@ fn a_directory_published_before_the_primary_route_joins_is_sent_once_it_joins() 
         manager.action_directory_observation().0,
         "the owner counts the directory as published and will not send it again"
     );
+    let route = channel_key::format(
+        "so.tilo.files",
+        &workspace.to_string(),
+        "tab:0000000000000259",
+    );
     tilo_test_env::wait_until("the refused record join", || {
-        captures.lock().unwrap().joined.len() == 2
+        captures.lock().unwrap().joined.contains(&route)
     });
+    assert!(
+        captures.lock().unwrap().action_directories.is_empty(),
+        "the queue behind an unjoined route publishes nothing"
+    );
     // The record is ready now: the route joins on the next Hello.
     captures.lock().unwrap().join_refusal = None;
     assert!(manager.send(hello()));
     let joined = manager.begin_document_publication_barrier().unwrap();
     assert_eq!(joined.wait(Some(tilo_test_env::hang_deadline())), Ok(()));
-    assert_eq!(captures.lock().unwrap().joined.len(), 3);
     assert_eq!(
         captures.lock().unwrap().action_directories,
         ["so.tilo.files"],

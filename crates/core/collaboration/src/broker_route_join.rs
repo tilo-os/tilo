@@ -149,14 +149,44 @@ pub(super) async fn join_route(
         .and_then(collab_types::document::DocumentId::parse)
         .is_some_and(|record| record.is_chain_head());
 
-    // Whether the workspace seals what it keeps: asked first, and where the host admits this
-    // connection, so a record the app may not open ends its route here, with the host's reason.
+    // The host decides what this connection holds on a record when it first names one, and the
+    // launch binding is a question about that record: asked beside the sealed question it rides
+    // the same decision, instead of costing a second round trip after it. The route does not wait
+    // for the binding's answer; the snapshot is kept for the reads that ask for it, once it
+    // arrives, and only on a route the sealed question let through.
+    let (admitted, admitted_rx) = tokio::sync::oneshot::channel();
+    if !chain_head {
+        let channel = channel.clone();
+        let state = inbound_tx.state.clone();
+        let (key, route) = (channel_id.clone(), spec.clone());
+        tokio::task::spawn_local(async move {
+            let Ok(snapshot) = channel.connection_snapshot().await else {
+                return;
+            };
+            if admitted_rx.await != Ok(true) {
+                return;
+            }
+            if snapshot.app_id == route.app_id
+                && snapshot.workspace == route.cluster_id.to_string()
+                && snapshot.document == route.document.as_deref().unwrap_or("")
+            {
+                state
+                    .connection_snapshots
+                    .lock_recover()
+                    .insert(key, snapshot);
+            }
+        });
+    }
+
+    // Whether the workspace seals what it keeps: the question the join rests on, so a record the
+    // app may not open ends its route here, with the host's reason.
     let sealed = if cluster_route {
         false
     } else {
         match channel.sealed().await {
             Ok(sealed) => sealed,
             Err(error) => {
+                let _ = admitted.send(false);
                 tracing::warn!(
                     "collab: opening record {channel_id} failed ({error}); route unavailable"
                 );
@@ -164,6 +194,7 @@ pub(super) async fn join_route(
             }
         }
     };
+    let _ = admitted.send(true);
     tilo_startup_metrics::startup_mark("collab-join-channel");
 
     if chain_head {
@@ -183,19 +214,6 @@ pub(super) async fn join_route(
             _record: None,
         });
     }
-
-    if let Ok(snapshot) = channel.connection_snapshot().await
-        && snapshot.app_id == spec.app_id
-        && snapshot.workspace == spec.cluster_id.to_string()
-        && snapshot.document == spec.document.as_deref().unwrap_or("")
-    {
-        inbound_tx
-            .state
-            .connection_snapshots
-            .lock_recover()
-            .insert(channel_id.clone(), snapshot);
-    }
-    tilo_startup_metrics::startup_mark("collab-join-connection-snapshot");
 
     // The record's changes go to the device's store, which seals and signs
     // them; the content the record references is sealed here, under the
