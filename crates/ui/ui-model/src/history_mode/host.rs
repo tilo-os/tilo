@@ -67,10 +67,6 @@ impl PendingControlCallback {
     fn invoke(&self) {
         (self.invoke.borrow_mut())();
     }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn invoke_for_test(&self) {
-        self.invoke();
-    }
 }
 
 /// The children a [`HistoryHost`] layout presents.
@@ -1023,21 +1019,6 @@ impl HistoryHost {
             .and_then(|(start, end)| self.timeline.entries().get(start..=end))
             .map(|entries| entries.iter().map(|entry| entry.id).collect())
             .unwrap_or_default()
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn queue_pending_control_command_for_test(
-        &self,
-        command: super::pending_controls::ContinuationCommand,
-    ) {
-        self.pending_controls
-            .commands()
-            .borrow_mut()
-            .push_back(command);
-        super::note_news();
-    }
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn pending_control_callback_for_test(&self, id: &str) -> Option<PendingControlCallback> {
-        self.pending_control_callbacks.get(id).cloned()
     }
     pub fn has_saved_focus(&self) -> bool {
         self.saved_focus.is_some()

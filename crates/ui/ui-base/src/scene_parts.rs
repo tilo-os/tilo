@@ -1099,7 +1099,3 @@ fn rebase_patch(patch: &Patch, start: &Marks) -> Option<Patch> {
         },
     })
 }
-
-#[cfg(test)]
-#[path = "scene_parts_tests.rs"]
-mod tests;

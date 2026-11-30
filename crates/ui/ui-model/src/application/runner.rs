@@ -91,6 +91,9 @@ impl NativeProcess {
         let launcher_instance = environment.continuity_instance.is_some();
         let launched_workspace = environment.workspace_id.clone();
         let resolved = environment.resolve(definition.app_id(), &author)?;
+        if resolved.no_workspace_connection {
+            return Err(LaunchError::NotConnected);
+        }
         let permissions = tilo_ui_base::permissions::SharedPermissions::default();
         // The window's records are the workspace's: read over the connection the window joins,
         // and what it changes published on the records' routes. Without one nothing it does
@@ -99,6 +102,9 @@ impl NativeProcess {
             Some(workspace_id) => {
                 let documents = match resolved.documents {
                     Some(documents) => Some(documents),
+                    None if resolved.no_workspace_connection => {
+                        return Err(LaunchError::NotConnected);
+                    }
                     None => match connected_documents() {
                         Ok(documents) => Some((documents, false)),
                         Err(_) if lock_surface() => None,
@@ -318,6 +324,9 @@ struct NativeProcessEnvironment {
     /// workspace's store over the window's connection when `None`, its routes publishing what it
     /// changes.
     documents: Option<(Rc<dyn crate::resource::DocumentPort>, bool)>,
+    /// Whether this window has no workspace connection at all: a program started where Tilo is
+    /// not running says so rather than reading whatever connection this process holds.
+    no_workspace_connection: bool,
     xdg_data_home: Option<PathBuf>,
     local_app_data: Option<PathBuf>,
     user_profile: Option<PathBuf>,
@@ -333,6 +342,7 @@ struct ResolvedNativeProcessHost {
     workspace_scoped: bool,
     instance_id: InstanceId,
     documents: Option<(Rc<dyn crate::resource::DocumentPort>, bool)>,
+    no_workspace_connection: bool,
 }
 
 impl NativeProcessEnvironment {
@@ -357,6 +367,7 @@ impl NativeProcessEnvironment {
             workspace_id: launched_workspace(),
             continuity_instance: string("TILO_CONTINUITY_INSTANCE"),
             documents: None,
+            no_workspace_connection: false,
             xdg_data_home: path("XDG_DATA_HOME"),
             local_app_data: path("LOCALAPPDATA"),
             user_profile: path("USERPROFILE"),
@@ -417,6 +428,7 @@ impl NativeProcessEnvironment {
             workspace_scoped: launched.is_some_and(|(_, scoped)| scoped),
             instance_id,
             documents: self.documents,
+            no_workspace_connection: self.no_workspace_connection,
         })
     }
 
@@ -1797,6 +1809,7 @@ mod native_process_tests {
             &definition(probe::APP),
             NativeProcessEnvironment {
                 documents: None,
+                no_workspace_connection: true,
                 ..environment(temp.path())
             },
             probe::author(),

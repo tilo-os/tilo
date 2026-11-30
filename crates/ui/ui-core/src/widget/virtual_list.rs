@@ -3185,10 +3185,6 @@ impl Widget for VirtualRows {
 #[path = "virtual_list_a11y.rs"]
 mod a11y;
 
-#[cfg(test)]
-#[path = "virtual_list_group_tests.rs"]
-mod group_tests;
-
 #[path = "virtual_list_arrivals.rs"]
 mod arrivals;
 

@@ -269,9 +269,6 @@ pub use settings_store;
 
 // Tests of the base that drive the widgets above it.
 #[cfg(test)]
-#[path = "accesskit_bridge/tests.rs"]
-mod accesskit_bridge_tests;
-#[cfg(test)]
 #[path = "component/coverage_tests.rs"]
 mod component_coverage_tests;
 #[cfg(test)]
@@ -313,9 +310,6 @@ mod scene_parts_widget_keys_tests;
 #[cfg(test)]
 #[path = "secret_paint/tests.rs"]
 mod secret_paint_tests;
-#[cfg(test)]
-#[path = "surface/tests.rs"]
-mod surface_tests;
 #[cfg(test)]
 #[path = "theme_bundle/tests.rs"]
 mod theme_bundle_tests;

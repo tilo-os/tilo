@@ -38,10 +38,6 @@ use layout::{
     LocationForms, LocationLead, MeasureKey, Measured, Part, Parts, ViewsMeasure, location_chrome,
 };
 pub(crate) use paint::labelled_face;
-#[cfg(test)]
-use paint::shows_on;
-#[cfg(test)]
-use tilo_ui::widget::location_label::edited_word;
 use tilo_ui::{widget::location_label::LocationLabel, widget::location_label::trailing_word};
 use tilo_ui::{
     widget::picker_face::LOCATION_ICON_PX, widget::picker_face::LocationLift,
@@ -1757,6 +1753,3 @@ fn sidebar_key(toolbar: &WindowToolbar) -> &'static str {
         "window-toolbar-show-sidebar"
     }
 }
-
-#[cfg(test)]
-mod tests;

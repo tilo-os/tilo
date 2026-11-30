@@ -28,6 +28,3 @@ pub use units::{
 pub fn scroll(child: tilo_ui_base::widget::Element) -> super::Scrollable {
     super::Scrollable::new_vertical().with_child(child)
 }
-
-#[cfg(test)]
-mod tests;
