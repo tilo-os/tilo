@@ -28,14 +28,15 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import crate  # noqa: E402
 from rust_source import is_test_file, production_source  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 WIDGETS = (
-    Path("crates/ui/ui-base/src/widget"),
-    Path("crates/ui/ui-controls/src/widget"),
-    Path("crates/ui/ui-chrome/src/widget"),
-    Path("crates/ui/ui-core/src/widget"),
+    crate("tilo-ui-base") / "src/widget",
+    crate("tilo-ui-controls") / "src/widget",
+    crate("tilo-ui-chrome") / "src/widget",
+    crate("tilo-ui") / "src/widget",
 )
 
 WRITES = re.compile(

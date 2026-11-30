@@ -33,6 +33,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import tree_path  # noqa: E402
 from rust_source import is_test_file, line_number, production_source  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -445,6 +446,10 @@ def manifest_entries(entries: list[dict], errors: list[str]) -> list[dict]:
                 'written as (`effect = "Format"` for `#[effect(job, destructive)]`)'
             )
             continue
+        # The entry names its crate and the path inside it; the tree path is resolved here, so
+        # a crate that moves between groups needs no edit to the table.
+        if isinstance(entry.get("file"), str):
+            entry["file"] = tree_path(entry["file"])
         kept.append(entry)
     return kept
 

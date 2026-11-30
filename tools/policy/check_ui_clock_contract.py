@@ -47,6 +47,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import crate  # noqa: E402
 from clock_imports import CLOCK_PATTERN, clock_imports  # noqa: E402
 from judged import Judged, add_staged_argument, judged  # noqa: E402
 from rust_source import (  # noqa: E402
@@ -59,35 +60,35 @@ from rust_source import (  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 CRATES = (
-    Path("crates/ui/ui-core"),
-    Path("crates/ui/ui-render"),
-    Path("crates/ui/tilo-rich-edit"),
-    Path("crates/ui/ui-assistant"),
-    Path("crates/ui/ui-charts"),
-    Path("crates/ui/ui-choosers"),
-    Path("crates/ui/ui-drawing"),
-    Path("crates/ui/ui-input-widgets"),
-    Path("crates/ui/ui-media-widgets"),
-    Path("crates/ui/ui-window-widgets"),
-    Path("crates/ui/ui-webview"),
-    Path("crates/ui/ui-conversation"),
-    Path("crates/ui/ui-keypad"),
-    Path("crates/ui/ui-timeline"),
-    Path("crates/ui/ui-capture"),
-    Path("crates/ui/ui-video"),
-    Path("crates/ui/ui-secret"),
-    Path("crates/ui/ui-search"),
-    Path("crates/ui/ui-file-picker"),
-    Path("crates/ui/ui-nav"),
-    Path("crates/ui/ui-map"),
-    Path("crates/ui/ui-model"),
-    Path("crates/ui/ui-controls"),
-    Path("crates/ui/ui-chrome"),
-    Path("crates/ui/ui-math"),
-    Path("crates/sdk/tilo-process-services"),
-    Path("crates/core/collaboration"),
+    crate("tilo-ui"),
+    crate("tilo-ui-render"),
+    crate("tilo-rich-edit"),
+    crate("tilo-ui-assistant"),
+    crate("tilo-ui-charts"),
+    crate("tilo-ui-choosers"),
+    crate("tilo-ui-drawing"),
+    crate("tilo-ui-input-widgets"),
+    crate("tilo-ui-media-widgets"),
+    crate("tilo-ui-window-widgets"),
+    crate("tilo-ui-webview"),
+    crate("tilo-ui-conversation"),
+    crate("tilo-ui-keypad"),
+    crate("tilo-ui-timeline"),
+    crate("tilo-ui-capture"),
+    crate("tilo-ui-video"),
+    crate("tilo-ui-secret"),
+    crate("tilo-ui-search"),
+    crate("tilo-ui-file-picker"),
+    crate("tilo-ui-nav"),
+    crate("tilo-ui-map"),
+    crate("tilo-ui-model"),
+    crate("tilo-ui-controls"),
+    crate("tilo-ui-chrome"),
+    crate("tilo-ui-math"),
+    crate("tilo-process-services"),
+    crate("tilo-collaboration"),
 )
-CLOCK_MODULE = Path("crates/sdk/tilo-process-services/src/time.rs")
+CLOCK_MODULE = crate("tilo-process-services") / "src/time.rs"
 
 # Every Rust source of the tree: a crate that depends on the toolkit names the
 # clock module as `ui::time`, and reads it past the clock module wherever it sits.
@@ -132,7 +133,7 @@ OWN_PROCESS_TEST = "tilo_test_env::in_own_process("
 CAPTURE_ASKS = "wall_frozen()"
 # The capture launcher itself: it pins the clock for the process its frames
 # are drawn in, and no test reaches it.
-CAPTURE_LAUNCHER = Path("crates/ui/ui-base/src/clock.rs")
+CAPTURE_LAUNCHER = crate("tilo-ui-base") / "src/clock.rs"
 
 
 @dataclass(frozen=True)

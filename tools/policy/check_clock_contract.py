@@ -48,6 +48,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import crate  # noqa: E402
 from clock_imports import CLOCK_PATTERN, clock_imports  # noqa: E402
 from judged import Judged, add_staged_argument, judged  # noqa: E402
 from rust_source import code_only, is_test_file, line_number, production_source  # noqa: E402
@@ -58,22 +59,22 @@ ROOT = Path(__file__).resolve().parents[2]
 # The crates whose clock reads decide what a peer may do, and the shared types
 # they carry those decisions in.
 SCOPES = (
-    Path("crates/core/tilo-peer-state"),
-    Path("crates/core/collab-types"),
-    Path("crates/core/workspace-join"),
-    Path("crates/core/app-host/src"),
-    Path("crates/core/session-client"),
-    Path("crates/desktop/session/src/sync"),
-    Path("crates/core/tilo-workspace-service"),
+    crate("tilo-peer-state"),
+    crate("tilo-collab-types"),
+    crate("tilo-workspace-join"),
+    crate("tilo-app-host") / "src",
+    crate("tilo-session-client"),
+    crate("tilo-session") / "src/sync",
+    crate("tilo-workspace-service"),
     # tilolang's compiler, runtime and window also run in a browser page
     # (wasm32-unknown-unknown), where the standard clock has no time and a read
     # of it panics: the page has only the clock a host lends through `tilo_clock`.
     # Their examples and benches run natively only.
-    Path("crates/lang/tilolang/src"),
-    Path("crates/lang/tilolang-runtime/src"),
-    Path("crates/lang/tilolang-tilo/src"),
-    Path("crates/lang/tilolang-window/src"),
-    Path("crates/lang/tilolang-web/src"),
+    crate("tilolang") / "src",
+    crate("tilolang-runtime") / "src",
+    crate("tilolang-tilo") / "src",
+    crate("tilolang-window") / "src",
+    crate("tilolang-web") / "src",
 )
 
 # A clock read: `Instant::now()`, `std::time::Instant::now()`,
@@ -107,13 +108,13 @@ TIMERS = {
     Path(
         "crates/core/app-host/src/collab_app_broker/committed_document.rs"
     ): TIMER_REASON,
-    Path("crates/core/tilo-workspace-service/src/peer/arriving.rs"): TIMER_REASON,
-    Path("crates/core/tilo-workspace-service/src/peer/access_audit.rs"): TIMER_REASON,
-    Path("crates/core/tilo-workspace-service/src/peer/delivery.rs"): TIMER_REASON,
-    Path("crates/core/tilo-workspace-service/src/peer/session.rs"): TIMER_REASON,
-    Path("crates/core/tilo-workspace-service/src/presence_mailbox.rs"): TIMER_REASON,
-    Path("crates/core/tilo-workspace-service/src/workspace.rs"): TIMER_REASON,
-    Path("crates/core/app-host/src/agents.rs"): TIMER_REASON,
+    crate("tilo-workspace-service") / "src/peer/arriving.rs": TIMER_REASON,
+    crate("tilo-workspace-service") / "src/peer/access_audit.rs": TIMER_REASON,
+    crate("tilo-workspace-service") / "src/peer/delivery.rs": TIMER_REASON,
+    crate("tilo-workspace-service") / "src/peer/session.rs": TIMER_REASON,
+    crate("tilo-workspace-service") / "src/presence_mailbox.rs": TIMER_REASON,
+    crate("tilo-workspace-service") / "src/workspace.rs": TIMER_REASON,
+    crate("tilo-app-host") / "src/agents.rs": TIMER_REASON,
 }
 
 DIRECT = {
@@ -130,7 +131,7 @@ DIRECT = {
 # The tree's own Rust sources; `vendor` is other people's code and is not ours
 # to hold to a contract, and `tilo-clock` defines the re-export.
 SOURCE_ROOTS = ("crates", "apps", "examples", "tools", "fuzz", "os")
-REEXPORT_CRATE = Path("crates/platform/tilo-clock")
+REEXPORT_CRATE = crate("tilo-clock")
 
 # `tilo_clock::time::Instant::now()`, at any depth of module path.
 QUALIFIED_READ = re.compile(

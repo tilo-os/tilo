@@ -42,6 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import tree_path  # noqa: E402
 from judged import STAGED_FLAG, git, judged  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -166,7 +167,11 @@ def holds(identifier: tuple[str, ...], term: tuple[str, ...]) -> bool:
 
 
 def load_rows() -> list[dict]:
-    return tomllib.loads(WORDS.read_text(encoding="utf-8"))["word"]
+    rows = tomllib.loads(WORDS.read_text(encoding="utf-8"))["word"]
+    for row in rows:
+        if row.get("paths"):
+            row["paths"] = [tree_path(path) for path in row["paths"]]
+    return rows
 
 
 def spec_rows() -> list[str]:

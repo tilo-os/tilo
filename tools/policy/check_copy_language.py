@@ -194,6 +194,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import derived_catalogue  # noqa: E402
 import rust_source  # noqa: E402
+from crate_paths import crate, group, tree_path  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -499,14 +500,15 @@ class SaveException:
     text: str | None
 
 
-def load_save_exceptions(path: Path) -> set[SaveException]:
+def load_save_exceptions(path: Path, root: Path = ROOT) -> set[SaveException]:
     data = tomllib.loads(path.read_text()) if path.exists() else {}
     allowed = set()
     for entry in data.get("allow", []):
         if not entry.get("reason", "").strip():
             raise ValueError(f"{path.name}: an exception has no reason: {entry}")
         exception = SaveException(entry.get("unit"), entry.get("key"),
-                                  entry.get("file"), entry.get("text"))
+                                  tree_path(entry["file"], root) if entry.get("file") else None,
+                                  entry.get("text"))
         if not ((exception.unit and exception.key) or (exception.file and exception.text)):
             raise ValueError(f"{path.name}: name `unit` and `key`, or `file` and `text`: {entry}")
         allowed.add(exception)
@@ -695,36 +697,35 @@ TEXT_CONSTRUCTORS = (
 
 # Where a surface's own words are painted: the roots whose crates draw a
 # window a person opens.
-SURFACE_ROOTS = ("apps/", "crates/session/")
+SURFACE_ROOTS = ("apps/",)
 # Crates of the same kind that live in other groups.
 SURFACE_ROOTS += (
-    "crates/services/media-controls/",
+    crate("tilo-media-controls").as_posix() + "/",
 )
 # Crates of the same kind that live in other groups.
 SURFACE_ROOTS += (
-    "crates/desktop/",
-    "crates/os/audio-service/",
-    "crates/os/bluetooth-agent/",
-    "crates/core/session-client/",
-    "crates/os/connectivity-service/",
-    "crates/services/crash-reports/",
-    "crates/os/network-secret-agent/",
-    "crates/os/polkit-agent/",
-    "crates/os/power-service/",
-    "crates/os/prepared-setup-model/",
-    "crates/core/session-actions/",
-    "crates/os/system-service/",
-    "crates/services/vision-service/",
-    "crates/core/workspace-directory/",
+    group("desktop").as_posix() + "/",
+    crate("tilo-audio-service").as_posix() + "/",
+    crate("tilo-bluetooth-agent").as_posix() + "/",
+    crate("tilo-session-client").as_posix() + "/",
+    crate("tilo-connectivity-service").as_posix() + "/",
+    crate("tilo-crash-reports").as_posix() + "/",
+    crate("tilo-network-secret-agent").as_posix() + "/",
+    crate("tilo-polkit-agent").as_posix() + "/",
+    crate("tilo-session-power").as_posix() + "/",
+    crate("tilo-session-actions").as_posix() + "/",
+    crate("tilo-system-service").as_posix() + "/",
+    crate("tilo-vision-service").as_posix() + "/",
+    crate("tilo-workspace-directory").as_posix() + "/",
 )
 # Crates of the same kind that live in other groups.
 SURFACE_ROOTS += (
-    "crates/os/console-control/",
-    "crates/os/greetd-client/",
-    "crates/os/greeter/",
-    "crates/os/install-plan/",
-    "crates/os/install-profile-model/",
-    "crates/integrations/messaging-service/",
+    crate("console-control").as_posix() + "/",
+    crate("greetd-client").as_posix() + "/",
+    crate("greeter").as_posix() + "/",
+    crate("install-plan").as_posix() + "/",
+    crate("install-profile-model").as_posix() + "/",
+    crate("tilo-messaging-service").as_posix() + "/",
 )
 
 # Crates a window's words can be written in without painting a window of their

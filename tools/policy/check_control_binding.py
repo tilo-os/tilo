@@ -20,12 +20,14 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from crate_paths import crate  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[2]
 SCANNED = (Path("crates"), Path("apps"), Path("tools"), Path("sdk"))
 CONSTRUCTOR = "from_tilo_ui_binding"
 ALLOWED = (
-    Path("crates/ui/ui-base/src/widget/action_emitter.rs"),
-    Path("crates/ui/ui-controls/src/bind.rs"),
+    crate("tilo-ui-base") / "src/widget/action_emitter.rs",
+    crate("tilo-ui-controls") / "src/bind.rs",
 )
 
 

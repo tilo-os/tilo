@@ -30,6 +30,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import crate  # noqa: E402
 from judged import add_staged_argument, judged  # noqa: E402
 from rust_source import blank_test_items  # noqa: E402
 
@@ -38,37 +39,37 @@ ROOT = Path(__file__).resolve().parents[2]
 # toolkit does: each root with the files of it that are checked (all, or one
 # module and its children).
 SRCS = (
-    Path("crates/ui/ui-base/src"),
-    Path("crates/ui/ui-app/src"),
-    Path("crates/ui/ui-core/src"),
-    Path("crates/ui/ui-render/src"),
-    Path("crates/ui/ui-assistant/src"),
-    Path("crates/ui/ui-charts/src"),
-    Path("crates/ui/ui-choosers/src"),
-    Path("crates/ui/ui-drawing/src"),
-    Path("crates/ui/ui-input-widgets/src"),
-    Path("crates/ui/ui-media-widgets/src"),
-    Path("crates/ui/ui-window-widgets/src"),
-    Path("crates/ui/ui-webview/src"),
-    Path("crates/ui/ui-conversation/src"),
-    Path("crates/ui/ui-keypad/src"),
-    Path("crates/ui/ui-timeline/src"),
-    Path("crates/ui/ui-capture/src"),
-    Path("crates/ui/ui-video/src"),
-    Path("crates/ui/ui-secret/src"),
-    Path("crates/ui/ui-search/src"),
-    Path("crates/ui/ui-file-picker/src"),
-    Path("crates/ui/ui-nav/src"),
-    Path("crates/ui/ui-map/src"),
-    Path("crates/ui/ui-model/src"),
-    Path("crates/ui/ui-controls/src"),
-    Path("crates/ui/ui-chrome/src"),
-    Path("crates/ui/ui-math/src"),
+    crate("tilo-ui-base") / "src",
+    crate("tilo-ui-app") / "src",
+    crate("tilo-ui") / "src",
+    crate("tilo-ui-render") / "src",
+    crate("tilo-ui-assistant") / "src",
+    crate("tilo-ui-charts") / "src",
+    crate("tilo-ui-choosers") / "src",
+    crate("tilo-ui-drawing") / "src",
+    crate("tilo-ui-input-widgets") / "src",
+    crate("tilo-ui-media-widgets") / "src",
+    crate("tilo-ui-window-widgets") / "src",
+    crate("tilo-ui-webview") / "src",
+    crate("tilo-ui-conversation") / "src",
+    crate("tilo-ui-keypad") / "src",
+    crate("tilo-ui-timeline") / "src",
+    crate("tilo-ui-capture") / "src",
+    crate("tilo-ui-video") / "src",
+    crate("tilo-ui-secret") / "src",
+    crate("tilo-ui-search") / "src",
+    crate("tilo-ui-file-picker") / "src",
+    crate("tilo-ui-nav") / "src",
+    crate("tilo-ui-map") / "src",
+    crate("tilo-ui-model") / "src",
+    crate("tilo-ui-controls") / "src",
+    crate("tilo-ui-chrome") / "src",
+    crate("tilo-ui-math") / "src",
 )
 BELOW_TOOLKIT = (
-    (Path("crates/sdk/tilo-process-services/src"), None),
-    (Path("crates/core/collaboration/src"), None),
-    (Path("crates/platform/tilo-process/src"), "environment"),
+    (crate("tilo-process-services") / "src", None),
+    (crate("tilo-collaboration") / "src", None),
+    (crate("tilo-process") / "src", "environment"),
 )
 
 NATIVE_PREFIXES = ("native/",)

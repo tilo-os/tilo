@@ -35,19 +35,20 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import crate  # noqa: E402
 from rust_source import is_test_file, production_source  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[2]
 SCANNED = (Path("apps"), Path("crates"), Path("tools"))
 ALLOWED = (
-    Path("crates/core/content"),
-    Path("crates/core/content-device"),
-    Path("crates/sdk/tilo-app/src/framework/app.rs"),
-    Path("crates/lang/tilolang-process/src/lib.rs"),
-    Path("crates/core/fs/src/main.rs"),
-    Path("crates/core/tilo-runtime/src/cli.rs"),
-    Path("crates/core/tilo-runtime/src/device/services.rs"),
+    crate("tilo-content"),
+    crate("tilo-content-device"),
+    crate("tilo-app") / "src/framework/app.rs",
+    crate("tilolang-process") / "src/lib.rs",
+    crate("tilo-fs") / "src/main.rs",
+    crate("tilo-runtime") / "src/cli.rs",
+    crate("tilo-runtime") / "src/device/services.rs",
 )
 CALL = re.compile(
     r"\b(?:tilo_content_device\s*::\s*for_app|ContentStore\s*::\s*local_for_app)\b"

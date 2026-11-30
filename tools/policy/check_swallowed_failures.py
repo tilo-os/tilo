@@ -53,6 +53,7 @@ from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import crate  # noqa: E402
 from judged import STAGED_FLAG, Judged, judged  # noqa: E402
 from rust_source import Literal, blank_test_items, is_test_file, lex, matching  # noqa: E402
 
@@ -60,24 +61,23 @@ ROOT = Path(__file__).resolve().parents[2]
 # Where a failure is the person's or a peer's problem when it is dropped: every
 # rule below holds here.
 SCANNED = (
-    Path("crates/core/app-host/src"),
-    Path("crates/core/tilo-peer-state"),
-    Path("crates/core/collaboration"),
-    Path("crates/sdk/tilo-app"),
-    Path("crates/desktop/session"),
-    Path("crates/desktop/capture-studio"),
-    Path("crates/desktop/desktop-search"),
+    crate("tilo-app-host") / "src",
+    crate("tilo-peer-state"),
+    crate("tilo-collaboration"),
+    crate("tilo-app"),
+    crate("tilo-session"),
+    crate("tilo-desktop-search"),
 )
 # Where only the decode rule holds: the app-hosting code that reads stored
 # surfaces and messages.
 DECODE_ONLY = (
-    Path("crates/lang/tilolang-process"),
-    Path("crates/lang/tilolang-tilo"),
-    Path("crates/sdk/tilo-app-window"),
-    Path("crates/core/tilo-workspace-service"),
-    Path("crates/core/person-services"),
-    Path("crates/core/app-host"),
-    Path("crates/core/runtime-portal"),
+    crate("tilolang-process"),
+    crate("tilolang-tilo"),
+    crate("tilo-app-window"),
+    crate("tilo-workspace-service"),
+    crate("tilo-person-services"),
+    crate("tilo-app-host"),
+    crate("tilo-runtime-portal"),
 )
 # The call a dropped failure names its reason in (`crates/platform/tilo-failure`),
 # from its name to the bracket that closes it.

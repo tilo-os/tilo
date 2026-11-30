@@ -55,110 +55,111 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import crate, group  # noqa: E402
 from rust_source import is_test_file, line_number, production_source  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[2]
 # The toolkit, the session (shell, desktop) and the apps: everything that draws UI.
-SCANNED = (Path("crates/sdk"), Path("crates/session"), Path("apps"))
+SCANNED = (group("sdk"), group("desktop"), Path("apps"))
 # Crates of the same kind that live in other groups.
 SCANNED += (
-    Path("crates/services/media-controls"),
+    crate("tilo-media-controls"),
 )
 # Crates of the same kind that live in other groups.
 SCANNED += (
-    Path("crates/desktop"),
-    Path("crates/os/audio-service"),
-    Path("crates/os/bluetooth-agent"),
-    Path("crates/core/session-client"),
-    Path("crates/os/connectivity-service"),
-    Path("crates/services/crash-reports"),
-    Path("crates/os/network-secret-agent"),
-    Path("crates/os/polkit-agent"),
-    Path("crates/os/power-service"),
-    Path("crates/core/session-actions"),
-    Path("crates/os/system-service"),
-    Path("crates/services/vision"),
-    Path("crates/core/workspace-directory"),
+    group("desktop"),
+    crate("tilo-audio-service"),
+    crate("tilo-bluetooth-agent"),
+    crate("tilo-session-client"),
+    crate("tilo-connectivity-service"),
+    crate("tilo-crash-reports"),
+    crate("tilo-network-secret-agent"),
+    crate("tilo-polkit-agent"),
+    crate("tilo-session-power"),
+    crate("tilo-session-actions"),
+    crate("tilo-system-service"),
+    crate("tilo-vision-service"),
+    crate("tilo-workspace-directory"),
 )
 # Crates of the same kind that live in other groups.
 SCANNED += (
-    Path("crates/core/tilo-resource"),
-    Path("crates/core/tilo-resource-macros"),
+    crate("tilo-resource"),
+    crate("tilo-resource-macros"),
 )
 # Crates of the same kind that live in other groups.
 SCANNED += (
-    Path("crates/platform/font-catalog"),
-    Path("crates/ui/theme-painter-wasm"),
-    Path("crates/ui/theme-sdk"),
-    Path("crates/ui/themes"),
-    Path("crates/ui/tilo-component-scan"),
-    Path("crates/ui/tilo-cpu-raster"),
-    Path("crates/ui/tilo-formats"),
-    Path("crates/ui/tilo-rich-edit"),
-    Path("crates/ui/ui-base"),
-    Path("crates/ui/ui-assistant"),
-    Path("crates/ui/ui-charts"),
-    Path("crates/ui/ui-choosers"),
-    Path("crates/ui/ui-drawing"),
-    Path("crates/ui/ui-input-widgets"),
-    Path("crates/ui/ui-media-widgets"),
-    Path("crates/ui/ui-window-widgets"),
-    Path("crates/ui/ui-webview"),
-    Path("crates/ui/ui-conversation"),
-    Path("crates/ui/ui-keypad"),
-    Path("crates/ui/ui-timeline"),
-    Path("crates/ui/ui-capture"),
-    Path("crates/ui/ui-video"),
-    Path("crates/ui/ui-secret"),
-    Path("crates/ui/ui-search"),
-    Path("crates/ui/ui-file-picker"),
-    Path("crates/ui/ui-nav"),
-    Path("crates/ui/ui-map"),
-    Path("crates/ui/ui-model"),
-    Path("crates/ui/ui-controls"),
-    Path("crates/ui/ui-chrome"),
-    Path("crates/ui/ui-core"),
-    Path("crates/ui/ui-render"),
-    Path("crates/ui/ui-math"),
-    Path("crates/ui/ui-kms"),
-    Path("crates/ui/ui-macros"),
-    Path("crates/ui/ui-paint"),
-    Path("crates/ui/winit-x11"),
+    crate("tilo-font-catalog"),
+    crate("tilo-theme-painter-wasm"),
+    crate("tilo-theme-sdk"),
+    group("ui") / "themes",
+    crate("tilo-component-scan"),
+    crate("tilo-cpu-raster"),
+    crate("tilo-formats"),
+    crate("tilo-rich-edit"),
+    crate("tilo-ui-base"),
+    crate("tilo-ui-assistant"),
+    crate("tilo-ui-charts"),
+    crate("tilo-ui-choosers"),
+    crate("tilo-ui-drawing"),
+    crate("tilo-ui-input-widgets"),
+    crate("tilo-ui-media-widgets"),
+    crate("tilo-ui-window-widgets"),
+    crate("tilo-ui-webview"),
+    crate("tilo-ui-conversation"),
+    crate("tilo-ui-keypad"),
+    crate("tilo-ui-timeline"),
+    crate("tilo-ui-capture"),
+    crate("tilo-ui-video"),
+    crate("tilo-ui-secret"),
+    crate("tilo-ui-search"),
+    crate("tilo-ui-file-picker"),
+    crate("tilo-ui-nav"),
+    crate("tilo-ui-map"),
+    crate("tilo-ui-model"),
+    crate("tilo-ui-controls"),
+    crate("tilo-ui-chrome"),
+    crate("tilo-ui"),
+    crate("tilo-ui-render"),
+    crate("tilo-ui-math"),
+    crate("tilo-ui-kms"),
+    crate("tilo-ui-macros"),
+    crate("tilo-ui-paint"),
+    crate("tilo-winit-x11"),
 )
 # Crates of the same kind that live in other groups.
 SCANNED += (
-    Path("crates/platform/search"),
-    Path("crates/engines/tilo-recurrence"),
-    Path("crates/engines/tilo-webview"),
+    crate("tilo-search"),
+    crate("tilo-recurrence"),
+    crate("tilo-webview"),
 )
 # Crates of the same kind that live in other groups.
 SCANNED += (
-    Path("crates/os/console-control"),
-    Path("crates/os/greetd-client"),
-    Path("crates/os/greeter"),
-    Path("crates/os/install-plan"),
-    Path("crates/os/install-profile-model"),
-    Path("crates/integrations/messaging-service"),
+    crate("console-control"),
+    crate("greetd-client"),
+    crate("greeter"),
+    crate("install-plan"),
+    crate("install-profile-model"),
+    crate("tilo-messaging-service"),
 )
 
 # Where motion math belongs.
 LIBRARY = (
-    "crates/ui/ui-base/src/motion/",
-    "crates/ui/ui-base/src/animation/",
-    "crates/ui/ui-base/src/tokens/motion.rs",
+    crate("tilo-ui-base").as_posix() + "/src/motion/",
+    crate("tilo-ui-base").as_posix() + "/src/animation/",
+    crate("tilo-ui-base").as_posix() + "/src/tokens/motion.rs",
 )
 
 # Curves that belong to the content, not to UI motion. Keep this short; every
 # entry says why.
 EXEMPT = {
-    "crates/engines/ocr/": "paint, brush and media physics simulate the medium, not UI motion",
-    "crates/engines/segment/": "paint, brush and media physics simulate the medium, not UI motion",
-    "crates/engines/thumbnail/": "paint, brush and media physics simulate the medium, not UI motion",
-    "crates/engines/wet-media/": "paint, brush and media physics simulate the medium, not UI motion",
-    "crates/engines/video-edit/": "a clip's tone curve and transitions are the cut's own content, not UI motion",
-    "crates/ui/ui-base/src/theme.rs": "blends two themes' tokens, spring presets included",
-    "crates/desktop/compositor/src/a11y.rs": "the visual alert is the compositor's own overlay, faded in its render pass from the frame clock no UI runs on",
+    crate("tilo-ocr").as_posix() + "/": "paint, brush and media physics simulate the medium, not UI motion",
+    crate("tilo-segment").as_posix() + "/": "paint, brush and media physics simulate the medium, not UI motion",
+    crate("tilo-thumbnail").as_posix() + "/": "paint, brush and media physics simulate the medium, not UI motion",
+    crate("tilo-wet-media").as_posix() + "/": "paint, brush and media physics simulate the medium, not UI motion",
+    crate("tilo-video-edit").as_posix() + "/": "a clip's tone curve and transitions are the cut's own content, not UI motion",
+    crate("tilo-ui-base").as_posix() + "/src/theme.rs": "blends two themes' tokens, spring presets included",
+    crate("tilo-compositor").as_posix() + "/src/a11y.rs": "the visual alert is the compositor's own overlay, faded in its render pass from the frame clock no UI runs on",
     "vendor/": "vendored upstream code",
 }
 

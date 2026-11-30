@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import crate  # noqa: E402
 from judged import add_staged_argument, judged  # noqa: E402
 from rust_source import is_test_file, line_number, production_source, skip_string  # noqa: E402
 
@@ -30,7 +31,7 @@ from rust_source import is_test_file, line_number, production_source, skip_strin
 ROOT = Path(__file__).resolve().parents[2]
 SCANNED = (Path("crates"), Path("tools"), Path("apps"))
 # The crate that defines the raw write, its keys and its tests.
-ALLOWED = (Path("crates/desktop/settings"),)
+ALLOWED = (crate("tilo-settings-store"),)
 
 # Writes whose first argument is the section.
 SECTION_FIRST = ("update_section", "update_section_by", "compare_update_section")

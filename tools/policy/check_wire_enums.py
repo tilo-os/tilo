@@ -58,6 +58,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_format_migrations import stored_closure  # noqa: E402
+from crate_paths import tree_path  # noqa: E402
 from rust_source import code_only, is_test_file, matching  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -303,13 +304,17 @@ def _keeps_places(old: tuple[str, ...], new: tuple[str, ...]) -> bool:
 def breaks(root: Path) -> set[tuple[str, str]]:
     """(file, enum) pairs named as broken on purpose, in the working tree."""
     path = root / BREAKS
-    return allowed_breaks(path.read_text()) if path.is_file() else set()
+    return allowed_breaks(path.read_text(), root) if path.is_file() else set()
 
 
-def allowed_breaks(text: str) -> set[tuple[str, str]]:
-    """(file, enum) pairs `text`, a `wire_enum_breaks.toml`, names."""
+def allowed_breaks(text: str, root: Path = ROOT) -> set[tuple[str, str]]:
+    """(file, enum) pairs `text`, a `wire_enum_breaks.toml`, names.
+
+    A `file` is resolved from its crate (`tilo-ui-chrome/src/…`) against `root`, the tree whose
+    paths the comparison is made in: the base revision's table is resolved against the working
+    tree, where a crate that has moved is found at its path now."""
     listed = tomllib.loads(text)
-    return {(entry["file"], entry["enum"]) for entry in listed.get("break", [])}
+    return {(tree_path(entry["file"], root), entry["enum"]) for entry in listed.get("break", [])}
 
 
 def diff_problems(
@@ -411,7 +416,7 @@ def stored_breaks(
     file had there (`renamed` maps that path to the one it became)."""
     if base is not None:
         before = _revision_text(root, f"{base}:{BREAKS.as_posix()}")
-        held = allowed_breaks(before) if before is not None else set()
+        held = allowed_breaks(before, root) if before is not None else set()
         moved = renamed or {}
         allowed = allowed - {(moved.get(file, file), name) for file, name in held}
     return [

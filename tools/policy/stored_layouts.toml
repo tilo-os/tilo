@@ -23,15 +23,19 @@ schema = 4
 # version = <the version this layout is; left out for a format with none>
 # digest = "<written by `pin`>"
 # what = "what is stored, and where"
-# types = ["crates/<crate>/src/<file>.rs:Item", ...]
+# types = ["<crate>/src/<file>.rs:Item", ...]
+#
+# A type names its crate, and the path inside it, rather than the group directory the crate
+# happens to sit in (tools/policy/crate_paths.py resolves it at run time): a crate that moves
+# between groups needs no edit here.
 
 [[format]]
 name = "peer durable state"
-version = "crates/core/tilo-peer-state/src/state/durable.rs:DURABLE_VERSION"
+version = "tilo-peer-state/src/state/durable.rs:DURABLE_VERSION"
 
 [[format]]
 name = "peer store frames"
-version = "crates/core/tilo-peer-state/src/store.rs:FRAMES_VERSION"
+version = "tilo-peer-state/src/store.rs:FRAMES_VERSION"
 
 # The device's process links: what the daemon, a session and the tilolang runtime's processes
 # send each other. The two sides are often different builds (a runtime installed from the store
@@ -39,7 +43,7 @@ version = "crates/core/tilo-peer-state/src/store.rs:FRAMES_VERSION"
 # older side answers "update Tilo" instead of misreading the bytes.
 [[format]]
 name = "process link"
-version = "crates/core/runtime-portal/src/packet.rs:VERSION"
+version = "tilo-runtime-portal/src/packet.rs:VERSION"
 
 [[layout]]
 format = "process link"
@@ -47,12 +51,12 @@ version = 2
 digest = "92c9db1a6406cfe5"
 what = """every packet on a process link: the daemon's and a session's to a tilolang process or window (ToProcess, among them an instance's request and a spare window's binding), its answers (FromProcess), the device's processes link (ToDevice, FromDevice) and an origin connector's (Ready, Attach)"""
 types = [
-    "crates/core/runtime-portal/src/process_link.rs:ToProcess",
-    "crates/core/runtime-portal/src/process_link.rs:FromProcess",
-    "crates/core/runtime-portal/src/device_processes.rs:ToDevice",
-    "crates/core/runtime-portal/src/device_processes.rs:FromDevice",
-    "crates/core/runtime-portal/src/origin_connector.rs:Ready",
-    "crates/core/runtime-portal/src/origin_connector.rs:Attach",
+    "tilo-runtime-portal/src/process_link.rs:ToProcess",
+    "tilo-runtime-portal/src/process_link.rs:FromProcess",
+    "tilo-runtime-portal/src/device_processes.rs:ToDevice",
+    "tilo-runtime-portal/src/device_processes.rs:FromDevice",
+    "tilo-runtime-portal/src/origin_connector.rs:Ready",
+    "tilo-runtime-portal/src/origin_connector.rs:Attach",
 ]
 
 [[layout]]
@@ -61,12 +65,12 @@ version = 3
 digest = "3c3b9867c5f377bb"
 what = """every packet on a process link: the daemon's and a session's to a tilolang process or window (ToProcess, among them an instance's request and a spare window's binding), its answers (FromProcess), the device's processes link (ToDevice, FromDevice), an origin connector's (Ready, Attach) and a launch's spare process to claim (HandedHost)"""
 types = [
-  "crates/core/runtime-portal/src/process_link.rs:ToProcess",
-  "crates/core/runtime-portal/src/process_link.rs:FromProcess",
-  "crates/core/runtime-portal/src/device_processes.rs:ToDevice",
-  "crates/core/runtime-portal/src/device_processes.rs:FromDevice",
-  "crates/core/runtime-portal/src/origin_connector.rs:Ready",
-  "crates/core/runtime-portal/src/origin_connector.rs:Attach",
+  "tilo-runtime-portal/src/process_link.rs:ToProcess",
+  "tilo-runtime-portal/src/process_link.rs:FromProcess",
+  "tilo-runtime-portal/src/device_processes.rs:ToDevice",
+  "tilo-runtime-portal/src/device_processes.rs:FromDevice",
+  "tilo-runtime-portal/src/origin_connector.rs:Ready",
+  "tilo-runtime-portal/src/origin_connector.rs:Attach",
 ]
 
 [[layout]]
@@ -75,12 +79,12 @@ version = 4
 digest = "92c9db1a6406cfe5"
 what = """every packet on a process link: the daemon's and a session's to a tilolang process or window (ToProcess, among them an instance's request and a spare window's binding), its answers (FromProcess), the device's processes link (ToDevice, FromDevice) and an origin connector's (Ready, Attach)"""
 types = [
-  "crates/core/runtime-portal/src/process_link.rs:ToProcess",
-  "crates/core/runtime-portal/src/process_link.rs:FromProcess",
-  "crates/core/runtime-portal/src/device_processes.rs:ToDevice",
-  "crates/core/runtime-portal/src/device_processes.rs:FromDevice",
-  "crates/core/runtime-portal/src/origin_connector.rs:Ready",
-  "crates/core/runtime-portal/src/origin_connector.rs:Attach",
+  "tilo-runtime-portal/src/process_link.rs:ToProcess",
+  "tilo-runtime-portal/src/process_link.rs:FromProcess",
+  "tilo-runtime-portal/src/device_processes.rs:ToDevice",
+  "tilo-runtime-portal/src/device_processes.rs:FromDevice",
+  "tilo-runtime-portal/src/origin_connector.rs:Ready",
+  "tilo-runtime-portal/src/origin_connector.rs:Attach",
 ]
 
 [[layout]]
@@ -89,12 +93,12 @@ version = 5
 digest = "0bf5d3e29a8c7f66"
 what = """every packet on a process link: the daemon's and a session's to a tilolang process or window (ToProcess, among them an instance's request, whose providers' packages travel sealed beside it, and a spare window's binding), its answers (FromProcess), the device's processes link (ToDevice, FromDevice) and an origin connector's (Ready, Attach)"""
 types = [
-  "crates/core/runtime-portal/src/process_link.rs:ToProcess",
-  "crates/core/runtime-portal/src/process_link.rs:FromProcess",
-  "crates/core/runtime-portal/src/device_processes.rs:ToDevice",
-  "crates/core/runtime-portal/src/device_processes.rs:FromDevice",
-  "crates/core/runtime-portal/src/origin_connector.rs:Ready",
-  "crates/core/runtime-portal/src/origin_connector.rs:Attach",
+  "tilo-runtime-portal/src/process_link.rs:ToProcess",
+  "tilo-runtime-portal/src/process_link.rs:FromProcess",
+  "tilo-runtime-portal/src/device_processes.rs:ToDevice",
+  "tilo-runtime-portal/src/device_processes.rs:FromDevice",
+  "tilo-runtime-portal/src/origin_connector.rs:Ready",
+  "tilo-runtime-portal/src/origin_connector.rs:Attach",
 ]
 
 [[layout]]
@@ -103,26 +107,26 @@ version = 11
 digest = "a09a73e698fb8f35"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes waiting to be sent (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -131,26 +135,26 @@ version = 15
 digest = "73a77c24815eaae5"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set; version 13 is version 12's layout, whose certificates name the retired grants their binary form already carried; version 14 is the layout whose claims carry the caller's signed call, a state's held and sealed writes dropped as it comes up because their signatures no longer verify; version 15 is version 14's layout, whose governance rows mark a device the workspace removed without deleting the row)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -159,7 +163,7 @@ version = 2
 digest = "ebed316e3cbea33c"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 1, kept before that file, ended a document write before its reader set)"""
 types = [
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
 ]
 
 [[layout]]
@@ -168,7 +172,7 @@ version = 3
 digest = "56bfe06527a2d93f"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 1, kept before that file, ended a document write before its reader set; version 3 is a document write whose envelope may name its own content key)"""
 types = [
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
 ]
 
 [[layout]]
@@ -177,7 +181,7 @@ version = 4
 digest = "56bfe06527a2d93f"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 1, kept before that file, ended a document write before its reader set; version 3 is a document write whose envelope may name its own content key)"""
 types = [
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
 ]
 
 [[layout]]
@@ -186,26 +190,26 @@ version = 13
 digest = "8cda5e841eb857ae"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes waiting to be sent (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set; version 13 is version 12's layout, whose certificates name the retired grants their binary form already carried)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -214,7 +218,7 @@ version = 6
 digest = "96b0a67e596f00e4"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 1, kept before that file, ended a document write before its reader set; version 3 is a document write whose envelope may name its own content key; version 6 is version 5's layout, whose identity hello names a certificate carrying the retired grants its binary form already wrote)"""
 types = [
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
 ]
 
 [[layout]]
@@ -223,7 +227,7 @@ version = 7
 digest = "2ed437d603f4eaca"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 1, kept before that file, ended a document write before its reader set; version 3 is a document write whose envelope may name its own content key; version 6 is version 5's layout, whose identity hello names a certificate carrying the retired grants its binary form already wrote; version 7 is the frames whose claims carry the caller's signed call, which their signature covers, so a store opening a frame of version 6 or before drops it rather than writing it again)"""
 types = [
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
 ]
 
 [[layout]]
@@ -232,26 +236,26 @@ version = 14
 digest = "73a77c24815eaae5"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set; version 13 is version 12's layout, whose certificates name the retired grants their binary form already carried; version 14 is the layout whose claims carry the caller's signed call, a state's held and sealed writes dropped as it comes up because their signatures no longer verify)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -260,16 +264,16 @@ version = 8
 digest = "5576bcd4fc69d6b7"
 what = """the journal appended beside each workspace's entry in a device's owner state: one postcard entry per publication, each a delta of what the entry before left"""
 types = [
-  "crates/core/tilo-peer-state/src/owner/journal.rs:Entry",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:Stretch",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:DocumentOps",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:Op",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:JournalAnswer",
-  "crates/core/tilo-peer-state/src/owner/publication.rs:StoredOutgoing",
-  "crates/core/tilo-peer-state/src/owner/answers.rs:AnswerSignature",
-  "crates/core/tilo-peer-state/src/state.rs:Route",
-  "crates/core/tilo-peer-state/src/owner_commit.rs:CommitBinding",
-  "crates/core/tilo-peer-state/src/owner_commit.rs:CommitTarget",
+  "tilo-peer-state/src/owner/journal.rs:Entry",
+  "tilo-peer-state/src/owner/journal.rs:Stretch",
+  "tilo-peer-state/src/owner/journal.rs:DocumentOps",
+  "tilo-peer-state/src/owner/journal.rs:Op",
+  "tilo-peer-state/src/owner/journal.rs:JournalAnswer",
+  "tilo-peer-state/src/owner/publication.rs:StoredOutgoing",
+  "tilo-peer-state/src/owner/answers.rs:AnswerSignature",
+  "tilo-peer-state/src/state.rs:Route",
+  "tilo-peer-state/src/owner_commit.rs:CommitBinding",
+  "tilo-peer-state/src/owner_commit.rs:CommitTarget",
 ]
 
 
@@ -279,16 +283,16 @@ version = 9
 digest = "3f518ecef9f496af"
 what = """the journal appended beside each workspace's entry in a device's owner state: one postcard entry per publication, each a delta of what the entry before left (version 9 is version 8's layout, whose write binding and target moved to the publication module under new names, with no stored byte changed)"""
 types = [
-  "crates/core/tilo-peer-state/src/owner/journal.rs:Entry",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:Stretch",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:DocumentOps",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:Op",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:JournalAnswer",
-  "crates/core/tilo-peer-state/src/owner/publication.rs:StoredOutgoing",
-  "crates/core/tilo-peer-state/src/owner/answers.rs:AnswerSignature",
-  "crates/core/tilo-peer-state/src/state.rs:Route",
-  "crates/core/tilo-peer-state/src/owner/publication.rs:RecordBinding",
-  "crates/core/tilo-peer-state/src/owner/publication.rs:RecordTarget",
+  "tilo-peer-state/src/owner/journal.rs:Entry",
+  "tilo-peer-state/src/owner/journal.rs:Stretch",
+  "tilo-peer-state/src/owner/journal.rs:DocumentOps",
+  "tilo-peer-state/src/owner/journal.rs:Op",
+  "tilo-peer-state/src/owner/journal.rs:JournalAnswer",
+  "tilo-peer-state/src/owner/publication.rs:StoredOutgoing",
+  "tilo-peer-state/src/owner/answers.rs:AnswerSignature",
+  "tilo-peer-state/src/state.rs:Route",
+  "tilo-peer-state/src/owner/publication.rs:RecordBinding",
+  "tilo-peer-state/src/owner/publication.rs:RecordTarget",
 ]
 
 
@@ -298,17 +302,17 @@ version = 10
 digest = "1e049eb9af2ef0b2"
 what = """the journal appended beside each workspace's entry in a device's owner state: one postcard entry per publication, each a delta of what the entry before left (version 10 carries the frames a device keeps until a link takes them apart from the workspace's fields, as stretches of the frames kept before)"""
 types = [
-  "crates/core/tilo-peer-state/src/owner/journal.rs:Entry",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:Stretch",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:FrameStretch",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:DocumentOps",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:Op",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:JournalAnswer",
-  "crates/core/tilo-peer-state/src/owner/publication.rs:StoredOutgoing",
-  "crates/core/tilo-peer-state/src/owner/answers.rs:AnswerSignature",
-  "crates/core/tilo-peer-state/src/state.rs:Route",
-  "crates/core/tilo-peer-state/src/owner/publication.rs:RecordBinding",
-  "crates/core/tilo-peer-state/src/owner/publication.rs:RecordTarget",
+  "tilo-peer-state/src/owner/journal.rs:Entry",
+  "tilo-peer-state/src/owner/journal.rs:Stretch",
+  "tilo-peer-state/src/owner/journal.rs:FrameStretch",
+  "tilo-peer-state/src/owner/journal.rs:DocumentOps",
+  "tilo-peer-state/src/owner/journal.rs:Op",
+  "tilo-peer-state/src/owner/journal.rs:JournalAnswer",
+  "tilo-peer-state/src/owner/publication.rs:StoredOutgoing",
+  "tilo-peer-state/src/owner/answers.rs:AnswerSignature",
+  "tilo-peer-state/src/state.rs:Route",
+  "tilo-peer-state/src/owner/publication.rs:RecordBinding",
+  "tilo-peer-state/src/owner/publication.rs:RecordTarget",
 ]
 
 [[layout]]
@@ -317,11 +321,11 @@ version = 11
 digest = "82c27f41951b7705"
 what = """the journal appended beside each workspace's entry in a device's owner state: one postcard entry per publication, each a delta of what the entry before left: the workspace's fields, the frames a device keeps until a link takes them, as stretches of the frames kept before, and its replica's documents"""
 types = [
-  "crates/core/tilo-peer-state/src/owner/journal.rs:Entry",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:FrameStretch",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:DocumentOps",
-  "crates/core/tilo-peer-state/src/owner/journal.rs:Op",
-  "crates/core/tilo-peer-state/src/state.rs:Route",
+  "tilo-peer-state/src/owner/journal.rs:Entry",
+  "tilo-peer-state/src/owner/journal.rs:FrameStretch",
+  "tilo-peer-state/src/owner/journal.rs:DocumentOps",
+  "tilo-peer-state/src/owner/journal.rs:Op",
+  "tilo-peer-state/src/state.rs:Route",
 ]
 
 [[layout]]
@@ -330,26 +334,26 @@ version = 16
 digest = "bb47b75d88fc33ee"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set; version 13 is version 12's layout, whose certificates name the retired grants their binary form already carried; version 14 is the layout whose claims carry the caller's signed call, a state's held and sealed writes dropped as it comes up because their signatures no longer verify; version 15 is version 14's layout, whose governance rows mark a device the workspace removed without deleting the row; version 16 is version 15's layout, whose certificates may name a placed device's records or a placement grant, which a build of version 15 refuses)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -358,7 +362,7 @@ version = 8
 digest = "70d308edeeebbf82"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 1, kept before that file, ended a document write before its reader set; version 3 is a document write whose envelope may name its own content key; version 6 is version 5's layout, whose identity hello names a certificate carrying the retired grants its binary form already wrote; version 7 is the frames whose claims carry the caller's signed call, which their signature covers, so a store opening a frame of version 6 or before drops it rather than writing it again; version 8 is version 7's layout, whose identity hello may name a placed device's certificate or a placement grant, which a build of version 7 refuses, so a store of version 7 is relabelled and keeps its segments)"""
 types = [
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
 ]
 
 [[layout]]
@@ -367,26 +371,26 @@ version = 17
 digest = "b9b283256cfad052"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set; version 13 is version 12's layout, whose certificates name the retired grants their binary form already carried; version 14 is the layout whose claims carry the caller's signed call, a state's held and sealed writes dropped as it comes up because their signatures no longer verify; version 15 is version 14's layout, whose governance rows mark a device the workspace removed without deleting the row; version 16 is version 15's layout, whose certificates may name a placed device's records or a placement grant, which a build of version 15 refuses; version 17 is version 16's layout, whose waiting writes may be the content asked for and answered many at a time, which a build of version 16 refuses)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -395,7 +399,7 @@ version = 9
 digest = "eabbc0bf7c4eadb4"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 1, kept before that file, ended a document write before its reader set; version 3 is a document write whose envelope may name its own content key; version 6 is version 5's layout, whose identity hello names a certificate carrying the retired grants its binary form already wrote; version 7 is the frames whose claims carry the caller's signed call, which their signature covers, so a store opening a frame of version 6 or before drops it rather than writing it again; version 8 is version 7's layout, whose identity hello may name a placed device's certificate or a placement grant, which a build of version 7 refuses, so a store of version 7 is relabelled and keeps its segments; version 9 is version 8's layout, whose messages may be the content asked for and answered many at a time, which a build of version 8 refuses, so a store of version 8 is relabelled and keeps its segments)"""
 types = [
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
 ]
 
 [[layout]]
@@ -404,26 +408,26 @@ version = 18
 digest = "286afa4688350c06"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set; version 13 is version 12's layout, whose certificates name the retired grants their binary form already carried; version 14 is the layout whose claims carry the caller's signed call, a state's held and sealed writes dropped as it comes up because their signatures no longer verify; version 15 is version 14's layout, whose governance rows mark a device the workspace removed without deleting the row; version 16 is version 15's layout, whose certificates may name a placed device's records or a placement grant, which a build of version 15 refuses; version 17 is version 16's layout, whose waiting writes may be the content asked for and answered many at a time, which a build of version 16 refuses; version 18 is version 17's layout, whose waiting writes may be the word that pushed content is kept or let go of, which a build of version 17 refuses)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -432,7 +436,7 @@ version = 10
 digest = "fb221ad2fa8c4496"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 1, kept before that file, ended a document write before its reader set; version 3 is a document write whose envelope may name its own content key; version 6 is version 5's layout, whose identity hello names a certificate carrying the retired grants its binary form already wrote; version 7 is the frames whose claims carry the caller's signed call, which their signature covers, so a store opening a frame of version 6 or before drops it rather than writing it again; version 8 is version 7's layout, whose identity hello may name a placed device's certificate or a placement grant, which a build of version 7 refuses, so a store of version 7 is relabelled and keeps its segments; version 9 is version 8's layout, whose messages may be the content asked for and answered many at a time, which a build of version 8 refuses, so a store of version 8 is relabelled and keeps its segments; version 10 is version 9's layout, whose messages may be the word that pushed content is kept or let go of, which a build of version 9 refuses, so a store of version 9 is relabelled and keeps its segments)"""
 types = [
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
 ]
 
 [[layout]]
@@ -441,26 +445,26 @@ version = 19
 digest = "41eaf7bbf7cb38f1"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set; version 13 is version 12's layout, whose certificates name the retired grants their binary form already carried; version 14 is the layout whose claims carry the caller's signed call, a state's held and sealed writes dropped as it comes up because their signatures no longer verify; version 15 is version 14's layout, whose governance rows mark a device the workspace removed without deleting the row; version 16 is version 15's layout, whose certificates may name a placed device's records or a placement grant, which a build of version 15 refuses; version 17 is version 16's layout, whose waiting writes may be the content asked for and answered many at a time, which a build of version 16 refuses; version 18 is version 17's layout, whose waiting writes may be the word that pushed content is kept or let go of, which a build of version 17 refuses)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -469,7 +473,7 @@ version = 11
 digest = "1a27fb97db784315"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 1, kept before that file, ended a document write before its reader set; version 3 is a document write whose envelope may name its own content key; version 6 is version 5's layout, whose identity hello names a certificate carrying the retired grants its binary form already wrote; version 7 is the frames whose claims carry the caller's signed call, which their signature covers, so a store opening a frame of version 6 or before drops it rather than writing it again; version 8 is version 7's layout, whose identity hello may name a placed device's certificate or a placement grant, which a build of version 7 refuses, so a store of version 7 is relabelled and keeps its segments; version 9 is version 8's layout, whose messages may be the content asked for and answered many at a time, which a build of version 8 refuses, so a store of version 8 is relabelled and keeps its segments; version 10 is version 9's layout, whose messages may be the word that pushed content is kept or let go of, which a build of version 9 refuses, so a store of version 9 is relabelled and keeps its segments)"""
 types = [
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
 ]
 
 [[layout]]
@@ -478,26 +482,26 @@ version = 20
 digest = "9f9078e6d8874241"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set; version 13 is version 12's layout, whose certificates name the retired grants their binary form already carried; version 14 is the layout whose claims carry the caller's signed call, a state's held and sealed writes dropped as it comes up because their signatures no longer verify; version 15 is version 14's layout, whose governance rows mark a device the workspace removed without deleting the row; version 16 is version 15's layout, whose certificates may name a placed device's records or a placement grant, which a build of version 15 refuses; version 17 is version 16's layout, whose waiting writes may be the content asked for and answered many at a time, which a build of version 16 refuses; version 18 is version 17's layout, whose waiting writes may be the word that pushed content is kept or let go of, which a build of version 17 refuses; version 19 is version 20's layout, whose claims name the types they store by the crates those types lived in before they moved below the policy, which changes no byte it holds)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -506,7 +510,7 @@ version = 12
 digest = "1efa12d7de26ee56"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 1, kept before that file, ended a document write before its reader set; version 3 is a document write whose envelope may name its own content key; version 6 is version 5's layout, whose identity hello names a certificate carrying the retired grants its binary form already wrote; version 7 is the frames whose claims carry the caller's signed call, which their signature covers, so a store opening a frame of version 6 or before drops it rather than writing it again; version 8 is version 7's layout, whose identity hello may name a placed device's certificate or a placement grant, which a build of version 7 refuses, so a store of version 7 is relabelled and keeps its segments; version 9 is version 8's layout, whose messages may be the content asked for and answered many at a time, which a build of version 8 refuses, so a store of version 8 is relabelled and keeps its segments; version 10 is version 9's layout, whose messages may be the word that pushed content is kept or let go of, which a build of version 9 refuses, so a store of version 9 is relabelled and keeps its segments; version 11 is version 12's layout, whose claims name the types they store by the crates those types lived in before they moved below the policy, which changes no byte a frame holds)"""
 types = [
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
 ]
 
 [[layout]]
@@ -515,26 +519,26 @@ version = 21
 digest = "ea94840070e75ed0"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set; version 13 is version 12's layout, whose certificates name the retired grants their binary form already carried; version 14 is the layout whose claims carry the caller's signed call, a state's held and sealed writes dropped as it comes up because their signatures no longer verify; version 15 is version 14's layout, whose governance rows mark a device the workspace removed without deleting the row; version 16 is version 15's layout, whose certificates may name a placed device's records or a placement grant, which a build of version 15 refuses; version 17 is version 16's layout, whose waiting writes may be the content asked for and answered many at a time, which a build of version 16 refuses; version 18 is version 17's layout, whose waiting writes may be the word that pushed content is kept or let go of, which a build of version 17 refuses; version 19 is version 20's layout, whose claims name the types they store by the crates those types lived in before they moved below the policy, which changes no byte it holds; version 20 is version 21's layout, whose waiting writes may not be the apps a workspace runs, which this build appends, so a build of version 20 refuses a state that carries one and a state version 20 wrote reads the same here)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -543,7 +547,7 @@ version = 13
 digest = "34f1d5cccb7f9ae0"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 1, kept before that file, ended a document write before its reader set; version 3 is a document write whose envelope may name its own content key; version 6 is version 5's layout, whose identity hello names a certificate carrying the retired grants its binary form already wrote; version 7 is the frames whose claims carry the caller's signed call, which their signature covers, so a store opening a frame of version 6 or before drops it rather than writing it again; version 8 is version 7's layout, whose identity hello may name a placed device's certificate or a placement grant, which a build of version 7 refuses, so a store of version 7 is relabelled and keeps its segments; version 9 is version 8's layout, whose messages may be the content asked for and answered many at a time, which a build of version 8 refuses, so a store of version 8 is relabelled and keeps its segments; version 10 is version 9's layout, whose messages may be the word that pushed content is kept or let go of, which a build of version 9 refuses, so a store of version 9 is relabelled and keeps its segments; version 11 is version 12's layout, whose claims name the types they store by the crates those types lived in before they moved below the policy, which changes no byte a frame holds; version 12 is version 13's layout, whose messages may not be the apps a workspace runs, which this build appends, so a build of version 12 refuses a frame that carries one and a store of version 12 is relabelled and keeps its segments)"""
 types = [
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
 ]
 
 [[layout]]
@@ -552,26 +556,26 @@ version = 22
 digest = "5c6123eaf150612d"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set; version 13 is version 12's layout, whose certificates name the retired grants their binary form already carried; version 14 is the layout whose claims carry the caller's signed call, a state's held and sealed writes dropped as it comes up because their signatures no longer verify; version 15 is version 14's layout, whose governance rows mark a device the workspace removed without deleting the row; version 16 is version 15's layout, whose certificates may name a placed device's records or a placement grant, which a build of version 15 refuses; version 17 is version 16's layout, whose waiting writes may be the content asked for and answered many at a time, which a build of version 16 refuses; version 18 is version 17's layout, whose waiting writes may be the word that pushed content is kept or let go of, which a build of version 17 refuses; version 19 is version 20's layout, whose claims name the types they store by the crates those types lived in before they moved below the policy, which changes no byte it holds; version 20 is version 21's layout, whose waiting writes may not be the apps a workspace runs, which this build appends, so a build of version 20 refuses a state that carries one and a state version 20 wrote reads the same here; version 21 is version 22's layout, from before a reader set could stay on its device: such a set's documents are never stored, and every other set's ids, names and key groups derive as before, so a state version 21 wrote reads the same here)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -580,26 +584,26 @@ version = 23
 digest = "5c6123eaf150612d"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set; version 13 is version 12's layout, whose certificates name the retired grants their binary form already carried; version 14 is the layout whose claims carry the caller's signed call, a state's held and sealed writes dropped as it comes up because their signatures no longer verify; version 15 is version 14's layout, whose governance rows mark a device the workspace removed without deleting the row; version 16 is version 15's layout, whose certificates may name a placed device's records or a placement grant, which a build of version 15 refuses; version 17 is version 16's layout, whose waiting writes may be the content asked for and answered many at a time, which a build of version 16 refuses; version 18 is version 17's layout, whose waiting writes may be the word that pushed content is kept or let go of, which a build of version 17 refuses; version 19 is version 20's layout, whose claims name the types they store by the crates those types lived in before they moved below the policy, which changes no byte it holds; version 20 is version 21's layout, whose waiting writes may not be the apps a workspace runs, which this build appends, so a build of version 20 refuses a state that carries one and a state version 20 wrote reads the same here; version 21 is version 22's layout, from before a reader set could stay on its device: such a set's documents are never stored, and every other set's ids, names and key groups derive as before, so a state version 21 wrote reads the same here; version 22 is version 23's layout, from before an app could name the reason it runs not yet, which this build adds, so a build of version 22 refuses a state that carries one and a state version 22 wrote reads the same here)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -608,7 +612,7 @@ version = 14
 digest = "34f1d5cccb7f9ae0"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 1, kept before that file, ended a document write before its reader set; version 3 is a document write whose envelope may name its own content key; version 6 is version 5's layout, whose identity hello names a certificate carrying the retired grants its binary form already wrote; version 7 is the frames whose claims carry the caller's signed call, which their signature covers, so a store opening a frame of version 6 or before drops it rather than writing it again; version 8 is version 7's layout, whose identity hello may name a placed device's certificate or a placement grant, which a build of version 7 refuses, so a store of version 7 is relabelled and keeps its segments; version 9 is version 8's layout, whose messages may be the content asked for and answered many at a time, which a build of version 8 refuses, so a store of version 8 is relabelled and keeps its segments; version 10 is version 9's layout, whose messages may be the word that pushed content is kept or let go of, which a build of version 9 refuses, so a store of version 9 is relabelled and keeps its segments; version 11 is version 12's layout, whose claims name the types they store by the crates those types lived in before they moved below the policy, which changes no byte a frame holds; version 12 is version 13's layout, whose messages may not be the apps a workspace runs, which this build appends, so a build of version 12 refuses a frame that carries one and a store of version 12 is relabelled and keeps its segments; version 13 is version 14's layout, whose apps may not carry the reason they run not yet, which this build adds, so a build of version 13 refuses a frame that carries one and a store of version 13 is relabelled and keeps its segments)"""
 types = [
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
 ]
 
 [[layout]]
@@ -617,26 +621,26 @@ version = 24
 digest = "b5377c7b2de69101"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set; version 13 is version 12's layout, whose certificates name the retired grants their binary form already carried; version 14 is the layout whose claims carry the caller's signed call, a state's held and sealed writes dropped as it comes up because their signatures no longer verify; version 15 is version 14's layout, whose governance rows mark a device the workspace removed without deleting the row; version 16 is version 15's layout, whose certificates may name a placed device's records or a placement grant, which a build of version 15 refuses; version 17 is version 16's layout, whose waiting writes may be the content asked for and answered many at a time, which a build of version 16 refuses; version 18 is version 17's layout, whose waiting writes may be the word that pushed content is kept or let go of, which a build of version 17 refuses; version 19 is version 20's layout, whose claims name the types they store by the crates those types lived in before they moved below the policy, which changes no byte it holds; version 20 is version 21's layout, whose waiting writes may not be the apps a workspace runs, which this build appends, so a build of version 20 refuses a state that carries one and a state version 20 wrote reads the same here; version 21 is version 22's layout, from before a reader set could stay on its device: such a set's documents are never stored, and every other set's ids, names and key groups derive as before, so a state version 21 wrote reads the same here; version 22 is version 23's layout, from before an app could name the reason it runs not yet, which this build adds, so a build of version 22 refuses a state that carries one and a state version 22 wrote reads the same here; version 23 is version 24's layout, whose waiting writes may not be the word that many pushed contents are kept, which this build appends, so a build of version 23 refuses a state that carries one and a state version 23 wrote reads the same here)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -645,7 +649,7 @@ version = 15
 digest = "ecd0a257f88bca69"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 1, kept before that file, ended a document write before its reader set; version 3 is a document write whose envelope may name its own content key; version 6 is version 5's layout, whose identity hello names a certificate carrying the retired grants its binary form already wrote; version 7 is the frames whose claims carry the caller's signed call, which their signature covers, so a store opening a frame of version 6 or before drops it rather than writing it again; version 8 is version 7's layout, whose identity hello may name a placed device's certificate or a placement grant, which a build of version 7 refuses, so a store of version 7 is relabelled and keeps its segments; version 9 is version 8's layout, whose messages may be the content asked for and answered many at a time, which a build of version 8 refuses, so a store of version 8 is relabelled and keeps its segments; version 10 is version 9's layout, whose messages may be the word that pushed content is kept or let go of, which a build of version 9 refuses, so a store of version 9 is relabelled and keeps its segments; version 11 is version 12's layout, whose claims name the types they store by the crates those types lived in before they moved below the policy, which changes no byte a frame holds; version 12 is version 13's layout, whose messages may not be the apps a workspace runs, which this build appends, so a build of version 12 refuses a frame that carries one and a store of version 12 is relabelled and keeps its segments; version 13 is version 14's layout, whose apps may not carry the reason they run not yet, which this build adds, so a build of version 13 refuses a frame that carries one and a store of version 13 is relabelled and keeps its segments; version 14 is version 15's layout, whose messages may not be the word that many pushed contents are kept, which this build appends, so a build of version 14 refuses a frame that carries one and a store of version 14 is relabelled and keeps its segments)"""
 types = [
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
 ]
 
 [[layout]]
@@ -654,12 +658,12 @@ version = 6
 digest = "569f30e2e505bee9"
 what = """every packet on a process link: the daemon's and a session's to a tilolang process or window (ToProcess, among them an instance's request, whose installed apps, workspace content and providers' packages travel sealed beside it, and a spare window's binding), its answers (FromProcess), the device's processes link (ToDevice, FromDevice) and an origin connector's (Ready, Attach)"""
 types = [
-  "crates/core/runtime-portal/src/process_link.rs:ToProcess",
-  "crates/core/runtime-portal/src/process_link.rs:FromProcess",
-  "crates/core/runtime-portal/src/device_processes.rs:ToDevice",
-  "crates/core/runtime-portal/src/device_processes.rs:FromDevice",
-  "crates/core/runtime-portal/src/origin_connector.rs:Ready",
-  "crates/core/runtime-portal/src/origin_connector.rs:Attach",
+  "tilo-runtime-portal/src/process_link.rs:ToProcess",
+  "tilo-runtime-portal/src/process_link.rs:FromProcess",
+  "tilo-runtime-portal/src/device_processes.rs:ToDevice",
+  "tilo-runtime-portal/src/device_processes.rs:FromDevice",
+  "tilo-runtime-portal/src/origin_connector.rs:Ready",
+  "tilo-runtime-portal/src/origin_connector.rs:Attach",
 ]
 
 [[layout]]
@@ -668,12 +672,12 @@ version = 7
 digest = "17b3b45d68d0534d"
 what = """every packet on a process link: the daemon's and a session's to a tilolang process or window (ToProcess, among them an instance's request, whose installed apps, workspace content and providers' packages travel sealed beside it, a workspace's content when it moves, and a spare window's binding), its answers (FromProcess), the device's processes link (ToDevice, FromDevice) and an origin connector's (Ready, Attach)"""
 types = [
-  "crates/core/runtime-portal/src/process_link.rs:ToProcess",
-  "crates/core/runtime-portal/src/process_link.rs:FromProcess",
-  "crates/core/runtime-portal/src/device_processes.rs:ToDevice",
-  "crates/core/runtime-portal/src/device_processes.rs:FromDevice",
-  "crates/core/runtime-portal/src/origin_connector.rs:Ready",
-  "crates/core/runtime-portal/src/origin_connector.rs:Attach",
+  "tilo-runtime-portal/src/process_link.rs:ToProcess",
+  "tilo-runtime-portal/src/process_link.rs:FromProcess",
+  "tilo-runtime-portal/src/device_processes.rs:ToDevice",
+  "tilo-runtime-portal/src/device_processes.rs:FromDevice",
+  "tilo-runtime-portal/src/origin_connector.rs:Ready",
+  "tilo-runtime-portal/src/origin_connector.rs:Attach",
 ]
 
 [[layout]]
@@ -682,26 +686,26 @@ version = 25
 digest = "b5377c7b2de69101"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set; version 13 is version 12's layout, whose certificates name the retired grants their binary form already carried; version 14 is the layout whose claims carry the caller's signed call, a state's held and sealed writes dropped as it comes up because their signatures no longer verify; version 15 is version 14's layout, whose governance rows mark a device the workspace removed without deleting the row; version 16 is version 15's layout, whose certificates may name a placed device's records or a placement grant, which a build of version 15 refuses; version 17 is version 16's layout, whose waiting writes may be the content asked for and answered many at a time, which a build of version 16 refuses; version 18 is version 17's layout, whose waiting writes may be the word that pushed content is kept or let go of, which a build of version 17 refuses; version 19 is version 20's layout, whose claims name the types they store by the crates those types lived in before they moved below the policy, which changes no byte it holds; version 20 is version 21's layout, whose waiting writes may not be the apps a workspace runs, which this build appends, so a build of version 20 refuses a state that carries one and a state version 20 wrote reads the same here; version 21 is version 22's layout, from before a reader set could stay on its device: such a set's documents are never stored, and every other set's ids, names and key groups derive as before, so a state version 21 wrote reads the same here; version 22 is version 23's layout, from before an app could name the reason it runs not yet, which this build adds, so a build of version 22 refuses a state that carries one and a state version 22 wrote reads the same here; version 23 is version 24's layout, whose waiting writes may not be the word that many pushed contents are kept, which this build appends, so a build of version 23 refuses a state that carries one and a state version 23 wrote reads the same here; version 24 is version 25's layout, whose exact admission index keeps its settled entries in one map, which this build keeps in runs, so a build of version 24 refuses a state this one wrote and a state version 24 wrote reads the same here)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -710,26 +714,26 @@ version = 26
 digest = "06e24a99ea3e20ee"
 what = """a replica's durable state: its workspace, documents, certificates, receipts, the writes it holds for a prerequisite (each a NeighbourMsg, a document write ending with its reader set) and each sealed document's writes, and the keys those writes are sealed under, derived from the document and its reader set (version 10 was written both with and without a waiting document write's reader set; version 13 is version 12's layout, whose certificates name the retired grants their binary form already carried; version 14 is the layout whose claims carry the caller's signed call, a state's held and sealed writes dropped as it comes up because their signatures no longer verify; version 15 is version 14's layout, whose governance rows mark a device the workspace removed without deleting the row; version 16 is version 15's layout, whose certificates may name a placed device's records or a placement grant, which a build of version 15 refuses; version 17 is version 16's layout, whose waiting writes may be the content asked for and answered many at a time, which a build of version 16 refuses; version 18 is version 17's layout, whose waiting writes may be the word that pushed content is kept or let go of, which a build of version 17 refuses; version 19 is version 20's layout, whose claims name the types they store by the crates those types lived in before they moved below the policy, which changes no byte it holds; version 20 is version 21's layout, whose waiting writes may not be the apps a workspace runs, which this build appends, so a build of version 20 refuses a state that carries one and a state version 20 wrote reads the same here; version 21 is version 22's layout, from before a reader set could stay on its device: such a set's documents are never stored, and every other set's ids, names and key groups derive as before, so a state version 21 wrote reads the same here; version 22 is version 23's layout, from before an app could name the reason it runs not yet, which this build adds, so a build of version 22 refuses a state that carries one and a state version 22 wrote reads the same here; version 23 is version 24's layout, whose waiting writes may not be the word that many pushed contents are kept, which this build appends, so a build of version 23 refuses a state that carries one and a state version 23 wrote reads the same here; version 24 is version 25's layout, whose exact admission index keeps its settled entries in one map, which this build keeps in runs, so a build of version 24 refuses a state this one wrote and a state version 24 wrote reads the same here; version 25 is version 26's layout, whose piece's bytes are written as one byte string rather than a sequence, which changes no byte it holds)"""
 types = [
-  "crates/core/tilo-peer-state/src/state/durable.rs:Durable",
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
-  "crates/core/tilo-peer-state/src/state.rs:DurableDocument",
-  "crates/core/collab-types/src/op.rs:SignedOp",
-  "crates/core/collab-types/src/op.rs:DocumentMutation",
-  "crates/core/collab-types/src/op.rs:EncryptionMetadata",
-  "crates/core/collab-types/src/op.rs:document_artifact_id",
-  "crates/core/collab-types/src/op.rs:document_attestation_id",
-  "crates/core/collab-types/src/op.rs:derived_document_uuid",
-  "crates/core/collab-types/src/op.rs:derived_uuid",
-  "crates/core/collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:content_artifact_id",
-  "crates/core/collab-types/src/readers.rs:reader_group",
-  "crates/core/collab-types/src/readers.rs:app_document_id",
-  "crates/core/collab-types/src/readers.rs:store_document_readers",
-  "crates/core/collab-types/src/readers.rs:reader_set_name",
-  "crates/core/collab-types/src/readers.rs:EVERY_MEMBER",
-  "crates/core/collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
-  "crates/core/collab-types/src/readers.rs:READER_GROUP_DOMAIN",
-  "crates/core/tilo-server-protocol/src/live.rs:live_artifact",
+  "tilo-peer-state/src/state/durable.rs:Durable",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-peer-state/src/state.rs:DurableDocument",
+  "tilo-collab-types/src/op.rs:SignedOp",
+  "tilo-collab-types/src/op.rs:DocumentMutation",
+  "tilo-collab-types/src/op.rs:EncryptionMetadata",
+  "tilo-collab-types/src/op.rs:document_artifact_id",
+  "tilo-collab-types/src/op.rs:document_attestation_id",
+  "tilo-collab-types/src/op.rs:derived_document_uuid",
+  "tilo-collab-types/src/op.rs:derived_uuid",
+  "tilo-collab-types/src/op.rs:DOCUMENT_ATTESTATION_DOMAIN",
+  "tilo-collab-types/src/readers.rs:content_artifact_id",
+  "tilo-collab-types/src/readers.rs:reader_group",
+  "tilo-collab-types/src/readers.rs:app_document_id",
+  "tilo-collab-types/src/readers.rs:store_document_readers",
+  "tilo-collab-types/src/readers.rs:reader_set_name",
+  "tilo-collab-types/src/readers.rs:EVERY_MEMBER",
+  "tilo-collab-types/src/readers.rs:CONTENT_ARTIFACT_DOMAIN",
+  "tilo-collab-types/src/readers.rs:READER_GROUP_DOMAIN",
+  "tilo-server-protocol/src/live.rs:live_artifact",
 ]
 
 [[layout]]
@@ -738,7 +742,7 @@ version = 16
 digest = "f528003439eaab61"
 what = """the frames a store device keeps for its workspaces: one postcard NeighbourMsg per file in a store's workspaces directory, named by workspace, resource and author, under the version its frames-version file records (version 1, kept before that file, ended a document write before its reader set; version 3 is a document write whose envelope may name its own content key; version 6 is version 5's layout, whose identity hello names a certificate carrying the retired grants its binary form already wrote; version 7 is the frames whose claims carry the caller's signed call, which their signature covers, so a store opening a frame of version 6 or before drops it rather than writing it again; version 8 is version 7's layout, whose identity hello may name a placed device's certificate or a placement grant, which a build of version 7 refuses, so a store of version 7 is relabelled and keeps its segments; version 9 is version 8's layout, whose messages may be the content asked for and answered many at a time, which a build of version 8 refuses, so a store of version 8 is relabelled and keeps its segments; version 10 is version 9's layout, whose messages may be the word that pushed content is kept or let go of, which a build of version 9 refuses, so a store of version 9 is relabelled and keeps its segments; version 11 is version 12's layout, whose claims name the types they store by the crates those types lived in before they moved below the policy, which changes no byte a frame holds; version 12 is version 13's layout, whose messages may not be the apps a workspace runs, which this build appends, so a build of version 12 refuses a frame that carries one and a store of version 12 is relabelled and keeps its segments; version 13 is version 14's layout, whose apps may not carry the reason they run not yet, which this build adds, so a build of version 13 refuses a frame that carries one and a store of version 13 is relabelled and keeps its segments; version 14 is version 15's layout, whose messages may not be the word that many pushed contents are kept, which this build appends, so a build of version 14 refuses a frame that carries one and a store of version 14 is relabelled and keeps its segments; version 15 is version 16's layout, whose piece's bytes are written as one byte string rather than a sequence, which changes no byte a frame holds)"""
 types = [
-  "crates/core/neighbour-wire/src/lib.rs:NeighbourMsg",
+  "tilo-neighbour-wire/src/lib.rs:NeighbourMsg",
 ]
 
 [[layout]]
@@ -747,10 +751,10 @@ version = 8
 digest = "3576771c07aa49d4"
 what = """every packet on a process link: the daemon's and a session's to a tilolang process or window (ToProcess, among them an instance's request, whose installed apps, workspace content and providers' packages travel sealed beside it, a workspace's content when it moves, the workspace's members when they move, and a spare window's binding), its answers (FromProcess), the device's processes link (ToDevice, FromDevice) and an origin connector's (Ready, Attach)"""
 types = [
-  "crates/core/runtime-portal/src/process_link.rs:ToProcess",
-  "crates/core/runtime-portal/src/process_link.rs:FromProcess",
-  "crates/core/runtime-portal/src/device_processes.rs:ToDevice",
-  "crates/core/runtime-portal/src/device_processes.rs:FromDevice",
-  "crates/core/runtime-portal/src/origin_connector.rs:Ready",
-  "crates/core/runtime-portal/src/origin_connector.rs:Attach",
+  "tilo-runtime-portal/src/process_link.rs:ToProcess",
+  "tilo-runtime-portal/src/process_link.rs:FromProcess",
+  "tilo-runtime-portal/src/device_processes.rs:ToDevice",
+  "tilo-runtime-portal/src/device_processes.rs:FromDevice",
+  "tilo-runtime-portal/src/origin_connector.rs:Ready",
+  "tilo-runtime-portal/src/origin_connector.rs:Attach",
 ]

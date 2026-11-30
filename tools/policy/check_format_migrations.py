@@ -113,6 +113,7 @@ from functools import lru_cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from crate_paths import tree_path  # noqa: E402
 from rust_source import (  # noqa: E402
     is_test_file,
     lex,
@@ -835,12 +836,15 @@ def reached_definitions(
     entries: list[str], definitions: Definitions
 ) -> tuple[dict[tuple[str, str], str], list[str]]:
     """The definition of each `path:Name` in `entries`, then of every type it
-    names, recursively; with the entries that name no definition."""
+    names, recursively; with the entries that name no definition.
+
+    An entry names its path from its crate (`tilo-peer-state/src/state/durable.rs`), resolved
+    here against the workspace, so a crate that moves between groups needs no edit."""
     found: dict[tuple[str, str], str] = {}
     missing: list[str] = []
     queue = deque()
     for entry in entries:
-        path, _, name = entry.partition(":")
+        path, _, name = tree_path(entry, definitions.root).partition(":")
         queue.append((path, name))
     while queue:
         path, name = queue.popleft()
@@ -894,7 +898,7 @@ def constant_version(root: Path, written: str) -> int | None:
     path, _, constant = written.partition(":")
     if not path or not constant:
         return None
-    file = root / path
+    file = root / tree_path(path, root)
     if not file.is_file():
         return None
     found = re.search(

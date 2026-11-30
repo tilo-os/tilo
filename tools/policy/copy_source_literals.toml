@@ -14,27 +14,27 @@
 # An entry that no longer matches anything fails the check.
 
 [[allow]]
-file = "crates/sdk/tilo-app/src/framework/root/facts.rs"
+file = "tilo-app/src/framework/root/facts.rs"
 text = "What this holds as a compact summary of plain values (names, times, counts, text), to check it against a request or compare two versions. With version, the facts as of that version."
 reason = "What the facts tool answers an agent, never shown in a window."
 
 [[allow]]
-file = "crates/sdk/tilo-app/src/framework/root.rs"
+file = "tilo-app/src/framework/root.rs"
 text = "Show this item."
 reason = "What the show tool does, told to an agent."
 
 [[allow]]
-file = "crates/sdk/tilo-app/src/runner/presentation.rs"
+file = "tilo-app/src/runner/presentation.rs"
 text = "See the app's window as a picture: answers with the image and the revision of the document it shows. With an anchor, shows that item first."
 reason = "What the screenshot tool answers an agent."
 
 [[allow]]
-file = "crates/sdk/tilo-app/src/framework/chain/reading.rs"
+file = "tilo-app/src/framework/chain/reading.rs"
 text = "What this holds as typed data: the items of its parts, the newest part first, a page at \\\n         a time with `cursor` passing on where a page ended, each as its collection holds it \\\n         (`{id, value}`, the value kept to the fields asked for in `fields`), only the items \\\n         `where` holds of; an item's own content when the read is of that item, by its id."
 reason = "What a chain's read answers an agent: what the item of a part holds, and how the parts page."
 
 [[allow]]
-file = "crates/ui/ui-core/src/widget/replaced_tripwire.rs"
+file = "tilo-ui/src/widget/replaced_tripwire.rs"
 text = "Tripwire"
 reason = "A sample label in the widget that trips on a replaced widget."
 
@@ -45,36 +45,36 @@ reason = "A sample label in the widget that trips on a replaced widget."
 # picture or a test, never in a window a person works in.
 
 [[allow]]
-file = "crates/core/tilo-resource/src/read.rs"
+file = "tilo-resource/src/read.rs"
 text = "What this holds as typed data: with no item, the resource and the ids of what it contains; with an item id, that item's content, each resource with who made it, when and what from (`created`). With field, where, after and limit, a page of one collection's items: those whose fields hold the values `where` names, or that were made from its `from`. With version, read frozen historical content and its exact heads without changing the live resource."
 reason = "What the read tool answers an agent, never shown in a window."
 
 [[allow]]
-file = "crates/core/tilo-resource/src/resource.rs"
+file = "tilo-resource/src/resource.rs"
 text = "One edit as a typed JSON value: {action: id, ...its params}. The named action does the same and says more."
 reason = "What the apply tool answers an agent, never shown in a window."
 
 [[allow]]
-file = "crates/core/tilo-resource/src/resource.rs"
+file = "tilo-resource/src/resource.rs"
 text = "Several actions as one all-or-nothing step: one undo, and if any member refuses nothing is applied. actions: [{action: id, args: {..}}]."
 reason = "What the group tool answers an agent, never shown in a window."
 
 [[allow]]
-file = "crates/core/tilo-resource/src/resource/field_edit.rs"
+file = "tilo-resource/src/resource/field_edit.rs"
 text = "Change one field: {path: [{field: name} | {item: id} | {key: k} | {cell: {row, column}}], op: set | splice | replace | add | insert | remove | ..., ...its arguments}. Address a collection's items by what they hold, never by position: {path: [{field: name}], op: \\\"upsert-item\\\", match: {field: value}, value: {fields}} updates the one item that matches, else appends one; insert-item and move-to place by at: \\\"end\\\" | {after: id} | {before: id}."
 reason = "What the field-edit tool answers an agent, never shown in a window."
 
 [[allow]]
-file = "crates/desktop/session/src/app_wire.rs"
+file = "tilo-session/src/app_wire.rs"
 text = "the arguments are not a JSON object: {error}"
 reason = "What the action service answers the app that sent arguments that are not a JSON object; the caller reads it, never a person in a window."
 
 [[allow]]
-file = "crates/ui/ui-core/src/composition/page/testing.rs"
+file = "tilo-ui/src/composition/page/testing.rs"
 text = "New note"
 reason = "The composition fixture the page and app-runner tests draw; no window paints it."
 
 [[allow]]
-file = "crates/desktop/session/src/shell/guide.rs"
+file = "tilo-session/src/shell/guide.rs"
 text = "Ctrl+Tab"
 reason = "A key's name as the keyboard prints it, spelled the same in every language."

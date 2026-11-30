@@ -17,8 +17,11 @@
 #
 # An entry pins the one place its deletion is built, in one of three ways:
 #
-#   file = "apps/x/src/resource.rs"   the site that builds it; a `*` covers the
-#                                     files its directory holds
+#   file = "<crate>/src/resource.rs"  the site that builds it; a `*` covers the
+#                                     files its directory holds. A `file` names its crate and
+#                                     the path inside it, resolved against the workspace at run
+#                                     time (tools/policy/crate_paths.py): a crate that moves
+#                                     between groups needs no edit here.
 #   file + effect = "EraseDevice"     the `#[effect(destructive)]` that site
 #                                     declares, which its surface's builder
 #                                     turns into a deletion
@@ -30,7 +33,7 @@
 
 [[deletion]]
 action = "format"
-file = "crates/desktop/tilo-system-resources/src/disks.rs"
+file = "tilo-system-resources/src/disks.rs"
 effect = "Format"
 reason = """
 Formatting writes a new filesystem over what the drive or partition holds, and
