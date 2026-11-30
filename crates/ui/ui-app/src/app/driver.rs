@@ -33,7 +33,7 @@ mod launch;
 #[cfg(any(test, feature = "test-support"))]
 mod layout_check;
 pub(crate) mod metrics;
-#[cfg(all(feature = "model", any(test, feature = "test-support")))]
+#[cfg(feature = "model")]
 mod palette;
 #[cfg(feature = "model")]
 mod peer;
