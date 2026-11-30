@@ -2658,6 +2658,7 @@ fn a_member_file_that_does_not_decode_is_dropped_once() {
 /// A retire this device's store carries out behind the app's ask is admitted as the write it is:
 /// one it may not sign as this device is refused, and the app's next ask hears why — the app is
 /// never left waiting on a field that will not be dropped.
+#[cfg(feature = "apps")]
 #[tokio::test]
 async fn a_retire_refused_behind_the_apps_ask_is_told_to_the_next() {
     const APP: &str = "test.retiring";
