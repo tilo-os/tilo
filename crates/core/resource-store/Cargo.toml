@@ -50,5 +50,10 @@ name = "write_rate"
 path = "benches/write_rate.rs"
 harness = false
 
+[[bench]]
+name = "keystroke"
+path = "benches/keystroke.rs"
+harness = false
+
 [lints]
 workspace = true

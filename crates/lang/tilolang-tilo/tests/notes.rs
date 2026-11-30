@@ -2358,6 +2358,97 @@ mod ported {
         }
     }
 
+    /// One note on two people's devices, each with its editor open on it: what each writes in the
+    /// body reaches the other only when they [`sync`].
+    struct TwoEditors {
+        store_a: Peer,
+        store_b: Peer,
+        rt_a: Runtime,
+        rt_b: Runtime,
+        note: ResourceRef,
+        view_a: ViewInstance,
+        view_b: ViewInstance,
+    }
+
+    impl TwoEditors {
+        /// The note, its body reading as `markdown` on both devices.
+        fn new(markdown: &str) -> Self {
+            let discussion = App::compile(DISCUSSION, &[]);
+            let app = App::compile(SOURCE, &[discussion.meta().clone()]);
+            let (store_a, store_b) = (Peer::new(), Peer::new());
+            let rt_a = Runtime::new(store_a.store.clone(), TestAuthority::new()).unwrap();
+            let rt_b = Runtime::new(store_b.store.clone(), TestAuthority::new()).unwrap();
+            for rt in [&rt_a, &rt_b] {
+                discussion.load(rt);
+                app.load(rt);
+            }
+            let nb = rt_a.create("Notebook").unwrap();
+            let note = returned_ref(
+                rt_a.invoke_action(
+                    &me(),
+                    (app.action("new_note").as_str(), vec![Value::resource(&nb)]),
+                )
+                .unwrap(),
+            );
+            sync(&store_a, &store_b).unwrap();
+            let editor = |rt: &Runtime| {
+                rt.open_view(
+                    &me(),
+                    &app.view("note_editor"),
+                    vec![Value::resource(&note)],
+                )
+                .unwrap()
+            };
+            let (view_a, view_b) = (editor(&rt_a), editor(&rt_b));
+            let two = Self {
+                store_a,
+                store_b,
+                rt_a,
+                rt_b,
+                note,
+                view_a,
+                view_b,
+            };
+            two.write(true, markdown);
+            two.sync();
+            two
+        }
+
+        /// The body as the editor on device a (or else b) hands it over: reading as `markdown`.
+        fn write(&self, on_a: bool, markdown: &str) {
+            let view = if on_a { &self.view_a } else { &self.view_b };
+            let inputs = of_kind(view.tree(), "ui.BlockEditor");
+            let [input] = inputs.as_slice() else {
+                panic!("the editor draws one document, the body: {inputs:#?}");
+            };
+            let body = RichValue::from_markdown(markdown).unwrap();
+            view.edit(&input.key.clone(), &Value::Rich(body)).unwrap();
+        }
+
+        fn sync(&self) {
+            sync(&self.store_a, &self.store_b).unwrap();
+        }
+
+        /// The body each device reads.
+        fn bodies(&self) -> (RichValue, RichValue) {
+            let body = |rt: &Runtime| match rt.read(&self.note, "body").unwrap() {
+                Value::Rich(body) => body,
+                other => panic!("the body is rich text, not {other:?}"),
+            };
+            (body(&self.rt_a), body(&self.rt_b))
+        }
+    }
+
+    /// The marks of the body's one paragraph, in a fixed order.
+    fn marks_of(body: &RichValue) -> Vec<tilo_doc::MarkSpan> {
+        let [paragraph] = body.blocks.as_slice() else {
+            panic!("the body is one paragraph: {body:#?}");
+        };
+        let mut marks = paragraph.marks.clone();
+        marks.sort_by(|a, b| (&a.name, a.start, a.end).cmp(&(&b.name, b.start, b.end)));
+        marks
+    }
+
     tilo_test_env::scenario! {
         fn e2e_notes_2;
 
@@ -2698,6 +2789,62 @@ mod ported {
             let (a, b) = (written(&rt_a), written(&rt_b));
             assert_eq!(a, b, "both replicas hold the same body");
             assert_eq!(a, "Big Hello world", "and it keeps both people's words");
+        }
+
+        phase a_mark_stays_on_its_words_when_someone_types_before_them;
+        // Ben makes "world" bold while Ada types before it: the bold is on "world" still, where
+        // Ada's words pushed it, on both devices.
+        {
+            let two = TwoEditors::new("Hello world");
+            two.write(true, "Big Hello world");
+            two.write(false, "Hello **world**");
+            two.sync();
+            let (a, b) = two.bodies();
+            assert_eq!(a.markdown(), "Big Hello **world**", "the bold moved with its word");
+            assert_eq!(b.markdown(), a.markdown(), "both devices read alike");
+        }
+
+        phase overlapping_marks_made_at_once_both_stay;
+        // Ada makes "Hello wo" bold while Ben makes "lo world" italic: both marks stay, each on
+        // the words it was made on.
+        {
+            let two = TwoEditors::new("Hello world");
+            two.write(true, "**Hello wo**rld");
+            two.write(false, "Hel*lo world*");
+            two.sync();
+            let mut wanted = [
+                RichValue::from_markdown("**Hello wo**rld").unwrap(),
+                RichValue::from_markdown("Hel*lo world*").unwrap(),
+            ]
+            .iter()
+            .flat_map(marks_of)
+            .collect::<Vec<_>>();
+            wanted.sort_by(|a, b| (&a.name, a.start, a.end).cmp(&(&b.name, b.start, b.end)));
+            let (a, b) = two.bodies();
+            assert_eq!(marks_of(&a), wanted, "both marks stay: {}", a.markdown());
+            assert_eq!(marks_of(&b), wanted, "on both devices");
+        }
+
+        phase what_is_typed_at_a_bolds_end_is_bold_as_the_editor_says;
+        // The editor says whether a word typed at the end of a bold run is bold: it is when the
+        // editor carries the bold on, and is not when the editor types it plain. A word typed
+        // there by someone else while the run is made bold stays as they typed it: the bold is on
+        // the words that were there when it was made.
+        {
+            let two = TwoEditors::new("Hello");
+            two.write(true, "**Hello**");
+            two.write(true, "**Hello!**");
+            assert_eq!(two.bodies().0.markdown(), "**Hello!**", "typed on in bold");
+            two.write(true, "**Hello!** there");
+            assert_eq!(two.bodies().0.markdown(), "**Hello!** there", "typed on plain");
+
+            let two = TwoEditors::new("Hello");
+            two.write(true, "**Hello**");
+            two.write(false, "Hello there");
+            two.sync();
+            let (a, b) = two.bodies();
+            assert_eq!(a.markdown(), "**Hello** there", "the bold stays on the words it was made on");
+            assert_eq!(b.markdown(), a.markdown(), "on both devices");
         }
 
         phase markdown_added_to_a_note_named_by_its_title;

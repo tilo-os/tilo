@@ -2801,7 +2801,8 @@ mod store {
         use tilo_resource_store::wire::write;
 
         // A rich body as the store is handed it: its paragraphs, each with its words.
-        let body = |words: &str| json!({"blocks": [{"id": "", "kind": "paragraph", "text": words, "marks": []}]});
+        let body =
+            |words: &str| json!({"blocks": [{"id": "", "kind": "paragraph", "text": words}]});
         let edits = |count: i64, words: &str| {
             vec![
                 Edit::Add {
@@ -2861,6 +2862,199 @@ mod store {
             content_of(&there),
             "both copies read alike"
         );
+    }
+
+    /// Marks written beside a paragraph's words are marks on the words: one made while someone
+    /// types before it stays on its words, and two made at once on overlapping words both stay.
+    #[test]
+    fn marks_stay_on_their_words_on_two_copies() {
+        use collab_types::store::wire::{Command, Edit};
+        use serde_json::{Value as Json, json};
+        use tilo_resource_store::wire::write;
+
+        // A paragraph, and its marks when it has any.
+        let body = |words: &str, marks: Json| {
+            let mut paragraph = json!({"kind": "paragraph", "text": words});
+            if marks != json!([]) {
+                paragraph["marks"] = marks;
+            }
+            json!({"blocks": [paragraph]})
+        };
+        let mark = |start: usize, end: usize, name: &str| json!({"start": start, "end": end, "name": name, "value": true});
+        let edit = |store: &mut Store, value: Json, invocation: &str| {
+            write(
+                store,
+                Command::Edit {
+                    kind: ISSUE.to_owned(),
+                    id: "a".to_owned(),
+                    edits: vec![Edit::Merge {
+                        field: "body".to_owned(),
+                        value,
+                        texts: vec!["text".to_owned()],
+                    }],
+                    stamp: stamp("edit", invocation),
+                },
+            )
+            .unwrap()
+        };
+        let copies = || {
+            let mut here = issues();
+            let mut there = issues();
+            let made = write(
+                &mut here,
+                Command::Put {
+                    kind: ISSUE.to_owned(),
+                    id: "a".to_owned(),
+                    resource: resource("board", "a0", "Draft", "open"),
+                    stamp: stamp("make", "i1"),
+                },
+            )
+            .unwrap();
+            send(&made, &mut there);
+            let started = edit(&mut here, body("Hello world", json!([])), "i2");
+            send(&started, &mut there);
+            (here, there)
+        };
+
+        let (mut here, mut there) = copies();
+        let mine = edit(&mut here, body("Big Hello world", json!([])), "i3");
+        let theirs = edit(
+            &mut there,
+            body("Hello world", json!([mark(6, 11, "strong")])),
+            "i4",
+        );
+        send(&theirs, &mut here);
+        send(&mine, &mut there);
+        let moved = body("Big Hello world", json!([mark(10, 15, "strong")]));
+        assert_eq!(
+            content_of(&here),
+            Some(json!({"body": moved})),
+            "the bold moved with its word"
+        );
+        assert_eq!(content_of(&here), content_of(&there));
+
+        let (mut here, mut there) = copies();
+        let mine = edit(
+            &mut here,
+            body("Hello world", json!([mark(0, 8, "strong")])),
+            "i3",
+        );
+        let theirs = edit(
+            &mut there,
+            body("Hello world", json!([mark(3, 11, "em")])),
+            "i4",
+        );
+        send(&theirs, &mut here);
+        send(&mine, &mut there);
+        let marks = |store: &Store| {
+            let mut marks = content_of(store).unwrap()["body"]["blocks"][0]["marks"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            marks.sort_by_key(|mark| mark["name"].as_str().map(str::to_owned));
+            marks
+        };
+        assert_eq!(
+            marks(&here),
+            [mark(3, 11, "em"), mark(0, 8, "strong")],
+            "both marks stay"
+        );
+        assert_eq!(marks(&here), marks(&there));
+    }
+
+    /// A writer merging twice in a row while another copy's change arrives between the two, to
+    /// the same field or to another one, and with its first merge undone between them or not:
+    /// its second merge, made on what it reads then, keeps the other copy's change, and both
+    /// copies read alike once each has the other's.
+    #[test]
+    fn a_merge_after_a_received_change_or_an_undo_keeps_both_sides() {
+        use collab_types::store::wire::{Command, Edit};
+        use serde_json::{Value as Json, json};
+        use tilo_resource_store::wire::write;
+
+        let paragraph = |words: &str, bold: usize| {
+            json!({"blocks": [{"kind": "paragraph", "text": words, "marks": [
+                {"start": bold, "end": bold + 5, "name": "strong", "value": true},
+            ]}]})
+        };
+        let merge = |store: &mut Store, field: &str, value: Json, invocation: &str| {
+            write(
+                store,
+                Command::Edit {
+                    kind: ISSUE.to_owned(),
+                    id: "a".to_owned(),
+                    edits: vec![Edit::Merge {
+                        field: field.to_owned(),
+                        value,
+                        texts: vec!["text".to_owned()],
+                    }],
+                    stamp: stamp("edit", invocation),
+                },
+            )
+            .unwrap()
+        };
+        for same_field in [true, false] {
+            for undone in [false, true] {
+                let case = format!("same field: {same_field}, undone: {undone}");
+                let mut here = issues();
+                let mut there = issues();
+                let made = write(
+                    &mut here,
+                    Command::Put {
+                        kind: ISSUE.to_owned(),
+                        id: "a".to_owned(),
+                        resource: resource("board", "a0", "Draft", "open"),
+                        stamp: stamp("make", "i1"),
+                    },
+                )
+                .unwrap();
+                send(&made, &mut there);
+                let started = merge(&mut here, "body", paragraph("Hello world", 6), "i2");
+                send(&started, &mut there);
+
+                let mut mine = merge(&mut here, "body", paragraph("Hello world!", 6), "i3");
+                let theirs = if same_field {
+                    merge(&mut there, "body", paragraph("Big Hello world", 10), "i4")
+                } else {
+                    merge(&mut there, "summary", json!({"text": "Notes"}), "i4")
+                };
+                send(&theirs, &mut here);
+                if undone {
+                    mine.extend(
+                        write(
+                            &mut here,
+                            Command::Undo {
+                                invocation: "i3".to_owned(),
+                                stamp: Stamp {
+                                    undoes: Some("i3".to_owned()),
+                                    ..stamp("edit", "i5")
+                                },
+                            },
+                        )
+                        .unwrap(),
+                    );
+                }
+                // The writer types on at the end of what it reads now.
+                let mut read = content_of(&here).unwrap()["body"].clone();
+                let words = format!("{} again", read["blocks"][0]["text"].as_str().unwrap());
+                read["blocks"][0]["text"] = json!(words);
+                mine.extend(merge(&mut here, "body", read, "i6"));
+                send(&mine, &mut there);
+
+                let words = format!(
+                    "{}Hello world{} again",
+                    if same_field { "Big " } else { "" },
+                    if undone { "" } else { "!" },
+                );
+                let mut expected =
+                    json!({"body": paragraph(&words, if same_field { 10 } else { 6 })});
+                if !same_field {
+                    expected["summary"] = json!({"text": "Notes"});
+                }
+                assert_eq!(content_of(&here), Some(expected), "{case}");
+                assert_eq!(content_of(&there), content_of(&here), "{case}");
+            }
+        }
     }
 
     #[test]

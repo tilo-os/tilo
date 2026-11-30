@@ -338,6 +338,41 @@ pub struct Store {
     /// What the last read of the apps the workspace runs read of each app's record
     /// ([`crate::apps::read`]): a record whose versions did not move since is not read again.
     pub(crate) apps_read: crate::apps::Read,
+    /// What the latest merges wrote ([`Merged`]), shared with the copies a write is drafted in:
+    /// the live store takes in the change a draft made, and the next keystroke finds it here.
+    merged: std::sync::Arc<std::sync::Mutex<Merged>>,
+}
+
+/// What the last [`Edit::Merge`](collab_types::store::wire::Edit::Merge) of a few fields wrote,
+/// each with the heads its document stood at after it: while the document stands there, the
+/// field reads as that value, so the next merge of it compares with that value and touches only
+/// what differs, rather than reading every paragraph and mark it holds. Kept for the few fields
+/// written last, which are the ones being typed in.
+#[derive(Default)]
+struct Merged(std::collections::VecDeque<MergedField>);
+
+struct MergedField {
+    doc: String,
+    field: String,
+    heads: Vec<ChangeHash>,
+    value: serde_json::Value,
+}
+
+/// How many fields' last merges are kept.
+const MERGED_KEPT: usize = 8;
+
+/// The field of the content `edit` writes.
+fn edit_field(edit: &collab_types::store::wire::Edit) -> &str {
+    use collab_types::store::wire::Edit;
+    match edit {
+        Edit::Set { field, .. }
+        | Edit::Splice { field, .. }
+        | Edit::Add { field, .. }
+        | Edit::MapPut { field, .. }
+        | Edit::MapDelete { field, .. }
+        | Edit::Remove { field }
+        | Edit::Merge { field, .. } => field,
+    }
 }
 
 /// What dropping retired fields from one kind takes: the kind, the retired field names, and the
@@ -400,6 +435,7 @@ impl Store {
             calls: tilo_actions::stamp::KeptCalls::default(),
             retired_clean: BTreeMap::new(),
             apps_read: crate::apps::Read::default(),
+            merged: std::sync::Arc::default(),
         }
     }
 
@@ -473,6 +509,7 @@ impl Store {
             reader: self.reader.clone(),
             drafting: self.drafting.clone(),
             touches: std::sync::Arc::clone(&self.touches),
+            merged: std::sync::Arc::clone(&self.merged),
             called: Some(BTreeSet::new()),
             calls: self.calls.clone(),
             ..Self::new(self.workspace.clone())
@@ -2550,6 +2587,82 @@ impl Store {
         let (doc_id, _) = self.content_of(kind, id).ok()?;
         let doc = self.docs.get(&doc_id)?;
         (doc.length(ROOT) > 0).then(|| crate::wire::json_of(doc, &ROOT))
+    }
+
+    /// For each of `edits` to the content of `id` of `kind`, what its field reads as now when the
+    /// store knows it without reading it: the value the last merge of the field wrote, while the
+    /// document has not changed since and no edit before it here names the field. Each is taken
+    /// out; [`Self::keep_merged`] keeps what the edits write.
+    pub(crate) fn merged_before(
+        &self,
+        kind: &str,
+        id: &str,
+        edits: &[collab_types::store::wire::Edit],
+    ) -> Vec<Option<serde_json::Value>> {
+        let mut before = vec![None; edits.len()];
+        let Some((doc_id, heads)) = self.content_heads(kind, id) else {
+            return before;
+        };
+        let mut merged = self.merged.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (at, edit) in edits.iter().enumerate() {
+            let collab_types::store::wire::Edit::Merge { field, .. } = edit else {
+                continue;
+            };
+            let earlier = edits.iter().take(at).any(|other| edit_field(other) == field);
+            let Some(kept) = merged
+                .0
+                .iter()
+                .position(|kept| kept.doc == doc_id && kept.field == *field)
+            else {
+                continue;
+            };
+            if let Some(kept) = merged.0.remove(kept)
+                && !earlier
+                && kept.heads == heads
+                && let Some(slot) = before.get_mut(at)
+            {
+                *slot = Some(kept.value);
+            }
+        }
+        before
+    }
+
+    /// Keep what the merges among `edits` wrote to the content of `id` of `kind`, at the heads
+    /// its document stands at now; forget what any other edit of a field kept of it.
+    pub(crate) fn keep_merged(
+        &self,
+        kind: &str,
+        id: &str,
+        edits: Vec<collab_types::store::wire::Edit>,
+    ) {
+        let Some((doc_id, heads)) = self.content_heads(kind, id) else {
+            return;
+        };
+        let mut merged = self.merged.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        for edit in edits {
+            let field = edit_field(&edit).to_owned();
+            merged
+                .0
+                .retain(|kept| !(kept.doc == doc_id && kept.field == field));
+            if let collab_types::store::wire::Edit::Merge { value, .. } = edit {
+                if merged.0.len() >= MERGED_KEPT {
+                    merged.0.pop_front();
+                }
+                merged.0.push_back(MergedField {
+                    doc: doc_id.clone(),
+                    field,
+                    heads: heads.clone(),
+                    value,
+                });
+            }
+        }
+    }
+
+    /// The document holding the content of `id` of `kind`, and the heads it stands at.
+    fn content_heads(&self, kind: &str, id: &str) -> Option<(String, Vec<ChangeHash>)> {
+        let (doc_id, _) = self.content_of(kind, id).ok()?;
+        let heads = self.docs.get(&doc_id)?.get_heads();
+        Some((doc_id, heads))
     }
 
     /// What the change `hash` of the document `doc_id` wrote: each resource it made or changed,

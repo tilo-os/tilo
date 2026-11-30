@@ -272,6 +272,14 @@ pub enum Edit {
     /// text and spliced. Two people changing different parts of it at once, or typing in one
     /// such text, both keep their change, where [`Self::Set`] keeps one of the two. Every other
     /// string is a value a write replaces.
+    ///
+    /// A map holding such a text keeps the list under `marks` beside it (each `{start, end,
+    /// name, value}`, in characters, the value a JSON scalar) as that text's marks: each anchored
+    /// to the characters it covers, so it moves with them when someone types before it at the
+    /// same time, and two people marking overlapping words at once both keep their mark; marks
+    /// of one name with different values (two comments) may cover the same words. What someone
+    /// else types at a mark's end while it is made stays outside it. A read gives the marks back
+    /// under `marks` beside the text, and gives no `marks` where the text has none.
     Merge {
         field: String,
         value: Json,

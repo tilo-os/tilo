@@ -250,10 +250,17 @@ fn write_into(
             edits,
             stamp,
         } => {
+            // What each merge's field held after the last merge of it, while nothing else changed
+            // the document since: what it is compared with, rather than every part of it read.
+            let before = store.merged_before(&kind, &id, &edits);
             let ((), change) = store.edit_content(&kind, &id, &stamp, |tx, root| {
-                edits.iter().try_for_each(|edit| apply(tx, root, edit))
+                edits
+                    .iter()
+                    .zip(&before)
+                    .try_for_each(|(edit, before)| apply(tx, root, edit, before.as_ref()))
             })?;
             written.extend(change);
+            store.keep_merged(&kind, &id, edits);
         }
         Command::Batch(commands) => {
             for command in commands {
@@ -485,11 +492,13 @@ pub fn readable(
         .collect()
 }
 
-/// Makes `edit` in the content whose root is `root`.
+/// Makes `edit` in the content whose root is `root`; `before` is what a merge's field held, when
+/// the store knows it without reading it.
 fn apply(
     tx: &mut Transaction<'_>,
     root: &ObjId,
     edit: &Edit,
+    before: Option<&Json>,
 ) -> Result<(), automerge::AutomergeError> {
     match edit {
         Edit::Set { field, value } => put_json(tx, root, field, value),
@@ -541,8 +550,123 @@ fn apply(
             field,
             value,
             texts,
-        } => Merge { texts }.at(tx, root, field.as_str(), value, texts.contains(field)),
+        } => Merge { texts }.at(
+            tx,
+            root,
+            field.as_str(),
+            value,
+            texts.contains(field),
+            before,
+        ),
     }
+}
+
+/// The key beside a text, in a map an [`Edit::Merge`] writes, whose list is that text's marks;
+/// and the key a read of the map gives them under.
+const MARKS: &str = "marks";
+
+/// What parts a mark's name from its value in the name the document keeps it under. Two marks of
+/// one name with different values (two comments, two links) are two marks that may cover the
+/// same words, so each is kept under its name and value: `comment` valued `"a"` under
+/// `comment` + this + `"a"` (its value as JSON). A mark valued `true` (bold, italic) is kept
+/// under its name alone.
+const MARK_VALUE: char = '\u{1f}';
+
+/// The name the document keeps the mark `name` valued `value` under ([`MARK_VALUE`]).
+fn mark_key(name: &str, value: &Json) -> String {
+    if *value == Json::Bool(true) {
+        name.to_owned()
+    } else {
+        format!("{name}{MARK_VALUE}{value}")
+    }
+}
+
+/// How a mark meets what is typed at its edges: as the document model's formatting marks do. A
+/// write says its own marks whole, so what it types at a mark's end is in the mark when the write
+/// says so; what someone else types there while the mark is made stays outside it.
+const EXPAND: automerge::marks::ExpandMark = automerge::marks::ExpandMark::After;
+
+/// Bring the marks on `text` to be `wanted` (each `{start, end, name, value}`, in characters), by
+/// marking and unmarking only the characters whose mark differs: a mark is anchored to the
+/// characters it covers, and moves with them when someone types before it at the same time.
+/// Each mark is kept under its name and value ([`MARK_VALUE`]), so marks of one name with
+/// different values may cover the same words.
+fn marks_to(
+    tx: &mut Transaction<'_>,
+    text: &ObjId,
+    wanted: &[Json],
+) -> Result<(), automerge::AutomergeError> {
+    type Coverage = Vec<Option<ScalarValue>>;
+    let len = tx.length(text);
+    let mut names: std::collections::BTreeMap<String, (Coverage, Coverage)> =
+        std::collections::BTreeMap::new();
+    let mut cover = |name: &str, live: bool, start: usize, end: usize, value: ScalarValue| {
+        let (have, want) = names
+            .entry(name.to_owned())
+            .or_insert_with(|| (vec![None; len], vec![None; len]));
+        let side = if live { have } else { want };
+        for at in side.iter_mut().take(end.min(len)).skip(start) {
+            *at = Some(value.clone());
+        }
+    };
+    for mark in tx.marks(text)? {
+        if !matches!(mark.value(), ScalarValue::Null) {
+            cover(
+                mark.name(),
+                true,
+                mark.start,
+                mark.end,
+                mark.value().clone(),
+            );
+        }
+    }
+    for mark in wanted {
+        let at = |key: &str| {
+            mark.get(key)
+                .and_then(Json::as_u64)
+                .and_then(|at| usize::try_from(at).ok())
+                .ok_or(automerge::AutomergeError::Fail)
+        };
+        let name = mark
+            .get("name")
+            .and_then(Json::as_str)
+            .ok_or(automerge::AutomergeError::Fail)?;
+        let Some(value @ (Json::Bool(_) | Json::Number(_) | Json::String(_))) = mark.get("value")
+        else {
+            return Err(automerge::AutomergeError::Fail);
+        };
+        cover(
+            &mark_key(name, value),
+            false,
+            at("start")?,
+            at("end")?,
+            scalar_of(value),
+        );
+    }
+    for (name, (have, want)) in names {
+        let mut at = 0;
+        while at < len {
+            let differs = |i: &usize| have.get(*i) != want.get(*i);
+            if !differs(&at) {
+                at = at.saturating_add(1);
+                continue;
+            }
+            let value = want.get(at).cloned().flatten();
+            let start = at;
+            while at < len && differs(&at) && want.get(at).cloned().flatten() == value {
+                at = at.saturating_add(1);
+            }
+            match value {
+                Some(value) => tx.mark(
+                    text,
+                    automerge::marks::Mark::new(name.clone(), value, start, at),
+                    EXPAND,
+                )?,
+                None => tx.unmark(text, &name, start, at, EXPAND)?,
+            }
+        }
+    }
+    Ok(())
 }
 
 /// An [`Edit::Merge`]: what it holds as text.
@@ -553,7 +677,8 @@ struct Merge<'a> {
 impl Merge<'_> {
     /// Bring what `prop` of `obj` holds to read as `value`, writing only what differs: a map, a
     /// list or a text kept and changed in place, so a concurrent change to another part of it
-    /// stays. `text` when a string there is held as text.
+    /// stays. `text` when a string there is held as text. `before` is what it reads as now,
+    /// when that is known without reading it: a part that reads as it did is not read at all.
     fn at(
         &self,
         tx: &mut Transaction<'_>,
@@ -561,7 +686,11 @@ impl Merge<'_> {
         prop: impl Into<automerge::Prop>,
         value: &Json,
         text: bool,
+        before: Option<&Json>,
     ) -> Result<(), automerge::AutomergeError> {
+        if before == Some(value) {
+            return Ok(());
+        }
         let prop = prop.into();
         let held = tx.get(obj, prop.clone())?;
         let held_object = |kind: ObjType| match &held {
@@ -574,15 +703,41 @@ impl Merge<'_> {
                     Some(map) => map,
                     None => tx.put_object(obj, prop, ObjType::Map)?,
                 };
+                // The marks beside a text are that text's own marks, never a list of their own.
+                let marked = fields.get(MARKS).zip(
+                    fields
+                        .iter()
+                        .find(|(key, value)| self.texts.contains(key) && value.is_string())
+                        .map(|(key, _)| key),
+                );
                 let gone: Vec<String> = tx
                     .keys(&map)
-                    .filter(|key| !fields.contains_key(key))
+                    .filter(|key| {
+                        !fields.contains_key(key) || (marked.is_some() && key.as_str() == MARKS)
+                    })
                     .collect();
                 for key in gone {
                     tx.delete(&map, key.as_str())?;
                 }
                 for (key, value) in fields {
-                    self.at(tx, &map, key.as_str(), value, self.texts.contains(key))?;
+                    if marked.is_some() && key.as_str() == MARKS {
+                        continue;
+                    }
+                    self.at(
+                        tx,
+                        &map,
+                        key.as_str(),
+                        value,
+                        self.texts.contains(key),
+                        before.and_then(|before| before.get(key)),
+                    )?;
+                }
+                if let Some((marks, key)) = marked
+                    && let Some((automerge::Value::Object(ObjType::Text), text)) =
+                        tx.get(&map, key.as_str())?
+                {
+                    let marks = marks.as_array().ok_or(automerge::AutomergeError::Fail)?;
+                    marks_to(tx, &text, marks)?;
                 }
                 Ok(())
             }
@@ -591,14 +746,17 @@ impl Merge<'_> {
                     Some(list) => list,
                     None => tx.put_object(obj, prop, ObjType::List)?,
                 };
-                self.list(tx, &list, items, text)
+                self.list(tx, &list, items, text, before.and_then(Json::as_array))
             }
             Json::String(wanted) if text => {
                 let object = match held_object(ObjType::Text) {
                     Some(object) => object,
                     None => tx.put_object(obj, prop, ObjType::Text)?,
                 };
-                let before = tx.text(&object)?;
+                let before = match before.and_then(Json::as_str) {
+                    Some(before) => before.to_owned(),
+                    None => tx.text(&object)?,
+                };
                 match tilo_actions::splice_between(&before, wanted) {
                     Some(splice) => {
                         let delete = isize::try_from(splice.delete)
@@ -628,16 +786,21 @@ impl Merge<'_> {
         list: &ObjId,
         items: &[Json],
         text: bool,
+        before: Option<&Vec<Json>>,
     ) -> Result<(), automerge::AutomergeError> {
-        let live: Vec<Json> = {
+        let read;
+        let live: &[Json] = if let Some(before) = before {
+            before
+        } else {
             let look = Look {
                 doc: &*tx,
                 heads: None,
             };
-            match look.json(list) {
+            read = match look.json(list) {
                 Json::Array(live) => live,
                 _ => Vec::new(),
-            }
+            };
+            &read
         };
         let start = live
             .iter()
@@ -659,7 +822,7 @@ impl Merge<'_> {
         let wanted_gap = wanted_gap.unwrap_or_default();
         let paired = live_gap.min(wanted_gap.len());
         for (at, wanted) in (start..).zip(wanted_gap.iter().take(paired)) {
-            self.at(tx, list, at, wanted, text)?;
+            self.at(tx, list, at, wanted, text, live.get(at))?;
         }
         let after = start.saturating_add(paired);
         for _ in paired..live_gap {
@@ -681,7 +844,7 @@ impl Merge<'_> {
                     continue;
                 }
             }
-            self.at(tx, list, at, wanted, text)?;
+            self.at(tx, list, at, wanted, text, None)?;
         }
         Ok(())
     }
@@ -794,6 +957,37 @@ impl<D: automerge::ReadDoc> Look<'_, D> {
         }
     }
 
+    /// The marks on the text `obj`, each `{start, end, name, value}`, in the order they stand.
+    fn marks(&self, obj: &ObjId) -> Vec<Json> {
+        match self.heads {
+            Some(heads) => self.doc.marks_at(obj, heads),
+            None => self.doc.marks(obj),
+        }
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|mark| {
+            let value = match mark.value() {
+                ScalarValue::Boolean(flag) => Json::Bool(*flag),
+                ScalarValue::Int(number) => Json::from(*number),
+                ScalarValue::Uint(number) => Json::from(*number),
+                ScalarValue::F64(number) => Json::from(*number),
+                ScalarValue::Str(text) => Json::String(text.to_string()),
+                _ => return None,
+            };
+            let name = mark
+                .name()
+                .split_once(MARK_VALUE)
+                .map_or_else(|| mark.name(), |(name, _)| name);
+            Some(serde_json::json!({
+                "start": mark.start,
+                "end": mark.end,
+                "name": name,
+                "value": value,
+            }))
+        })
+        .collect()
+    }
+
     pub(crate) fn text(&self, obj: &ObjId) -> String {
         match self.heads {
             Some(heads) => self.doc.text_at(obj, heads),
@@ -804,8 +998,8 @@ impl<D: automerge::ReadDoc> Look<'_, D> {
 
     /// The object `obj` as JSON: texts as strings, counters as numbers.
     pub(crate) fn json(&self, obj: &ObjId) -> Json {
-        let value_at = |prop: automerge::Prop| -> Json {
-            match self.get(obj, prop) {
+        let value_of = |held: Option<(automerge::Value<'_>, ObjId)>| -> Json {
+            match held {
                 Some((automerge::Value::Object(_), inner)) => self.json(&inner),
                 Some((automerge::Value::Scalar(scalar), _)) => match scalar.as_ref() {
                     ScalarValue::Str(text) => Json::String(text.to_string()),
@@ -819,6 +1013,7 @@ impl<D: automerge::ReadDoc> Look<'_, D> {
                 None => Json::Null,
             }
         };
+        let value_at = |prop: automerge::Prop| value_of(self.get(obj, prop));
         match self.doc.object_type(obj) {
             Ok(ObjType::Text) => Json::String(self.text(obj)),
             Ok(ObjType::List) => Json::Array(
@@ -826,15 +1021,24 @@ impl<D: automerge::ReadDoc> Look<'_, D> {
                     .map(|at| value_at(automerge::Prop::Seq(at)))
                     .collect(),
             ),
-            Ok(ObjType::Map | ObjType::Table) => Json::Object(
-                self.keys(obj)
-                    .into_iter()
-                    .map(|key| {
-                        let value = value_at(automerge::Prop::Map(key.clone()));
-                        (key, value)
-                    })
-                    .collect(),
-            ),
+            Ok(ObjType::Map | ObjType::Table) => {
+                let mut map = serde_json::Map::new();
+                // A text's marks read beside it, as an [`Edit::Merge`] writes them.
+                let mut marks = Vec::new();
+                for key in self.keys(obj) {
+                    let held = self.get(obj, key.as_str());
+                    if marks.is_empty()
+                        && let Some((automerge::Value::Object(ObjType::Text), text)) = &held
+                    {
+                        marks = self.marks(text);
+                    }
+                    map.insert(key, value_of(held));
+                }
+                if !marks.is_empty() {
+                    map.insert(MARKS.to_owned(), Json::Array(marks));
+                }
+                Json::Object(map)
+            }
             Err(_) => Json::Null,
         }
     }

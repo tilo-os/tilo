@@ -860,10 +860,9 @@ impl ResourceStore {
             (FieldKind::Counter, None) => FieldValue::Counter(0),
             (FieldKind::Text, Some(Json::String(text))) => FieldValue::Text(text.clone()),
             (FieldKind::Text, _) => FieldValue::Text(String::new()),
-            (FieldKind::RichText, Some(json)) => FieldValue::Rich(
-                serde_json::from_value(json.clone())
-                    .map_err(|error| StoreError::Invalid(error.to_string()))?,
-            ),
+            (FieldKind::RichText, Some(json)) => {
+                FieldValue::Rich(rich_from_store(json).map_err(StoreError::Invalid)?)
+            }
             (FieldKind::RichText, None) => {
                 FieldValue::Rich(tilolang_runtime::rich::RichValue::default())
             }
@@ -3838,8 +3837,7 @@ impl ResourceStore {
                 .and_then(|json| {
                     tilo_failure::ignored!(
                         "content that is not rich text is read as the field's plain value",
-                        serde_json::from_value::<tilolang_runtime::rich::RichValue>(json.clone())
-                            .ok()
+                        rich_from_store(json).ok()
                     )
                 })
             {
@@ -4114,11 +4112,12 @@ impl ResourceStore {
                 value: Json::String(text.clone()),
                 texts: vec![name.clone()],
             }),
-            // A rich text changes where it was edited, each paragraph's words spliced: two people
-            // typing in one note at once both keep what they wrote.
+            // A rich text changes where it was edited, each paragraph's words spliced and its
+            // marks kept on the words they cover: two people typing and marking in one note at
+            // once both keep what they did.
             Mutation::SetRich { value, .. } => edits.push(Edit::Merge {
                 field: name.clone(),
-                value: serde_json::to_value(value).map_err(backend)?,
+                value: rich_to_store(value)?,
                 texts: vec![PARAGRAPH_WORDS.to_owned()],
             }),
             Mutation::SetBytes { data, .. } => edits.push(Edit::Set {
@@ -5575,6 +5574,93 @@ fn settle_fields(fields: &mut BTreeMap<String, Cell>, outcome: &Settled) {
 /// The key a rich text's paragraph keeps its words under, in the JSON the store holds it as:
 /// the one place in it whose concurrent edits merge character by character.
 const PARAGRAPH_WORDS: &str = "text";
+
+/// The key beside a paragraph's words that holds their marks: the store keeps them as marks on
+/// the words themselves ([`Edit::Merge`]), each value a plain JSON scalar.
+const PARAGRAPH_MARKS: &str = "marks";
+
+/// The rich text `value` as the store is handed it: each mark's value as a plain scalar, which
+/// the store keeps as a mark on the words it covers.
+fn rich_to_store(value: &tilolang_runtime::rich::RichValue) -> Result<Json, StoreError> {
+    use tilo_doc::document::MarkValue;
+    let mut json = serde_json::to_value(value).map_err(backend)?;
+    for_each_block(&mut json, &mut |block| {
+        let Some(Json::Array(marks)) = block.get_mut(PARAGRAPH_MARKS) else {
+            return Ok(());
+        };
+        for mark in marks {
+            let Some(value) = mark.get_mut("value") else {
+                continue;
+            };
+            *value = match serde_json::from_value::<MarkValue>(value.take())
+                .map_err(|error| error.to_string())?
+            {
+                MarkValue::Bool(flag) => Json::Bool(flag),
+                MarkValue::Int(number) => Json::from(number),
+                MarkValue::Str(text) => Json::String(text),
+            };
+        }
+        Ok(())
+    })
+    .map_err(backend)?;
+    Ok(json)
+}
+
+/// The rich text the store holds as `json`: a paragraph whose words carry no mark reads with
+/// none.
+fn rich_from_store(json: &Json) -> Result<tilolang_runtime::rich::RichValue, String> {
+    use tilo_doc::document::MarkValue;
+    let mut json = json.clone();
+    for_each_block(&mut json, &mut |block| {
+        let marks = block
+            .entry(PARAGRAPH_MARKS)
+            .or_insert_with(|| Json::Array(Vec::new()));
+        let Json::Array(marks) = marks else {
+            return Err(format!("a paragraph's marks are a list, not {marks}"));
+        };
+        for mark in marks {
+            let Some(value) = mark.get_mut("value") else {
+                continue;
+            };
+            let read =
+                match value.take() {
+                    Json::Bool(flag) => MarkValue::Bool(flag),
+                    Json::String(text) => MarkValue::Str(text),
+                    Json::Number(number) => MarkValue::Int(number.as_i64().ok_or_else(|| {
+                        format!("a mark's value is a whole number, not {number}")
+                    })?),
+                    other => return Err(format!("a mark's value is a scalar, not {other}")),
+                };
+            *value = serde_json::to_value(read).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    })?;
+    serde_json::from_value(json).map_err(|error| error.to_string())
+}
+
+/// What [`for_each_block`] calls on each paragraph: its JSON, to read or change.
+type EachBlock<'a> = dyn FnMut(&mut serde_json::Map<String, Json>) -> Result<(), String> + 'a;
+
+/// Calls `each` on every paragraph of the rich text `json`, those nested in others included.
+fn for_each_block(json: &mut Json, each: &mut EachBlock<'_>) -> Result<(), String> {
+    fn blocks(list: &mut Json, each: &mut EachBlock<'_>) -> Result<(), String> {
+        let Json::Array(list) = list else {
+            return Ok(());
+        };
+        for block in list {
+            let Json::Object(block) = block else { continue };
+            each(block)?;
+            if let Some(children) = block.get_mut("children") {
+                blocks(children, each)?;
+            }
+        }
+        Ok(())
+    }
+    match json.get_mut("blocks") {
+        Some(list) => blocks(list, each),
+        None => Ok(()),
+    }
+}
 
 /// Makes `edit` in a resource's `content` as read here.
 fn apply_edit(content: &mut serde_json::Map<String, Json>, edit: &Edit) {
