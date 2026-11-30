@@ -174,6 +174,37 @@ impl WellPolicy {
         }
         Some(LayoutPoint::from((round(well.x0), round(well.y0))))
     }
+
+    /// Place the content of each tab whose window its app has not mapped on this compositor yet
+    /// (a spare bound to an app that has not drawn its surface): the shell's well stands where
+    /// that window will, so what the app described of its content stands there too, rather than
+    /// nowhere.
+    fn place_unmapped_wells(
+        &self,
+        contents: &mut HashMap<u64, ui::kurbo::Rect>,
+        (ox, oy): (i32, i32),
+    ) {
+        for tab in self
+            .desktop
+            .policy()
+            .handle()
+            .shown_tiles()
+            .into_iter()
+            .map(|(tab, _)| tab)
+        {
+            if contents.contains_key(&tab) {
+                continue;
+            }
+            let Some(well) = self.wells.well(&tab.to_string()) else {
+                continue;
+            };
+            let at = (
+                f64::from(round(well.x0)) - f64::from(ox),
+                f64::from(round(well.y0)) - f64::from(oy),
+            );
+            contents.insert(tab, ui::kurbo::Rect::from_origin_size(at, well.size()));
+        }
+    }
 }
 
 /// Where `window`'s client has drawn its own surface, from `origin`: the room the compositor holds
@@ -425,6 +456,7 @@ impl WindowPolicy for WellPolicy {
                 fullscreen: None,
             });
         }
+        self.place_unmapped_wells(&mut contents, (ox, oy));
         self.desktop.policy().handle().place_contents(contents);
         self.desktop.policy().handle().place_drawn_contents(drawn);
         Some(placement)
