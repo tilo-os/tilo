@@ -531,14 +531,30 @@ try:
     print(json.load(sys.stdin)["target_directory"])
 except ValueError:
     pass' 2>/dev/null | tail -n 1) || tl_target=""
+      # Fingerprint every Rust/Cargo input that can change the tilolang binary
+      # (crates/, Cargo.toml, Cargo.lock, .cargo/). When only apps/tl/ files are
+      # edited and a previously built binary matches this fingerprint, reuse it
+      # directly instead of deleting it and round-tripping through cargo/t.
+      tl_stamp=""
       if [ -n "$tl_target" ]; then
-        rm -f "$tl_target/debug/tilolang"
+        tl_dirty=$(GIT_INDEX_FILE="$full_index" git -C "$root" status --porcelain -- crates Cargo.toml Cargo.lock .cargo 2>/dev/null || true)
+        if [ -z "$tl_dirty" ]; then
+          tl_stamp=$(git -C "$root" rev-parse HEAD:crates HEAD:Cargo.toml HEAD:Cargo.lock HEAD:.cargo 2>/dev/null | tr '\n' ':') || tl_stamp=""
+        fi
       fi
-      tl_built=1
-      tl_fmt=$(
-        (cd "$root" && cargo build --locked -p tilolang-cli --bin tilolang --message-format=json) \
-          2>"$tl_log" \
-        | python3 -c 'import json, sys
+      tl_stamp_file="${tl_target:+$tl_target/debug/tilolang.tree-stamp}"
+      if [ -n "$tl_stamp" ] && [ -x "$tl_target/debug/tilolang" ] && [ -f "$tl_stamp_file" ] \
+         && [ "$(cat "$tl_stamp_file" 2>/dev/null)" = "$tl_stamp" ]; then
+        tl_fmt="$tl_target/debug/tilolang"
+      else
+        if [ -n "$tl_target" ]; then
+          rm -f "$tl_target/debug/tilolang" "$tl_stamp_file"
+        fi
+        tl_built=1
+        tl_fmt=$(
+          (cd "$root" && cargo build --locked -p tilolang-cli --bin tilolang --message-format=json) \
+            2>"$tl_log" \
+          | python3 -c 'import json, sys
 for line in sys.stdin:
     try:
         message = json.loads(line)
@@ -546,16 +562,20 @@ for line in sys.stdin:
         continue
     if message.get("reason") == "compiler-artifact" and message.get("executable"):
         print(message["executable"])' \
-        | tail -n 1
-      ) || tl_built=0
-      if [ "$tl_built" -eq 0 ]; then
-        tl_fmt=""
-      elif [ -z "$tl_fmt" ]; then
-        # A front end that answers no artifact messages still names the target
-        # directory it builds in; the binary this build left there is the one it
-        # just checked, since none an earlier build left was there to be taken.
-        if [ -n "$tl_target" ] && [ -x "$tl_target/debug/tilolang" ]; then
-          tl_fmt="$tl_target/debug/tilolang"
+          | tail -n 1
+        ) || tl_built=0
+        if [ "$tl_built" -eq 0 ]; then
+          tl_fmt=""
+        elif [ -z "$tl_fmt" ]; then
+          # A front end that answers no artifact messages still names the target
+          # directory it builds in; the binary this build left there is the one it
+          # just checked, since none an earlier build left was there to be taken.
+          if [ -n "$tl_target" ] && [ -x "$tl_target/debug/tilolang" ]; then
+            tl_fmt="$tl_target/debug/tilolang"
+          fi
+        fi
+        if [ -n "$tl_fmt" ] && [ -x "$tl_fmt" ] && [ -n "$tl_stamp" ] && [ -n "$tl_stamp_file" ]; then
+          printf '%s' "$tl_stamp" > "$tl_stamp_file" 2>/dev/null || true
         fi
       fi
       if [ -n "$tl_fmt" ] && [ -x "$tl_fmt" ]; then
