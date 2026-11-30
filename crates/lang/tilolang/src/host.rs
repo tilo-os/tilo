@@ -1118,6 +1118,7 @@ fn record_action(id: &str, label: &str, doc: &str, rest: Vec<ParamMeta>) -> Acti
         guard: false,
         applies: false,
         invokes: false,
+        calls_by_address: false,
         outside: Vec::new(),
         notice: false,
         waits: false,

@@ -1031,6 +1031,12 @@ fn describe_action(a: &crate::meta::ActionMeta, app: &str, alias: &str) -> Strin
             crate::meta::EffectClass::Outside => "reaches outside: it asks the person first",
         }
     );
+    if a.calls_by_address {
+        out.push_str(
+            "; it also calls actions by addresses it builds as it runs, each decided as the action \
+             it names, so what it changes depends on what it calls",
+        );
+    }
     let _ = write!(
         out,
         "\nthis program may apply it to {alias}'s resources when it runs in {alias}"

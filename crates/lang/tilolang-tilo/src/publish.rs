@@ -671,6 +671,12 @@ fn confirmation(contract: &mut tilo_actions::ActionContract, action: &ActionMeta
     if action.leaves && !contract.leaves() {
         contract.tags.push(tilo_actions::LEAVES_TAG.to_owned());
     }
+    // Its kind is what it does itself and calls by name; what it calls by an address its code
+    // builds is decided as that action, where the call is admitted.
+    let calls = tilo_actions::CALLS_BY_ADDRESS_TAG;
+    if action.calls_by_address && !contract.tags.iter().any(|tag| tag == calls) {
+        contract.tags.push(calls.to_owned());
+    }
     if action.confirms() == tilolang::meta::Confirms::Always {
         contract.confirmation = tilo_actions::ConfirmationPolicy::Confirm;
     } else {

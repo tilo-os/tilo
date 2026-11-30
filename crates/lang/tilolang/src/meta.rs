@@ -937,6 +937,13 @@ pub struct ActionMeta {
     /// its start whenever a call waits for a person, so it journals its reads and writes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub invokes: bool,
+    /// Whether the body calls an action by an address it builds as it runs (`actions.call`), itself
+    /// or through an own action it invokes: what that call changes is the named action's own,
+    /// decided where the call is admitted, so [`Self::class`] says what the action does itself and
+    /// what it calls by name, and its effect depends on what it calls besides. A call whose
+    /// address is a literal naming an action the compiler knows is classed as that action instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub calls_by_address: bool,
     /// The outside capabilities the body's `outside(...)` calls name, as written (`youtube.search`):
     /// what the platform tags the action with.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -1117,6 +1117,38 @@ impl Checker<'_> {
         )
     }
 
+    /// The class of the action `address` names, when it is a literal `<app>/<resource>#<verb>`
+    /// naming a package this module uses and a verb that package declares. Where the package
+    /// declares the verb on more than one of its types, the call is as much as the most any of
+    /// them does. `None` for an address the code builds, or one naming nothing known here.
+    fn addressed_class(&self, address: &Ex) -> Option<crate::types::EffectClass> {
+        let Ek::Str(address) = &address.kind else {
+            return None;
+        };
+        let (app, rest) = address.split_once('/')?;
+        let (_, verb) = rest.rsplit_once('#')?;
+        let named = |callable: &Callable| {
+            callable.app == app
+                || self.env.imports.iter().any(|import| {
+                    import.app == callable.app && import.previously.iter().any(|was| was == app)
+                })
+        };
+        self.env
+            .callables
+            .iter()
+            .filter(|callable| callable.kind == CKind::Action && !callable.own && named(callable))
+            .filter(|callable| {
+                callable.name == verb
+                    || callable.id == verb
+                    || callable
+                        .id
+                        .rsplit_once('/')
+                        .is_some_and(|(_, id)| id == verb)
+            })
+            .filter_map(|callable| callable.class)
+            .max()
+    }
+
     fn action_value(&mut self, c: &Callable, bound: Vec<Ex>) -> Ex {
         self.st.facts.action_values.insert(Self::action_ref(c));
         // What the call answers, for a handler that binds it: `let id = add_box(b)`.
@@ -1128,7 +1160,20 @@ impl Checker<'_> {
     }
 
     fn invoke(&mut self, c: &Callable, bound: Vec<Ex>, from: Option<Ex>) -> Ex {
-        self.st.facts.invokes.insert(Self::action_ref(c));
+        let mut called = Self::action_ref(c);
+        if c.app == crate::actions::ACTIONS_APP && c.id == crate::actions::CALL_ACTION {
+            // A call by address is what the action it names is. Named by a literal the compiler
+            // can read, the call takes that action's class; built as the code runs, its class is
+            // decided where the call is admitted, and the action making it says so.
+            match bound
+                .first()
+                .and_then(|address| self.addressed_class(address))
+            {
+                Some(class) => called.foreign_class = Some(class),
+                None => self.st.facts.calls_by_address = true,
+            }
+        }
+        self.st.facts.invokes.insert(called);
         let list = self.arg_list(bound);
         let mut act = Ex::host(Imp::ActRef, vec![Ex::str(&c.id), list], Ty::Action);
         if let Some(from) = from {

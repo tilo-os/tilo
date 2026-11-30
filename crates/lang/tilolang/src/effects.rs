@@ -138,6 +138,46 @@ pub struct Effects {
     /// Whether each action waits on a job, itself or through what it calls or an own action it
     /// invokes ([`crate::meta::ActionMeta::waits`]).
     pub waits: Vec<bool>,
+    /// Whether each action calls an action by an address it builds as it runs, itself or through
+    /// an own action it invokes ([`crate::meta::ActionMeta::calls_by_address`]).
+    pub calls_by_address: Vec<bool>,
+}
+
+/// Whether each action calls by an address built as it runs ([`crate::ir::Facts::calls_by_address`]),
+/// itself or through an own action it invokes: its class says what it does itself and what it
+/// calls by name, and what such a call changes is decided where it is admitted.
+fn calls_by_address(m: &Module) -> Vec<bool> {
+    let mut out: Vec<bool> = m.funcs.iter().map(|f| f.facts.calls_by_address).collect();
+    loop {
+        let mut changed = false;
+        for (i, f) in m.funcs.iter().enumerate() {
+            if out.get(i) == Some(&true) {
+                continue;
+            }
+            let through = f
+                .facts
+                .calls
+                .iter()
+                .copied()
+                .chain(
+                    f.facts
+                        .invokes
+                        .iter()
+                        .filter(|a| a.own)
+                        .filter_map(|a| a.func),
+                )
+                .any(|g| out.get(g).copied().unwrap_or(false));
+            if through {
+                if let Some(slot) = out.get_mut(i) {
+                    *slot = true;
+                }
+                changed = true;
+            }
+        }
+        if !changed {
+            return out;
+        }
+    }
 }
 
 /// Whether each function waits on a job: its body calls `engine.wait`, or a function it calls or
@@ -293,6 +333,7 @@ pub fn analyze(m: &Module, app: &str) -> Effects {
             .collect(),
         invokes,
         waits: waits(m),
+        calls_by_address: calls_by_address(m),
     }
 }
 

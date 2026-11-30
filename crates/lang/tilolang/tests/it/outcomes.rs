@@ -354,6 +354,7 @@ fn published() -> tilolang::PackageMeta {
             export: None,
             guard: false,
             invokes: false,
+            calls_by_address: false,
             outside: Vec::new(),
             notice: false,
             waits: false,

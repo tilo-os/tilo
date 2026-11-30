@@ -413,7 +413,11 @@ fn verb(meta: &Meta, action: &ActionMeta, types: &mut TypeSet, targeted: bool) -
         // `field: comments`: the field of its resource the action writes, so a call and its
         // change are judged under it, as a native action declaring `field = "..."` is.
         field: action.field.clone(),
-        tags: Vec::new(),
+        tags: if action.calls_by_address {
+            vec![tilo_actions::CALLS_BY_ADDRESS_TAG.to_owned()]
+        } else {
+            Vec::new()
+        },
         // What its code can queue outside the workspace and whether it tells a person something,
         // as the compiler read its `outside(...)` and `notify(...)` calls (and the effects it
         // declares): what a change writing either is admitted by.

@@ -147,6 +147,10 @@ pub struct Facts {
     pub notice: bool,
     /// The body waits on a job it started (`engine.wait`): its run stops until the job ends.
     pub waits: bool,
+    /// The body calls `actions.call` with an address it builds as it runs, or one naming no
+    /// action the compiler knows: what that call changes is the named action's, decided when the
+    /// call is admitted ([`crate::meta::ActionMeta::calls_by_address`]).
+    pub calls_by_address: bool,
     pub invokes: BTreeSet<ActionRef>,
     pub action_values: BTreeSet<ActionRef>,
     pub views: BTreeSet<usize>,

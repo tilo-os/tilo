@@ -358,6 +358,11 @@ pub const OPENS_PATH_EXTENSION_PREFIX: &str = "open:path-ext:";
 /// origin for what the query names — the service's `search` capability.
 pub const OUTSIDE_CAPABILITY_PREFIX: &str = "outside:";
 
+/// [`ActionContract::tags`] entry of an action that calls other actions by addresses its code
+/// builds as it runs: its kind says what it does itself and what it calls by name, and its effect
+/// depends on what it calls besides, each call admitted as the action it names.
+pub const CALLS_BY_ADDRESS_TAG: &str = "calls-by-address";
+
 /// The tag of an action an app declares as its search over a remote service (`search: Found`):
 /// the system's search asks it for what its query names, and the records it writes are its
 /// answers.

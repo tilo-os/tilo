@@ -12,6 +12,7 @@ mod agent;
 mod blocks;
 mod bytes;
 mod calendar_origins;
+mod calls_by_address;
 mod capture;
 mod common;
 mod components;
