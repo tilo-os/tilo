@@ -554,6 +554,9 @@ impl Running {
         stop: crate::device::serve::Stop,
         tenant: Option<&Tenant>,
     ) -> io::Result<Self> {
+        // This process keeps the device's stores: it alone installs, founds workspaces and so
+        // reads the system store's publishers lists.
+        package_store::system_settings::keep_the_device_stores();
         // Whether this daemon is the computer's, judged once from who owns the profile and who this
         // daemon runs as, before anything is made in it: what the admission below trusts.
         let computers =

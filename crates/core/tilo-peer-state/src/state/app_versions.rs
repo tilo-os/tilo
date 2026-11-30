@@ -226,9 +226,10 @@ impl StatePeer {
         self.write_app_grant(grant, key, now)
     }
 
-    /// Revoke the grant of `app`'s own records, as `caller`, a member the workspace lets install
-    /// apps, uninstalling it: where the workspace's operations keep one. Uninstalling is what
-    /// takes the app's own records away, and the grant goes with it. Whether it revoked one.
+    /// Revoke the grants `app` holds as an installed app, its own records and the system's
+    /// settings, as `caller`, a member the workspace lets install apps, uninstalling it: where the
+    /// workspace's operations keep them. Uninstalling is what takes the app's own records away,
+    /// and the grants go with it. Whether it revoked one.
     ///
     /// Kept while the oldest supported build is 61782b0f16a, which reads it.
     ///
@@ -242,10 +243,67 @@ impl StatePeer {
         now: SystemTime,
     ) -> Result<bool, String> {
         self.check_app_governance(caller, now)?;
-        if !self.stored_app_grant(app) {
+        let changes: Vec<Change> = [
+            roles::app_records_grant_id(app),
+            roles::app_settings_grant_id(app),
+        ]
+        .into_iter()
+        .filter(|id| self.stored_grant(id))
+        .map(Change::Revoke)
+        .collect();
+        if changes.is_empty() {
             return Ok(false);
         }
-        self.write_app_grant(Change::Revoke(roles::app_records_grant_id(app)), key, now)
+        self.write_app_changes(changes, key, now)
+    }
+
+    /// Write the grants installing `app` gives it, as `caller`, a member the workspace lets
+    /// install apps: its own records ([`Self::grant_app_records`]), and the system's settings when
+    /// `settles` ([`Self::settle_app_settings`]). Whether it wrote or revoked one.
+    ///
+    /// # Errors
+    /// The caller may not install apps, or the workspace refused the change.
+    pub fn grant_installed_app(
+        &mut self,
+        caller: &DeviceCert,
+        app: &str,
+        settles: bool,
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
+        let records = self.grant_app_records(caller, app, key, now)?;
+        let settings = self.settle_app_settings(caller, app, settles, key, now)?;
+        Ok(records || settings)
+    }
+
+    /// Write or revoke the grant over the system's settings that `app`, as `caller` installs it,
+    /// holds beside its own records ([`roles::app_settings_grant`]): written when `settles` (the
+    /// package is the Settings the system ships, as its installer checked), revoked where the
+    /// workspace's operations keep one and the version installed now is not. Whether it changed
+    /// anything.
+    ///
+    /// # Errors
+    /// The caller may not install apps, or the workspace refused the change.
+    pub fn settle_app_settings(
+        &mut self,
+        caller: &DeviceCert,
+        app: &str,
+        settles: bool,
+        key: &dyn DeviceSigner,
+        now: SystemTime,
+    ) -> Result<bool, String> {
+        let member = self.check_app_governance(caller, now)?;
+        let id = roles::app_settings_grant_id(app);
+        let change = match (settles, self.stored_grant(&id)) {
+            (true, false) => Change::Grant(roles::app_settings_grant(
+                &self.core.workspace,
+                app,
+                &member,
+            )),
+            (false, true) => Change::Revoke(id),
+            _ => return Ok(false),
+        };
+        self.write_app_grant(change, key, now)
     }
 
     /// The change of the workspace's authority uninstalling `app` makes, as `caller`, a member the workspace lets
@@ -276,8 +334,13 @@ impl StatePeer {
                 live: false,
             })
             .collect();
-        if self.stored_app_grant(app) {
-            changes.insert(0, Change::Revoke(roles::app_records_grant_id(app)));
+        for id in [
+            roles::app_settings_grant_id(app),
+            roles::app_records_grant_id(app),
+        ] {
+            if self.stored_grant(&id) {
+                changes.insert(0, Change::Revoke(id));
+            }
         }
         if changes.is_empty() {
             return Ok(false);
@@ -288,12 +351,16 @@ impl StatePeer {
     /// Whether the workspace's operations keep the grant of `app`'s own records: as they keep it,
     /// never as admission reads it.
     fn stored_app_grant(&self, app: &str) -> bool {
-        let id = roles::app_records_grant_id(app);
+        self.stored_grant(&roles::app_records_grant_id(app))
+    }
+
+    /// Whether the workspace's operations keep the grant `id`.
+    fn stored_grant(&self, id: &tilo_action_policy::GrantId) -> bool {
         self.core.workspace_doc.as_ref().is_some_and(|doc| {
             crate::members::stored(doc, &self.core.workspace)
                 .grants
                 .iter()
-                .any(|grant| grant.id == id)
+                .any(|grant| grant.id == *id)
         })
     }
 
@@ -416,8 +483,10 @@ pub(crate) fn apps_in_map(doc: &AutoCommit) -> WorkspaceApps {
     WorkspaceApps::new(running, ran)
 }
 
-/// `policy` with the right each app `apps` runs has to its own records: the grant `recorded`
-/// keeps for it ([`roles::app_records_grant`], written by the member who installed it). Both
+/// `policy` with the rights each app `apps` runs has because it is installed: its own records, and
+/// for the system's Settings the system's settings, by the grants `recorded` keeps for it
+/// ([`roles::app_records_grant`], [`roles::app_settings_grant`], written by the member who
+/// installed it). Both
 /// decide it: the grant stands only while the workspace runs a version of its app, so an app it
 /// names pending (a default app no source offered yet) reaches nothing, and a grant its member
 /// revoked stays revoked.
@@ -434,7 +503,7 @@ pub(crate) fn with_installed_apps(
     policy.grants.extend(
         recorded
             .iter()
-            .filter(|grant| roles::is_app_records_grant(grant))
+            .filter(|grant| roles::is_install_grant(grant))
             .filter(|grant| grant.grantee.app_id().is_some_and(installed))
             .cloned(),
     );

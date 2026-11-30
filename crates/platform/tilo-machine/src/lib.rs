@@ -20,7 +20,7 @@ use std::ffi::OsString;
 
 mod system_profile;
 #[cfg(unix)]
-pub use system_profile::daemon_account;
+pub use system_profile::{account_shown, daemon_account};
 pub use system_profile::{DAEMON_ACCOUNT, SystemProfile};
 
 /// The variable a session declares itself with: `owned` for a session that

@@ -12,6 +12,7 @@ pub mod mounts;
 pub mod registry;
 pub mod size_limit;
 pub mod state;
+pub mod system_settings;
 
 #[cfg(feature = "store")]
 mod content;
@@ -34,9 +35,8 @@ pub use catalog::{
 };
 #[cfg(feature = "store")]
 pub use image::{
-    FleetSource, HOST_SOURCES_FILE, ImageShelf, ImageTrust, MaterializeError,
-    SYSTEM_IMAGE_PUBLISHERS_FILE, Store, check_tool_runtime, local_materialized_tree,
-    materialized_tree, serves_in_place, tool_runtime,
+    FleetSource, HOST_SOURCES_FILE, ImageShelf, ImageTrust, MaterializeError, Store,
+    check_tool_runtime, local_materialized_tree, materialized_tree, serves_in_place, tool_runtime,
 };
 pub use layout::Layout;
 pub use registry::{InstalledPackage, Pinning, Registry, RegistryError, TakenOver};
@@ -45,6 +45,7 @@ pub use store::{
     Admission, DEFAULT_MAX_STORE_BYTES, DiskUsage, InstallSelection, Installed, Orphans,
     PackageStore, Removed,
 };
+pub use system_settings::SYSTEM_IMAGE_PUBLISHERS_FILE;
 pub use tilo_app_package::BlobFetcher;
 #[cfg(feature = "store")]
 pub use tilo_user_identity::{CertifiedFleet, DeviceCertification};

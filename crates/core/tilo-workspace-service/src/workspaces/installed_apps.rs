@@ -119,7 +119,95 @@ fn carried_surface(bytes: &[u8], package: &str) -> Result<Option<(String, Vec<u8
     Ok(Some((blake3::hash(&file).to_hex().to_string(), file)))
 }
 
+/// Whether `release`, as this device holds its package, is the Settings the system ships
+/// ([`package_store::system_settings`]): `false` for a package this device does not hold, or a
+/// Flatpak.
+///
+/// # Errors
+/// The package asks to change every setting and the system does not list its publisher, or the
+/// package this device holds under the release's root is another publisher's.
+pub(super) fn held_changes_every_setting(release: &AppRelease) -> Result<bool, String> {
+    if release.package.is_empty() || !matches!(release.payload, AppPayload::Tapp) {
+        return Ok(false);
+    }
+    let Some(root) = package_store::layout::parse_id_hex(&release.package) else {
+        return Ok(false);
+    };
+    let Some(held) = package_store::Catalog::from_env()
+        .ok()
+        .and_then(|catalog| catalog.find_package(root).ok().flatten())
+    else {
+        return Ok(false);
+    };
+    if !held
+        .publisher_key_hex
+        .eq_ignore_ascii_case(&release.publisher)
+    {
+        return Err(format!(
+            "the package {} this device holds is signed by {}, not {}",
+            release.package, held.publisher_key_hex, release.publisher
+        ));
+    }
+    let manifest = std::fs::read_to_string(&held.manifest_path)
+        .map_err(|error| format!("{}: {error}", held.manifest_path.display()))
+        .and_then(|text| {
+            tilo_app_package::Manifest::from_toml_str(&text).map_err(|error| error.to_string())
+        })?;
+    let mut publisher = [0_u8; 32];
+    hex::decode_to_slice(&held.publisher_key_hex, &mut publisher)
+        .map_err(|error| format!("the package {}'s publisher: {error}", release.package))?;
+    changes_every_setting_by(&manifest, &publisher)
+}
+
+/// [`package_store::system_settings::changes_every_setting`] of `manifest`, signed by `publisher`,
+/// against the publishers this device's system store lists.
+fn changes_every_setting_by(
+    manifest: &tilo_app_package::Manifest,
+    publisher: &[u8; 32],
+) -> Result<bool, String> {
+    if !package_store::system_settings::declares(manifest) {
+        return Ok(false);
+    }
+    let listed = package_store::system_settings::system_app_publishers()
+        .map_err(|error| error.to_string())?;
+    package_store::system_settings::changes_every_setting(manifest, publisher, &listed)
+}
+
 impl Workspaces {
+    /// Whether `release`, which `workspace` is to run, is the Settings the system ships: its
+    /// signed package asks to change every setting and the system lists its publisher as its own.
+    /// The package file this host keeps decides, checked against the release's root and
+    /// publisher; a release with no file, by the package this device holds
+    /// ([`held_changes_every_setting`]).
+    ///
+    /// # Errors
+    /// The package asks to change every setting and is not the system's, or its file does not
+    /// read, verify or match the release.
+    fn changes_every_setting(&self, workspace: &str, release: &AppRelease) -> Result<bool, String> {
+        let Some(file) = &release.file else {
+            return held_changes_every_setting(release);
+        };
+        let bytes = self
+            .app_file(workspace, file)
+            .ok_or("the workspace's host could not read this package file")?;
+        let tapp =
+            tilo_app_package::tapp::read(bytes.as_slice(), &mut tilo_app_package::DiscardBlobs)
+                .map_err(|error| format!("the package file: {error}"))?;
+        let publisher = tapp.meta.publisher();
+        if hex::encode(publisher) != release.publisher.to_ascii_lowercase() {
+            return Err(format!(
+                "the package file is signed by {}, not {}",
+                hex::encode(publisher),
+                release.publisher
+            ));
+        }
+        let verified = tilo_app_package::verify(&tapp.meta, &[]);
+        let manifest = verified
+            .manifest()
+            .ok_or_else(|| format!("the package file's signature does not verify: {verified:?}"))?;
+        changes_every_setting_by(manifest, &publisher)
+    }
+
     /// Follow a change of the apps `hosted` runs its store took in since this last asked: its
     /// replica reads them again, the link this device serves tells them to the devices that keep
     /// no store, and the writes reading them let in are taken in as the writes before them were.
@@ -369,6 +457,14 @@ impl Workspaces {
             .is_some_and(|release| release.pending.is_none());
         let dev = release.as_ref().is_some_and(|release| release.dev);
         let uninstalls = release.is_none();
+        // The Settings the system ships changes the system's settings too; a package that asks
+        // to and is not the system's is refused here, as its device's installer refuses it.
+        let settles = match &release {
+            Some(release) if installs_a_version && !dev => self
+                .changes_every_setting(workspace, release)
+                .map_err(|error| refused(&error))?,
+            _ => false,
+        };
         let key = self.inner.host.key.clone();
         let done = self
             .administer(
@@ -377,7 +473,7 @@ impl Workspaces {
                 digest,
                 |peer| {
                     if installs_a_version && !dev {
-                        peer.grant_app_records(device, &app, &key, system_time(now))
+                        peer.grant_installed_app(device, &app, settles, &key, system_time(now))
                     } else if uninstalls {
                         peer.uninstall_app_records(device, &app, &key, system_time(now))
                     } else {

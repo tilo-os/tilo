@@ -171,8 +171,11 @@ fn record_defaults(
             .map_err(refused)?;
         // An app the workspace runs keeps its own records in it. One it names but runs no
         // version of yet keeps none: it is installed first.
+        // The Settings the system ships changes the system's settings too.
         if release.pending.is_none() {
-            peer.grant_app_records(authority, &release.app, key, now)
+            let settles =
+                super::installed_apps::held_changes_every_setting(release).map_err(refused)?;
+            peer.grant_installed_app(authority, &release.app, settles, key, now)
                 .map_err(refused)?;
         }
         let installed = tilo_peer_state::InstalledApp {

@@ -60,6 +60,8 @@ read -r id kind _ <<<"$added"
 
 publishers="$data_dir/image-publishers"
 grep -qx "$publisher" "$publishers" 2>/dev/null || printf '%s\n' "$publisher" >> "$publishers"
+# The store trusts the list only while no one but its owner may write it.
+chmod 0644 "$publishers"
 
 # The tree is materialised and the store is read-only: the installer's content
 # store, staging and writer lock would only double the bytes shipped.

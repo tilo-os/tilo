@@ -905,10 +905,12 @@ fn runtime(cmd: RuntimeCmd) -> Result<(), String> {
 }
 
 /// Make every change this process is asked for in the store at `root`, as an OS image build
-/// does: there is no device or identity to ask. The first naming holds.
+/// does: there is no device or identity to ask. The first naming holds. The process then keeps
+/// that store, as the device daemon keeps the device's, and reads its publishers lists.
 pub(crate) fn use_offline_store(root: Option<PathBuf>) {
     if let Some(root) = root {
         let _ = OFFLINE_STORE.set(root);
+        package_store::system_settings::keep_the_device_stores();
     }
 }
 
@@ -1092,12 +1094,10 @@ fn image(cmd: ImageCmd) -> Result<(), String> {
             trust: wire_trust(&TrustFlags::default()),
         }),
         ImageCmd::List => {
-            for meta in package_actions::image_store(
-                &data_root().map_err(|error| error.to_string())?,
-                &wire_trust(&TrustFlags::default()),
-            )
-            .and_then(|store| store.images().map_err(installer::store_error))
-            .map_err(|error| error.to_string())?
+            for meta in
+                package_actions::images_held(&data_root().map_err(|error| error.to_string())?)
+                    .images()
+                    .map_err(|error| error.to_string())?
             {
                 let runtime = meta
                     .manifest

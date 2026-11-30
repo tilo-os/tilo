@@ -626,6 +626,55 @@ pub fn is_app_records_grant(grant: &Grant) -> bool {
     })
 }
 
+/// The app the system's settings sections are kept under: the person's appearance, input,
+/// notifications and the rest, which every device of theirs reads.
+pub const SYSTEM_SETTINGS: &str = "so.tilo.settings.sections";
+
+/// The id of the grant that lets `app` change the system's settings ([`app_settings_grant`]).
+#[must_use]
+pub fn app_settings_grant_id(app: &str) -> GrantId {
+    GrantId(format!("app-settings:{app}"))
+}
+
+/// The right the Settings the system ships has in `workspace` beside its own records: reading and
+/// changing the system's settings sections ([`SYSTEM_SETTINGS`]), and nothing else of the
+/// workspace. Installing gives it only to a package whose signed manifest asks to change every
+/// setting (`settings.system`) and whose publisher the system lists as its own, so no other app
+/// holds it. Like [`app_records_grant`], a member who installed it gives it (`installed_by`), it
+/// stands only while the app is installed and that member reaches the sections themselves, a
+/// member may take it back, and it bounds the app: a person acting through Settings still acts
+/// under their own grants, and an agent never under Settings'.
+#[must_use]
+pub fn app_settings_grant(workspace: &str, app: &str, installed_by: &str) -> Grant {
+    Grant {
+        id: app_settings_grant_id(app),
+        grantee: Grantee::app(app),
+        node: TreePath::workspace(workspace).app(SYSTEM_SETTINGS),
+        kinds: KindSet::READ_UNDOABLE,
+        answer: Answer::Allow,
+        lifetime: Lifetime::UntilRevoked,
+        granted_by: Grantee::person(installed_by.to_owned()),
+    }
+}
+
+/// Whether `grant` is the one installing the system's Settings gave it ([`app_settings_grant`]):
+/// the system's settings sections, on their own node.
+#[must_use]
+pub fn is_app_settings_grant(grant: &Grant) -> bool {
+    grant.grantee.app_id().is_some_and(|app| {
+        grant.id == app_settings_grant_id(app)
+            && grant.node.id_at(Level::App) == Some(SYSTEM_SETTINGS)
+            && grant.node.id_at(Level::Kind).is_none()
+    })
+}
+
+/// Whether `grant` is one an app holds because it is installed ([`app_records_grant`],
+/// [`app_settings_grant`]): it stands only while the workspace runs a version of the app.
+#[must_use]
+pub fn is_install_grant(grant: &Grant) -> bool {
+    is_app_records_grant(grant) || is_app_settings_grant(grant)
+}
+
 /// Whether `app` may keep its own records by itself in `policy`'s workspace at `cx`: the decision
 /// every admission of a write an app makes alone takes ([`Authority::of_acting`] of the app alone
 /// at its own node). An app holds only the grants naming it, so this is the grant installing it

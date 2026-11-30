@@ -17,11 +17,6 @@ use crate::layout::{COLLECTION_FILE, Layout, MANIFEST_FILE, SIGNED_ROOT_FILE};
 use crate::store::{Admission, PackageStore};
 use tilo_lock::MutexRecover as _;
 
-/// File, beside the system store's registry, naming the publishers whose
-/// images this installation trusts, one hex Ed25519 key per line. The OS
-/// image and the host package write the publisher of the runtime they ship.
-pub const SYSTEM_IMAGE_PUBLISHERS_FILE: &str = "image-publishers";
-
 /// File, in a system image's metadata directory, naming the host files that
 /// carry bytes the image's tree leaves out: one `relative-path<TAB>/host/path`
 /// line each (a third field, the SHA-256 the image build checked, is ignored
@@ -81,7 +76,7 @@ pub enum MaterializeError {
 /// in one way — an image from an unknown publisher is refused outright
 /// rather than installed with a warning, because every environment that
 /// stacks it runs its binaries. Trusted publishers are the ones the
-/// installation shipped ([`SYSTEM_IMAGE_PUBLISHERS_FILE`]) plus whatever the
+/// installation shipped ([`crate::SYSTEM_IMAGE_PUBLISHERS_FILE`]) plus whatever the
 /// caller adds.
 ///
 /// # The user's devices
@@ -151,8 +146,7 @@ impl ImageTrust {
     pub fn from_env(system: Option<&SystemStore>) -> Result<Self, StoreError> {
         let mut trust = Self::default();
         if let Some(system) = system {
-            trust.publishers =
-                read_publishers(&system.data_dir.join(SYSTEM_IMAGE_PUBLISHERS_FILE))?;
+            trust.publishers = crate::system_settings::image_publishers_in(&system.data_dir)?;
         }
         Ok(trust)
     }
@@ -272,32 +266,6 @@ impl ImageTrust {
                 .map(|fleet| fleet.certification(publisher, now_ns)),
         )
     }
-}
-
-/// Read a publishers file: one hex key per line, `#` comments. A missing
-/// file names none.
-fn read_publishers(path: &std::path::Path) -> Result<Vec<[u8; 32]>, StoreError> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error.into()),
-    };
-    let mut keys = Vec::new();
-    for line in text.lines() {
-        let line = line.split('#').next().unwrap_or_default().trim();
-        if line.is_empty() {
-            continue;
-        }
-        let mut key = [0u8; 32];
-        hex::decode_to_slice(line, &mut key).map_err(|_| {
-            StoreError::Refused(format!(
-                "{}: {line:?} is not a 64-character hex Ed25519 key",
-                path.display()
-            ))
-        })?;
-        keys.push(key);
-    }
-    Ok(keys)
 }
 
 /// The image stores one device reads and writes: the user's store, where

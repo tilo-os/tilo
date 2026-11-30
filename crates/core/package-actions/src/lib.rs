@@ -1451,13 +1451,8 @@ fn collect(
 ///
 /// An unreadable image trust file.
 pub fn image_store(root: &Path, trust: &Trust) -> Result<package_store::Store, Error> {
-    let mut store = package_store::Store::new(PackageStore::at(root));
     let system = package_store::SystemStore::from_env();
-    if let Some(system) = &system {
-        store = store
-            .with_system(package_store::Layout::new(&system.data_dir))
-            .with_system(package_store::Layout::new(&system.payload_dir));
-    }
+    let store = images_held(root);
     let trust = package_store::ImageTrust::from_env(system.as_ref())
         .map_err(store_error)?
         .with_attestors(&trust.attestors)
@@ -1465,6 +1460,20 @@ pub fn image_store(root: &Path, trust: &Trust) -> Result<package_store::Store, E
             revoked: trust.revoked.clone(),
         });
     Ok(store.with_trust(trust))
+}
+
+/// The images the person's store at `root` holds, with the system stores' beside them, trusting
+/// no publisher: what any process may list, as only the store's keeper reads whom it trusts
+/// ([`image_store`]).
+#[must_use]
+pub fn images_held(root: &Path) -> package_store::Store {
+    let store = package_store::Store::new(PackageStore::at(root));
+    match package_store::SystemStore::from_env() {
+        Some(system) => store
+            .with_system(package_store::Layout::new(&system.data_dir))
+            .with_system(package_store::Layout::new(&system.payload_dir)),
+        None => store,
+    }
 }
 
 fn add_image(

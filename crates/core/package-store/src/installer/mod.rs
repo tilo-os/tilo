@@ -904,6 +904,32 @@ fn hold_off_collection() -> Option<advisory_lock::FileLock> {
         .then(|| bundles.install_lock().ok())?
 }
 
+/// Refuse `checked` when it asks to change every setting (`settings.system`) and is not signed by
+/// a publisher the system lists among its app publishers ([`crate::system_settings`]): the
+/// system store's list, or, where `store` is a system store being built (an image, a development
+/// state's) and the catalogue names no other, the list `store` itself carries.
+fn asks_only_what_it_may(
+    store: &PackageStore,
+    catalog: &Catalog,
+    checked: &Checked,
+) -> Result<(), Error> {
+    if !crate::system_settings::declares(&checked.manifest) {
+        return Ok(());
+    }
+    let listed = match catalog.system() {
+        Some(system) => crate::system_settings::app_publishers_in(&system.data_dir),
+        None => crate::system_settings::app_publishers_in(store.layout().root()),
+    }
+    .map_err(store_error)?;
+    crate::system_settings::changes_every_setting(
+        &checked.manifest,
+        &checked.meta.publisher(),
+        &listed,
+    )
+    .map(drop)
+    .map_err(Error::Policy)
+}
+
 /// Install `candidate` into `store`; `catalog` lists the same store with the image's packages.
 ///
 /// # Errors
@@ -920,6 +946,7 @@ pub fn install(
     // Read and verify before the registry check, so a dry-run plan describes a package that was
     // actually seen and checked.
     let checked = check(candidate, &request.trust, &mut report)?;
+    asks_only_what_it_may(store, catalog, &checked)?;
     match checked.manifest.package.kind {
         tilo_app_package::Kind::Runtime => {
             runtime::install(
@@ -1204,6 +1231,7 @@ pub fn update(
         .ok_or_else(|| Error::NotInstalled(pkg_id.into()))?;
     let mut report = Report::default();
     let checked = check(candidate, &request.trust, &mut report)?;
+    asks_only_what_it_may(store, catalog, &checked)?;
     if !update_allowed(&entry, &checked, request, &mut report)? {
         return Ok(report);
     }

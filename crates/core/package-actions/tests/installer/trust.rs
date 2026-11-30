@@ -432,3 +432,63 @@ tilo_test_env::scenario! {
         }
     }
 }
+
+tilo_test_env::scenario! {
+    /// Changing every setting (`settings.system`) is the Settings the system ships': a package
+    /// asking for it installs only when the system store lists its publisher as its own. A
+    /// self-signed build asking for it is refused, `--allow-self-signed` or not, and the refusal
+    /// says why.
+    fn changing_every_setting_needs_the_systems_publisher;
+
+    phase a_package_by_another_publisher_is_refused;
+    {
+        let env = TestEnv::new();
+        let (publisher_sk, publisher_pub_hex) = fresh_key();
+        let mut manifest = manifest(&publisher_pub_hex);
+        manifest
+            .capabilities
+            .required
+            .push(package_store::system_settings::SETTINGS_SYSTEM.to_owned());
+        let payload_dir = tempfile::tempdir().unwrap();
+        write_payload(payload_dir.path());
+        let tapp_path = env.home.path().join("settings.tapp");
+        build_tapp(&tapp_path, &manifest, &publisher_sk, payload_dir.path());
+        let system = env.home.path().join("system");
+        std::fs::create_dir_all(&system).unwrap();
+        let (other, _) = fresh_key();
+        std::fs::write(
+            system.join(package_store::system_settings::SYSTEM_APP_PUBLISHERS_FILE),
+            format!("{}\n", hex::encode(other.verifying_key().to_bytes())),
+        )
+        .unwrap();
+        let mut cmd = crate::installer::support::cmd(env.home.path());
+        cmd.env("TILO_APPS_SYSTEM_DIR", &system).args([
+            "install",
+            tapp_path.to_str().unwrap(),
+            "--ignore-missing-runtime",
+            "--allow-self-signed",
+        ]);
+        let (ok, _stdout, stderr) = crate::installer::support::run(cmd);
+        assert!(!ok, "a package by another publisher asking for every setting is refused");
+        assert!(
+            stderr.contains("asks to change every setting")
+                && stderr.contains(&publisher_pub_hex),
+            "the refusal names what it asked for and who signed it: {stderr}"
+        );
+
+        // The same package, its publisher listed as the system's own.
+        std::fs::write(
+            system.join(package_store::system_settings::SYSTEM_APP_PUBLISHERS_FILE),
+            format!("{publisher_pub_hex}\n"),
+        )
+        .unwrap();
+        let mut cmd = crate::installer::support::cmd(env.home.path());
+        cmd.env("TILO_APPS_SYSTEM_DIR", &system).args([
+            "install",
+            tapp_path.to_str().unwrap(),
+            "--ignore-missing-runtime",
+        ]);
+        let (ok, _stdout, stderr) = crate::installer::support::run(cmd);
+        assert!(ok, "the system's publisher's package installs: {stderr}");
+    }
+}

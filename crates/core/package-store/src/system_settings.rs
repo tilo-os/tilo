@@ -1,0 +1,355 @@
+//! The system store's publisher lists, and changing every setting of the device and the person's
+//! system settings (`settings.system`): what only the Settings the system ships may do.
+//!
+//! A package asks for it in its signed manifest's `[capabilities]`, and holds it only when the
+//! system store lists the key that signed it among the system's app publishers
+//! ([`SYSTEM_APP_PUBLISHERS_FILE`]). Any other package that asks for it is refused at install, so a
+//! third-party app never holds it, whatever trust the person gives its publisher: a self-signed
+//! development build included.
+//!
+//! A list is trusted for where it is only when the store's own account wrote it: root or the
+//! device daemon's account (or, in a development state, the account running its daemon) owns the
+//! store directory and the file alike, the file is opened without following a link, and no one
+//! else may write it. Only the image build, the host package and a development state's setup
+//! write one, before the daemon starts; nothing adds to it while the device runs.
+//!
+//! Only the process that keeps the device's stores reads the app publishers
+//! ([`keep_the_device_stores`]): the device daemon, which installs and founds workspaces, or a
+//! setup writing a store before any daemon starts (`app --offline-store`). A session, an app or
+//! another command refuses to, so the account the list may be owned by is always the store
+//! keeper's own.
+
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::StoreError;
+use crate::catalog::SystemStore;
+
+/// File, beside the system store's registry, naming the publishers whose images this
+/// installation trusts, one hex Ed25519 key per line. The OS image and the host package write the
+/// publisher of the runtime they ship.
+pub const SYSTEM_IMAGE_PUBLISHERS_FILE: &str = "image-publishers";
+
+/// File, beside the system store's registry, naming the publishers of the apps the system ships,
+/// in the same form: the keys a system app's capability ([`SETTINGS_SYSTEM`]) is held under. The
+/// image build writes the key it signs the apps with; a list, so a key can be rotated.
+pub const SYSTEM_APP_PUBLISHERS_FILE: &str = "system-app-publishers";
+
+/// The capability: changing every setting, as the settings app the system ships.
+pub const SETTINGS_SYSTEM: &str = "settings.system";
+
+/// Whether this process keeps the device's stores ([`keep_the_device_stores`]).
+static KEEPS_THE_DEVICE_STORES: AtomicBool = AtomicBool::new(false);
+
+/// Say this process keeps the device's stores, and so alone reads their app publishers: the
+/// device daemon, at its start, and a setup writing a store before any daemon starts
+/// (`app --offline-store`). Never undone.
+pub fn keep_the_device_stores() {
+    KEEPS_THE_DEVICE_STORES.store(true, Ordering::Release);
+}
+
+/// Whether `manifest` asks for [`SETTINGS_SYSTEM`], required or optional.
+#[must_use]
+pub fn declares(manifest: &tilo_app_package::Manifest) -> bool {
+    let capabilities = &manifest.capabilities;
+    capabilities
+        .required
+        .iter()
+        .chain(&capabilities.optional)
+        .any(|capability| capability == SETTINGS_SYSTEM)
+}
+
+/// The image publishers the system store at `data_dir` lists ([`SYSTEM_IMAGE_PUBLISHERS_FILE`]),
+/// judged as its store's own like the app publishers. The environments' tools read it as well as
+/// the daemon, so any process may.
+///
+/// # Errors
+/// As [`read_owned`], whoever reads it.
+pub fn image_publishers_in(data_dir: &Path) -> Result<Vec<[u8; 32]>, StoreError> {
+    read_kept(data_dir, SYSTEM_IMAGE_PUBLISHERS_FILE, true)
+}
+
+/// The app publishers the system store at `data_dir` lists ([`SYSTEM_APP_PUBLISHERS_FILE`]).
+///
+/// # Errors
+/// As [`read_owned`].
+pub fn app_publishers_in(data_dir: &Path) -> Result<Vec<[u8; 32]>, StoreError> {
+    read_owned(data_dir, SYSTEM_APP_PUBLISHERS_FILE)
+}
+
+/// The app publishers this device's system store lists: none when it has none.
+///
+/// # Errors
+/// As [`read_owned`].
+pub fn system_app_publishers() -> Result<Vec<[u8; 32]>, StoreError> {
+    SystemStore::from_env().map_or_else(
+        || Ok(Vec::new()),
+        |system| app_publishers_in(&system.data_dir),
+    )
+}
+
+/// Whether the package whose signed manifest is `manifest`, signed by `publisher`, changes every
+/// setting: it asks for [`SETTINGS_SYSTEM`] and `publishers`, the system's app publishers, list its
+/// key. `false` for a package that does not ask.
+///
+/// # Errors
+/// The package asks for it and is signed by a key the system does not list: the refusal, in the
+/// words a person reads.
+pub fn changes_every_setting(
+    manifest: &tilo_app_package::Manifest,
+    publisher: &[u8; 32],
+    publishers: &[[u8; 32]],
+) -> Result<bool, String> {
+    if !declares(manifest) {
+        return Ok(false);
+    }
+    if publishers.contains(publisher) {
+        return Ok(true);
+    }
+    Err(format!(
+        "{} asks to change every setting, which only the Settings this system ships may do, and \
+         it is signed by ed25519:{}, which this system does not list as its own publisher",
+        manifest.package.id,
+        hex::encode(publisher)
+    ))
+}
+
+/// The keys the list `name` in the store directory `data_dir` names, trusted only as its store's
+/// own ([`judged`]). A missing list names none.
+///
+/// # Errors
+/// The list or its directory is not the store's own, is a link, or may be written by another
+/// account; it is unreadable; or a line is no key.
+pub(crate) fn read_owned(data_dir: &Path, name: &str) -> Result<Vec<[u8; 32]>, StoreError> {
+    read_kept(
+        data_dir,
+        name,
+        KEEPS_THE_DEVICE_STORES.load(Ordering::Acquire),
+    )
+}
+
+/// [`read_owned`], refused unless `keeps`: this process keeps the device's stores.
+fn read_kept(data_dir: &Path, name: &str, keeps: bool) -> Result<Vec<[u8; 32]>, StoreError> {
+    let path = data_dir.join(name);
+    if !keeps {
+        return Err(StoreError::Refused(format!(
+            "{} is read only by the device daemon, which keeps the system store, and this process \
+             is not it",
+            path.display()
+        )));
+    }
+    let Some(text) = judged(data_dir, &path)? else {
+        return Ok(Vec::new());
+    };
+    let mut keys = Vec::new();
+    for line in text.lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.is_empty() {
+            continue;
+        }
+        let mut key = [0u8; 32];
+        hex::decode_to_slice(line, &mut key).map_err(|_| {
+            StoreError::Refused(format!(
+                "{}: {line:?} is not a 64-character hex Ed25519 key",
+                path.display()
+            ))
+        })?;
+        keys.push(key);
+    }
+    Ok(keys)
+}
+
+/// What the list at `path` in `data_dir` says, read from the file opened without following a
+/// link, when both are owned by one account that may own a system store and no other account may
+/// write the list. `None` when there is no list.
+#[cfg(unix)]
+fn judged(data_dir: &Path, path: &Path) -> Result<Option<String>, StoreError> {
+    judged_as(data_dir, path, may_own)
+}
+
+/// [`judged`], with `may_own` saying which accounts may own a system store's lists.
+#[cfg(unix)]
+fn judged_as(
+    data_dir: &Path,
+    path: &Path,
+    may_own: impl Fn(u32) -> bool,
+) -> Result<Option<String>, StoreError> {
+    use std::io::Read as _;
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+    let refused = |why: String| StoreError::Refused(why);
+    let open = |at: &Path, flags: i32| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(flags | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(at)
+    };
+    let mut file = match open(path, 0) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(refused(format!(
+                "{} is not a file the system store keeps: {error}",
+                path.display()
+            )));
+        }
+    };
+    let directory = open(data_dir, libc::O_DIRECTORY)
+        .and_then(|opened| opened.metadata())
+        .map_err(|error| refused(format!("{}: {error}", data_dir.display())))?;
+    let metadata = file.metadata()?;
+    let owner = metadata.uid();
+    let shown = tilo_machine::account_shown;
+    if !metadata.is_file() {
+        return Err(refused(format!("{} is not a file", path.display())));
+    }
+    if !may_own(owner) {
+        return Err(refused(format!(
+            "{} is owned by {}: only root or the device daemon's account owns the system store's \
+             publishers",
+            path.display(),
+            shown(owner)
+        )));
+    }
+    if owner != directory.uid() {
+        return Err(refused(format!(
+            "{} is owned by {}, and its store {} by {}: a publishers list is its store's own",
+            path.display(),
+            shown(owner),
+            data_dir.display(),
+            shown(directory.uid())
+        )));
+    }
+    if metadata.mode() & 0o022 != 0 {
+        return Err(refused(format!(
+            "{} (owned by {}) may be written by accounts other than its owner",
+            path.display(),
+            shown(owner)
+        )));
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(Some(text))
+}
+
+/// No platform but Unix keeps a system store whose owner can be judged: its lists name no one.
+#[cfg(not(unix))]
+fn judged(_data_dir: &Path, _path: &Path) -> Result<Option<String>, StoreError> {
+    Ok(None)
+}
+
+/// Whether `uid` may own a system store's publishers: root, the device daemon's account, or the
+/// account this process runs as, whose own state a development session's store is.
+#[cfg(unix)]
+fn may_own(uid: u32) -> bool {
+    let running_as = rustix::process::geteuid().as_raw();
+    uid == 0
+        || uid == running_as
+        || tilo_machine::daemon_account().is_ok_and(|(account, _)| account == uid)
+}
+
+#[cfg(all(test, unix))]
+#[allow(
+    clippy::expect_used,
+    reason = "test fixtures: a failed step is the assertion"
+)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    use super::*;
+
+    /// A store directory holding the list `name` saying `text`, owned by this test's account,
+    /// read as the device daemon reads it: this test process keeps the device's stores.
+    fn store_with(name: &str, text: &str) -> tempfile::TempDir {
+        keep_the_device_stores();
+        let dir = tempfile::tempdir().expect("a store directory");
+        std::fs::write(dir.path().join(name), text).expect("the list");
+        dir
+    }
+
+    #[test]
+    fn a_list_the_store_owns_names_its_keys() {
+        let store = store_with(
+            SYSTEM_APP_PUBLISHERS_FILE,
+            &format!("{}\n", "ab".repeat(32)),
+        );
+        assert_eq!(
+            app_publishers_in(store.path()).expect("the store's own list reads"),
+            [[0xab; 32]]
+        );
+        let empty = tempfile::tempdir().expect("a store directory");
+        assert_eq!(
+            app_publishers_in(empty.path()).expect("a missing list reads"),
+            Vec::<[u8; 32]>::new()
+        );
+    }
+
+    /// A session, an app or another command keeps no store: it reads no list, its own account's
+    /// included, and the refusal names the list.
+    #[test]
+    fn a_process_that_keeps_no_store_reads_no_list() {
+        let store = store_with(
+            SYSTEM_APP_PUBLISHERS_FILE,
+            &format!("{}\n", "ab".repeat(32)),
+        );
+        let said = read_kept(store.path(), SYSTEM_APP_PUBLISHERS_FILE, false)
+            .expect_err("a process that keeps no store reads no list")
+            .to_string();
+        assert!(said.contains(SYSTEM_APP_PUBLISHERS_FILE), "{said}");
+        assert!(said.contains("only by the device daemon"), "{said}");
+        assert_eq!(
+            read_kept(store.path(), SYSTEM_APP_PUBLISHERS_FILE, true).expect("the keeper reads it"),
+            [[0xab; 32]]
+        );
+    }
+
+    #[test]
+    fn a_list_others_may_write_or_a_linked_one_is_refused() {
+        let store = store_with(
+            SYSTEM_APP_PUBLISHERS_FILE,
+            &format!("{}\n", "ab".repeat(32)),
+        );
+        let list = store.path().join(SYSTEM_APP_PUBLISHERS_FILE);
+        std::fs::set_permissions(&list, std::fs::Permissions::from_mode(0o666))
+            .expect("the list's mode");
+        let said = app_publishers_in(store.path())
+            .expect_err("a list others may write is refused")
+            .to_string();
+        assert!(
+            said.contains(&list.display().to_string()) && said.contains("uid "),
+            "the refusal names the list and its owner: {said}"
+        );
+
+        let elsewhere = store_with("planted", &format!("{}\n", "cd".repeat(32)));
+        let linked = tempfile::tempdir().expect("a store directory");
+        std::os::unix::fs::symlink(
+            elsewhere.path().join("planted"),
+            linked.path().join(SYSTEM_APP_PUBLISHERS_FILE),
+        )
+        .expect("the link");
+        assert!(
+            app_publishers_in(linked.path()).is_err(),
+            "a list that is a link to another file is refused"
+        );
+    }
+
+    /// A list planted by an account that may not own a system store is refused, naming its
+    /// owner: here the test's own account, which the judgement is told may own none.
+    #[test]
+    fn a_planted_list_with_the_wrong_owner_is_refused() {
+        use std::os::unix::fs::MetadataExt as _;
+        let store = store_with(
+            SYSTEM_APP_PUBLISHERS_FILE,
+            &format!("{}\n", "ab".repeat(32)),
+        );
+        let list = store.path().join(SYSTEM_APP_PUBLISHERS_FILE);
+        let owner = std::fs::metadata(&list).expect("the list").uid();
+        let said = judged_as(store.path(), &list, |uid| uid != owner)
+            .expect_err("a list its owner may not have written is refused")
+            .to_string();
+        assert!(
+            said.contains(&list.display().to_string())
+                && said.contains(&format!("owned by uid {owner}")),
+            "the refusal names the planted list and its owner: {said}"
+        );
+    }
+}

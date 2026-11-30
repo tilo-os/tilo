@@ -2093,6 +2093,24 @@ mod permissions_tests {
             "an installed app's own records list as no permission"
         );
     }
+
+    /// What the system's Settings holds over the system's settings is a grant like any other:
+    /// the tab lists it, so a person sees which app may change them.
+    #[test]
+    fn settings_grant_over_the_systems_settings_lists() {
+        let mut ws = Workspace::new(WorkspaceId::from_u128(7), "settings");
+        ws.policy.set_owner(OWNER);
+        let front = ws.id().to_string();
+        let grant =
+            tilo_action_policy::roles::app_settings_grant(&front, "so.tilo.settings", OWNER);
+        ws.policy.grant(grant.clone());
+        assert!(
+            listed_permissions(&ws, &ChatCatalogue, OWNER)
+                .iter()
+                .any(|row| row.id == grant.id.as_str()),
+            "Settings' grant over the system's settings lists"
+        );
+    }
 }
 
 #[cfg(test)]

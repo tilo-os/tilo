@@ -153,7 +153,8 @@ fn owner_opened(_path: &Path) -> std::io::Result<u32> {
 }
 
 /// `uid N (name)`, or `uid N` for an account this computer names no one.
-fn account_shown(uid: u32) -> String {
+#[must_use]
+pub fn account_shown(uid: u32) -> String {
     match account_name(uid) {
         Some(name) => format!("uid {uid} ({name})"),
         None => format!("uid {uid}"),

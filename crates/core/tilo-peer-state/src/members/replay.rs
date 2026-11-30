@@ -66,14 +66,15 @@ pub fn heads(held: &HeldOps) -> Vec<OpId> {
 }
 
 /// The workspace's membership as `doc`'s operations make it. No app has a right to its own
-/// records in it: that right is whether the app is installed, which the workspace's apps say and
-/// its document does not ([`crate::state::with_installed_apps`]).
+/// records, or Settings to the system's settings, in it: that right is whether the app is
+/// installed, which the workspace's apps say and its document does not
+/// ([`crate::state::with_installed_apps`]).
 #[must_use]
 pub fn replay(doc: &AutoCommit, workspace: &str) -> WorkspacePolicy {
     let mut policy = stored(doc, workspace);
     policy
         .grants
-        .retain(|grant| !tilo_action_policy::roles::is_app_records_grant(grant));
+        .retain(|grant| !tilo_action_policy::roles::is_install_grant(grant));
     policy
 }
 

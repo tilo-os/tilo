@@ -42,6 +42,8 @@ store = [
 tilo-formats = { version = "0.1.0", path = "../../ui/tilo-formats" }
 tilo-lock = { version = "0.1.0", path = "../../platform/tilo-lock" }
 tilo-paths.workspace = true
+# Who may own the system store's publisher lists: root, or the device daemon's account.
+tilo-machine = { version = "0.1.0", path = "../../platform/tilo-machine" }
 tilo-app-package = { version = "0.1.0", path = "../tilo-app-package" }
 # The interfaces an image serves and a package names, beside the package reader.
 registry-types = { package = "tilo-registry-types", version = "0.1.0", path = "../registry-types" }
@@ -86,6 +88,11 @@ required-features = ["store"]
 
 [lints]
 workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# A publisher list is opened without following a link and judged by what was opened.
+libc.workspace = true
+rustix = { workspace = true, features = ["process"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # The workspace-hack's native feature set does not build for wasm32.
