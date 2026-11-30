@@ -29,7 +29,7 @@
 
 use std::sync::Arc;
 
-use tilo_actions::remote::session_actions as wire;
+use tilo_action_services::session_actions as wire;
 use tilo_actions::remote::{
     ActionProvider, Admitted, Caller, InvokeRequest, Outcome, Pending, pending,
 };
@@ -468,7 +468,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     fn run_line(line: &str) -> tilo_actions::remote::InvokeRequest {
         tilo_actions::remote::InvokeRequest::plain(
-            tilo_actions::remote::session_actions::run_line_target(),
+            tilo_action_services::session_actions::run_line_target(),
             serde_json::Map::from_iter([("line".to_owned(), serde_json::json!(line))]),
         )
     }
@@ -884,7 +884,7 @@ mod tests {
         arguments: serde_json::Map<String, serde_json::Value>,
     ) -> tilo_actions::remote::InvokeRequest {
         session_step_at(
-            tilo_actions::remote::session_actions::PROVIDER,
+            tilo_action_services::session_actions::PROVIDER,
             resource,
             action,
             arguments,

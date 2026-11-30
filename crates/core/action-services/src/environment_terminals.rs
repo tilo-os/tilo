@@ -25,8 +25,8 @@ use serde::{Deserialize, Serialize};
 use tilo_actions::api::ActionAddress;
 use tilo_actions::remote::RemoteActionTarget;
 
-/// The provider the member answers a workspace's terminals under: the one its commands are.
-pub const PROVIDER: &str = crate::environment_commands::PROVIDER;
+use crate::environment_commands::PROVIDER;
+
 /// The resource a terminal is an action of: the workspace's environment.
 pub const RESOURCE: &str = crate::environment_commands::RESOURCE;
 /// Open a session's shell on a terminal.

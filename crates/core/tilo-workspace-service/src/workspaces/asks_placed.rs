@@ -34,7 +34,7 @@ pub fn asks_records(workspace: WorkspaceId) -> Result<PlacedRecords, String> {
     PlacedRecords::new(
         workspace.as_uuid().into_bytes(),
         [neighbour_wire::app_document_group(
-            tilo_action_services::workspace_invocations::PROVIDER,
+            tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
             &super::asked_kept::asked_document(),
         )],
     )

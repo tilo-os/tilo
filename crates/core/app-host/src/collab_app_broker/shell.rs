@@ -1445,8 +1445,8 @@ async fn vault(
     call: runtime_collab::wire::shell::VaultCall,
 ) -> Result<String, String> {
     use runtime_collab::wire::shell::VaultCall;
+    use tilo_action_services::vault::ItemRef;
     use tilo_actions::remote::Caller;
-    use tilo_actions::remote::ItemRef;
     let item_of =
         |item: &str| ItemRef::parse(item).ok_or_else(|| format!("{item} names no vault entry"));
     match call {

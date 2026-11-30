@@ -684,7 +684,7 @@ impl ActionProvider for Notes {
             return Pending::ready(Err(ActionCallError::NotPermitted));
         }
         // The invocations record takes back what one of them changed.
-        if request.target.provider == tilo_action_services::workspace_invocations::PROVIDER {
+        if request.target.provider == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER {
             self.invoked.lock().unwrap().push(request);
             return Pending::ready(Ok(InvocationReceipt {
                 invocation,
@@ -1648,7 +1648,7 @@ tilo_test_env::scenario! {
             let undone = host.invoked.lock().unwrap().last().cloned().unwrap();
             assert_eq!(
                 undone.target.provider,
-                tilo_action_services::workspace_invocations::PROVIDER
+                tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER
             );
             assert_eq!(undone.target.address.resource, id);
             assert_eq!(

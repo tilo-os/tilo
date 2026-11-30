@@ -3,7 +3,6 @@
 //! the person's answer to that record through `tilo.invocations#resolve` ends it once.
 
 use serde_json::Value;
-use tilo_action_services::workspace_invocations;
 use tilo_actions::remote::asked::{self, Offer, Resolve};
 use tilo_actions::remote::{
     ActionCallError, ActionProvider, Caller, InvocationReceipt, InvokeArgument, InvokeRequest,
@@ -69,7 +68,7 @@ pub(crate) async fn answered_by(
         asks: false,
         invocation: InvocationId::new(),
         target: RemoteActionTarget {
-            provider: workspace_invocations::PROVIDER.to_owned(),
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             address: ActionAddress::new(request.invocation.0.to_string(), asked::RESOLVE),
         },
         argument: InvokeArgument::Json(arguments),

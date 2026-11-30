@@ -129,7 +129,7 @@ fn outcome(asked: Result<Value, String>) -> Outcome {
 }
 
 impl tilo_actions::remote::Admits for MachineSteps {
-    const PROVIDER: &'static str = machines::PROVIDER;
+    const PROVIDER: &'static str = tilo_actions::remote::MACHINES_PROVIDER;
     const APP: &'static str = APP_ID;
 
     fn rows(&self) -> Vec<tilo_actions::api::PlacedAction> {

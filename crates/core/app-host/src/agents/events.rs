@@ -1070,8 +1070,8 @@ impl WorkspaceEvents {
     /// decided by: every change is a change to a saved shortcut.
     pub fn register(self: Arc<Self>, providers: &Providers) {
         providers.provide(
-            workspace_events::PROVIDER,
-            workspace_events::PROVIDER,
+            tilo_actions::remote::WORKSPACE_EVENTS_PROVIDER,
+            tilo_actions::remote::WORKSPACE_EVENTS_PROVIDER,
             Reach::ThisDevice,
             self,
         );
@@ -1084,8 +1084,8 @@ impl WorkspaceEvents {
 }
 
 impl tilo_actions::remote::Admits for WorkspaceEvents {
-    const PROVIDER: &'static str = workspace_events::PROVIDER;
-    const APP: &'static str = workspace_events::PROVIDER;
+    const PROVIDER: &'static str = tilo_actions::remote::WORKSPACE_EVENTS_PROVIDER;
+    const APP: &'static str = tilo_actions::remote::WORKSPACE_EVENTS_PROVIDER;
 
     fn rows(&self) -> Vec<tilo_actions::api::PlacedAction> {
         tilo_actions::remote::admitted::top_level(Self::rows())

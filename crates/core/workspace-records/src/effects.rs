@@ -2,11 +2,12 @@
 //! records that declare it, so a device checks a call's change by the one declaration of each
 //! action.
 
+use tilo_action_services::vault::VAULT_PROVIDER;
 use tilo_actions::remote::{
     ACCOUNTS_PROVIDER, CONNECTIONS_PROVIDER, MODELS_PROVIDER, MODERATED_APP, MODERATION_HISTORY,
-    MODERATION_PROVIDER, MODERATION_UNDO, RemoteActionTarget, VAULT_PROVIDER,
-    WORKSPACE_GOVERNANCE_PROVIDER, WORKSPACE_MAIL_ACCOUNTS, WORKSPACE_MODELS, WORKSPACE_VAULT,
-    workspace_agent_effects, workspace_governance_operation, workspace_governance_resource,
+    MODERATION_PROVIDER, MODERATION_UNDO, RemoteActionTarget, WORKSPACE_GOVERNANCE_PROVIDER,
+    WORKSPACE_MAIL_ACCOUNTS, WORKSPACE_MODELS, WORKSPACE_VAULT, workspace_agent_effects,
+    workspace_governance_operation, workspace_governance_resource,
 };
 
 use crate::{accounts, connections, models, vault};

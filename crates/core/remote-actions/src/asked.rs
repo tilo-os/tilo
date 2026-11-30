@@ -946,7 +946,7 @@ impl AskedStore {
         // An action whose answer is a secret ([`tilo_actions::SECRET_ANSWER_TAG`]) keeps only that it
         // was given, here as in the device's record of the call: the workspace's record of this
         // question is one others may read.
-        let secret = tilo_actions::remote::answers_secret(&ask.request);
+        let secret = tilo_action_services::vault::answers_secret(&ask.request);
         ask.outcome = Some(match outcome {
             tilo_actions::InvocationUpdate::Succeeded { invocation, .. } if secret => {
                 tilo_actions::InvocationUpdate::Succeeded {

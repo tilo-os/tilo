@@ -98,7 +98,12 @@ impl LocalFiles {
         use tilo_workspace_service::workspaces::providers::Reach;
         let answers: Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync> =
             Arc::new(self.clone());
-        providers.provide(wire::PROVIDER, wire::APP, Reach::Devices, answers);
+        providers.provide(
+            tilo_actions::remote::DEVICE_FILES_PROVIDER,
+            wire::APP,
+            Reach::Devices,
+            answers,
+        );
     }
 
     fn descriptor(action: &str) -> ActionDescriptor {
@@ -367,7 +372,7 @@ fn said_invocation_id(request: &InvokeRequest) -> Option<String> {
 }
 
 impl Admits for LocalFiles {
-    const PROVIDER: &'static str = wire::PROVIDER;
+    const PROVIDER: &'static str = tilo_actions::remote::DEVICE_FILES_PROVIDER;
     const APP: &'static str = wire::APP;
 
     fn rows(&self) -> Vec<tilo_actions::api::PlacedAction> {

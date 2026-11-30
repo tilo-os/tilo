@@ -27,8 +27,8 @@
 use super::vault_entries::{WorkspaceVaultEntries, uses_field};
 use accounts::vault_items::{UseRecord, VaultChange, VaultItems};
 use accounts::{SecretId, SecretItem};
-use tilo_actions::remote::VAULT_RECORD;
 use tilo_actions::remote::{CallAllowed, InvokeRequest, SignedCall};
+use tilo_app_id::passwords::VAULT_RECORD;
 use tilo_member_types::Acting;
 use tilo_resource::{AppNamed, Id, Replica, Resource as _};
 use zeroize::Zeroizing;

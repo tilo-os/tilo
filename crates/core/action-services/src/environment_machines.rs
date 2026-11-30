@@ -28,9 +28,8 @@ use serde::{Deserialize, Serialize};
 use tilo_actions::api::ActionAddress;
 use tilo_actions::remote::RemoteActionTarget;
 
-/// The provider the member answers a workspace's machine under: the one its
-/// runs are.
-pub const PROVIDER: &str = crate::environment_commands::PROVIDER;
+use crate::environment_commands::PROVIDER;
+
 /// The resource branching or deleting one is an action of: the workspace's
 /// environment.
 pub const RESOURCE: &str = crate::environment_commands::RESOURCE;

@@ -345,9 +345,6 @@ const ANSWERED_KEPT: usize = 256;
 /// How often a surface that has listed nothing yet is asked again.
 const LISTING_INTERVAL: std::time::Duration = std::time::Duration::from_millis(100);
 
-/// The provider surface apps address the desktop's actions under.
-pub const SESSION_PROVIDER: &str = tilo_mcp::session_api::SESSION_PROVIDER;
-
 /// What the session answers its surface apps' actions from: the published side every caller of the
 /// desktop reaches, so a surface invokes what a person's palette or an agent invokes.
 pub trait ActionApi {
@@ -1349,7 +1346,11 @@ fn answer(
             let rows: Vec<CatalogueRow> = tilo_actions::api::survey_placed(&resources)
                 .into_iter()
                 .map(|placed| {
-                    CatalogueRow::for_placed_action(SESSION_PROVIDER, SESSION_PROVIDER, placed)
+                    CatalogueRow::for_placed_action(
+                        tilo_action_services::session_actions::PROVIDER,
+                        tilo_action_services::session_actions::PROVIDER,
+                        placed,
+                    )
                 })
                 .collect();
             Some(RemoteActionMessage::CatalogueResponse {
@@ -1359,7 +1360,9 @@ fn answer(
         }
         RemoteActionMessage::Invoke(request) => {
             let invocation = request.invocation;
-            let status = if request.target.provider == SESSION_PROVIDER {
+            let status = if request.target.provider
+                == tilo_action_services::session_actions::PROVIDER
+            {
                 let arguments = match request.argument {
                     InvokeArgument::Json(arguments) => arguments,
                     InvokeArgument::Text(_) | InvokeArgument::None => serde_json::Map::default(),

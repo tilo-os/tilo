@@ -216,9 +216,10 @@ impl Source for HostActions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tilo_actions::remote::item_param;
     use tilo_actions::remote::{
         ActionCallError, CatalogueResource, InvocationReceipt, InvocationState, InvokeRequest,
-        Pending, item_param,
+        Pending,
     };
     use tilo_actions::{ActionKind, ActionParam, InvocationId, OperationKind, ParamType};
 

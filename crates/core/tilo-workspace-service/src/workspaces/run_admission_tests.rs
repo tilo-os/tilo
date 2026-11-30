@@ -303,7 +303,7 @@ async fn the_persons_admitted_run_answers_what_their_agent_asked_and_no_other_de
         approve.insert("resolution".into(), serde_json::json!("approve"));
         InvokeRequest::plain(
             RemoteActionTarget {
-                provider: tilo_action_services::workspace_invocations::PROVIDER.into(),
+                provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.into(),
                 address: answering.clone(),
             },
             approve,

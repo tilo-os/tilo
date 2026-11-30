@@ -1417,7 +1417,7 @@ fn system_app(app: &str) -> bool {
         return true;
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if app == super::refused::APP || app == tilo_action_services::workspace_invocations::PROVIDER {
+    if app == super::refused::APP || app == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER {
         return true;
     }
     super::system_records::keeps(app)

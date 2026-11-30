@@ -208,7 +208,7 @@ impl Members {
             .unwrap()
             .document_key_holders(
                 tilo_app_id::apps::PASSWORDS,
-                tilo_actions::remote::VAULT_RECORD,
+                tilo_app_id::passwords::VAULT_RECORD,
                 tilo_clock::wall(),
             )
             .unwrap()
@@ -804,7 +804,7 @@ fn vault_route(workspace: &str) -> collab_types::DocumentRoute {
     collab_types::DocumentRoute {
         app_id: tilo_app_id::apps::PASSWORDS.into(),
         cluster_id: workspace.to_owned(),
-        document: tilo_actions::remote::VAULT_RECORD.into(),
+        document: tilo_app_id::passwords::VAULT_RECORD.into(),
     }
 }
 
@@ -895,7 +895,7 @@ async fn a_member_refused_passwords_opens_nothing_the_vault_keeps_after() {
     let artifact = collab_types::document_artifact_id(
         tilo_app_id::apps::PASSWORDS,
         &workspace,
-        tilo_actions::remote::VAULT_RECORD,
+        tilo_app_id::passwords::VAULT_RECORD,
     );
     let (metadata, sealed) = next
         .seal_content(

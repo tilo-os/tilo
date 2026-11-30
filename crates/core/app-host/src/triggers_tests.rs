@@ -2527,7 +2527,7 @@ async fn renamed_by_program(
         on_behalf_of: None,
         invocation: tilo_actions::InvocationId::new(),
         target: tilo_actions::remote::RemoteActionTarget {
-            provider: workspace_events::PROVIDER.into(),
+            provider: tilo_actions::remote::WORKSPACE_EVENTS_PROVIDER.into(),
             address: tilo_actions::ActionAddress::new(
                 workspace_events::RESOURCE,
                 workspace_events::CHANGE,

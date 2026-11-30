@@ -2,14 +2,14 @@
 //! what they asked, in which workspace, when, how it stands, and the provider it runs at.
 //!
 //! However the device is asked about an invocation afterwards (on the connection that started it,
-//! from another device of the person, over `/v1` or MCP, or as one of [`PROVIDER`]'s actions),
+//! from another device of the person, over `/v1` or MCP, or as one of [`WORKSPACE_INVOCATIONS_PROVIDER`]'s actions),
 //! it answers from this record, and the record asks the provider the call went to — on a thread
 //! of its own ([`Invocations::refresh`]), never on the thread that answers that provider: a
 //! provider the person's shell serves is reached over the link that reads these records. A host
 //! that hands a call on to another host records where it went ([`Invocations::record`] again), so
 //! following, cancelling and waiting reach the host that runs it with no map of its own.
 //!
-//! [`PROVIDER`]: tilo_action_services::workspace_invocations::PROVIDER
+//! [`WORKSPACE_INVOCATIONS_PROVIDER`]: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER
 
 #![cfg_attr(
     test,
@@ -25,9 +25,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use tilo_action_calls::settle_with;
 use tilo_action_services::workspace_invocations::{
-    CANCEL, Origin, PROVIDER, RETRY, Spend, UNDO, WaitingReason,
+    CANCEL, Origin, RETRY, Spend, UNDO, WaitingReason,
 };
 use tilo_actions::InvocationId;
+use tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER;
 use tilo_actions::remote::secret_arguments::{
     SecretAnswers, SecretParameters, secret_arguments, without_secrets,
 };
@@ -370,12 +371,12 @@ impl Invocations {
         });
         let (mut kept, taken) = without_secrets(request, &names);
         let mut sealed: Vec<String> = taken.keys().cloned().collect();
-        if tilo_actions::remote::calls_by_address(request, "add")
+        if tilo_action_services::vault::calls_by_address(request, "add")
             && let Some(secrets) = self.secrets.get()
             && let InvokeArgument::Json(arguments) = &mut kept.argument
             && let Some(serde_json::Value::Object(inner)) = arguments.get_mut("arguments")
         {
-            let add = tilo_actions::remote::vault_target("add");
+            let add = tilo_action_services::vault::vault_target("add");
             let names = secrets(&add).unwrap_or_else(|| inner.keys().cloned().collect());
             for name in names {
                 if inner.remove(&name).is_some() {
@@ -575,7 +576,7 @@ impl Invocations {
     /// every record of it, its answer and its arguments alike.
     fn answers_a_secret(&self, request: &InvokeRequest) -> bool {
         self.answers.get().map_or_else(
-            || tilo_actions::remote::answers_secret(request),
+            || tilo_action_services::vault::answers_secret(request),
             |answers| answers(request),
         )
     }
@@ -731,7 +732,7 @@ impl Invocations {
         for recorded in kept.by_id.values_mut() {
             let secret = recorded.secret
                 || answers.is_some_and(|answers| answers(&recorded.request))
-                || tilo_actions::remote::answers_secret(&recorded.request);
+                || tilo_action_services::vault::answers_secret(&recorded.request);
             if secret {
                 recorded.secret = true;
                 recorded.request.argument = InvokeArgument::None;
@@ -858,7 +859,7 @@ impl Invocations {
         provider.next_change(&runs_as, id)
     }
 
-    /// The answer to `request` when it asks one of [`PROVIDER`]'s invocations to stop
+    /// The answer to `request` when it asks one of [`WORKSPACE_INVOCATIONS_PROVIDER`]'s invocations to stop
     /// ([`CANCEL`]), to run again ([`RETRY`]), or to take back what it changed ([`UNDO`]): the
     /// invocation is the resource, by its id. `None` for any other request, a read included: a
     /// record is read through the record API, never as an action.
@@ -880,7 +881,9 @@ impl Invocations {
     ) -> Option<Pending<Result<InvocationReceipt, ActionCallError>>> {
         let target = &request.target;
         let action = target.address.action.as_str();
-        if target.provider != PROVIDER || ![CANCEL, RETRY, UNDO].contains(&action) {
+        if target.provider != WORKSPACE_INVOCATIONS_PROVIDER
+            || ![CANCEL, RETRY, UNDO].contains(&action)
+        {
             return None;
         }
         let found = uuid::Uuid::parse_str(&target.address.resource)
@@ -1094,7 +1097,7 @@ impl Invocations {
                     output: tilo_actions::ActionOutput {
                         value: Some(serde_json::json!({
                             "invocation": fresh.0.to_string(),
-                            "address": format!("{PROVIDER}/{}", fresh.0),
+                            "address": format!("{WORKSPACE_INVOCATIONS_PROVIDER}/{}", fresh.0),
                             "retries": original.0.to_string(),
                         })),
                         ..tilo_actions::ActionOutput::default()
@@ -1360,7 +1363,7 @@ pub fn undo_recorded(
     record: &str,
 ) -> Pending<Result<Option<serde_json::Value>, ActionCallError>> {
     let target = RemoteActionTarget {
-        provider: PROVIDER.to_owned(),
+        provider: WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
         address: tilo_actions::ActionAddress::new(record.to_owned(), UNDO),
     };
     let (complete, answer) = pending();
@@ -1695,7 +1698,7 @@ mod tests {
         let mut request = request();
         request.invocation = InvocationId::new();
         request.target = RemoteActionTarget {
-            provider: PROVIDER.into(),
+            provider: WORKSPACE_INVOCATIONS_PROVIDER.into(),
             address: tilo_actions::ActionAddress::new(id.0.to_string(), action),
         };
         request.argument = InvokeArgument::None;
@@ -1878,7 +1881,7 @@ mod tests {
                 "fields",
             ),
         ];
-        let target = tilo_actions::remote::vault_target("add");
+        let target = tilo_action_services::vault::vault_target("add");
         let described = target.clone();
         // The registry's own `call` is described too: its address and arguments are no secrets.
         invocations.keep_no_secrets(Arc::new(move |asked: &RemoteActionTarget| {
@@ -1974,8 +1977,9 @@ mod tests {
     /// answered.
     #[test]
     fn a_vault_reveal_is_recorded_as_answering_a_secret() {
-        use tilo_actions::remote::answers_secret;
-        use tilo_actions::remote::{ACCOUNTS_PROVIDER, vault_target};
+        use tilo_action_services::vault::answers_secret;
+        use tilo_action_services::vault::vault_target;
+        use tilo_actions::remote::ACCOUNTS_PROVIDER;
         let invocations = Arc::new(Invocations::default());
         let asked = Caller::local_person("ada").in_new_execution();
         let mut reveal = request();
@@ -2288,7 +2292,7 @@ mod tests {
         let mut get = request.clone();
         get.invocation = InvocationId::new();
         get.target = RemoteActionTarget {
-            provider: PROVIDER.into(),
+            provider: WORKSPACE_INVOCATIONS_PROVIDER.into(),
             address: tilo_actions::ActionAddress::new(id.0.to_string(), "get"),
         };
         assert!(

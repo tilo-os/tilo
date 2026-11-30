@@ -344,10 +344,10 @@ async fn questions(
     remote: &RemoteDevice,
     caller: &Caller,
 ) -> Vec<tilo_actions::remote::asked::Asked> {
-    use tilo_action_services::workspace_invocations::{self, Invocation, InvocationStatus};
+    use tilo_action_services::workspace_invocations::{Invocation, InvocationStatus};
     let read = tilo_actions::remote::ResourceReadRequest {
         workspace: WS_NAME.to_owned(),
-        app: workspace_invocations::PROVIDER.to_owned(),
+        app: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
         record: String::new(),
         joined: false,
         after: None,
@@ -408,7 +408,7 @@ async fn answer(
         on_behalf_of: None,
         invocation: InvocationId::new(),
         target: RemoteActionTarget {
-            provider: tilo_action_services::workspace_invocations::PROVIDER.to_owned(),
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             address: ActionAddress::new(
                 &question.record.record,
                 tilo_actions::remote::asked::RESOLVE,

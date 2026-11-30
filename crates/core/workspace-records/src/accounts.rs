@@ -25,9 +25,9 @@
 //! resource a view reads is the root the package carries (the reading type its fields are).
 
 use serde::{Deserialize, Serialize};
+use tilo_action_services::vault::{KEEP_SEALED, KEEP_USES, REMOVE_SEALED};
 use tilo_actions::ActionAddress;
 use tilo_actions::remote::RemoteActionTarget;
-use tilo_actions::remote::{KEEP_SEALED, KEEP_USES, REMOVE_SEALED};
 use tilo_resource::Effect as _;
 
 /// What each accounts action writes besides its own resource, by its id, as the host answering
@@ -1571,7 +1571,7 @@ impl AddMailWithItem {
             incoming_port: incoming_port.unwrap_or(IMAPS_PORT),
             outgoing_host,
             outgoing_port: outgoing_port.unwrap_or(SUBMISSIONS_PORT),
-            password: tilo_actions::remote::ItemRef::parse(&password)?,
+            password: tilo_action_services::vault::ItemRef::parse(&password)?,
             reason: reason.unwrap_or_default(),
         })
     }

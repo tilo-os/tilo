@@ -318,7 +318,7 @@ async fn invocation_page(
 ) -> tilo_action_services::workspace_invocations::Invocations {
     let entry = host::record(
         host,
-        tilo_action_services::workspace_invocations::PROVIDER,
+        tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
         "",
     )
     .await

@@ -6,7 +6,7 @@
 //! module describes, and a limit is the host accepting or refusing an action.
 //! Billing hangs off that acceptance, never off an app.
 //!
-//! A host answers [`ACCOUNT`] under [`PROVIDER`] with a [`ServerAccount`]:
+//! A host answers [`ACCOUNT`] under [`SERVER_ACCOUNT_PROVIDER`] with a [`ServerAccount`]:
 //!
 //! - the plans it offers ([`PlanOffer`]); a host that sells nothing offers
 //!   none and answers no [`Subscription`];
@@ -40,10 +40,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use tilo_actions::remote::SERVER_ACCOUNT_PROVIDER;
 use {tilo_actions::ActionAddress, tilo_actions::remote::RemoteActionTarget};
 
-/// The provider a server answers its accounts under.
-pub const PROVIDER: &str = tilo_actions::remote::SERVER_ACCOUNT_PROVIDER;
 /// The resource the account's actions are actions of.
 pub const RESOURCE: &str = "server.account";
 /// Live: the calling person's account with this host, as a [`ServerAccount`].
@@ -53,7 +52,7 @@ pub const ACCOUNT: &str = "account";
 #[must_use]
 pub fn target(action: &str) -> RemoteActionTarget {
     RemoteActionTarget {
-        provider: PROVIDER.to_owned(),
+        provider: SERVER_ACCOUNT_PROVIDER.to_owned(),
         address: ActionAddress::new(RESOURCE, action),
     }
 }

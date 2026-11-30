@@ -938,7 +938,7 @@ async fn flow_agent_signs_in_with_a_vault_entry_it_cannot_read_and_acts_on_the_p
         .ask_host(
             ServerWorkspaceId::parse(&awaiting.ask.workspace).expect("the ask's workspace"),
             tilo_actions::remote::RemoteActionTarget {
-                provider: tilo_action_services::workspace_invocations::PROVIDER.to_owned(),
+                provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
                 address: tilo_actions::ActionAddress::new(
                     &awaiting.ask.record,
                     tilo_actions::remote::asked::RESOLVE,

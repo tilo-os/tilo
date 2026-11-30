@@ -6,7 +6,7 @@
 //! counted.
 //!
 //! A device lists a workspace's agent sessions from its own history index
-//! ([`tilo_actions::remote::workspace_activity`]). A host that keeps a workspace for people
+//! ([`tilo_action_services::workspace_activity`]). A host that keeps a workspace for people
 //! and their keys, with no device of theirs, answers from what it holds:
 //!
 //! - **The records.** Every change an action makes is kept in its record's
@@ -27,9 +27,8 @@
 use serde::{Deserialize, Serialize};
 
 use tilo_actions::api::ActionAddress;
+use tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER;
 
-/// The provider a host answers its workspace's invocations under.
-pub const PROVIDER: &str = tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER;
 /// The resource the invocations are published as: the workspace's own record of them.
 pub const RESOURCE: &str = "workspace";
 /// Stop one invocation.
@@ -53,13 +52,13 @@ pub const MOST: usize = 200;
 pub const INVOCATION_TYPE: &str = "invocation";
 
 /// The publisher a host lists the invocations of `workspace` under, beside its apps: browsed,
-/// it is the app [`PROVIDER`] (`invocations`, by its last part), whose records the record API
+/// it is the app [`WORKSPACE_INVOCATIONS_PROVIDER`] (`invocations`, by its last part), whose records the record API
 /// reads them as.
 #[must_use]
 pub fn publisher(workspace: &str) -> tilo_actions::remote::CatalogueProvider {
     tilo_actions::remote::CatalogueProvider {
-        provider: PROVIDER.to_owned(),
-        app_id: PROVIDER.to_owned(),
+        provider: WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
+        app_id: WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
         workspace: workspace.to_owned(),
         browsable: true,
         ..tilo_actions::remote::CatalogueProvider::default()
@@ -73,8 +72,8 @@ pub fn publisher(workspace: &str) -> tilo_actions::remote::CatalogueProvider {
 pub fn tree_rows(listed: &[Invocation]) -> Vec<tilo_actions::remote::CatalogueRow> {
     let row = |parent: &str, id: String, of_type: &str, label: String| {
         tilo_actions::remote::CatalogueRow {
-            provider: PROVIDER.to_owned(),
-            app_id: PROVIDER.to_owned(),
+            provider: WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
+            app_id: WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             parent_resource: parent.to_owned(),
             resource: tilo_actions::remote::CatalogueResource {
                 id,

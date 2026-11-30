@@ -54,10 +54,10 @@ pub const RUN_LINE: &str = "run-line";
 /// The target of [`RUN_LINE`]: the session's own provider, on [`PROGRAMS_RESOURCE`]. A composer
 /// asks it as the person typing it.
 #[must_use]
-pub fn run_line_target() -> crate::remote::RemoteActionTarget {
-    crate::remote::RemoteActionTarget {
+pub fn run_line_target() -> tilo_actions::remote::RemoteActionTarget {
+    tilo_actions::remote::RemoteActionTarget {
         provider: PROVIDER.to_owned(),
-        address: crate::ActionAddress::new(PROGRAMS_RESOURCE, RUN_LINE),
+        address: tilo_actions::api::ActionAddress::new(PROGRAMS_RESOURCE, RUN_LINE),
     }
 }
 
@@ -92,10 +92,10 @@ pub const PAIR_DEVICE: &str = "pair-device";
 /// [`INVITE_RESOURCE`]. An app invokes one of these as the person using it, through the action
 /// broker.
 #[must_use]
-pub fn target(action: &str) -> crate::remote::RemoteActionTarget {
-    crate::remote::RemoteActionTarget {
+pub fn target(action: &str) -> tilo_actions::remote::RemoteActionTarget {
+    tilo_actions::remote::RemoteActionTarget {
         provider: PROVIDER.to_owned(),
-        address: crate::ActionAddress::new(INVITE_RESOURCE, action),
+        address: tilo_actions::api::ActionAddress::new(INVITE_RESOURCE, action),
     }
 }
 

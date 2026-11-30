@@ -6,10 +6,9 @@
 use tilo_actions::ActionParam;
 use tilo_actions::ParamType;
 
+use tilo_actions::remote::MACHINES_PROVIDER;
 use {tilo_actions::ActionAddress, tilo_actions::remote::RemoteActionTarget};
 
-/// The provider that answers a person's install machines.
-pub const PROVIDER: &str = tilo_actions::remote::MACHINES_PROVIDER;
 /// The resource the steps are actions of.
 pub const RESOURCE: &str = "machines";
 /// Plan a machine from its plan document (`plan`, `label`, `token_file`,
@@ -98,7 +97,7 @@ pub fn params(step: &str) -> Vec<ActionParam> {
 #[must_use]
 pub fn target(step: &str) -> RemoteActionTarget {
     RemoteActionTarget {
-        provider: PROVIDER.to_owned(),
+        provider: MACHINES_PROVIDER.to_owned(),
         address: ActionAddress::new(RESOURCE, step),
     }
 }

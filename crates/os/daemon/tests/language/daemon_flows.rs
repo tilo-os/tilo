@@ -251,7 +251,6 @@ fn what_the_workspace_keeps_is_there_after_the_daemon_restarts() {
 fn a_device_ticket_asked_without_the_root_runs_through_the_runner_once_the_person_says_yes() {
     use std::time::{Duration, Instant};
 
-    use tilo_action_services::workspace_invocations;
     use tilo_actions::remote::asked::{AskedRecords as _, RESOLVE};
     use tilo_actions::remote::{InvokeRequest, RemoteActionTarget};
 
@@ -316,7 +315,7 @@ fn a_device_ticket_asked_without_the_root_runs_through_the_runner_once_the_perso
         std::fs::rename(&away, &root).unwrap();
         let request = InvokeRequest::plain(
             RemoteActionTarget {
-                provider: workspace_invocations::PROVIDER.to_owned(),
+                provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
                 address: tilo_actions::ActionAddress::new(&asked.record.record, RESOLVE),
             },
             json!({"resolution": "approve"})

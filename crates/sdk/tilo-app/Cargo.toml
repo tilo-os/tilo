@@ -106,6 +106,7 @@ fs-protocol = { package = "tilo-fs-protocol", version = "0.1.0", path = "../../c
 # `#[resource]` and `#[derive(Model)]` expansions resolve through the prelude.
 tilo-resource = { version = "0.1.0", path = "../../core/tilo-resource" }
 tilo-actions = { version = "0.1.0", path = "../../core/actions", features = ["answer-reads"] }
+tilo-action-services = { version = "0.1.0", path = "../../core/action-services" }
 # The spelling of a conversation's record id, shared with the workspace's own
 # record list.
 collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../../core/collab-types" }

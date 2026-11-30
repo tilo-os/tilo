@@ -645,7 +645,7 @@ impl Shared {
             SESSION_SHUT_DOWN => self.power_effect(Effect::ShutDown),
             REPORT_PROBLEM => self.report_problem(),
             // Settings' Devices and access opens Console's Connect page.
-            tilo_actions::remote::session_actions::CONNECT_AGENT => {
+            tilo_action_services::session_actions::CONNECT_AGENT => {
                 self.invoke_app_action(LaunchpadAppAction::connect_agent());
             }
             choice => identity::answered(choice),

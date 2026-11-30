@@ -819,13 +819,13 @@ pub fn shell_answer(device: &Device, args: &serde_json::Value) -> serde_json::Va
         format!(
             "{} lists {}'s {}",
             device.label,
-            tilo_actions::remote::session_actions::INVITE_RESOURCE,
-            tilo_actions::remote::session_actions::ISSUE_INVITATION,
+            tilo_action_services::session_actions::INVITE_RESOURCE,
+            tilo_action_services::session_actions::ISSUE_INVITATION,
         ),
         || {
             device.offered(
-                tilo_actions::remote::session_actions::INVITE_RESOURCE,
-                tilo_actions::remote::session_actions::ISSUE_INVITATION,
+                tilo_action_services::session_actions::INVITE_RESOURCE,
+                tilo_action_services::session_actions::ISSUE_INVITATION,
             )
         },
     );
@@ -2510,7 +2510,7 @@ impl Device {
         loop {
             match self.read(
                 workspace,
-                (tilo_action_services::workspace_invocations::PROVIDER, ""),
+                (tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER, ""),
                 None,
                 None,
             ) {
@@ -3045,7 +3045,7 @@ impl Device {
         // The record is named with the workspace it waits in, as the call's progress names it:
         // the session admits the answer there, whichever workspace is in front.
         let target = RemoteActionTarget {
-            provider: tilo_action_services::workspace_invocations::PROVIDER.to_owned(),
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             address: tilo_actions::ActionAddress::new(record, tilo_actions::remote::asked::RESOLVE),
         };
         let deadline = tilo_test_env::hang_deadline();
@@ -3611,7 +3611,7 @@ pub fn set_setting(device: &Device, section: &str, field: &str, value: &Value) {
 /// The session's own verb that makes a new workspace, as the workspace menu invokes it.
 pub fn new_workspace() -> RemoteActionTarget {
     at(
-        tilo_actions::remote::session_actions::PROVIDER,
+        tilo_action_services::session_actions::PROVIDER,
         "desktop:chrome",
         "new-workspace",
     )

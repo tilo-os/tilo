@@ -7404,7 +7404,7 @@ impl RuntimeActionProvider {
         use tilo_action_services::machines;
         let target = &request.target;
         let step = target.address.action.clone();
-        if target.provider != machines::PROVIDER
+        if target.provider != tilo_actions::remote::MACHINES_PROVIDER
             || target.address.resource != machines::RESOURCE
             || ![
                 machines::LIST,
@@ -8289,8 +8289,7 @@ impl RuntimeActionProvider {
         caller: &Caller,
         query: CatalogueQuery,
     ) -> Pending<Result<CataloguePage, ActionCallError>> {
-        if query.provider.as_deref() == Some(tilo_action_services::workspace_invocations::PROVIDER)
-        {
+        if query.provider.as_deref() == Some(tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER) {
             if let Some(session) = &self.session
                 && let Err(refusal) = session.check(caller, &self.workspaces)
             {
@@ -8854,7 +8853,7 @@ impl ActionProvider for RuntimeActionProvider {
         }
         // The workspace's invocations take no other action: they are read through the record
         // API, and a call of anything else names nothing, refused before it is kept as a run.
-        if request.target.provider == tilo_action_services::workspace_invocations::PROVIDER
+        if request.target.provider == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER
             && !tilo_actions::remote::asked::is_resolve(&request.target)
         {
             return Pending::ready(Err(ActionCallError::UnknownAction));

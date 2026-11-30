@@ -294,7 +294,7 @@ impl Invocations {
         });
         self.lines_moved.insert(place.clone());
         let request = request(
-            tilo_actions::remote::session_actions::run_line_target(),
+            tilo_action_services::session_actions::run_line_target(),
             &json!({ "line": line }),
         );
         self.asked
@@ -353,7 +353,7 @@ impl Invocations {
                 on_behalf_of: None,
                 read: ResourceReadRequest {
                     workspace: self.workspace.clone(),
-                    app: workspace_invocations::PROVIDER.to_owned(),
+                    app: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
                     record: id.0.to_string(),
                     joined: false,
                     after: None,

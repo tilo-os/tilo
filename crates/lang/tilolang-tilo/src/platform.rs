@@ -91,7 +91,7 @@ pub const VISION_APP: &str = "so.tilo.vision";
 /// The app a workspace's invocations are read from: `use tilo.invocations`. A view lists them
 /// with a query (`query(invocations.Invocation, status: .waiting, person: me)`), which the host
 /// follows from the workspace ([`platform_listings`]).
-pub const INVOCATIONS_APP: &str = tilo_action_services::workspace_invocations::PROVIDER;
+pub const INVOCATIONS_APP: &str = tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER;
 
 /// The app the styles the device's installed packages offer are read from: `use tilo.styles as
 /// styles`, then `styles.installed.offered`. The device publishes them in its person's own

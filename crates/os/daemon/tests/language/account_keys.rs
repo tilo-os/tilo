@@ -62,7 +62,7 @@ async fn answer(host: &host::Host, record: &str, resolution: &str) {
         .invoke(
             &person,
             host::call(
-                tilo_action_services::workspace_invocations::PROVIDER,
+                tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
                 tilo_actions::ActionAddress::new(record, "resolve"),
                 &json!({"resolution": resolution}),
             ),

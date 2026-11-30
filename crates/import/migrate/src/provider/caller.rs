@@ -13,7 +13,6 @@ use std::time::Duration;
 
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value, json};
-use tilo_action_services::workspace_invocations;
 use tilo_actions::remote::asked::{Asked, AskedBy, CONFIRMED_BY_THE_SYSTEM, RecordRef};
 use tilo_actions::remote::{
     ActionProvider, Caller, InvokeRequest, MAX_REMOTE_WAIT, Pending, ReadAnswer, ReceiptStatus,
@@ -226,7 +225,7 @@ impl Steps {
             .ok_or_else(|| anyhow!("the device reads no records"))?;
         let read = ResourceReadRequest {
             workspace: self.landing().to_owned(),
-            app: workspace_invocations::PROVIDER.to_owned(),
+            app: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             record: String::new(),
             joined: false,
             after: None,

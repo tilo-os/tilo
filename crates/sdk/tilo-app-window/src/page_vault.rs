@@ -4,19 +4,21 @@
 //! The launcher connected this process to the device's daemon before its sandbox started
 //! (`tilo_action_line::handed`), so the daemon knows the connection as the process it launched
 //! for the app, and answers the vault's page login actions for that process alone
-//! (`tilo_actions::remote::VAULT_PAGE_LOGINS`). A password goes between this window's
+//! (`tilo_action_services::vault::VAULT_PAGE_LOGINS`). A password goes between this window's
 //! engine and the vault over that connection, and nowhere else.
 
 use std::sync::Arc;
 
 use serde_json::{Value, json};
 use tilo_action_line::LineClient;
+use tilo_action_services::vault::{
+    ItemRef, VAULT_FORGET_PAGE_LOGIN, VAULT_FORGET_WEBSITE_ACCOUNT, VAULT_KEEP_PAGE_LOGIN,
+    VAULT_PAGE_FILL, VAULT_PAGE_LOGINS, VAULT_WEBSITE_ACCOUNT, VAULT_WEBSITE_ACCOUNTS,
+    VAULT_WEBSITE_SIGN_INS, vault_target,
+};
 use tilo_actions::InvocationId;
 use tilo_actions::remote::{
-    ActionCallError, ActionProvider as _, Caller, InvokeRequest, ItemRef, ReceiptStatus,
-    RemoteActionTarget, VAULT_FORGET_PAGE_LOGIN, VAULT_FORGET_WEBSITE_ACCOUNT,
-    VAULT_KEEP_PAGE_LOGIN, VAULT_PAGE_FILL, VAULT_PAGE_LOGINS, VAULT_WEBSITE_ACCOUNT,
-    VAULT_WEBSITE_ACCOUNTS, VAULT_WEBSITE_SIGN_INS, vault_target,
+    ActionCallError, ActionProvider as _, Caller, InvokeRequest, ReceiptStatus, RemoteActionTarget,
 };
 use tilo_page_engine::{Answered, LoginVault, VaultLogin};
 use tilo_webview::ReleasedText;

@@ -1154,7 +1154,6 @@ async fn a_granted_setting_reads_alone_until_it_is_taken_back(
 /// the person's own calls alone.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_persons_shell_lists_their_invocations_without_a_refusal() {
-    use tilo_action_services::workspace_invocations;
     use tilo_actions::remote::{ReadAnswer, ResourceReadRequest};
     let h = host().await;
     let reads = h.workspaces().resource_reads();
@@ -1162,7 +1161,7 @@ async fn a_persons_shell_lists_their_invocations_without_a_refusal() {
         .in_workspace(h.kitchen.clone());
     let listing = |workspace: &str| ResourceReadRequest {
         workspace: workspace.to_owned(),
-        app: workspace_invocations::PROVIDER.to_owned(),
+        app: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
         record: String::new(),
         joined: false,
         wait_ms: Some(0),
@@ -1248,7 +1247,6 @@ impl tilo_actions::remote::asked::AskedDispatch for NoDispatch {
 /// call's own round trip, with no listing pass of the dispatch's records in between.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_call_waiting_for_its_person_wakes_the_shells_read_of_the_invocations() {
-    use tilo_action_services::workspace_invocations;
     use tilo_actions::remote::asked::{AskedBy, AskedFacts};
     let h = host().await;
     let (_, broker) = before_sign_in(&h);
@@ -1263,7 +1261,7 @@ async fn a_call_waiting_for_its_person_wakes_the_shells_read_of_the_invocations(
     let person = Caller::local_person(h.person.clone()).in_workspace(h.kitchen.clone());
     let address = ResourceAddress {
         workspace: h.kitchen.clone(),
-        app: workspace_invocations::PROVIDER.to_owned(),
+        app: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
         record: String::new(),
     };
     let (wake, woken) = tilo_actions::remote::ResourceWake::new();

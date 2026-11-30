@@ -593,7 +593,7 @@ fn folder_target(workspace: &str, verb: &str) -> tilo_actions::remote::RemoteAct
         };
     }
     tilo_actions::remote::RemoteActionTarget {
-        provider: tilo_action_services::device_files::PROVIDER.to_owned(),
+        provider: tilo_actions::remote::DEVICE_FILES_PROVIDER.to_owned(),
         address: ActionAddress {
             resource: tilo_action_services::device_files::FOLDER.to_owned(),
             action: verb.to_owned(),

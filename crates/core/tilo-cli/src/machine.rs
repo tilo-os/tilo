@@ -139,7 +139,7 @@ fn ask(
         err: &mut stderr,
     };
     let target = tilo_actions::remote::RemoteActionTarget {
-        provider: machines::PROVIDER.to_owned(),
+        provider: tilo_actions::remote::MACHINES_PROVIDER.to_owned(),
         address: ActionAddress::new(machines::RESOURCE, step),
     };
     let answer = front::call_target(&sockets, target, title, args, &Spelling::tilo());

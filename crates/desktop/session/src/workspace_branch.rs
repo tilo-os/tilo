@@ -402,7 +402,7 @@ mod tests {
             }),
             ..tilo_actions::remote::InvokeRequest::plain(
                 tilo_actions::remote::RemoteActionTarget {
-                    provider: tilo_actions::remote::session_actions::PROVIDER.to_owned(),
+                    provider: tilo_action_services::session_actions::PROVIDER.to_owned(),
                     address: tilo_actions::ActionAddress::new(
                         tilo_session_core::desktop::verbs::CHROME_RESOURCE,
                         tilo_session_core::desktop::host::contract::BRANCH_WORKSPACE,

@@ -144,10 +144,6 @@ pub const SESSION_NAME: &str = "/params/capabilities/experimental/so.tilo/sessio
 /// client that gives none reads the person's own.
 pub const LANGUAGE: &str = "/params/capabilities/experimental/so.tilo/language";
 
-/// The provider the session's own resources (its shell, layout, windows and notices) are
-/// published under on its servers: what the catalogue lists them under and an invocation names.
-pub const SESSION_PROVIDER: &str = "so.tilo.session";
-
 /// Why the server would not ask the person at all.
 #[derive(Debug)]
 pub enum HelloError {

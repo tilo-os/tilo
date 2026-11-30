@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use automerge::transaction::Transactable as _;
 use automerge::{ObjType, ROOT, ReadDoc as _, Value};
-use tilo_action_services::workspace_invocations::PROVIDER;
+use tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER;
 use tilo_actions::remote::asked::{
     AT_ROOT, AskedDispatch, AskedFacts, AskedKeeping, KeptAsk, KeptPart, KeptParts, RecordRef,
 };
@@ -44,7 +44,7 @@ const OUTCOME: &str = "outcome";
 const EDITED: &str = "edited";
 /// Every part of the record, by the name it keeps them under.
 const PARTS: [&str; 5] = [CALLS, SEEN, TAKEN, OUTCOME, EDITED];
-/// What [`PROVIDER`] declares its records are, so every holder's store keeps them: the
+/// What [`WORKSPACE_INVOCATIONS_PROVIDER`] declares its records are, so every holder's store keeps them: the
 /// surface's compiled form.
 pub(crate) fn surface() -> String {
     collab_types::surface::canonical(&serde_json::json!({
@@ -182,17 +182,21 @@ pub(crate) fn asked_document() -> String {
 /// The workspace is not held here, or its store refused the record.
 pub(crate) async fn found_record(workspaces: &Workspaces, workspace: &str) -> Result<(), String> {
     workspaces
-        .author_record(workspace, (PROVIDER, KIND, RECORD), |doc| {
-            if doc
-                .get(ROOT, CALLS)
-                .map_err(|error| error.to_string())?
-                .is_none()
-            {
-                doc.put_object(ROOT, CALLS, ObjType::Map)
-                    .map_err(|error| error.to_string())?;
-            }
-            Ok(())
-        })
+        .author_record(
+            workspace,
+            (WORKSPACE_INVOCATIONS_PROVIDER, KIND, RECORD),
+            |doc| {
+                if doc
+                    .get(ROOT, CALLS)
+                    .map_err(|error| error.to_string())?
+                    .is_none()
+                {
+                    doc.put_object(ROOT, CALLS, ObjType::Map)
+                        .map_err(|error| error.to_string())?;
+                }
+                Ok(())
+            },
+        )
         .await
 }
 
@@ -259,8 +263,9 @@ async fn write_as(
         }
         change => change,
     };
+    let record_of = (WORKSPACE_INVOCATIONS_PROVIDER, KIND, RECORD);
     workspaces
-        .author_record_as(device, &workspace, (PROVIDER, KIND, RECORD), |doc| {
+        .author_record_as(device, &workspace, record_of, |doc| {
             let record = change.record();
             match change {
                 Change::Keep(ask, parts) => {
@@ -469,7 +474,10 @@ impl Workspaces {
     pub async fn asked_kept(&self) -> Vec<KeptAsk> {
         let mut kept = Vec::new();
         for workspace in self.administered_ids().await {
-            match self.resource_document(&workspace, PROVIDER, RECORD).await {
+            match self
+                .resource_document(&workspace, WORKSPACE_INVOCATIONS_PROVIDER, RECORD)
+                .await
+            {
                 Ok(None) => {}
                 Ok(Some(bytes)) => match read(&bytes) {
                     Ok(calls) => kept.extend(calls),
@@ -519,7 +527,7 @@ impl Workspaces {
                         write = writes.recv() => match write {
                             // The record's id on the wire is the store's, not its name: any
                             // write to the provider's records reads them again.
-                            Ok(write) if write.app == PROVIDER => break false,
+                            Ok(write) if write.app == WORKSPACE_INVOCATIONS_PROVIDER => break false,
                             Ok(_) => {}
                             Err(RecvError::Lagged(_)) => break false,
                             Err(RecvError::Closed) => return,
@@ -663,7 +671,10 @@ impl Workspaces {
         workspace: &str,
         invocation: tilo_actions::InvocationId,
     ) -> Option<KeptAsk> {
-        let bytes = match self.resource_document(workspace, PROVIDER, RECORD).await {
+        let bytes = match self
+            .resource_document(workspace, WORKSPACE_INVOCATIONS_PROVIDER, RECORD)
+            .await
+        {
             Ok(bytes) => bytes?,
             Err(error) => {
                 tracing::warn!(%workspace, %error, "the record of asked calls could not be opened");
@@ -703,7 +714,7 @@ impl Workspaces {
         self.inner.unkept_asks.lock_recover().push(ask);
         let _ = self.inner.document_writes.send(super::ResourceWrite {
             workspace,
-            app: PROVIDER.to_owned(),
+            app: WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             record: RECORD.to_owned(),
             together: Arc::default(),
         });
@@ -713,7 +724,11 @@ impl Workspaces {
         let mut kept = std::mem::take(&mut *self.inner.unkept_asks.lock_recover());
         for workspace in self.ids().await {
             if let Ok(Some(bytes)) = self
-                .resource_document(&workspace.to_string(), PROVIDER, RECORD)
+                .resource_document(
+                    &workspace.to_string(),
+                    WORKSPACE_INVOCATIONS_PROVIDER,
+                    RECORD,
+                )
                 .await
                 && let Ok(calls) = read(&bytes)
             {

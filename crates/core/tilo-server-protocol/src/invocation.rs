@@ -2050,7 +2050,8 @@ mod tests {
         // from a device that does not keep the record, and a step `add` does not declare, are
         // refused.
         {
-            use tilo_actions::remote::{VAULT_KIND, vault_target};
+            use tilo_action_services::vault::vault_target;
+            use tilo_app_id::passwords::VAULT_KIND;
             let (root, _) = UserIdentity::generate("Ada", 1);
             let key = SigningKey::from_bytes(&[31; 32]);
             let cert = cert_of(&root, &key, None);
@@ -2101,7 +2102,8 @@ mod tests {
         // for Ada. The same call from another device, a step it does not declare, and one that
         // names Ada as having made it herself are refused.
         {
-            use tilo_actions::remote::{VAULT_KIND, vault_target};
+            use tilo_action_services::vault::vault_target;
+            use tilo_app_id::passwords::VAULT_KIND;
             let (host_root, _) = UserIdentity::generate("Host", 1);
             let host_key = SigningKey::from_bytes(&[41; 32]);
             let host = cert_of(&host_root, &host_key, None);

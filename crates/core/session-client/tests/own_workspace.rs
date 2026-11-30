@@ -88,7 +88,7 @@ async fn answer(device: &Device, awaiting: &Awaiting, resolution: &str) {
         .ask_host(
             workspace,
             tilo_actions::remote::RemoteActionTarget {
-                provider: tilo_action_services::workspace_invocations::PROVIDER.to_owned(),
+                provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
                 address: tilo_actions::ActionAddress::new(
                     &awaiting.ask.record,
                     tilo_actions::remote::asked::RESOLVE,

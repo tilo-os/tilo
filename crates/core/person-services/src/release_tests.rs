@@ -20,7 +20,6 @@ use std::sync::Arc;
 
 use accounts::vault_items;
 use serde_json::{Value, json};
-use tilo_action_services::workspace_invocations;
 use tilo_actions::remote::asked::{Offer, RecordRef, Resolve};
 use tilo_actions::remote::{
     ActionCallError, Caller, InvokeArgument, InvokeRequest, ReceiptStatus, RemoteActionTarget,
@@ -104,7 +103,7 @@ pub(crate) fn approve_and_grant(record: &RecordRef) -> InvokeRequest {
         asks: false,
         invocation: InvocationId::new(),
         target: RemoteActionTarget {
-            provider: workspace_invocations::PROVIDER.to_owned(),
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             address: ActionAddress::new(&record.record, tilo_actions::remote::asked::RESOLVE),
         },
         argument: InvokeArgument::Json(

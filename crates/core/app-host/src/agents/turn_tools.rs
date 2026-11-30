@@ -11,8 +11,9 @@
 //!   ([`tilo_person_services::person_learned`]), carried out for the person who asked it.
 
 use serde_json::Value;
-use tilo_action_services::workspace_invocations::{INVOCATION_TYPE, PROVIDER as INVOCATIONS};
+use tilo_action_services::workspace_invocations::INVOCATION_TYPE;
 use tilo_actions::api::ActionAddress;
+use tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER;
 use tilo_actions::{ActionArgs, ActionDescriptor, ActionKind, ActionParam, ParamType};
 
 use tilo_model_gateway::host_backend::protocol::ToolDefinition;
@@ -34,8 +35,16 @@ const ANSWER_WITH_DOCUMENT: &str = "answer-with-document";
 /// The names the model calls the actions by, each with the provider and the action it is. A
 /// tool's name is identity, not description: it never moves with the action's label.
 const TOOLS: [(&str, &str, &str); 6] = [
-    ("answer_with_view", INVOCATIONS, ANSWER_WITH_VIEW),
-    ("answer_with_document", INVOCATIONS, ANSWER_WITH_DOCUMENT),
+    (
+        "answer_with_view",
+        WORKSPACE_INVOCATIONS_PROVIDER,
+        ANSWER_WITH_VIEW,
+    ),
+    (
+        "answer_with_document",
+        WORKSPACE_INVOCATIONS_PROVIDER,
+        ANSWER_WITH_DOCUMENT,
+    ),
     ("learn", person_learned::PROVIDER, person_learned::LEARN),
     ("correct", person_learned::PROVIDER, person_learned::CORRECT),
     ("forget", person_learned::PROVIDER, person_learned::FORGET),
@@ -120,7 +129,7 @@ fn descriptors(agent: &str) -> Vec<(&'static str, ActionDescriptor)> {
     ];
     invocations
         .into_iter()
-        .map(|descriptor| (INVOCATIONS, descriptor))
+        .map(|descriptor| (WORKSPACE_INVOCATIONS_PROVIDER, descriptor))
         .chain(
             person_learned::descriptors()
                 .into_iter()
@@ -136,7 +145,7 @@ pub(super) fn definitions(turn: &Turn, keeps: bool) -> Vec<ToolDefinition> {
     descriptors(&turn.agent.id.0)
         .iter()
         .filter(|(provider, _)| {
-            if *provider == INVOCATIONS {
+            if *provider == WORKSPACE_INVOCATIONS_PROVIDER {
                 replies
             } else {
                 keeps

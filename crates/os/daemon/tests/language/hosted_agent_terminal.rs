@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use serde_json::json;
 use tilo_action_policy::agent_answers::{self, AnswerScope};
 use tilo_action_policy::{Answer, Change, GrantId, Grantee};
-use tilo_action_services::workspace_invocations::{self, Invocation, InvocationStatus};
+use tilo_action_services::workspace_invocations::{Invocation, InvocationStatus};
 use tilo_action_types::ActionKind;
 use tilo_actions::remote::{
     ActionCallError, ActionProvider as _, ReceiptStatus, ResourceAddress, ResourceCopy,
@@ -53,7 +53,7 @@ pub(crate) async fn invocations(host: &host::Host) -> Vec<Invocation> {
         .expect("the dispatch reads records");
     let address = ResourceAddress {
         workspace: host.workspace().to_owned(),
-        app: workspace_invocations::PROVIDER.to_owned(),
+        app: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
         record: String::new(),
     };
     let reading = reads
@@ -152,7 +152,7 @@ async fn allow(host: &host::Host) -> String {
         .expect("an invocation waits for the person's answer");
     let resolve = || {
         host::call(
-            workspace_invocations::PROVIDER,
+            tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
             tilo_actions::api::ActionAddress::new(record.clone(), "resolve"),
             &json!({"resolution": "approve"}),
         )

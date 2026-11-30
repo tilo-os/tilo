@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tilo_action_services::workspace_invocations::{self, Invocation, InvocationStatus};
+use tilo_action_services::workspace_invocations::{Invocation, InvocationStatus};
 use tilo_actions::remote::{ActionProvider, ResourceAddress, ResourceCopy};
 use tilo_workspace_records::models as model_providers;
 use tilo_workspace_records::vault as workspace_vault;
@@ -169,7 +169,7 @@ async fn deliveries(host: &host::Host, workspace: &str) -> Vec<Invocation> {
         .expect("the dispatch reads records");
     let address = ResourceAddress {
         workspace: workspace.to_owned(),
-        app: workspace_invocations::PROVIDER.to_owned(),
+        app: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
         record: String::new(),
     };
     let caller = host.caller();

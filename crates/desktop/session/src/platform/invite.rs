@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use crate::invite as sheet;
-use tilo_actions::remote::session_actions::{INVITE_RESOURCE, ISSUE_INVITATION};
+use tilo_action_services::session_actions::{INVITE_RESOURCE, ISSUE_INVITATION};
 use tilo_session_core::desktop::workspace_settings as domain;
 use tilo_workspace_join::Role;
 

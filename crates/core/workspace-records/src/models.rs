@@ -25,9 +25,9 @@
 //! resource a view reads is the root the package carries (the reading type its fields are).
 
 use serde::{Deserialize, Serialize};
+use tilo_action_services::vault::{KEEP_SEALED, KEEP_USES, REMOVE_SEALED};
 use tilo_actions::ActionAddress;
 use tilo_actions::remote::RemoteActionTarget;
-use tilo_actions::remote::{KEEP_SEALED, KEEP_USES, REMOVE_SEALED};
 use tilo_resource::Effect as _;
 
 /// What each model provider action writes in the workspace's vault, by its id, as the host
@@ -751,7 +751,7 @@ impl SetKeyFromItem {
         };
         Some(Self {
             provider,
-            key: tilo_actions::remote::ItemRef::parse(&key)?,
+            key: tilo_action_services::vault::ItemRef::parse(&key)?,
             reason: reason.unwrap_or_default(),
         })
     }

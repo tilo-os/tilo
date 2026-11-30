@@ -24,10 +24,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use tilo_actions::MemberId;
+use tilo_actions::remote::WORKSPACE_EVENTS_PROVIDER;
 use {tilo_actions::ActionAddress, tilo_actions::remote::RemoteActionTarget};
 
-/// The provider that answers a workspace's events under.
-pub const PROVIDER: &str = tilo_actions::remote::WORKSPACE_EVENTS_PROVIDER;
 /// The resource the events are actions of.
 pub const RESOURCE: &str = "events";
 /// The kind of that resource.
@@ -50,7 +49,7 @@ pub const REMOVE: &str = "remove";
 #[must_use]
 pub fn target(action: &str) -> RemoteActionTarget {
     RemoteActionTarget {
-        provider: PROVIDER.to_owned(),
+        provider: WORKSPACE_EVENTS_PROVIDER.to_owned(),
         address: ActionAddress::new(RESOURCE, action),
     }
 }

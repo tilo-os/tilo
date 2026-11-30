@@ -16,9 +16,9 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 use tilo_action_line::LineClient;
+use tilo_action_services::vault::{ItemRef, VAULT_FIND, VAULT_KEEP, VAULT_RELEASE, vault_target};
 use tilo_actions::remote::{
-    ActionCallError, ActionProvider as _, Caller, InvokeRequest, ItemRef, ReceiptStatus,
-    VAULT_FIND, VAULT_KEEP, VAULT_RELEASE, vault_target,
+    ActionCallError, ActionProvider as _, Caller, InvokeRequest, ReceiptStatus,
 };
 
 use tilo_secrets::{Protection, Secret, SecretBackend, SecretError};

@@ -31,8 +31,8 @@ use serde::{Deserialize, Serialize};
 use tilo_actions::api::ActionAddress;
 use tilo_actions::remote::RemoteActionTarget;
 
-/// The provider a member answers the workspaces' Browser under.
-pub const PROVIDER: &str = "tilo.environment";
+use crate::environment_commands::PROVIDER;
+
 /// The resource opening one is an action of: the workspace's environment.
 pub const RESOURCE: &str = "environment";
 /// Start the browser session in a workspace's VM, or attach to it.

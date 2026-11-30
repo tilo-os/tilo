@@ -13,13 +13,12 @@ use serde_json::{Map, Value};
 
 use tilo_actions::InvocationId;
 use tilo_actions::api::ActionAddress;
-use tilo_actions::remote::{InvokeArgument, InvokeRequest, RemoteActionTarget};
+use tilo_actions::remote::{
+    DEVICE_FILES_PROVIDER, InvokeArgument, InvokeRequest, RemoteActionTarget,
+};
 
 /// The application whose grants decide a call on the folder.
 pub use tilo_app_id::apps::FILE_EXPLORER as APP;
-
-/// The provider the device answers calls on its folder under.
-pub const PROVIDER: &str = tilo_actions::remote::DEVICE_FILES_PROVIDER;
 
 /// The resource the actions are on, and its kind: the workspace's own folder.
 pub const FOLDER: &str = tilo_actions::remote::DEVICE_FILES_FOLDER;
@@ -43,7 +42,7 @@ pub const DIR: &str = "dir";
 #[must_use]
 pub fn target(action: &str) -> RemoteActionTarget {
     RemoteActionTarget {
-        provider: PROVIDER.to_owned(),
+        provider: DEVICE_FILES_PROVIDER.to_owned(),
         address: ActionAddress::new(FOLDER, action),
     }
 }

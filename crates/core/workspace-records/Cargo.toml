@@ -12,6 +12,7 @@ path = "src/lib.rs"
 
 [dependencies]
 tilo-actions = { path = "../actions" }
+tilo-action-services = { version = "0.1.0", path = "../action-services" }
 tilo-resource = { path = "../tilo-resource" }
 # Where the workspace's sign-ins stand in its policy, in Mail.
 tilo-action-policy = { path = "../action-policy" }

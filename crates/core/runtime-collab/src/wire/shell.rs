@@ -755,7 +755,7 @@ pub struct SpokenFor {
 }
 
 /// What the name of every provider a shell serves begins with, besides the session's own actions
-/// ([`tilo_actions::remote::session_actions::PROVIDER`]).
+/// ([`tilo_action_services::session_actions::PROVIDER`]).
 pub const SHELL_PROVIDERS: &str = "session.";
 
 /// The provider a shell serves its session's services as (the apps it runs and their records, the
@@ -773,13 +773,14 @@ pub const SESSION_SERVICES: &str = "session.services";
 /// exception: a section holds no secret, and the person's programs and agents call its actions
 /// as Settings' window does, by the workspace's grants.
 pub const SEAT_PROVIDERS: &[(&str, &str)] = {
+    use tilo_action_services::workspace_activity;
     use tilo_actions::remote::{
         MACHINES_PROVIDER, MODELS_PROVIDER, SERVER_ACCOUNT_PROVIDER, WORKSPACE_EVENTS_PROVIDER,
-        settings_resources, workspace_activity,
+        settings_resources,
     };
     const SETTINGS: &str = settings_resources::APP;
     &[
-        (workspace_activity::PROVIDER, workspace_activity::APP_ID),
+        (workspace_activity::PROVIDER, tilo_app_id::apps::ACTIVITY),
         (MACHINES_PROVIDER, "so.tilo.imager"),
         (MODELS_PROVIDER, SETTINGS),
         (SERVER_ACCOUNT_PROVIDER, SETTINGS),
@@ -840,7 +841,7 @@ pub fn person_app(provider: &str) -> Option<&'static str> {
 /// [`PERSON_PROVIDERS`] or the [`DEVICE_PROVIDERS`], never one the device or an app answers.
 #[must_use]
 pub fn serves(provider: &str) -> bool {
-    provider == tilo_actions::remote::session_actions::PROVIDER
+    provider == tilo_action_services::session_actions::PROVIDER
         || seat_app(provider).is_some()
         || person_app(provider).is_some()
         || device_app(provider).is_some()

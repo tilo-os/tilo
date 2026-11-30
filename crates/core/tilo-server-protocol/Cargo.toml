@@ -45,6 +45,8 @@ postcard = { workspace = true, features = ["alloc"] }
 collab-types = { package = "tilo-collab-types", version = "0.1.0", path = "../collab-types" }
 # The invocation a caller signs, beside the request it covers.
 tilo-actions = { version = "0.1.0", path = "../actions" }
+tilo-action-services = { version = "0.1.0", path = "../action-services" }
+tilo-app-id = { version = "0.1.0", path = "../tilo-app-id" }
 tilo-workspace-records = { version = "0.1.0", path = "../workspace-records" }
 # The work a member's delegation lets a server take, as the grants it names.
 tilo-action-policy = { version = "0.1.0", path = "../action-policy" }

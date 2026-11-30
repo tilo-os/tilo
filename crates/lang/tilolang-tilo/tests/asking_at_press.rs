@@ -548,7 +548,7 @@ fn answers_of(called: &Called, record: &str) -> Vec<String> {
                     &sent["action"]
                 ),
                 (
-                    &serde_json::json!(tilo_action_services::workspace_invocations::PROVIDER),
+                    &serde_json::json!(tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER),
                     &serde_json::json!("studio"),
                     &serde_json::json!(resource),
                     &serde_json::json!("resolve"),

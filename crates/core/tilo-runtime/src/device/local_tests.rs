@@ -761,7 +761,7 @@ fn the_native_endpoint_serves_every_workspace_the_person_is_in_and_no_other() {
         approve.insert("resolution".into(), serde_json::json!("approve"));
         InvokeRequest::plain(
             RemoteActionTarget {
-                provider: tilo_action_services::workspace_invocations::PROVIDER.into(),
+                provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.into(),
                 address: tilo_actions::ActionAddress::new(
                     question.record.record.clone(),
                     tilo_actions::remote::asked::RESOLVE,

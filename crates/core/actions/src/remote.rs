@@ -58,18 +58,10 @@ mod content_link;
 mod content_put;
 mod handed_on;
 mod pending;
-pub mod session_actions;
-mod vault;
-pub use vault::{
-    ItemRef, KEEP_SEALED, KEEP_USES, REMOVE_SEALED, VAULT_DEVICE_KEY, VAULT_FIND,
-    VAULT_FORGET_PAGE_LOGIN, VAULT_FORGET_WEBSITE_ACCOUNT, VAULT_ITEM_KIND, VAULT_KEEP,
-    VAULT_KEEP_PAGE_LOGIN, VAULT_KIND, VAULT_LIST, VAULT_PAGE_FILL, VAULT_PAGE_LOGINS,
-    VAULT_PROVIDER, VAULT_RECORD, VAULT_RELEASE, VAULT_RESOURCE, VAULT_SECRET_ANSWERS,
-    VAULT_WEBSITE_ACCOUNT, VAULT_WEBSITE_ACCOUNTS, VAULT_WEBSITE_SIGN_INS, answers_secret,
-    calls_answering_a_secret, calls_by_address, item_param, takes_item, vault_target,
-};
 pub mod press_arguments;
 pub mod press_points;
+mod vault;
+pub use vault::{VAULT_ITEM_KIND, VAULT_SECRET_ANSWERS, item_param, takes_item};
 #[cfg(any(test, feature = "test-support"))]
 pub mod probe;
 mod providers;
@@ -86,7 +78,6 @@ mod watch;
 pub use watch::{CHANGED_UNAVAILABLE, Here, HereWindow, KEY_GRANTS, PRESENCE, WatchScope};
 mod window_actions;
 mod within;
-pub mod workspace_activity;
 
 pub use application::{
     APPLICATION_PROVIDER, application_action_target, application_open_target, application_provider,

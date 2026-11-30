@@ -539,7 +539,11 @@ fn a_hosted_agent_uses_the_same_workspace_skills_actions() {
 async fn events_of(host: &Host) -> Vec<tilo_action_services::workspace_events::EventView> {
     use tilo_action_services::workspace_events;
     let address = ActionAddress::new(workspace_events::RESOURCE, workspace_events::LIST);
-    let request = host::call(workspace_events::PROVIDER, address, &json!({}));
+    let request = host::call(
+        tilo_actions::remote::WORKSPACE_EVENTS_PROVIDER,
+        address,
+        &json!({}),
+    );
     let output = host::output(host, request.target, Value::Null)
         .await
         .unwrap_or_else(|error| panic!("the events list: {error:?}"));

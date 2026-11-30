@@ -267,9 +267,10 @@ tilo_test_env::scenario! {
                     asks: false,
                     on_behalf_of: None,
                     invocation: tilo_actions::InvocationId::new(),
-                    target: tilo_actions::remote::vault_target(
-                        tilo_actions::remote::VAULT_LIST,
-                    ),
+                    target: tilo_actions::remote::RemoteActionTarget {
+                        provider: tilo_actions::remote::OWN_PROVIDER.to_owned(),
+                        address: tilo_actions::ActionAddress::new("probe:shared", "edit"),
+                    },
                     argument: tilo_actions::remote::InvokeArgument::None,
                     context: None,
                     confirmation: None,

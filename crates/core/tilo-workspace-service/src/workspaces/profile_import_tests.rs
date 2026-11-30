@@ -505,7 +505,7 @@ async fn the_persons_yes_adds_the_app_and_moves_its_files_in() {
     approve.insert("resolution".into(), json!("approve"));
     let answer = InvokeRequest::plain(
         RemoteActionTarget {
-            provider: tilo_action_services::workspace_invocations::PROVIDER.into(),
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.into(),
             address: tilo_actions::ActionAddress::new(
                 asked.asked.record.record.clone(),
                 tilo_actions::remote::asked::RESOLVE,

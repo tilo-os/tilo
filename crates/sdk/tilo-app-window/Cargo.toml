@@ -49,6 +49,7 @@ tilo-page-engine = { version = "0.1.0", path = "../../engines/page-engine" }
 tilo-webview = { version = "0.1.0", path = "../../engines/tilo-webview" }
 # The actions the window's app publishes for its command palette.
 tilo-actions = { version = "0.1.0", path = "../../core/actions" }
+tilo-action-services = { version = "0.1.0", path = "../../core/action-services" }
 # The named scopes a frame's work is counted in (`ui.bind`): what a test reads to see that a
 # still frame binds no control again.
 tilo-resource = { version = "0.1.0", path = "../../core/tilo-resource" }

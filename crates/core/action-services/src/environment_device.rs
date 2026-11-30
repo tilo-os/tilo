@@ -33,7 +33,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::browser::PROVIDER;
+use crate::environment_commands::PROVIDER;
 use tilo_actions::api::ActionAddress;
 use tilo_actions::remote::RemoteActionTarget;
 

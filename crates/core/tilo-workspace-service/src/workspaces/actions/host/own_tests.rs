@@ -1828,7 +1828,7 @@ async fn a_server_key_answers_no_question_its_persons_agent_asked() {
         );
         request.invocation = invocation;
         request.target = tilo_actions::remote::RemoteActionTarget {
-            provider: tilo_action_services::workspace_invocations::PROVIDER.to_owned(),
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             address: tilo_actions::ActionAddress::new(
                 &asked.record.record,
                 tilo_actions::remote::asked::RESOLVE,
@@ -1918,7 +1918,7 @@ async fn a_workspaces_vm_asks_its_host_for_nothing_of_its_persons() {
         .unwrap(),
     );
     approve.target = tilo_actions::remote::RemoteActionTarget {
-        provider: tilo_action_services::workspace_invocations::PROVIDER.to_owned(),
+        provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
         address: tilo_actions::ActionAddress::new(
             &asked.record.record,
             tilo_actions::remote::asked::RESOLVE,

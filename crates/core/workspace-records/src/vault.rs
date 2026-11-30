@@ -32,14 +32,14 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use tilo_action_services::vault::{KEEP_SEALED, KEEP_USES, REMOVE_SEALED, VAULT_RESOURCE};
 use tilo_actions::ActionAddress;
-use tilo_actions::remote::{
-    ACCOUNTS_PROVIDER, CatalogueRow, KEEP_SEALED, KEEP_USES, MODELS_PROVIDER, REMOVE_SEALED,
-    RemoteActionTarget, VAULT_KIND, VAULT_RESOURCE,
-};
+use tilo_actions::remote::{ACCOUNTS_PROVIDER, CatalogueRow, MODELS_PROVIDER, RemoteActionTarget};
+use tilo_app_id::passwords::VAULT_KIND;
 use tilo_resource::Effect as _;
 
-pub use tilo_actions::remote::{ItemRef, VAULT_ITEM_KIND as ITEM_KIND};
+pub use tilo_action_services::vault::ItemRef;
+pub use tilo_actions::remote::VAULT_ITEM_KIND as ITEM_KIND;
 
 /// What each of the vault's actions writes, by its id, as the host answering it takes it: the
 /// step it takes in the record the workspace keeps its vault in ([`VAULT_KIND`] in Passwords).
@@ -533,7 +533,7 @@ pub fn decoded(action: &str, arguments: &Map<String, Value>) -> Result<VaultActi
 /// The target of action `action` of [`RESOURCE`].
 #[must_use]
 pub fn target(action: &str) -> RemoteActionTarget {
-    tilo_actions::remote::vault_target(action)
+    tilo_action_services::vault::vault_target(action)
 }
 
 /// What the vault's action `action` writes in the record the workspace keeps it in
@@ -1292,7 +1292,7 @@ pub fn use_row(
         effects: if provider == PROVIDER {
             effects(action)
         } else {
-            vec![vault_step(tilo_actions::remote::KEEP_USES)]
+            vec![vault_step(tilo_action_services::vault::KEEP_USES)]
         },
         ..tilo_actions::ActionContract::default()
     };

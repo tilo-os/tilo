@@ -113,7 +113,7 @@ async fn answered(
 ) -> Result<InvocationReceipt, ActionCallError> {
     let request = calling(
         RemoteActionTarget {
-            provider: tilo_action_services::workspace_invocations::PROVIDER.to_owned(),
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             address: ActionAddress::new(&record.record, asked::RESOLVE),
         },
         serde_json::to_value(resolving).unwrap(),

@@ -661,8 +661,8 @@ async fn a_numeric_directory_answers_its_own_apps_query() {
 struct TurnStep;
 
 impl tilo_actions::remote::Admits for TurnStep {
-    const PROVIDER: &'static str = tilo_actions::remote::session_actions::PROVIDER;
-    const APP: &'static str = tilo_actions::remote::session_actions::PROVIDER;
+    const PROVIDER: &'static str = tilo_action_services::session_actions::PROVIDER;
+    const APP: &'static str = tilo_action_services::session_actions::PROVIDER;
 
     fn rows(&self) -> Vec<tilo_actions::api::PlacedAction> {
         tilo_actions::remote::admitted::top_level(vec![ActionDescriptor {
@@ -713,8 +713,8 @@ fn device_turn_state() -> (Arc<AppBrokerState>, Caller) {
     tree.workspaces.push(workspace);
     let providers = tilo_workspace_service::workspaces::providers::Providers::default();
     providers.provide(
-        tilo_actions::remote::session_actions::PROVIDER,
-        tilo_actions::remote::session_actions::PROVIDER,
+        tilo_action_services::session_actions::PROVIDER,
+        tilo_action_services::session_actions::PROVIDER,
         tilo_workspace_service::workspaces::providers::Reach::Turns,
         Arc::new(TurnStep) as Arc<dyn tilo_actions::remote::ActionProvider + Send + Sync>,
     );
@@ -734,7 +734,7 @@ fn device_turn_state() -> (Arc<AppBrokerState>, Caller) {
 /// Whether `rows` offer the shell's new strip: the step this device runs alone.
 fn offers_strip(rows: &[CatalogueRow]) -> bool {
     rows.iter().any(|row| {
-        row.app_id == tilo_actions::remote::session_actions::PROVIDER
+        row.app_id == tilo_action_services::session_actions::PROVIDER
             && row
                 .action
                 .as_ref()

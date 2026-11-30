@@ -43,12 +43,13 @@ fn the_vault_package_file_is_what_this_crate_offers() {
 /// ones it says answer a secret, and the release it asks for a sign-in.
 #[test]
 fn the_registry_names_the_declared_actions() {
-    use tilo_actions::remote::{
+    use tilo_action_services::vault::{
         VAULT_DEVICE_KEY, VAULT_FIND, VAULT_FORGET_PAGE_LOGIN, VAULT_FORGET_WEBSITE_ACCOUNT,
-        VAULT_ITEM_KIND, VAULT_KEEP, VAULT_KEEP_PAGE_LOGIN, VAULT_LIST, VAULT_PAGE_FILL,
-        VAULT_PAGE_LOGINS, VAULT_PROVIDER, VAULT_RELEASE, VAULT_RESOURCE, VAULT_WEBSITE_ACCOUNT,
+        VAULT_KEEP, VAULT_KEEP_PAGE_LOGIN, VAULT_LIST, VAULT_PAGE_FILL, VAULT_PAGE_LOGINS,
+        VAULT_PROVIDER, VAULT_RELEASE, VAULT_RESOURCE, VAULT_WEBSITE_ACCOUNT,
         VAULT_WEBSITE_ACCOUNTS, VAULT_WEBSITE_SIGN_INS,
     };
+    use tilo_actions::remote::VAULT_ITEM_KIND;
     assert_eq!(
         (PROVIDER, RESOURCE, ITEM_KIND),
         (VAULT_PROVIDER, VAULT_RESOURCE, VAULT_ITEM_KIND)

@@ -1479,7 +1479,7 @@ fn the_shell_the_daemon_starts_reaches_its_workspaces_and_no_other_process_of_th
             tokio::join!(
                 shell_asks(
                     &shell,
-                    ask(tilo_action_services::workspace_invocations::PROVIDER)
+                    ask(tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER)
                 ),
                 shell_asks(&shell, ask(DESKTOP_APP)),
             )
@@ -3820,7 +3820,6 @@ const OWN_ASK_TEST: &str =
 /// no answer to it.
 #[test]
 fn an_this_device_actions_ask_is_answered_by_the_persons_prompt() {
-    use tilo_action_services::workspace_invocations;
     use tilo_actions::remote::asked::{AskedRecords as _, RESOLVE};
     use tilo_actions::remote::{ActionProvider as _, Confirmation, ReceiptStatus};
 
@@ -3859,7 +3858,7 @@ fn an_this_device_actions_ask_is_answered_by_the_persons_prompt() {
         approve.insert("resolution".into(), serde_json::json!("approve"));
         InvokeRequest::plain(
             RemoteActionTarget {
-                provider: workspace_invocations::PROVIDER.into(),
+                provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.into(),
                 address: tilo_actions::ActionAddress::new(question.record.record.clone(), RESOLVE),
             },
             approve,
@@ -4498,7 +4497,6 @@ const INVOCATIONS_READ_TEST: &str =
 /// either: kept, its record reads it ended, never running on.
 #[test]
 fn a_call_of_the_invocations_read_or_of_nothing_leaves_no_run_running() {
-    use tilo_action_services::workspace_invocations;
     use tilo_actions::remote::{
         ActionCallError, ActionProvider as _, WORKSPACE_GOVERNANCE_PROVIDER,
         workspace_governance_child,
@@ -4554,7 +4552,11 @@ fn a_call_of_the_invocations_read_or_of_nothing_leaves_no_run_running() {
         )
     };
 
-    let read = call(workspace_invocations::PROVIDER, "workspace".into(), "read");
+    let read = call(
+        tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
+        "workspace".into(),
+        "read",
+    );
     let read_id = read.invocation;
     assert!(
         matches!(

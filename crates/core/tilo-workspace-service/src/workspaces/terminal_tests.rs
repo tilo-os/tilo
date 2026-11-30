@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{Value, json};
-use tilo_action_services::workspace_invocations;
 use tilo_actions::remote::asked::{
     self, AskedDispatch, AskedFacts, AskedRecords, Offer, RecordRef, Resolve,
 };
@@ -215,7 +214,7 @@ fn answer(record: &RecordRef, answer: Offer) -> InvokeRequest {
         asks: false,
         invocation: InvocationId::new(),
         target: RemoteActionTarget {
-            provider: workspace_invocations::PROVIDER.to_owned(),
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             address: ActionAddress::new(&record.record, asked::RESOLVE),
         },
         argument: InvokeArgument::Json(resolution),

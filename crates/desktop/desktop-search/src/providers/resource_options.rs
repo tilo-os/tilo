@@ -17,9 +17,11 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use tilo_action_calls::settle_with;
+use tilo_action_services::vault::{VAULT_LIST, VAULT_PROVIDER, VAULT_RESOURCE};
+use tilo_actions::remote::VAULT_ITEM_KIND;
 use tilo_actions::remote::{
     ActionProvider, Caller, InvocationState, InvokeArgument, InvokeRequest, Pending, ReceiptStatus,
-    RemoteActionTarget, VAULT_ITEM_KIND, VAULT_LIST, VAULT_PROVIDER, VAULT_RESOURCE, pending,
+    RemoteActionTarget, pending,
 };
 use tilo_actions::{ActionAddress, InvocationId, InvocationUpdate};
 use tilo_process_services::time::Duration;
@@ -247,7 +249,7 @@ fn read_kept_items(value: Option<&Value>) -> Result<Vec<ResourceOption>, String>
     #[derive(serde::Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct Item {
-        reference: tilo_actions::remote::ItemRef,
+        reference: tilo_action_services::vault::ItemRef,
         kind: String,
         belongs_to: Vec<String>,
         title: Option<String>,

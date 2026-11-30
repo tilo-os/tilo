@@ -67,7 +67,7 @@ async fn vault_history(
         .resource_document(
             &workspace_id.to_string(),
             tilo_app_id::apps::PASSWORDS,
-            tilo_actions::remote::VAULT_RECORD,
+            tilo_app_id::passwords::VAULT_RECORD,
         )
         .await
         .unwrap()
@@ -361,7 +361,7 @@ async fn a_members_login_is_the_workspaces_and_every_member_reads_only_what_is_s
             .resource_document(
                 &workspace_id.to_string(),
                 tilo_app_id::apps::PASSWORDS,
-                tilo_actions::remote::VAULT_RECORD,
+                tilo_app_id::passwords::VAULT_RECORD,
             )
             .await
             .unwrap()
@@ -2233,7 +2233,7 @@ async fn a_host_kept_from_passwords_signs_in_with_none_of_the_vaults_entries() {
         held.peer()
             .document_key_holders(
                 tilo_app_id::apps::PASSWORDS,
-                tilo_actions::remote::VAULT_RECORD,
+                tilo_app_id::passwords::VAULT_RECORD,
                 tilo_clock::wall(),
             )
             .unwrap()
@@ -2265,7 +2265,7 @@ async fn a_host_kept_from_passwords_signs_in_with_none_of_the_vaults_entries() {
                 workspace: workspace.clone(),
                 request_id: [9; 32],
                 app: tilo_app_id::apps::PASSWORDS.into(),
-                document: tilo_actions::remote::VAULT_RECORD.into(),
+                document: tilo_app_id::passwords::VAULT_RECORD.into(),
                 recipient: format!("member:{}", hex::encode(owner.user_public_key)),
                 access: "no-access".into(),
             },
@@ -2678,7 +2678,7 @@ async fn last_allowed(
         .resource_document(
             &workspace_id.to_string(),
             tilo_app_id::apps::PASSWORDS,
-            tilo_actions::remote::VAULT_RECORD,
+            tilo_app_id::passwords::VAULT_RECORD,
         )
         .await
         .unwrap()
@@ -3204,7 +3204,7 @@ async fn a_press_in_passwords_keeps_a_login_as_its_person_and_nothing_else_does(
         .resource_document(
             &workspace_id.to_string(),
             tilo_app_id::apps::PASSWORDS,
-            tilo_actions::remote::VAULT_RECORD,
+            tilo_app_id::passwords::VAULT_RECORD,
         )
         .await
         .unwrap()

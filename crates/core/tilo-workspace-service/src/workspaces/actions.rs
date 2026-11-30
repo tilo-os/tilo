@@ -2239,7 +2239,7 @@ impl Workspaces {
                 self.formats_invoke(workspace_id, caller, certificate, request)
                     .await
             }
-            (server_account::PROVIDER, _)
+            (tilo_actions::remote::SERVER_ACCOUNT_PROVIDER, _)
                 if request.target == server_account::target(server_account::ACCOUNT) =>
             {
                 // The person's own account, read by their own device or by
@@ -4584,7 +4584,7 @@ impl HostActionServer {
                     // The calls that wait for a person's yes: read in the workspace's invocations,
                     // and answered as `<record>#resolve` on that provider.
                     || request.target.provider
-                        == tilo_action_services::workspace_invocations::PROVIDER
+                        == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER
                     || tilo_actions::remote::asked::is_resolve(&request.target)
                     || self.governance.answers_own_account(&request.target)
             }
@@ -4669,7 +4669,7 @@ impl HostActionServer {
         // apps place elsewhere (a Browser window on a VM host) is theirs.
         if let RemoteActionMessage::Invoke(request) = message
             && (PROVIDERS.contains(&request.target.provider.as_str())
-                || request.target.provider == tilo_action_services::workspace_invocations::PROVIDER
+                || request.target.provider == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER
                 || tilo_actions::remote::asked::is_resolve(&request.target)
                 || self.governance.answers_own_account(&request.target))
         {

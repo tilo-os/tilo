@@ -25,7 +25,6 @@ use iroh::EndpointAddr;
 use iroh::RelayMode;
 use iroh::endpoint::{Endpoint, RecvStream, SendStream};
 use serde_json::json;
-use tilo_action_services::workspace_invocations;
 use tilo_actions::ActionAddress;
 use tilo_actions::remote::asked::{Asked, AskedRecords as _, RESOLVE};
 use tilo_actions::remote::{Caller, InvokeRequest, RemoteActionTarget};
@@ -228,7 +227,7 @@ async fn answer(host: &Host, asked: &Asked, resolution: &str) {
         .expect("a resolution is a JSON object");
     let request = InvokeRequest::plain(
         RemoteActionTarget {
-            provider: workspace_invocations::PROVIDER.to_owned(),
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             address: ActionAddress::new(&asked.record.record, RESOLVE),
         },
         argument,

@@ -2,8 +2,8 @@
 //!
 //! The actions of the services a device and a workspace run: the apps and files a
 //! device keeps, the environments it holds and the terminals, machines and windows
-//! in them, the tools and tasks it hands an agent, and the records of its own
-//! device.
+//! in them, the tools and tasks it hands an agent, the workspace's vault and
+//! activity, the session's own actions, and the records of its own device.
 //!
 //! Each module names one service's actions and the provider they are answered
 //! under. They sit beside [`tilo_actions`], which keeps the action model itself:
@@ -52,7 +52,20 @@ pub mod task_programs;
 
 pub mod window_follow;
 
+/// What every vocabulary knows of the workspace's vault: its provider, the reference that names
+/// one of its items without its secret, and the steps its actions take in the record it is kept
+/// in.
+pub mod vault;
+
 pub mod workspace_events;
+
+/// Where the workspace's activity is served: the provider its calls name.
+pub mod workspace_activity;
+
+/// The session's own actions, offered to a turn's agent as steps of the broker: the layout a
+/// place is put on, the windows and notices, the invitations an app offers, and the person's own
+/// tilolang line.
+pub mod session_actions;
 
 /// A device's migrations: another product's data brought into the workspace by
 /// `review`, `choose` and `start`, followed by `status`, on the resource of the
@@ -78,7 +91,7 @@ pub use nodes::{
 pub const WORKSPACE_KEPT_PROVIDERS: [&str; 6] = [
     tilo_actions::remote::ACCOUNTS_PROVIDER,
     tilo_actions::remote::MODELS_PROVIDER,
-    tilo_actions::remote::VAULT_PROVIDER,
+    crate::vault::VAULT_PROVIDER,
     tilo_actions::remote::TELLING_PROVIDER,
     tilo_actions::remote::CONNECTIONS_PROVIDER,
     crate::formats::PROVIDER,

@@ -175,7 +175,7 @@ fn asked_for(
     if tilo_actions::remote::asked::is_resolve(&request.target) {
         return answered.asked_by(tilo_actions::remote::asked::RESOLVE, arguments);
     }
-    if request.target.provider == tilo_actions::remote::VAULT_PROVIDER
+    if request.target.provider == tilo_action_services::vault::VAULT_PROVIDER
         && request.target.address.action == crate::signed_actions::VAULT_TAKE_BACK
     {
         return answered.asked_by(crate::signed_actions::VAULT_TAKE_BACK, arguments);

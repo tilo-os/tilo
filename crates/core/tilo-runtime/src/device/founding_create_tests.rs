@@ -859,7 +859,7 @@ async fn answer_there(
     };
     let request = InvokeRequest::plain(
         RemoteActionTarget {
-            provider: tilo_action_services::workspace_invocations::PROVIDER.to_owned(),
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             address: tilo_actions::ActionAddress::new(&question.asked.record.record, RESOLVE),
         },
         arguments,
@@ -1182,7 +1182,7 @@ async fn a_site_writes_the_asked_calls_alone_and_ends_an_ask_it_cannot_keep_once
             site.device.copies(),
             &site.kept,
             (
-                tilo_action_services::workspace_invocations::PROVIDER,
+                tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
                 "tilo.invocations.asked",
                 "beside",
             ),

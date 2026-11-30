@@ -15,7 +15,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use tilo_action_services::workspace_invocations::{self, Invocation, InvocationStatus};
+use tilo_action_services::workspace_invocations::{Invocation, InvocationStatus};
 use tilo_actions::InvocationUpdate;
 use tilo_actions::remote::{
     CatalogueQuery, InvocationState, ResourceAddress, ResourceCopy, application_action_target,
@@ -131,7 +131,7 @@ pub(crate) async fn answer(host: &host::Host, record: &str, resolution: &str) {
         .split_once('/')
         .unwrap_or_else(|| panic!("an asked record is <workspace>/<record>: {record:?}"));
     let request = host::call(
-        workspace_invocations::PROVIDER,
+        tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
         tilo_actions::ActionAddress::new(record.to_owned(), tilo_actions::remote::asked::RESOLVE),
         &json!({ "resolution": resolution }),
     );
@@ -182,7 +182,7 @@ async fn listed(host: &host::Host) -> Vec<Invocation> {
         .expect("the dispatch reads records");
     let address = ResourceAddress {
         workspace: host.workspace().to_owned(),
-        app: workspace_invocations::PROVIDER.to_owned(),
+        app: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
         record: String::new(),
     };
     let reading = reads

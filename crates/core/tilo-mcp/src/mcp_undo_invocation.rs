@@ -21,7 +21,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
     ) -> Result<Reply, Failure> {
         let id = invocation_id(invocation)?;
         let target = RemoteActionTarget {
-            provider: workspace_invocations::PROVIDER.to_owned(),
+            provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             address: ActionAddress::new(id.0.to_string(), workspace_invocations::UNDO),
         };
         let request = InvokeRequest::plain(target, serde_json::Map::new());

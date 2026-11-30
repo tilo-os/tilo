@@ -29,9 +29,9 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use tilo_action_services::vault::{KEEP_SEALED, KEEP_USES, REMOVE_SEALED};
 use tilo_actions::ActionAddress;
 use tilo_actions::remote::RemoteActionTarget;
-use tilo_actions::remote::{KEEP_SEALED, KEEP_USES, REMOVE_SEALED};
 
 /// What each connection action writes in the workspace's vault, as the host answering it takes
 /// it: a service's sign-in tokens are kept, a removed connection's go, and a call made with

@@ -1158,7 +1158,7 @@ fn session_packages(
 
 /// The provider the session's own actions are published under.
 fn wire_provider() -> &'static str {
-    tilo_actions::remote::session_actions::PROVIDER
+    tilo_action_services::session_actions::PROVIDER
 }
 
 /// The workspace an app's own provider names: `application:<workspace>:<app>…`, an app the shell

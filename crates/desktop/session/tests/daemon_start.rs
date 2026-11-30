@@ -172,8 +172,8 @@ fn the_persons_listing_names_each_action_once() {
     let wanted = [
         tilo_actions::remote::settings_resources::PROVIDER,
         SERVICES,
-        tilo_actions::remote::session_actions::PROVIDER,
-        tilo_actions::remote::workspace_activity::PROVIDER,
+        tilo_action_services::session_actions::PROVIDER,
+        tilo_action_services::workspace_activity::PROVIDER,
         tilo_runtime::device::nearby::PROVIDER,
     ];
     let deadline = std::time::Instant::now() + tilo_test_env::hang_bound();
@@ -255,7 +255,7 @@ fn the_persons_listing_names_each_action_once() {
         ),
         (
             "workspace.activity",
-            tilo_actions::remote::workspace_activity::PROVIDER,
+            tilo_action_services::workspace_activity::PROVIDER,
         ),
     ] {
         assert!(

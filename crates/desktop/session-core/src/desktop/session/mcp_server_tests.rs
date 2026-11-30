@@ -131,7 +131,7 @@ pub fn the_persons_asks_reach_the_api_the_host_hands_the_session() {
 /// for the person can't ask for either.
 #[test]
 pub fn a_window_asks_the_shell_for_the_persons_connect_setup_or_pairing_link() {
-    use tilo_actions::remote::session_actions;
+    use tilo_action_services::session_actions;
     for (shown, chosen) in [
         (
             session_actions::SHOW_CONNECT,

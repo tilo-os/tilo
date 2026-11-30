@@ -1900,7 +1900,7 @@ impl Shell {
                 argument: tilo_actions::remote::InvokeArgument::Json(arguments),
                 ..tilo_actions::remote::InvokeRequest::plain(
                     tilo_actions::remote::RemoteActionTarget {
-                        provider: tilo_action_services::workspace_invocations::PROVIDER.to_owned(),
+                        provider: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
                         address: address.clone(),
                     },
                     serde_json::Map::new(),

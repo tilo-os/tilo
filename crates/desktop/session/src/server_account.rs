@@ -140,7 +140,7 @@ fn answer(account: &ServerAccount) -> serde_json::Value {
 }
 
 impl tilo_actions::remote::Admits for ServerAccountApi {
-    const PROVIDER: &'static str = wire::PROVIDER;
+    const PROVIDER: &'static str = tilo_actions::remote::SERVER_ACCOUNT_PROVIDER;
     const APP: &'static str = settings_sections::APP_ID;
 
     fn rows(&self) -> Vec<tilo_actions::api::PlacedAction> {

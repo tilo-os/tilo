@@ -157,7 +157,7 @@ impl crate::PersonServices {
             &collab_types::document_node(
                 workspace,
                 tilo_workspace_service::workspaces::vault::APP,
-                tilo_actions::remote::VAULT_RECORD,
+                tilo_app_id::passwords::VAULT_RECORD,
             ),
             MAY_NOT_USE_PASSWORDS,
         )?;

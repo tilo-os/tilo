@@ -62,7 +62,7 @@ async fn reading(
         .expect("the dispatch reads records");
     let address = ResourceAddress {
         workspace: caller.workspace().unwrap_or_default().to_owned(),
-        app: workspace_invocations::PROVIDER.to_owned(),
+        app: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
         record: record.to_owned(),
     };
     reads.read(caller, &address).await.map(|copy| match copy {
@@ -120,7 +120,7 @@ fn rejected(receipt: InvocationReceipt) -> ActionCallError {
 /// The request of one of a record's actions: stopping it or running it again.
 fn record_action(record: &str, action: &str) -> InvokeRequest {
     host::call(
-        workspace_invocations::PROVIDER,
+        tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
         ActionAddress::new(record.to_owned(), action),
         &json!({}),
     )
@@ -334,7 +334,7 @@ fn the_workspaces_invocations_are_read_and_followed_through_the_record_api() {
             .expect("the dispatch reads records");
         let address = ResourceAddress {
             workspace: workspace.clone(),
-            app: workspace_invocations::PROVIDER.to_owned(),
+            app: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             record: String::new(),
         };
         let (wake, woken) = ResourceWake::new();
@@ -368,7 +368,7 @@ fn the_workspaces_invocations_are_read_and_followed_through_the_record_api() {
             let caller = caller.clone();
             let address = ResourceAddress {
                 workspace: "elsewhere".to_owned(),
-                app: workspace_invocations::PROVIDER.to_owned(),
+                app: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
                 record: String::new(),
             };
             reads.read(&caller, &address).await

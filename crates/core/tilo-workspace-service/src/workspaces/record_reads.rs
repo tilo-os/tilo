@@ -276,7 +276,7 @@ impl RecordReads {
         if [
             PRESENCE,
             KEY_GRANTS,
-            tilo_action_services::workspace_invocations::PROVIDER,
+            tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
         ]
         .contains(&address.app.as_str())
             || built_kind(address).is_some()
@@ -390,7 +390,7 @@ impl RecordReads {
             .map_or(Ok(()), |admitted| admitted(caller, workspace))
     }
 
-    /// The workspace's invocations ([`tilo_action_services::workspace_invocations::PROVIDER`]),
+    /// The workspace's invocations ([`tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER`]),
     /// whole or one by its id: the calls the dispatch here keeps a record of, each as the
     /// caller's grants let it read the call, with the calls that wait for a person's answer.
     #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
@@ -827,7 +827,7 @@ impl RecordReads {
         // whether or not this device serves apps. A device that serves none reads the calls that
         // wait for its person ([`Self::invocations`]).
         #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
-        if address.app == tilo_action_services::workspace_invocations::PROVIDER {
+        if address.app == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER {
             return tilo_action_calls::answer_read(self, caller, correlation, read).await;
         }
         // A device placed for records of one workspace keeps no copy of it: its host reads them,
@@ -1056,7 +1056,7 @@ impl RecordReads {
             return own?.read(caller, address).await;
         }
         #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
-        if address.app == tilo_action_services::workspace_invocations::PROVIDER {
+        if address.app == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER {
             return self.invocations(caller, address).await;
         }
         let route = self.route(caller, address).await?;
@@ -1183,7 +1183,7 @@ impl RecordReads {
             return own?.watch(caller, address, wake).await;
         }
         #[cfg(all(feature = "apps", not(target_arch = "wasm32")))]
-        if address.app == tilo_action_services::workspace_invocations::PROVIDER {
+        if address.app == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER {
             self.may_read_invocations(caller, &address.workspace)?;
             if let Some(broker) = self.kept_invocations(&address.workspace).await {
                 broker.watch_invocations(caller, &address.workspace, wake)?;
@@ -1221,7 +1221,7 @@ impl RecordReads {
                 workspaces.document_writes(),
                 move |write| {
                     write.workspace == workspace
-                        && write.app == tilo_action_services::workspace_invocations::PROVIDER
+                        && write.app == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER
                 },
                 wake,
             );

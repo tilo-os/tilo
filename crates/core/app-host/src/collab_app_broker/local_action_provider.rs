@@ -907,10 +907,10 @@ fn certified_provider(provider: &str) -> bool {
         // workspace's invocations its calls that wait for a person are answered in. Each is
         // admitted under the ownership the host retained for the call.
         tilo_server_protocol::device_tickets::PROVIDER
-            | tilo_action_services::server_account::PROVIDER
+            | tilo_actions::remote::SERVER_ACCOUNT_PROVIDER
             | tilo_action_services::own_device::PROVIDER
             | tilo_actions::remote::ACTIONS_PROVIDER
-            | tilo_action_services::workspace_invocations::PROVIDER
+            | tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER
     ) || provider.parse::<u64>().is_ok()
         || tilo_actions::remote::application_provider(provider).is_some()
         || super::launchable::is_launchable_provider(provider)

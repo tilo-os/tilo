@@ -1521,8 +1521,8 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         // to the session's own provider, as every other caller of the desktop reaches it.
         let provider = if call.get("published").and_then(Value::as_bool) == Some(true) {
             Addressed {
-                provider: crate::session_api::SESSION_PROVIDER.to_owned(),
-                app_id: Some(crate::session_api::SESSION_PROVIDER.to_owned()),
+                provider: tilo_action_services::session_actions::PROVIDER.to_owned(),
+                app_id: Some(tilo_action_services::session_actions::PROVIDER.to_owned()),
             }
         } else {
             match self.provider_of(app, providers).await {
@@ -1633,7 +1633,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         let caller = self.execution_caller();
         let read = tilo_actions::remote::ResourceReadRequest {
             workspace: caller.workspace().unwrap_or_default().to_owned(),
-            app: workspace_invocations::PROVIDER.to_owned(),
+            app: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
             record: String::new(),
             joined: false,
             after: None,

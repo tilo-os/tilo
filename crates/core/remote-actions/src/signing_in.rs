@@ -18,9 +18,9 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use tilo_action_line::LineClient;
+use tilo_action_services::vault::{ItemRef, VAULT_RELEASE};
 use tilo_actions::remote::{
-    ActionProvider as _, Caller, InvokeRequest, ItemRef, ReceiptStatus, RemoteActionTarget,
-    VAULT_RELEASE,
+    ActionProvider as _, Caller, InvokeRequest, ReceiptStatus, RemoteActionTarget,
 };
 
 /// What the dispatch says when it no longer answers a sign-in.

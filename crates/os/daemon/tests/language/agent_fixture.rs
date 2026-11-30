@@ -99,7 +99,7 @@ pub async fn allow(host: &host::Host, asked: &str) {
         .invoke(
             &person,
             host::call(
-                tilo_action_services::workspace_invocations::PROVIDER,
+                tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER,
                 tilo_actions::ActionAddress::new(record, "resolve"),
                 &json!({"resolution": "approve"}),
             ),

@@ -281,7 +281,7 @@ impl tilo_secrets::SecretBackend for VaultSecrets {
         app: &str,
         key: &str,
     ) -> Result<Option<tilo_secrets::Secret>, tilo_secrets::SecretError> {
-        use tilo_actions::remote::{ItemRef, VAULT_FIND, VAULT_RELEASE, vault_target};
+        use tilo_action_services::vault::{ItemRef, VAULT_FIND, VAULT_RELEASE, vault_target};
         #[derive(serde::Deserialize)]
         struct Found {
             reference: Option<ItemRef>,
@@ -316,7 +316,7 @@ impl tilo_secrets::SecretBackend for VaultSecrets {
         value: &[u8],
         _label: &str,
     ) -> Result<(), tilo_secrets::SecretError> {
-        use tilo_actions::remote::{VAULT_KEEP, vault_target};
+        use tilo_action_services::vault::{VAULT_KEEP, vault_target};
         let value = std::str::from_utf8(value).map_err(|_| {
             tilo_secrets::SecretError::Failed("a secret the vault keeps is text".to_owned())
         })?;
@@ -355,7 +355,7 @@ fn asked<T: serde::de::DeserializeOwned>(
 /// # Errors
 /// As [`call`], and an answer that holds no key.
 pub fn device_key(purpose: &str) -> Result<[u8; 32], String> {
-    use tilo_actions::remote::{VAULT_DEVICE_KEY, vault_target};
+    use tilo_action_services::vault::{VAULT_DEVICE_KEY, vault_target};
     const NO_KEY: &str = "Your computer's daemon answered no key";
     let mut argument = Map::new();
     argument.insert("purpose".to_owned(), Value::String(purpose.to_owned()));

@@ -66,7 +66,7 @@ impl Store {
     /// The items of the workspace's vault, in Passwords.
     pub const VAULT: Self = Self {
         app: tilo_app_id::apps::PASSWORDS,
-        kind: tilo_actions::remote::VAULT_KIND,
+        kind: tilo_app_id::passwords::VAULT_KIND,
         service: tilo_workspace_records::vault::PROVIDER,
     };
     /// The workspace's model providers and their keys.
@@ -91,7 +91,7 @@ impl Store {
     pub const EVENTS: Self = Self {
         app: tilo_app_id::apps::SHORTCUTS,
         kind: tilo_action_services::workspace_events::KIND,
-        service: tilo_action_services::workspace_events::PROVIDER,
+        service: tilo_actions::remote::WORKSPACE_EVENTS_PROVIDER,
     };
 
     /// The kinds of the stores whose records `app` is the app of: its vault's items, the mail

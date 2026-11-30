@@ -1334,7 +1334,7 @@ impl ActionProvider for Answers {
             || provider == HOST_ACTIONS_PROVIDER
             || provider == WORK_PROVIDER
             // The calls that wait for a person's yes, read and answered from their records.
-            || provider == tilo_action_services::workspace_invocations::PROVIDER
+            || provider == tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER
             || self.work.providers.serves(provider)
             || self.apps().is_some()
     }
@@ -2069,7 +2069,7 @@ async fn served_invocation_running(
     })?;
     let read = tilo_actions::remote::ResourceReadRequest {
         workspace: workspace.to_owned(),
-        app: tilo_action_services::workspace_invocations::PROVIDER.to_owned(),
+        app: tilo_actions::remote::WORKSPACE_INVOCATIONS_PROVIDER.to_owned(),
         record: signed.statement().invocation.0.to_string(),
         joined: false,
         after: None,
