@@ -13,6 +13,9 @@ use crate::language::host;
 /// The longest a write may take, or a read of a window.
 const WRITE_WITHIN: Duration = Duration::from_secs(3);
 const READ_BOUND: Duration = Duration::from_secs(5);
+/// The longest the read that starts an app with no window takes: the app's own start is that
+/// answer's work, and every read after it is a window's.
+const START_BOUND: Duration = Duration::from_secs(20);
 
 /// The agent opens Sheets, makes a sheet, lists the workspace and its apps, and writes in the
 /// workbook: what it made is read back from the workspace by a key of the person's, as another
@@ -241,17 +244,46 @@ fn an_agent_reads_a_window_calls_the_action_it_names_and_reads_the_change() {
     });
 }
 
+/// An agent reads an app's view where no window of it is open: the workspace runs the app
+/// without a window and answers what a window of it would show. Looking at a workspace needs
+/// nothing opened first, and the app runs from then on, so the read after the first is as fast
+/// as a window's.
+#[test]
+fn an_agent_reads_an_apps_view_with_no_window_open() {
+    host::run_with(&["chat"], |host| async move {
+        let agent = host.agent();
+        // The first read starts the app with no window: it answers once that one shows.
+        let lines = view_within(&agent, "chat", START_BOUND).await;
+        assert!(
+            lines.contains("New channel") && lines.contains("→ so.tilo.chat/"),
+            "the view is Chat's own, read from the app run without a window: {lines}"
+        );
+        let again = view_of(&agent, "chat").await;
+        assert!(again.contains("New channel"), "{again}");
+    });
+}
+
 /// What `agent` reads of Counter's window, as lines, read as fast as the person sees it.
 async fn view(agent: &host::Agent) -> String {
+    view_of(agent, "counter").await
+}
+
+/// What `agent` reads of `path`'s view, as lines, within `bound`.
+async fn view_within(agent: &host::Agent, path: &str, bound: Duration) -> String {
     let asked = Instant::now();
-    let (lines, failed) = said(&agent.tool("tilo_view", &json!({"path": "counter"})).await);
+    let (lines, failed) = said(&agent.tool("tilo_view", &json!({"path": path})).await);
     assert!(!failed, "{lines}");
     assert!(
-        asked.elapsed() < READ_BOUND,
-        "a view read answers as fast as the person sees it: {:?}",
+        asked.elapsed() < bound,
+        "a view read answers within {bound:?}: {:?}",
         asked.elapsed()
     );
     lines
+}
+
+/// What `agent` reads of `path`'s view, as lines, read as fast as the person sees it.
+async fn view_of(agent: &host::Agent, path: &str) -> String {
+    view_within(agent, path, READ_BOUND).await
 }
 
 /// The agent opens Sheets: the view stands on the person's layout, named as the agent's

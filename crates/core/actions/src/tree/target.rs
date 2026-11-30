@@ -151,6 +151,76 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
         if !opens {
             return Err(Unresolved::MayNotOpen { name: app_id });
         }
+        self.start_instance(&app_id, wait).await
+    }
+
+    /// What the app `name` shows its view from, and the app it is: the instance of it that
+    /// shows one, started here with no window where none runs; `None` where what answers for
+    /// it is no instance but a service whose own view is read where it runs (`desktop`). A
+    /// record of the app that a host serves is no window: it holds what a window shows, and
+    /// shows none of it.
+    ///
+    /// # Errors
+    /// The caller may not start it, or it did not start.
+    pub async fn viewing_provider(
+        &self,
+        name: &str,
+        wait: Option<Duration>,
+    ) -> Result<(String, Option<String>), Unresolved> {
+        let (app_id, running, opens) = match self.app_ref(name).await? {
+            AppRef::Running {
+                app_id, provider, ..
+            } => (app_id, Some(provider), true),
+            AppRef::Installed { app_id, opens } => (app_id, None, opens),
+        };
+        // A live connection of the workspace is an instance of the app, which shows its own
+        // view: it is read there, and a path names it by its number.
+        if running
+            .as_deref()
+            .is_some_and(|provider| provider.parse::<u64>().is_ok())
+        {
+            return Ok((app_id, running));
+        }
+        // What answers for the app where no instance does is a record of it, which shows none
+        // of it, or else nothing runs yet: an instance is started with no window and the view
+        // read there.
+        let started_here = match &running {
+            Some(_) => self.serves_a_record(&app_id).await?,
+            None => true,
+        };
+        if !started_here {
+            return Ok((app_id, None));
+        }
+        if !opens {
+            return Err(Unresolved::MayNotOpen { name: app_id });
+        }
+        let provider = self.start_instance(&app_id, wait).await?;
+        Ok((app_id, Some(provider)))
+    }
+
+    /// Whether a record of the app is what answers for it here: a row named after the app that
+    /// carries a record (`so.tilo.chat` with a document), which a host serves. A record holds
+    /// what a window of the app shows, and shows none of it.
+    async fn serves_a_record(&self, app_id: &str) -> Result<bool, Unresolved> {
+        Ok(self.providers().await?.1.iter().any(|(provider, app)| {
+            provider == app_id
+                && app["document_id"]
+                    .as_str()
+                    .is_some_and(|record| !record.is_empty())
+        }))
+    }
+
+    /// The installed app `app_id` started here, with no window: the instance the workspace
+    /// starts answers at. [`Self::started_provider`] is what a call of the app's actions asks
+    /// for; a view is read from [`Self::viewing_provider`], which starts it too.
+    ///
+    /// # Errors
+    /// Nothing was invoked: the workspace refused it, or dropped it.
+    async fn start_instance(
+        &self,
+        app_id: &str,
+        wait: Option<Duration>,
+    ) -> Result<String, Unresolved> {
         // A start still pending is followed under its own id, which answers how it went
         // rather than starting the app again: a workspace starting many apps at once (hundreds
         // of fresh ones on a host, each its first) takes longer than one wait, and the call
@@ -190,7 +260,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             (_, Some(InvocationUpdate::Failed { error, .. }))
             | (ReceiptStatus::Failed { error }, None) => {
                 return Err(Unresolved::NotStarted {
-                    app_id,
+                    app_id: app_id.to_owned(),
                     why: error.message.clone(),
                     code: error.code.clone(),
                 });
@@ -198,14 +268,14 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             (_, Some(InvocationUpdate::Cancelled { .. }))
             | (ReceiptStatus::Cancelled { .. }, None) => {
                 return Err(Unresolved::NotStarted {
-                    app_id,
+                    app_id: app_id.to_owned(),
                     why: "it was cancelled".to_owned(),
                     code: String::new(),
                 });
             }
             _ => {
                 return Err(Unresolved::NotStarted {
-                    app_id,
+                    app_id: app_id.to_owned(),
                     why: "it is still starting; ask again".to_owned(),
                     code: String::new(),
                 });
@@ -230,7 +300,7 @@ impl<P: ActionProvider + Sync + Clone + Send + 'static> Tree<P> {
             })?;
         // The app runs now on `started`: the call after this one invokes it where it is rather
         // than starting it again.
-        self.saw_running(&app_id, &started);
+        self.saw_running(app_id, &started);
         Ok(started)
     }
 

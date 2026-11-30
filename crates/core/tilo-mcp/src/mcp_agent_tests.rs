@@ -13,6 +13,8 @@ use tilo_actions::{
 };
 
 const APP: &str = "so.tilo.notes";
+/// The verb every app's window answers with what it shows, which no package declares.
+const OUTLINE: &str = collab_types::app_actions::OUTLINE;
 const WORKSPACE: &str = "workspace:workspace";
 /// The workspace itself, as the provider above names it.
 const WORKSPACE_ID: &str = "workspace";
@@ -69,6 +71,9 @@ pub(super) struct Notes {
     /// Whether this host's directory publishes another app's root document beside its own, as
     /// an app's directory does when its code uses another package's records.
     foreign_root: Arc<Mutex<bool>>,
+    /// Whether the workspace serves the app's records here, from no instance of it: the rows
+    /// of what they hold, and no window verb of the app's.
+    records: Arc<Mutex<bool>>,
     /// The invocations stopped through their record.
     cancelled: Arc<Mutex<std::collections::HashSet<tilo_actions::InvocationId>>>,
     /// The workspace's invocations record, newest last, as its host keeps it of every call.
@@ -104,6 +109,7 @@ impl Notes {
             at_root: Arc::default(),
             searches: true,
             foreign_root: Arc::default(),
+            records: Arc::default(),
             cancelled: Arc::default(),
             runs: Arc::default(),
             many: 0,
@@ -128,6 +134,13 @@ impl Notes {
     /// directory.
     fn with_foreign_root(self) -> Self {
         *self.foreign_root.lock().unwrap() = true;
+        self
+    }
+
+    /// The same Notes, its records served by the workspace while no instance of it runs: a
+    /// record a host keeps is no window of the app, and shows no view of it.
+    fn records_served(self) -> Self {
+        *self.records.lock().unwrap() = true;
         self
     }
 
@@ -329,7 +342,17 @@ impl Notes {
             }
         };
         let notes = Self::notes();
-        let mut rows = vec![self.row("", NOTEBOOK, "notes.notebook", "Notebook", None, true)];
+        // Every app's window answers what it shows, which is no package's to declare: an
+        // instance of the app publishes it, and a record the workspace serves does not.
+        let notebook = self.row(
+            "",
+            NOTEBOOK,
+            "notes.notebook",
+            "Notebook",
+            (*self.running.lock().unwrap()).then_some((OUTLINE, "Outline", Vec::new(), View)),
+            true,
+        );
+        let mut rows = vec![notebook];
         if *self.foreign_root.lock().unwrap() {
             // Another app's root document, before this app's own documents of the same shape:
             // the workspace's documents stand in every app's directory, in the order the
@@ -517,23 +540,36 @@ impl Notes {
     /// query names, by action, target, name, parent or needle.
     fn answer(&self, query: &CatalogueQuery) -> Pending<Result<CataloguePage, ActionCallError>> {
         let running = *self.running.lock().unwrap();
+        let records = *self.records.lock().unwrap();
         let Some(provider) = query.provider.clone() else {
+            let mut providers: Vec<CatalogueProvider> = running
+                .then(|| CatalogueProvider {
+                    provider: "1".into(),
+                    app_id: APP.into(),
+                    workspace: "workspace".into(),
+                    document_id: String::new(),
+                    browsable: true,
+                })
+                .into_iter()
+                .collect();
+            // The workspace serves a record of the app itself: a window of it shows what the
+            // record holds, and listing the record is no view of it.
+            if !running && records {
+                providers.push(CatalogueProvider {
+                    provider: APP.into(),
+                    app_id: APP.into(),
+                    workspace: "workspace".into(),
+                    document_id: "the-workspaces-notes".into(),
+                    browsable: true,
+                });
+            }
             return Pending::ready(Ok(CataloguePage {
                 revision: "v1".into(),
-                providers: running
-                    .then(|| CatalogueProvider {
-                        provider: "1".into(),
-                        app_id: APP.into(),
-                        workspace: "workspace".into(),
-                        document_id: String::new(),
-                        browsable: true,
-                    })
-                    .into_iter()
-                    .collect(),
+                providers,
                 ..CataloguePage::default()
             }));
         };
-        if provider != WORKSPACE && !running {
+        if provider != WORKSPACE && !running && !(records && provider == APP) {
             return Pending::ready(Err(ActionCallError::UnknownAction));
         }
         let mut rows = self.rows(&provider);
@@ -778,6 +814,7 @@ impl ActionProvider for Notes {
             "slow" => InvocationUpdate::Accepted { invocation: *id },
             // The workspace's start of Notes names the instance it started.
             "start" => succeeded(Some(json!({"peer_id": 1}))),
+            "outline" => succeeded(Some(json!({"outline": "Notebook\n  Todo"}))),
             "rename" if !arguments.contains_key("title") => {
                 failed("invalid_arguments", "argument `title` is required")
             }
@@ -1174,7 +1211,7 @@ tilo_test_env::scenario! {
             .await;
             assert!(!resources.contains('#'), "{resources}");
             let (first, _) = tool(&agent(&host), "tilo_ls", json!({"path":"notes","limit":1})).await;
-            assert!(first.contains("… 4 more: cursor \"1\""), "{first}");
+            assert!(first.contains("… 5 more: cursor \"1\""), "{first}");
             let (rest, _) = tool(
                 &agent(&host),
                 "tilo_ls",
@@ -2048,5 +2085,29 @@ fn a_read_the_turns_rules_keep_off_is_refused_before_its_record_is_read() {
     run(async {
         let (text, failed) = tool(&agent(&notes), "tilo_read", json!({"path": "notes/Todo"})).await;
         assert!(failed && text.starts_with("not_permitted"), "{text}");
+    });
+}
+
+/// An agent reads an app's view where the workspace only serves the app's records and no
+/// instance of it runs: the records are no window, so the app is started without one and the
+/// view read there, at once. Read as the record, its actions name no view of the app, and the
+/// answer would be that nothing shows it.
+#[test]
+fn an_agents_view_of_an_app_its_workspace_serves_starts_it_and_reads_its_view() {
+    let notes = Notes::new(false).records_served();
+    run(async {
+        let asked = std::time::Instant::now();
+        let (text, failed) = tool(&agent(&notes), "tilo_view", json!({"path": "notes"})).await;
+        assert!(!failed, "{text}");
+        assert!(text.contains("Todo"), "the app's own view: {text}");
+        assert!(
+            *notes.running.lock().unwrap(),
+            "the app was started to show its view"
+        );
+        assert!(
+            asked.elapsed() < std::time::Duration::from_secs(5),
+            "a view of an app it starts answers as fast as a read: {:?}",
+            asked.elapsed()
+        );
     });
 }

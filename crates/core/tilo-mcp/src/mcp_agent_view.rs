@@ -57,71 +57,60 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                     .into(),
             );
         }
-        // The app must run to show anything: start it (no window of the person's) when it
-        // does not run.
-        // A path naming a kind (`tasks.issues`) names what an app serves rather than
-        // an app: that one answers wherever what it keeps is served.
-        match self.tree.app_ref(&app_of(&parsed)).await {
-            Ok(AppRef::Running { .. }) => {}
-            Ok(AppRef::Installed { app_id, opens }) => {
-                if !opens {
-                    return Err(tilo_actions::tree::Unresolved::MayNotOpen {
-                        name: app_id.clone(),
-                    }
-                    .to_string()
-                    .into());
-                }
-                self.tree.started_provider(&app_id, None).await?;
-            }
-            Err(why) => {
-                if self.tree.app_of_type(&app_of(&parsed)).await.is_none() {
-                    return Err(why.into());
-                }
-            }
-        }
-        let resolved = match self.resolve(&parsed).await? {
-            (Ok(resolved), _) => resolved,
-            (Err(note), _) => return Ok(Reply::ok(note)),
+        // Where the view is read: an instance of the app, started with no window where none
+        // shows one, so looking at a workspace needs nothing opened first; or the app as it
+        // runs here, where a path names what it serves (a kind) rather than the app.
+        let app = app_of(&parsed);
+        let instance = match self
+            .tree
+            .viewing_provider(&app, Some(std::time::Duration::from_millis(VIEW_WAIT_MS)))
+            .await
+        {
+            Ok((_, instance)) => instance,
+            Err(_) if self.tree.app_of_type(&app).await.is_some() => None,
+            Err(why) => return Err(why.into()),
         };
-        // The item resource the path names, which the app shows when asked: the view is
-        // then of that resource, not of whatever the window happened to show.
-        let anchor = resolved.node.as_ref().map(|node| node.id.clone());
+        // The app `path` names, and the item it names in it: the view is of that item where it
+        // names one. A path naming the app alone shows its window as it stands: listing what it
+        // holds to find no item in it would be the whole cost of a view of the app.
+        let (anchor, shown, done_app) = if below_app(&parsed).is_empty() {
+            (None, app.clone(), None)
+        } else {
+            match self.resolve(&parsed).await? {
+                (Ok(resolved), _) => (
+                    resolved.node.as_ref().map(|node| node.id.clone()),
+                    resolved.path,
+                    Some(resolved.app_id),
+                ),
+                (Err(note), _) => return Ok(Reply::ok(note)),
+            }
+        };
         let mut arguments = collab_types::app_actions::AppOutline::outline_arguments(
             anchor.as_deref(),
             args.picture.then_some(true),
             args.scale,
         );
-        let path = format!("{}#{OUTLINE}", app_of(&parsed));
         // The whole read's bound, app start included: a view still loading past it is
         // answered with what it has.
         let settle_by = tokio::time::Instant::now()
             .checked_add(std::time::Duration::from_millis(VIEW_SETTLE_MS));
         let mut refused_anchor: Option<String> = None;
-        let mut value =
-            match Box::pin(self.do_one_value(&path, arguments.clone(), None, Some(VIEW_WAIT_MS)))
-                .await
-            {
-                Ok(value) => answer_value(value),
-                // No window of the app answers on this connection (a server shows none): nothing
-                // has a view to read, and the calls that reach what the path names are said.
-                Err(why) if shows_no_window(&why) => return Err(no_view(&args.path).into()),
-                // An app that cannot show the item (a conversation it no longer holds, an item
-                // that is gone) still has a window: read that, and say which view the lines are.
-                Err(why) if anchor.is_some() => {
-                    refused_anchor = Some(why.to_string());
-                    arguments.remove(OUTLINE_ANCHOR);
-                    answer_value(
-                        Box::pin(self.do_one_value(
-                            &path,
-                            arguments.clone(),
-                            None,
-                            Some(VIEW_WAIT_MS),
-                        ))
-                        .await?,
-                    )
-                }
-                Err(why) => return Err(why),
-            };
+        let mut value = match self.view_read(&app, instance.as_deref(), &arguments).await {
+            Ok(value) => value,
+            // Nothing shows the app's view, even an instance of it started here: nothing has a
+            // view to read, and the calls that reach what the path names are said.
+            Err(why) if shows_no_window(&why) => return Err(no_view(&args.path).into()),
+            // An app that cannot show the item (a conversation it no longer holds, an item
+            // that is gone) still has a window: read that, and say which view the lines are.
+            Err(why) if anchor.is_some() => {
+                refused_anchor = Some(why.to_string());
+                arguments.remove(OUTLINE_ANCHOR);
+                self.view_read(&app, instance.as_deref(), &arguments)
+                    .await?
+            }
+            Err(why) => return Err(why),
+        };
+        let path = outline_path(&app, instance.as_deref());
         // An app that ran the read and refused what it was shown is in the
         // same place as one that could not start on it: its window is the view
         // it does show, and the refusal says how it read the address.
@@ -130,10 +119,9 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 refused_anchor = Some(outcome(&value).text.trim().to_owned());
             }
             arguments.remove(OUTLINE_ANCHOR);
-            value = answer_value(
-                Box::pin(self.do_one_value(&path, arguments.clone(), None, Some(VIEW_WAIT_MS)))
-                    .await?,
-            );
+            value = self
+                .view_read(&app, instance.as_deref(), &arguments)
+                .await?;
         }
         if !shows_a_view(&value) {
             return Ok(outcome(&value));
@@ -146,13 +134,37 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
                 .settled_view(&path, &mut arguments, value, settle_by, args.picture)
                 .await;
         }
+        // The app the view is of, as the read found it: the name the caller wrote is what the
+        // paths took, and this is what it names.
+        let app_id = match done_app {
+            Some(app_id) => app_id,
+            None => self
+                .tree
+                .app_ref(&app)
+                .await
+                .map_or_else(|_| app.clone(), |found| found.app_id().to_owned()),
+        };
         Ok(Self::view_answer(
-            &resolved,
+            (shown.as_str(), app_id.as_str()),
             refused_anchor.as_deref(),
             args.picture,
             value,
             structured,
         ))
+    }
+
+    /// `app`'s `outline`, read at `instance` where the path names one (`chat@4711`): its
+    /// value, or why no view answered.
+    async fn view_read(
+        &self,
+        app: &str,
+        instance: Option<&str>,
+        arguments: &serde_json::Map<String, Value>,
+    ) -> Result<Value, Failure> {
+        let path = outline_path(app, instance);
+        Box::pin(self.do_one_value(&path, arguments.clone(), None, Some(VIEW_WAIT_MS)))
+            .await
+            .map(answer_value)
     }
 
     /// A view still loading what it shows, read again until it settles: `value` replaced by
@@ -207,10 +219,10 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         value
     }
 
-    /// The answer for a view read: `value`'s lines as text, its picture as image content
-    /// (or the address of it), and, for a program, the same as a typed answer.
+    /// The answer for a view read of `(path, app)`: `value`'s lines as text, its picture as
+    /// image content (or the address of it), and, for a program, the same as a typed answer.
     fn view_answer(
-        resolved: &Resolved,
+        (path, app): (&str, &str),
         refused_anchor: Option<&str>,
         wanted_picture: bool,
         mut value: Value,
@@ -233,8 +245,7 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
         if let Some(why) = refused_anchor {
             let _ = writeln!(
                 text,
-                "the app could not show {} ({why}); this is its window:",
-                resolved.path
+                "the app could not show {path} ({why}); this is its window:"
             );
         }
         text.push_str(lines.trim_end());
@@ -271,8 +282,8 @@ impl<H: ActionProvider + Send + Sync + 'static> McpServer<H> {
             let mut answer = json!({
                 "status": "ok",
                 "text": lines,
-                "path": resolved.path,
-                "app": resolved.app_id,
+                "path": path,
+                "app": app,
                 "shown": if refused_anchor.is_some() { "window" } else { "resource" },
                 "nodes": output.get("nodes"),
                 "omitted": output.get("omitted"),
@@ -330,6 +341,15 @@ fn still_loading(value: &Value) -> bool {
 /// on this connection.
 fn shows_no_window(why: &Failure) -> bool {
     why.message.contains(" has no action")
+}
+
+/// The path `app`'s view is read at: its window as it runs, or the instance `instance` names
+/// (`chat@4711`) where one is, so what another instance publishes is not read for it.
+fn outline_path(app: &str, instance: Option<&str>) -> String {
+    match instance {
+        Some(instance) => format!("{app}@{instance}#{OUTLINE}"),
+        None => format!("{app}#{OUTLINE}"),
+    }
 }
 
 /// What a caller is told where no window shows `path`: the calls that reach it all the same.
