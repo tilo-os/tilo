@@ -17,7 +17,7 @@ mod workspace_nodes;
 
 pub use agent_sessions::{
     AGENT_SESSION_PREFIX, AgentRoster, AgentSessions, AgentStep, GoingSession, ListedAgent,
-    is_agent_session, session_answer_id, session_answer_scope,
+    is_agent_session,
 };
 pub use own_device::{OwnDeviceActions, OwnDeviceOutcome};
 pub use resource_requests::{

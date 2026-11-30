@@ -519,12 +519,6 @@ impl SharedPermissions {
     pub fn ptr_eq(&self, other: &Self) -> bool {
         std::rc::Rc::ptr_eq(&self.0, &other.0)
     }
-
-    /// A handle that does not keep the verdicts shared.
-    #[must_use]
-    pub fn downgrade(&self) -> WeakPermissions {
-        WeakPermissions(std::rc::Rc::downgrade(&self.0))
-    }
 }
 
 impl From<Verdicts> for SharedPermissions {
@@ -538,24 +532,6 @@ impl std::fmt::Debug for SharedPermissions {
         f.debug_tuple("SharedPermissions")
             .field(&*self.0.borrow())
             .finish()
-    }
-}
-
-/// [`SharedPermissions`] held without keeping them shared.
-#[derive(Clone)]
-pub struct WeakPermissions(std::rc::Weak<std::cell::RefCell<Verdicts>>);
-
-impl WeakPermissions {
-    /// The verdicts, while anyone still shares them.
-    #[must_use]
-    pub fn upgrade(&self) -> Option<SharedPermissions> {
-        self.0.upgrade().map(SharedPermissions)
-    }
-
-    /// Whether anyone still shares the verdicts.
-    #[must_use]
-    pub fn is_shared(&self) -> bool {
-        self.0.strong_count() > 0
     }
 }
 

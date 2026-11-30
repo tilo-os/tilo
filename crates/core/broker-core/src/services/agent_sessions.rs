@@ -16,38 +16,6 @@ pub fn is_agent_session(id: &str) -> bool {
     })
 }
 
-/// The scope a session's question asks its person's answer under: the exact action where the step
-/// shows something for good, the whole kind where it does not.
-#[must_use]
-pub fn session_answer_scope(
-    app: &str,
-    (kind, action): (&str, &str),
-    consequential: bool,
-) -> tilo_action_policy::agent_answers::AnswerScope {
-    if consequential {
-        tilo_action_policy::agent_answers::AnswerScope::action(app, kind, action)
-    } else {
-        tilo_action_policy::agent_answers::AnswerScope::kind(app, kind)
-    }
-}
-
-/// The id of the grant keeping the person's answer for actions of `kind` at `scope` in `session`:
-/// one per question, so answering it again replaces it.
-#[must_use]
-pub fn session_answer_id(
-    session: &str,
-    (scope, kind): (
-        &tilo_action_policy::agent_answers::AnswerScope,
-        tilo_action_types::ActionKind,
-    ),
-) -> String {
-    format!(
-        "{}{session}:{}:{kind}",
-        tilo_action_policy::SESSION_ANSWER_PREFIX,
-        scope.key()
-    )
-}
-
 /// One agent member as the workspace's record of its agents names it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListedAgent {

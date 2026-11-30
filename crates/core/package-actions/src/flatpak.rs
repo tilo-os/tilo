@@ -230,25 +230,6 @@ impl Flatpak {
             .map(drop)
     }
 
-    /// Install `app`'s `branch` from `remote` into the system installation.
-    ///
-    /// # Errors
-    /// Flatpak refused or failed the install.
-    pub fn install_from(&self, remote: &str, app: &str, branch: &str) -> Result<(), String> {
-        require_selector(remote)?;
-        require_selector(app)?;
-        require_selector(branch)?;
-        self.run(&[
-            "install",
-            "--system",
-            "--noninteractive",
-            "--",
-            remote,
-            &format!("{app}//{branch}"),
-        ])
-        .map(drop)
-    }
-
     /// Remove `app` from the system installation, then the runtimes no app there uses any more.
     ///
     /// # Errors
