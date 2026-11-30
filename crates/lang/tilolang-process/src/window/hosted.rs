@@ -720,6 +720,9 @@ pub struct HostedWindow {
     /// The window's one save status, the framework's: this page's saves are reported into it, so
     /// the bar says one save — the app's — and the framework's record adds to the same one.
     saves: Option<ui::framework::Saves>,
+    /// The instance sent something no frame placed yet: the frame that puts it on screen is
+    /// still owed, so a host waiting for the window to come to rest draws it.
+    received: std::cell::Cell<bool>,
 }
 
 impl HostedWindow {
@@ -740,6 +743,7 @@ impl HostedWindow {
             in_process: None,
             visitor: ui::window_link::requested_visitor(),
             saves: None,
+            received: std::cell::Cell::new(false),
         };
         window.connect();
         window
@@ -821,6 +825,7 @@ impl HostedWindow {
             in_process: None,
             visitor: ui::window_link::requested_visitor(),
             saves: None,
+            received: std::cell::Cell::new(false),
         }
     }
 
@@ -1481,7 +1486,9 @@ impl ui::widget::Decorator for HostedWindow {
 
     fn sync(&mut self, state: &AppModel, path: &ModelPath) {
         if let Some(connected) = &mut self.connected {
-            Self::receive(connected, &self.activation);
+            if Self::receive(connected, &self.activation) {
+                self.received.set(true);
+            }
             // What the window answered the instance as it took what arrived — keys typed after
             // a press it just heard ran — goes at once, not on a frame that may not come.
             connected.view.flush();
@@ -1516,6 +1523,9 @@ impl ui::widget::Decorator for HostedWindow {
             }
             None => false,
         };
+        if received {
+            self.received.set(true);
+        }
         if self.opening.composed_epoch_us.is_none()
             && self
                 .connected
@@ -1603,10 +1613,24 @@ impl ui::widget::Decorator for HostedWindow {
     }
 
     fn has_pending_visual_work(&self) -> bool {
-        self.in_process
-            .as_ref()
-            .is_some_and(|running| running.host.owes_work())
+        self.received.get()
+            || self
+                .in_process
+                .as_ref()
+                .is_some_and(|running| running.host.owes_work())
             || self.content().has_pending_visual_work()
+    }
+
+    /// The frame placed what the instance last sent: the window asks for no frame of its own
+    /// again until more arrives.
+    fn apply_layout(
+        &mut self,
+        taffy: &ui::taffy::TaffyTree<()>,
+        node: ui::taffy::NodeId,
+        origin: ui::kurbo::Point,
+    ) {
+        self.received.set(false);
+        self.content_mut().apply_layout(taffy, node, origin);
     }
 
     fn next_wake_deadline(&self) -> Option<tilo_process_services::time::Instant> {
@@ -1745,6 +1769,41 @@ mod watching_tests {
         assert!(
             !ui::widget::AwaitsContent::awaits_content(&window),
             "the window waits for no view once its instance is gone"
+        );
+    }
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use tilo_render_protocol::patch::{self, Level, ToUi};
+
+    use super::HostedWindow;
+
+    /// A view the instance sent is a frame the window owes until one places it: a host that draws
+    /// while the window has work pending draws the change, not the view from before it.
+    #[test]
+    fn a_view_the_instance_sent_is_a_frame_owed_until_one_places_it() {
+        let (app, window) = crate::patch_pair().expect("a patch pair");
+        let mut window = HostedWindow::over(window);
+        let batch = patch::encode_batch(&[ToUi::Open {
+            level: Level::Root,
+            target: patch::ResourceRef {
+                id: "root".to_owned(),
+                ty: "test.Board".to_owned(),
+            },
+            tree: patch::Node::empty("ui.Text", "text"),
+            front: None,
+            capture_protected: false,
+        }])
+        .expect("encodes");
+        let (mut instance, _watched) = crate::patch_transport(app).expect("a transport");
+        instance.send(batch).expect("sends");
+        // The window's pass takes in what the instance sent; no frame placed it yet.
+        let model = automerge::AutoCommit::new();
+        ui::widget::Widget::sync(&mut window, &model, &automerge::ROOT);
+        assert!(
+            ui::widget::Widget::has_pending_visual_work(&window),
+            "the window owes the frame that places what its instance sent"
         );
     }
 }
