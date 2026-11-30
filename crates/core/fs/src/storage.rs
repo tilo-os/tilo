@@ -14,7 +14,7 @@ use tilo_fs_client::storage::{
 };
 
 use crate::availability::{
-    AvailabilityRegistry, DocumentAvailability, EntryKind, pinned_in_snapshot,
+    AvailabilityRegistry, DocumentAvailability, EntryKind, SnapshotPinIndex,
 };
 use crate::clock::unix_now_ms;
 use crate::eviction::{EvictionCoordinator, EvictionPlan, EvictionQueue, EvictionRequestId};
@@ -195,7 +195,8 @@ impl StorageAuthority {
         &self,
         file: LogicalFile,
         dirty: &HashSet<u64>,
-        records: &[DocumentAvailability],
+        by_id: &HashMap<fs_protocol::FileDocumentId, &DocumentAvailability>,
+        pin_index: &mut SnapshotPinIndex<'_>,
         plans: &HashMap<fs_protocol::FileDocumentId, Option<EvictionPlan>>,
     ) -> FileBlobs {
         let LogicalFile {
@@ -208,10 +209,8 @@ impl StorageAuthority {
             mtime,
         } = file;
         let is_dirty = dirty.contains(&inode);
-        let record = records
-            .iter()
-            .find(|record| record.document_id == document_id);
-        let is_pinned = pinned_in_snapshot(records, document_id);
+        let record = by_id.get(&document_id).copied();
+        let is_pinned = pin_index.is_pinned(document_id);
         let Some(hash) = hash else {
             return FileBlobs {
                 state: SyncedFileState {
@@ -272,11 +271,17 @@ impl StorageAuthority {
         let online = self.hydrator.has_source();
         let dirty = self.dirty_inodes();
         let records = self.records();
+        let by_id: HashMap<fs_protocol::FileDocumentId, &DocumentAvailability> = records
+            .iter()
+            .map(|record| (record.document_id, record))
+            .collect();
+        let mut pin_index = SnapshotPinIndex::new(&records);
         // One captured registry generation and one superset history catalog serve
         // every row. Only rows that can plausibly be allowed enter the expensive
         // exact payload catalog; the coordinator still adds every resident, pinned
         // and retained root needed to prove shared-chunk safety.
-        let target_ids = snapshot_candidate_ids(&logical, &dirty, &records, unix_now_ms());
+        let target_ids =
+            snapshot_candidate_ids(&logical, &dirty, &by_id, &mut pin_index, unix_now_ms());
         let plans = match self.coordinator() {
             Ok(coordinator) => coordinator
                 .batch_safe_plans(&target_ids)
@@ -287,7 +292,10 @@ impl StorageAuthority {
 
         let mut details = Vec::with_capacity(logical.len());
         for file in logical {
-            details.push(self.file_blobs(file, &dirty, &records, &plans).await);
+            details.push(
+                self.file_blobs(file, &dirty, &by_id, &mut pin_index, &plans)
+                    .await,
+            );
         }
 
         let files = details.into_iter().map(|f| f.state).collect::<Vec<_>>();
@@ -778,7 +786,8 @@ fn drop_cached(files: &crate::store::area::FileArea, keys: &[[u8; 32]]) -> Resul
 fn snapshot_candidate_ids(
     logical: &[LogicalFile],
     dirty: &HashSet<u64>,
-    records: &[DocumentAvailability],
+    by_id: &HashMap<fs_protocol::FileDocumentId, &DocumentAvailability>,
+    pin_index: &mut SnapshotPinIndex<'_>,
     now: u64,
 ) -> Vec<fs_protocol::FileDocumentId> {
     logical
@@ -786,14 +795,11 @@ fn snapshot_candidate_ids(
         .filter(|file| {
             file.hash.is_some()
                 && !dirty.contains(&file.inode)
-                && records
-                    .iter()
-                    .find(|record| record.document_id == file.document_id)
-                    .is_some_and(|record| {
-                        !record.transfer.phase.is_active()
-                            && !pinned_in_snapshot(records, file.document_id)
-                            && has_fresh_signed_ack_at(record, now)
-                    })
+                && by_id.get(&file.document_id).copied().is_some_and(|record| {
+                    !record.transfer.phase.is_active()
+                        && !pin_index.is_pinned(file.document_id)
+                        && has_fresh_signed_ack_at(record, now)
+                })
         })
         .map(|file| file.document_id)
         .collect()
@@ -1087,7 +1093,7 @@ mod tests {
                 let missing_parent = fs_protocol::FileDocumentId::new();
                 let mut row = DocumentAvailability::new(record, crate::availability::EntryKind::File);
                 row.parent = Some(missing_parent);
-                assert!(pinned_in_snapshot(&[row], record));
+                assert!(crate::availability::pinned_in_snapshot(&[row], record));
             }
             {
                 let document_id = fs_protocol::FileDocumentId::new();
@@ -1105,7 +1111,10 @@ mod tests {
                 let mut record =
                     DocumentAvailability::new(document_id, crate::availability::EntryKind::File);
                 record.current_hash = Some(crate::availability::test_hash());
-                assert!(snapshot_candidate_ids(&logical, &dirty, &[record], unix_now_ms()).is_empty());
+                let records = [record];
+                let by_id: HashMap<_, _> = records.iter().map(|r| (r.document_id, r)).collect();
+                let mut pin_index = SnapshotPinIndex::new(&records);
+                assert!(snapshot_candidate_ids(&logical, &dirty, &by_id, &mut pin_index, unix_now_ms()).is_empty());
             }
         }
 

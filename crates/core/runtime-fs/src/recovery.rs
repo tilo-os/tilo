@@ -7,7 +7,7 @@ use cap_std::fs::Dir;
 use serde::{Deserialize, Serialize};
 use std::os::unix::ffi::OsStringExt;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     ffi::OsString,
     io::Read,
     sync::{Arc, Mutex},
@@ -127,11 +127,39 @@ struct Receipt {
     checkpoints: Vec<String>,
     acknowledged: bool,
 }
+const fn accounted_bytes(receipt: &Receipt, encoded_len: usize) -> usize {
+    if matches!(receipt.state, OperationState::Running) {
+        MAX_REPORT_BYTES
+    } else {
+        encoded_len
+    }
+}
+
 #[derive(Default)]
 struct Store {
     receipts: BTreeMap<uuid::Uuid, Receipt>,
+    receipt_bytes: HashMap<uuid::Uuid, usize>,
+    aggregate_bytes: usize,
     poisoned: bool,
     capture_claims: std::collections::HashSet<uuid::Uuid>,
+}
+
+impl Store {
+    fn projected_aggregate(&self, id: uuid::Uuid, next_bytes: usize) -> Result<usize, FsError> {
+        let prev = self.receipt_bytes.get(&id).copied().unwrap_or(0);
+        self.aggregate_bytes
+            .checked_sub(prev)
+            .ok_or(FsError::StoreUnavailable)?
+            .checked_add(next_bytes)
+            .ok_or(FsError::LimitExceeded)
+    }
+
+    fn put_receipt(&mut self, receipt: Receipt, next_bytes: usize, aggregate: usize) {
+        let id = receipt.id;
+        self.receipts.insert(id, receipt);
+        self.receipt_bytes.insert(id, next_bytes);
+        self.aggregate_bytes = aggregate;
+    }
 }
 
 /// The trusted host retains this owner. Opening takes an already-authorized
@@ -234,6 +262,7 @@ impl OperationOwner {
             .map_err(|e| io_error(e.into()))?;
         let mut store = Store::default();
         let mut aggregate = 0_usize;
+        let mut to_write = BTreeMap::new();
         for entry in directory.entries().map_err(io_error)? {
             let entry = entry.map_err(io_error)?;
             let native = entry.file_name();
@@ -277,7 +306,12 @@ impl OperationOwner {
                 return Err(FsError::StoreUnavailable);
             }
             mark_interrupted(&mut receipt)?;
-            store.receipts.insert(receipt.id, receipt);
+            let encoded = postcard::to_stdvec(&receipt).map_err(|_| FsError::StoreUnavailable)?;
+            let accounted = accounted_bytes(&receipt, encoded.len());
+            let id = receipt.id;
+            let agg = store.projected_aggregate(id, accounted)?;
+            store.put_receipt(receipt, accounted, agg);
+            to_write.insert(id, encoded);
         }
         let result = Arc::new(Self {
             storage,
@@ -290,8 +324,8 @@ impl OperationOwner {
             #[cfg(test)]
             submissions: std::sync::atomic::AtomicUsize::new(0),
         });
-        for receipt in lock(&result.state)?.receipts.values() {
-            result.write(receipt)?;
+        for (id, encoded) in &to_write {
+            result.write_encoded(*id, encoded)?;
         }
         Ok(result)
     }
@@ -329,9 +363,9 @@ impl OperationOwner {
             .values()
             .cloned()
             .collect::<Vec<_>>();
-        for record in records {
-            let mut adopted = record.clone();
-            for step in &mut adopted.steps {
+        for mut record in records {
+            let mut changed = false;
+            for step in &mut record.steps {
                 // A byte fingerprint belongs to its recorded source observation;
                 // adoption must never attach it to an unrelated root or inode.
                 if let Some(fingerprint) = &step.fingerprint {
@@ -354,30 +388,38 @@ impl OperationOwner {
                         return Err(FsError::Denied);
                     };
                     let previous_device = locator.root.device;
-                    locator.root = current;
+                    if locator.root != current {
+                        locator.root = current;
+                        changed = true;
+                    }
                     if let Some(identity) = &mut locator.identity {
                         if identity.device != previous_device {
                             return Err(FsError::Denied);
                         }
-                        identity.device = current.device;
+                        if identity.device != current.device {
+                            identity.device = current.device;
+                            changed = true;
+                        }
                     }
                 }
                 if let Some(fingerprint) = &mut step.fingerprint {
-                    fingerprint.identity = step
+                    let source_identity = step
                         .source
                         .as_ref()
                         .and_then(|source| source.identity)
                         .ok_or(FsError::Denied)?;
+                    if fingerprint.identity != source_identity {
+                        fingerprint.identity = source_identity;
+                        changed = true;
+                    }
                 }
             }
-            if postcard::to_stdvec(&adopted).map_err(|_| FsError::StoreUnavailable)?
-                != postcard::to_stdvec(&record).map_err(|_| FsError::StoreUnavailable)?
-            {
+            if changed {
                 this.update(
                     &OperationId(record.id),
                     "OriginalSourceAdopted",
                     |receipt| {
-                        receipt.steps = adopted.steps;
+                        receipt.steps = record.steps;
                         Ok(())
                     },
                 )?;
@@ -386,16 +428,21 @@ impl OperationOwner {
         session.check_directory(root)?;
         Ok(this)
     }
+    #[cfg(test)]
     fn write(&self, receipt: &Receipt) -> Result<(), FsError> {
         let bytes = postcard::to_stdvec(receipt).map_err(|_| FsError::StoreUnavailable)?;
+        self.write_encoded(receipt.id, &bytes)
+    }
+
+    fn write_encoded(&self, id: uuid::Uuid, bytes: &[u8]) -> Result<(), FsError> {
         if bytes.len() > self.report_byte_limit() {
             return Err(FsError::LimitExceeded);
         }
-        let final_name = format!("{}.receipt", receipt.id);
+        let final_name = format!("{id}.receipt");
         self.storage
             .publish(
                 std::ffi::OsStr::new(&final_name),
-                &bytes,
+                bytes,
                 tilo_files::native::atomic::PublishMode::Replace,
                 tilo_files::native::atomic::Privacy::OwnerOnly,
             )
@@ -405,13 +452,11 @@ impl OperationOwner {
     fn reserve_terminal_metadata(
         &self,
         receipt: &Receipt,
+        bytes: usize,
         checkpoint: &str,
     ) -> Result<(), FsError> {
         // A terminal item has one receipt ID, a bounded code and a 64-byte
         // diagnostic. Reserve all remaining outcomes before permitting effects.
-        let bytes = postcard::to_stdvec(receipt)
-            .map_err(|_| FsError::StoreUnavailable)?
-            .len();
         let remaining = receipt.item_count.saturating_sub(receipt.items.len());
         let reserve = remaining
             .checked_mul(160)
@@ -458,22 +503,10 @@ impl OperationOwner {
         {
             receipt.checkpoints.push(checkpoint.into());
         }
-        self.reserve_terminal_metadata(&receipt, checkpoint)?;
-        let aggregate = store.receipts.values().try_fold(0_usize, |sum, stored| {
-            let stored = if stored.id == receipt.id {
-                &receipt
-            } else {
-                stored
-            };
-            let bytes = if stored.state == OperationState::Running {
-                MAX_REPORT_BYTES
-            } else {
-                postcard::to_stdvec(stored)
-                    .map_err(|_| FsError::StoreUnavailable)?
-                    .len()
-            };
-            sum.checked_add(bytes).ok_or(FsError::LimitExceeded)
-        })?;
+        let encoded = postcard::to_stdvec(&receipt).map_err(|_| FsError::StoreUnavailable)?;
+        self.reserve_terminal_metadata(&receipt, encoded.len(), checkpoint)?;
+        let next_bytes = accounted_bytes(&receipt, encoded.len());
+        let aggregate = store.projected_aggregate(id.0, next_bytes)?;
         if aggregate > MAX_METADATA_BYTES {
             return Err(FsError::LimitExceeded);
         }
@@ -487,18 +520,18 @@ impl OperationOwner {
         let written = match publication_failure {
             Some((phase, fault)) if phase == checkpoint => {
                 tilo_files::native::atomic::test_support::with_failure(fault, || {
-                    self.write(&receipt)
+                    self.write_encoded(id.0, &encoded)
                 })
             }
-            _ => self.write(&receipt),
+            _ => self.write_encoded(id.0, &encoded),
         };
         #[cfg(not(test))]
-        let written = self.write(&receipt);
+        let written = self.write_encoded(id.0, &encoded);
         if let Err(error) = written {
             store.poisoned = true;
             return Err(error);
         }
-        store.receipts.insert(id.0, receipt);
+        store.put_receipt(receipt, next_bytes, aggregate);
         drop(store);
         Ok(())
     }
@@ -510,20 +543,10 @@ impl OperationOwner {
         let limit = MAX_REPORTS;
         #[cfg(test)]
         let limit = lock(&self.hooks)?.report_limit.unwrap_or(limit);
-        let reserved = store.receipts.values().try_fold(0_usize, |sum, r| {
-            let size = if r.state == OperationState::Running {
-                MAX_REPORT_BYTES
-            } else {
-                postcard::to_stdvec(r)
-                    .map_err(|_| FsError::StoreUnavailable)?
-                    .len()
-            };
-            sum.checked_add(size).ok_or(FsError::LimitExceeded)
-        })?;
         if store.receipts.len() >= limit {
             return Err(FsError::Busy);
         }
-        if reserved > MAX_METADATA_BYTES - MAX_REPORT_BYTES {
+        if store.aggregate_bytes > MAX_METADATA_BYTES.saturating_sub(MAX_REPORT_BYTES) {
             return Err(FsError::LimitExceeded);
         }
         #[cfg(test)]
@@ -544,15 +567,18 @@ impl OperationOwner {
             checkpoints: vec!["Admitted".into()],
             acknowledged: false,
         };
-        self.reserve_terminal_metadata(&receipt, "Admitted")?;
-        if let Err(error) = self.write(&receipt) {
+        let encoded = postcard::to_stdvec(&receipt).map_err(|_| FsError::StoreUnavailable)?;
+        self.reserve_terminal_metadata(&receipt, encoded.len(), "Admitted")?;
+        let next_bytes = accounted_bytes(&receipt, encoded.len());
+        let aggregate = store.projected_aggregate(id, next_bytes)?;
+        if let Err(error) = self.write_encoded(id, &encoded) {
             if matches!(&error, FsError::Publication(publication) if publication.state() != tilo_files::native::atomic::PublicationState::NotPublished)
             {
                 store.poisoned = true;
             }
             return Err(error);
         }
-        store.receipts.insert(id, receipt);
+        store.put_receipt(receipt, next_bytes, aggregate);
         drop(store);
         Ok(OperationId(id))
     }
@@ -1318,5 +1344,21 @@ mod receipt_tests {
                 0x00ab_cdef
             );
         }
+    }
+
+    #[test]
+    fn incremental_aggregate_bytes_matches_rescan() {
+        let root = private_root();
+        let owner = open(&root);
+        let id = owner.admit(uuid::Uuid::from_u128(1), 0).unwrap();
+        owner.finish(&id).unwrap();
+        owner.acknowledge_report(&id).unwrap();
+        let store = owner.state.lock().unwrap();
+        let expected: usize = store
+            .receipts
+            .values()
+            .map(|r| accounted_bytes(r, postcard::to_stdvec(r).unwrap().len()))
+            .sum();
+        assert_eq!(store.aggregate_bytes, expected);
     }
 }

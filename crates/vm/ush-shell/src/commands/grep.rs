@@ -262,7 +262,7 @@ pub fn grep(ctx: &Ctx<'_>, args: &[String]) -> i32 {
         let first = operands.remove(0);
         first.split('\n').map(String::from).collect()
     };
-    let regex = match build(&patterns, syntax, fold, whole_line) {
+    let regex = match build(&patterns, syntax, fold, whole_line, o.word) {
         Ok(r) => r,
         Err(message) => {
             ctx.error(message);
@@ -329,8 +329,18 @@ pub fn grep(ctx: &Ctx<'_>, args: &[String]) -> i32 {
     }
 }
 
+const NON_WORD_CLASS: &str = r"[\x00-\x2F\x3A-\x40\x5B-\x5E\x60\x7B-\x7F]";
+
+struct WordGuard {
+    necessary: Option<Regex>,
+    anchored_end: Option<Regex>,
+    has_start_anchor: bool,
+    has_end_anchor: bool,
+}
+
 struct Matcher {
     regex: Option<Regex>,
+    word: Option<WordGuard>,
 }
 
 fn build(
@@ -338,9 +348,13 @@ fn build(
     syntax: Syntax,
     fold: bool,
     whole_line: bool,
+    whole_word: bool,
 ) -> Result<Matcher, String> {
     if patterns.is_empty() {
-        return Ok(Matcher { regex: None });
+        return Ok(Matcher {
+            regex: None,
+            word: None,
+        });
     }
     let mut parts = Vec::with_capacity(patterns.len());
     for p in patterns {
@@ -358,13 +372,109 @@ fn build(
     let source = if whole_line {
         format!("^(?:{joined})$")
     } else {
-        joined
+        joined.clone()
     };
-    RegexBuilder::new(&source)
+    let regex = RegexBuilder::new(&source)
         .case_insensitive(fold)
         .build()
-        .map(|regex| Matcher { regex: Some(regex) })
-        .map_err(|e| format!("invalid pattern: {e}"))
+        .map_err(|e| format!("invalid pattern: {e}"))?;
+    let word = (whole_word && !whole_line).then(|| {
+        let (relaxed, has_start_anchor, has_end_anchor) = relax_word_pattern(&joined);
+        let mk = |src: String| RegexBuilder::new(&src).case_insensitive(fold).build().ok();
+        let anchored = if has_end_anchor { &relaxed } else { &joined };
+        WordGuard {
+            necessary: mk(format!(
+                "(?-iu:^|{NON_WORD_CLASS})(?:{relaxed})(?-iu:$|{NON_WORD_CLASS})"
+            )),
+            anchored_end: mk(format!("\\A(?:{anchored})(?-iu:{NON_WORD_CLASS})")),
+            has_start_anchor,
+            has_end_anchor,
+        }
+    });
+    Ok(Matcher {
+        regex: Some(regex),
+        word,
+    })
+}
+
+fn skip_bracket_class(bytes: &[u8], open: usize) -> usize {
+    let next = open.saturating_add(1);
+    let (mut i, mut first) = (
+        next.saturating_add(usize::from(bytes.get(next) == Some(&b'^'))),
+        true,
+    );
+    while let Some(&b) = bytes.get(i) {
+        if b == b'\\' {
+            (first, i) = (false, i.saturating_add(2));
+        } else if b == b'[' && bytes.get(i.saturating_add(1)) == Some(&b':') {
+            i = (i.saturating_add(2)..bytes.len())
+                .find(|&j| bytes.get(j..j.saturating_add(2)) == Some(b":]"))
+                .map_or(bytes.len(), |j| j.saturating_add(2));
+            first = false;
+        } else if b == b']' && !first {
+            return i.saturating_add(1);
+        } else {
+            (first, i) = (false, i.saturating_add(1));
+        }
+    }
+    bytes.len()
+}
+
+fn relax_word_pattern(pattern: &str) -> (String, bool, bool) {
+    let bytes = pattern.as_bytes();
+    let (mut out, mut start, mut end_anchor, mut i) =
+        (Vec::with_capacity(bytes.len()), false, false, 0_usize);
+    while let Some(&b) = bytes.get(i) {
+        match b {
+            b'\\' => match bytes.get(i.saturating_add(1)).copied() {
+                Some(esc @ (b'z' | b'B' | b'b')) => {
+                    end_anchor |= esc == b'z';
+                    out.extend_from_slice(b"(?:)");
+                    i = i.saturating_add(2);
+                    if esc == b'b' && bytes.get(i) == Some(&b'{') {
+                        end_anchor = true;
+                        i = bytes
+                            .get(i..)
+                            .and_then(|s| s.iter().position(|&c| c == b'}'))
+                            .map_or(bytes.len(), |p| i.saturating_add(p).saturating_add(1));
+                    }
+                }
+                Some(esc) => {
+                    start |= esc == b'A';
+                    out.extend_from_slice(&[b'\\', esc]);
+                    i = i.saturating_add(2);
+                }
+                None => {
+                    out.push(b'\\');
+                    i = i.saturating_add(1);
+                }
+            },
+            b'[' => {
+                let end = skip_bracket_class(bytes, i);
+                out.extend_from_slice(bytes.get(i..end).unwrap_or_default());
+                i = end;
+            }
+            b'^' => {
+                start = true;
+                out.push(b'^');
+                i = i.saturating_add(1);
+            }
+            b'$' => {
+                end_anchor = true;
+                out.extend_from_slice(b"(?:)");
+                i = i.saturating_add(1);
+            }
+            _ => {
+                out.push(b);
+                i = i.saturating_add(1);
+            }
+        }
+    }
+    (
+        String::from_utf8(out).unwrap_or_else(|_| pattern.to_string()),
+        start,
+        end_anchor,
+    )
 }
 
 /// A POSIX basic or extended regular expression in the `regex` crate's
@@ -564,7 +674,30 @@ impl Matcher {
     fn find(&self, line: &[u8], from: usize, word: bool) -> Option<(usize, usize)> {
         let regex = self.regex.as_ref()?;
         let mut pos = from;
+        let mut nec_hit: Option<(usize, usize)> = None;
         while pos <= line.len() {
+            if word && let Some(nec) = self.word.as_ref().and_then(|g| g.necessary.as_ref()) {
+                let prev_non_word = pos
+                    .checked_sub(1)
+                    .is_some_and(|p| !line.get(p).copied().is_some_and(is_word_byte));
+                let p_search = pos.saturating_sub(usize::from(prev_non_word));
+                let min_start = match nec_hit {
+                    Some((ms, end)) if p_search <= end => ms,
+                    _ => {
+                        let m = nec.find_at(line, p_search)?;
+                        let ms = if m.start() == 0
+                            || line.get(m.start()).copied().is_some_and(is_word_byte)
+                        {
+                            m.start()
+                        } else {
+                            m.start().saturating_add(1)
+                        };
+                        nec_hit = Some((ms, m.end()));
+                        ms
+                    }
+                };
+                pos = pos.max(min_start);
+            }
             let m = regex.find_at(line, pos)?;
             let (s, e) = (m.start(), m.end());
             if !word {
@@ -575,22 +708,53 @@ impl Matcher {
             if !before.is_some_and(is_word_byte) && !after.is_some_and(is_word_byte) {
                 return Some((s, e));
             }
-            // A shorter match at the same start may still end at a word
-            // boundary (`-w ab*` on `abb_ a`).
-            if !before.is_some_and(is_word_byte) {
-                for end in (s.saturating_add(1)..e).rev() {
-                    if line.get(end).copied().is_some_and(is_word_byte) {
-                        continue;
-                    }
-                    let shorter = regex.find_at(line.get(..end).unwrap_or_default(), s);
-                    if shorter.is_some_and(|m| m.start() == s && m.end() == end) {
-                        return Some((s, end));
-                    }
-                }
+            if !before.is_some_and(is_word_byte)
+                && let Some(end) = self.shorten_word_match(regex, line, s, e)
+            {
+                return Some((s, end));
             }
             pos = s.saturating_add(1);
         }
         None
+    }
+
+    fn shorten_word_match(&self, regex: &Regex, line: &[u8], s: usize, e: usize) -> Option<usize> {
+        let exact = |end: usize| {
+            line.get(..end)
+                .and_then(|p| regex.find_at(p, s))
+                .is_some_and(|m| m.start() == s && m.end() == end)
+        };
+        if let Some(guard) = self.word.as_ref().filter(|g| !g.has_start_anchor || s == 0)
+            && let Some(anchored) = &guard.anchored_end
+        {
+            if !guard.has_end_anchor {
+                let mut hi = e;
+                while hi > s.saturating_add(1) {
+                    let cand =
+                        s.saturating_add(anchored.find(line.get(s..hi)?)?.end().checked_sub(1)?);
+                    if cand <= s {
+                        return None;
+                    }
+                    match regex.find_at(line.get(..cand)?, s) {
+                        Some(v) if v.start() == s && v.end() == cand => return Some(cand),
+                        Some(v) if v.start() == s && v.end() > s && v.end() < cand => {
+                            if !line.get(v.end()).copied().is_some_and(is_word_byte)
+                                && exact(v.end())
+                            {
+                                return Some(v.end());
+                            }
+                            hi = v.end();
+                        }
+                        _ => hi = cand,
+                    }
+                }
+                return None;
+            }
+            anchored.find(line.get(s..e)?)?;
+        }
+        (s.saturating_add(1)..e)
+            .rev()
+            .find(|&end| !line.get(end).copied().is_some_and(is_word_byte) && exact(end))
     }
 }
 

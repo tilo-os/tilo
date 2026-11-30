@@ -4,7 +4,7 @@
 //! and eviction decisions must survive renames and moves. This records policy and evidence; the
 //! content store retains or deletes bytes.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map};
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -430,40 +430,31 @@ impl AvailabilityRegistry {
             .any(|record| record.policy == AvailabilityPolicy::Pinned)
     }
 
+    pub(crate) fn effective_policy_index(&self) -> EffectivePolicyIndex<'_> {
+        EffectivePolicyIndex::new(&self.records)
+    }
+
     /// Cancel durable automatic-hydration state below a pin that was removed, so the periodic
     /// worker can take the zero-scan fast path whenever no pins remain.
     pub fn clear_automatic_transfer_subtree(
         &mut self,
         root: FileDocumentId,
     ) -> Result<bool, AvailabilityError> {
-        let is_in_subtree = |document_id: FileDocumentId| {
-            let mut cursor = Some(document_id);
-            let mut remaining = self.records.len().saturating_add(1);
-            while let Some(id) = cursor {
-                if id == root {
-                    return true;
-                }
-                if remaining == 0 {
-                    return false;
-                }
-                remaining = remaining.saturating_sub(1);
-                cursor = self.records.get(&id).and_then(|record| record.parent);
-            }
-            false
-        };
-        let ids = self
+        let (mut policies, mut subtree_memo, idle) = (
+            self.effective_policy_index(),
+            HashMap::new(),
+            TransferState::default(),
+        );
+        let ids: Vec<_> = self
             .records
             .values()
-            .filter(|record| {
-                is_in_subtree(record.document_id)
-                    && matches!(
-                        self.effective_policy(record.document_id),
-                        Ok(Some(AvailabilityPolicy::Automatic))
-                    )
-                    && record.transfer != TransferState::default()
+            .filter(|r| {
+                r.transfer != idle
+                    && policies.is_in_subtree(r.document_id, root, &mut subtree_memo)
+                    && policies.resolve(r.document_id) == Some(ResolvedPolicy::Automatic)
             })
-            .map(|record| record.document_id)
-            .collect::<Vec<_>>();
+            .map(|r| r.document_id)
+            .collect();
         if ids.is_empty() {
             return Ok(false);
         }
@@ -713,6 +704,118 @@ impl Drop for AvailabilityRegistry {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ResolvedPolicy {
+    Automatic,
+    Pinned,
+    InvalidAncestry,
+}
+
+type VisitMemo<T> = HashMap<FileDocumentId, Option<T>>;
+
+fn resolve_ancestry<T: Copy>(
+    start: FileDocumentId,
+    by_id: &HashMap<FileDocumentId, &DocumentAvailability>,
+    memo: &mut VisitMemo<T>,
+    (on_root, on_invalid): (T, T),
+    mut stop: impl FnMut(FileDocumentId, &DocumentAvailability) -> Option<T>,
+) -> T {
+    if let Some(&Some(val)) = memo.get(&start) {
+        return val;
+    }
+    let (mut path, mut cur) = (Vec::new(), Some(start));
+    let resolved = loop {
+        let Some(id) = cur else { break on_root };
+        match memo.entry(id) {
+            hash_map::Entry::Occupied(o) => break o.get().unwrap_or(on_invalid),
+            hash_map::Entry::Vacant(v) => {
+                let Some(&entry) = by_id.get(&id) else {
+                    break on_invalid;
+                };
+                if let Some(val) = stop(id, entry) {
+                    v.insert(Some(val));
+                    break val;
+                }
+                v.insert(None);
+                path.push(id);
+                cur = entry.parent;
+            }
+        }
+    };
+    for id in path {
+        memo.insert(id, Some(resolved));
+    }
+    resolved
+}
+
+pub(crate) struct EffectivePolicyIndex<'a> {
+    source: &'a BTreeMap<FileDocumentId, DocumentAvailability>,
+    by_id: Option<HashMap<FileDocumentId, &'a DocumentAvailability>>,
+    memo: VisitMemo<ResolvedPolicy>,
+}
+
+impl<'a> EffectivePolicyIndex<'a> {
+    fn new(source: &'a BTreeMap<FileDocumentId, DocumentAvailability>) -> Self {
+        Self {
+            source,
+            by_id: None,
+            memo: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn resolve(&mut self, document_id: FileDocumentId) -> Option<ResolvedPolicy> {
+        let Self {
+            source,
+            by_id,
+            memo,
+        } = self;
+        let by_id = by_id.get_or_insert_with(|| source.iter().map(|(&id, e)| (id, e)).collect());
+        by_id.contains_key(&document_id).then(|| {
+            resolve_ancestry(
+                document_id,
+                by_id,
+                memo,
+                (ResolvedPolicy::Automatic, ResolvedPolicy::InvalidAncestry),
+                |_, e| (e.policy == AvailabilityPolicy::Pinned).then_some(ResolvedPolicy::Pinned),
+            )
+        })
+    }
+
+    fn is_in_subtree(
+        &mut self,
+        id: FileDocumentId,
+        root: FileDocumentId,
+        memo: &mut VisitMemo<bool>,
+    ) -> bool {
+        let by_id = self
+            .by_id
+            .get_or_insert_with(|| self.source.iter().map(|(&k, e)| (k, e)).collect());
+        resolve_ancestry(id, by_id, memo, (false, false), |cur, _| {
+            (cur == root).then_some(true)
+        })
+    }
+}
+
+pub(crate) struct SnapshotPinIndex<'a>(
+    HashMap<FileDocumentId, &'a DocumentAvailability>,
+    VisitMemo<bool>,
+);
+
+impl<'a> SnapshotPinIndex<'a> {
+    pub(crate) fn new(entries: &'a [DocumentAvailability]) -> Self {
+        Self(
+            entries.iter().rev().map(|e| (e.document_id, e)).collect(),
+            HashMap::new(),
+        )
+    }
+
+    pub(crate) fn is_pinned(&mut self, document_id: FileDocumentId) -> bool {
+        resolve_ancestry(document_id, &self.0, &mut self.1, (false, true), |_, e| {
+            (e.policy == AvailabilityPolicy::Pinned).then_some(true)
+        })
+    }
+}
+
 /// Whether `document_id` is pinned, itself or through a stable ancestor, in a captured snapshot of
 /// `records`. Missing or cyclic ancestry counts as pinned, so it can never become permission to
 /// release local data.
@@ -720,25 +823,7 @@ pub(crate) fn pinned_in_snapshot(
     records: &[DocumentAvailability],
     document_id: FileDocumentId,
 ) -> bool {
-    let mut current = Some(document_id);
-    let mut remaining = records.len().saturating_add(1);
-    while let Some(document_id) = current {
-        if remaining == 0 {
-            return true;
-        }
-        remaining = remaining.saturating_sub(1);
-        let Some(record) = records
-            .iter()
-            .find(|record| record.document_id == document_id)
-        else {
-            return true;
-        };
-        if record.policy == AvailabilityPolicy::Pinned {
-            return true;
-        }
-        current = record.parent;
-    }
-    false
+    SnapshotPinIndex::new(records).is_pinned(document_id)
 }
 
 fn validate_documents(
@@ -766,14 +851,29 @@ fn validate_documents(
                 });
             }
         }
-
-        let mut next = Some(record.document_id);
-        let mut seen = BTreeSet::new();
+    }
+    // Single-pass 3-color cycle check: 0 = unvisited, 1 = on current chain, 2 = verified acyclic.
+    let mut state: HashMap<FileDocumentId, u8> = HashMap::with_capacity(records.len());
+    let mut chain = Vec::new();
+    for &start in records.keys() {
+        if state.get(&start).copied().unwrap_or(0) != 0 {
+            continue;
+        }
+        chain.clear();
+        let mut next = Some(start);
         while let Some(id) = next {
-            if !seen.insert(id) {
-                return Err(AvailabilityError::AncestryCycle(id));
+            match state.get(&id).copied().unwrap_or(0) {
+                2 => break,
+                1 => return Err(AvailabilityError::AncestryCycle(id)),
+                _ => {
+                    state.insert(id, 1);
+                    chain.push(id);
+                    next = records.get(&id).and_then(|entry| entry.parent);
+                }
             }
-            next = records.get(&id).and_then(|entry| entry.parent);
+        }
+        for id in &chain {
+            state.insert(*id, 2);
         }
     }
     Ok(())

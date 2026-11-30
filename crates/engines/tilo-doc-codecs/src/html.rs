@@ -56,6 +56,7 @@ fn tokenize(src: &str) -> Vec<Token> {
     let mut i = 0;
     let mut out = Vec::new();
     let mut text = String::new();
+    let mut failed_tag_states: Vec<u8> = Vec::new();
 
     macro_rules! flush_text {
         () => {
@@ -89,7 +90,7 @@ fn tokenize(src: &str) -> Vec<Token> {
             i = i.saturating_add(1);
             continue;
         }
-        let Some((raw, end)) = scan_tag(&chars, i) else {
+        let Some((raw, end)) = scan_tag(&chars, i, &mut failed_tag_states) else {
             text.push(ch);
             i = i.saturating_add(1);
             continue;
@@ -151,29 +152,40 @@ fn skip_declaration(chars: &[char], i: usize) -> usize {
     j.saturating_add(1).min(len)
 }
 
-/// Scans the tag body opened at `i` (pointing at `<`) up to its matching `>`,
-/// honouring quoted attribute values so a quoted `>` doesn't end the tag early.
-/// Returns the raw text between `<` and `>` plus the index of `>`, or `None`
-/// if the tag is unterminated.
-fn scan_tag(chars: &[char], i: usize) -> Option<(String, usize)> {
-    let len = chars.len();
-    let mut j = i.saturating_add(1);
-    let mut quote: Option<char> = None;
+fn scan_tag(chars: &[char], i: usize, failed: &mut Vec<u8>) -> Option<(String, usize)> {
+    let step = |q: u8, ch: char| match (q, ch) {
+        (1, '"') | (2, '\'') => Some(0),
+        (0, '"') => Some(1),
+        (0, '\'') => Some(2),
+        (0, '>') => None,
+        _ => Some(q),
+    };
+    let start = i.saturating_add(1);
+    let (mut j, mut q) = (start, 0u8);
     let end = loop {
-        if j >= len {
+        if j >= chars.len() || failed.get(j).is_some_and(|&m| m & (1u8 << q) != 0) {
+            if failed.len() < chars.len() {
+                failed.resize(chars.len(), 0);
+            }
+            let mut fq = 0u8;
+            for k in start..j.min(chars.len()) {
+                if let Some(mask) = failed.get_mut(k) {
+                    *mask |= 1u8 << fq;
+                }
+                let Some(next) = step(fq, char_at(chars, k)) else {
+                    break;
+                };
+                fq = next;
+            }
             return None;
         }
-        let cj = char_at(chars, j);
-        match quote {
-            Some(q) if cj == q => quote = None,
-            None if cj == '"' || cj == '\'' => quote = Some(cj),
-            None if cj == '>' => break j,
-            _ => {}
-        }
+        let Some(next) = step(q, char_at(chars, j)) else {
+            break j;
+        };
+        q = next;
         j = j.saturating_add(1);
     };
-    let raw = chars.get(i.saturating_add(1)..end)?.iter().collect();
-    Some((raw, end))
+    Some((chars.get(start..end)?.iter().collect(), end))
 }
 
 fn skip_raw_body(chars: &[char], start: usize, name: &str) -> usize {
@@ -190,25 +202,20 @@ fn skip_raw_body(chars: &[char], start: usize, name: &str) -> usize {
 }
 
 fn starts_with_at(chars: &[char], i: usize, pat: &str) -> bool {
-    let pc: Vec<char> = pat.chars().collect();
-    let Some(end) = i.checked_add(pc.len()) else {
-        return false;
-    };
-    chars.get(i..end) == Some(pc.as_slice())
+    chars.get(i..).is_some_and(|rest| {
+        let mut iter = rest.iter();
+        pat.chars().all(|expected| iter.next() == Some(&expected))
+    })
 }
 
 fn starts_with_ci(chars: &[char], i: usize, pat: &str) -> bool {
-    let pc: Vec<char> = pat.chars().collect();
-    let Some(end) = i.checked_add(pc.len()) else {
-        return false;
-    };
-    match chars.get(i..end) {
-        Some(slice) => slice
-            .iter()
-            .zip(pc.iter())
-            .all(|(a, b)| a.eq_ignore_ascii_case(b)),
-        None => false,
-    }
+    chars.get(i..).is_some_and(|rest| {
+        let mut iter = rest.iter();
+        pat.chars().all(|expected| {
+            iter.next()
+                .is_some_and(|ch| ch.eq_ignore_ascii_case(&expected))
+        })
+    })
 }
 
 fn unescape_entities(s: &str) -> String {
@@ -456,9 +463,23 @@ enum MarkVal {
 
 /// An open inline wrapper: the marks it contributes + the char index where it opened; closed and applied on its end tag.
 struct OpenInline {
-    tag: String,
     marks: Vec<(&'static str, MarkVal)>,
     start: usize,
+}
+
+#[derive(Default)]
+struct InlineStack(
+    Vec<Option<OpenInline>>,
+    std::collections::HashMap<String, Vec<usize>>,
+);
+
+fn inline_group_key(tag: &str) -> &str {
+    match tag {
+        "b" | "strong" => "b",
+        "i" | "em" => "i",
+        "s" | "strike" | "del" => "s",
+        other => other,
+    }
 }
 
 struct PendingMark {
@@ -481,7 +502,7 @@ struct ImportState {
     prev_block: Option<String>,
     cur_block: Option<String>,
     cur_len: usize,
-    inline: Vec<OpenInline>,
+    inline: InlineStack,
     pending: Vec<PendingMark>,
     lists: Vec<ListCtx>,
     table_id: Option<String>,
@@ -640,78 +661,27 @@ fn open_table_tag(doc: &mut DocMut, st: &mut ImportState, name: &str) {
 }
 
 fn open_inline_tag(st: &mut ImportState, name: &str, attrs: &str) {
-    match name {
-        "strong" | "b" => push_inline(
-            &mut st.inline,
-            name,
-            st.cur_len,
-            vec![("strong", MarkVal::Bool(true))],
-        ),
-        "em" | "i" => push_inline(
-            &mut st.inline,
-            name,
-            st.cur_len,
-            vec![("em", MarkVal::Bool(true))],
-        ),
-        "u" | "ins" => push_inline(
-            &mut st.inline,
-            name,
-            st.cur_len,
-            vec![("underline", MarkVal::Bool(true))],
-        ),
-        "s" | "strike" | "del" => push_inline(
-            &mut st.inline,
-            name,
-            st.cur_len,
-            vec![("strike", MarkVal::Bool(true))],
-        ),
-        "sup" => push_inline(
-            &mut st.inline,
-            name,
-            st.cur_len,
-            vec![("super", MarkVal::Bool(true))],
-        ),
-        "sub" => push_inline(
-            &mut st.inline,
-            name,
-            st.cur_len,
-            vec![("sub", MarkVal::Bool(true))],
-        ),
-        "mark" => push_inline(
-            &mut st.inline,
-            name,
-            st.cur_len,
-            vec![("highlight", MarkVal::Str("#ffff00".to_string()))],
-        ),
-        "code" => {
-            if st.pre_depth > 0 {
-                push_inline(&mut st.inline, name, st.cur_len, vec![]);
-            } else {
-                push_inline(
-                    &mut st.inline,
-                    name,
-                    st.cur_len,
-                    vec![("fontFamily", MarkVal::Str("mono".to_string()))],
-                );
-            }
-        }
-        "a" => {
-            let href = attr_value(attrs, "href").unwrap_or_default();
-            let marks = if href.is_empty() {
-                vec![]
-            } else {
-                vec![("link", MarkVal::Str(href))]
-            };
-            push_inline(&mut st.inline, name, st.cur_len, marks);
-        }
-        "span" | "font" => {
-            let marks = attr_value(attrs, "style")
-                .map(|s| marks_from_style(&s))
-                .unwrap_or_default();
-            push_inline(&mut st.inline, name, st.cur_len, marks);
-        }
-        _ => {}
-    }
+    let marks = match name {
+        "strong" | "b" => vec![("strong", MarkVal::Bool(true))],
+        "em" | "i" => vec![("em", MarkVal::Bool(true))],
+        "u" | "ins" => vec![("underline", MarkVal::Bool(true))],
+        "s" | "strike" | "del" => vec![("strike", MarkVal::Bool(true))],
+        "sup" => vec![("super", MarkVal::Bool(true))],
+        "sub" => vec![("sub", MarkVal::Bool(true))],
+        "mark" => vec![("highlight", MarkVal::Str("#ffff00".into()))],
+        "code" if st.pre_depth > 0 => vec![],
+        "code" => vec![("fontFamily", MarkVal::Str("mono".into()))],
+        "a" => attr_value(attrs, "href")
+            .filter(|h| !h.is_empty())
+            .map(|h| ("link", MarkVal::Str(h)))
+            .into_iter()
+            .collect(),
+        "span" | "font" => attr_value(attrs, "style")
+            .map(|s| marks_from_style(&s))
+            .unwrap_or_default(),
+        _ => return,
+    };
+    push_inline(&mut st.inline, name, st.cur_len, marks);
 }
 
 fn handle_close_tag(st: &mut ImportState, name: &str) {
@@ -754,15 +724,7 @@ fn handle_close_tag(st: &mut ImportState, name: &str) {
             st.in_row = false;
         }
         "strong" | "b" | "em" | "i" | "u" | "ins" | "s" | "strike" | "del" | "sup" | "sub"
-        | "mark" | "code" | "a" | "span" | "font" => {
-            close_inline(
-                &mut st.inline,
-                &mut st.pending,
-                name,
-                st.cur_block.as_deref(),
-                st.cur_len,
-            );
-        }
+        | "mark" | "code" | "a" | "span" | "font" => close_inline(st, name),
         _ => {}
     }
 }
@@ -888,74 +850,50 @@ fn collapse_ws(s: &str) -> String {
 }
 
 fn push_inline(
-    inline: &mut Vec<OpenInline>,
+    inline: &mut InlineStack,
     tag: &str,
     start: usize,
     marks: Vec<(&'static str, MarkVal)>,
 ) {
-    inline.push(OpenInline {
-        tag: tag.to_string(),
-        marks,
-        start,
-    });
+    let idx = inline.0.len();
+    inline.0.push(Some(OpenInline { marks, start }));
+    inline
+        .1
+        .entry(inline_group_key(tag).to_string())
+        .or_default()
+        .push(idx);
 }
 
-fn close_inline(
-    inline: &mut Vec<OpenInline>,
-    pending: &mut Vec<PendingMark>,
-    tag: &str,
-    cur_block: Option<&str>,
-    cur_len: usize,
-) {
-    let matches = |t: &str| -> bool {
-        t == tag
-            || (matches!(tag, "b" | "strong") && matches!(t, "b" | "strong"))
-            || (matches!(tag, "i" | "em") && matches!(t, "i" | "em"))
-            || (matches!(tag, "s" | "strike" | "del") && matches!(t, "s" | "strike" | "del"))
-    };
-    if let Some(pos) = inline.iter().rposition(|w| matches(&w.tag)) {
-        let w = inline.remove(pos);
-        if let Some(block) = cur_block {
-            for (name, value) in w.marks {
-                pending.push(PendingMark {
-                    block: block.to_string(),
-                    start: w.start,
-                    end: cur_len,
-                    name,
-                    value,
-                });
-            }
+fn emit_inline(w: OpenInline, pending: &mut Vec<PendingMark>, cur_block: Option<&str>, end: usize) {
+    if let Some(block) = cur_block {
+        for (name, value) in w.marks {
+            pending.push(PendingMark {
+                block: block.to_string(),
+                start: w.start,
+                end,
+                name,
+                value,
+            });
         }
     }
 }
 
-fn finish_inline_now(st: &mut ImportState) {
-    finish_inline(
-        &mut st.inline,
-        &mut st.pending,
-        st.cur_block.as_deref(),
-        st.cur_len,
-    );
+fn close_inline(st: &mut ImportState, tag: &str) {
+    if let Some(pos) = st
+        .inline
+        .1
+        .get_mut(inline_group_key(tag))
+        .and_then(Vec::pop)
+        && let Some(w) = st.inline.0.get_mut(pos).and_then(Option::take)
+    {
+        emit_inline(w, &mut st.pending, st.cur_block.as_deref(), st.cur_len);
+    }
 }
 
-fn finish_inline(
-    inline: &mut Vec<OpenInline>,
-    pending: &mut Vec<PendingMark>,
-    cur_block: Option<&str>,
-    cur_len: usize,
-) {
-    while let Some(w) = inline.pop() {
-        if let Some(block) = cur_block {
-            for (name, value) in w.marks {
-                pending.push(PendingMark {
-                    block: block.to_string(),
-                    start: w.start,
-                    end: cur_len,
-                    name,
-                    value,
-                });
-            }
-        }
+fn finish_inline_now(st: &mut ImportState) {
+    st.inline.1.clear();
+    for w in st.inline.0.drain(..).rev().flatten() {
+        emit_inline(w, &mut st.pending, st.cur_block.as_deref(), st.cur_len);
     }
 }
 
@@ -1383,5 +1321,15 @@ mod tests {
             eprintln!("case: {case}");
             run();
         }
+    }
+
+    #[test]
+    fn tokenize_handles_unclosed_and_quoted_tags() {
+        assert_eq!(
+            tokenize("<a <b <c \" >"),
+            vec![Token::Text("<a <b <c \" >".into())]
+        );
+        let many = "<a".repeat(2_000);
+        assert_eq!(tokenize(&many), vec![Token::Text(many)]);
     }
 }

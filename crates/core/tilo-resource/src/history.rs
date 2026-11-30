@@ -11,7 +11,7 @@
 //! a scrubber counts). [`prefix_heads`] turns a position into heads, which
 //! the document is read at.
 
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use tilo_sort::CompactSort as _;
 
 use automerge::ChangeHash;
@@ -257,28 +257,54 @@ pub struct Page {
 /// frontier's greatest counter first is a reverse causal order.
 pub fn page(doc: &mut Doc, from: Option<&Cursor>, limit: usize) -> Page {
     let mut walk = Walk::default();
-    let mut queue: BinaryHeap<(Rank, ChangeHash)> = if let Some(cursor) = from {
-        cursor.frontier.iter().copied().collect()
-    } else {
-        let heads = doc.get_heads();
-        heads
+    let mut scheduled = HashSet::new();
+    let mut queue: BinaryHeap<(Rank, ChangeHash)> = match from {
+        Some(c) => c
+            .frontier
+            .iter()
+            .copied()
+            .filter(|&(_, h)| scheduled.insert(h))
+            .collect(),
+        None => doc
+            .get_heads()
             .into_iter()
-            .filter_map(|hash| walk.rank(doc, hash).map(|rank| (rank, hash)))
-            .collect()
+            .filter(|&h| scheduled.insert(h))
+            .filter_map(|h| walk.rank(doc, h).map(|r| (r, h)))
+            .collect(),
     };
-    let mut versions = Vec::new();
-    let mut listed = std::collections::HashSet::new();
+    let (mut versions, mut listed) = (Vec::new(), HashSet::new());
     while versions.len() < limit {
-        let Some((_, hash)) = queue.pop() else { break };
+        let Some((top_rank, mut hash)) = queue.pop() else {
+            break;
+        };
+        if queue.peek().is_some_and(|&(r, _)| r == top_rank) {
+            let mut tied = vec![hash];
+            while queue.peek().is_some_and(|&(r, _)| r == top_rank) {
+                tied.extend(queue.pop().map(|(_, h)| h));
+            }
+            let tied_set: HashSet<_> = tied.iter().copied().collect();
+            let mut depended = HashSet::new();
+            for &c in &tied {
+                let _ = walk.rank(doc, c);
+                if let Some((_, deps, _)) = walk.metas.get(&c) {
+                    depended.extend(deps.iter().copied().filter(|d| tied_set.contains(d)));
+                }
+            }
+            hash = tied.swap_remove(tied.iter().position(|h| !depended.contains(h)).unwrap_or(0));
+            queue.extend(tied.into_iter().map(|h| (top_rank, h)));
+        }
         // A change reached along two paths is queued once per path.
         if !listed.insert(hash) || walk.rank(doc, hash).is_none() {
             continue;
         }
-        let Some((_, deps, version)) = walk.metas.get(&hash).cloned() else {
+        let Some((_, deps, version)) = walk.metas.remove(&hash) else {
             continue;
         };
         for dep in deps {
-            if let Some(rank) = walk.rank(doc, dep) {
+            if !listed.contains(&dep)
+                && scheduled.insert(dep)
+                && let Some(rank) = walk.rank(doc, dep)
+            {
                 queue.push((rank, dep));
             }
         }
@@ -354,34 +380,53 @@ pub fn wrote(
     let Some(change) = doc.get_change_by_hash(hash) else {
         return Ok(Vec::new());
     };
+    wrote_change(doc, &change, hash, obj)
+}
+
+fn wrote_change(
+    doc: &automerge::Automerge,
+    change: &automerge::Change,
+    hash: &ChangeHash,
+    obj: &automerge::ObjId,
+) -> Result<Vec<String>, ModelError> {
+    use automerge::ReadDoc as _;
     let after_heads = [*hash];
     let mut keys: Vec<String> = Vec::new();
+    let mut seen_keys: HashSet<String> = HashSet::new();
+    let mut obj_cache: HashMap<automerge::legacy::ObjectId, automerge::ObjId> = HashMap::new();
     // The keys the change's named objects sit under, each read once: a change of a long note
     // names one object per character typed, and Automerge's way up from an object searches
     // the document's every operation for that object's op, so per op it is the whole document.
-    let mut reached: Vec<(automerge::ObjId, Option<String>)> = Vec::new();
+    let mut reached: HashMap<automerge::ObjId, Option<String>> = HashMap::new();
     for op in change.decode().operations {
-        let target = op_obj(doc, &op.obj)?;
+        let target = cached_op_obj(doc, &op.obj, &mut obj_cache)?;
         let key = if target == *obj {
             match &op.key {
                 automerge::legacy::Key::Map(key) => Some(key.to_string()),
                 automerge::legacy::Key::Seq(_) => None,
             }
-        } else if let Some((_, key)) = reached.iter().find(|(at, _)| *at == target) {
-            key.clone()
+        } else if let Some(cached) = reached.get(&target) {
+            cached.clone()
         } else {
-            // An operation inside an object under `obj`: the key of `obj` on its way up.
-            let key = doc.parents_at(&target, &after_heads)?.find_map(|parent| {
-                match (parent.obj == *obj, parent.prop) {
-                    (true, automerge::Prop::Map(key)) => Some(key),
-                    _ => None,
+            let (mut visited, mut key) = (vec![target.clone()], None);
+            for parent in doc.parents_at(&target, &after_heads)? {
+                if parent.obj == *obj {
+                    if let automerge::Prop::Map(found) = parent.prop {
+                        key = Some(found);
+                    }
+                    break;
                 }
-            });
-            reached.push((target.clone(), key.clone()));
+                if let Some(cached) = reached.get(&parent.obj) {
+                    key.clone_from(cached);
+                    break;
+                }
+                visited.push(parent.obj);
+            }
+            reached.extend(visited.into_iter().map(|n| (n, key.clone())));
             key
         };
         if let Some(key) = key
-            && !keys.contains(&key)
+            && seen_keys.insert(key.clone())
         {
             keys.push(key);
         }
@@ -406,7 +451,7 @@ pub fn written(
     };
     let before_heads = change.deps().to_vec();
     let after_heads = [*hash];
-    let keys = wrote(doc, hash, obj)?;
+    let keys = wrote_change(doc, &change, hash, obj)?;
     let mut out = Vec::with_capacity(keys.len());
     for key in keys {
         let before = held_at(doc, obj, &key, &before_heads)?;
@@ -501,6 +546,8 @@ pub fn spliced_texts(
     // No op is looked up in the document: that search is the document's operations, and a
     // change of a long note has as many ops as it typed characters.
     let mut spliced: Vec<automerge::ObjId> = Vec::new();
+    let mut seen: HashSet<automerge::ObjId> = HashSet::new();
+    let mut obj_cache: HashMap<automerge::legacy::ObjectId, automerge::ObjId> = HashMap::new();
     for op in &change.decode().operations {
         // A mark names the text it covers too, but marks a run of it rather than splicing
         // it; only a put or a delete changes what the text says.
@@ -510,19 +557,19 @@ pub fn spliced_texts(
         ) {
             continue;
         }
-        let target = op_obj(doc, &op.obj)?;
-        if !spliced.contains(&target) {
+        let target = cached_op_obj(doc, &op.obj, &mut obj_cache)?;
+        if seen.insert(target.clone()) {
             spliced.push(target);
         }
     }
+    if spliced.is_empty() {
+        return Ok(Vec::new());
+    }
     // Where each of them sits under `root`, from one walk of the rich text as it reads now.
-    let paths = paths_of(doc, root);
+    let paths = paths_of(doc, root, &seen);
     let mut out: Vec<TextEdit> = Vec::with_capacity(spliced.len());
     for target in spliced {
-        let Some((_, path)) = paths
-            .iter()
-            .find(|(at, path)| *at == target && !path.is_empty())
-        else {
+        let Some(path) = paths.get(&target).filter(|path| !path.is_empty()) else {
             continue;
         };
         let path = path.clone();
@@ -543,30 +590,38 @@ pub fn spliced_texts(
 /// The region of a text a change rewrote, as `(start, end)`: what the two sides do not share
 /// at their start and their end.
 fn region(before: &str, after: &str) -> (usize, usize, usize) {
+    let before_len = before.chars().count();
+    let after_len = after.chars().count();
     let kept_start = common_chars(before, after, true);
-    let kept_end = common_chars(before, after, false);
+    let max_tail = before_len.min(after_len).saturating_sub(kept_start);
+    let kept_end = common_chars(before, after, false).min(max_tail);
     (
         kept_start,
-        before.chars().count().saturating_sub(kept_end),
-        after.chars().count().saturating_sub(kept_end),
+        before_len.saturating_sub(kept_end),
+        after_len.saturating_sub(kept_end),
     )
 }
 
-/// What `text` says, as a reader reads it: the words outside the block markers a rich text
-/// lays its structure out with (each block's kind and attributes between two markers), its
-/// placeholders dropped.
-fn said(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut open = 0usize;
-    for ch in text.chars() {
-        match ch {
-            '\u{fffc}' => open ^= 1,
-            '\u{fffe}' | '\u{fffd}' => {}
-            other if open == 0 => out.push(other),
-            _ => {}
+fn said_trimmed(text: &str) -> impl Iterator<Item = char> + '_ {
+    let (mut open, mut first, mut end) = (false, None, 0);
+    for (i, ch) in text.char_indices() {
+        if ch == '\u{fffc}' {
+            open = !open;
+        } else if !open && !matches!(ch, '\u{fffe}' | '\u{fffd}') && !ch.is_whitespace() {
+            first.get_or_insert(i);
+            end = i.saturating_add(ch.len_utf8());
         }
     }
-    out
+    let slice = first.and_then(|s| text.get(s..end)).unwrap_or("");
+    let mut open = false;
+    slice.chars().filter(move |&ch| {
+        if ch == '\u{fffc}' {
+            open = !open;
+            false
+        } else {
+            !open && !matches!(ch, '\u{fffe}' | '\u{fffd}')
+        }
+    })
 }
 
 /// What one text the change read at both sides made of it: the ranges of `after` the change
@@ -582,26 +637,15 @@ fn spliced_runs(before: &str, after: &str) -> Spliced {
     let (kept_start, deleted_end, inserted_end) = region(before, after);
     // A change to the text's structure alone (an empty paragraph made, a body written whole
     // over an empty one) writes nothing a reader reads.
-    let speaks = said(before).trim() != said(after).trim();
+    let speaks = !said_trimmed(before).eq(said_trimmed(after));
     let spoken = |text: &str, start: usize, end: usize| {
-        speaks && !chars_between(text, start, end).trim().is_empty()
+        (speaks && start < end)
+            .then(|| chars_between(text, start, end))
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| (start, end, s))
     };
-    let inserted =
-        (kept_start < inserted_end && spoken(after, kept_start, inserted_end)).then(|| {
-            (
-                kept_start,
-                inserted_end,
-                chars_between(after, kept_start, inserted_end),
-            )
-        });
-    let deleted =
-        (kept_start < deleted_end && spoken(before, kept_start, deleted_end)).then(|| {
-            (
-                kept_start,
-                deleted_end,
-                chars_between(before, kept_start, deleted_end),
-            )
-        });
+    let inserted = spoken(after, kept_start, inserted_end);
+    let deleted = spoken(before, kept_start, deleted_end);
     (
         inserted.into_iter().collect(),
         deleted.into_iter().collect(),
@@ -610,15 +654,15 @@ fn spliced_runs(before: &str, after: &str) -> Spliced {
 
 /// How many characters `a` and `b` share at their start (`from_start`) or their end.
 fn common_chars(a: &str, b: &str, from_start: bool) -> usize {
-    let (a, b) = if from_start {
-        (a.chars().collect::<Vec<_>>(), b.chars().collect::<Vec<_>>())
+    if from_start {
+        a.chars().zip(b.chars()).take_while(|(l, r)| l == r).count()
     } else {
-        (
-            a.chars().rev().collect::<Vec<_>>(),
-            b.chars().rev().collect::<Vec<_>>(),
-        )
-    };
-    a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count()
+        a.chars()
+            .rev()
+            .zip(b.chars().rev())
+            .take_while(|(l, r)| l == r)
+            .count()
+    }
 }
 
 /// The characters of `text` in `[start, end)`.
@@ -674,9 +718,10 @@ const DEEPEST_TEXT: usize = 3;
 fn paths_of(
     doc: &automerge::Automerge,
     root: &automerge::ObjId,
-) -> Vec<(automerge::ObjId, Vec<String>)> {
-    let mut out = Vec::new();
-    walk(doc, root, &mut Vec::new(), DEEPEST_TEXT, &mut out);
+    wanted: &HashSet<automerge::ObjId>,
+) -> HashMap<automerge::ObjId, Vec<String>> {
+    let mut out = HashMap::with_capacity(wanted.len());
+    walk(doc, root, &mut Vec::new(), DEEPEST_TEXT, wanted, &mut out);
     out
 }
 
@@ -685,20 +730,46 @@ fn walk(
     at: &automerge::ObjId,
     path: &mut Vec<String>,
     depth: usize,
-    out: &mut Vec<(automerge::ObjId, Vec<String>)>,
+    wanted: &HashSet<automerge::ObjId>,
+    out: &mut HashMap<automerge::ObjId, Vec<String>>,
 ) {
     use automerge::ReadDoc as _;
-    out.push((at.clone(), path.clone()));
-    if depth == 0 {
+    if depth == 0 || out.len() == wanted.len() {
         return;
     }
-    for key in doc.keys(at) {
-        if let Ok(Some((automerge::Value::Object(_), child))) = doc.get(at, key.as_str()) {
-            path.push(key.clone());
-            walk(doc, &child, path, depth.saturating_sub(1), out);
-            path.pop();
+    for item in doc.map_range(at, ..) {
+        let automerge::ValueRef::Object(kind) = item.value else {
+            continue;
+        };
+        let child = item.id();
+        path.push(item.key.into_owned());
+        if wanted.contains(&child) {
+            out.entry(child.clone()).or_insert_with(|| path.clone());
+        }
+        if depth > 1
+            && out.len() < wanted.len()
+            && matches!(kind, automerge::ObjType::Map | automerge::ObjType::Table)
+        {
+            walk(doc, &child, path, depth.saturating_sub(1), wanted, out);
+        }
+        path.pop();
+        if out.len() == wanted.len() {
+            return;
         }
     }
+}
+
+fn cached_op_obj(
+    doc: &automerge::Automerge,
+    obj: &automerge::legacy::ObjectId,
+    cache: &mut HashMap<automerge::legacy::ObjectId, automerge::ObjId>,
+) -> Result<automerge::ObjId, ModelError> {
+    if let Some(resolved) = cache.get(obj) {
+        return Ok(resolved.clone());
+    }
+    let resolved = op_obj(doc, obj)?;
+    cache.insert(obj.clone(), resolved.clone());
+    Ok(resolved)
 }
 
 /// The object a change's operation names, as the document addresses it.

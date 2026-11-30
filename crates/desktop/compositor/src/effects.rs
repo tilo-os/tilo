@@ -284,6 +284,21 @@ impl<E: Element> Element for RoundedElement<E> {
     }
 }
 
+fn clip_regions_to_row(
+    dst_loc: Point<i32, Physical>,
+    row: Rectangle<i32, Physical>,
+    regions: &[Rectangle<i32, Physical>],
+    out: &mut Vec<Rectangle<i32, Physical>>,
+) {
+    out.clear();
+    for &rect in regions {
+        let absolute = Rectangle::new(rect.loc + dst_loc, rect.size);
+        if let Some(part) = absolute.intersection(row) {
+            out.push(Rectangle::new(part.loc - row.loc, part.size));
+        }
+    }
+}
+
 impl<R, E> RenderElement<R> for RoundedElement<E>
 where
     R: Renderer,
@@ -305,31 +320,20 @@ where
         if bands.len() <= 1 {
             return self.element.draw(frame, src, dst, damage, opaque_regions);
         }
-        // `damage` and `opaque_regions` are relative to `dst` ; each row is handed its own share of
-        // them.
-        let within = |rect: Rectangle<i32, Physical>, row: Rectangle<i32, Physical>| {
-            let absolute = Rectangle::new(rect.loc + dst.loc, rect.size);
-            absolute
-                .intersection(row)
-                .map(|part| Rectangle::new(part.loc - row.loc, part.size))
-        };
+        if damage.is_empty() {
+            return Ok(());
+        }
+        let mut damage_buf = Vec::with_capacity(damage.len());
+        let mut opaque_buf = Vec::with_capacity(opaque_regions.len());
         for row in bands {
             let Some(row) = row.intersection(dst) else {
                 continue;
             };
-            let damage: Vec<Rectangle<i32, Physical>> = damage
-                .iter()
-                .copied()
-                .filter_map(|rect| within(rect, row))
-                .collect();
-            if damage.is_empty() {
+            clip_regions_to_row(dst.loc, row, damage, &mut damage_buf);
+            if damage_buf.is_empty() {
                 continue;
             }
-            let opaque: Vec<Rectangle<i32, Physical>> = opaque_regions
-                .iter()
-                .copied()
-                .filter_map(|rect| within(rect, row))
-                .collect();
+            clip_regions_to_row(dst.loc, row, opaque_regions, &mut opaque_buf);
             // The row's share of the source, so the buffer is drawn as one.
             let across = |length: i32, whole: i32, of: f64| {
                 if whole > 0 {
@@ -346,7 +350,8 @@ where
                 src.loc + Point::from((left, top)),
                 Size::from((width, height)),
             );
-            self.element.draw(frame, row_src, row, &damage, &opaque)?;
+            self.element
+                .draw(frame, row_src, row, &damage_buf, &opaque_buf)?;
         }
         Ok(())
     }
@@ -584,6 +589,65 @@ where
         .map(OutputRenderElement::Frame)
 }
 
+pub(crate) fn frame_bounds(
+    card: Rectangle<f64, Logical>,
+    frame: &WindowFrame,
+    output_scale: f64,
+) -> Option<Rectangle<i32, Physical>> {
+    let shadow = frame.shadow.filter(|s| s.rgba[3] > 0);
+    let edge = frame.edge.filter(|e| e.rgba[3] > 0 && e.width > 0.0);
+    let (w, h) = (card.size.w * output_scale, card.size.h * output_scale);
+    let ok = [
+        card.loc.x,
+        card.loc.y,
+        card.size.w,
+        card.size.h,
+        output_scale,
+    ]
+    .into_iter()
+    .all(f64::is_finite);
+    if (shadow.is_none() && edge.is_none())
+        || !ok
+        || card.size.w <= 0.0
+        || card.size.h <= 0.0
+        || output_scale <= 0.0
+        || w < 0.5
+        || h < 0.5
+    {
+        return None;
+    }
+    let offset = shadow.map_or(0.0, |s| s.offset_y * output_scale);
+    let sigma = shadow.map_or(0.0, |s| s.blur.max(0.0) * output_scale / 2.0);
+    let reach = (2.5 * sigma)
+        .max(edge.map_or(0.0, |e| e.width.max(0.0) * output_scale))
+        .ceil()
+        + 2.0;
+    let slack = output_scale.ceil().max(1.0);
+    let at: Point<i32, Physical> = card.loc.to_physical_precise_round(output_scale);
+    let px = window_frame::pixels;
+    let (l, t, r, b) = (
+        px(reach + 1.0),
+        px(reach + (-offset).max(0.0) + 1.0),
+        px(reach + slack + 1.0),
+        px(reach + offset.max(0.0) + slack + 1.0),
+    );
+    Some(Rectangle::new(
+        Point::from((at.x.saturating_sub(l), at.y.saturating_sub(t))),
+        Size::from((px(w) + l + r, px(h) + t + b)),
+    ))
+}
+
+pub(crate) fn lift_bounds(
+    card: Rectangle<f64, Logical>,
+    shadows: &[WindowFrame],
+    output_scale: f64,
+) -> Option<Rectangle<i32, Physical>> {
+    shadows
+        .iter()
+        .filter_map(|f| frame_bounds(card, f, output_scale))
+        .reduce(Rectangle::merge)
+}
+
 /// The shadows a floating window's card (`card` , output-local logical) casts, each a frame round
 /// it, clipped to `clip` : what they darken of a window behind it.
 pub(crate) fn lift<R>(
@@ -610,6 +674,9 @@ where
     shadows
         .iter()
         .rev()
+        .filter(|frame| {
+            frame_bounds(card, frame, output_scale).is_some_and(|bounds| bounds.overlaps(clip))
+        })
         .filter_map(|frame| {
             frame_element(
                 renderer,
@@ -825,6 +892,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::window_frame::{Edge, Shadow};
 
     #[test]
     fn a_window_fits_its_picture_centred_with_its_aspect_kept() {
@@ -836,5 +904,54 @@ mod tests {
         assert_eq!((at.x, at.y), (37.5, 0.0));
         assert!(fit((0.0, 10.0), (0.0, 0.0, 10.0, 10.0)).is_none());
         assert!(fit((10.0, 10.0), (0.0, 0.0, 0.0, 10.0)).is_none());
+    }
+
+    #[test]
+    fn clip_regions_and_frame_bounds() {
+        let r = |x, y, w, h| Rectangle::new(Point::from((x, y)), Size::from((w, h)));
+        let regions = [r(0, 0, 50, 20), r(40, 15, 60, 30)];
+        let mut scratch = Vec::with_capacity(regions.len());
+        let ptr = scratch.as_ptr();
+        clip_regions_to_row(
+            Point::from((100, 200)),
+            r(100, 215, 100, 5),
+            &regions,
+            &mut scratch,
+        );
+        assert_eq!((scratch.len(), scratch.as_ptr()), (2, ptr));
+        let images = FrameImages::default();
+        let card =
+            Rectangle::<f64, Logical>::new(Point::from((120.5, 80.25)), Size::from((200.0, 100.0)));
+        let custom = WindowFrame {
+            radius: 0.0,
+            shadow: Some(Shadow {
+                offset_y: 8.0,
+                blur: 24.0,
+                rgba: [0, 0, 0, 128],
+            }),
+            edge: Some(Edge {
+                width: 2.0,
+                rgba: [255, 255, 255, 90],
+            }),
+        };
+        let frames = [WindowFrame::default(), custom];
+        for scale in [1.0, 1.5, 2.0] {
+            let at: Point<i32, Physical> = card.loc.to_physical_precise_round(scale);
+            for f in &frames {
+                let bounds = frame_bounds(card, f, scale).unwrap();
+                let img = images.image(f, (card.size.w, card.size.h), scale).unwrap();
+                let px = window_frame::pixels;
+                let log =
+                    Size::<i32, Logical>::from((px(img.size.0 / scale), px(img.size.1 / scale)));
+                let actual = Rectangle::new(
+                    (at.to_f64() + Point::<f64, Physical>::from(img.origin)).to_i32_round(),
+                    log.to_physical_precise_round(scale),
+                );
+                assert!(bounds.contains_rect(actual));
+            }
+        }
+        assert!(frame_bounds(card, &WindowFrame::square(), 1.0).is_none());
+        let f0 = frame_bounds(card, &frames[0], 1.0).unwrap();
+        assert!(lift_bounds(card, &frames, 1.0).unwrap().contains_rect(f0));
     }
 }

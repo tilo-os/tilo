@@ -6,7 +6,7 @@ use super::expr::dotted;
 use super::{Checker, Ctx, Ex, StateRef, conv, store_op};
 use crate::abi::Imp;
 use crate::ast::{self, ExprKind, UiCall, UiKind, UiStmt};
-use crate::diag::Span;
+use crate::diag::{Diagnostic, Span};
 use crate::ir::{self, Ek, LocalId, Stmt};
 use crate::prims::{self, Prim};
 use crate::resolve::{CKind, Callable, TypeInfo};
@@ -419,11 +419,7 @@ impl Checker<'_> {
                     self.match_ui(scrutinee, arms, parent, s.span);
                 }
                 UiKind::Fact { label, value, .. } => {
-                    self.err(
-                        "E098",
-                        s.span,
-                        "a fact is a chip derived from the field it shows: `facts(t) { ... }` holds the chips only the view can offer, never a `\"Label\": value`",
-                    );
+                    self.err("E098", s.span, FACT_ERROR);
                     let _ = self.expr(label, None);
                     let _ = self.expr(value, None);
                 }
@@ -1717,6 +1713,69 @@ impl Checker<'_> {
             Ty::Unit,
         )));
     }
+
+    /// Walk parsed UI statements without type-checking to catch removed UI primitives (`E096`),
+    /// removed named arguments (`E096`), and labelled facts (`E098`).
+    pub(crate) fn check_ui_syntax(stmts: &[UiStmt], diags: &mut Vec<Diagnostic>) {
+        for stmt in stmts {
+            match &stmt.kind {
+                UiKind::Call(call) => {
+                    let (callee, args) = match &call.call.kind {
+                        ExprKind::Call { callee, args, .. } => (callee.as_ref(), args.as_slice()),
+                        _ => (&call.call, &[][..]),
+                    };
+                    match &callee.kind {
+                        ExprKind::Ident(name) => {
+                            if let Some(msg) = removed_prim(name) {
+                                diags.push(Diagnostic::new("E096", callee.span, msg));
+                            } else {
+                                check_removed_args(name, args, diags);
+                            }
+                        }
+                        ExprKind::Field { base, name }
+                            if matches!(&base.kind, ExprKind::Ident(pkg) if pkg == "ui") =>
+                        {
+                            check_removed_args(&name.name, args, diags);
+                        }
+                        _ => {}
+                    }
+                    if let Some(block) = &call.block {
+                        Self::check_ui_syntax(block, diags);
+                    }
+                }
+                UiKind::For { body, .. } | UiKind::Part { body, .. } => {
+                    Self::check_ui_syntax(body, diags);
+                }
+                UiKind::If { then, els, .. } | UiKind::IfLet { then, els, .. } => {
+                    Self::check_ui_syntax(then, diags);
+                    if let Some(branch) = els {
+                        Self::check_ui_syntax(branch, diags);
+                    }
+                }
+                UiKind::Match { arms, .. } => {
+                    for arm in arms {
+                        Self::check_ui_syntax(&arm.body, diags);
+                    }
+                }
+                UiKind::Fact { .. } => {
+                    diags.push(Diagnostic::new("E098", stmt.span, FACT_ERROR));
+                }
+                UiKind::Let { .. } | UiKind::State(_) | UiKind::On { .. } => {}
+            }
+        }
+    }
+}
+
+const FACT_ERROR: &str = "a fact is a chip derived from the field it shows: `facts(t) { ... }` holds the chips only the view can offer, never a `\"Label\": value`";
+
+fn check_removed_args(prim: &str, args: &[ast::Arg], diags: &mut Vec<Diagnostic>) {
+    for arg in args {
+        if let Some(name) = &arg.name
+            && let Some(msg) = removed_arg(prim, &name.name)
+        {
+            diags.push(Diagnostic::new("E096", name.span, msg));
+        }
+    }
 }
 
 fn removed_prim(name: &str) -> Option<&'static str> {
@@ -1748,6 +1807,15 @@ pub(super) fn removed_arg(prim: &str, arg: &str) -> Option<&'static str> {
         }
         ("image" | "Image", "width" | "height") => {
             "an image takes its size from the layout, never in pixels: `fill`, `min:`/`max:` or `aspect: 16/9`"
+        }
+        ("list", "sort") => {
+            "`list` in a view's content takes no `sort:`; a window that lists resources is `std.list(of, items, sort: ...)`"
+        }
+        ("list", "filter") => {
+            "`list` in a view's content takes no `filter:`; a window that lists resources is `std.list(of, items, filter: ...)`"
+        }
+        ("list", "empty") => {
+            "`list` in a view's content takes no `empty:`; a window that lists resources is `std.list(of, items, empty: ...)`"
         }
         _ => return None,
     })

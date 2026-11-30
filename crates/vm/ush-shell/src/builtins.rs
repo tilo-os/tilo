@@ -182,7 +182,12 @@ fn source(sh: &mut Shell, args: &[String]) -> Exec {
             return Ok(1);
         }
     };
-    let saved = (!rest.is_empty()).then(|| std::mem::replace(&mut sh.positional, rest.to_vec()));
+    let saved = (!rest.is_empty()).then(|| {
+        std::mem::replace(
+            &mut sh.positional,
+            std::collections::VecDeque::from(rest.to_vec()),
+        )
+    });
     sh.call_depth = sh.call_depth.saturating_add(1);
     let result = sh.eval_text(&text);
     sh.call_depth = sh.call_depth.saturating_sub(1);
@@ -315,16 +320,20 @@ fn set(sh: &mut Shell, args: &[String]) -> Exec {
     while let Some(arg) = args.get(i) {
         let on = arg.starts_with('-');
         if arg == "--" {
-            sh.positional = args.get(i.saturating_add(1)..).unwrap_or(&[]).to_vec();
+            sh.positional = std::collections::VecDeque::from(
+                args.get(i.saturating_add(1)..).unwrap_or(&[]).to_vec(),
+            );
             return Ok(0);
         }
         if arg == "-" {
             sh.options.xtrace = false;
-            sh.positional = args.get(i.saturating_add(1)..).unwrap_or(&[]).to_vec();
+            sh.positional = std::collections::VecDeque::from(
+                args.get(i.saturating_add(1)..).unwrap_or(&[]).to_vec(),
+            );
             return Ok(0);
         }
         if !(on || arg.starts_with('+')) {
-            sh.positional = args.get(i..).unwrap_or(&[]).to_vec();
+            sh.positional = std::collections::VecDeque::from(args.get(i..).unwrap_or(&[]).to_vec());
             return Ok(0);
         }
         let flags: String = arg.chars().skip(1).collect();
@@ -1149,7 +1158,7 @@ fn getopts(sh: &mut Shell, args: &[String]) -> Exec {
         return Ok(usage(sh, message));
     };
     let params: Vec<String> = if given.is_empty() {
-        sh.positional.clone()
+        sh.positional.iter().cloned().collect()
     } else {
         given.to_vec()
     };

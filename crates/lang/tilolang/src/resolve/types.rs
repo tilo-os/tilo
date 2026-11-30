@@ -134,7 +134,7 @@ impl Resolver<'_> {
                 app: self.env.app.clone(),
                 name,
             };
-            self.env.aliases.push((key, ty));
+            self.env.to_mut().aliases.push((key, ty));
         }
         for t in &decls {
             let mut fields: Vec<FieldInfo> = Vec::new();
@@ -190,18 +190,19 @@ impl Resolver<'_> {
                         );
                     }
                 }
-                self.env.prefs.push(key.clone());
-                self.env.roots.push(key.clone());
+                self.env.to_mut().prefs.push(key.clone());
+                self.env.to_mut().roots.push(key.clone());
             }
-            self.env.types.push(TypeInfo {
+            let id = if t.prefs {
+                // A preference is a reading, not a document of the app's: its id names it a
+                // published resource ([`crate::meta::PackageMeta::prefs`]).
+                format!("{}#{}", self.env.app, t.name.name)
+            } else {
+                id_of(lock, &t.name.name)
+            };
+            self.env.to_mut().types.push(TypeInfo {
                 key,
-                id: if t.prefs {
-                    // A preference is a reading, not a document of the app's: its id names it a
-                    // published resource ([`crate::meta::PackageMeta::prefs`]).
-                    format!("{}#{}", self.env.app, t.name.name)
-                } else {
-                    id_of(lock, &t.name.name)
-                },
+                id,
                 doc: t.doc.join("\n"),
                 fields,
                 search: crate::meta::SearchMeta::default(),
@@ -237,9 +238,9 @@ impl Resolver<'_> {
                 &self.env,
                 self.diags,
             );
-            self.env.types[at].search = search;
+            self.env.to_mut().types[at].search = search;
             if let Some(live) = &t.live {
-                self.env.types[at].live = crate::search::live_pred(
+                let live_meta = crate::search::live_pred(
                     &self.env.types[at],
                     &live.when,
                     &self.env,
@@ -249,6 +250,7 @@ impl Resolver<'_> {
                     when,
                     view: String::new(),
                 });
+                self.env.to_mut().types[at].live = live_meta;
             }
         }
     }

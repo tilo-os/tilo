@@ -916,7 +916,7 @@ impl Shell {
             }
             Parameter::Special(special) => match special {
                 SpecialParameter::AllPositionalParameters { concatenate } => ParamValue {
-                    values: self.positional.clone(),
+                    values: self.positional.iter().cloned().collect(),
                     at: !concatenate,
                     star: *concatenate,
                     set: !self.positional.is_empty(),
@@ -1084,73 +1084,71 @@ fn brace_expand(text: &str) -> Vec<String> {
 
 fn remove_affix(value: &str, pat: &Pattern, suffix: bool, largest: bool) -> String {
     let chars: Vec<char> = value.chars().collect();
-    let n = chars.len();
-    let lengths: Vec<usize> = if largest {
-        (0..=n).rev().collect()
-    } else {
-        (0..=n).collect()
-    };
-    for len in lengths {
-        let (affix, rest) = if suffix {
-            let start = n.saturating_sub(len);
-            (chars.get(start..), chars.get(..start))
-        } else {
-            (chars.get(..len), chars.get(len..))
-        };
-        if let (Some(affix), Some(rest)) = (affix, rest)
-            && pat.matches_chars(affix)
-        {
-            return rest.iter().collect();
+    if suffix {
+        if let Some(start) = pat.match_suffix_start(&chars, largest) {
+            return chars.get(..start).unwrap_or_default().iter().collect();
         }
+    } else if let Some(len) = pat.match_prefix_len(&chars, largest) {
+        return chars.get(len..).unwrap_or_default().iter().collect();
     }
     value.to_string()
 }
 
 fn replace(value: &str, pat: &Pattern, with: &str, kind: &SubstringMatchKind) -> String {
+    if pat.is_literal() {
+        let needle = pat.literal();
+        if needle.is_empty() {
+            return match kind {
+                SubstringMatchKind::Prefix => format!("{with}{value}"),
+                SubstringMatchKind::Suffix => format!("{value}{with}"),
+                SubstringMatchKind::FirstOccurrence | SubstringMatchKind::Anywhere => {
+                    value.to_string()
+                }
+            };
+        }
+        return match kind {
+            SubstringMatchKind::Prefix => value
+                .strip_prefix(&needle)
+                .map_or_else(|| value.to_string(), |rest| format!("{with}{rest}")),
+            SubstringMatchKind::Suffix => value
+                .strip_suffix(&needle)
+                .map_or_else(|| value.to_string(), |head| format!("{head}{with}")),
+            SubstringMatchKind::FirstOccurrence => value.replacen(&needle, with, 1),
+            SubstringMatchKind::Anywhere => value.replace(&needle, with),
+        };
+    }
     let chars: Vec<char> = value.chars().collect();
-    let n = chars.len();
     match kind {
-        SubstringMatchKind::Prefix => {
-            for len in (0..=n).rev() {
-                if chars.get(..len).is_some_and(|p| pat.matches_chars(p)) {
-                    let rest: String = chars.get(len..).unwrap_or(&[]).iter().collect();
-                    return format!("{with}{rest}");
-                }
-            }
-            value.to_string()
-        }
-        SubstringMatchKind::Suffix => {
-            for start in 0..=n {
-                if chars.get(start..).is_some_and(|p| pat.matches_chars(p)) {
-                    let head: String = chars.get(..start).unwrap_or(&[]).iter().collect();
-                    return format!("{head}{with}");
-                }
-            }
-            value.to_string()
-        }
+        SubstringMatchKind::Prefix => pat.match_prefix_len(&chars, true).map_or_else(
+            || value.to_string(),
+            |len| {
+                let rest: String = chars.get(len..).unwrap_or_default().iter().collect();
+                format!("{with}{rest}")
+            },
+        ),
+        SubstringMatchKind::Suffix => pat.match_suffix_start(&chars, true).map_or_else(
+            || value.to_string(),
+            |start| {
+                let head: String = chars.get(..start).unwrap_or_default().iter().collect();
+                format!("{head}{with}")
+            },
+        ),
         SubstringMatchKind::FirstOccurrence | SubstringMatchKind::Anywhere => {
             let all = matches!(kind, SubstringMatchKind::Anywhere);
-            let mut out = String::new();
-            let mut i = 0_usize;
-            let mut replaced = false;
-            while i < n {
-                let found = if replaced && !all {
-                    None
-                } else {
-                    (i.saturating_add(1)..=n)
-                        .rev()
-                        .find(|&end| chars.get(i..end).is_some_and(|p| pat.matches_chars(p)))
-                };
-                if let Some(end) = found {
-                    out.push_str(with);
-                    i = end;
-                    replaced = true;
-                } else {
-                    if let Some(c) = chars.get(i) {
-                        out.push(*c);
-                    }
-                    i = i.saturating_add(1);
+            let mut out = String::with_capacity(value.len());
+            let mut pos = 0_usize;
+            while let Some((start, end)) = pat.find_non_empty(&chars, pos) {
+                for &c in chars.get(pos..start).unwrap_or_default() {
+                    out.push(c);
                 }
+                out.push_str(with);
+                pos = end;
+                if !all {
+                    break;
+                }
+            }
+            for &c in chars.get(pos..).unwrap_or_default() {
+                out.push(c);
             }
             out
         }

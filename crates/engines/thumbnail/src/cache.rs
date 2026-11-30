@@ -4,7 +4,7 @@
 //! to ([`ThumbKey`]), so a changed file gets a new key and identical content shares one
 //! preview across paths and peers.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -98,6 +98,7 @@ struct Cache {
 struct Entries {
     tick: u64,
     map: HashMap<ThumbKey, (u64, Arc<Vec<u8>>)>,
+    order: BTreeMap<u64, ThumbKey>,
 }
 
 impl Entries {
@@ -123,8 +124,10 @@ impl Cache {
         let mut entries = self.lock();
         let tick = entries.touch();
         let entry = entries.map.get_mut(key)?;
-        entry.0 = tick;
+        let old = std::mem::replace(&mut entry.0, tick);
         let value = Arc::clone(&entry.1);
+        entries.order.remove(&old);
+        entries.order.insert(tick, *key);
         drop(entries);
         Some(value)
     }
@@ -139,14 +142,12 @@ impl Cache {
         }
         let mut entries = self.lock();
         let tick = entries.touch();
-        entries.map.insert(key, (tick, value));
+        if let Some((old_tick, _)) = entries.map.insert(key, (tick, value)) {
+            entries.order.remove(&old_tick);
+        }
+        entries.order.insert(tick, key);
         while entries.map.len() as u64 > self.capacity {
-            let Some(oldest) = entries
-                .map
-                .iter()
-                .min_by_key(|(_, (used, _))| *used)
-                .map(|(k, _)| *k)
-            else {
+            let Some((_, oldest)) = entries.order.pop_first() else {
                 break;
             };
             entries.map.remove(&oldest);
@@ -163,6 +164,7 @@ pub struct ThumbCache {
     /// Cap on the number of indexed previews; the least-recently-written are
     /// pruned past it so the cache stays bounded across sessions.
     max_entries: usize,
+    known_entries: Arc<Mutex<Option<usize>>>,
 }
 
 impl ThumbCache {
@@ -204,6 +206,7 @@ impl ThumbCache {
             index: Some(index),
             mem: Cache::new(mem_capacity),
             max_entries,
+            known_entries: Arc::default(),
         })
     }
 
@@ -215,6 +218,7 @@ impl ThumbCache {
             index: None,
             mem: Cache::new(mem_capacity),
             max_entries: 0,
+            known_entries: Arc::default(),
         }
     }
 
@@ -263,40 +267,56 @@ impl ThumbCache {
             return;
         };
         if tilo_files::native::atomic::write_regenerable(&entry, address.as_bytes()).is_ok() {
-            self.prune();
+            let mut known = self.known_entries.lock_recover();
+            if let Some(count) = *known
+                && count < self.max_entries
+            {
+                *known = Some(count.saturating_add(1));
+            } else {
+                *known = self.prune();
+            }
         }
     }
 
     /// Past `max_entries` indexed previews, drop the least-recently-written
     /// entries down to ~90% of the cap, then collect the previews nothing
     /// indexes any more.
-    fn prune(&self) {
-        let Some(Ok(rd)) = self.index.as_ref().map(std::fs::read_dir) else {
-            return;
-        };
-        let mut entries: Vec<(std::time::SystemTime, PathBuf)> = rd
+    fn prune(&self) -> Option<usize> {
+        let dir: Vec<_> = std::fs::read_dir(self.index.as_ref()?)
+            .ok()?
             .filter_map(Result::ok)
-            .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+            .collect();
+        if dir.len() <= self.max_entries {
+            return Some(dir.len());
+        }
+        let mut entries: Vec<_> = dir
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, e)| Some((e.metadata().ok()?.modified().ok()?, i, e.path())))
             .collect();
         if entries.len() <= self.max_entries {
-            return;
+            return Some(entries.len());
         }
-        entries.sort_by_key(|(t, _)| *t);
         let target = self.max_entries.saturating_mul(9) / 10;
         let to_remove = entries.len().saturating_sub(target);
+        if to_remove > 0 && to_remove < entries.len() {
+            entries.select_nth_unstable_by_key(to_remove, |(t, order, _)| (*t, *order));
+        }
         let kept = entries.split_off(to_remove.min(entries.len()));
-        for (_, path) in entries {
+        for (_, _, path) in entries {
             let _ = std::fs::remove_file(path);
         }
+        let kept_len = kept.len();
         let live: BTreeSet<String> = kept
             .into_iter()
-            .filter_map(|(_, path)| std::fs::read_to_string(path).ok())
+            .filter_map(|(_, _, path)| std::fs::read_to_string(path).ok())
             .map(|address| address.trim().to_ascii_lowercase())
             .filter(|address| tilo_content::valid_hash(address))
             .collect();
         // A store that manages its own retention reports unsupported; the
         // index is still bounded.
         let _ = self.store.collect_unreferenced(&live);
+        Some(kept_len)
     }
 }
 

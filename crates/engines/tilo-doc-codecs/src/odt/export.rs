@@ -225,54 +225,6 @@ fn inject_manifest_entries(manifest: &[u8], entries: &[(String, &'static str)]) 
     }
 }
 
-fn mark_style(m: &MarkSpan) -> Option<(String, String)> {
-    match m.name.as_str() {
-        "strong" => Some(("qdoc-strong".into(), r#"fo:font-weight="bold""#.into())),
-        "em" => Some(("qdoc-em".into(), r#"fo:font-style="italic""#.into())),
-        "underline" => Some((
-            "qdoc-underline".into(),
-            r#"style:text-underline-style="solid""#.into(),
-        )),
-        "strike" => Some((
-            "qdoc-strike".into(),
-            r#"style:text-line-through-style="solid""#.into(),
-        )),
-        "fontSize" => m
-            .value
-            .as_int()
-            .map(|n| (format!("qdoc-fs-{n}"), format!(r#"fo:font-size="{n}pt""#))),
-        "fontFamily" => m.value.as_str().map(|f| {
-            (
-                format!("qdoc-ff-{f}"),
-                format!(r#"style:font-name="{}""#, font_name(f)),
-            )
-        }),
-        "color" => m.value.as_str().map(|c| {
-            (
-                format!("qdoc-color-{}", color_token(c)),
-                format!(r#"fo:color="{c}""#),
-            )
-        }),
-        "highlight" => m.value.as_str().map(|c| {
-            (
-                format!("qdoc-hl-{}", color_token(c)),
-                format!(r#"fo:background-color="{c}""#),
-            )
-        }),
-        "super" => Some((
-            "qdoc-super".into(),
-            r#"style:text-position="super 58%""#.into(),
-        )),
-        "sub" => Some(("qdoc-sub".into(), r#"style:text-position="sub 58%""#.into())),
-        "lang" => m
-            .value
-            .as_str()
-            .filter(|c| !c.is_empty())
-            .map(|c| (format!("qdoc-lang-{}", lang_token(c)), lang_text_props(c))),
-        _ => None,
-    }
-}
-
 fn color_token(c: &str) -> String {
     c.chars().filter(char::is_ascii_alphanumeric).collect()
 }
@@ -317,6 +269,21 @@ struct InlineCtx<'a> {
     comments: CommentIndex<'a>,
 }
 
+const ODT_STYLE_MARKS: [&str; 12] = [
+    "strong",
+    "em",
+    "underline",
+    "strike",
+    "super",
+    "sub",
+    "fontSize",
+    "fontFamily",
+    "color",
+    "highlight",
+    "lang",
+    super::content::MARK_ODT_SPAN,
+];
+
 /// Render a block's text with `text:a` hyperlinks (outer) and `text:span` style wrappers
 /// (inner), closing and re-opening each whenever it changes so output stays well-nested even
 /// for overlapping marks; a `note-ref` placeholder emits the referenced inline `text:note`.
@@ -339,8 +306,10 @@ fn render_inline(text: &str, marks: &[MarkSpan], ctx: &mut InlineCtx<'_>) -> Str
             out.push_str("</text:a>");
         }
     };
+    let (mut last_style_gen, mut cached_want): (Option<[u64; 12]>, Vec<String>) =
+        (None, Vec::new());
 
-    for point in plan.points() {
+    plan.for_each_point(|point| {
         let boundary = &point.boundary;
         if !boundary.is_empty() {
             close_inline(&mut out, &mut open, &mut cur_link);
@@ -380,9 +349,9 @@ fn render_inline(text: &str, marks: &[MarkSpan], ctx: &mut InlineCtx<'_>) -> Str
             }
         }
 
-        let Some(run) = point.run.as_ref() else {
+        let Some(run) = point.segment.as_ref() else {
             debug_assert_eq!(point.offset, text_len);
-            continue;
+            return;
         };
         let link = run.link;
         if link != cur_link {
@@ -395,10 +364,14 @@ fn render_inline(text: &str, marks: &[MarkSpan], ctx: &mut InlineCtx<'_>) -> Str
             }
             cur_link = link;
         }
-        let want = span_styles(run, &mut ctx.used);
-        if want != open {
+        let style_gen = ODT_STYLE_MARKS.map(|m| run.marks.generation(m));
+        if last_style_gen != Some(style_gen) {
+            cached_want = span_styles(run.marks, &mut ctx.used);
+            last_style_gen = Some(style_gen);
+        }
+        if cached_want != open {
             close_spans(&mut out, &mut open);
-            for name in &want {
+            for name in &cached_want {
                 let _ = write!(out, r#"<text:span text:style-name="{name}">"#);
                 open.push(name.clone());
             }
@@ -409,10 +382,10 @@ fn render_inline(text: &str, marks: &[MarkSpan], ctx: &mut InlineCtx<'_>) -> Str
                 out.push_str(&super::notes::render_inline_note(note, ctx.note_ctr));
             }
             after_space = false;
-            continue;
+            return;
         }
         push_run_text(&mut out, run, &mut after_space);
-    }
+    });
     close_inline(&mut out, &mut open, &mut cur_link);
     out
 }
@@ -420,25 +393,72 @@ fn render_inline(text: &str, marks: &[MarkSpan], ctx: &mut InlineCtx<'_>) -> Str
 /// The text styles a run is wrapped in, outermost first: a kept text style, then the
 /// generated ones stating the modeled properties (registered in `used`).
 fn span_styles(
-    run: &tilo_doc::export::InlineRun<'_>,
+    active: &tilo_doc::export::ActiveMarks<'_>,
     used: &mut std::collections::BTreeMap<String, String>,
 ) -> Vec<String> {
-    let mut want: Vec<String> = run
-        .marks
-        .iter()
-        .filter_map(|m| {
-            mark_style(m).map(|(name, props)| {
-                used.insert(name.clone(), props);
-                name
-            })
-        })
-        .collect();
+    let mut want = Vec::new();
+    let mut add = |name: String, props: String| {
+        used.insert(name.clone(), props);
+        want.push(name);
+    };
+    for (mark, name, props) in [
+        ("strong", "qdoc-strong", r#"fo:font-weight="bold""#),
+        ("em", "qdoc-em", r#"fo:font-style="italic""#),
+        (
+            "underline",
+            "qdoc-underline",
+            r#"style:text-underline-style="solid""#,
+        ),
+        (
+            "strike",
+            "qdoc-strike",
+            r#"style:text-line-through-style="solid""#,
+        ),
+        ("super", "qdoc-super", r#"style:text-position="super 58%""#),
+        ("sub", "qdoc-sub", r#"style:text-position="sub 58%""#),
+    ] {
+        if active.has(mark) {
+            add(name.into(), props.into());
+        }
+    }
+    for n in active
+        .unique_values("fontSize")
+        .filter_map(tilo_doc::document::MarkValue::as_int)
+    {
+        add(format!("qdoc-fs-{n}"), format!(r#"fo:font-size="{n}pt""#));
+    }
+    for v in active
+        .unique_values("fontFamily")
+        .filter_map(tilo_doc::document::MarkValue::as_str)
+    {
+        add(
+            format!("qdoc-ff-{v}"),
+            format!(r#"style:font-name="{}""#, font_name(v)),
+        );
+    }
+    for v in active.unique_values("color").filter_map(|v| v.as_str()) {
+        add(
+            format!("qdoc-color-{}", color_token(v)),
+            format!(r#"fo:color="{v}""#),
+        );
+    }
+    for v in active.unique_values("highlight").filter_map(|v| v.as_str()) {
+        add(
+            format!("qdoc-hl-{}", color_token(v)),
+            format!(r#"fo:background-color="{v}""#),
+        );
+    }
+    for v in active
+        .unique_values("lang")
+        .filter_map(|v| v.as_str())
+        .filter(|v| !v.is_empty())
+    {
+        add(format!("qdoc-lang-{}", lang_token(v)), lang_text_props(v));
+    }
     want.sort();
     want.dedup();
-    if let Some(kept) = run
-        .marks
-        .iter()
-        .find(|m| m.name == super::content::MARK_ODT_SPAN)
+    if let Some(kept) = active
+        .first(super::content::MARK_ODT_SPAN)
         .and_then(|m| m.value.as_str())
     {
         want.insert(0, escape_attr(kept));
@@ -446,8 +466,12 @@ fn span_styles(
     want
 }
 
-fn push_run_text(out: &mut String, run: &tilo_doc::export::InlineRun<'_>, after_space: &mut bool) {
-    let content = crate::preserve::run_content(run.text, &run.marks, MARK_ODT_XML);
+fn push_run_text(
+    out: &mut String,
+    seg: &tilo_doc::export::InlineSegmentRef<'_, '_>,
+    after_space: &mut bool,
+) {
+    let content = crate::preserve::segment_content_active(seg.text, seg.marks, MARK_ODT_XML);
     if let Some(xml) = content.kept {
         out.push_str(xml);
         *after_space = false;
@@ -612,7 +636,7 @@ fn list_style_def_xml(name: &str, key: &ListKey) -> String {
 }
 
 /// What a list's style encodes: numbered (in a format, from a start) or bulleted.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct ListKey {
     ordered: bool,
     format: String,
@@ -636,29 +660,26 @@ impl ListKey {
 }
 
 struct ListStyle {
-    name: String,
-    key: ListKey,
     xml: String,
 }
+
+type ListStyles = (Vec<ListStyle>, std::collections::HashMap<ListKey, String>);
 
 /// The opening `<text:list …>` tag for the list `li` lives in, referencing a reconstructed
 /// `text:list-style` (deduped on its key), plus `text:start-value` (a restart) or
 /// `text:continue-numbering`. Without a style a list re-imports, and renders, unnumbered.
-fn open_list_tag(li: &BlockView, head: &ContentHead, list_styles: &mut Vec<ListStyle>) -> String {
+fn open_list_tag(li: &BlockView, head: &ContentHead, list_styles: &mut ListStyles) -> String {
     let key = ListKey::of(li);
     let start = key.start;
     let name = if let Some(kept) = head.reused_list_style(li, &key) {
         kept.to_string()
-    } else if let Some(s) = list_styles.iter().find(|s| s.key == key) {
-        s.name.clone()
+    } else if let Some(existing) = list_styles.1.get(&key) {
+        existing.clone()
     } else {
-        let name = format!("Lqdoc{}", list_styles.len().saturating_add(1));
+        let name = format!("Lqdoc{}", list_styles.0.len().saturating_add(1));
         let xml = list_style_def_xml(&name, &key);
-        list_styles.push(ListStyle {
-            name: name.clone(),
-            key,
-            xml,
-        });
+        list_styles.1.insert(key, name.clone());
+        list_styles.0.push(ListStyle { xml });
         name
     };
     let mut tag = format!(r#"<text:list text:style-name="{name}""#);
@@ -672,14 +693,18 @@ fn open_list_tag(li: &BlockView, head: &ContentHead, list_styles: &mut Vec<ListS
 }
 
 type ParaStyleEntry = (Option<String>, String, String);
+type ParaStyles = (
+    Vec<ParaStyleEntry>,
+    std::collections::HashMap<ParaStyleEntry, usize>,
+);
 
-fn register_auto(styles: &mut Vec<ParaStyleEntry>, key: ParaStyleEntry) -> String {
-    if let Some(i) = styles.iter().position(|p| p == &key) {
-        format!("Pqdoc{}", i.saturating_add(1))
-    } else {
-        styles.push(key);
-        format!("Pqdoc{}", styles.len())
-    }
+fn register_auto(styles: &mut ParaStyles, key: ParaStyleEntry) -> String {
+    let idx = *styles.1.entry(key.clone()).or_insert_with(|| {
+        let i = styles.0.len();
+        styles.0.push(key);
+        i
+    });
+    format!("Pqdoc{}", idx.saturating_add(1))
 }
 
 /// The `text:style-name="…"` attribute for a block, resolving an explicit named style and/or
@@ -688,7 +713,7 @@ fn resolve_para_style(
     b: &BlockView,
     head: &ContentHead,
     styles: &BTreeMap<String, BTreeMap<String, AttrVal>>,
-    auto: &mut Vec<ParaStyleEntry>,
+    auto: &mut ParaStyles,
     named_refs: &mut BTreeSet<String>,
 ) -> String {
     if let Some(style) = head.reused_para_style(b) {
@@ -1000,9 +1025,9 @@ fn build_content_xml(
     head: &ContentHead,
 ) -> String {
     let mut body = String::new();
-    let mut pstyles: Vec<ParaStyleEntry> = Vec::new();
+    let mut pstyles = ParaStyles::default();
     let mut named_refs: BTreeSet<String> = BTreeSet::new();
-    let mut list_styles: Vec<ListStyle> = Vec::new();
+    let mut list_styles = ListStyles::default();
     let mut graphic_styles: Vec<(String, String)> = Vec::new();
     let mut inline = InlineCtx {
         used: BTreeMap::new(),
@@ -1060,8 +1085,8 @@ fn build_content_xml(
         existing_style_names,
         &inline.used,
         &named_refs,
-        &pstyles,
-        &list_styles,
+        &pstyles.0,
+        &list_styles.0,
         &graphic_styles,
     );
 
@@ -1116,7 +1141,7 @@ fn render_list_run(
     i: &mut usize,
     body: &mut String,
     head: &ContentHead,
-    list_styles: &mut Vec<ListStyle>,
+    list_styles: &mut ListStyles,
     style_attr: &mut impl FnMut(&BlockView) -> String,
     inline: &mut InlineCtx<'_>,
 ) {

@@ -22,11 +22,14 @@
 //! change's text, is their own text, and taking the change back leaves it.
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 
 use automerge::{AutoCommit, ChangeHash, ObjId, ObjType, Patch, PatchAction, ReadDoc};
 
+use crate::history::sequence_replay::text_elements;
+
 /// A character's identity: its cursor, encoded.
-type Key = Vec<u8>;
+type Key = ObjId;
 
 /// What changes after a run did in one text object, by whom (actor hex).
 #[derive(Debug, Default)]
@@ -50,48 +53,69 @@ fn units(doc: &AutoCommit, text: &str) -> usize {
     }
 }
 
-fn key(doc: &AutoCommit, obj: &ObjId, unit: usize, at: Option<&[ChangeHash]>) -> Option<Key> {
-    doc.get_cursor(obj, unit, at)
-        .ok()
-        .map(|cursor| cursor.to_bytes())
+fn key_at(doc: &AutoCommit, obj: &ObjId, unit: usize, at: Option<&[ChangeHash]>) -> Option<Key> {
+    let got = at.map_or_else(|| doc.get(obj, unit), |h| doc.get_at(obj, unit, h));
+    got.ok().flatten().map(|(_, id)| id)
 }
-
-/// The characters each text patch of one diff (`lo` to `hi`) inserted, as
-/// of `hi`, and deleted, as of `lo`. A diff's patches into one sequence are
-/// in document order, each indexed as the ones before it left the text: an
-/// insertion's units are where they are at `hi`, and a deletion's are where
-/// they were at `lo` once the earlier patches' net growth is taken off.
-fn each_splice<'p>(
+fn keys_in_ranges(
+    doc: &AutoCommit,
+    obj: &ObjId,
+    ranges: &[Range<usize>],
+    at: Option<&[ChangeHash]>,
+) -> Vec<Key> {
+    let total: usize = ranges.iter().map(|r| r.end.saturating_sub(r.start)).sum();
+    if total == 0 {
+        return Vec::new();
+    }
+    if total == 1 {
+        return ranges
+            .iter()
+            .find_map(|r| (r.start < r.end).then_some(r.start))
+            .and_then(|u| key_at(doc, obj, u, at))
+            .into_iter()
+            .collect();
+    }
+    let elems = text_elements(doc, obj, at);
+    let mut out = Vec::with_capacity(total.min(elems.len()));
+    for r in ranges.iter().filter(|r| r.start < r.end) {
+        let idx = elems.partition_point(|e| e.2 <= r.start);
+        for (k, s, _) in elems.get(idx..).unwrap_or(&[]) {
+            if *s >= r.end {
+                break;
+            }
+            out.push(k.clone());
+        }
+    }
+    out
+}
+fn splice_ranges<'p>(
     doc: &AutoCommit,
     patches: impl IntoIterator<Item = &'p Patch>,
-    lo: &[ChangeHash],
-    hi: &[ChangeHash],
-    mut each: impl FnMut(&ObjId, Option<Key>, Option<Key>),
-) {
-    let mut grown: HashMap<ObjId, (usize, usize)> = HashMap::new();
+) -> HashMap<ObjId, (Vec<Range<usize>>, Vec<Range<usize>>)> {
+    let mut map: HashMap<ObjId, (usize, usize, Vec<Range<usize>>, Vec<Range<usize>>)> =
+        HashMap::new();
     for patch in patches {
         if !is_text(doc, &patch.obj) {
             continue;
         }
-        let (inserted, deleted) = grown.entry(patch.obj.clone()).or_default();
+        let (ins, del, ins_r, del_r) = map.entry(patch.obj.clone()).or_default();
         match &patch.action {
             PatchAction::SpliceText { index, value, .. } => {
-                let width = units(doc, &value.make_string());
-                for unit in *index..index.saturating_add(width) {
-                    each(&patch.obj, key(doc, &patch.obj, unit, Some(hi)), None);
-                }
-                *inserted = inserted.saturating_add(width);
+                let w = units(doc, &value.make_string());
+                ins_r.push(*index..*index + w);
+                *ins += w;
             }
             PatchAction::DeleteSeq { index, length } => {
-                let from = index.saturating_add(*deleted).saturating_sub(*inserted);
-                for unit in from..from.saturating_add(*length) {
-                    each(&patch.obj, None, key(doc, &patch.obj, unit, Some(lo)));
-                }
-                *deleted = deleted.saturating_add(*length);
+                let from = index.saturating_add(*del).saturating_sub(*ins);
+                del_r.push(from..from + *length);
+                *del += *length;
             }
             _ => {}
         }
     }
+    map.into_iter()
+        .map(|(k, (_, _, i, d))| (k, (i, d)))
+        .collect()
 }
 
 /// Note what one later change (`lo` to `hi`, its `patches`) by `actor` did
@@ -103,18 +127,18 @@ pub(super) fn record_later(
     actor: &str,
     out: &mut HashMap<ObjId, LaterText>,
 ) {
-    each_splice(doc, patches, lo, hi, |obj, inserted, deleted| {
+    for (obj, (ins_ranges, del_ranges)) in splice_ranges(doc, patches) {
         let later = out.entry(obj.clone()).or_default();
-        if let Some(key) = inserted {
+        for key in keys_in_ranges(doc, &obj, &ins_ranges, Some(hi)) {
             later
                 .inserted
                 .entry(key)
                 .or_insert_with(|| actor.to_owned());
         }
-        if let Some(key) = deleted {
+        for key in keys_in_ranges(doc, &obj, &del_ranges, Some(lo)) {
             later.deleted.entry(key).or_insert_with(|| actor.to_owned());
         }
-    });
+    }
 }
 
 /// What the run did in one text object: the characters it inserted, and
@@ -131,45 +155,42 @@ struct Own {
 pub(super) fn rewritten(
     doc: &AutoCommit,
     forward: &[Patch],
-    (before, after): (&[ChangeHash], &[ChangeHash]),
+    (_before, after): (&[ChangeHash], &[ChangeHash]),
     later: &HashMap<ObjId, LaterText>,
 ) -> HashMap<ObjId, String> {
     let mut own: HashMap<ObjId, Own> = HashMap::new();
-    // Only a text somebody wrote in since can have been rewritten: the run's
-    // characters are read in those alone, so taking back a paste nobody
-    // touched since reads none of its characters.
     let forward: Vec<&Patch> = forward
         .iter()
         .filter(|patch| later.contains_key(&patch.obj))
         .collect();
-    // Where the run deleted, as of `after`: a diff's later patches into a
-    // text are all further on, so a deletion's index is its place then.
-    let deletions: Vec<(ObjId, usize)> = forward
-        .iter()
-        .filter(|patch| is_text(doc, &patch.obj))
-        .filter_map(|patch| match &patch.action {
-            PatchAction::DeleteSeq { index, .. } => Some((patch.obj.clone(), *index)),
-            _ => None,
-        })
-        .collect();
-    each_splice(doc, forward, before, after, |obj, inserted, _| {
-        if let Some(key) = inserted {
-            own.entry(obj.clone()).or_default().inserted.insert(key);
+    let mut deletions: HashMap<ObjId, Vec<usize>> = HashMap::new();
+    for patch in &forward {
+        if is_text(doc, &patch.obj)
+            && let PatchAction::DeleteSeq { index, .. } = &patch.action
+        {
+            deletions.entry(patch.obj.clone()).or_default().push(*index);
         }
-    });
-    for (obj, index) in deletions {
+    }
+    for (obj, (ins_ranges, _)) in splice_ranges(doc, forward) {
+        own.entry(obj.clone())
+            .or_default()
+            .inserted
+            .extend(keys_in_ranges(doc, &obj, &ins_ranges, Some(after)));
+    }
+    for (obj, indices) in deletions {
         let entry = own.entry(obj.clone()).or_default();
-        let mut before_it = index;
-        let anchor = loop {
-            let Some(unit) = before_it.checked_sub(1) else {
-                break None;
-            };
-            match key(doc, &obj, unit, Some(after)) {
-                Some(key) if entry.inserted.contains(&key) => before_it = unit,
-                other => break other,
-            }
-        };
-        entry.deleted_after.insert(anchor);
+        let elems = text_elements(doc, &obj, Some(after));
+        for index in indices {
+            let pos = elems.partition_point(|e| e.2 <= index);
+            let anchor = elems
+                .get(..pos)
+                .unwrap_or(&[])
+                .iter()
+                .rev()
+                .find(|(k, _, _)| !entry.inserted.contains(k))
+                .map(|(k, _, _)| k.clone());
+            entry.deleted_after.insert(anchor);
+        }
     }
     own.into_iter()
         .filter_map(|(obj, own)| {
@@ -184,31 +205,25 @@ fn rewriter(doc: &AutoCommit, obj: &ObjId, own: &Own, later: &LaterText) -> Opti
     if let Some(actor) = own.inserted.iter().find_map(|key| later.deleted.get(key)) {
         return Some(actor.clone());
     }
-    // Where each character somebody else typed since is now, when it is
-    // still there.
-    let mut typed: Vec<(usize, &String)> = later
-        .inserted
-        .iter()
-        .filter_map(|(bytes, actor)| {
-            let cursor = automerge::Cursor::try_from(bytes.as_slice()).ok()?;
-            let at = doc.get_cursor_position(obj, &cursor, None).ok()?;
-            (key(doc, obj, at, None).as_ref() == Some(bytes)).then_some((at, actor))
-        })
-        .collect();
-    if typed.is_empty() {
+    let elems = text_elements(doc, obj, None);
+    let mut spans: Vec<(usize, usize, &String)> = Vec::new();
+    for (k, s, e) in &elems {
+        if let Some(actor) = later.inserted.get(k) {
+            match spans.last_mut() {
+                Some((_, end, _)) if *end >= *s => *end = (*e).max(*end),
+                _ => spans.push((*s, *e, actor)),
+            }
+        }
+    }
+    if spans.is_empty() {
         return None;
     }
-    typed.sort_unstable();
-    typed.dedup_by_key(|(at, _)| *at);
-    // The live text a unit at a time: each unit holds the character it is
-    // part of.
     let live: Vec<char> = doc
         .text(obj)
         .ok()?
         .chars()
         .flat_map(|c| std::iter::repeat_n(c, units(doc, c.encode_utf8(&mut [0; 4]))))
         .collect();
-    // Two neighbouring units are on one line unless either is a line break.
     let one_line = |left: Option<usize>, right: Option<usize>| {
         let breaks = |unit: Option<usize>| {
             unit.and_then(|unit| live.get(unit))
@@ -216,23 +231,20 @@ fn rewriter(doc: &AutoCommit, obj: &ObjId, own: &Own, later: &LaterText) -> Opti
         };
         !breaks(left) && !breaks(right)
     };
-    let mine = |unit: usize| key(doc, obj, unit, None).is_some_and(|k| own.inserted.contains(&k));
-    // Each run of units somebody else typed: its first and past-its-last.
-    let mut runs: Vec<(usize, usize, &String)> = Vec::new();
-    for (at, actor) in typed {
-        match runs.last_mut() {
-            Some((_, end, _)) if *end >= at => *end = at.saturating_add(1).max(*end),
-            _ => runs.push((at, at.saturating_add(1), actor)),
-        }
-    }
-    runs.into_iter().find_map(|(start, end, actor)| {
+    let elem_at = |unit: usize| {
+        elems
+            .get(elems.partition_point(|e| e.2 <= unit))
+            .filter(|e| e.1 <= unit && unit < e.2)
+    };
+    let mine = |unit: usize| elem_at(unit).is_some_and(|(k, _, _)| own.inserted.contains(k));
+    spans.into_iter().find_map(|(start, end, actor)| {
         let left = start.checked_sub(1);
         let right = (end < live.len()).then_some(end);
         let last = end.checked_sub(1);
         let onto = (left.is_some_and(mine) && one_line(left, Some(start)))
             || (right.is_some_and(mine) && one_line(last, right));
         let left_key = match left {
-            Some(unit) => key(doc, obj, unit, None).map(Some),
+            Some(unit) => elem_at(unit).map(|(k, _, _)| Some(k.clone())),
             None => Some(None),
         };
         let where_deleted = left_key.is_some_and(|left_key| {

@@ -1025,25 +1025,59 @@ enum Directions {
     },
 }
 
+/// Path-compressing disjoint-set lookup for the next unpainted column `>= col`.
+fn next_unpainted(next_col: &mut [usize], mut col: usize) -> usize {
+    let mut root = col;
+    while let Some(&p) = next_col.get(root)
+        && p != root
+    {
+        root = p;
+    }
+    while let Some(slot) = next_col.get_mut(col)
+        && *slot != root
+    {
+        col = std::mem::replace(slot, root);
+    }
+    root
+}
+
 impl Directions {
     fn along(samples: &[Sample], radius: f32, area: Area) -> Self {
-        let mut values = vec![(0.0, 0.0); area.width().saturating_mul(area.height())];
+        let (width, height) = (area.width(), area.height());
+        let mut values = vec![(0.0, 0.0); width.saturating_mul(height)];
+        if area.is_empty() || samples.is_empty() {
+            return Self::Field { area, values };
+        }
         let reach = radius.max(1.0);
-        for sample in samples {
+        // Reverse painter's algorithm with per-row successor jump table: every pixel written once.
+        let stride = width.saturating_add(1);
+        let mut next_cols = (0..stride).collect::<Vec<_>>().repeat(height);
+        for sample in samples.iter().rev() {
             let x0 = cell(sample.x - reach, area.x1).max(area.x0);
             let y0 = cell(sample.y - reach, area.y1).max(area.y0);
             let x1 = cell(sample.x + reach + 1.0, area.x1.saturating_add(1)).min(area.x1);
             let y1 = cell(sample.y + reach + 1.0, area.y1.saturating_add(1)).min(area.y1);
+            if x0 >= x1 || y0 >= y1 {
+                continue;
+            }
+            let (lx0, lx1) = (x0.saturating_sub(area.x0), x1.saturating_sub(area.x0));
             for y in y0..y1 {
-                for x in x0..x1 {
-                    let local = at(
-                        area.width(),
-                        x.saturating_sub(area.x0),
-                        y.saturating_sub(area.y0),
-                    );
-                    if let Some(slot) = values.get_mut(local) {
-                        *slot = (sample.tx, sample.ty);
+                let ly = y.saturating_sub(area.y0);
+                let (row_off, val_off) = (ly.saturating_mul(stride), ly.saturating_mul(width));
+                let Some(row_next) = next_cols.get_mut(row_off..row_off.saturating_add(stride))
+                else {
+                    continue;
+                };
+                let mut col = next_unpainted(row_next, lx0);
+                while col < lx1 {
+                    if let Some(target) = values.get_mut(val_off.saturating_add(col)) {
+                        *target = (sample.tx, sample.ty);
                     }
+                    let next = col.saturating_add(1);
+                    if let Some(link) = row_next.get_mut(col) {
+                        *link = next;
+                    }
+                    col = next_unpainted(row_next, next);
                 }
             }
         }

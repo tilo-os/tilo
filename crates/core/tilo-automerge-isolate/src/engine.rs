@@ -81,12 +81,20 @@ pub(crate) fn change_hashes(incoming: &[u8]) -> Option<Vec<ChangeHash>> {
     if let Some(hashes) = automerge::stored_change_hashes(incoming) {
         return Some(hashes);
     }
-    Some(
-        changes(incoming)?
-            .iter()
-            .map(automerge::Change::hash)
-            .collect(),
-    )
+    // Stream one compressed chunk at a time so decoded changes are not all buffered in memory.
+    let mut hashes = Vec::new();
+    let mut framed = 0usize;
+    for chunk in crate::precheck::chunks(incoming) {
+        if !matches!(
+            chunk.kind,
+            crate::precheck::CHANGE | crate::precheck::COMPRESSED_CHANGE
+        ) {
+            return None;
+        }
+        framed = framed.checked_add(chunk.bytes.len())?;
+        hashes.push(automerge::Change::try_from(chunk.bytes).ok()?.hash());
+    }
+    (framed == incoming.len() && !hashes.is_empty()).then_some(hashes)
 }
 
 /// The changes `incoming` carries, in the order it carries them, when it is

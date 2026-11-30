@@ -24,14 +24,17 @@
 //!   collect. An action on the selection names it in its label.
 //! - Actions that act on what the person selected lead the other actions.
 
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use tilo_actions::{ActionSpec, ContextRequirement, FlatAction, ResourceSpec};
-use ui::search::system::{MAX_PROVIDER_SCORE, ResourceKind};
+use tilo_ui_base::text_match::{FieldWeight, ListIndex};
+use ui::search::system::{
+    MAX_PROVIDER_SCORE, ResourceKind, action_ranks, action_search_fields, provider_score,
+};
 
 use crate::model::{ActionTarget, Hit, Source, Target};
 use crate::providers::Content;
-use crate::rank;
 
 /// The provider id of the window's actions.
 pub const ACTIONS: &str = "window-actions";
@@ -53,22 +56,30 @@ pub fn acts_on_selection(spec: &ActionSpec) -> bool {
         .contains(&ContextRequirement::Selection)
 }
 
+fn hit_with_score(base: &Hit, score: i32) -> Hit {
+    Hit {
+        score: score.clamp(0, MAX_PROVIDER_SCORE),
+        ..base.clone()
+    }
+}
+
 /// What can be done in the window, each action once, read as a person reads
 /// it ([`tilo_actions::listed_row`]): its short label, and the item it acts
 /// on under it only where the label alone would not say which. Before
 /// anything is typed every action is listed, those acting on the selection
 /// first.
-struct Actions<'a> {
-    resources: &'a [ResourceSpec],
+struct WindowActions {
+    actions: Vec<(Hit, Option<i32>)>,
+    own_entries: Vec<usize>,
+    item_labels: Vec<String>,
+    item_label_actions: Vec<Vec<usize>>,
+    own_ranker: ListIndex,
+    item_ranker: ListIndex,
 }
 
-impl Source for Actions<'_> {
-    fn id(&self) -> &'static str {
-        ACTIONS
-    }
-
-    fn query(&self, needle: &str) -> Vec<Hit> {
-        let flat: Vec<FlatAction<'_>> = tilo_actions::flatten(self.resources)
+impl WindowActions {
+    fn new(resources: &[ResourceSpec]) -> Self {
+        let flat: Vec<FlatAction<'_>> = tilo_actions::flatten(resources)
             .into_iter()
             .filter(FlatAction::lists_a_row)
             // An item's own view is what its row among what the window
@@ -77,43 +88,46 @@ impl Source for Actions<'_> {
             .collect();
         // Two items offering the same action read alike: only then is the
         // item named under each. The same label on one item names nothing.
-        let mut items: std::collections::HashMap<tilo_actions::ListedRow, Vec<&str>> =
-            std::collections::HashMap::new();
+        let mut items: HashMap<tilo_actions::ListedRow, HashSet<&str>> = HashMap::new();
         for flat in &flat {
-            let named = items.entry(flat.row()).or_default();
-            if !named.contains(&flat.resource_label.as_str()) {
-                named.push(&flat.resource_label);
-            }
+            items
+                .entry(flat.row())
+                .or_default()
+                .insert(flat.resource_label.as_str());
         }
-        let browsing = needle.trim().is_empty();
         let count = i32::try_from(flat.len()).unwrap_or(i32::MAX);
-        let mut seen = std::collections::HashSet::new();
-        flat.iter()
-            .zip(0_i32..)
-            .filter_map(|(flat, at)| {
-                if !seen.insert(flat.key.clone()) {
-                    return None;
+        let mut seen = HashSet::with_capacity(flat.len());
+        let mut actions = Vec::with_capacity(flat.len());
+        let mut own_entries = Vec::new();
+        let (mut item_labels, mut item_label_actions, mut item_label_ids) =
+            (Vec::new(), Vec::new(), HashMap::new());
+        for (flat, at) in flat.iter().zip(0_i32..) {
+            if !seen.insert(flat.key.as_str()) {
+                continue;
+            }
+            let mut row = flat.row();
+            if items.get(&row).is_some_and(|named| named.len() > 1) {
+                row = tilo_actions::listed_row(&flat.action.label, Some(&flat.resource_label));
+            }
+            let action_idx = actions.len();
+            let browse_score = if flat.depth == 0 {
+                own_entries.push(action_idx);
+                Some(MAX_PROVIDER_SCORE.saturating_sub(at.min(count)))
+            } else {
+                let label_idx = *item_label_ids
+                    .entry(flat.resource_label.as_str())
+                    .or_insert_with(|| {
+                        item_labels.push(flat.resource_label.clone());
+                        item_label_actions.push(Vec::new());
+                        item_labels.len().saturating_sub(1)
+                    });
+                if let Some(bucket) = item_label_actions.get_mut(label_idx) {
+                    bucket.push(action_idx);
                 }
-                let mut row = flat.row();
-                if items.get(&row).is_some_and(|named| named.len() > 1) {
-                    row = tilo_actions::listed_row(&flat.action.label, Some(&flat.resource_label));
-                }
-                let score = if browsing {
-                    // Unasked, an item's actions would be listed once per
-                    // item: the window's own come, the items' answer to
-                    // their names.
-                    if flat.depth > 0 {
-                        return None;
-                    }
-                    MAX_PROVIDER_SCORE.saturating_sub(at.min(count))
-                } else if flat.depth == 0 {
-                    // The window's own actions: the window is what was
-                    // searched, so its name finds none of them.
-                    rank::action_match_score(needle, &row.title, &flat.action.keywords, "")?
-                } else {
-                    rank::item_action_match_score(needle, &flat.resource_label)?
-                };
-                Some(Hit {
+                None
+            };
+            actions.push((
+                Hit {
                     row: None,
                     preview: None,
                     faces: Vec::new(),
@@ -124,7 +138,7 @@ impl Source for Actions<'_> {
                     title: row.title,
                     subtitle: row.subtitle,
                     facts: Vec::new(),
-                    score: score.clamp(0, MAX_PROVIDER_SCORE),
+                    score: 0,
                     icon: action_icon(flat.action),
                     target: Target::Action(Box::new(ActionTarget {
                         resource: flat.resource_id.clone(),
@@ -133,8 +147,84 @@ impl Source for Actions<'_> {
                         spec: flat.action.clone(),
                         preset: None,
                     })),
+                },
+                browse_score,
+            ));
+        }
+        Self {
+            actions,
+            own_entries,
+            item_labels,
+            item_label_actions,
+            own_ranker: ListIndex::default().with_ranks(action_ranks),
+            item_ranker: ListIndex::default(),
+        }
+    }
+}
+
+impl Source for WindowActions {
+    fn id(&self) -> &'static str {
+        ACTIONS
+    }
+
+    fn query(&self, needle: &str) -> Vec<Hit> {
+        if needle.trim().is_empty() {
+            return self
+                .own_entries
+                .iter()
+                .filter_map(|&i| {
+                    self.actions
+                        .get(i)
+                        .and_then(|(h, s)| Some(hit_with_score(h, (*s)?)))
                 })
-            })
+                .collect();
+        }
+        let mut matched: Vec<(usize, i32)> = Vec::new();
+        if !self.own_entries.is_empty() {
+            let own_ranks = self.own_ranker.ranks(
+                needle,
+                self.own_entries.iter().map(|&i| {
+                    self.actions.get(i).map_or_else(Vec::new, |(h, _)| {
+                        let kw = match &h.target {
+                            Target::Action(a) => a.spec.keywords.as_slice(),
+                            _ => &[],
+                        };
+                        action_search_fields(&h.title, kw, "")
+                    })
+                }),
+            );
+            matched.extend(
+                self.own_entries
+                    .iter()
+                    .zip(own_ranks)
+                    .filter_map(|(&idx, rank)| Some((idx, provider_score(rank?)))),
+            );
+        }
+        if !self.item_labels.is_empty() {
+            let item_ranks = self.item_ranker.ranks(
+                needle,
+                self.item_labels
+                    .iter()
+                    .map(|l| [(l.as_str(), FieldWeight::TITLE)]),
+            );
+            for (li, rank) in item_ranks.into_iter().enumerate() {
+                let Some(rank) = rank else {
+                    continue;
+                };
+                let score = provider_score(rank);
+                matched.extend(
+                    self.item_label_actions
+                        .get(li)
+                        .into_iter()
+                        .flatten()
+                        .map(|&idx| (idx, score)),
+                );
+            }
+        }
+        matched.sort_by_key(|&(idx, _)| idx);
+        matched
+            .into_iter()
+            .filter_map(|(idx, score)| Some(hit_with_score(&self.actions.get(idx)?.0, score)))
             .collect()
     }
 }
@@ -151,7 +241,8 @@ pub fn selection_first(hits: &mut [Hit]) {
 
 /// One window's search, over what it publishes now.
 pub struct WindowSearch {
-    resources: Vec<ResourceSpec>,
+    empty: bool,
+    actions: WindowActions,
     content: Content,
     /// What the app answers over a service it connects to, asked only for this window's
     /// search: its own search action, which the host runs by address.
@@ -166,9 +257,12 @@ impl WindowSearch {
         resources: Vec<ResourceSpec>,
         providers: Vec<Box<dyn ui::search::SearchProvider>>,
     ) -> Self {
+        let empty = resources.is_empty();
+        let actions = WindowActions::new(&resources);
         Self {
-            content: Content::new(providers, resources.clone()).browsing(),
-            resources,
+            empty,
+            actions,
+            content: Content::new(providers, resources).browsing(),
             extra: None,
         }
     }
@@ -204,7 +298,7 @@ impl WindowSearch {
 
     /// Whether the window publishes anything to search.
     pub fn is_empty(&self) -> bool {
-        self.resources.is_empty()
+        self.empty
     }
 }
 
@@ -217,12 +311,7 @@ impl Source for WindowSearch {
     /// done in it, each hit under its own provider.
     fn query(&self, needle: &str) -> Vec<Hit> {
         let mut hits = self.content.query(needle);
-        hits.extend(
-            Actions {
-                resources: &self.resources,
-            }
-            .query(needle),
-        );
+        hits.extend(self.actions.query(needle));
         // What the app's own search over a service it connects to found: asked here, since
         // it holds the app's live handles, and only ever for this window's search.
         if let Some(extra) = &self.extra {

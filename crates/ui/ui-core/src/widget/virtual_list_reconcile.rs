@@ -2,7 +2,7 @@
 //! the rows that stay keep their widgets where they stand, the rows built anew are mounted in their
 //! place, and the rows the list lets go of keep the layout walk's place until a remount unmounts
 //! them.
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use super::{ListKey, VirtualRows};
 use super::{MountedRow, MountedRowState, RowBuild, RowSelection, groups};
@@ -314,6 +314,17 @@ impl VirtualRows {
             .into_iter()
             .map(|row| (row.key.clone(), row))
             .collect::<HashMap<_, _>>();
+        let mut old_by_index: HashMap<usize, ListKey> = old
+            .iter()
+            .map(|(key, row)| (row.index, key.clone()))
+            .collect();
+        let mut letting_go_by_index: HashMap<usize, VecDeque<_>> = HashMap::new();
+        for (place, laid_out) in std::mem::take(&mut self.letting_go) {
+            letting_go_by_index
+                .entry(place)
+                .or_default()
+                .push_back(laid_out);
+        }
         self.groups.clear_folded();
         let mut seen = HashSet::new();
         let mut mounted = Vec::with_capacity(range.len());
@@ -356,19 +367,11 @@ impl VirtualRows {
             let at_that_place = if previous.is_some() {
                 None
             } else {
-                let at = old
-                    .iter()
-                    .find(|(_, row)| row.index == index)
-                    .map(|(key, _)| key.clone());
-                at.and_then(|at| old.remove(&at))
+                old_by_index
+                    .remove(&index)
+                    .and_then(|at| old.remove(&at))
                     .and_then(MountedRow::laid_out)
-                    .or_else(|| {
-                        let at = self
-                            .letting_go
-                            .iter()
-                            .position(|(place, _)| *place == index)?;
-                        Some(self.letting_go.remove(at).1)
-                    })
+                    .or_else(|| letting_go_by_index.get_mut(&index)?.pop_front())
             };
             let keep = previous.as_ref().is_some_and(|row| {
                 !self.invalidated.contains(&row.key)
@@ -461,7 +464,12 @@ impl VirtualRows {
             self.remount = true;
             self.layout_dirty = true;
         }
-        let mut letting_go = std::mem::take(&mut self.letting_go);
+        let mut letting_go = Vec::new();
+        for (place, queue) in letting_go_by_index {
+            for laid_out in queue {
+                letting_go.push((place, laid_out));
+            }
+        }
         for (_, row) in old {
             self.keep_keyboard_row(&row);
             let place = row.index;

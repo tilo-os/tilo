@@ -449,7 +449,11 @@ where
     // What the shells draw over the windows: the card a window in front of another stands on lies
     // over it, so everything behind is drawn around the card and under the shadows it casts.
     let mut covers: Vec<Rectangle<i32, Physical>> = Vec::new();
-    let mut lifts: Vec<(Rectangle<f64, Logical>, &[crate::WindowFrame])> = Vec::new();
+    let mut lifts: Vec<(
+        Rectangle<f64, Logical>,
+        &[crate::WindowFrame],
+        Option<Rectangle<i32, Physical>>,
+    )> = Vec::new();
     for (front, window) in stack.into_iter().enumerate() {
         let window = &window;
         for gone in closing.get(front).into_iter().flatten() {
@@ -474,7 +478,10 @@ where
             window.geometry().size.to_physical_precise_round(scale),
         );
         for piece in visible.iter().filter_map(|piece| piece.intersection(shown)) {
-            for &(card, shadows) in &lifts {
+            for &(card, shadows, reach) in &lifts {
+                if reach.is_none_or(|r| r.intersection(piece).is_none()) {
+                    continue;
+                }
                 elements.extend(crate::effects::lift(
                     renderer,
                     &state.frame_images,
@@ -491,10 +498,9 @@ where
             let (x, y, width, height) = cover.rect;
             let rect = Rectangle::new((x, y).into(), (width, height).into());
             covers.push(physical(rect, origin, scale));
-            lifts.push((
-                Rectangle::new(rect.loc.to_f64() - origin, rect.size.to_f64()),
-                &cover.shadows,
-            ));
+            let card = Rectangle::new(rect.loc.to_f64() - origin, rect.size.to_f64());
+            let reach = crate::effects::lift_bounds(card, &cover.shadows, scale);
+            lifts.push((card, &cover.shadows, reach));
         }
         // What the window drew is kept while it stands, so its close has a frame to animate even
         // once its surface is gone.
@@ -545,41 +551,75 @@ where
     elements
 }
 
-/// `bounds` with every one of `covers` taken out of it: the pieces it still shows in.
+/// `bounds` with every one of `covers` taken out via sorted horizontal band sweep (`O(C^2)`).
 fn outside(
     bounds: Rectangle<i32, Physical>,
     covers: &[Rectangle<i32, Physical>],
 ) -> Vec<Rectangle<i32, Physical>> {
-    let mut pieces = vec![bounds];
+    if bounds.size.w <= 0 || bounds.size.h <= 0 {
+        return Vec::new();
+    }
+    let edges =
+        |r: Rectangle<i32, Physical>| (r.loc.x, r.loc.y, r.loc.x + r.size.w, r.loc.y + r.size.h);
+    let (bx0, by0, bx1, by1) = edges(bounds);
+    let (mut clipped, mut ys) = (Vec::new(), vec![by0, by1]);
     for cover in covers {
-        let Some(cover) = cover.intersection(bounds) else {
+        let Some(ov) = cover.intersection(bounds) else {
             continue;
         };
-        let mut left = Vec::with_capacity(pieces.len().saturating_mul(4));
-        for piece in pieces {
-            let Some(overlap) = piece.intersection(cover) else {
-                left.push(piece);
-                continue;
-            };
-            let (x0, y0) = (piece.loc.x, piece.loc.y);
-            let (x1, y1) = (x0 + piece.size.w, y0 + piece.size.h);
-            let (cx0, cy0) = (overlap.loc.x, overlap.loc.y);
-            let (cx1, cy1) = (cx0 + overlap.size.w, cy0 + overlap.size.h);
-            for (ax0, ay0, ax1, ay1) in [
-                (x0, y0, x1, cy0),
-                (x0, cy1, x1, y1),
-                (x0, cy0, cx0, cy1),
-                (cx1, cy0, x1, cy1),
-            ] {
-                if ax1 > ax0 && ay1 > ay0 {
-                    left.push(Rectangle::new(
-                        Point::from((ax0, ay0)),
-                        Size::from((ax1 - ax0, ay1 - ay0)),
-                    ));
-                }
-            }
+        let box4 = edges(ov);
+        if box4 == (bx0, by0, bx1, by1) {
+            return Vec::new();
         }
-        pieces = left;
+        clipped.push(box4);
+        ys.extend([box4.1, box4.3]);
+    }
+    if clipped.is_empty() {
+        return vec![bounds];
+    }
+    ys.sort_unstable();
+    ys.dedup();
+    let (mut pieces, mut spans, mut prev, mut next) = (
+        Vec::<Rectangle<i32, Physical>>::new(),
+        Vec::new(),
+        Vec::<(i32, i32, usize)>::new(),
+        Vec::new(),
+    );
+    for pair in ys.windows(2) {
+        let [y0, y1] = *pair else { continue };
+        spans.clear();
+        spans.extend(
+            clipped
+                .iter()
+                .filter(|&&(_, cy0, _, cy1)| cy0 <= y0 && cy1 >= y1)
+                .map(|&(x0, _, x1, _)| (x0, x1)),
+        );
+        spans.sort_unstable();
+        next.clear();
+        let mut cursor = bx0;
+        let mut emit = |gx0: i32, gx1: i32| {
+            if gx1 <= gx0 {
+                return;
+            }
+            if let Some(&(_, _, idx)) = prev.iter().find(|&&(px0, px1, _)| px0 == gx0 && px1 == gx1)
+                && let Some(rect) = pieces.get_mut(idx)
+            {
+                rect.size.h += y1 - y0;
+                next.push((gx0, gx1, idx));
+            } else {
+                next.push((gx0, gx1, pieces.len()));
+                pieces.push(Rectangle::new(
+                    Point::from((gx0, y0)),
+                    Size::from((gx1 - gx0, y1 - y0)),
+                ));
+            }
+        };
+        for &(sx0, sx1) in &spans {
+            emit(cursor, sx0);
+            cursor = cursor.max(sx1);
+        }
+        emit(cursor, bx1);
+        std::mem::swap(&mut prev, &mut next);
     }
     pieces
 }

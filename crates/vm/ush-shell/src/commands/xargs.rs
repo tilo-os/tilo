@@ -199,6 +199,7 @@ impl Batcher {
         }
         let mut argv = self.command.clone();
         let base = argv.len();
+        let mut cur_len = line_len(&argv);
         let mut lines = 0_usize;
         loop {
             let next = match self.carry.take() {
@@ -209,7 +210,7 @@ impl Batcher {
                 self.done = true;
                 break;
             };
-            let would = line_len(&argv).saturating_add(item.len()).saturating_add(1);
+            let would = cur_len.saturating_add(item.len()).saturating_add(1);
             if would > o.size {
                 if argv.len() == base {
                     ctx.error("argument line too long");
@@ -222,6 +223,7 @@ impl Batcher {
                 self.carry = Some((item, ends_line));
                 break;
             }
+            cur_len = would;
             argv.push(item);
             if ends_line {
                 lines = lines.saturating_add(1);

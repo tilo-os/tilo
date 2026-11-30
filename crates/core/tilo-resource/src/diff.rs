@@ -155,6 +155,7 @@ pub enum RunOp {
 /// whole-span replace, so a pathologically long edit can't drive the
 /// quadratic character alignment.
 const RUN_DIFF_CHAR_CAP: usize = 8_192;
+const MAX_HALF_EDITS: usize = 1_024;
 
 /// Character-level diff of two texts into `Equal`/`Insert`/`Delete` runs: the
 /// common start and end are equal, the span between them aligns by longest
@@ -188,60 +189,148 @@ pub fn text_runs(old: &str, new: &str) -> Vec<TextRun> {
     coalesce(ops)
 }
 
-/// `dp[i][j]`, or `0` past either edge.
-fn dp_at(dp: &[Vec<u32>], i: usize, j: usize) -> u32 {
-    dp.get(i).and_then(|row| row.get(j)).copied().unwrap_or(0)
-}
-
-/// Per-character LCS edit script over two char slices.
 fn lcs_char_ops(old: &[char], new: &[char]) -> Vec<(RunOp, char)> {
-    let n = old.len();
-    let m = new.len();
-    let mut dp = vec![vec![0u32; m.saturating_add(1)]; n.saturating_add(1)];
-    for i in (0..n).rev() {
-        for j in (0..m).rev() {
-            let value = match (old.get(i).copied(), new.get(j).copied()) {
-                (Some(oi), Some(nj)) if oi == nj => {
-                    dp_at(&dp, i.saturating_add(1), j.saturating_add(1)).saturating_add(1)
-                }
-                _ => dp_at(&dp, i.saturating_add(1), j).max(dp_at(&dp, i, j.saturating_add(1))),
-            };
-            if let Some(cell) = dp.get_mut(i).and_then(|row| row.get_mut(j)) {
-                *cell = value;
+    let mut ops = Vec::with_capacity(old.len().max(new.len()));
+    let (mut vf, mut vb) = (Vec::new(), Vec::new());
+    conquer(old, new, &mut vf, &mut vb, &mut ops);
+    ops
+}
+fn conquer(
+    old: &[char],
+    new: &[char],
+    vf: &mut Vec<isize>,
+    vb: &mut Vec<isize>,
+    ops: &mut Vec<(RunOp, char)>,
+) {
+    let (pre, suf) = crate::text::common_ends(old, new);
+    ops.extend(
+        old.get(..pre)
+            .unwrap_or(&[])
+            .iter()
+            .map(|&c| (RunOp::Equal, c)),
+    );
+    let a = old.get(pre..old.len().saturating_sub(suf)).unwrap_or(&[]);
+    let b = new.get(pre..new.len().saturating_sub(suf)).unwrap_or(&[]);
+    if a.is_empty() {
+        ops.extend(b.iter().map(|&c| (RunOp::Insert, c)));
+    } else if b.is_empty() {
+        ops.extend(a.iter().map(|&c| (RunOp::Delete, c)));
+    } else if let Some((x, y, u, v)) = middle_snake(a, b, vf, vb) {
+        conquer(
+            a.get(..x).unwrap_or(&[]),
+            b.get(..y).unwrap_or(&[]),
+            vf,
+            vb,
+            ops,
+        );
+        ops.extend(
+            a.get(x..u)
+                .unwrap_or(&[])
+                .iter()
+                .map(|&c| (RunOp::Equal, c)),
+        );
+        conquer(
+            a.get(u..).unwrap_or(&[]),
+            b.get(v..).unwrap_or(&[]),
+            vf,
+            vb,
+            ops,
+        );
+    } else {
+        ops.extend(a.iter().map(|&c| (RunOp::Delete, c)));
+        ops.extend(b.iter().map(|&c| (RunOp::Insert, c)));
+    }
+    ops.extend(
+        old.get(old.len().saturating_sub(suf)..)
+            .unwrap_or(&[])
+            .iter()
+            .map(|&c| (RunOp::Equal, c)),
+    );
+}
+#[allow(
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::arithmetic_side_effects,
+    reason = "Myers diagonals are bounded by RUN_DIFF_CHAR_CAP <= 8192"
+)]
+fn middle_snake(
+    old: &[char],
+    new: &[char],
+    vf: &mut Vec<isize>,
+    vb: &mut Vec<isize>,
+) -> Option<(usize, usize, usize, usize)> {
+    let (n, m) = (old.len() as isize, new.len() as isize);
+    let (delta, max_d) = (n - m, ((n + m + 1) / 2).min(MAX_HALF_EDITS as isize));
+    let (odd, off) = ((delta & 1) != 0, max_d + 1);
+    let get = |v: &[isize], k: isize| v.get((off + k) as usize).copied().unwrap_or(-1);
+    let set = |v: &mut [isize], k: isize, val: isize| {
+        if let Some(cell) = v.get_mut((off + k) as usize) {
+            *cell = val;
+        }
+    };
+    for v in [&mut *vf, &mut *vb] {
+        v.clear();
+        v.resize((2 * off + 2) as usize, -1);
+        set(v, 1, 0);
+    }
+    let pick = |v: &[isize], k: isize, d: isize| {
+        let left = if k > -d && get(v, k - 1) >= 0 {
+            get(v, k - 1) + 1
+        } else {
+            -1
+        };
+        left.max(if k < d { get(v, k + 1) } else { -1 })
+    };
+    for d in 0..=max_d {
+        for k in (-d..=d).step_by(2) {
+            let mut x = pick(vf, k, d);
+            let mut y = x - k;
+            if x < 0 || x > n || y < 0 || y > m {
+                continue;
+            }
+            let (x0, y0) = (x, y);
+            while x < n
+                && y < m
+                && old
+                    .get(x as usize)
+                    .is_some_and(|c| new.get(y as usize) == Some(c))
+            {
+                (x, y) = (x + 1, y + 1);
+            }
+            set(vf, k, x);
+            let bk = delta - k;
+            if odd && bk >= -(d - 1) && bk < d && get(vb, bk) >= 0 && x + get(vb, bk) >= n {
+                return Some((x0 as usize, y0 as usize, x as usize, y as usize));
+            }
+        }
+        for k in (-d..=d).step_by(2) {
+            let mut bx = pick(vb, k, d);
+            let mut by = bx - k;
+            if bx < 0 || bx > n || by < 0 || by > m {
+                continue;
+            }
+            let (bx0, by0) = (bx, by);
+            while bx < n
+                && by < m
+                && old
+                    .get((n - 1 - bx) as usize)
+                    .is_some_and(|c| new.get((m - 1 - by) as usize) == Some(c))
+            {
+                (bx, by) = (bx + 1, by + 1);
+            }
+            set(vb, k, bx);
+            let fk = delta - k;
+            if !odd && fk >= -d && fk <= d && get(vf, fk) >= 0 && get(vf, fk) + bx >= n {
+                return Some((
+                    (n - bx) as usize,
+                    (m - by) as usize,
+                    (n - bx0) as usize,
+                    (m - by0) as usize,
+                ));
             }
         }
     }
-    let mut ops = Vec::new();
-    let (mut i, mut j) = (0, 0);
-    while i < n && j < m {
-        let (Some(oi), Some(nj)) = (old.get(i).copied(), new.get(j).copied()) else {
-            break;
-        };
-        if oi == nj {
-            ops.push((RunOp::Equal, oi));
-            i = i.saturating_add(1);
-            j = j.saturating_add(1);
-        } else if dp_at(&dp, i.saturating_add(1), j) >= dp_at(&dp, i, j.saturating_add(1)) {
-            ops.push((RunOp::Delete, oi));
-            i = i.saturating_add(1);
-        } else {
-            ops.push((RunOp::Insert, nj));
-            j = j.saturating_add(1);
-        }
-    }
-    ops.extend(
-        old.get(i..)
-            .unwrap_or(&[])
-            .iter()
-            .map(|c| (RunOp::Delete, *c)),
-    );
-    ops.extend(
-        new.get(j..)
-            .unwrap_or(&[])
-            .iter()
-            .map(|c| (RunOp::Insert, *c)),
-    );
-    ops
+    None
 }
 
 /// Merge a per-character op stream into contiguous runs.

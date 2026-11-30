@@ -152,8 +152,11 @@ pub(crate) async fn sign_in(
     let _ = ask(&mut server, "QUIT", step).await;
     if answer.code == 235 {
         Ok(())
+    } else if (400..500).contains(&answer.code) {
+        // A transient answer: the server signs nobody in for now, whatever was typed.
+        Err(crate::for_now("SMTP"))
     } else {
-        Err("SMTP server rejected the saved credential".into())
+        Err(crate::refused("SMTP", &answer.lines.join(" ")))
     }
 }
 

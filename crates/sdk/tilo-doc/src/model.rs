@@ -1547,6 +1547,29 @@ fn marks_on(doc: &AutoCommit, block_obj: &ObjId) -> Vec<MarkSpan> {
 fn text_and_marks(doc: &AutoCommit, tid: &ObjId) -> (String, Vec<MarkSpan>) {
     #[cfg(test)]
     MARK_READS.with(|count| count.set(count.get().saturating_add(1)));
+    let Ok(raw) = doc.text(tid) else {
+        return (String::new(), Vec::new());
+    };
+    if doc.text_encoding() == automerge::TextEncoding::UnicodeCodePoint && !raw.contains('\u{fffc}')
+    {
+        let Ok(am_marks) = doc.marks(tid) else {
+            return (raw, Vec::new());
+        };
+        let mut marks: Vec<MarkSpan> = am_marks
+            .into_iter()
+            .filter(|m| m.start < m.end && !m.value().is_null())
+            .map(|m| MarkSpan {
+                start: m.start,
+                end: m.end,
+                name: m.name().to_owned(),
+                value: m.value().into(),
+            })
+            .collect();
+        marks.compact_sort_by(|a, b| {
+            (a.start, a.end, &a.name, &a.value).cmp(&(b.start, b.end, &b.name, &b.value))
+        });
+        return (raw, marks);
+    }
     let Ok(spans) = doc.spans(tid) else {
         return (String::new(), Vec::new());
     };

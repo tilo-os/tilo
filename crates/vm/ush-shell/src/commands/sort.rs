@@ -180,17 +180,18 @@ pub fn sort(ctx: &Ctx<'_>, args: &[String]) -> i32 {
                 .map(|l| super::util::chomp(l, delimiter)),
         );
     }
+    let mut rows: Vec<PreparedLine<'_>> = lines.into_iter().map(|l| s.prepare(l)).collect();
     if check {
-        for (i, pair) in lines.windows(2).enumerate() {
+        for (i, pair) in rows.windows(2).enumerate() {
             let [a, b] = pair else { continue };
-            let order = s.compare(a, b);
+            let order = s.compare_prepared(a, b);
             if order == Ordering::Greater || unique && order == Ordering::Equal {
                 if !quiet_check {
                     let name = operands.first().map_or("-", String::as_str);
                     ctx.error(format!(
                         "{name}:{}: disorder: {}",
                         i.saturating_add(2),
-                        String::from_utf8_lossy(b)
+                        String::from_utf8_lossy(b.0)
                     ));
                 }
                 return 1;
@@ -198,13 +199,13 @@ pub fn sort(ctx: &Ctx<'_>, args: &[String]) -> i32 {
         }
         return 0;
     }
-    lines.sort_by(|a, b| s.compare(a, b));
+    rows.sort_by(|a, b| s.compare_prepared(a, b));
     if unique {
-        lines.dedup_by(|b, a| s.compare_keys(a, b) == Ordering::Equal);
+        rows.dedup_by(|b, a| s.compare_prepared_keys(a, b) == Ordering::Equal);
     }
     let mut out = Vec::new();
-    for line in &lines {
-        out.extend_from_slice(line);
+    for row in &rows {
+        out.extend_from_slice(row.0);
         out.push(delimiter);
     }
     if let Some(file) = output {
@@ -327,9 +328,14 @@ fn skip_blanks(line: &[u8], mut at: usize, end: usize) -> usize {
     at
 }
 
+type PreparedLine<'l> = (&'l [u8], Vec<(&'l [u8], f64)>);
 impl Sorter {
-    fn key_slice<'l>(&self, line: &'l [u8], key: &Key, order: Order) -> &'l [u8] {
-        let f = fields(line, self.separator);
+    fn key_slice_from<'l>(
+        line: &'l [u8],
+        f: &[(usize, usize)],
+        key: &Key,
+        order: Order,
+    ) -> &'l [u8] {
         let len = line.len();
         let start = match f.get(key.start_field.saturating_sub(1)) {
             Some(&(s, e)) => {
@@ -360,42 +366,81 @@ impl Sorter {
         line.get(start..end.max(start)).unwrap_or_default()
     }
 
-    fn compare_keys(&self, a: &[u8], b: &[u8]) -> Ordering {
-        if self.keys.is_empty() {
-            return compare_with(a, b, self.global);
+    fn key_order(&self, key: &Key) -> Order {
+        if key.order.any() {
+            Order {
+                blanks: false,
+                ..key.order
+            }
+        } else {
+            self.global
         }
-        for key in &self.keys {
-            let order = if key.order.any() {
-                Order {
-                    blanks: false,
-                    ..key.order
-                }
+    }
+    fn prepare<'l>(&self, line: &'l [u8]) -> PreparedLine<'l> {
+        let prep = |s: &'l [u8], o: Order| {
+            let g = if o.general {
+                general(if o.blanks { trim_blanks(s) } else { s })
             } else {
-                self.global
+                0.0
             };
-            let ka = self.key_slice(a, key, self.global);
-            let kb = self.key_slice(b, key, self.global);
-            let o = compare_with(ka, kb, order);
-            if o != Ordering::Equal {
-                return o;
+            (s, g)
+        };
+        let keys = if self.keys.is_empty() {
+            vec![prep(line, self.global)]
+        } else {
+            let f = fields(line, self.separator);
+            self.keys
+                .iter()
+                .map(|k| {
+                    prep(
+                        Self::key_slice_from(line, &f, k, self.global),
+                        self.key_order(k),
+                    )
+                })
+                .collect()
+        };
+        (line, keys)
+    }
+    fn compare_prepared_keys(&self, a: &PreparedLine<'_>, b: &PreparedLine<'_>) -> Ordering {
+        if self.keys.is_empty() {
+            return a
+                .1
+                .first()
+                .zip(b.1.first())
+                .map_or(Ordering::Equal, |(&ka, &kb)| {
+                    compare_prepared(ka, kb, self.global)
+                });
+        }
+        for (idx, key) in self.keys.iter().enumerate() {
+            if let (Some(&ka), Some(&kb)) = (a.1.get(idx), b.1.get(idx)) {
+                let o = compare_prepared(ka, kb, self.key_order(key));
+                if o != Ordering::Equal {
+                    return o;
+                }
             }
         }
         Ordering::Equal
     }
-
-    fn compare(&self, a: &[u8], b: &[u8]) -> Ordering {
-        let o = self.compare_keys(a, b);
+    fn compare_prepared(&self, a: &PreparedLine<'_>, b: &PreparedLine<'_>) -> Ordering {
+        let o = self.compare_prepared_keys(a, b);
         if o != Ordering::Equal || self.stable {
             return o;
         }
-        // The last resort: whole lines, byte by byte, reversed under `-r`.
-        let whole = a.cmp(b);
+        let whole = a.0.cmp(b.0);
         if self.global.reverse {
             whole.reverse()
         } else {
             whole
         }
     }
+}
+
+fn compare_prepared(a: (&[u8], f64), b: (&[u8], f64), order: Order) -> Ordering {
+    if order.general && !order.numeric && !order.human {
+        let o = a.1.total_cmp(&b.1);
+        return if order.reverse { o.reverse() } else { o };
+    }
+    compare_with(a.0, b.0, order)
 }
 
 fn compare_with(a: &[u8], b: &[u8], order: Order) -> Ordering {
@@ -518,17 +563,51 @@ fn human(a: &[u8], b: &[u8]) -> Ordering {
 /// one before every number.
 fn general(s: &[u8]) -> f64 {
     let t = trim_blanks(s);
-    let text = String::from_utf8_lossy(t);
-    let mut best = f64::NEG_INFINITY;
-    for end in (1..=text.len()).rev() {
-        if let Some(prefix) = text.get(..end)
-            && let Ok(v) = prefix.parse::<f64>()
-        {
-            best = v;
-            break;
+    t.get(..float_prefix_len(t))
+        .filter(|p| !p.is_empty())
+        .and_then(|p| std::str::from_utf8(p).ok()?.parse::<f64>().ok())
+        .unwrap_or(f64::NEG_INFINITY)
+}
+
+fn float_prefix_len(t: &[u8]) -> usize {
+    let mut i = usize::from(matches!(t.first(), Some(b'+' | b'-')));
+    let rest = t.get(i..).unwrap_or_default();
+    if rest
+        .get(..8)
+        .is_some_and(|s| s.eq_ignore_ascii_case(b"infinity"))
+    {
+        return i.saturating_add(8);
+    }
+    if rest
+        .get(..3)
+        .is_some_and(|s| s.eq_ignore_ascii_case(b"inf") || s.eq_ignore_ascii_case(b"nan"))
+    {
+        return i.saturating_add(3);
+    }
+    let digits = |i: &mut usize| {
+        let start = *i;
+        while t.get(*i).is_some_and(u8::is_ascii_digit) {
+            *i = i.saturating_add(1);
+        }
+        *i > start
+    };
+    let mut has_digits = digits(&mut i);
+    if t.get(i) == Some(&b'.') {
+        i = i.saturating_add(1);
+        has_digits |= digits(&mut i);
+    }
+    if !has_digits {
+        return 0;
+    }
+    let before_exp = i;
+    if matches!(t.get(i), Some(b'e' | b'E')) {
+        let sign = usize::from(matches!(t.get(i.saturating_add(1)), Some(b'+' | b'-')));
+        i = i.saturating_add(1).saturating_add(sign);
+        if !digits(&mut i) {
+            return before_exp;
         }
     }
-    best
+    i
 }
 
 #[expect(

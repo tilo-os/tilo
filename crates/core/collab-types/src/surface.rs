@@ -14,7 +14,7 @@
 //! ([`crate::receipt::ReceiptSurface`]). Until the bytes are here the op is
 //! held.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use serde::Deserialize;
@@ -342,14 +342,46 @@ type ReadContent = dyn Fn(&WrittenDocument<'_>, &str) -> Option<Vec<u8>> + Send 
 /// when `None`).
 type JudgedAs = ([u8; 32], Option<String>);
 
-/// Surfaces read from a content store by the hash each op names, parsed
-/// once per hash.
-pub struct ContentSurfaces {
-    read: Box<ReadContent>,
-    parsed: Mutex<BTreeMap<[u8; 32], Arc<SurfaceFile>>>,
+/// Maximum number of parsed [`SurfaceFile`] entries retained per
+/// [`ContentSurfaces`] instance; past it the oldest parsed entry is evicted
+/// while the backing `read` callback remains the source of truth.
+const MAX_PARSED_SURFACES: usize = 256;
+
+#[derive(Default)]
+struct ParsedSurfaces {
+    entries: BTreeMap<[u8; 32], Arc<SurfaceFile>>,
+    order: VecDeque<[u8; 32]>,
     /// Each kind of each file a change was judged against, made once: admitting a history asks
     /// for the same surface for every claim of every change in it.
-    judged: Mutex<BTreeMap<JudgedAs, Arc<KindSurface>>>,
+    judged: BTreeMap<JudgedAs, Arc<KindSurface>>,
+}
+
+impl ParsedSurfaces {
+    fn get(&self, hash: &[u8; 32]) -> Option<Arc<SurfaceFile>> {
+        self.entries.get(hash).cloned()
+    }
+
+    fn insert(&mut self, hash: [u8; 32], file: Arc<SurfaceFile>) {
+        if self.entries.contains_key(&hash) {
+            return;
+        }
+        while self.entries.len() >= MAX_PARSED_SURFACES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+            self.judged.retain(|(entry_hash, _), _| *entry_hash != oldest);
+        }
+        self.entries.insert(hash, file);
+        self.order.push_back(hash);
+    }
+}
+
+/// Surfaces read from a content store by the hash each op names, parsed
+/// once per hash within a bounded in-memory cache.
+pub struct ContentSurfaces {
+    read: Box<ReadContent>,
+    parsed: Mutex<ParsedSurfaces>,
 }
 
 impl ContentSurfaces {
@@ -360,14 +392,14 @@ impl ContentSurfaces {
     ) -> Self {
         Self {
             read: Box::new(read),
-            parsed: Mutex::new(BTreeMap::new()),
-            judged: Mutex::new(BTreeMap::new()),
+            parsed: Mutex::default(),
         }
     }
 
     fn file(&self, document: &WrittenDocument<'_>, hash: &[u8; 32]) -> Option<Arc<SurfaceFile>> {
-        if let Some(file) = self.parsed.lock_recover().get(hash) {
-            return Some(Arc::clone(file));
+        let cached = self.parsed.lock_recover().get(hash);
+        if let Some(file) = cached {
+            return Some(file);
         }
         let hex = hex::encode(hash);
         let bytes = (self.read)(document, &hex)?;
@@ -404,7 +436,7 @@ impl SurfaceSource for ContentSurfaces {
         }
         let named = named?;
         let key = (*named, kind.map(str::to_owned));
-        if let Some(judged) = self.judged.lock_recover().get(&key) {
+        if let Some(judged) = self.parsed.lock_recover().judged.get(&key) {
             return Some(Arc::clone(judged) as Arc<dyn ReceiptSurface>);
         }
         let file = self.file(document, named)?;
@@ -413,7 +445,7 @@ impl SurfaceSource for ContentSurfaces {
             None => file.own_resource()?.clone(),
         };
         let judged = Arc::new(KindSurface(Arc::new(surface)));
-        self.judged.lock_recover().insert(key, Arc::clone(&judged));
+        self.parsed.lock_recover().judged.insert(key, Arc::clone(&judged));
         Some(judged)
     }
 }
@@ -626,6 +658,43 @@ writes = ["document", "comments.*"]
 
             let forged = ContentSurfaces::new(|_, _| Some(b"[[resources]]".to_vec()));
             assert!(forged.surface(&document, None, Some(&hash)).is_none());
+
+            // Parsed surface cache evicts oldest entries past `MAX_PARSED_SURFACES`.
+            let backing: Arc<Mutex<BTreeMap<String, Vec<u8>>>> = Arc::default();
+            let backing_read = Arc::clone(&backing);
+            let bounded = ContentSurfaces::new(move |_, hex| {
+                backing_read.lock_recover().get(hex).cloned()
+            });
+            let mut first = ([0u8; 32], String::new());
+            for index in 0..=MAX_PARSED_SURFACES {
+                let toml = format!(
+                    "[[resources]]\nkind = \"notes.page\"\nlabel = \"Page {index}\"\nversion = 1\n"
+                );
+                let bytes = tilo_surface_compile::compile(&toml)
+                    .expect("compiled surface")
+                    .into_bytes();
+                let variant_hash = *blake3::hash(&bytes).as_bytes();
+                let variant_hex = hex::encode(variant_hash);
+                backing
+                    .lock_recover()
+                    .insert(variant_hex.clone(), bytes);
+                assert!(
+                    bounded
+                        .surface(&document, Some("notes.page"), Some(&variant_hash))
+                        .is_some()
+                );
+                if index == 0 {
+                    first = (variant_hash, variant_hex);
+                }
+            }
+            assert_eq!(bounded.parsed.lock_recover().entries.len(), MAX_PARSED_SURFACES);
+            backing.lock_recover().remove(&first.1);
+            assert!(
+                bounded
+                    .surface(&document, Some("notes.page"), Some(&first.0))
+                    .is_none(),
+                "evicted surface must not stay retained in ContentSurfaces::parsed"
+            );
         }
 
         phase a_surface_in_its_authored_form_is_refused;

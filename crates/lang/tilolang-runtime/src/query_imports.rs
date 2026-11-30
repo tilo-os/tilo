@@ -673,19 +673,24 @@ impl Core {
     /// `count_by` (counts) or `group` (the items) of `items` by `keys`, the largest group
     /// first; items with no key are a group of their own, `none`.
     fn grouped(&self, keys: Vec<Value>, items: Vec<Value>, count: bool) -> Value {
-        let mut groups: Vec<(String, Value, Vec<Value>)> = Vec::new();
+        let mut groups: Vec<(Value, Vec<Value>)> = Vec::new();
+        let mut index: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for (key, item) in keys.into_iter().zip(items) {
             let shown = self.show_inline(&key);
-            match groups.iter_mut().find(|(k, ..)| *k == shown) {
-                Some((.., members)) => members.push(item),
-                None => groups.push((shown, key, vec![item])),
+            if let Some(&pos) = index.get(&shown)
+                && let Some((_, members)) = groups.get_mut(pos)
+            {
+                members.push(item);
+            } else {
+                index.insert(shown, groups.len());
+                groups.push((key, vec![item]));
             }
         }
-        groups.sort_by_key(|group| std::cmp::Reverse(group.2.len()));
+        groups.sort_by_key(|group| std::cmp::Reverse(group.1.len()));
         Value::List(
             groups
                 .into_iter()
-                .map(|(_, key, members)| {
+                .map(|(key, members)| {
                     let second = if count {
                         Value::Int(i64::try_from(members.len()).unwrap_or(i64::MAX))
                     } else {

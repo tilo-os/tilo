@@ -1716,8 +1716,17 @@ impl DataTableCore {
         let anchor = anchor.filter(|_| self.viewport.viewport() > 0.0);
         let count = self.display_len();
         let model = self.model.as_deref();
-        let view = &self.view;
-        let row_keys = &self.row_keys;
+        let display_by_key: std::collections::HashMap<RowIdentity, usize> = if model.is_none() {
+            let mut map = std::collections::HashMap::with_capacity(self.view.len());
+            for (display_idx, &row_index) in self.view.iter().enumerate() {
+                if let Some(&identity) = self.row_keys.get(row_index) {
+                    map.entry(identity).or_insert(display_idx);
+                }
+            }
+            map
+        } else {
+            std::collections::HashMap::new()
+        };
         self.viewport.reconcile(
             count,
             |identity| {
@@ -1726,8 +1735,7 @@ impl DataTableCore {
                         .then(|| model.index_of(identity.value))
                         .flatten()
                 } else {
-                    view.iter()
-                        .position(|row_index| row_keys.get(*row_index).copied() == Some(*identity))
+                    display_by_key.get(identity).copied()
                 }
             },
             anchor,

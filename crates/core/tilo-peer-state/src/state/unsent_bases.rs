@@ -25,9 +25,9 @@
 //! record reaches, folds them away (see the server's compaction), so a device that is merely behind
 //! never drops a write another may still bring.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use automerge::{AutoCommit, ChangeHash};
+use automerge::{ActorId, AutoCommit, ChangeHash};
 use collab_types::{DocumentMutation, OpKind, SealedCompaction};
 
 /// The signer and signed sequence of one write of a sealed history.
@@ -137,44 +137,70 @@ pub(super) fn behind_unsent(
         .flatten()
         .map(|change| (change.hash(), change))
         .collect();
-    // Whether `change` builds on its writer's previous change through what the record and the
-    // waiting writes hold. A writer's every change follows its previous one, so where that one is
-    // not among its ancestors here, it is behind a change that is missing. The record may hold
-    // another change under the same sequence (the writer wrote again from the record as it read
-    // without the lost change, as a device that reloads does); that one is not what this change
-    // was built on, and is not among its ancestors.
-    let follows_a_gap = |change: &automerge::Change| {
-        let Some(previous) = change.seq().checked_sub(1).filter(|seq| *seq > 0) else {
-            return false;
-        };
-        let actor = change.actor_id();
-        let mut seen: HashSet<ChangeHash> = HashSet::new();
-        let mut next: Vec<ChangeHash> = change.deps().to_vec();
-        while let Some(hash) = next.pop() {
-            if !seen.insert(hash) {
-                continue;
-            }
-            let held = automerge::ReadDoc::get_change_by_hash(document, &hash);
-            let Some(ancestor) = held.as_ref().or_else(|| carried.get(&hash).copied()) else {
-                continue;
-            };
-            if ancestor.actor_id() == actor && ancestor.seq() >= previous {
-                return false;
-            }
-            next.extend(ancestor.deps().iter().copied());
-        }
-        true
-    };
+    let mut actor_memo: HashMap<&ActorId, HashMap<ChangeHash, u64>> = HashMap::new();
     let stuck: Vec<bool> = waiting
         .iter()
         .zip(&changes)
         .map(|((signed, _), changes)| {
             signed.is_some_and(|signed| held.holds_all_before(signed))
-                && changes.iter().any(follows_a_gap)
+                && changes.iter().any(|change| {
+                    let Some(previous) = change.seq().checked_sub(1).filter(|seq| *seq > 0) else {
+                        return false;
+                    };
+                    let memo = actor_memo.entry(change.actor_id()).or_default();
+                    !change.deps().iter().any(|&dep| {
+                        max_actor_seq(document, &carried, change.actor_id(), dep, memo) >= previous
+                    })
+                })
         })
         .collect();
     // Everything built on a stuck write is stuck behind the same hole.
     spread(&changes, stuck, &mut HashSet::new())
+}
+
+fn max_actor_seq(
+    document: &automerge::Automerge,
+    carried: &HashMap<ChangeHash, &automerge::Change>,
+    actor: &ActorId,
+    root: ChangeHash,
+    memo: &mut HashMap<ChangeHash, u64>,
+) -> u64 {
+    if let Some(&cached) = memo.get(&root) {
+        return cached;
+    }
+    let mut stack = vec![(root, false)];
+    while let Some((hash, expanded)) = stack.pop() {
+        if memo.contains_key(&hash) {
+            continue;
+        }
+        let held = automerge::ReadDoc::get_change_by_hash(document, &hash);
+        let Some(change) = held.as_ref().or_else(|| carried.get(&hash).copied()) else {
+            memo.insert(hash, 0);
+            continue;
+        };
+        if expanded {
+            let own = if change.actor_id() == actor {
+                change.seq()
+            } else {
+                0
+            };
+            let best = change
+                .deps()
+                .iter()
+                .fold(own, |acc, d| acc.max(memo.get(d).copied().unwrap_or(0)));
+            memo.insert(hash, best);
+        } else {
+            stack.push((hash, true));
+            stack.extend(
+                change
+                    .deps()
+                    .iter()
+                    .filter(|d| !memo.contains_key(*d))
+                    .map(|&d| (d, false)),
+            );
+        }
+    }
+    memo.get(&root).copied().unwrap_or(0)
 }
 
 /// Which of `writes` build on a change of `behind`, directly or through another of `writes`,
@@ -205,31 +231,38 @@ fn spread(
     mut marked: Vec<bool>,
     behind: &mut HashSet<ChangeHash>,
 ) -> Vec<bool> {
-    loop {
-        behind.extend(
-            changes
-                .iter()
-                .zip(&marked)
-                .filter(|(_, marked)| **marked)
-                .flat_map(|(changes, _)| changes.iter().map(automerge::Change::hash)),
-        );
-        let mut grew = false;
-        for (index, changes) in changes.iter().enumerate() {
-            if marked.get(index).copied().unwrap_or(true) {
-                continue;
-            }
-            if changes
-                .iter()
-                .any(|change| change.deps().iter().any(|dep| behind.contains(dep)))
-            {
-                if let Some(entry) = marked.get_mut(index) {
-                    *entry = true;
-                }
-                grew = true;
-            }
-        }
-        if !grew {
-            return marked;
+    let mut dependents: HashMap<ChangeHash, Vec<usize>> = HashMap::new();
+    for (index, write_changes) in changes.iter().enumerate() {
+        for dep in write_changes.iter().flat_map(|c| c.deps().iter().copied()) {
+            dependents.entry(dep).or_default().push(index);
         }
     }
+    let mut queue: VecDeque<usize> = VecDeque::new();
+    for (index, write_changes) in changes.iter().enumerate() {
+        if marked.get(index).copied().unwrap_or(false)
+            || write_changes
+                .iter()
+                .any(|c| c.deps().iter().any(|dep| behind.contains(dep)))
+        {
+            if let Some(entry) = marked.get_mut(index) {
+                *entry = true;
+            }
+            queue.push_back(index);
+        }
+    }
+    while let Some(idx) = queue.pop_front() {
+        for change in changes.get(idx).into_iter().flatten() {
+            let hash = change.hash();
+            behind.insert(hash);
+            for &dep_idx in dependents.get(&hash).into_iter().flatten() {
+                if let Some(entry) = marked.get_mut(dep_idx)
+                    && !*entry
+                {
+                    *entry = true;
+                    queue.push_back(dep_idx);
+                }
+            }
+        }
+    }
+    marked
 }

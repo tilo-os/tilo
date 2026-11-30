@@ -543,7 +543,49 @@ pub(crate) fn diff_at(
     });
 }
 
-/// The children's patches, in linear time: removals first, then each new child in order is
+struct UnmovedFenwick(Vec<usize>, Vec<bool>);
+
+impl UnmovedFenwick {
+    fn ones(len: usize) -> Self {
+        Self(
+            (0..=len).map(|i| i & i.wrapping_neg()).collect(),
+            vec![false; len],
+        )
+    }
+
+    fn skip_placed(&self, j: &mut usize) {
+        while self.1.get(*j).copied().unwrap_or(false) {
+            *j = j.saturating_add(1);
+        }
+    }
+
+    fn mark(&mut self, idx: usize) -> bool {
+        if self
+            .1
+            .get_mut(idx)
+            .is_none_or(|f| std::mem::replace(f, true))
+        {
+            return false;
+        }
+        let mut i = idx.saturating_add(1);
+        while let Some(cell) = self.0.get_mut(i) {
+            *cell = cell.saturating_sub(1);
+            i = i.saturating_add(i & i.wrapping_neg());
+        }
+        true
+    }
+
+    fn count_before(&self, mut i: usize) -> usize {
+        let mut sum = 0usize;
+        while i > 0 {
+            sum = sum.saturating_add(self.0.get(i).copied().unwrap_or(0));
+            i &= i.saturating_sub(1);
+        }
+        sum
+    }
+}
+
+/// The children's patches: removals first, then each new child in order is
 /// either already in place, moved there, or inserted there.
 fn diff_children(
     old: &UiNode,
@@ -573,22 +615,17 @@ fn diff_children(
             });
         }
     }
-    let survivors: HashMap<&str, &UiNode> = current.iter().map(|o| (o.key.as_str(), *o)).collect();
-    // The children as the patches so far leave them: each move names the place the host moves
-    // its child from.
-    let mut order: Vec<&str> = current.iter().map(|o| o.key.as_str()).collect();
-    // Survivors moved ahead of their turn, which the walk over `current` then skips.
-    let mut moved: HashSet<&str> = HashSet::new();
+    let survivors: HashMap<_, _> = current
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, o)| (o.key.as_str(), (i, *o)))
+        .collect();
+    let mut unmoved = UnmovedFenwick::ones(current.len());
     let mut j = 0;
     for (i, n) in new.children.iter().enumerate() {
-        while current
-            .get(j)
-            .is_some_and(|c| moved.contains(c.key.as_str()))
-        {
-            j = j.saturating_add(1);
-        }
-        let Some(o) = survivors.get(n.key.as_str()) else {
-            order.insert(i.min(order.len()), n.key.as_str());
+        unmoved.skip_placed(&mut j);
+        let Some(&(orig_idx, o)) = survivors.get(n.key.as_str()) else {
             out.push(Patch::Insert {
                 parent: path.to_vec(),
                 index: i,
@@ -597,12 +634,7 @@ fn diff_children(
             continue;
         };
         if replaced(cx.1, n) {
-            // A virtual list whose rows are new: the host reads it anew.
-            if current.get(j).is_some_and(|c| c.key == n.key) {
-                j = j.saturating_add(1);
-            } else {
-                moved.insert(n.key.as_str());
-            }
+            unmoved.mark(orig_idx);
             out.push(Patch::Remove {
                 parent: path.to_vec(),
                 key: n.key.clone(),
@@ -613,29 +645,17 @@ fn diff_children(
                 index: i,
                 node: n.clone(),
             });
-            if let Some(at) = order.iter().position(|held| *held == n.key.as_str()) {
-                order.remove(at);
-            }
-            order.insert(i.min(order.len()), n.key.as_str());
             continue;
         }
-        if current.get(j).is_some_and(|c| c.key == n.key) {
-            j = j.saturating_add(1);
-        } else {
-            // A child the walk holds is one of the children before, so it stands in the order.
-            let from = order
-                .iter()
-                .position(|held| *held == n.key.as_str())
-                .unwrap_or(i);
-            order.remove(from);
-            order.insert(i.min(order.len()), n.key.as_str());
+        let in_place = current.get(j).is_some_and(|c| c.key == n.key);
+        let before = unmoved.count_before(orig_idx);
+        if unmoved.mark(orig_idx) && !in_place {
             out.push(Patch::Move {
                 parent: path.to_vec(),
                 key: n.key.clone(),
-                from,
+                from: i.saturating_add(before),
                 to: i,
             });
-            moved.insert(n.key.as_str());
         }
         let mut child_path = path.to_vec();
         child_path.push(n.key.clone());
@@ -643,7 +663,7 @@ fn diff_children(
     }
 }
 
-/// The steps from the rows keyed `old` to the rows keyed `new`, in linear time, as
+/// The steps from the rows keyed `old` to the rows keyed `new`, as
 /// [`diff_children`] finds them: removals first, then each row in order already in place,
 /// moved there, or inserted there (`row` makes the node of an inserted one).
 pub(crate) fn row_steps(
@@ -658,45 +678,34 @@ pub(crate) fn row_steps(
         if fresh.contains(key.as_str()) {
             current.push(key);
         } else {
-            // The row stands where the rows before it left it, the removals before this one
-            // taken out already.
             out.push(RowStep::Remove {
                 key: key.clone(),
                 at: current.len(),
             });
         }
     }
-    let survivors: HashSet<&str> = current.iter().copied().collect();
-    // The rows as the steps so far leave them: each move names the place the host moves its
-    // row from.
-    let mut order: Vec<&str> = current.clone();
-    let mut moved: HashSet<&str> = HashSet::new();
+    let survivors: HashMap<_, _> = current
+        .iter()
+        .enumerate()
+        .rev()
+        .map(|(i, &k)| (k, i))
+        .collect();
+    let mut unmoved = UnmovedFenwick::ones(current.len());
     let mut j = 0;
     for (i, key) in new.iter().enumerate() {
-        while current.get(j).is_some_and(|c| moved.contains(c)) {
-            j = j.saturating_add(1);
-        }
-        if !survivors.contains(key.as_str()) {
-            order.insert(i.min(order.len()), key.as_str());
+        unmoved.skip_placed(&mut j);
+        let Some(&orig_idx) = survivors.get(key.as_str()) else {
             out.push(RowStep::Insert(i, Box::new(row(key))));
             continue;
-        }
-        if current.get(j).is_some_and(|c| *c == key.as_str()) {
-            j = j.saturating_add(1);
-        } else {
-            // A row the walk holds is one of the rows before, so it stands in the order.
-            let from = order
-                .iter()
-                .position(|held| *held == key.as_str())
-                .unwrap_or(i);
-            order.remove(from);
-            order.insert(i.min(order.len()), key.as_str());
+        };
+        let in_place = current.get(j).is_some_and(|c| *c == key.as_str());
+        let before = unmoved.count_before(orig_idx);
+        if unmoved.mark(orig_idx) && !in_place {
             out.push(RowStep::Move {
                 key: key.clone(),
-                from,
+                from: i.saturating_add(before),
                 to: i,
             });
-            moved.insert(key.as_str());
         }
     }
     out

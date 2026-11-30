@@ -281,36 +281,50 @@ fn number_arg(arg: Option<&str>) -> (i64, Option<String>) {
 }
 
 fn integer(spec: &Spec, conv: char, n: i64) -> String {
-    let mut digits = match conv {
+    let digits = match conv {
         'o' => format!("{n:o}"),
         'u' => format!("{}", n.cast_unsigned()),
         'x' => format!("{n:x}"),
         'X' => format!("{n:X}"),
         _ => n.unsigned_abs().to_string(),
     };
-    if let Some(p) = spec.precision {
-        while digits.len() < p {
-            digits.insert(0, '0');
-        }
-    }
-    if spec.alt && n != 0 {
-        match conv {
-            'o' => digits.insert(0, '0'),
-            'x' => digits.insert_str(0, "0x"),
-            'X' => digits.insert_str(0, "0X"),
-            _ => {}
-        }
-    }
-    if matches!(conv, 'd' | 'i') {
+    let sign = if matches!(conv, 'd' | 'i') {
         if n < 0 {
-            digits.insert(0, '-');
+            "-"
         } else if spec.plus {
-            digits.insert(0, '+');
+            "+"
         } else if spec.space {
-            digits.insert(0, ' ');
+            " "
+        } else {
+            ""
         }
+    } else {
+        ""
+    };
+    let alt = if spec.alt && n != 0 {
+        match conv {
+            'o' => "0",
+            'x' => "0x",
+            'X' => "0X",
+            _ => "",
+        }
+    } else {
+        ""
+    };
+    let pad = spec.precision.map_or(0, |p| p.saturating_sub(digits.len()));
+    let mut out = String::with_capacity(
+        sign.len()
+            .saturating_add(alt.len())
+            .saturating_add(pad)
+            .saturating_add(digits.len()),
+    );
+    out.push_str(sign);
+    out.push_str(alt);
+    for _ in 0..pad {
+        out.push('0');
     }
-    digits
+    out.push_str(&digits);
+    out
 }
 
 #[expect(

@@ -3653,6 +3653,7 @@ impl BlockEditor {
             control,
         };
         let ordinals = numbered_ordinals(&self.blocks);
+        let move_flags = self.access_row_move_flags();
         let mut kept = self.access_rows.borrow_mut();
         kept.resize_with(total, || None);
         self.blocks
@@ -3664,8 +3665,18 @@ impl BlockEditor {
                     .as_ref()
                     .is_some_and(|range| range.contains(&index));
                 let ordinal = ordinals.get(index).copied().unwrap_or(0);
-                let inputs =
-                    self.access_row_inputs(index, block, total, selected, ordinal, &labels);
+                let flags = move_flags
+                    .get(index)
+                    .copied()
+                    .unwrap_or((true, true, false));
+                let inputs = self.access_row_inputs(
+                    (index, total),
+                    block,
+                    selected,
+                    ordinal,
+                    &labels,
+                    flags,
+                );
                 let plain = self.access_row_is_plain(block);
                 if plain
                     && let Some(row) = slot.as_ref().filter(|row| row.inputs == inputs)
@@ -3689,6 +3700,55 @@ impl BlockEditor {
                 node
             })
             .collect()
+    }
+
+    fn access_row_move_flags(&self) -> Vec<(bool, bool, bool)> {
+        let blocks = &self.blocks;
+        let total = blocks.len();
+        let (mut meta, mut stack) = (vec![(total, 0usize); total], Vec::<(usize, u8)>::new());
+        let (mut prev_end, mut suffix_max, mut neighbor) = (total, 0usize, None::<&Block>);
+        for ((idx, block), info) in blocks.iter().enumerate().rev().zip(meta.iter_mut().rev()) {
+            let depth = block.indent();
+            suffix_max = suffix_max.saturating_add(usize::from(depth >= MAX_LIST_INDENT));
+            while stack.last().is_some_and(|&(_, next)| next > depth) {
+                stack.pop();
+            }
+            let sub_end = stack.last().map_or(total, |&(next_idx, _)| next_idx);
+            stack.push((idx, depth));
+            prev_end = if neighbor
+                .replace(block)
+                .is_some_and(|n| block.same_code_group(n))
+            {
+                prev_end
+            } else {
+                sub_end
+            };
+            *info = (prev_end, suffix_max);
+        }
+        meta.push((total, 0));
+        let mut flags = Vec::with_capacity(total);
+        stack.clear();
+        let (mut group_start, mut group_up, mut prev_block) = (0usize, true, None::<&Block>);
+        for (idx, (block, &(end, _))) in blocks.iter().zip(&meta).enumerate() {
+            let depth = block.indent();
+            while stack.last().is_some_and(|&(_, prev)| prev > depth) {
+                stack.pop();
+            }
+            if !prev_block
+                .replace(block)
+                .is_some_and(|p| p.same_code_group(block))
+            {
+                group_start = idx;
+                group_up = idx == 0 || (depth > 0 && stack.last().is_some_and(|&(_, p)| p < depth));
+            }
+            stack.push((idx, depth));
+            let down = blocks
+                .get(end)
+                .is_none_or(|adj| depth > 0 && adj.indent() < depth);
+            let indent = meta.get(group_start).map(|m| m.1) > meta.get(end).map(|m| m.1);
+            flags.push((group_up, down, indent));
+        }
+        flags
     }
 
     fn access_row_is_plain(&self, block: &Block) -> bool {
@@ -3733,12 +3793,12 @@ impl BlockEditor {
 
     fn access_row_inputs<'a>(
         &self,
-        index: usize,
+        (index, total): (usize, usize),
         block: &'a Block,
-        total: usize,
         selected: bool,
         ordinal: u32,
         labels: &AccessRowContext<'_>,
+        (up_disabled, down_disabled, indent_disabled): (bool, bool, bool),
     ) -> AccessRowInputs<'a> {
         let line = block.line.get_rect();
         AccessRowInputs {
@@ -3754,12 +3814,9 @@ impl BlockEditor {
             position: index.saturating_add(1),
             total,
             selected,
-            up_disabled: self.neighboring_group(index, true).is_none(),
-            down_disabled: self.neighboring_group(index, false).is_none(),
-            indent_disabled: self
-                .blocks
-                .get(self.movable_group(index))
-                .is_some_and(|group| group.iter().any(|block| block.indent() >= MAX_LIST_INDENT)),
+            up_disabled,
+            down_disabled,
+            indent_disabled,
             labels: labels.revision,
             control: labels.control.map(|control| control.key),
             read_only: self.read_only,
@@ -5482,39 +5539,105 @@ fn semantic_block_ops(before: &[BlockSnapshot], after: &[BlockSnapshot]) -> Vec<
     }
     // Ordering is expressed with predecessor UUIDs, so it remains meaningful
     // when another peer inserts adjacent blocks concurrently.
-    let mut order = before
-        .iter()
-        .filter(|b| new.contains_key(b.id.as_str()))
-        .map(|b| b.id.clone())
-        .collect::<Vec<_>>();
+    let mut order = BlockOrder::new(
+        before
+            .iter()
+            .filter(|b| new.contains_key(b.id.as_str()))
+            .map(|b| b.id.as_str()),
+    );
     for (index, block) in after.iter().enumerate() {
-        if !old.contains_key(block.id.as_str()) {
+        let Some(node) = order.first_node(block.id.as_str()) else {
             continue;
-        }
-        let expected_after = index
+        };
+        let expected = index
             .checked_sub(1)
             .and_then(|i| after.get(i))
-            .map(|b| b.id.clone());
-        let current_after = order
-            .iter()
-            .position(|id| id == &block.id)
-            .and_then(|pos| pos.checked_sub(1).and_then(|p| order.get(p).cloned()));
-        if current_after != expected_after {
-            ops.push(BlockEditOp::Move {
-                block_id: block.id.clone(),
-                after: expected_after.clone(),
-            });
-            if let Some(pos) = order.iter().position(|id| id == &block.id) {
-                order.remove(pos);
-            }
-            let destination = expected_after
-                .as_ref()
-                .and_then(|id| order.iter().position(|current| current == id))
-                .map_or(0, |pos| pos.saturating_add(1));
-            order.insert(destination, block.id.clone());
+            .map(|b| b.id.as_str());
+        if order.predecessor_id(node) == expected {
+            continue;
         }
+        ops.push(BlockEditOp::Move {
+            block_id: block.id.clone(),
+            after: expected.map(str::to_owned),
+        });
+        order.move_node_after(node, block.id.as_str(), expected);
     }
     ops
+}
+
+struct BlockOrder<'a>(
+    Vec<(Option<&'a str>, usize, usize)>,
+    HashMap<&'a str, usize>,
+    Option<Vec<&'a str>>,
+);
+
+impl<'a> BlockOrder<'a> {
+    fn new(ids: impl Iterator<Item = &'a str>) -> Self {
+        let collected: Vec<&'a str> = ids.collect();
+        let mut by_id = HashMap::with_capacity(collected.len());
+        if collected
+            .iter()
+            .enumerate()
+            .any(|(i, &id)| by_id.insert(id, i + 1).is_some())
+        {
+            return Self(Vec::new(), HashMap::new(), Some(collected));
+        }
+        let n = collected.len();
+        let mut nodes = Vec::with_capacity(n + 1);
+        nodes.push((None, n, usize::from(n > 0)));
+        for (i, id) in collected.into_iter().enumerate() {
+            nodes.push((Some(id), i, if i + 1 < n { i + 2 } else { 0 }));
+        }
+        Self(nodes, by_id, None)
+    }
+
+    fn first_node(&self, id: &str) -> Option<usize> {
+        self.2.as_ref().map_or_else(
+            || self.1.get(id).copied(),
+            |d| d.iter().position(|&c| c == id),
+        )
+    }
+
+    fn predecessor_id(&self, node: usize) -> Option<&'a str> {
+        match &self.2 {
+            Some(dup) => node.checked_sub(1).and_then(|p| dup.get(p).copied()),
+            None => self.0.get(self.0.get(node)?.1)?.0,
+        }
+    }
+
+    fn link(&mut self, a: usize, b: usize) {
+        if let Some(n) = self.0.get_mut(a) {
+            n.2 = b;
+        }
+        if let Some(n) = self.0.get_mut(b) {
+            n.1 = a;
+        }
+    }
+
+    fn move_node_after(&mut self, node: usize, id: &'a str, expected: Option<&str>) {
+        if let Some(dup) = &mut self.2 {
+            if node < dup.len() {
+                dup.remove(node);
+            }
+            let dest = expected
+                .and_then(|t| dup.iter().position(|&c| c == t))
+                .map_or(0, |p| p + 1);
+            dup.insert(dest, id);
+            return;
+        }
+        let Some(&(_, prev, next)) = self.0.get(node) else {
+            return;
+        };
+        self.link(prev, next);
+        let dest = expected
+            .and_then(|t| self.1.get(t).copied())
+            .filter(|&d| d != node)
+            .unwrap_or(0);
+        if let Some(&(_, _, after)) = self.0.get(dest) {
+            self.link(dest, node);
+            self.link(node, after);
+        }
+    }
 }
 
 #[allow(

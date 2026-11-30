@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use tilo_content::ContentSource;
 use tilo_doc::export::{BlockKind, ExportBlock, TablePlan};
 use tilo_doc::snapshot::AttrVal;
-use tilo_doc::{BlockView, DocSnapshot, InlinePlan, MarkSpan};
+use tilo_doc::{BlockView, DocSnapshot, MarkSpan};
 
 #[derive(Debug, Clone)]
 pub struct HtmlOptions {
@@ -426,69 +426,79 @@ fn block_attrs(block: &BlockView) -> String {
     out
 }
 
-/// Render `text` with qdoc's canonical character-offset mark traversal.
+type HtmlMarkCache = std::collections::HashMap<(u8, *const u8, usize), String>;
+
+fn cached<'a>(
+    cache: &'a mut HtmlMarkCache,
+    kind: u8,
+    s: &str,
+    f: impl FnOnce() -> String,
+) -> &'a str {
+    cache.entry((kind, s.as_ptr(), s.len())).or_insert_with(f)
+}
+
+/// Render `text` with qdoc's canonical character-offset mark traversal without cloning every active
+/// mark into every segment or re-sanitizing repeated link/style values.
 fn render_inline(text: &str, marks: &[MarkSpan]) -> String {
     if text.is_empty() {
         return String::new();
     }
 
     let mut out = String::new();
-    for point in InlinePlan::new(text, marks).points() {
-        let Some(run) = &point.run else {
-            continue;
-        };
-        let (open, close) = mark_tags(&run.marks);
+    let mut cache = HtmlMarkCache::new();
+    tilo_doc::export::for_each_inline_run(text, marks, |segment_text, active| {
+        let (open, close) = mark_tags(active, &mut cache);
         out.push_str(&open);
-        out.push_str(&escape_text(run.text));
+        out.push_str(&escape_text(segment_text));
         out.push_str(&close);
-    }
+    });
     out
 }
 
 /// Build opening/closing tag strings for the active mark set over a
 /// segment. Ordering is deterministic so open/close nest correctly:
 /// link (outermost) → span(style) → strong → em → u → s.
-fn mark_tags(active: &[&MarkSpan]) -> (String, String) {
+fn mark_tags(
+    active: &tilo_doc::export::ActiveMarks<'_>,
+    cache: &mut HtmlMarkCache,
+) -> (String, String) {
     let mut open = String::new();
     let mut close_stack: Vec<&str> = Vec::new();
 
-    let has = |name: &str| active.iter().any(|m| m.name == name);
-
-    if let Some(href) = active.iter().find_map(|m| {
-        if m.name == "link" || m.name == "href" {
-            mark_str(m)
-        } else {
-            None
-        }
-    }) {
-        let _ = write!(
-            open,
-            "<a href=\"{}\">",
-            escape_html_attr(&sanitize_href(&href))
-        );
+    if let Some(href) = active
+        .first_str("href")
+        .or_else(|| active.first_str("link"))
+    {
+        open.push_str(cached(cache, 0, href, || {
+            format!("<a href=\"{}\">", escape_html_attr(&sanitize_href(href)))
+        }));
         close_stack.push("</a>");
     }
 
     let mut decls: Vec<String> = Vec::new();
-    if let Some(c) = active
-        .iter()
-        .find(|m| m.name == "color")
-        .and_then(|m| mark_str(m))
-    {
-        decls.push(format!("color: {}", css_value(&c)));
+    if let Some(c) = active.first("color").and_then(|m| m.value.as_str()) {
+        decls.push(cached(cache, 1, c, || format!("color: {}", css_value(c))).to_owned());
     }
     if let Some(f) = active
-        .iter()
-        .find(|m| m.name == "font" || m.name == "fontFamily")
-        .and_then(|m| mark_str(m))
+        .first("font")
+        .or_else(|| active.first("fontFamily"))
+        .and_then(|m| m.value.as_str())
     {
-        decls.push(format!("font-family: {}", css_font_family(&f)));
+        decls.push(
+            cached(cache, 2, f, || {
+                format!("font-family: {}", css_font_family(f))
+            })
+            .to_owned(),
+        );
     }
-    if let Some(sz) = active
-        .iter()
-        .find(|m| m.name == "size" || m.name == "fontSize")
-    {
-        decls.push(format!("font-size: {}", css_size_from_mark(sz)));
+    if let Some(sz) = active.first("fontSize").or_else(|| active.first("size")) {
+        let decl = match &sz.value {
+            tilo_doc::document::MarkValue::Str(s) => {
+                cached(cache, 3, s, || format!("font-size: {}", css_size_str(s))).to_owned()
+            }
+            _ => format!("font-size: {}", css_size_from_mark(sz)),
+        };
+        decls.push(decl);
     }
     if !decls.is_empty() {
         let _ = write!(
@@ -499,19 +509,19 @@ fn mark_tags(active: &[&MarkSpan]) -> (String, String) {
         close_stack.push("</span>");
     }
 
-    if has("strong") || has("bold") {
+    if active.has("strong") || active.has("bold") {
         open.push_str("<strong>");
         close_stack.push("</strong>");
     }
-    if has("em") || has("italic") {
+    if active.has("em") || active.has("italic") {
         open.push_str("<em>");
         close_stack.push("</em>");
     }
-    if has("underline") {
+    if active.has("underline") {
         open.push_str("<u>");
         close_stack.push("</u>");
     }
-    if has("strike") || has("strikethrough") {
+    if active.has("strike") || active.has("strikethrough") {
         open.push_str("<s>");
         close_stack.push("</s>");
     }
@@ -531,10 +541,6 @@ fn attr_as_str(val: &AttrVal) -> String {
         AttrVal::Float(f) => f.to_string(),
         AttrVal::Bool(b) => b.to_string(),
     }
-}
-
-fn mark_str(m: &MarkSpan) -> Option<String> {
-    m.value.as_str().map(std::string::ToString::to_string)
 }
 
 fn css_size_from_mark(m: &MarkSpan) -> String {

@@ -27,7 +27,7 @@ impl Resolver<'_> {
             .filter(|c| c.kind == CKind::View)
             .map(|c| matches!(c.params.as_slice(), [p] if p.ty == Ty::Record(key.clone())));
         match fits {
-            Some(true) => self.env.row_views.push((key, d.view.name.clone())),
+            Some(true) => self.env.to_mut().row_views.push((key, d.view.name.clone())),
             Some(false) => self.err(
                 "E093",
                 d.view.span,
@@ -64,7 +64,11 @@ impl Resolver<'_> {
             .filter(|c| c.kind == CKind::View)
             .map(|c| matches!(c.params.as_slice(), [p] if p.ty == Ty::Record(key.clone())));
         match fits {
-            Some(true) => self.env.place_views.push((key, d.view.name.clone())),
+            Some(true) => self
+                .env
+                .to_mut()
+                .place_views
+                .push((key, d.view.name.clone())),
             Some(false) => self.err(
                 "E018",
                 d.view.span,
@@ -138,7 +142,7 @@ impl Resolver<'_> {
                 ),
             }
         }
-        self.env.views_of.push((key, kept, d.span));
+        self.env.to_mut().views_of.push((key, kept, d.span));
     }
 
     /// How a view of a window's switch is offered: `(label: "Board")` and `(icon: .columns)`. Without a label

@@ -160,7 +160,7 @@ pub fn write_preserving_target(path: &Path, bytes: &[u8]) -> io::Result<()> {
 pub fn write_creating_parent(path: &Path, bytes: &[u8]) -> io::Result<()> {
     #[cfg(unix)]
     {
-        write_provisioned(path, bytes, None)
+        write_provisioned(path, bytes, Privacy::Inherit, None)
     }
     #[cfg(windows)]
     {
@@ -180,7 +180,7 @@ pub fn write_creating_parent_with_mode(path: &Path, bytes: &[u8], mode: u32) -> 
     publication::validate_windows_mode(mode).map_err(PublicationError::into_io_error)?;
     #[cfg(unix)]
     {
-        write_provisioned(path, bytes, Some(mode))
+        write_provisioned(path, bytes, Privacy::Inherit, Some(mode))
     }
     #[cfg(windows)]
     {
@@ -211,14 +211,32 @@ pub fn write_creating_parent_preserving_mode(path: &Path, bytes: &[u8]) -> io::R
 }
 
 /// Saves user-private state: the parent directory is created owner-only (`0700`) and tightened to
-/// `0700` when it already exists, and so is the file.
+/// `0700` when it already exists, and so is the file. On Unix newly created parent directories are
+/// fsynced together with their deepest existing ancestor before the file is published.
 pub fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    create_private_parent(path)?;
-    write_with_mode(path, bytes, 0o600)
+    #[cfg(unix)]
+    {
+        if let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            if let Ok(metadata) = fs::metadata(dir)
+                && metadata.is_dir()
+                && crate::native::private::owned_by_me(&metadata)
+            {
+                crate::native::private::restrict_directory(dir)?;
+            }
+            return write_provisioned(path, bytes, Privacy::OwnerOnly, Some(0o600));
+        }
+        write_with_mode(path, bytes, 0o600)
+    }
+    #[cfg(not(unix))]
+    {
+        create_private_parent(path)?;
+        write_with_mode(path, bytes, 0o600)
+    }
 }
 
 /// `create_dir_all`'s mode only reaches newly created components, so an existing parent is restricted
 /// here.
+#[cfg(not(unix))]
 fn create_private_parent(path: &Path) -> io::Result<()> {
     let Some(dir) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) else {
         return Ok(());
@@ -300,7 +318,12 @@ pub fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn write_provisioned(path: &Path, bytes: &[u8], exact_mode: Option<u32>) -> io::Result<()> {
+fn write_provisioned(
+    path: &Path,
+    bytes: &[u8],
+    privacy: Privacy,
+    exact_mode: Option<u32>,
+) -> io::Result<()> {
     let not_published =
         |source| PublicationError::new(PublicationState::NotPublished, source).into_io_error();
     let name = path.file_name().ok_or_else(|| {
@@ -314,16 +337,9 @@ fn write_provisioned(path: &Path, bytes: &[u8], exact_mode: Option<u32>) -> io::
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    let directory =
-        provision_directory(parent, Privacy::Inherit).map_err(ProvisionError::into_io_error)?;
+    let directory = provision_directory(parent, privacy).map_err(ProvisionError::into_io_error)?;
     directory
-        .publish_with_mode(
-            name,
-            bytes,
-            PublishMode::Replace,
-            Privacy::Inherit,
-            exact_mode,
-        )
+        .publish_with_mode(name, bytes, PublishMode::Replace, privacy, exact_mode)
         .map_err(PublicationError::into_io_error)
 }
 

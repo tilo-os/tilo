@@ -865,7 +865,7 @@ pub fn default_alias(app: &str) -> String {
 }
 
 struct Resolver<'a> {
-    env: Env,
+    env: std::borrow::Cow<'a, Env>,
     diags: &'a mut Vec<Diagnostic>,
     /// The package whose names the types resolved here see ([`Env::find_import_for`]): the one
     /// whose `template view` is expanding, `None` for the module's own.
@@ -897,7 +897,7 @@ pub fn resolve(
         ..Env::default()
     };
     let mut r = Resolver {
-        env,
+        env: std::borrow::Cow::Owned(env),
         diags,
         ns: None,
         own_types: HashSet::new(),
@@ -906,9 +906,9 @@ pub fn resolve(
         resolving: Vec::new(),
         shown_calls: Vec::new(),
     };
-    r.env.add_import("host", &crate::host::host_meta());
-    r.env.add_toolkit();
-    r.env.add_std();
+    r.env.to_mut().add_import("host", &crate::host::host_meta());
+    r.env.to_mut().add_toolkit();
+    r.env.to_mut().add_std();
     r.imports(module, imports);
     r.types(module, lock);
     r.callables(module, lock);
@@ -919,7 +919,7 @@ pub fn resolve(
         if let Item::View(v) = item
             && let Some(made) = view_root_component(&v.body)
         {
-            r.env.view_makes.insert(v.name.name.clone(), made);
+            r.env.to_mut().view_makes.insert(v.name.name.clone(), made);
         }
     }
     r.package_decls(module);
@@ -928,7 +928,7 @@ pub fn resolve(
     r.opening_actions(module);
     r.one_shortcut_each(module);
     r.one_settler_each(module);
-    r.env
+    r.env.into_owned()
 }
 
 impl Resolver<'_> {
@@ -944,7 +944,7 @@ impl Resolver<'_> {
                 continue;
             }
             let own = key.app == app;
-            self.env.callables.push(Callable {
+            self.env.to_mut().callables.push(Callable {
                 kind: CKind::Action,
                 name: "share_link".to_owned(),
                 id: format!("{}#{}/share-link", key.app, key.name),
@@ -1056,9 +1056,9 @@ impl Resolver<'_> {
                 );
                 continue;
             }
-            self.env.add_import(&alias, meta);
-            self.env.named_imports.insert(meta.app.clone());
-            self.env.uses.push((alias, meta.app.clone()));
+            self.env.to_mut().add_import(&alias, meta);
+            self.env.to_mut().named_imports.insert(meta.app.clone());
+            self.env.to_mut().uses.push((alias, meta.app.clone()));
         }
         // The names the imported packages' `template view`s read: their own `use`s, which resolve
         // in their scope wherever the view expands.
@@ -1071,7 +1071,7 @@ impl Resolver<'_> {
             .collect();
         for app in imported {
             if app != self.env.app {
-                self.env.add_template_deps(&app, available);
+                self.env.to_mut().add_template_deps(&app, available);
             }
         }
     }
@@ -1502,9 +1502,10 @@ impl Resolver<'_> {
                 fields,
             });
         }
-        self.env.enums.push(EnumInfo {
+        let app = self.env.app.clone();
+        self.env.to_mut().enums.push(EnumInfo {
             key: TypeKey {
-                app: self.env.app.clone(),
+                app,
                 name: name.clone(),
             },
             id: id_of(lock, name),
@@ -2284,7 +2285,7 @@ impl Resolver<'_> {
             if kind == CKind::Action {
                 let at = self.env.callables.len();
                 if let Item::Action(a) = item {
-                    self.env.actions.insert(a.node, at);
+                    self.env.to_mut().actions.insert(a.node, at);
                 }
                 defaults.extend(
                     ast_params
@@ -2325,7 +2326,8 @@ impl Resolver<'_> {
                 _ => Presentation::default(),
             };
             let uses = self.uses_of(item);
-            self.env.callables.push(Callable {
+            let app = self.env.app.clone();
+            self.env.to_mut().callables.push(Callable {
                 kind,
                 name: name.name.clone(),
                 id: id_of(
@@ -2336,7 +2338,7 @@ impl Resolver<'_> {
                         &name.name
                     },
                 ),
-                app: self.env.app.clone(),
+                app,
                 own: true,
                 func: Some(index),
                 params,
@@ -2360,11 +2362,12 @@ impl Resolver<'_> {
             }
         }
         for (key, target) in presents {
-            self.env.callables.push(Callable {
+            let app = self.env.app.clone();
+            self.env.to_mut().callables.push(Callable {
                 kind: CKind::View,
                 id: id_of(lock, &key),
                 name: key,
-                app: self.env.app.clone(),
+                app,
                 own: true,
                 func: Some(func),
                 params: vec![target],
@@ -2378,7 +2381,7 @@ impl Resolver<'_> {
             func += 1;
         }
         for (at, index, written) in defaults {
-            let Some(callable) = self.env.callables.get_mut(at) else {
+            let Some(callable) = self.env.to_mut().callables.get_mut(at) else {
                 continue;
             };
             let Some(param) = callable.params.get_mut(index) else {
@@ -2389,9 +2392,11 @@ impl Resolver<'_> {
                 func: Some(func),
                 text: crate::print::expr_source(written),
             });
-            self.env.defaults.push(DefaultFn {
-                action: callable.name.clone(),
-                of: callable.func.unwrap_or_default(),
+            let action = callable.name.clone();
+            let of = callable.func.unwrap_or_default();
+            self.env.to_mut().defaults.push(DefaultFn {
+                action,
+                of,
                 param: index,
                 func,
             });
@@ -2420,7 +2425,7 @@ impl Resolver<'_> {
         }
         // Its anchors are the ids lock's like a view's: a caller that expands it shows them.
         self.anchors(v, lock);
-        self.env.templates.push(Template {
+        self.env.to_mut().templates.push(Template {
             ns: None,
             decl: v.clone(),
             id: Some(id_of(lock, &v.name.name)),
@@ -2447,11 +2452,12 @@ impl Resolver<'_> {
             Some(t) => self.resolve_type(t, false),
             None => Ty::Unit,
         };
-        self.env.callables.push(Callable {
+        let app = self.env.app.clone();
+        self.env.to_mut().callables.push(Callable {
             kind: CKind::Action,
             name: name.clone(),
             id: id_of(lock, &crate::ids::scenario_key(name)),
-            app: self.env.app.clone(),
+            app,
             own: true,
             func: Some(index),
             params: Vec::new(),
@@ -2711,7 +2717,7 @@ impl Resolver<'_> {
                 continue;
             }
             let id = function.id.clone();
-            if let Some(call) = self.env.callables[at]
+            if let Some(call) = self.env.to_mut().callables[at]
                 .present
                 .shows
                 .get_mut(entry)
@@ -3473,7 +3479,7 @@ impl Resolver<'_> {
             if matches!(ty, Ty::Action | Ty::View) {
                 self.err("E066", d.ty.span, format!("view state cannot hold `{ty}`; it holds values: scalars, Text, records, enums, List and Option"));
             }
-            self.env.states.push(StateInfo {
+            self.env.to_mut().states.push(StateInfo {
                 view: v.name.name.clone(),
                 name: d.name.name.clone(),
                 id: id_of(lock, &format!("{}.{}", v.name.name, d.name.name)),
@@ -3521,7 +3527,10 @@ impl Resolver<'_> {
                             );
                             continue;
                         }
-                        self.env.named_roots.push((name.name.clone(), key.clone()));
+                        self.env
+                            .to_mut()
+                            .named_roots
+                            .push((name.name.clone(), key.clone()));
                     }
                     if self.env.roots.contains(&key) {
                         self.err(
@@ -3532,9 +3541,9 @@ impl Resolver<'_> {
                         continue;
                     }
                     if r.device {
-                        self.env.device_roots.push(key.clone());
+                        self.env.to_mut().device_roots.push(key.clone());
                     }
-                    self.env.roots.push(key);
+                    self.env.to_mut().roots.push(key);
                 }
                 Item::RowView(d) => self.row_view_decl(d),
                 Item::PlaceView(d) => self.place_view_decl(d),
@@ -3569,7 +3578,11 @@ impl Resolver<'_> {
                         .filter(|c| c.kind == CKind::View)
                         .map(|c| matches!(c.params.as_slice(), [p] if p.ty == Ty::Record(key.clone())));
                     match fits {
-                        Some(true) => self.env.default_views.push((key, d.view.name.clone())),
+                        Some(true) => self
+                            .env
+                            .to_mut()
+                            .default_views
+                            .push((key, d.view.name.clone())),
                         Some(false) => self.err("E018", d.view.span, format!("the default view of `{}` takes the resource and nothing else: `view {}(x: {})`", key.name, d.view.name, key.name)),
                         None => self.err("E018", d.view.span, format!("`{}` is not a view of this package", d.view.name)),
                     }
@@ -3775,12 +3788,12 @@ impl Resolver<'_> {
                 });
             match view {
                 Some((id, true)) => {
-                    if let Some(meta) = self.env.types[at].live.as_mut() {
+                    if let Some(meta) = self.env.to_mut().types[at].live.as_mut() {
                         meta.view = id;
                     }
                 }
                 Some((_, false)) => {
-                    self.env.types[at].live = None;
+                    self.env.to_mut().types[at].live = None;
                     self.err(
                         "E107",
                         live.span,
@@ -3791,7 +3804,7 @@ impl Resolver<'_> {
                     );
                 }
                 None => {
-                    self.env.types[at].live = None;
+                    self.env.to_mut().types[at].live = None;
                     self.err(
                         "E107",
                         live.span,
@@ -3838,9 +3851,9 @@ impl Resolver<'_> {
                 continue;
             }
             let id = id_of(lock, &key);
-            self.env.places.insert(key.clone(), id);
+            self.env.to_mut().places.insert(key.clone(), id);
             let opts = self.place_opts(&place.opts);
-            self.env.place_opts.insert(key, opts);
+            self.env.to_mut().place_opts.insert(key, opts);
         }
     }
 
@@ -3909,7 +3922,7 @@ impl Resolver<'_> {
             }
             let key = format!("{}#{}", v.name.name, a.name);
             let id = id_of(lock, &key);
-            self.env.anchors.insert(key, id);
+            self.env.to_mut().anchors.insert(key, id);
         }
     }
 }
@@ -3940,7 +3953,7 @@ pub fn resolve_type_expr_in(
         .map(|t| t.key.name.clone())
         .collect();
     let mut r = Resolver {
-        env: env.clone(),
+        env: std::borrow::Cow::Borrowed(env),
         diags,
         ns: ns.map(str::to_owned),
         own_types,

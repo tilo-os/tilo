@@ -127,6 +127,13 @@ impl Checker<'_> {
         let node = Ex::local(n, Ty::View);
         let mut items = None;
         for a in args {
+            if let Some(id) = &a.name
+                && let Some(msg) = super::ui::removed_arg("list", &id.name)
+            {
+                self.err("E096", a.value.span, msg);
+                let _ = self.expr(&a.value, None);
+                continue;
+            }
             match a.name.as_ref().map(|i| i.name.as_str()) {
                 None if self.is_flag(None, &a.value) => self.flag_arg(n, &a.value),
                 None | Some("items") if items.is_none() => items = Some(&a.value),
@@ -136,10 +143,6 @@ impl Checker<'_> {
                         a.value.span,
                         "`list` takes one positional argument, its items",
                     );
-                    let _ = self.expr(&a.value, None);
-                }
-                Some(name @ ("sort" | "filter" | "empty")) => {
-                    self.err("E096", a.value.span, format!("`list` in a view's content takes no `{name}:`; a window that lists resources is `std.list(of, items, {name}: ...)`"));
                     let _ = self.expr(&a.value, None);
                 }
                 Some(name) if prims::NODE_ARGS.contains(&name) => {

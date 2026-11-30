@@ -694,16 +694,6 @@ pub(crate) fn get_slot<'doc>(
     Ok(doc.get(obj, key)?)
 }
 
-/// What `index` of the list `obj` holds; not generic, as [`get_slot`].
-#[inline(never)]
-pub(crate) fn get_item<'doc>(
-    doc: &'doc Doc,
-    obj: &ObjId,
-    index: usize,
-) -> Result<Option<(Value<'doc>, ObjId)>, ModelError> {
-    Ok(doc.get(obj, index)?)
-}
-
 /// `T` read from what a key holds, or [`Model::missing`] when it holds
 /// nothing: the one generic body behind [`read_key`] and [`load_slot`].
 fn load_at<T: Model>(
@@ -741,6 +731,31 @@ pub fn read_slots<const N: usize>(doc: &Doc, obj: &ObjId, keys: [&str; N]) -> [M
 pub(crate) fn fill_slots(doc: &Doc, obj: &ObjId, keys: &[&str], slots: &mut [MapSlot]) {
     let mut missing = keys.len();
     if missing == 0 {
+        return;
+    }
+    let key_index = (keys.len() > 8).then(|| {
+        let mut map = std::collections::HashMap::with_capacity(keys.len());
+        let mut unique = true;
+        for (idx, &key) in keys.iter().enumerate() {
+            if map.insert(key, idx).is_some() {
+                unique = false;
+                break;
+            }
+        }
+        unique.then_some(map)
+    });
+    if let Some(Some(by_key)) = key_index {
+        for item in doc.map_range(obj, ..) {
+            if let Some(&idx) = by_key.get(item.key.as_ref())
+                && let Some(target) = slots.get_mut(idx)
+            {
+                *target = Some((item.value.clone().into_value(), item.id()));
+                missing = missing.saturating_sub(1);
+                if missing == 0 {
+                    break;
+                }
+            }
+        }
         return;
     }
     for item in doc.map_range(obj, ..) {

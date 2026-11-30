@@ -18,8 +18,12 @@
 //! places are keys of bytes, which JSON does not hold.
 
 use crate::rich_text;
+use automerge::iter::{ListRange, MapRange};
 use automerge::transaction::Transactable;
-use automerge::{AutomergeError, ChangeHash, ObjId, ObjType, Prop, ReadDoc, ScalarValue, Value};
+use automerge::{
+    AutomergeError, ChangeHash, ObjId, ObjType, Prop, ReadDoc, ScalarValue, ScalarValueRef, Value,
+    ValueRef,
+};
 use serde_json::{Map, Number};
 use std::fmt;
 
@@ -195,18 +199,19 @@ fn get<'a, D: ReadDoc + ?Sized>(
     }
 }
 
-fn keys<D: ReadDoc + ?Sized>(doc: &D, obj: &ObjId, heads: Heads<'_>) -> Vec<String> {
-    match heads {
-        Some(heads) => doc.keys_at(obj, heads).collect(),
-        None => doc.keys(obj).collect(),
-    }
+fn map_range<'a, D: ReadDoc + ?Sized>(doc: &'a D, obj: &ObjId, heads: Heads<'_>) -> MapRange<'a> {
+    heads.map_or_else(|| doc.map_range(obj, ..), |h| doc.map_range_at(obj, .., h))
+}
+
+fn list_range<'a, D: ReadDoc + ?Sized>(doc: &'a D, obj: &ObjId, heads: Heads<'_>) -> ListRange<'a> {
+    heads.map_or_else(
+        || doc.list_range(obj, ..),
+        |h| doc.list_range_at(obj, .., h),
+    )
 }
 
 fn length<D: ReadDoc + ?Sized>(doc: &D, obj: &ObjId, heads: Heads<'_>) -> usize {
-    match heads {
-        Some(heads) => doc.length_at(obj, heads),
-        None => doc.length(obj),
-    }
+    heads.map_or_else(|| doc.length(obj), |h| doc.length_at(obj, h))
 }
 
 fn text<D: ReadDoc + ?Sized>(
@@ -228,7 +233,6 @@ fn value_of<D: ReadDoc + ?Sized>(
     budget: &mut Budget,
 ) -> Result<serde_json::Value, JsonError> {
     match value {
-        // Bytes have no JSON value: a whole document's reader is told how many there are.
         Value::Scalar(scalar) => match (scalar.as_ref(), budget.bytes_counted) {
             (ScalarValue::Bytes(bytes) | ScalarValue::Unknown { bytes, .. }, true) => {
                 Ok(serde_json::json!({ "bytes": bytes.len() }))
@@ -236,6 +240,27 @@ fn value_of<D: ReadDoc + ?Sized>(
             (scalar, _) => scalar_json(scalar),
         },
         Value::Object(kind) => object_of(doc, id, *kind, heads, budget),
+    }
+}
+
+fn value_ref_of<D: ReadDoc + ?Sized>(
+    doc: &D,
+    value: &ValueRef<'_>,
+    id: impl FnOnce() -> ObjId,
+    heads: Heads<'_>,
+    budget: &mut Budget,
+) -> Result<serde_json::Value, JsonError> {
+    match value {
+        ValueRef::Scalar(ScalarValueRef::Bytes(b) | ScalarValueRef::Unknown { bytes: b, .. }) => {
+            if budget.bytes_counted {
+                Ok(serde_json::json!({ "bytes": b.len() }))
+            } else {
+                Err(JsonError::shape("a JSON value"))
+            }
+        }
+        ValueRef::Scalar(ScalarValueRef::Str(t)) => Ok(serde_json::Value::String(t.to_string())),
+        ValueRef::Scalar(scalar) => scalar_json(&ScalarValue::from(scalar.clone())),
+        ValueRef::Object(kind) => object_of(doc, &id(), *kind, heads, budget),
     }
 }
 
@@ -249,62 +274,73 @@ fn object_of<D: ReadDoc + ?Sized>(
     Ok(match kind {
         ObjType::Text => serde_json::Value::String(text(doc, id, heads)?),
         ObjType::Map | ObjType::Table => {
-            let names = keys(doc, id, heads);
             let entered = budget.rich_text;
-            let here = if entered == Some(Within::Plain) && is_rich_text(doc, id, &names, heads)? {
+            let here = if kind == ObjType::Map
+                && entered == Some(Within::Plain)
+                && is_rich_text(doc, id, heads)?
+            {
                 Some(Within::RichText)
             } else {
                 entered
             };
             let mut fields = Map::new();
-            for key in names {
-                if !spend(budget) {
-                    break;
-                }
-                let Some((value, inner)) = get(doc, id, key.as_str(), heads)? else {
-                    continue;
-                };
-                budget.rich_text = here.map(|here| here.below(&key));
-                let read = match (&value, budget.rich_text) {
-                    (Value::Object(ObjType::Map), Some(Within::Paragraphs)) => {
-                        paragraphs_of(doc, &inner, heads, budget)
+            if budget.left != Some(0) {
+                for item in map_range(doc, id, heads) {
+                    if !spend(budget) {
+                        break;
                     }
-                    _ => value_of(doc, &value, &inner, heads, budget),
+                    budget.rich_text = here.map(|here| here.below(&item.key));
+                    let read = match (&item.value, budget.rich_text) {
+                        (ValueRef::Object(ObjType::Map), Some(Within::Paragraphs)) => {
+                            paragraphs_of(doc, &item.id(), heads, budget)
+                        }
+                        _ => value_ref_of(doc, &item.value, || item.id(), heads, budget),
+                    }
+                    .map_err(|error| error.at(&item.key))?;
+                    fields.insert(item.key.into_owned(), read);
                 }
-                .map_err(|error| error.at(&key))?;
-                fields.insert(key, read);
             }
             budget.rich_text = entered;
             serde_json::Value::Object(fields)
         }
         ObjType::List => {
             let mut items = Vec::new();
-            for index in 0..length(doc, id, heads) {
-                if !spend(budget) {
-                    break;
+            if budget.left != Some(0) {
+                if doc.object_type(id).ok() == Some(ObjType::List) {
+                    for item in list_range(doc, id, heads) {
+                        if !spend(budget) {
+                            break;
+                        }
+                        items.push(
+                            value_ref_of(doc, &item.value, || item.id(), heads, budget)
+                                .map_err(|error| error.at(&item.index.to_string()))?,
+                        );
+                    }
+                } else {
+                    for index in 0..length(doc, id, heads) {
+                        if !spend(budget) {
+                            break;
+                        }
+                        let read = match get(doc, id, index, heads)? {
+                            Some((value, inner)) => value_of(doc, &value, &inner, heads, budget)
+                                .map_err(|error| error.at(&index.to_string()))?,
+                            None => serde_json::Value::Null,
+                        };
+                        items.push(read);
+                    }
                 }
-                let read = match get(doc, id, index, heads)? {
-                    Some((value, inner)) => value_of(doc, &value, &inner, heads, budget)
-                        .map_err(|error| error.at(&index.to_string()))?,
-                    None => serde_json::Value::Null,
-                };
-                items.push(read);
             }
             serde_json::Value::Array(items)
         }
     })
 }
 
-/// Whether the map `id`, whose keys are `names`, is a rich text: it names its layout as one.
+/// Whether the map `id` is a rich text: it names its layout as one.
 fn is_rich_text<D: ReadDoc + ?Sized>(
     doc: &D,
     id: &ObjId,
-    names: &[String],
     heads: Heads<'_>,
 ) -> Result<bool, AutomergeError> {
-    if !names.iter().any(|name| name == rich_text::SCHEMA_KEY) {
-        return Ok(false);
-    }
     Ok(match get(doc, id, rich_text::SCHEMA_KEY, heads)? {
         Some((Value::Scalar(layout), _)) => {
             matches!(layout.as_ref(), ScalarValue::Str(layout) if layout.as_str() == rich_text::SCHEMA_ID)
@@ -325,16 +361,16 @@ fn paragraphs_of<D: ReadDoc + ?Sized>(
     budget: &mut Budget,
 ) -> Result<serde_json::Value, JsonError> {
     let mut placed: Vec<(Vec<u8>, String, ObjId)> = Vec::new();
-    for key in keys(doc, id, heads) {
-        let Some((Value::Object(ObjType::Map), paragraph)) = get(doc, id, key.as_str(), heads)?
-        else {
+    for item in map_range(doc, id, heads) {
+        if !matches!(item.value, ValueRef::Object(ObjType::Map)) {
             continue;
-        };
+        }
+        let paragraph = item.id();
         let Some((Value::Scalar(place), _)) = get(doc, &paragraph, rich_text::ORDER, heads)? else {
             continue;
         };
         if let ScalarValue::Bytes(place) = place.as_ref() {
-            placed.push((place.clone(), key, paragraph));
+            placed.push((place.clone(), item.key.into_owned(), paragraph));
         }
     }
     placed.sort_by(|a, b| rich_text::paragraph_cmp((&a.0, &a.1), (&b.0, &b.1)));
@@ -483,8 +519,8 @@ pub fn write_object<D: Transactable + ?Sized>(
     for (key, inner) in fields {
         write_at(doc, &map, Prop::Map(key.clone()), inner).map_err(|error| error.at(key))?;
     }
-    let stale: Vec<String> = keys(doc, &map, None)
-        .into_iter()
+    let stale: Vec<String> = doc
+        .keys(&map)
         .filter(|key| !fields.contains_key(key))
         .collect();
     for key in stale {

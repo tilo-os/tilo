@@ -61,8 +61,9 @@ pub(crate) struct FrameImages {
 /// The images, and how many bytes of window frame they hold.
 #[derive(Default)]
 struct Images {
-    by_signature: HashMap<Signature, std::rc::Rc<FrameImage>>,
+    by_signature: HashMap<Signature, (std::rc::Rc<FrameImage>, usize, u64)>,
     bytes: usize,
+    tick: u64,
 }
 
 /// The most memory a desktop's window frames may hold on to: a handful of window sizes, and a start
@@ -126,8 +127,15 @@ impl FrameImages {
             }),
             edge: edge.map(|edge| (sixtyfourths(edge.width * scale), edge.rgba)),
         };
-        if let Some(image) = self.images.borrow().by_signature.get(&signature) {
-            return Some(std::rc::Rc::clone(image));
+        {
+            let mut images = self.images.borrow_mut();
+            let tick = images.tick.wrapping_add(1);
+            if let Some(entry) = images.by_signature.get_mut(&signature) {
+                entry.2 = tick;
+                let hit = std::rc::Rc::clone(&entry.0);
+                images.tick = tick;
+                return Some(hit);
+            }
         }
         let raster = Raster::of(&signature)?;
         let bytes = raster.rgba.len();
@@ -145,16 +153,27 @@ impl FrameImages {
             size: raster.size,
         });
         let mut images = self.images.borrow_mut();
-        // A desktop's windows come in a handful of sizes; a long-lived session resizing every
-        // window once should not keep every size it ever saw.
-        if images.bytes.saturating_add(bytes) > BUDGET {
-            images.by_signature.clear();
-            images.bytes = 0;
+        while images.bytes.saturating_add(bytes) > BUDGET {
+            let Some(&oldest) = images
+                .by_signature
+                .iter()
+                .min_by_key(|(_, entry)| entry.2)
+                .map(|(key, _)| key)
+            else {
+                break;
+            };
+            if let Some((_, removed_bytes, _)) = images.by_signature.remove(&oldest) {
+                images.bytes = images.bytes.saturating_sub(removed_bytes);
+            }
         }
-        images.bytes = images.bytes.saturating_add(bytes);
-        images
-            .by_signature
-            .insert(signature, std::rc::Rc::clone(&image));
+        if bytes <= BUDGET {
+            images.tick = images.tick.wrapping_add(1);
+            let used = images.tick;
+            images.bytes = images.bytes.saturating_add(bytes);
+            images
+                .by_signature
+                .insert(signature, (std::rc::Rc::clone(&image), bytes, used));
+        }
         Some(image)
     }
 }
@@ -204,8 +223,21 @@ impl Raster {
         let edge_colour = edge.map(|(_, rgba)| rgba.map(|channel| f64::from(channel) / 255.0));
         // The Gaussian's spread: a deviation of `sigma` over a half-turn.
         let spread = sigma * std::f64::consts::SQRT_2;
+        let inset = radius + 1.5;
+        let skip_x0 = u32_from((left + inset).ceil()).min(texels.0);
+        let skip_x1 = u32_from((left + width - inset).floor()).min(texels.0);
+        let skip_y0 = u32_from((top + inset).ceil()).min(texels.1);
+        let skip_y1 = u32_from((top + height - inset).floor()).min(texels.1);
         for row in 0..texels.1 {
-            for column in 0..texels.0 {
+            let skip_interior = row >= skip_y0 && row < skip_y1 && skip_x0 < skip_x1;
+            let mut next_col = 0_u32;
+            while next_col < texels.0 {
+                if skip_interior && next_col == skip_x0 {
+                    next_col = skip_x1;
+                    continue;
+                }
+                let column = next_col;
+                next_col += 1;
                 let x = f64::from(column) + 0.5 - left;
                 let y = f64::from(row) + 0.5 - top;
                 // Behind the window is the shadow's silhouette, offset down and

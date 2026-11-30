@@ -10,7 +10,7 @@
 //! deterministically and a delete never disturbs another item's identity —
 //! none of which a list stored by position can promise.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use automerge::ObjId;
 
@@ -99,12 +99,46 @@ fn arranged_diff_in(
         .collect();
     let before_ids = removed_and_changed_in(table, (before, after), &after_ids, path, out);
     let present: HashSet<&Id> = after_ids.iter().collect();
-    // Walk `after` against the order the edits so far leave: what
-    // survived of `before`, then each item put where `after` has it.
     let mut order: Vec<Id> = before_ids
         .into_iter()
         .filter(|id| present.contains(id))
         .collect();
+    let mut pos = HashMap::with_capacity(order.len());
+    if present.len() == after_ids.len()
+        && order
+            .iter()
+            .enumerate()
+            .all(|(i, id)| pos.insert(id, i).is_none())
+    {
+        let (mut consumed, mut head) = (vec![false; order.len()], 0usize);
+        for (index, id) in after_ids.iter().enumerate() {
+            while consumed.get(head).copied().unwrap_or(false) {
+                head = head.saturating_add(1);
+            }
+            if let Some(&orig) = pos.get(id) {
+                if let Some(flag) = consumed.get_mut(orig) {
+                    *flag = true;
+                }
+                if orig != head {
+                    let op = EditOp::MoveTo {
+                        id: id.clone(),
+                        at: crate::At::Index(index),
+                    };
+                    out.push(Edit::new(path.to_vec(), op));
+                }
+            } else if let Some((_, item)) = after.item(index) {
+                out.push(Edit::new(
+                    path.to_vec(),
+                    EditOp::InsertItem {
+                        id: Some(id.clone()),
+                        at: crate::At::Index(index),
+                        value: (table.ops.to_json)(table, item),
+                    },
+                ));
+            }
+        }
+        return;
+    }
     for (index, id) in after_ids.iter().cloned().enumerate() {
         match order.iter().position(|candidate| candidate == &id) {
             Some(now) if now == index => {}

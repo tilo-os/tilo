@@ -26,7 +26,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use super::{Bound, BoundId, Builder, Live, Pending, Steps};
+use super::{Bound, BoundId, Builder, DirtySet, Live, Pending, Steps};
 use crate::core::Core;
 use crate::error::RuntimeError;
 use crate::host_ui::{KEEP_ACTION, SET_ACTION};
@@ -334,7 +334,7 @@ pub(crate) struct Virtual {
     pub holder: BoundId,
     template: RowsOf,
     rows: Rows,
-    built: Vec<(usize, BoundId)>,
+    pub(super) built: Vec<(usize, BoundId)>,
     pub len: usize,
     /// Rows the steps inserted or removed since the rows were read: the listing the rows stand
     /// for does not hold them, and the count the host holds is the listing's with them.
@@ -438,14 +438,10 @@ impl Virtual {
 
     /// The items of the rows built for the boundaries in `which`, each row's once: what the reads
     /// that rerender those rows need of what links to them, in one page.
-    pub(super) fn refs_of(
-        &self,
-        core: &Core,
-        which: &std::collections::BTreeSet<BoundId>,
-    ) -> Vec<Value> {
+    pub(super) fn refs_of(&self, core: &Core, which: &DirtySet) -> Vec<Value> {
         self.built
             .iter()
-            .filter(|(_, bound)| which.contains(bound))
+            .filter(|(_, bound)| which.contains(*bound))
             .filter_map(|(index, _)| self.rows.item(core, *index))
             .collect()
     }
@@ -613,12 +609,16 @@ impl Live {
     /// once it has shown them all.
     pub fn devirtualize(&mut self) {
         self.lists.clear();
+        self.lists_by_holder.clear();
+        self.row_in_list.clear();
     }
 
     /// Forget the virtual lists the boundary `id` held, and the row `id` was in one.
     pub(super) fn forget_rows_of(&mut self, id: BoundId) {
-        self.lists.retain(|_, list| list.holder != id);
-        for list in self.lists.values_mut() {
+        self.remove_lists_of(id);
+        if let Some(list_key) = self.row_in_list.remove(&id)
+            && let Some(list) = self.lists.get_mut(&list_key)
+        {
             list.built.retain(|(_, row)| *row != id);
         }
     }
@@ -676,6 +676,7 @@ impl Live {
         if let Some(rows) = self.lists.get_mut(list) {
             rows.built.insert(place, (index, id));
         }
+        self.row_in_list.insert(id, list.to_owned());
         match self.node_at_mut(&at) {
             Some(node) if place <= node.children.len() => node.children.insert(place, fragment),
             _ => return Ok(None),
@@ -1120,6 +1121,7 @@ impl Live {
         let holder = rows.holder;
         if let Some((place, id)) = built {
             rows.built.remove(place);
+            self.row_in_list.remove(&id);
             if let Some(node) = self.node_at_mut(at)
                 && place < node.children.len()
             {
@@ -1366,8 +1368,7 @@ impl Builder<'_> {
         };
         let before = self
             .live
-            .lists
-            .remove(&key)
+            .remove_list(&key)
             .filter(|old| old.holder == self.id && !old.lost)
             .filter(|old| !another_query(&old.rows, &rows));
         self.carry_kept(before.as_ref(), &mut rows);
@@ -1377,8 +1378,7 @@ impl Builder<'_> {
                 .row_changes
                 .insert(key.clone(), RowsChange::Replace);
             self.live
-                .lists
-                .insert(key, Virtual::new(self.id, template, rows, Vec::new(), None));
+                .insert_list(key, Virtual::new(self.id, template, rows, Vec::new(), None));
             return Ok(Vec::new());
         };
         // The row the host holds open stays open across the run: its document is built with the
@@ -1433,7 +1433,7 @@ impl Builder<'_> {
         self.live
             .row_changes
             .insert(key.clone(), RowsChange::Steps(steps));
-        self.live.lists.insert(
+        self.live.insert_list(
             key,
             Virtual {
                 menu,
@@ -1461,7 +1461,7 @@ impl Builder<'_> {
                 continue;
             };
             let row_key = b.key.clone();
-            let fresh = b.rendered && !self.live.dirty.contains(id);
+            let fresh = b.rendered && !self.live.dirty.contains(*id);
             self.new.push(*id);
             if fresh {
                 self.live.reused.insert(row_key.clone());
@@ -1494,7 +1494,7 @@ impl Builder<'_> {
                 let fresh = self
                     .live
                     .bound(id)
-                    .is_some_and(|b| b.rendered && !self.live.dirty.contains(&id));
+                    .is_some_and(|b| b.rendered && !self.live.dirty.contains(id));
                 if fresh {
                     self.live.reused.insert(stub.key.to_owned());
                     return Ok((id, Vec::new()));

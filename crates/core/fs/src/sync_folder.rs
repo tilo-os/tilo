@@ -330,16 +330,16 @@ impl SyncFolder {
         }
         self.report_failures();
         removals.sort_by_key(|(path, _, _)| std::cmp::Reverse(depth(path)));
-        let removed_remotely: BTreeSet<&str> = removals
-            .iter()
-            .filter(|(_, in_folder, _)| !in_folder)
-            .map(|(path, _, _)| path.as_str())
-            .collect();
+        for (path, in_folder, _) in &removals {
+            if !*in_folder {
+                remote.remove(path);
+            }
+        }
         for (path, in_folder, base) in &removals {
             let removed = if *in_folder {
                 self.remove_local(path, base)
             } else {
-                self.remove_remote(path, &remote, &removed_remotely)
+                self.remove_remote(path, &remote)
             };
             match removed {
                 Ok(true) => pass.removed = pass.removed.saturating_add(1),
@@ -808,18 +808,18 @@ impl SyncFolder {
     fn remove_remote(
         &self,
         path: &str,
-        remote: &BTreeMap<String, RemoteEntry>,
-        removed: &BTreeSet<&str>,
+        kept_remote: &BTreeMap<String, RemoteEntry>,
     ) -> io::Result<bool> {
-        let keeps_children = remote
-            .keys()
-            .any(|child| Synced::below(child, path) && !removed.contains(child.as_str()));
-        if keeps_children {
+        if has_descendant(kept_remote, path) {
             return Ok(false);
         }
         self.fs.apply_local_remove(rel(path)).map_err(errno)?;
         Ok(true)
     }
+}
+
+fn has_descendant<V>(entries: &BTreeMap<String, V>, dir: &str) -> bool {
+    entries.range(Synced::below_range(dir)).next().is_some()
 }
 
 /// Where the workspace moved the record synced at `from`, when the

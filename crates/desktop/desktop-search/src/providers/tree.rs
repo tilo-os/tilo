@@ -7,11 +7,11 @@
 //! the words of each file whose content it holds; a file whose content has not
 //! arrived is still found by its name.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError, RwLock};
 
-use tilo_ui_base::text_match::FieldWeight;
-use ui::search::system::{MAX_PROVIDER_SCORE, ResourceKind};
+use tilo_ui_base::text_match::{FieldWeight, ListIndex, fold_search_text};
+use ui::search::system::{MAX_PROVIDER_SCORE, ResourceKind, provider_score};
 
 use crate::model::{Hit, Source, Target};
 
@@ -40,15 +40,109 @@ const MAX_ROWS: usize = 64;
 /// any named one.
 const TEXT_SCORE: i32 = 12;
 
+#[derive(Default)]
+struct TreeSnapshot {
+    files: Vec<TreeFile>,
+    by_hash: HashMap<String, Vec<usize>>,
+    ranker: ListIndex,
+}
+
+impl TreeSnapshot {
+    fn new(files: Vec<TreeFile>) -> Self {
+        let mut by_hash: HashMap<String, Vec<usize>> = HashMap::new();
+        for (idx, file) in files.iter().enumerate() {
+            if let Some(hash) = &file.hash {
+                by_hash.entry(hash.clone()).or_default().push(idx);
+            }
+        }
+        Self {
+            files,
+            by_hash,
+            ranker: ListIndex::default(),
+        }
+    }
+}
+
+fn gram_key(bytes: &[u8]) -> u32 {
+    bytes.iter().enumerate().fold(
+        u32::try_from(bytes.len()).unwrap_or(0) << 24,
+        |k, (i, &b)| k | (u32::from(b) << i.saturating_mul(8)),
+    )
+}
+
+#[derive(Default)]
+struct TextBodies {
+    by_hash: HashMap<String, (usize, Arc<str>)>,
+    hashes: Vec<Option<String>>,
+    dead: usize,
+    grams: HashMap<u32, Vec<usize>>,
+}
+
+impl TextBodies {
+    fn index_grams(grams: &mut HashMap<u32, Vec<usize>>, id: usize, bytes: &[u8]) {
+        let mut seen = HashSet::new();
+        for n in 1..=3 {
+            for w in bytes.windows(n) {
+                let key = gram_key(w);
+                if seen.insert(key) {
+                    grams.entry(key).or_default().push(id);
+                }
+            }
+        }
+    }
+
+    fn rebuild(&mut self) {
+        self.grams.clear();
+        self.hashes.clear();
+        self.dead = 0;
+        for (hash, (id, text)) in &mut self.by_hash {
+            *id = self.hashes.len();
+            self.hashes.push(Some(hash.clone()));
+            Self::index_grams(&mut self.grams, *id, text.as_bytes());
+        }
+    }
+
+    fn insert(&mut self, hash: String, folded: Arc<str>) {
+        if let Some((prev_id, prev_text)) = self.by_hash.get(&hash) {
+            if *prev_text == folded {
+                return;
+            }
+            if let Some(cell) = self.hashes.get_mut(*prev_id) {
+                *cell = None;
+            }
+            self.dead = self.dead.saturating_add(1);
+        }
+        let id = self.hashes.len();
+        self.hashes.push(Some(hash.clone()));
+        Self::index_grams(&mut self.grams, id, folded.as_bytes());
+        self.by_hash.insert(hash, (id, folded));
+        if self.dead > 1024 && self.dead > self.by_hash.len() {
+            self.rebuild();
+        }
+    }
+
+    fn candidate_ids(&self, needle: &str) -> Option<&[usize]> {
+        let bytes = needle.as_bytes();
+        let mut best: Option<&[usize]> = None;
+        for w in bytes.windows(bytes.len().clamp(1, 3)) {
+            let list = self.grams.get(&gram_key(w))?.as_slice();
+            if best.is_none_or(|cur| list.len() < cur.len()) {
+                best = Some(list);
+            }
+        }
+        best
+    }
+}
+
 /// The files of one workspace's tree, and the words of those whose content
 /// the host holds.
 pub struct TreeFiles {
     /// What a row says its file is of: the workspace's name as the shell shows
     /// it, never the id its records are kept by.
     workspace: RwLock<String>,
-    files: RwLock<Arc<Vec<TreeFile>>>,
+    files: RwLock<Arc<TreeSnapshot>>,
     /// The words of each file, by content hash.
-    texts: RwLock<Arc<HashMap<String, String>>>,
+    texts: RwLock<TextBodies>,
 }
 
 impl TreeFiles {
@@ -81,20 +175,29 @@ impl TreeFiles {
 
     /// The tree as the host reads it now; whether it moved.
     pub fn set_files(&self, files: Vec<TreeFile>) -> bool {
+        {
+            let held = self.files.read().unwrap_or_else(PoisonError::into_inner);
+            if held.files == files {
+                return false;
+            }
+        }
+        let next = Arc::new(TreeSnapshot::new(files));
         let mut held = self.files.write().unwrap_or_else(PoisonError::into_inner);
-        if **held == files {
+        if held.files == next.files {
             return false;
         }
-        *held = Arc::new(files);
+        *held = next;
         true
     }
 
     /// What the file whose content is `hash` says, as the host read it.
+    #[allow(clippy::needless_pass_by_value, reason = "public API takes owned text")]
     pub fn note_text(&self, hash: &str, text: String) {
-        let mut texts = self.texts.write().unwrap_or_else(PoisonError::into_inner);
-        let mut next = (**texts).clone();
-        next.insert(hash.to_owned(), text);
-        *texts = Arc::new(next);
+        let folded = Arc::from(fold_search_text(&text));
+        self.texts
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(hash.to_owned(), folded);
     }
 
     /// Whether the words of the file whose content is `hash` are here.
@@ -103,11 +206,12 @@ impl TreeFiles {
         self.texts
             .read()
             .unwrap_or_else(PoisonError::into_inner)
+            .by_hash
             .contains_key(hash)
     }
 
     /// The row for `file`, found by `score`.
-    fn hit(&self, file: &TreeFile, score: i32) -> Hit {
+    fn hit(&self, file: &TreeFile, workspace: &str, score: i32) -> Hit {
         let (kind, target) = match file.hash.as_ref().filter(|_| !file.folder) {
             None => (
                 if file.folder {
@@ -134,7 +238,7 @@ impl TreeFiles {
             id: file.id.clone(),
             title: file.name.clone(),
             subtitle: None,
-            facts: vec![self.workspace_named(), file.path.clone()],
+            facts: vec![workspace.to_owned(), file.path.clone()],
             score,
             icon: None,
             faces: Vec::new(),
@@ -168,50 +272,64 @@ impl Source for TreeFiles {
         if needle.trim().is_empty() {
             return Vec::new();
         }
-        let files = Arc::clone(&self.files.read().unwrap_or_else(PoisonError::into_inner));
-        let texts = Arc::clone(&self.texts.read().unwrap_or_else(PoisonError::into_inner));
-        // One index over every file's name: a keystroke over a workspace of
-        // many files ranks them at once, not with an index built per file.
-        let names: Vec<Vec<(String, FieldWeight)>> = files
-            .iter()
-            .map(|file| vec![(file.name.clone(), FieldWeight::TITLE)])
-            .collect();
-        let ranks = crate::rank::rank_rows(
-            &tilo_ui_base::text_match::ListIndex::default(),
+        let snapshot = Arc::clone(&self.files.read().unwrap_or_else(PoisonError::into_inner));
+        let workspace = self.workspace_named();
+        // One cached index over every file's name: a keystroke over a workspace of
+        // many files ranks them at once, without rebuilding the index per keystroke.
+        let ranks = snapshot.ranker.ranks(
             needle,
-            &names,
+            snapshot
+                .files
+                .iter()
+                .map(|file| [(file.name.as_str(), FieldWeight::TITLE)]),
         );
-        let mut hits: Vec<Hit> = files
+        let mut hits: Vec<Hit> = snapshot
+            .files
             .iter()
             .zip(ranks)
-            .filter_map(|(file, score)| score.map(|score| self.hit(file, score)))
+            .filter_map(|(file, rank)| {
+                rank.map(|rank| self.hit(file, &workspace, provider_score(rank)))
+            })
             .collect();
         hits.sort_by_key(|hit| std::cmp::Reverse(hit.score));
         hits.truncate(MAX_ROWS);
+        if hits.len() >= MAX_ROWS {
+            return hits;
+        }
         // What the words of a file say, for the files not already named: a
         // note's body, a report's page, found as its app finds it.
-        let folded = tilo_ui_base::text_match::fold_search_text(needle);
+        let folded = fold_search_text(needle);
         let needle = folded.trim();
         if needle.is_empty() {
             return hits;
         }
-        for file in files.iter() {
+        let mut file_indices = Vec::new();
+        let texts = self.texts.read().unwrap_or_else(PoisonError::into_inner);
+        for &body_id in texts.candidate_ids(needle).into_iter().flatten() {
+            if let Some(Some(hash)) = texts.hashes.get(body_id)
+                && let Some(indices) = snapshot.by_hash.get(hash)
+                && texts
+                    .by_hash
+                    .get(hash)
+                    .is_some_and(|(id, text)| *id == body_id && text.contains(needle))
+            {
+                file_indices.extend_from_slice(indices);
+            }
+        }
+        drop(texts);
+        file_indices.sort_unstable();
+        file_indices.dedup();
+        let mut seen: HashSet<String> = hits.iter().map(|hit| hit.id.clone()).collect();
+        let text_score = TEXT_SCORE.min(MAX_PROVIDER_SCORE);
+        for idx in file_indices {
             if hits.len() >= MAX_ROWS {
                 break;
             }
-            let Some(hash) = &file.hash else {
-                continue;
-            };
-            let Some(text) = texts.get(hash) else {
-                continue;
-            };
-            if !tilo_ui_base::text_match::fold_search_text(text).contains(needle) {
-                continue;
+            if let Some(file) = snapshot.files.get(idx)
+                && seen.insert(file.id.clone())
+            {
+                hits.push(self.hit(file, &workspace, text_score));
             }
-            if hits.iter().any(|hit| hit.id == file.id) {
-                continue;
-            }
-            hits.push(self.hit(file, TEXT_SCORE.min(MAX_PROVIDER_SCORE)));
         }
         hits
     }
@@ -306,5 +424,20 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].kind, ResourceKind::Folder);
         assert!(matches!(found[0].target, Target::Launch { .. }));
+    }
+
+    #[test]
+    fn cached_index_and_folded_bodies_update_in_place() {
+        let files = TreeFiles::new("Lounge");
+        files.set_files(vec![
+            file("a", "budget.ods", Some("ha")),
+            file("b", "notes.md", Some("hb")),
+        ]);
+        files.note_text("hb", "Café on Straße".to_owned());
+        assert_eq!(files.query("budget").len(), 1);
+        assert_eq!(files.query("strasse").len(), 1);
+        files.note_text("hb", "lighthouse".to_owned());
+        assert!(files.query("strasse").is_empty());
+        assert_eq!(files.query("lighthouse").len(), 1);
     }
 }

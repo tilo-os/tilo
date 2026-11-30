@@ -84,8 +84,8 @@ async fn imap_signed_in(
     signed_in
         .map_err(|_| "IMAP server did not answer before the timeout".to_string())?
         .map_err(|(error, _)| match error {
-            async_imap::error::Error::No(_) | async_imap::error::Error::Bad(_) => {
-                "IMAP server rejected the saved credential".to_string()
+            async_imap::error::Error::No(said) | async_imap::error::Error::Bad(said) => {
+                refused("IMAP", &said)
             }
             async_imap::error::Error::Validate(_) => {
                 "login contains unsupported control characters".to_string()
@@ -447,6 +447,41 @@ impl AccountTester for FindingAccountTester {
     }
 }
 
+/// What a mail server's refusal of a login comes to, read from what the server that speaks
+/// `protocol` said with it. Nothing of `said` is kept or passed on: it is a server's text, and
+/// may repeat what was typed.
+fn refused(protocol: &str, said: &str) -> String {
+    let said = said.to_ascii_lowercase();
+    let says = |words: &[&str]| words.iter().any(|word| said.contains(word));
+    if says(&[
+        "application-specific password",
+        "app-specific password",
+        "application password",
+        "app password",
+    ]) {
+        format!("{protocol} server rejected the saved credential: it wants an app password")
+    } else if says(&["web browser", "basic authentication is disabled"]) {
+        format!("{protocol} server offers no password sign-in")
+    } else if says(&[
+        "unavailable",
+        "temporary authentication failure",
+        "try again later",
+        "4.7.0",
+    ]) {
+        for_now(protocol)
+    } else if says(&["expired"]) {
+        format!("{protocol} server says the password has expired")
+    } else {
+        format!("{protocol} server rejected the saved credential")
+    }
+}
+
+/// What a server that speaks `protocol` and signs nobody in for now comes to, whatever was
+/// typed: no refusal of a password.
+fn for_now(protocol: &str) -> String {
+    format!("{protocol} server signs nobody in for now")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -456,6 +491,54 @@ mod tests {
 
     /// The sign-in proof against the stand-in mail server, over real sockets.
     mod stand_in_tests;
+
+    #[test]
+    fn a_servers_no_to_a_login_is_told_apart_by_what_it_says_with_it() {
+        for (protocol, said, comes_to) in [
+            (
+                "IMAP",
+                "[AUTHENTICATIONFAILED] Invalid credentials",
+                "IMAP server rejected the saved credential",
+            ),
+            (
+                "IMAP",
+                "[ALERT] Application-specific password required (Failure)",
+                "IMAP server rejected the saved credential: it wants an app password",
+            ),
+            (
+                "IMAP",
+                "[ALERT] Please log in via your web browser (Failure)",
+                "IMAP server offers no password sign-in",
+            ),
+            (
+                "IMAP",
+                "[UNAVAILABLE] Temporary authentication failure",
+                "IMAP server signs nobody in for now",
+            ),
+            (
+                "IMAP",
+                "[EXPIRED] Password expired, set a new one",
+                "IMAP server says the password has expired",
+            ),
+            (
+                "SMTP",
+                "4.7.0 Temporary authentication failure",
+                "SMTP server signs nobody in for now",
+            ),
+            (
+                "SMTP",
+                "5.7.8 Your password has expired",
+                "SMTP server says the password has expired",
+            ),
+            (
+                "SMTP",
+                "5.7.8 Username and Password not accepted",
+                "SMTP server rejected the saved credential",
+            ),
+        ] {
+            assert_eq!(refused(protocol, said), comes_to, "{protocol}: {said}");
+        }
+    }
 
     /// An IMAP server that is TLS from the first byte, with the identity
     /// `server`. Answers the `LOGIN` it was sent.

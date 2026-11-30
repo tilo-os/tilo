@@ -521,17 +521,85 @@ fn changes(a: &[u32], b: &[u32]) -> Vec<Change> {
 /// The pairs of equal lines (`a` index, `b` index) of a shortest edit
 /// script, by Myers' greedy algorithm with the furthest-reaching paths of
 /// each step kept for the walk back.
+fn myers(a: &[u32], b: &[u32]) -> Vec<(usize, usize)> {
+    let size = a
+        .len()
+        .saturating_add(b.len())
+        .saturating_mul(2)
+        .saturating_add(3);
+    let (mut vf, mut vr, mut pairs) = (vec![0_isize; size], vec![0_isize; size], Vec::new());
+    myers_between(a, b, (0, 0), (&mut vf, &mut vr), &mut pairs);
+    pairs
+}
 #[expect(
     clippy::many_single_char_names,
-    reason = "the names of Myers' paper: n, m, d, k, x, y, v"
+    reason = "Myers' paper: a, b, x, y, u, v"
 )]
-fn myers(a: &[u32], b: &[u32]) -> Vec<(usize, usize)> {
+fn myers_between(
+    a: &[u32],
+    b: &[u32],
+    (a_off, b_off): (usize, usize),
+    (vf, vr): (&mut [isize], &mut [isize]),
+    pairs: &mut Vec<(usize, usize)>,
+) {
+    let pre = a.iter().zip(b).take_while(|(p, q)| p == q).count();
+    pairs.extend((0..pre).map(|k| (a_off.saturating_add(k), b_off.saturating_add(k))));
+    let (a, b) = (
+        a.get(pre..).unwrap_or_default(),
+        b.get(pre..).unwrap_or_default(),
+    );
+    let (a_off, b_off) = (a_off.saturating_add(pre), b_off.saturating_add(pre));
+    let suf = a
+        .iter()
+        .rev()
+        .zip(b.iter().rev())
+        .take_while(|(p, q)| p == q)
+        .count();
+    let am = a.get(..a.len().saturating_sub(suf)).unwrap_or_default();
+    let bm = b.get(..b.len().saturating_sub(suf)).unwrap_or_default();
+    if !am.is_empty() && !bm.is_empty() {
+        let (x, y, u, v) = find_middle_snake(am, bm, vf, vr);
+        myers_between(
+            am.get(..x).unwrap_or_default(),
+            bm.get(..y).unwrap_or_default(),
+            (a_off, b_off),
+            (vf, vr),
+            pairs,
+        );
+        let (ax, by) = (a_off.saturating_add(x), b_off.saturating_add(y));
+        pairs
+            .extend((0..u.saturating_sub(x)).map(|k| (ax.saturating_add(k), by.saturating_add(k))));
+        myers_between(
+            am.get(u..).unwrap_or_default(),
+            bm.get(v..).unwrap_or_default(),
+            (a_off.saturating_add(u), b_off.saturating_add(v)),
+            (vf, vr),
+            pairs,
+        );
+    }
+    let (asuf, bsuf) = (
+        a_off.saturating_add(am.len()),
+        b_off.saturating_add(bm.len()),
+    );
+    pairs.extend((0..suf).map(|k| (asuf.saturating_add(k), bsuf.saturating_add(k))));
+}
+#[expect(
+    clippy::many_single_char_names,
+    reason = "Myers' paper: a, b, n, m, d, k, x, y, u, v"
+)]
+fn find_middle_snake(
+    a: &[u32],
+    b: &[u32],
+    vf: &mut [isize],
+    vr: &mut [isize],
+) -> (usize, usize, usize, usize) {
     let n = isize::try_from(a.len()).unwrap_or(isize::MAX);
     let m = isize::try_from(b.len()).unwrap_or(isize::MAX);
-    let max = n.saturating_add(m);
-    let offset = max.saturating_add(1);
-    let size = usize::try_from(offset.saturating_mul(2).saturating_add(1)).unwrap_or(0);
-    let mut v = vec![0_isize; size];
+    let (delta, max_d) = (
+        n.saturating_sub(m),
+        n.saturating_add(m).saturating_add(1) / 2,
+    );
+    let (odd, offset) = (delta & 1 != 0, max_d.saturating_add(1));
     let at = |v: &[isize], k: isize| -> isize {
         usize::try_from(k.saturating_add(offset))
             .ok()
@@ -552,68 +620,63 @@ fn myers(a: &[u32], b: &[u32]) -> Vec<(usize, usize)> {
         };
         matches!((a.get(x), b.get(y)), (Some(p), Some(q)) if p == q)
     };
-    // `trace[d]` is the part of `v` step `d` started from: diagonals
-    // `-(d+1)..=d+1`, all the walk back reads.
-    let mut trace: Vec<Vec<isize>> = Vec::new();
-    let mut found = false;
+    let pick = |v: &[isize], k: isize, d: isize| {
+        if k == d.saturating_neg()
+            || (k != d && at(v, k.saturating_sub(1)) < at(v, k.saturating_add(1)))
+        {
+            at(v, k.saturating_add(1))
+        } else {
+            at(v, k.saturating_sub(1)).saturating_add(1)
+        }
+    };
+    let u = |v: isize| usize::try_from(v).unwrap_or(0);
+    set(vf, 1, 0);
+    set(vr, 1, 0);
     let mut d = 0_isize;
-    while d <= max && !found {
-        let lo = d.saturating_add(1).saturating_neg();
-        trace.push((lo..=d.saturating_add(1)).map(|k| at(&v, k)).collect());
+    while d <= max_d {
         let mut k = d.saturating_neg();
         while k <= d {
-            let down = k == d.saturating_neg()
-                || (k != d && at(&v, k.wrapping_sub(1)) < at(&v, k.wrapping_add(1)));
-            let mut x = if down {
-                at(&v, k.wrapping_add(1))
-            } else {
-                at(&v, k.wrapping_sub(1)).saturating_add(1)
-            };
-            let mut y = x.saturating_sub(k);
+            let sx = pick(vf, k, d);
+            let sy = sx.saturating_sub(k);
+            let (mut x, mut y) = (sx, sy);
             while x < n && y < m && same(x, y) {
                 x = x.saturating_add(1);
                 y = y.saturating_add(1);
             }
-            set(&mut v, k, x);
-            if x >= n && y >= m {
-                found = true;
-                break;
+            set(vf, k, x);
+            let rk = delta.saturating_sub(k);
+            if odd
+                && (d.saturating_sub(1).saturating_neg()..=d.saturating_sub(1)).contains(&rk)
+                && x >= n.saturating_sub(at(vr, rk))
+            {
+                return (u(sx), u(sy), u(x), u(y));
             }
             k = k.saturating_add(2);
         }
+        let mut rk = d.saturating_neg();
+        while rk <= d {
+            let mut bx = pick(vr, rk, d);
+            let mut by = bx.saturating_sub(rk);
+            while bx < n
+                && by < m
+                && same(
+                    n.saturating_sub(1).saturating_sub(bx),
+                    m.saturating_sub(1).saturating_sub(by),
+                )
+            {
+                (bx, by) = (bx.saturating_add(1), by.saturating_add(1));
+            }
+            set(vr, rk, bx);
+            let fk = delta.saturating_sub(rk);
+            if !odd && (d.saturating_neg()..=d).contains(&fk) {
+                let (fx, ux, uy) = (at(vf, fk), n.saturating_sub(bx), m.saturating_sub(by));
+                if fx >= ux {
+                    return (u(ux), u(uy), u(fx), u(fx.saturating_sub(fk)));
+                }
+            }
+            rk = rk.saturating_add(2);
+        }
         d = d.saturating_add(1);
     }
-    let mut pairs = Vec::new();
-    let (mut x, mut y) = (n, m);
-    for (step, saved) in trace.iter().enumerate().rev() {
-        let d = isize::try_from(step).unwrap_or(isize::MAX);
-        let lo = d.saturating_add(1).saturating_neg();
-        let get = |k: isize| -> isize {
-            usize::try_from(k.saturating_sub(lo))
-                .ok()
-                .and_then(|i| saved.get(i).copied())
-                .unwrap_or(0)
-        };
-        let k = x.saturating_sub(y);
-        let prev_k = if k == d.saturating_neg()
-            || (k != d && get(k.wrapping_sub(1)) < get(k.wrapping_add(1)))
-        {
-            k.wrapping_add(1)
-        } else {
-            k.wrapping_sub(1)
-        };
-        let prev_x = get(prev_k);
-        let prev_y = prev_x.saturating_sub(prev_k);
-        while x > prev_x && y > prev_y {
-            x = x.saturating_sub(1);
-            y = y.saturating_sub(1);
-            if let (Ok(px), Ok(py)) = (usize::try_from(x), usize::try_from(y)) {
-                pairs.push((px, py));
-            }
-        }
-        x = prev_x;
-        y = prev_y;
-    }
-    pairs.reverse();
-    pairs
+    (0, 0, 0, 0)
 }

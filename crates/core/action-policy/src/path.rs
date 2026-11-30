@@ -418,55 +418,80 @@ impl TreePath {
 }
 
 fn covers(pattern: &[Segment], path: &[Segment]) -> bool {
-    let Some((first, rest)) = pattern.split_first() else {
+    let (m, n) = (pattern.len(), path.len());
+    if m == 0 {
         return true;
-    };
-    // A route names the resource directly, while the app can also name
-    // its kind. A grant on the route covers the same resource in the app.
-    if first.level() == Some(Level::Resource)
-        && let Some((kind, resource)) = path.split_first()
-        && kind.level() == Some(Level::Kind)
-    {
-        return covers(pattern, resource);
     }
-    match first {
-        Segment::Rest => {
-            let mut tail = path;
-            loop {
-                if covers(rest, tail) {
-                    return true;
-                }
-                let Some((_, shorter)) = tail.split_first() else {
-                    return false;
-                };
-                tail = shorter;
+    let mut next = vec![true; n + 1];
+    let mut cur = vec![false; n + 1];
+    for i in (0..m).rev() {
+        let Some(first) = pattern.get(i) else {
+            return false;
+        };
+        if let Some(cell) = cur.get_mut(n) {
+            *cell = matches!(first, Segment::Rest) && next.get(n).copied().unwrap_or(false);
+        }
+        for j in (0..n).rev() {
+            let matched = if first.level() == Some(Level::Resource)
+                && path.get(j).and_then(Segment::level) == Some(Level::Kind)
+            {
+                cur.get(j + 1).copied().unwrap_or(false)
+            } else if matches!(first, Segment::Rest) {
+                next.get(j).copied().unwrap_or(false) || cur.get(j + 1).copied().unwrap_or(false)
+            } else {
+                path.get(j).is_some_and(|head| {
+                    first.covers(head) && next.get(j + 1).copied().unwrap_or(false)
+                })
+            };
+            if let Some(cell) = cur.get_mut(j) {
+                *cell = matched;
             }
         }
-        _ => path
-            .split_first()
-            .is_some_and(|(head, tail)| first.covers(head) && covers(rest, tail)),
+        std::mem::swap(&mut next, &mut cur);
     }
+    next.first().copied().unwrap_or(false)
 }
 
 fn overlaps(left: &[Segment], right: &[Segment]) -> bool {
-    let (Some((first, left_rest)), Some((second, right_rest))) =
-        (left.split_first(), right.split_first())
-    else {
+    let (m, n) = (left.len(), right.len());
+    if m == 0 || n == 0 {
         return true;
-    };
-    match (first.level(), second.level()) {
-        (Some(Level::Resource), Some(Level::Kind)) => return overlaps(left, right_rest),
-        (Some(Level::Kind), Some(Level::Resource)) => return overlaps(left_rest, right),
-        _ => {}
     }
-    match (first, second) {
-        // Any depth either matches nothing or absorbs the other side's next
-        // segment.
-        (Segment::Rest, _) | (_, Segment::Rest) => {
-            overlaps(left_rest, right) || overlaps(left, right_rest)
+    let mut next = vec![true; n + 1];
+    let mut cur = vec![false; n + 1];
+    for i in (0..m).rev() {
+        let Some(first) = left.get(i) else {
+            return false;
+        };
+        if let Some(cell) = cur.get_mut(n) {
+            *cell = true;
         }
-        _ => compatible(first, second) && overlaps(left_rest, right_rest),
+        for j in (0..n).rev() {
+            let Some(second) = right.get(j) else {
+                return false;
+            };
+            let matched = match (first.level(), second.level()) {
+                (Some(Level::Resource), Some(Level::Kind)) => {
+                    cur.get(j + 1).copied().unwrap_or(false)
+                }
+                (Some(Level::Kind), Some(Level::Resource)) => {
+                    next.get(j).copied().unwrap_or(false)
+                }
+                _ => match (first, second) {
+                    (Segment::Rest, _) | (_, Segment::Rest) => {
+                        next.get(j).copied().unwrap_or(false)
+                            || cur.get(j + 1).copied().unwrap_or(false)
+                    }
+                    _ => compatible(first, second) && next.get(j + 1).copied().unwrap_or(false),
+                },
+            };
+            if let Some(cell) = cur.get_mut(j) {
+                *cell = matched;
+            }
+        }
+        std::mem::swap(&mut next, &mut cur);
     }
+    next.first().copied().unwrap_or(false)
 }
 
 fn compatible(left: &Segment, right: &Segment) -> bool {

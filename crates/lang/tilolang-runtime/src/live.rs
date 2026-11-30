@@ -9,7 +9,7 @@
 //! keeps its subtree without running again (memoized by key, view and arguments).
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::colls::CollSeen;
@@ -19,7 +19,7 @@ use crate::handles::Retained;
 use crate::ids::Actor;
 use crate::render::{Boundaries, LoopRows, Offer, Rendered, Scoped, Stub, ViewTarget, VirtualRows};
 use crate::space::Space;
-use crate::store::{ANY_FIELD, ChangeSummary, FieldKey, Splice, doc_of};
+use crate::store::{ANY_FIELD, ChangeSummary, Splice, doc_of};
 use crate::value::Value;
 use crate::view::{Patch, UiNode, VirtualLists, diff_at};
 
@@ -167,31 +167,126 @@ fn item_in(core: &Core, resource: &str) -> Option<(String, String, String)> {
     Some((holder.id_string(), field, item))
 }
 
-/// What the change `change` put into the collection `field` of `resource` that was in none of
-/// its filtered views before: every item, when putting items in is all it did to it, or `item`
-/// alone, when it put that in. `None` when the store did not say how the collection moved.
-fn joined_items<'a>(
-    change: &'a ChangeSummary,
-    (resource, field): (&str, &str),
-    item: Option<&'a str>,
-) -> Option<BTreeSet<&'a str>> {
-    let key = FieldKey {
-        resource: resource.to_owned(),
-        field: field.to_owned(),
-    };
-    let splices = change.listing(&key)?;
-    let put = |wanted: &str, insert: bool| {
-        splices.iter().any(|splice| {
-            matches!(splice, Splice::Insert { .. }) == insert && splice.item() == wanted
-        })
-    };
-    match item {
-        Some(item) => (put(item, true) && !put(item, false)).then(|| BTreeSet::from([item])),
-        None => splices
-            .iter()
-            .map(|splice| matches!(splice, Splice::Insert { .. }).then(|| splice.item()))
-            .collect(),
+type ParsedSplices<'a> = (HashSet<&'a str>, HashSet<&'a str>, bool);
+
+struct ChangeListings<'a> {
+    by_key: HashMap<&'a str, HashMap<&'a str, &'a [Splice]>>,
+    parsed: HashMap<(&'a str, &'a str), ParsedSplices<'a>>,
+    named_by_coll: Option<HashMap<(String, String), BTreeSet<String>>>,
+}
+
+impl<'a> ChangeListings<'a> {
+    fn new(change: &'a ChangeSummary) -> Self {
+        let mut by_key: HashMap<&'a str, HashMap<&'a str, &'a [Splice]>> =
+            HashMap::with_capacity(change.listings.len());
+        for l in &change.listings {
+            by_key
+                .entry(&*l.key.resource)
+                .or_default()
+                .entry(&*l.key.field)
+                .or_insert(&*l.splices);
+        }
+        Self {
+            by_key,
+            parsed: HashMap::new(),
+            named_by_coll: None,
+        }
     }
+
+    fn joined_items<'b>(
+        &mut self,
+        key: (&str, &str),
+        item: Option<&'b str>,
+    ) -> Option<BTreeSet<&'b str>>
+    where
+        'a: 'b,
+    {
+        let (&res_k, fields) = self.by_key.get_key_value(key.0)?;
+        let (&fld_k, &splices) = fields.get_key_value(key.1)?;
+        let (ins, rem, only) = self.parsed.entry((res_k, fld_k)).or_insert_with(|| {
+            let (mut ins, mut rem, mut only) = (HashSet::new(), HashSet::new(), true);
+            for s in splices {
+                if matches!(s, Splice::Insert { .. }) {
+                    ins.insert(s.item());
+                } else {
+                    (only, _) = (false, rem.insert(s.item()));
+                }
+            }
+            (ins, rem, only)
+        });
+        match item {
+            Some(i) => (ins.contains(i) && !rem.contains(i)).then(|| BTreeSet::from([i])),
+            None => (*only).then(|| ins.iter().copied().collect()),
+        }
+    }
+
+    fn named_items(
+        &mut self,
+        core: &Core,
+        change: &ChangeSummary,
+        res: &str,
+        field: &str,
+    ) -> Option<&BTreeSet<String>> {
+        self.named_by_coll
+            .get_or_insert_with(|| {
+                let mut by_coll: HashMap<(String, String), BTreeSet<String>> = HashMap::new();
+                for named in &change.fields {
+                    if let Some((h, c, i)) = item_in(core, &named.resource) {
+                        by_coll.entry((h, c)).or_default().insert(i);
+                    }
+                }
+                by_coll
+            })
+            .get(&(res.to_owned(), field.to_owned()))
+    }
+}
+
+type FieldReaders = BTreeMap<String, BTreeSet<BoundId>>;
+type LoopFieldReaders = BTreeMap<String, BTreeMap<BoundId, usize>>;
+
+fn add_field_reader(
+    map: &mut FastMap<String, FieldReaders>,
+    res: &str,
+    field: &str,
+    id: BoundId,
+) -> bool {
+    map.entry(res.to_owned())
+        .or_default()
+        .entry(field.to_owned())
+        .or_default()
+        .insert(id)
+}
+
+fn remove_field_entry<C>(
+    map: &mut FastMap<String, BTreeMap<String, C>>,
+    resource: &str,
+    field: &str,
+    remove: impl FnOnce(&mut C) -> bool,
+) {
+    if let Some(fields) = map.get_mut(resource) {
+        if fields.get_mut(field).is_some_and(remove) {
+            fields.remove(field);
+        }
+        if fields.is_empty() {
+            map.remove(resource);
+        }
+    }
+}
+
+fn iter_fields<'a, V: 'a>(
+    map: &'a FastMap<String, BTreeMap<String, V>>,
+    resource: &str,
+    field: &str,
+) -> impl Iterator<Item = (&'a str, &'a V)> + 'a {
+    let fields = map.get(resource);
+    let (one, many) = if field == ANY_FIELD {
+        (None, fields)
+    } else {
+        (fields.and_then(|f| f.get_key_value(field)), None)
+    };
+    one.into_iter()
+        .chain(many.into_iter().flat_map(BTreeMap::iter))
+        .map(|(k, v)| (k.as_str(), v))
 }
 
 /// Which boundaries read what.
@@ -201,12 +296,12 @@ fn joined_items<'a>(
 /// which costs a key per resource read rather than per field and boundary.
 #[derive(Default)]
 struct Index {
-    resources: FastMap<String, Vec<(String, BoundId)>>,
+    resources: FastMap<String, FieldReaders>,
     /// The collections read item by item, per resource: a change to one reaches a boundary only
     /// if what it saw of it no longer holds.
-    colls: FastMap<String, Vec<(String, BoundId)>>,
+    colls: FastMap<String, FieldReaders>,
     /// The collections whose rows a boundary holds, per resource.
-    loops: FastMap<String, Vec<(String, BoundId)>>,
+    loops: FastMap<String, LoopFieldReaders>,
     docs: FastMap<String, HashSet<BoundId>>,
     space: HashSet<BoundId>,
     /// The boundaries that show something only the window knows: a name, a format, a word.
@@ -217,43 +312,33 @@ struct Index {
 }
 
 impl Index {
-    fn add(&mut self, id: BoundId, b: &Bound) {
-        let mut docs: Vec<&str> = Vec::new();
-        let reads = b
-            .reads
-            .iter()
-            .map(|(resource, field)| (resource, field, Read::Field));
-        let colls = b
-            .colls
-            .iter()
-            .map(|seen| (&seen.resource, &seen.coll.field, Read::Items));
-        let loops = b
-            .loops
-            .iter()
-            .map(|rows| (&rows.resource, &rows.coll.field, Read::Rows));
-        for (resource, field, read) in reads.chain(colls).chain(loops) {
-            let index = self.of(read);
-            let read = (field.clone(), id);
-            match index.get_mut(resource) {
-                Some(readers) => readers.push(read),
-                None => {
-                    index.insert(resource.clone(), vec![read]);
-                }
+    fn add<'b>(&mut self, id: BoundId, b: &'b Bound) {
+        let mut last_doc: Option<&'b str> = None;
+        let mut note_doc = |docs: &mut FastMap<String, HashSet<BoundId>>, res: &'b str| {
+            let doc = doc_of(res);
+            if last_doc.replace(doc) != Some(doc) {
+                docs.entry(doc.to_owned()).or_default().insert(id);
             }
-            let doc = doc_of(resource);
-            if docs.last() != Some(&doc) && !docs.contains(&doc) {
-                docs.push(doc);
-            }
+        };
+        for (r, f) in &b.reads {
+            add_field_reader(&mut self.resources, r, f, id);
+            note_doc(&mut self.docs, r);
         }
-        for doc in docs {
-            match self.docs.get_mut(doc) {
-                Some(ids) => {
-                    ids.insert(id);
-                }
-                None => {
-                    self.docs.insert(doc.to_owned(), HashSet::from([id]));
-                }
-            }
+        for s in &b.colls {
+            add_field_reader(&mut self.colls, &s.resource, &s.coll.field, id);
+            note_doc(&mut self.docs, &s.resource);
+        }
+        for rows in &b.loops {
+            let c = self
+                .loops
+                .entry(rows.resource.clone())
+                .or_default()
+                .entry(rows.coll.field.clone())
+                .or_default()
+                .entry(id)
+                .or_insert(0);
+            *c = c.saturating_add(1);
+            note_doc(&mut self.docs, &rows.resource);
         }
         if !b.space_reads.is_empty() {
             self.space.insert(id);
@@ -266,24 +351,48 @@ impl Index {
         }
     }
 
-    fn remove(&mut self, id: BoundId, b: &Bound) {
-        let reads = b.reads.iter().map(|(resource, _)| (resource, Read::Field));
-        let colls = b.colls.iter().map(|seen| (&seen.resource, Read::Items));
-        let loops = b.loops.iter().map(|rows| (&rows.resource, Read::Rows));
-        for (resource, read) in reads.chain(colls).chain(loops) {
-            let index = self.of(read);
-            if let Some(readers) = index.get_mut(resource) {
-                readers.retain(|(_, reader)| *reader != id);
-                if readers.is_empty() {
-                    index.remove(resource);
-                }
+    fn insert_field_read(&mut self, id: BoundId, resource: &str, field: &str) -> bool {
+        let fresh = add_field_reader(&mut self.resources, resource, field, id);
+        if fresh {
+            self.docs
+                .entry(doc_of(resource).to_owned())
+                .or_default()
+                .insert(id);
+        }
+        fresh
+    }
+
+    fn remove<'b>(&mut self, id: BoundId, b: &'b Bound) {
+        let mut last_doc: Option<&'b str> = None;
+        let mut rem_doc = |docs: &mut FastMap<String, HashSet<BoundId>>, res: &'b str| {
+            let doc = doc_of(res);
+            if last_doc.replace(doc) != Some(doc)
+                && docs.get_mut(doc).is_some_and(|s| {
+                    s.remove(&id);
+                    s.is_empty()
+                })
+            {
+                docs.remove(doc);
             }
-            if let Some(ids) = self.docs.get_mut(doc_of(resource)) {
-                ids.remove(&id);
-                if ids.is_empty() {
-                    self.docs.remove(doc_of(resource));
-                }
-            }
+        };
+        let rem_set = |s: &mut BTreeSet<BoundId>| {
+            s.remove(&id);
+            s.is_empty()
+        };
+        for (resource, field) in &b.reads {
+            remove_field_entry(&mut self.resources, resource, field, rem_set);
+            rem_doc(&mut self.docs, resource);
+        }
+        for seen in &b.colls {
+            remove_field_entry(&mut self.colls, &seen.resource, &seen.coll.field, rem_set);
+            rem_doc(&mut self.docs, &seen.resource);
+        }
+        for rows in &b.loops {
+            remove_field_entry(&mut self.loops, &rows.resource, &rows.coll.field, |m| {
+                m.remove(&id);
+                m.is_empty()
+            });
+            rem_doc(&mut self.docs, &rows.resource);
         }
         self.space.remove(&id);
         self.people.remove(&id);
@@ -292,22 +401,9 @@ impl Index {
         }
     }
 
-    fn of(&mut self, read: Read) -> &mut FastMap<String, Vec<(String, BoundId)>> {
-        match read {
-            Read::Field => &mut self.resources,
-            Read::Items => &mut self.colls,
-            Read::Rows => &mut self.loops,
-        }
-    }
-
     /// The boundaries that read `field` of `resource`, or any field of it for [`ANY_FIELD`].
-    fn readers<'a>(&'a self, resource: &str, field: &'a str) -> impl Iterator<Item = BoundId> + 'a {
-        self.resources
-            .get(resource)
-            .into_iter()
-            .flatten()
-            .filter(move |(read, _)| field == ANY_FIELD || read == field)
-            .map(|(_, id)| *id)
+    fn readers(&self, resource: &str, field: &str) -> impl Iterator<Item = BoundId> + '_ {
+        iter_fields(&self.resources, resource, field).flat_map(|(_, ids)| ids.iter().copied())
     }
 
     /// The boundaries that read the collection `field` of `resource` item by item, or any
@@ -315,9 +411,10 @@ impl Index {
     fn coll_readers<'a>(
         &'a self,
         resource: &str,
-        field: &'a str,
+        field: &str,
     ) -> impl Iterator<Item = (BoundId, &'a str)> + 'a {
-        Self::in_map(&self.colls, resource, field)
+        iter_fields(&self.colls, resource, field)
+            .flat_map(|(f, ids)| ids.iter().map(move |&id| (id, f)))
     }
 
     /// The boundaries that hold the rows of the collection `field` of `resource`, or of any
@@ -325,33 +422,70 @@ impl Index {
     fn loop_holders<'a>(
         &'a self,
         resource: &str,
-        field: &'a str,
+        field: &str,
     ) -> impl Iterator<Item = (BoundId, &'a str)> + 'a {
-        Self::in_map(&self.loops, resource, field)
-    }
-
-    fn in_map<'a>(
-        map: &'a FastMap<String, Vec<(String, BoundId)>>,
-        resource: &str,
-        field: &'a str,
-    ) -> impl Iterator<Item = (BoundId, &'a str)> + 'a {
-        map.get(resource)
-            .into_iter()
-            .flatten()
-            .filter(move |(read, _)| field == ANY_FIELD || read == field)
-            .map(|(read, id)| (*id, read.as_str()))
+        iter_fields(&self.loops, resource, field).flat_map(|(f, counts)| {
+            counts
+                .iter()
+                .flat_map(move |(&id, &n)| std::iter::repeat_n((id, f), n))
+        })
     }
 }
 
-/// How a boundary depends on a field.
-#[derive(Clone, Copy)]
-enum Read {
-    /// It read the field.
-    Field,
-    /// It read the collection item by item ([`CollSeen`]).
-    Items,
-    /// It holds the collection's rows ([`LoopRows`]).
-    Rows,
+#[derive(Default)]
+pub(super) struct DirtySet {
+    depths: HashMap<BoundId, Option<usize>>,
+    by_depth: BTreeSet<(usize, BoundId)>,
+    unindexed: Vec<BoundId>,
+}
+
+impl DirtySet {
+    fn is_empty(&self) -> bool {
+        self.depths.is_empty()
+    }
+
+    pub(super) fn contains(&self, id: BoundId) -> bool {
+        self.depths.contains_key(&id)
+    }
+
+    fn insert(&mut self, id: BoundId) -> bool {
+        let fresh = !self.depths.contains_key(&id);
+        if fresh {
+            self.depths.insert(id, None);
+            self.unindexed.push(id);
+        }
+        fresh
+    }
+
+    fn remove(&mut self, id: BoundId) -> bool {
+        let Some(old) = self.depths.remove(&id) else {
+            return false;
+        };
+        if let Some(depth) = old {
+            self.by_depth.remove(&(depth, id));
+        }
+        if self.depths.is_empty() {
+            self.unindexed.clear();
+        }
+        true
+    }
+
+    fn index(&mut self, id: BoundId, depth: usize) {
+        if let Some(slot) = self.depths.get_mut(&id) {
+            if let Some(old) = slot.replace(depth) {
+                self.by_depth.remove(&(old, id));
+            }
+            self.by_depth.insert((depth, id));
+        }
+    }
+}
+
+impl Extend<BoundId> for DirtySet {
+    fn extend<T: IntoIterator<Item = BoundId>>(&mut self, iter: T) {
+        for id in iter {
+            self.insert(id);
+        }
+    }
 }
 
 /// Steps of a collection's listing for the rows of a loop to take, from one change.
@@ -369,18 +503,24 @@ struct Pending {
 /// the changes between are one.
 fn coalesce_moved(pending: Vec<Pending>) -> Vec<Pending> {
     let mut out: Vec<Pending> = Vec::with_capacity(pending.len());
+    let mut seen: HashMap<(*const LoopRows, bool), usize> = HashMap::new();
     for step in pending {
-        if let Steps::Moved(ids) = &step.steps
-            && let Some(Steps::Moved(held)) = out
-                .iter_mut()
-                .find(|held| {
-                    Rc::ptr_eq(&held.rows, &step.rows)
-                        && held.mine == step.mine
-                        && matches!(held.steps, Steps::Moved(_))
-                })
-                .map(|held| &mut held.steps)
-        {
-            held.extend(ids.iter().cloned());
+        if let Steps::Moved(ids) = step.steps {
+            let key = (Rc::as_ptr(&step.rows), step.mine);
+            if let Some(&at) = seen.get(&key)
+                && let Some(Pending {
+                    steps: Steps::Moved(held),
+                    ..
+                }) = out.get_mut(at)
+            {
+                held.extend(ids);
+                continue;
+            }
+            seen.insert(key, out.len());
+            out.push(Pending {
+                steps: Steps::Moved(ids),
+                ..step
+            });
             continue;
         }
         out.push(step);
@@ -504,7 +644,7 @@ pub(crate) struct Live {
     free: Vec<BoundId>,
     by_key: HashMap<String, BoundId>,
     index: Index,
-    dirty: BTreeSet<BoundId>,
+    dirty: DirtySet,
     pub viewer: Actor,
     pub window: String,
     /// Whether rows of lists wait to be shown before they render.
@@ -542,6 +682,8 @@ pub(crate) struct Live {
     mine_items: std::collections::BTreeSet<String>,
     /// The virtual lists, by key: lists whose rows are built when the host shows them.
     lists: HashMap<String, Virtual>,
+    lists_by_holder: HashMap<BoundId, HashSet<String>>,
+    row_in_list: HashMap<BoundId, String>,
     /// What became of the rows of the virtual lists met by the render under way, for its diff.
     row_changes: VirtualLists,
 }
@@ -587,7 +729,7 @@ impl Live {
             free: Vec::new(),
             by_key: HashMap::new(),
             index: Index::default(),
-            dirty: BTreeSet::new(),
+            dirty: DirtySet::default(),
             viewer,
             window,
             lazy_rows: true,
@@ -604,6 +746,8 @@ impl Live {
             pending: Vec::new(),
             mine_items: std::collections::BTreeSet::new(),
             lists: HashMap::new(),
+            lists_by_holder: HashMap::new(),
+            row_in_list: HashMap::new(),
             row_changes: VirtualLists::new(),
         };
         // A view's first tree never waits on the store: a record read the store has not answered
@@ -635,15 +779,10 @@ impl Live {
         let Some(mut b) = self.bounds.get_mut(ROOT).and_then(Option::take) else {
             return;
         };
-        let mut added = false;
-        for read in reads {
-            if !b.reads.contains(&read) {
-                b.reads.push(read);
-                added = true;
+        for (resource, field) in reads {
+            if self.index.insert_field_read(ROOT, &resource, &field) {
+                b.reads.push((resource, field));
             }
-        }
-        if added {
-            self.index.add(ROOT, &b);
         }
         if let Some(slot) = self.bounds.get_mut(ROOT) {
             *slot = Some(b);
@@ -770,11 +909,12 @@ impl Live {
             }
             return reach;
         }
+        let mut listings = ChangeListings::new(change);
         for key in &change.fields {
             reach
                 .hit
                 .extend(self.index.readers(&key.resource, &key.field));
-            let joined = joined_items(change, (&key.resource, &key.field), None);
+            let joined = listings.joined_items((&key.resource, &key.field), None);
             self.reach_colls(
                 core,
                 (&key.resource, &key.field),
@@ -785,7 +925,12 @@ impl Live {
             for (id, field) in self.index.loop_holders(&key.resource, &key.field) {
                 let held = self.bound(id).into_iter().flat_map(|b| &b.loops);
                 for rows in held.filter(|rows| rows.coll.field == field) {
-                    match change.listing(key) {
+                    match listings
+                        .by_key
+                        .get(&*key.resource)
+                        .and_then(|fields| fields.get(&*key.field))
+                        .copied()
+                    {
                         // Nothing moved for a reader that had read the collection since the
                         // write: the store measured the steps from the mirror the write left
                         // open, which every read of it holds. A reader that read the collection
@@ -793,19 +938,14 @@ impl Live {
                         // names them: each goes where the listing has it now, found by what
                         // orders the listing rather than by reading it item by item.
                         Some([]) if self.lists.contains_key(&rows.parent) => {
-                            let named: BTreeSet<String> = change
-                                .fields
-                                .iter()
-                                .filter_map(|named| {
-                                    let (holder, field, item) = item_in(core, &named.resource)?;
-                                    (holder == key.resource && field == key.field).then_some(item)
-                                })
-                                .collect();
-                            if !named.is_empty() {
+                            if let Some(named) =
+                                listings.named_items(core, change, &key.resource, &key.field)
+                                && !named.is_empty()
+                            {
                                 reach.steps.push(Pending {
                                     holder: id,
                                     rows: Rc::clone(rows),
-                                    steps: Steps::Moved(named),
+                                    steps: Steps::Moved(named.clone()),
                                     mine,
                                 });
                             }
@@ -842,7 +982,13 @@ impl Live {
             // and the rows of a virtual list over one find where the item is now.
             if let Some((parent, coll, item)) = item_in(core, &key.resource) {
                 let at = (parent.as_str(), coll.as_str(), item.as_str());
-                self.reach_item(core, (change, &key.field, mine), at, checked, &mut reach);
+                self.reach_item(
+                    core,
+                    (&mut listings, &key.field, mine),
+                    at,
+                    checked,
+                    &mut reach,
+                );
             }
         }
         reach
@@ -854,14 +1000,14 @@ impl Live {
     fn reach_item(
         &self,
         core: &Core,
-        (change, field_of_item, mine): (&ChangeSummary, &str, bool),
+        (listings, field_of_item, mine): (&mut ChangeListings<'_>, &str, bool),
         (parent, coll, item): (&str, &str, &str),
         checked: &mut CollChecks,
         reach: &mut Reach,
     ) {
         // An item that came into the collection with this change was in none of its
         // filtered views before, whatever its fields were.
-        let joined = joined_items(change, (parent, coll), Some(item));
+        let joined = listings.joined_items((parent, coll), Some(item));
         self.reach_colls(
             core,
             (parent, coll),
@@ -1211,9 +1357,11 @@ impl Live {
         let Builder {
             old, new, loops, ..
         } = builder;
-        let met = &self.row_changes;
-        self.lists
-            .retain(|list, _| !held.contains(list) || met.contains_key(list));
+        for list in held {
+            if !self.row_changes.contains_key(&list) {
+                self.remove_list(&list);
+            }
+        }
         // Calls that are gone take their subtrees with them.
         let kept: HashSet<BoundId> = new.iter().copied().collect();
         for gone in old.values().filter(|c| !kept.contains(c)) {
@@ -1263,15 +1411,53 @@ impl Live {
                 *slot = Some(b);
             }
         }
-        self.dirty.remove(&id);
+        self.dirty.remove(id);
         Ok(root)
     }
 
     /// The virtual lists the boundary `id` holds. One its next render no longer builds left the
     /// tree, and the rows it kept for the person go with it: a list there again is a new one.
     fn lists_of(&self, id: BoundId) -> Vec<String> {
-        let held = self.lists.iter().filter(|(_, list)| list.holder == id);
-        held.map(|(key, _)| key.clone()).collect()
+        self.lists_by_holder
+            .get(&id)
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
+    pub(super) fn insert_list(&mut self, key: String, list: Virtual) {
+        let _ = self.remove_list(&key);
+        self.lists_by_holder
+            .entry(list.holder)
+            .or_default()
+            .insert(key.clone());
+        for &(_, row_id) in &list.built {
+            self.row_in_list.insert(row_id, key.clone());
+        }
+        self.lists.insert(key, list);
+    }
+
+    pub(super) fn remove_list(&mut self, key: &str) -> Option<Virtual> {
+        let old = self.lists.remove(key)?;
+        if self.lists_by_holder.get_mut(&old.holder).is_some_and(|k| {
+            k.remove(key);
+            k.is_empty()
+        }) {
+            self.lists_by_holder.remove(&old.holder);
+        }
+        for &(_, row_id) in &old.built {
+            if self.row_in_list.get(&row_id).map(String::as_str) == Some(key) {
+                self.row_in_list.remove(&row_id);
+            }
+        }
+        Some(old)
+    }
+
+    pub(super) fn remove_lists_of(&mut self, id: BoundId) {
+        for key in self.lists_of(id) {
+            self.remove_list(&key);
+        }
     }
 
     fn add_bound(&mut self, b: Bound) -> BoundId {
@@ -1295,7 +1481,7 @@ impl Live {
             return;
         };
         self.index.remove(id, &b);
-        self.dirty.remove(&id);
+        self.dirty.remove(id);
         for rows in self.shown.values_mut() {
             rows.remove(&id);
         }
@@ -1319,7 +1505,7 @@ impl Live {
         for child in children {
             self.drop_bound(child);
         }
-        self.lists.retain(|_, list| list.holder != id);
+        self.remove_lists_of(id);
         if let Some(mut b) = self.bounds.get_mut(id).and_then(Option::take) {
             self.index.remove(id, &b);
             self.to_release.append(&mut b.retained);
@@ -1336,7 +1522,7 @@ impl Live {
                 *slot = Some(b);
             }
         }
-        self.dirty.remove(&id);
+        self.dirty.remove(id);
     }
 
     pub fn release(&mut self, core: &Core) {
@@ -1510,22 +1696,28 @@ impl Live {
     /// The stale boundary to re-run next: the shallowest rendered one. A stale row that is not
     /// shown just waits.
     fn next_dirty(&mut self) -> Option<BoundId> {
-        let mut best: Option<(usize, BoundId)> = None;
-        let mut stale = Vec::new();
-        for id in &self.dirty {
-            match self.bound(*id) {
-                Some(b) if b.rendered => {
-                    if best.is_none_or(|(depth, _)| b.depth < depth) {
-                        best = Some((b.depth, *id));
-                    }
+        let pending = std::mem::take(&mut self.dirty.unindexed);
+        for id in pending {
+            if !self.dirty.contains(id) {
+                continue;
+            }
+            match self.bound(id) {
+                Some(b) if b.rendered => self.dirty.index(id, b.depth),
+                _ => {
+                    self.dirty.remove(id);
                 }
-                _ => stale.push(*id),
             }
         }
-        for id in stale {
-            self.dirty.remove(&id);
+        while let Some(&(depth, id)) = self.dirty.by_depth.first() {
+            match self.bound(id) {
+                Some(b) if b.rendered && b.depth == depth => return Some(id),
+                Some(b) if b.rendered => self.dirty.index(id, b.depth),
+                _ => {
+                    self.dirty.remove(id);
+                }
+            }
         }
-        best.map(|(_, id)| id)
+        None
     }
 
     fn rerender(
@@ -1560,7 +1752,7 @@ impl Live {
         let new_content = match rendered {
             Ok(tree) => tree,
             Err(e) => {
-                self.dirty.remove(&id);
+                self.dirty.remove(id);
                 self.row_changes.clear();
                 self.release(core);
                 return Err(e);
@@ -1655,7 +1847,7 @@ impl Live {
             // The rows of a virtual list take their steps even when their holder runs again:
             // it then finds them as the listing is, and keeps them.
             let virtual_rows = self.lists.contains_key(&step.rows.parent);
-            if !held || (self.dirty.contains(&step.holder) && !virtual_rows) {
+            if !held || (self.dirty.contains(step.holder) && !virtual_rows) {
                 continue;
             }
             if !self.splice_rows(core, &step, patches)? {
@@ -1673,7 +1865,7 @@ impl Live {
         for (holder, rows) in followed {
             // A virtual list's rows stand for the listing as it is once they fit it, so they
             // are checked even when their holder runs again.
-            let check = !self.dirty.contains(&holder) || self.lists.contains_key(&rows.parent);
+            let check = !self.dirty.contains(holder) || self.lists.contains_key(&rows.parent);
             if check && !self.rows_fit(core, holder, &rows) {
                 // The rows the host holds are the ones the list built, unchanged: the holder
                 // runs again and gives the host the steps between them and the listing as it
@@ -2175,7 +2367,7 @@ impl Boundaries for Builder<'_> {
                     .live
                     .bound(id)
                     .map_or((false, false, false, true), |b| {
-                        (b.rendered, self.live.dirty.contains(&id), b.open, b.menu)
+                        (b.rendered, self.live.dirty.contains(id), b.open, b.menu)
                     });
                 self.new.push(id);
                 if opened != stub.open || menu != stub.menu {

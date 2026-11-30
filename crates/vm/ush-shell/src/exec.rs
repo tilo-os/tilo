@@ -384,7 +384,7 @@ impl Shell {
     fn run_for(&mut self, clause: &ast::ForClauseCommand) -> Exec {
         let items = match &clause.values {
             Some(words) => self.expand_words(words)?,
-            None => self.positional.clone(),
+            None => self.positional.iter().cloned().collect(),
         };
         let name = clause.variable_name.clone();
         if !crate::vars::valid_name(&name) {
@@ -804,7 +804,10 @@ impl Shell {
             self.error(format!("{name}: maximum function nesting level exceeded"));
             return Err(Flow::Fatal(1));
         }
-        let saved_args = std::mem::replace(&mut self.positional, args.to_vec());
+        let saved_args = std::mem::replace(
+            &mut self.positional,
+            std::collections::VecDeque::from(args.to_vec()),
+        );
         self.vars.push_frame();
         self.call_depth = self.call_depth.saturating_add(1);
         let saved_loop = std::mem::replace(&mut self.loop_depth, 0);

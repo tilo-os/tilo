@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::io;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -31,16 +32,23 @@ pub enum Mark {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Synced {
     pub dir: bool,
-    /// The workspace record, which a rename keeps.
+    /// The workspace document id, which a rename keeps.
     pub record: Option<[u8; 16]>,
     pub remote: Mark,
     pub local: Stamp,
 }
 
 impl Synced {
-    pub fn below(path: &str, dir: &str) -> bool {
-        path.strip_prefix(dir)
-            .is_some_and(|rest| rest.starts_with('/'))
+    /// Half-open lexicographical range matching every key `k` where `k` sits strictly beneath
+    /// `dir` (`"{dir}/..."`): `"{dir}/"` through `"{dir}0"` (exclusive), since `b'/' + 1 == b'0'`.
+    pub fn below_range(dir: &str) -> Range<String> {
+        let mut start = String::with_capacity(dir.len().saturating_add(1));
+        start.push_str(dir);
+        start.push('/');
+        let mut end = String::with_capacity(dir.len().saturating_add(1));
+        end.push_str(dir);
+        end.push('0');
+        start..end
     }
 }
 
@@ -78,12 +86,18 @@ impl Baseline {
     }
 
     pub fn rename(&mut self, from: &str, to: &str) {
-        let moved: Vec<String> = self
-            .entries
-            .keys()
-            .filter(|path| *path == from || Synced::below(path, from))
-            .cloned()
-            .collect();
+        if from == to {
+            return;
+        }
+        let mut moved: Vec<String> = Vec::new();
+        if self.entries.contains_key(from) {
+            moved.push(from.to_owned());
+        }
+        moved.extend(
+            self.entries
+                .range(Synced::below_range(from))
+                .map(|(path, _)| path.clone()),
+        );
         for path in moved {
             if let Some(synced) = self.entries.remove(&path) {
                 let rest = path.get(from.len()..).unwrap_or_default();

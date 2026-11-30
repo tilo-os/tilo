@@ -2930,3 +2930,58 @@ fn each_person_changes_their_own_view_of_the_layout_and_no_one_elses() {
         "a stored policy loads with the same views"
     );
 }
+
+#[test]
+fn once_grants_only_spend_on_allow_and_yield_to_longer_lived_grants() {
+    let lasting = grant("lasting", send(), KindSet::OUTSIDE, Answer::Allow);
+    let once_allow =
+        grant("once-allow", send(), KindSet::OUTSIDE, Answer::Allow).with_lifetime(Lifetime::Once);
+    let once_ask =
+        grant("once-ask", send(), KindSet::OUTSIDE, Answer::Ask).with_lifetime(Lifetime::Once);
+    let both = [once_allow.clone(), lasting];
+    let verdict = Authority::person(Party::new(vec![alice()], &both)).decide(
+        &send(),
+        ActionKind::Outside,
+        &cx(),
+    );
+    assert_eq!(verdict.answer, Answer::Allow);
+    assert!(
+        verdict.spent().is_empty(),
+        "lasting Allow beats Once Allow at the same node"
+    );
+
+    let once_ask = [once_ask];
+    let ask_verdict = Authority::person(Party::new(vec![alice()], &once_ask)).decide(
+        &send(),
+        ActionKind::Outside,
+        &cx(),
+    );
+    assert_eq!(ask_verdict.answer, Answer::Ask);
+    assert!(ask_verdict.spent().is_empty(), "Ask never spends Once");
+
+    let once_only = [once_allow];
+    for bound_answer in [Answer::Ask, Answer::Deny] {
+        let bound = [Grant::new(
+            "agent-bound",
+            Grantee::agent(BOB, ALICE),
+            send(),
+            KindSet::OUTSIDE,
+            bound_answer,
+            alice(),
+        )];
+        let verdict = Authority::person(Party::new(vec![alice()], &once_only))
+            .bounded_by(Party::new(vec![Grantee::agent(BOB, ALICE)], &bound))
+            .decide(&send(), ActionKind::Outside, &cx());
+        assert_eq!(verdict.answer, bound_answer);
+        assert!(verdict.spent().is_empty());
+    }
+
+    // Repeated `**` segments stay polynomial in `covers` and `overlaps`.
+    let mut wide = TreePath::workspace("r");
+    for _ in 0..24 {
+        wide = wide.rest().field("a");
+    }
+    let target = wide.clone().field("b");
+    assert!(!wide.clone().field("c").covers(&target));
+    assert!(wide.overlaps(&target));
+}

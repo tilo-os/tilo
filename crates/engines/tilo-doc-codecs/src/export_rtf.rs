@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use tilo_doc::export::{BlockKind, ExportBlock, TablePlan, walk_blocks};
 use tilo_doc::snapshot::AttrVal;
-use tilo_doc::{BlockView, DocSnapshot, InlinePlan, MarkSpan};
+use tilo_doc::{BlockView, DocSnapshot, MarkSpan};
 
 /// Font-table indices. RTF references fonts by `\fN`; these are the
 /// slots registered in `\fonttbl` in this fixed order.
@@ -50,6 +50,7 @@ struct ColorTable {
     /// Insertion-ordered distinct colors as `(r, g, b)`.
     colors: Vec<(u8, u8, u8)>,
     seen: BTreeMap<(u8, u8, u8), usize>,
+    by_str: std::collections::HashMap<String, Option<usize>>,
 }
 
 impl ColorTable {
@@ -57,6 +58,7 @@ impl ColorTable {
         Self {
             colors: Vec::new(),
             seen: BTreeMap::new(),
+            by_str: std::collections::HashMap::new(),
         }
     }
 
@@ -69,6 +71,21 @@ impl ColorTable {
         self.colors.push(rgb);
         self.seen.insert(rgb, pos);
         pos.saturating_add(1)
+    }
+
+    fn intern_str(&mut self, raw: &str) {
+        if !self.by_str.contains_key(raw) {
+            let idx = parse_hex_color(raw).map(|rgb| self.intern(rgb));
+            self.by_str.insert(raw.to_owned(), idx);
+        }
+    }
+
+    /// The 1-based RTF color index for an already-collected color string, in `O(1)`.
+    fn index_for_str(&self, raw: &str) -> Option<usize> {
+        self.by_str
+            .get(raw)
+            .copied()
+            .unwrap_or_else(|| parse_hex_color(raw).and_then(|rgb| self.index_of(rgb)))
     }
 
     /// The 1-based RTF color index for an already-registered color, if present.
@@ -92,9 +109,9 @@ fn collect_colors(blocks: &[BlockView], colors: &mut ColorTable) {
     for b in walk_blocks(blocks) {
         for m in &b.marks {
             if m.name == "color"
-                && let Some(hex) = mark_str(m).as_deref().and_then(parse_hex_color)
+                && let Some(raw) = m.value.as_str()
             {
-                colors.intern(hex);
+                colors.intern_str(raw);
             }
         }
     }
@@ -293,26 +310,28 @@ fn render_inline(out: &mut String, text: &str, marks: &[MarkSpan], colors: &Colo
         return;
     }
 
-    for point in InlinePlan::new(text, marks).points() {
-        let Some(run) = &point.run else {
-            continue;
-        };
-        render_run(out, run.text, &run.marks, colors);
-    }
+    tilo_doc::export::for_each_inline_run(text, marks, |segment, active| {
+        render_run(out, segment, active, colors);
+    });
 }
 
 /// Render one constant-mark-set segment. A hyperlink (`href`/`link`)
-/// wraps the run in an RTF `HYPERLINK` field; other toggles share a
+/// wraps the segment in an RTF `HYPERLINK` field; other toggles share a
 /// single group that resets at its close.
-fn render_run(out: &mut String, segment: &str, active: &[&MarkSpan], colors: &ColorTable) {
+fn render_run(
+    out: &mut String,
+    segment: &str,
+    active: &tilo_doc::export::ActiveMarks<'_>,
+    colors: &ColorTable,
+) {
     let href = active
-        .iter()
-        .find(|m| m.name == "href" || m.name == "link")
-        .and_then(|m| mark_str(m));
+        .first("href")
+        .or_else(|| active.first("link"))
+        .and_then(|m| m.value.as_str());
 
     if let Some(url) = href {
         out.push_str("{\\field{\\*\\fldinst HYPERLINK \"");
-        push_escaped(out, &url);
+        push_escaped(out, url);
         out.push_str("\"}{\\fldrslt ");
         push_run_group(out, segment, active, colors);
         out.push_str("}}");
@@ -321,32 +340,34 @@ fn render_run(out: &mut String, segment: &str, active: &[&MarkSpan], colors: &Co
     }
 }
 
-fn push_run_group(out: &mut String, segment: &str, active: &[&MarkSpan], colors: &ColorTable) {
-    let has = |name: &str| active.iter().any(|m| m.name == name);
+fn push_run_group(
+    out: &mut String,
+    segment: &str,
+    active: &tilo_doc::export::ActiveMarks<'_>,
+    colors: &ColorTable,
+) {
+    let has = |name: &str| active.has(name);
 
     out.push('{');
     let words_start = out.len();
     if let Some(f) = active
-        .iter()
-        .find(|m| m.name == "font" || m.name == "fontFamily")
-        .and_then(|m| mark_str(m))
+        .first("font")
+        .or_else(|| active.first("fontFamily"))
+        .and_then(|m| m.value.as_str())
     {
-        let _ = write!(out, "\\f{}", font_index(&f));
+        let _ = write!(out, "\\f{}", font_index(f));
     }
     if let Some(pt) = active
-        .iter()
-        .find(|m| m.name == "size" || m.name == "fontSize")
+        .first("fontSize")
+        .or_else(|| active.first("size"))
         .and_then(|m| m.value.as_int())
     {
         let _ = write!(out, "\\fs{}", pt.saturating_mul(2));
     }
     if let Some(idx) = active
-        .iter()
-        .find(|m| m.name == "color")
-        .and_then(|m| mark_str(m))
-        .as_deref()
-        .and_then(parse_hex_color)
-        .and_then(|rgb| colors.index_of(rgb))
+        .first("color")
+        .and_then(|m| m.value.as_str())
+        .and_then(|raw| colors.index_for_str(raw))
     {
         let _ = write!(out, "\\cf{idx}");
     }
@@ -380,10 +401,6 @@ fn font_index(f: &str) -> usize {
         "mono" | "monospace" => FONT_MONO,
         _ => FONT_SANS,
     }
-}
-
-fn mark_str(m: &MarkSpan) -> Option<String> {
-    m.value.as_str().map(std::string::ToString::to_string)
 }
 
 fn parse_hex_color(s: &str) -> Option<(u8, u8, u8)> {

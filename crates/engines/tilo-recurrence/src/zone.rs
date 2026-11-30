@@ -42,6 +42,37 @@ pub fn available() -> impl Iterator<Item = &'static str> {
     jiff_tzdb::available()
 }
 
+/// Validate a strict IANA time-zone spelling against Tilo's built-in database,
+/// returning its canonical spelling (for example `"europe/berlin"` becomes
+/// `"Europe/Berlin"`). Normalizes `"UTC"` and `"Etc/UTC"` (case-insensitively)
+/// to `"UTC"`, and rejects `"floating"`, empty strings, and unknown names.
+#[must_use]
+pub fn canonical_iana(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("floating") {
+        return None;
+    }
+    if trimmed.eq_ignore_ascii_case("UTC") || trimmed.eq_ignore_ascii_case("Etc/UTC") {
+        return Some("UTC".to_owned());
+    }
+    canonical(trimmed).map(str::to_owned)
+}
+
+/// Resolve a strict IANA time-zone spelling from Tilo's built-in database,
+/// returning `None` when empty, `"floating"`, or unknown. Normalizes `"UTC"`
+/// and `"Etc/UTC"` (case-insensitively) to [`TimeZone::UTC`].
+#[must_use]
+pub fn resolve_iana(raw: &str) -> Option<TimeZone> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("floating") {
+        return None;
+    }
+    if trimmed.eq_ignore_ascii_case("UTC") || trimmed.eq_ignore_ascii_case("Etc/UTC") {
+        return Some(TimeZone::UTC);
+    }
+    named(trimmed)
+}
+
 /// Validate a persisted zone spelling. `floating` deliberately has no instant;
 /// `UTC` is accepted as the canonical zero-offset spelling.
 #[must_use]
@@ -49,10 +80,8 @@ pub fn canonical_zone(value: &str) -> Option<String> {
     let value = value.trim();
     if value.eq_ignore_ascii_case("floating") {
         Some("floating".into())
-    } else if value.eq_ignore_ascii_case("UTC") || value == "Etc/UTC" {
-        Some("UTC".into())
     } else {
-        canonical(value).map(str::to_owned)
+        canonical_iana(value)
     }
 }
 
@@ -165,5 +194,26 @@ mod tests {
             wall_instant("Mars/Olympus", midnight).to_string(),
             "2026-10-27T00:00:00Z"
         );
+    }
+
+    #[test]
+    fn strict_iana_validation_and_resolution_reject_floating_and_normalize_utc() {
+        for (raw, expected) in [
+            ("europe/berlin", Some("Europe/Berlin")),
+            ("  utc ", Some("UTC")),
+            ("Etc/UTC", Some("UTC")),
+            ("etc/utc", Some("UTC")),
+            ("floating", None),
+            ("FLOATING", None),
+            ("", None),
+            ("   ", None),
+            ("Mars/Olympus", None),
+        ] {
+            assert_eq!(canonical_iana(raw).as_deref(), expected, "{raw:?}");
+            assert_eq!(resolve_iana(raw).is_some(), expected.is_some(), "{raw:?}");
+        }
+        assert_eq!(resolve_iana("utc"), Some(TimeZone::UTC));
+        assert_eq!(resolve_iana("etc/utc"), Some(TimeZone::UTC));
+        assert_eq!(canonical_zone("floating").as_deref(), Some("floating"));
     }
 }

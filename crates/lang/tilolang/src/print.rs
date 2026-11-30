@@ -1,5 +1,7 @@
 //! The canonical printer: syntax tree to the one fixed text projection.
 
+use std::collections::HashMap;
+
 use crate::ast::{
     ActionOpt, AppHeader, Arg, BinOp, Block, Expr, ExprKind, FieldDecl, Ident, Item, Module, Param,
     Pattern, SearchBlock, SearchEntryKind, Stmt, StmtKind, StrPart, TypeExpr, TypeExprKind, UiCall,
@@ -14,6 +16,8 @@ const INLINE_BLOCK: usize = 40;
 /// The widest line the printer makes, the width rustfmt writes this repository's Rust at. Something
 /// that does not fit breaks over its lines, one item per line.
 const PAGE: usize = 100;
+
+const MULTILINE: &str = "\n";
 
 pub fn print_module(m: &Module) -> String {
     print_file(Some(&m.app), &m.items, &[])
@@ -34,6 +38,8 @@ pub fn print_file(header: Option<&AppHeader>, items: &[Item], comments: &[Commen
             // With the source's own doc comments at hand, they are what prints: the tree's copy of
             // them holds the words but not where each line stood among the plain comments.
             stream_docs: comments.iter().any(|c| c.doc),
+            probe_limit: None,
+            memo: HashMap::new(),
         },
     };
     if let Some(app) = header {
@@ -141,7 +147,6 @@ fn indent(level: usize) -> String {
 
 /// The state printing text shares: the file's comments still to place, and the widest line the
 /// text may make.
-#[derive(Clone, Copy)]
 struct Ctx<'a> {
     comments: &'a [Comment],
     /// How many comments have been printed: the printer writes nodes in source order, so a comment
@@ -152,18 +157,51 @@ struct Ctx<'a> {
     page: Option<usize>,
     /// Whether the doc comments print from `comments` rather than from the tree's declarations.
     stream_docs: bool,
+    probe_limit: Option<usize>,
+    memo: HashMap<(usize, bool), Option<String>>,
 }
 
 impl Ctx<'_> {
-    /// A copy whose text is one line, to measure against the page. It shares the comments still to
-    /// place, so the printing that follows keeps them only if the one-line text is the one taken.
-    fn one_line(&self) -> Self {
-        Self {
-            comments: self.comments,
-            seen: self.seen,
-            page: None,
-            stream_docs: self.stream_docs,
-        }
+    fn probe(&mut self, f: impl FnOnce(&mut Ctx) -> String) -> (String, usize) {
+        let saved = (self.seen, self.page.take(), self.probe_limit);
+        let default = if saved.1.is_some() { PAGE } else { usize::MAX };
+        self.probe_limit = Some(saved.2.unwrap_or(default));
+        let out = f(self);
+        let probe_seen = self.seen;
+        (self.seen, self.page, self.probe_limit) = saved;
+        (out, probe_seen)
+    }
+
+    fn probe_exceeded(&self, len: usize) -> bool {
+        self.probe_limit.is_some_and(|limit| len > limit)
+    }
+
+    fn probe_joined<'e, T>(
+        &mut self,
+        open: &str,
+        close: &str,
+        extra: usize,
+        items: &'e [T],
+        mut fmt: impl FnMut(&'e T, &mut Ctx) -> String,
+    ) -> (String, usize) {
+        self.probe(|p| {
+            let mut out = String::from(open);
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                let part = fmt(item, p);
+                if part.contains('\n') {
+                    return MULTILINE.to_owned();
+                }
+                out.push_str(&part);
+                if p.probe_exceeded(out.len().saturating_add(close.len() + extra)) {
+                    return MULTILINE.to_owned();
+                }
+            }
+            out.push_str(close);
+            out
+        })
     }
 }
 
@@ -249,11 +287,9 @@ fn append_comment(out: &mut String, text: &str) -> bool {
 }
 
 fn holds_comment(ctx: &Ctx, span: Span) -> bool {
-    ctx.comments
-        .get(ctx.seen..)
-        .unwrap_or_default()
-        .iter()
-        .any(|c| c.span.start >= span.start && c.span.start < span.end)
+    let rest = ctx.comments.get(ctx.seen..).unwrap_or_default();
+    let idx = rest.partition_point(|c| c.span.start < span.start);
+    rest.get(idx).is_some_and(|c| c.span.start < span.end)
 }
 
 /// `open`, the `items` separated by commas and `close`: on one line when that fits the page from
@@ -267,15 +303,13 @@ fn comma_group<'e, T>(
     close: &str,
     item: impl Fn(&'e T, usize, usize, &mut Ctx) -> String,
 ) -> String {
-    let mut probe = ctx.one_line();
-    let flat: Vec<String> = items
-        .iter()
-        .map(|i| item(i, col, level, &mut probe))
-        .collect();
-    let one = format!("{open}{}{close}", flat.join(", "));
+    let (one, probe_seen) = ctx.probe_joined(open, close, 0, items, |i, p| item(i, col, level, p));
     if fits(&one, col, ctx) {
-        ctx.seen = probe.seen;
+        ctx.seen = probe_seen;
         return one;
+    }
+    if ctx.probe_limit.is_some() {
+        return MULTILINE.to_owned();
     }
     let inner = level + 1;
     // The comma that follows each item is part of its line: an item is measured one column shorter.
@@ -312,15 +346,17 @@ fn block_text(b: &Block, col: usize, level: usize, ctx: &mut Ctx, inline: bool) 
         ] = b.stmts.as_slice()
         && !holds_comment(ctx, b.span)
     {
-        let mut probe = ctx.one_line();
-        let one = expr_with(e, 0, col + 2, level, &mut probe);
+        let (one, probe_seen) = ctx.probe(|probe| expr_with(e, 0, col + 2, level, probe));
         if !one.contains('\n')
             && one.len() <= INLINE_BLOCK
             && fits(&format!("{{ {one} }}"), col, ctx)
         {
-            ctx.seen = probe.seen;
+            ctx.seen = probe_seen;
             return format!("{{ {one} }}");
         }
+    }
+    if ctx.probe_limit.is_some() {
+        return MULTILINE.to_owned();
     }
     let mut sub = Printer {
         out: String::new(),
@@ -330,6 +366,8 @@ fn block_text(b: &Block, col: usize, level: usize, ctx: &mut Ctx, inline: bool) 
             seen: ctx.seen,
             page: ctx.page,
             stream_docs: ctx.stream_docs,
+            probe_limit: None,
+            memo: std::mem::take(&mut ctx.memo),
         },
     };
     for s in &b.stmts {
@@ -338,6 +376,7 @@ fn block_text(b: &Block, col: usize, level: usize, ctx: &mut Ctx, inline: bool) 
     // A comment after the last statement is the block's, not the next one's.
     sub.comments_before(b.span.end);
     ctx.seen = sub.ctx.seen;
+    ctx.memo = sub.ctx.memo;
     format!("{{\n{}{}}}", sub.out, indent(level))
 }
 
@@ -491,15 +530,14 @@ fn prec_of(e: &Expr) -> u8 {
 }
 
 fn binds_text(binds: &[crate::ast::LetBind], col: usize, level: usize, ctx: &mut Ctx) -> String {
-    let mut probe = ctx.one_line();
-    let flat: Vec<String> = binds
-        .iter()
-        .map(|b| bind_text(b, col + 4, level, &mut probe))
-        .collect();
-    let one = format!("let {}", flat.join(", "));
+    let (one, probe_seen) =
+        ctx.probe_joined("let ", "", 0, binds, |b, p| bind_text(b, col + 4, level, p));
     if fits(&one, col, ctx) {
-        ctx.seen = probe.seen;
+        ctx.seen = probe_seen;
         return one;
+    }
+    if ctx.probe_limit.is_some() {
+        return MULTILINE.to_owned();
     }
     // The binds break after their commas, one level in, each on a line of its own.
     let inner = level + 1;
@@ -549,6 +587,8 @@ fn expr_text(e: &Expr, min: u8, level: usize) -> String {
         seen: 0,
         page: None,
         stream_docs: false,
+        probe_limit: None,
+        memo: HashMap::new(),
     };
     expr_with(e, min, 0, level, &mut ctx)
 }
@@ -615,15 +655,29 @@ fn chain_of(e: &Expr) -> (&Expr, Vec<Seg<'_>>) {
 /// before each `.`.
 fn postfix(e: &Expr, col: usize, level: usize, ctx: &mut Ctx) -> String {
     let (base, segs) = chain_of(e);
-    let mut probe = ctx.one_line();
-    let mut one = expr_with(base, 8, col, level, &mut probe);
-    for seg in &segs {
-        let at = col + one.len();
-        one.push_str(&seg_text(seg, at, level, &mut probe));
-    }
+    let (one, probe_seen) = ctx.probe(|p| {
+        let mut one = expr_with(base, 8, col, level, p);
+        if one.contains('\n') || p.probe_exceeded(one.len()) {
+            return MULTILINE.to_owned();
+        }
+        for seg in &segs {
+            let part = seg_text(seg, col + one.len(), level, p);
+            if part.contains('\n') {
+                return MULTILINE.to_owned();
+            }
+            one.push_str(&part);
+            if p.probe_exceeded(one.len()) {
+                return MULTILINE.to_owned();
+            }
+        }
+        one
+    });
     if fits(&one, col, ctx) {
-        ctx.seen = probe.seen;
+        ctx.seen = probe_seen;
         return one;
+    }
+    if ctx.probe_limit.is_some() {
+        return MULTILINE.to_owned();
     }
     let last = segs.len().saturating_sub(1);
     if matches!(base.kind, ExprKind::Ident(_))
@@ -642,12 +696,19 @@ fn postfix(e: &Expr, col: usize, level: usize, ctx: &mut Ctx) -> String {
     // A chain over a call's result breaks before each `.`: the leading fields stay on the first line.
     let inner = level + 1;
     let mut out = expr_with(base, 8, col, level, ctx);
+    let mut line_start = out.rfind('\n').map_or(0, |i| i + 1);
     let mut broken = false;
     for (i, seg) in segs.iter().enumerate() {
         let line = if broken { inner * 4 } else { col };
-        let at = line + out.len() - out.rfind('\n').map_or(0, |i| i + 1);
+        let at = line + out.len().saturating_sub(line_start);
         match seg {
-            Seg::Args(_) | Seg::Types(_) => out.push_str(&seg_text(seg, at, inner, ctx)),
+            Seg::Args(_) | Seg::Types(_) => {
+                let text = seg_text(seg, at, inner, ctx);
+                out.push_str(&text);
+                if let Some(nl) = text.rfind('\n') {
+                    line_start = out.len().saturating_sub(text.len().saturating_sub(nl + 1));
+                }
+            }
             Seg::Field(_) | Seg::Optional(_) => {
                 let text = seg_text(seg, at, inner, ctx);
                 let call = matches!(segs.get(i + 1), Some(Seg::Args(_)));
@@ -656,6 +717,7 @@ fn postfix(e: &Expr, col: usize, level: usize, ctx: &mut Ctx) -> String {
                 } else {
                     broken = true;
                     out.push('\n');
+                    line_start = out.len();
                     out.push_str(&indent(inner));
                     let at = inner * 4 + seg_text_len(seg);
                     out.push_str(&seg_text(seg, at, inner, ctx));
@@ -677,6 +739,16 @@ fn seg_text_len(seg: &Seg<'_>) -> usize {
 /// An expression in its canonical text from column `col`, printing the `//` comments inside its
 /// blocks and match arms above what they were written over.
 fn expr_with(e: &Expr, min: u8, col: usize, level: usize, ctx: &mut Ctx) -> String {
+    let probe_key = ctx
+        .probe_limit
+        .map(|l| (std::ptr::from_ref(e) as usize, l < usize::MAX));
+    if let Some(cached) = probe_key.and_then(|k| ctx.memo.get(&k)) {
+        return match cached {
+            Some(body) if prec_of(e) < min => format!("({body})"),
+            Some(body) => body.clone(),
+            None => MULTILINE.to_owned(),
+        };
+    }
     let body = match &e.kind {
         ExprKind::Int(v) => v.to_string(),
         ExprKind::Float(v) => float_text(*v),
@@ -696,19 +768,33 @@ fn expr_with(e: &Expr, min: u8, col: usize, level: usize, ctx: &mut Ctx) -> Stri
             // A string literal cannot take a newline: what its `{}` prints stays on one line.
             let page = ctx.page.take();
             let mut out = String::from("\"");
+            let mut broke = false;
             for part in parts {
                 match part {
                     StrPart::Lit(s) => escape_into(s, &mut out),
                     StrPart::Interp(x) => {
                         out.push('{');
-                        out.push_str(&expr_with(x, 0, col, level, ctx));
+                        let inner = expr_with(x, 0, col, level, ctx);
+                        if ctx.probe_limit.is_some() && inner.contains('\n') {
+                            broke = true;
+                            break;
+                        }
+                        out.push_str(&inner);
                         out.push('}');
                     }
                 }
+                if ctx.probe_exceeded(out.len().saturating_add(1)) {
+                    broke = true;
+                    break;
+                }
             }
             ctx.page = page;
-            out.push('"');
-            out
+            if broke {
+                MULTILINE.to_owned()
+            } else {
+                out.push('"');
+                out
+            }
         }
         ExprKind::Ref(r) => {
             let app = if r.app.is_empty() {
@@ -746,6 +832,7 @@ fn expr_with(e: &Expr, min: u8, col: usize, level: usize, ctx: &mut Ctx) -> Stri
             )
         }
         ExprKind::Block(b) => block_text(b, col, level, ctx, true),
+        ExprKind::Match { .. } if ctx.probe_limit.is_some() => MULTILINE.to_owned(),
         ExprKind::Match { scrutinee, arms } => {
             let mut out = format!(
                 "match {} {{\n",
@@ -803,19 +890,37 @@ fn expr_with(e: &Expr, min: u8, col: usize, level: usize, ctx: &mut Ctx) -> Stri
             let p = op.prec();
             // Comparisons do not chain: both sides must bind tighter.
             let left_min = if p == 4 { 5 } else { p };
-            let mut probe = ctx.one_line();
-            let left = expr_with(lhs, left_min, col, level, &mut probe);
-            let right = expr_with(
-                rhs,
-                p.saturating_add(1),
-                col + left.len() + op.text().len() + 2,
-                level,
-                &mut probe,
-            );
-            let one = format!("{left} {} {right}", op.text());
-            if fits(&one, col, ctx) || !leads_line(*op) || left.ends_with('}') {
-                ctx.seen = probe.seen;
+            let pair = |c: &mut Ctx| {
+                let left = expr_with(lhs, left_min, col, level, c);
+                let gap = op.text().len() + 2;
+                if c.probe_limit.is_some()
+                    && (left.contains('\n') || c.probe_exceeded(left.len() + gap))
+                {
+                    return MULTILINE.to_owned();
+                }
+                let right = expr_with(rhs, p.saturating_add(1), col + left.len() + gap, level, c);
+                let one = format!("{left} {} {right}", op.text());
+                if c.probe_limit.is_some() && (right.contains('\n') || c.probe_exceeded(one.len()))
+                {
+                    return MULTILINE.to_owned();
+                }
                 one
+            };
+            let flat_pair = |c: &mut Ctx| {
+                let page = c.page.take();
+                let one = pair(c);
+                c.page = page;
+                one
+            };
+            if !leads_line(*op) && ctx.probe_limit.is_none() {
+                flat_pair(ctx)
+            } else if let (one, probe_seen) = ctx.probe(pair)
+                && fits(&one, col, ctx)
+            {
+                ctx.seen = probe_seen;
+                one
+            } else if ctx.probe_limit.is_some() {
+                MULTILINE.to_owned()
             } else {
                 // Every operator of the chain leads a line of its own, one level in.
                 let inner = level + 1;
@@ -834,8 +939,8 @@ fn expr_with(e: &Expr, min: u8, col: usize, level: usize, ctx: &mut Ctx) -> Stri
                     base = l.as_ref();
                 }
                 spine.reverse();
-                let mut trial = *ctx;
-                let mut out = expr_with(base, left_min, col, level, &mut trial);
+                let saved_seen = ctx.seen;
+                let mut out = expr_with(base, left_min, col, level, ctx);
                 let mut broke = true;
                 for (below, x) in &spine {
                     // A line that ends a block ends a statement too: it cannot be continued.
@@ -844,15 +949,14 @@ fn expr_with(e: &Expr, min: u8, col: usize, level: usize, ctx: &mut Ctx) -> Stri
                         break;
                     }
                     let at = inner * 4 + below.text().len() + 1;
-                    let text = expr_with(x, p.saturating_add(1), at, inner, &mut trial);
+                    let text = expr_with(x, p.saturating_add(1), at, inner, ctx);
                     out.push_str(&format!("\n{}{} {text}", indent(inner), below.text()));
                 }
                 if broke {
-                    ctx.seen = trial.seen;
                     out
                 } else {
-                    ctx.seen = probe.seen;
-                    one
+                    ctx.seen = saved_seen;
+                    flat_pair(ctx)
                 }
             }
         }
@@ -863,6 +967,13 @@ fn expr_with(e: &Expr, min: u8, col: usize, level: usize, ctx: &mut Ctx) -> Stri
         ExprKind::Suggest(x) => format!("suggest {}", expr_with(x, 7, col + 8, level, ctx)),
         ExprKind::Root(t) => format!("root {}", print_type(t)),
     };
+    if let Some(key) = probe_key {
+        let fits_probe = !body.contains('\n') && !ctx.probe_exceeded(body.len());
+        ctx.memo.insert(key, fits_probe.then(|| body.clone()));
+        if !fits_probe {
+            return MULTILINE.to_owned();
+        }
+    }
     if prec_of(e) < min {
         format!("({body})")
     } else {
@@ -880,11 +991,16 @@ fn if_text(
     level: usize,
     ctx: &mut Ctx,
 ) -> String {
-    let mut probe = ctx.one_line();
-    let one = branch(head, then, els, col, level, &mut probe, true);
+    if ctx.probe_limit.is_some() && head.contains('\n') {
+        return MULTILINE.to_owned();
+    }
+    let (one, probe_seen) = ctx.probe(|probe| branch(head, then, els, col, level, probe, true));
     if fits(&one, col, ctx) {
-        ctx.seen = probe.seen;
+        ctx.seen = probe_seen;
         return one;
+    }
+    if ctx.probe_limit.is_some() {
+        return MULTILINE.to_owned();
     }
     branch(head, then, els, col, level, ctx, false)
 }
@@ -905,7 +1021,13 @@ fn branch(
         Some(i) => head.len() - i,
         None => col + head.len() + 1,
     };
-    let mut out = format!("{head} {}", block_text(then, open, level, ctx, inline));
+    let then_text = block_text(then, open, level, ctx, inline);
+    if ctx.probe_limit.is_some()
+        && (then_text.contains('\n') || ctx.probe_exceeded(head.len() + 1 + then_text.len()))
+    {
+        return MULTILINE.to_owned();
+    }
+    let mut out = format!("{head} {then_text}");
     if let Some(els) = els {
         let at = match out.rfind('\n') {
             Some(i) => out.len() - i - 1 + 6,
@@ -1030,21 +1152,22 @@ impl Printer<'_> {
             self.line(&format!("){close}"));
             return;
         }
-        let mut probe = self.ctx.one_line();
-        let flat: Vec<String> = items
-            .iter()
-            .map(|i| item(i, col, self.level, &mut probe))
-            .collect();
-        let one = format!("{lead}({}){tail}{opts_one}{close}", flat.join(", "));
+        let level = self.level;
+        let (flat_joined, probe_seen) =
+            self.ctx
+                .probe_joined("", "", lead.len() + tail.len() + 2, items, |i, p| {
+                    item(i, col, level, p)
+                });
+        let one = format!("{lead}({flat_joined}){tail}{opts_one}{close}");
         if fits(&one, col, &self.ctx) {
-            self.ctx.seen = probe.seen;
+            self.ctx.seen = probe_seen;
             self.line(&one);
             return;
         }
         // Options too long for the page break while the items stay on the head.
-        let opens = format!("{lead}({}){tail} (", flat.join(", "));
+        let opens = format!("{lead}({flat_joined}){tail} (");
         if !opts.is_empty() && self.fits(col, &opens) {
-            self.ctx.seen = probe.seen;
+            self.ctx.seen = probe_seen;
             self.line(&opens);
             self.level += 1;
             for o in opts {
@@ -1554,11 +1677,14 @@ impl Printer<'_> {
                             seen: 0,
                             page: page.map(|p| p.saturating_sub(pat.len() + 4)),
                             stream_docs: false,
+                            probe_limit: None,
+                            memo: std::mem::take(&mut self.ctx.memo),
                         },
                     };
                     for st in &arm.body {
                         sub.ui_stmt(st);
                     }
+                    self.ctx.memo = sub.ctx.memo;
                     let text = sub.out.trim_start().trim_end_matches('\n').to_owned();
                     self.line(&format!("{pat} => {text},"));
                 }

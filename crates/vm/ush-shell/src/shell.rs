@@ -1,6 +1,6 @@
 //! The shell's state, and how a caller runs text in it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -61,7 +61,7 @@ pub struct Shell {
     pub(crate) vars: Vars,
     pub(crate) functions: HashMap<String, Arc<ast::FunctionBody>>,
     pub(crate) aliases: BTreeMap<String, String>,
-    pub(crate) positional: Vec<String>,
+    pub(crate) positional: VecDeque<String>,
     pub(crate) arg0: String,
     pub(crate) cwd: PathBuf,
     pub(crate) last_status: i32,
@@ -115,7 +115,7 @@ impl Shell {
             vars,
             functions: HashMap::new(),
             aliases: BTreeMap::new(),
-            positional: Vec::new(),
+            positional: VecDeque::new(),
             arg0: String::from("ush"),
             cwd,
             last_status: 0,
@@ -158,7 +158,7 @@ impl Shell {
 
     pub fn set_args(&mut self, arg0: impl Into<String>, positional: Vec<String>) {
         self.arg0 = arg0.into();
-        self.positional = positional;
+        self.positional = VecDeque::from(positional);
     }
 
     /// Render Tilo's own commands' output for `render`: an agent's run gets

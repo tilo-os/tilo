@@ -31,11 +31,11 @@
 //! [`Keyed`] those someone else touched meanwhile.
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering as Atomic};
+use std::sync::{Arc, OnceLock};
 use tilo_sort::CompactSort as _;
 
 use automerge::transaction::Transactable;
@@ -46,7 +46,7 @@ use crate::collection::Id;
 use crate::cow::Shared;
 use crate::delta::{Delta, Touch};
 use crate::model::LocatedAt as _;
-use crate::model::{Doc, Model, ModelError, Slot, edit_whole, read_key, refresh_key};
+use crate::model::{Doc, Model, ModelError, Slot, edit_whole};
 use crate::path::{Edit, EditOp, Path, Segment};
 
 /// An item of a [`Keyed`] or an [`Ordered`](crate::Ordered): what it is
@@ -72,6 +72,70 @@ pub struct Items<T, S> {
     storage: PhantomData<fn() -> S>,
 }
 
+type IdIndexData = (HashMap<Arc<str>, usize>, bool);
+
+#[derive(Clone, Default)]
+struct IdIndex(OnceLock<Arc<IdIndexData>>);
+
+impl IdIndex {
+    fn is_built(&self) -> bool {
+        self.0.get().is_some()
+    }
+    fn get_or_build(
+        &self,
+        cap: usize,
+        ids: impl Iterator<Item = Arc<str>>,
+    ) -> &HashMap<Arc<str>, usize> {
+        &self
+            .0
+            .get_or_init(|| {
+                let (mut map, mut dups) = (HashMap::with_capacity(cap), false);
+                for (pos, id) in ids.enumerate() {
+                    map.entry(id).and_modify(|_| dups = true).or_insert(pos);
+                }
+                Arc::new((map, dups))
+            })
+            .0
+    }
+    fn reset(&mut self) {
+        self.0 = OnceLock::new();
+    }
+    fn mut_inner(&mut self) -> Option<&mut IdIndexData> {
+        if self.0.get_mut().is_some_and(|a| Arc::strong_count(a) > 1) {
+            self.reset();
+        }
+        self.0.get_mut().and_then(Arc::get_mut)
+    }
+    fn appended(&mut self, id: &Arc<str>, pos: usize) {
+        if let Some((map, dups)) = self.mut_inner() {
+            map.entry(Arc::clone(id))
+                .and_modify(|_| *dups = true)
+                .or_insert(pos);
+        }
+    }
+    fn popped(&mut self, id: &str, pos: usize) {
+        if let Some((map, _)) = self.mut_inner()
+            && map.get(id).copied() == Some(pos)
+        {
+            map.remove(id);
+        }
+    }
+    fn renamed(&mut self, old_id: &str, new_id: &Arc<str>, pos: usize) {
+        let Some((map, dups)) = self.mut_inner() else {
+            return;
+        };
+        if map.get(old_id).copied() == Some(pos) {
+            if *dups {
+                return self.reset();
+            }
+            map.remove(old_id);
+        }
+        map.entry(Arc::clone(new_id))
+            .and_modify(|e| (*dups, *e) = (true, (*e).min(pos)))
+            .or_insert(pos);
+    }
+}
+
 /// The items, the id of each once a refresh has needed them, and what they
 /// were copied from.
 struct Stock<T> {
@@ -80,15 +144,60 @@ struct Stock<T> {
     /// by the refreshes that read it, dropped whenever all the items are
     /// handed out to change: whoever changes an item may change its id.
     ids: Option<Vec<Arc<str>>>,
-    /// Positions, ascending, whose kept id may be out of date: items handed
-    /// out one at a time to change ([`Items::find_mut`]).
-    stale: Vec<usize>,
+    index: IdIndex,
+    /// Position whose kept id may be out of date: the single item most recently handed
+    /// out to change ([`Items::find_mut`]).
+    stale: Option<usize>,
     /// Which state of the items this is, a mark no other has had: made anew
     /// whenever they are handed out to change, so items copied from these
     /// can tell whether these are still as they were copied.
     mark: u64,
     /// The items these were copied from, and which of them changed since.
     since: Option<Since>,
+}
+
+#[derive(Default)]
+struct RemovedSet(Vec<Vec<usize>>, usize);
+
+impl RemovedSet {
+    fn copied_at(&self, at: usize) -> usize {
+        let mut base = at;
+        for c in &self.0 {
+            if c.last().is_some_and(|&l| l < base.saturating_add(c.len())) {
+                base = base.saturating_add(c.len());
+                continue;
+            }
+            let (mut lo, mut hi) = (0usize, c.len());
+            while lo < hi {
+                let mid = lo.midpoint(hi);
+                if c.get(mid).is_some_and(|&r| r <= base.saturating_add(mid)) {
+                    lo = mid.saturating_add(1);
+                } else {
+                    hi = mid;
+                }
+            }
+            return base.saturating_add(lo);
+        }
+        base
+    }
+    fn insert_origins(&mut self, origins: &[usize]) {
+        for &o in origins {
+            let ci = self.0.partition_point(|c| c.last().is_some_and(|&l| l < o));
+            if let Some(c) = self.0.get_mut(ci) {
+                if let Err(pos) = c.binary_search(&o) {
+                    c.insert(pos, o);
+                    self.1 = self.1.saturating_add(1);
+                    if c.len() > 512 {
+                        let tail = c.split_off(256);
+                        self.0.insert(ci.saturating_add(1), tail);
+                    }
+                }
+            } else {
+                self.0.push(vec![o]);
+                self.1 = self.1.saturating_add(1);
+            }
+        }
+    }
 }
 
 /// Items still as the ones they were copied from, except as noted: some
@@ -104,9 +213,9 @@ struct Since {
     held: usize,
     /// Positions among the items copied, ascending, of items still held
     /// that were handed out one at a time to change ([`Items::find_mut`]).
-    changed: Vec<usize>,
+    changed: BTreeSet<usize>,
     /// Positions among the items copied, ascending, of items removed.
-    removed: Vec<usize>,
+    removed: RemovedSet,
     /// The id each item past `held` was added under, in order.
     added: Vec<Arc<str>>,
 }
@@ -116,8 +225,8 @@ impl Since {
         Self {
             copied,
             held,
-            changed: Vec::new(),
-            removed: Vec::new(),
+            changed: BTreeSet::new(),
+            removed: RemovedSet::default(),
             added: Vec::new(),
         }
     }
@@ -126,7 +235,7 @@ impl Since {
     /// written whole whatever it holds, so only one copied is noted.
     fn handed_out(&mut self, at: usize) {
         if at < self.held {
-            note(&mut self.changed, copied_at(&self.removed, at));
+            self.changed.insert(self.removed.copied_at(at));
         }
     }
 
@@ -134,22 +243,13 @@ impl Since {
     fn removing(&mut self, doomed: &[usize]) {
         let held = doomed.partition_point(|&at| at < self.held);
         let (copied, added) = doomed.split_at(held);
-        // Where each was among the items copied, against the removals so far.
-        let mut gone = 0usize;
-        let mut origins = Vec::with_capacity(copied.len());
-        for &at in copied {
-            while self
-                .removed
-                .get(gone)
-                .is_some_and(|&removed| removed <= at.saturating_add(gone))
-            {
-                gone = gone.saturating_add(1);
-            }
-            origins.push(at.saturating_add(gone));
+        let origins: Vec<usize> = copied
+            .iter()
+            .map(|&at| self.removed.copied_at(at))
+            .collect();
+        for origin in &origins {
+            self.changed.remove(origin);
         }
-        self.changed
-            .retain(|origin| origins.binary_search(origin).is_err());
-        // The added ones were never copied: they are simply no longer added.
         let first_added = self.held;
         let added: Vec<usize> = added
             .iter()
@@ -157,28 +257,19 @@ impl Since {
             .collect();
         remove_positions(&mut self.added, &added);
         self.held = self.held.saturating_sub(origins.len());
-        self.removed.extend_from_slice(&origins);
-        self.removed.sort_unstable();
+        self.removed.insert_origins(&origins);
     }
-}
-
-/// The position among the items copied of the item now at `at`, one of
-/// those still held, given the positions `removed` (ascending) of the
-/// copied items removed since.
-fn copied_at(removed: &[usize], at: usize) -> usize {
-    let mut origin = at;
-    for &gone in removed {
-        if gone > origin {
-            break;
-        }
-        origin = origin.saturating_add(1);
-    }
-    origin
 }
 
 /// Remove the elements at the positions `doomed` (ascending) of `items`.
-fn remove_positions<X>(items: &mut Vec<X>, doomed: &[usize]) {
+pub(crate) fn remove_positions<X>(items: &mut Vec<X>, doomed: &[usize]) {
     if doomed.is_empty() {
+        return;
+    }
+    if let [only] = doomed {
+        if *only < items.len() {
+            items.remove(*only);
+        }
         return;
     }
     let mut at = 0usize;
@@ -195,9 +286,9 @@ fn remove_positions<X>(items: &mut Vec<X>, doomed: &[usize]) {
 struct Changes<'a> {
     /// Positions among the items copied, ascending, of items held that may
     /// have changed in place.
-    changed: &'a [usize],
+    changed: Option<&'a BTreeSet<usize>>,
     /// Positions among the items copied, ascending, of items removed.
-    removed: &'a [usize],
+    removed: Option<&'a RemovedSet>,
     /// How many of the items copied are held: the ones past them were added
     /// at the end, under the ids `added`.
     held: usize,
@@ -208,8 +299,8 @@ impl Changes<'_> {
     /// No change to `count` items.
     fn none(count: usize) -> Self {
         Changes {
-            changed: &[],
-            removed: &[],
+            changed: None,
+            removed: None,
             held: count,
             added: &[],
         }
@@ -222,19 +313,13 @@ fn fresh_mark() -> u64 {
     NEXT.fetch_add(1, Atomic::Relaxed)
 }
 
-/// Add `at` to the ascending positions `positions`, once.
-fn note(positions: &mut Vec<usize>, at: usize) {
-    if let Err(slot) = positions.binary_search(&at) {
-        positions.insert(slot, at);
-    }
-}
-
 impl<T> Stock<T> {
     fn new(items: Vec<T>) -> Self {
         Self {
             items,
             ids: None,
-            stale: Vec::new(),
+            index: IdIndex::default(),
+            stale: None,
             mark: fresh_mark(),
             since: None,
         }
@@ -245,9 +330,30 @@ impl<T> Stock<T> {
     fn all_mut(&mut self) -> &mut Vec<T> {
         self.mark = fresh_mark();
         self.ids = None;
-        self.stale.clear();
+        self.index.reset();
+        self.stale = None;
         self.since = None;
         &mut self.items
+    }
+}
+
+impl<T: Identified> Stock<T> {
+    fn flush_stale(&mut self) {
+        let Some(at) = self.stale.take() else {
+            return;
+        };
+        let Some(ids) = &mut self.ids else {
+            self.index.reset();
+            return;
+        };
+        if let (Some(held), Some(item)) = (ids.get_mut(at), self.items.get(at)) {
+            let id = item.id();
+            if **held != *id.as_str() {
+                let next: Arc<str> = Arc::from(id.as_str());
+                self.index.renamed(held.as_ref(), &next, at);
+                *held = next;
+            }
+        }
     }
 
     /// The item at `at`, to change; the copy remembers it changed.
@@ -255,9 +361,12 @@ impl<T> Stock<T> {
         if at >= self.items.len() {
             return None;
         }
+        self.flush_stale();
         self.mark = fresh_mark();
         if self.ids.is_some() {
-            note(&mut self.stale, at);
+            self.stale = Some(at);
+        } else {
+            self.index.reset();
         }
         if let Some(since) = &mut self.since {
             since.handed_out(at);
@@ -269,21 +378,26 @@ impl<T> Stock<T> {
     /// everywhere but in the items themselves; the copy remembers they
     /// left.
     fn forget(&mut self, doomed: &[usize]) {
+        self.flush_stale();
         self.mark = fresh_mark();
+        if let [only] = doomed
+            && only.saturating_add(1) == self.items.len()
+            && self.index.is_built()
+            && let Some(item) = self.items.get(*only)
+        {
+            match self.ids.as_ref().and_then(|ids| ids.get(*only)) {
+                Some(id) => self.index.popped(id, *only),
+                None => self.index.popped(item.id().as_str(), *only),
+            }
+        } else {
+            self.index.reset();
+        }
         if let Some(since) = &mut self.since {
             since.removing(doomed);
         }
         if let Some(ids) = &mut self.ids {
             remove_positions(ids, doomed);
         }
-        self.stale = self
-            .stale
-            .iter()
-            .filter_map(|&at| match doomed.binary_search(&at) {
-                Ok(_) => None,
-                Err(before) => Some(at.saturating_sub(before)),
-            })
-            .collect();
     }
 
     /// Remove the items at the positions `doomed` (ascending, each held).
@@ -306,31 +420,50 @@ impl<T> Stock<T> {
     fn changed_since(&self, origin: &Self) -> Option<Changes<'_>> {
         let since = self.since.as_ref()?;
         let still_as_copied = since.copied == origin.mark
-            && origin.items.len() == since.held.saturating_add(since.removed.len())
+            && origin.items.len() == since.held.saturating_add(since.removed.1)
             && self.items.len() == since.held.saturating_add(since.added.len());
         still_as_copied.then_some(Changes {
-            changed: since.changed.as_slice(),
-            removed: since.removed.as_slice(),
+            changed: Some(&since.changed),
+            removed: Some(&since.removed),
             held: since.held,
             added: since.added.as_slice(),
         })
     }
-}
 
-impl<T: Identified> Stock<T> {
+    fn position_of_str(&self, target: &str) -> Option<usize> {
+        let indexed = match &self.ids {
+            Some(ids) => self.index.get_or_build(ids.len(), ids.iter().cloned()),
+            None => self.index.get_or_build(
+                self.items.len(),
+                self.items.iter().map(|i| Arc::from(i.id().as_str())),
+            ),
+        }
+        .get(target)
+        .copied();
+        let (Some(ids), Some(stale)) = (&self.ids, self.stale) else {
+            return indexed;
+        };
+        let stale_hit = self
+            .items
+            .get(stale)
+            .is_some_and(|i| i.id().as_str() == target)
+            .then_some(stale);
+        match indexed {
+            None => stale_hit,
+            Some(pos) if pos != stale => Some(stale_hit.map_or(pos, |s| s.min(pos))),
+            Some(pos) => stale_hit.or_else(|| {
+                ids.get(pos.saturating_add(1)..)
+                    .and_then(|tail| tail.iter().position(|h| **h == *target))
+                    .map(|off| pos.saturating_add(1).saturating_add(off))
+            }),
+        }
+    }
+
     /// The kept ids, brought up to date where an item handed out may have
     /// changed its id; taken, to be put back.
     fn take_ids(&mut self) -> Option<Vec<Arc<str>>> {
-        let mut ids = self.ids.take()?;
-        for at in self.stale.drain(..) {
-            if let (Some(held), Some(item)) = (ids.get_mut(at), self.items.get(at)) {
-                let id = item.id();
-                if **held != *id.as_str() {
-                    *held = Arc::from(id.as_str());
-                }
-            }
-        }
-        Some(ids)
+        self.flush_stale();
+        self.ids.take()
     }
 }
 
@@ -348,7 +481,8 @@ impl<T: Clone> Clone for Stock<T> {
         Self {
             items: self.items.clone(),
             ids: self.ids.clone(),
-            stale: self.stale.clone(),
+            index: self.index.clone(),
+            stale: self.stale,
             mark: fresh_mark(),
             since: Some(Since::new(self.mark, self.items.len())),
         }
@@ -609,25 +743,30 @@ impl<T: Identified, S> Items<T, S> {
     }
 
     pub fn position_of(&self, id: &Id) -> Option<usize> {
-        let stock = self.stock.get();
-        match &stock.ids {
-            Some(ids) if stock.stale.is_empty() => {
-                ids.iter().position(|held| **held == *id.as_str())
-            }
-            // An item handed out to change is asked: its id may have changed.
-            Some(ids) => ids.iter().enumerate().position(|(at, held)| {
-                if stock.stale.binary_search(&at).is_ok() {
-                    stock.items.get(at).is_some_and(|item| &item.id() == id)
-                } else {
-                    **held == *id.as_str()
-                }
-            }),
-            None => stock.items.iter().position(|item| &item.id() == id),
-        }
+        self.stock.get().position_of_str(id.as_str())
     }
 
     pub fn find(&self, id: &Id) -> Option<&T> {
         self.items().get(self.position_of(id)?)
+    }
+
+    fn locate_and_learn(&mut self, id: &Id) -> Option<usize> {
+        let stock = self.stock.get();
+        let learned =
+            (stock.ids.is_none() && !stock.index.is_built()).then(|| ids_of(&stock.items));
+        let at = match &learned {
+            Some(ids) => stock
+                .index
+                .get_or_build(ids.len(), ids.iter().cloned())
+                .get(id.as_str())
+                .copied()?,
+            None => stock.position_of_str(id.as_str())?,
+        };
+        if stock.ids.is_none() {
+            let ids = learned.unwrap_or_else(|| ids_of(&stock.items));
+            self.stock.make_mut().ids = Some(ids);
+        }
+        Some(at)
     }
 
     /// The item `id`, to change. The items are copied first when a clone
@@ -636,16 +775,8 @@ impl<T: Identified, S> Items<T, S> {
     /// copied from compares only those. The ids asked to find it are kept,
     /// so finding the next one asks none.
     pub fn find_mut(&mut self, id: &Id) -> Option<&mut T> {
-        let learned = self.stock.get().ids.is_none().then(|| ids_of(self.items()));
-        let at = match &learned {
-            Some(ids) => ids.iter().position(|held| **held == *id.as_str())?,
-            None => self.position_of(id)?,
-        };
-        let stock = self.stock.make_mut();
-        if learned.is_some() {
-            stock.ids = learned;
-        }
-        stock.one_mut(at)
+        let at = self.locate_and_learn(id)?;
+        self.stock.make_mut().one_mut(at)
     }
 
     /// The item at position `at`, to change, remembered as
@@ -668,23 +799,28 @@ impl<T: Identified, S> Items<T, S> {
     /// what it was copied from. The ids kept beside the items are kept.
     pub fn push(&mut self, item: T) {
         let stock = self.stock.make_mut();
-        if stock.since.is_some() || stock.ids.is_some() {
+        if stock.since.is_some() || stock.ids.is_some() || stock.index.is_built() {
+            stock.flush_stale();
             let id = item.id();
             if stock.since.is_some() {
-                // The ids, learned when unknown, to tell an addition.
-                let ids = stock.take_ids().unwrap_or_else(|| ids_of(&stock.items));
-                if ids.iter().any(|held| **held == *id.as_str()) {
+                let ids = stock.ids.get_or_insert_with(|| ids_of(&stock.items));
+                if stock
+                    .index
+                    .get_or_build(ids.len(), ids.iter().cloned())
+                    .contains_key(id.as_str())
+                {
                     stock.since = None;
                 }
-                stock.ids = Some(ids);
             }
+            let pos = stock.items.len();
             let id: Arc<str> = Arc::from(id.as_str());
             if let Some(since) = &mut stock.since {
                 since.added.push(Arc::clone(&id));
             }
             if let Some(ids) = &mut stock.ids {
-                ids.push(id);
+                ids.push(Arc::clone(&id));
             }
+            stock.index.appended(&id, pos);
         }
         stock.mark = fresh_mark();
         stock.items.push(item);
@@ -695,7 +831,7 @@ impl<T: Identified, S> Items<T, S> {
     /// item left, so comparing it with what it was copied from, or saving
     /// it over that, visits the items removed rather than every item.
     pub fn take(&mut self, id: &Id) -> Option<T> {
-        let at = self.position_of(id)?;
+        let at = self.locate_and_learn(id)?;
         Some(self.stock.make_mut().remove_one(at))
     }
 
@@ -739,6 +875,7 @@ impl<T: Identified> Keyed<T> {
             // Moved: no longer as they were copied, position by position.
             stock.mark = fresh_mark();
             stock.since = None;
+            stock.index.reset();
         }
         stock.ids = Some(ids);
     }
@@ -790,9 +927,9 @@ impl ItemStorage for ById {
 
     #[inline(never)]
     fn load<T: Model + Identified>(doc: &Doc, map: &ObjId) -> Result<Vec<T>, ModelError> {
-        let mut items = doc
-            .keys(map)
-            .map(|key| read_key::<T>(doc, map, &key))
+        let mut items = crate::model::map_slots(doc, map)
+            .into_iter()
+            .map(|(key, entry)| crate::model::load_slot::<T>(doc, entry, &key))
             .collect::<Result<Vec<_>, _>>()?;
         crate::sort::sort_by(&mut items, T::order);
         Ok(items)
@@ -833,20 +970,45 @@ impl ItemStorage for ById {
             *known = Some(ids_of(items));
             return Ok(());
         }
+        let touched_keys: Vec<&str> = touched.keys().collect();
+        if touched_keys.is_empty() {
+            return Ok(());
+        }
         let mut ids = known.take().unwrap_or_else(|| ids_of(items));
-        let mut changed = false;
-        for key in touched.keys() {
-            let at = ids.iter().position(|id| **id == *key);
+        let orig_len = ids.len();
+        let by_id = (touched_keys.len() > 8).then(|| {
+            ids.iter()
+                .enumerate()
+                .rev()
+                .map(|(p, id)| (Arc::clone(id), p))
+                .collect::<HashMap<_, _>>()
+        });
+        let (mut removed, mut changed) = (BTreeSet::new(), false);
+        for key in touched_keys {
+            let at = match &by_id {
+                Some(index) => index.get(key).copied().filter(|p| !removed.contains(p)),
+                None => ids
+                    .get(..orig_len)
+                    .unwrap_or(&ids)
+                    .iter()
+                    .enumerate()
+                    .position(|(pos, id)| !removed.contains(&pos) && **id == *key),
+            };
             match (doc.get(map, key)?, at) {
                 (None, Some(at)) => {
-                    items.remove(at);
-                    ids.remove(at);
+                    removed.insert(at);
                     changed = true;
                 }
                 (None, None) => {}
-                (Some(_), Some(at)) => {
+                (Some((value, obj_id)), Some(at)) => {
                     if let (Some(item), Some(held)) = (items.get_mut(at), ids.get_mut(at)) {
-                        refresh_key(item, doc, map, key, delta)?;
+                        match touched.key(key) {
+                            Touch::Untouched => {}
+                            Touch::Written => *item = T::load(doc, &value, &obj_id).located(key)?,
+                            Touch::Below => {
+                                item.refresh(doc, &value, &obj_id, delta).located(key)?;
+                            }
+                        }
                         let id = item.id();
                         if **held != *id.as_str() {
                             *held = Arc::from(id.as_str());
@@ -854,13 +1016,18 @@ impl ItemStorage for ById {
                     }
                     changed = true;
                 }
-                (Some(_), None) => {
-                    let item: T = read_key(doc, map, key)?;
+                (Some((value, obj_id)), None) => {
+                    let item = T::load(doc, &value, &obj_id).located(key)?;
                     ids.push(Arc::from(item.id().as_str()));
                     items.push(item);
                     changed = true;
                 }
             }
+        }
+        if !removed.is_empty() {
+            let doomed: Vec<usize> = removed.into_iter().collect();
+            remove_positions(items, &doomed);
+            remove_positions(&mut ids, &doomed);
         }
         if changed {
             settle_with_ids(items, &mut ids);
@@ -952,12 +1119,11 @@ fn edit_by_id(
         ) => {
             let map = slot.object(doc, ObjType::Map)?;
             let mut candidates = Vec::new();
-            for key in doc.keys(&map).collect::<Vec<_>>() {
-                if let Some((automerge::Value::Object(ObjType::Map), fields)) =
-                    doc.get(&map, key.as_str())?
-                {
+            for item in doc.map_range(&map, ..) {
+                if item.value == automerge::ValueRef::Object(ObjType::Map) {
+                    let fields = item.id();
                     candidates.push(crate::upsert::Candidate {
-                        id: Id::from_raw(key),
+                        id: Id::from_raw(item.key.into_owned()),
                         fields,
                     });
                 }
@@ -1002,15 +1168,17 @@ pub(crate) fn removed_and_changed_in(
         found.entry(id.as_str()).or_insert(at);
     }
     let mut before_ids = Vec::with_capacity(before.count());
+    let mut item_path = Vec::with_capacity(path.len().saturating_add(1));
+    item_path.extend_from_slice(path);
     for at in 0..before.count() {
         let Some((id, item)) = before.item(at) else {
             continue;
         };
         match found.get(id.as_str()).and_then(|at| after.item(*at)) {
             Some((_, next)) => {
-                let mut at = path.to_vec();
-                at.push(Segment::Item(id.clone()));
-                (table.ops.diff)(table, item, next, &at, out);
+                item_path.push(Segment::Item(id.clone()));
+                (table.ops.diff)(table, item, next, &item_path, out);
+                item_path.pop();
             }
             None => out.push(Edit::new(
                 path.to_vec(),
@@ -1064,8 +1232,19 @@ fn plan(
     after: &dyn crate::collection::ItemList,
     changes: Changes<'_>,
 ) -> Option<Plan> {
-    let mut steps = Vec::with_capacity(changes.changed.len().saturating_add(changes.removed.len()));
-    let (mut in_place, mut left) = (changes.changed.iter(), changes.removed.iter());
+    let mut steps = Vec::with_capacity(
+        changes
+            .changed
+            .map_or(0, BTreeSet::len)
+            .saturating_add(changes.removed.map_or(0, |r| r.1)),
+    );
+    let (mut in_place, mut left) = (
+        changes.changed.into_iter().flatten(),
+        changes
+            .removed
+            .into_iter()
+            .flat_map(|r| r.0.iter().flatten()),
+    );
     let (mut next_changed, mut next_removed) = (in_place.next(), left.next());
     let mut gone = 0usize;
     loop {
@@ -1107,7 +1286,7 @@ fn plan(
         }
         added.push(id);
     }
-    if !added.is_empty() && !changes.removed.is_empty() {
+    if !added.is_empty() && changes.removed.is_some_and(|r| r.1 > 0) {
         let left: HashSet<&Id> = steps
             .iter()
             .filter(|step| step.now.is_none())
@@ -1314,7 +1493,7 @@ fn store_by_id_changed_in(
     for key in touched.keys() {
         match position_of(&Id::from_raw(key)) {
             Some(at) if at < changes.held => {
-                writes.push((at, Some(copied_at(changes.removed, at))));
+                writes.push((at, Some(changes.removed.map_or(at, |r| r.copied_at(at)))));
             }
             Some(at) => writes.push((at, None)),
             None => stale.push(key),
@@ -1356,10 +1535,9 @@ fn store_by_id_in(
     slot: Slot<'_>,
 ) -> Result<(), ModelError> {
     let map = slot.object(doc, ObjType::Map)?;
-    let ids: Vec<Id> = (0..items.count())
-        .filter_map(|at| Some(items.item(at)?.0))
-        .collect();
-    let keys: HashSet<&str> = ids.iter().map(Id::as_str).collect();
+    let listed: Vec<(Id, &dyn std::any::Any)> =
+        (0..items.count()).filter_map(|at| items.item(at)).collect();
+    let keys: HashSet<&str> = listed.iter().map(|(id, _)| id.as_str()).collect();
     let stale: Vec<String> = doc
         .keys(&map)
         .filter(|key| !keys.contains(key.as_str()))
@@ -1367,10 +1545,7 @@ fn store_by_id_in(
     for key in stale {
         doc.delete(&map, key.as_str())?;
     }
-    for at in 0..items.count() {
-        let Some((id, item)) = items.item(at) else {
-            continue;
-        };
+    for (id, item) in listed {
         made_entry(doc, &map, id.as_str())?;
         (table.ops.store)(table, item, doc, Slot::Key(&map, id.as_str())).located(id.as_str())?;
     }
@@ -1492,6 +1667,10 @@ impl<T: Model + Identified, S> crate::collection::ItemList for Items<T, S> {
     fn item(&self, at: usize) -> Option<(Id, &dyn std::any::Any)> {
         let item = self.items().get(at)?;
         Some((item.id(), item as &dyn std::any::Any))
+    }
+
+    fn position_of_str(&self, id: &str) -> Option<usize> {
+        self.stock.get().position_of_str(id)
     }
 }
 

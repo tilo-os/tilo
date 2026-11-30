@@ -689,19 +689,27 @@ impl Core {
             }
             return ret_void();
         }
-        let Value::Map(entries) = self.val(a.h(0)?)? else {
-            return trap("expected a map");
-        };
         if imp == Imp::MapKeysValue {
-            return self.ret_h(Value::List(
-                entries.into_iter().map(|(key, _)| key).collect(),
-            ));
+            let keys = {
+                let frames = self.frames.borrow();
+                let Value::Map(entries) = frames.get(a.h(0)?)? else {
+                    return trap("expected a map");
+                };
+                entries.iter().map(|(key, _)| key.clone()).collect()
+            };
+            return self.ret_h(Value::List(keys));
         }
         let key = self.text(a.h(1)?)?;
-        let found = entries
-            .into_iter()
-            .find(|(held, _)| held.as_text() == Some(key.as_str()))
-            .map(|(_, value)| Box::new(value));
+        let found = {
+            let frames = self.frames.borrow();
+            let Value::Map(entries) = frames.get(a.h(0)?)? else {
+                return trap("expected a map");
+            };
+            entries
+                .iter()
+                .find(|(held, _)| held.as_text() == Some(key.as_str()))
+                .map(|(_, value)| Box::new(value.clone()))
+        };
         self.ret_h(Value::Opt(found))
     }
 

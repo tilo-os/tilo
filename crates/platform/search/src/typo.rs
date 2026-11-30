@@ -8,50 +8,181 @@
 //! them and a query compares against each directly: a distance bounded by
 //! the allowed typos, given up as soon as no alignment can stay within it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::OnceLock;
 
 use crate::index::Document;
 use crate::tokenizer::words;
 use crate::weight::KEYWORD_SLOT;
 
-/// The distinct folded words of one field, as [`crate::WordTokenizer`]
-/// indexes them, each with how many field values hold it.
+const PREFIX_LEN: usize = 12;
+
+fn hash_skip(chars: &[char], skip_a: usize, skip_b: usize) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for (idx, &c) in chars.iter().enumerate() {
+        if idx != skip_a && idx != skip_b {
+            h = (h ^ u64::from(u32::from(c))).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    h
+}
+
+fn index_word(word: &[char], id: usize, d2: bool, map: &mut HashMap<u64, Vec<usize>>) {
+    let mut keys = Vec::new();
+    let mut add = |part: &[char]| {
+        let p = part.get(..part.len().min(PREFIX_LEN)).unwrap_or(part);
+        if d2 {
+            for i in 0..p.len() {
+                for j in i.saturating_add(1)..p.len() {
+                    keys.push(hash_skip(p, i, j));
+                }
+            }
+        } else {
+            keys.push(hash_skip(p, usize::MAX, usize::MAX));
+            for i in 0..p.len() {
+                keys.push(hash_skip(p, i, usize::MAX));
+            }
+        }
+    };
+    add(word);
+    if word.contains(&'.') {
+        word.split(|&ch| ch == '.').for_each(add);
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    for key in keys {
+        map.entry(key).or_default().push(id);
+    }
+}
+
+type VocabEntry = (String, Box<[char]>, usize);
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Vocabulary {
-    words: BTreeMap<String, (usize, Box<[char]>)>,
+    entries: Vec<Option<VocabEntry>>,
+    by_word: BTreeMap<String, usize>,
+    dead: usize,
+    d0_d1: HashMap<u64, Vec<usize>>,
+    d2: OnceLock<HashMap<u64, Vec<usize>>>,
 }
 
 impl Vocabulary {
+    fn rebuild_indexes(&mut self) {
+        self.d0_d1.clear();
+        let mut d2 = self.d2.get_mut();
+        if let Some(m) = d2.as_deref_mut() {
+            m.clear();
+        }
+        for (id, entry) in self.entries.iter().enumerate() {
+            if let Some((_, scalars, _)) = entry {
+                index_word(scalars, id, false, &mut self.d0_d1);
+                if let Some(m) = d2.as_deref_mut() {
+                    index_word(scalars, id, true, m);
+                }
+            }
+        }
+        self.dead = 0;
+    }
+
     fn add(&mut self, text: &str) {
         for word in words(text) {
-            let scalars = word.chars().collect();
-            let held = self.words.entry(word).or_insert((0, scalars));
-            held.0 = held.0.saturating_add(1);
+            if let Some(&id) = self.by_word.get(&word) {
+                if let Some(Some((_, _, count))) = self.entries.get_mut(id) {
+                    *count = count.saturating_add(1);
+                }
+                continue;
+            }
+            let (scalars, id): (Box<[char]>, usize) = (word.chars().collect(), self.entries.len());
+            index_word(&scalars, id, false, &mut self.d0_d1);
+            if let Some(m) = self.d2.get_mut() {
+                index_word(&scalars, id, true, m);
+            }
+            self.by_word.insert(word.clone(), id);
+            self.entries.push(Some((word, scalars, 1)));
         }
     }
 
     fn remove(&mut self, text: &str) {
         for word in words(text) {
-            if let Some(held) = self.words.get_mut(&word) {
-                held.0 = held.0.saturating_sub(1);
-                if held.0 == 0 {
-                    self.words.remove(&word);
+            let Some(&id) = self.by_word.get(&word) else {
+                continue;
+            };
+            let empty = self
+                .entries
+                .get_mut(id)
+                .and_then(Option::as_mut)
+                .is_some_and(|(_, _, c)| {
+                    *c = c.saturating_sub(1);
+                    *c == 0
+                });
+            if empty {
+                self.by_word.remove(&word);
+                if let Some(cell) = self.entries.get_mut(id) {
+                    *cell = None;
                 }
+                self.dead = self.dead.saturating_add(1);
             }
+        }
+        if self.dead > 1024 && self.dead > self.by_word.len() {
+            self.rebuild_indexes();
         }
     }
 
-    /// The words within `distance` edits of `query` (a transposition is one
-    /// edit), the parts of a dotted name among them.
     pub(crate) fn near<'a>(
         &'a self,
         query: &'a [char],
         distance: usize,
     ) -> impl Iterator<Item = &'a str> + 'a {
-        self.words
-            .iter()
-            .filter(move |(_, (_, word))| matches_word(query, word, distance))
-            .map(|(text, _)| text.as_str())
+        if distance > 2 {
+            return self
+                .by_word
+                .values()
+                .filter_map(|&id| self.entries.get(id)?.as_ref())
+                .filter(|(_, s, _)| matches_word(query, s, distance))
+                .map(|(t, _, _)| t.as_str())
+                .collect::<Vec<_>>()
+                .into_iter();
+        }
+        let p = query.get(..query.len().min(PREFIX_LEN)).unwrap_or(query);
+        let (mut seen, mut matched) = (HashSet::new(), Vec::new());
+        let mut check = |map: &HashMap<u64, Vec<usize>>, key: u64| {
+            for &id in map.get(&key).into_iter().flatten() {
+                if seen.insert(id)
+                    && let Some(Some((t, s, _))) = self.entries.get(id)
+                    && matches_word(query, s, distance)
+                {
+                    matched.push(t.as_str());
+                }
+            }
+        };
+        check(&self.d0_d1, hash_skip(p, usize::MAX, usize::MAX));
+        if distance >= 1 {
+            for i in 0..p.len() {
+                check(&self.d0_d1, hash_skip(p, i, usize::MAX));
+            }
+        }
+        if distance >= 2 {
+            let d2 = self.d2.get_or_init(|| {
+                let mut m = HashMap::new();
+                for (id, entry) in self.entries.iter().enumerate() {
+                    if let Some((_, scalars, _)) = entry {
+                        index_word(scalars, id, true, &mut m);
+                    }
+                }
+                m
+            });
+            check(d2, hash_skip(p, usize::MAX, usize::MAX));
+            for i in 0..p.len() {
+                check(d2, hash_skip(p, i, usize::MAX));
+                for j in i.saturating_add(1)..p.len() {
+                    let key = hash_skip(p, i, j);
+                    check(&self.d0_d1, key);
+                    check(d2, key);
+                }
+            }
+        }
+        matched.sort_unstable();
+        matched.into_iter()
     }
 }
 

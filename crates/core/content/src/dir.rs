@@ -69,6 +69,20 @@ const PUT_MANY_WORKERS: usize = 8;
 /// written only under that lock; a missing or unreadable file means "rescan".
 const GENERATION_FILE: &str = ".content-store.gen";
 
+/// Open a file without blocking on a FIFO so non-regular entries placed at a
+/// content path fail immediately on the subsequent `meta.is_file()` check.
+fn open_nonblocking_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut opts = std::fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let flags = i32::from_ne_bytes(rustix::fs::OFlags::NONBLOCK.bits().to_ne_bytes());
+        opts.custom_flags(flags);
+    }
+    opts.open(path)
+}
+
 /// What identifies one version of a file without reading it: a file renamed over the item, or
 /// rewritten in place, differs in at least one of these.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -636,7 +650,7 @@ impl DirBackend {
         {
             return true;
         }
-        let Ok(file) = std::fs::File::open(path) else {
+        let Ok(file) = open_nonblocking_file(path) else {
             return false;
         };
         // The identity of the file actually hashed, taken before reading it: a change while it
@@ -644,18 +658,57 @@ impl DirBackend {
         let Ok(meta) = file.metadata() else {
             return false;
         };
-        if usize::try_from(meta.len())
-            .ok()
-            .is_none_or(|len| len > limit)
+        if !meta.is_file()
+            || usize::try_from(meta.len())
+                .ok()
+                .is_none_or(|len| len > limit)
         {
             return false;
         }
-        let mut reader = Verifying::new(file, hash);
-        if std::io::copy(&mut reader, &mut std::io::sink()).is_err() {
+        let max_read = u64::try_from(limit).unwrap_or(u64::MAX).saturating_add(1);
+        let mut reader = Verifying::new(file.take(max_read), hash);
+        let Ok(copied) = std::io::copy(&mut reader, &mut std::io::sink()) else {
+            return false;
+        };
+        if usize::try_from(copied).ok().is_none_or(|len| len > limit) {
             return false;
         }
         self.remember_intact(path.to_path_buf(), FileSig::of(&meta));
         true
+    }
+
+    fn open_regular(&self, hash: &str) -> Result<Option<(std::fs::File, u64)>, ContentError> {
+        for root in std::iter::once(&self.root).chain(&self.also_read) {
+            let Some(path) = Self::path_in(root, hash) else {
+                continue;
+            };
+            // Check `is_file()` before opening so a waiting FIFO writer is never
+            // disturbed with `BrokenPipe`; keep the nonblocking open and fd check
+            // below to defend against concurrent replacements.
+            if !path.is_file() {
+                continue;
+            }
+            match open_nonblocking_file(&path) {
+                Ok(file) => {
+                    let meta = file.metadata()?;
+                    if !meta.is_file() {
+                        continue;
+                    }
+                    return Ok(Some((file, meta.len())));
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) => {}
+                Err(error) => {
+                    if std::fs::metadata(&path).is_ok_and(|meta| meta.is_file()) {
+                        return Err(error.into());
+                    }
+                }
+            }
+        }
+        Ok(None)
     }
 
     fn remember_intact(&self, path: PathBuf, sig: FileSig) {
@@ -1128,15 +1181,10 @@ impl ContentBackend for DirBackend {
         {
             return Ok(Some(Box::new(Verifying::new(reader, hash))));
         }
-        let Some(path) = self.existing(hash) else {
+        let Some((file, len)) = self.open_regular(hash)? else {
             return Ok(None);
         };
-        let file = match std::fs::File::open(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        let declared = usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX);
+        let declared = usize::try_from(len).unwrap_or(usize::MAX);
         // Never stream an arbitrarily large file merely because a peer named its address.
         if declared > self.limits.max_item_bytes {
             return Ok(None);
@@ -1157,13 +1205,8 @@ impl ContentBackend for DirBackend {
         {
             return Ok(Some(Box::new(reader)));
         }
-        let Some(path) = self.existing(hash) else {
+        let Some((mut file, _)) = self.open_regular(hash)? else {
             return Ok(None);
-        };
-        let mut file = match std::fs::File::open(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
         };
         file.seek(SeekFrom::Start(offset))?;
         Ok(Some(Box::new(file)))

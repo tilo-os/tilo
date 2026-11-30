@@ -80,6 +80,78 @@ pub fn is_declaration(source: &str) -> bool {
     .any(|lead| first.starts_with(lead))
 }
 
+fn wrap_definition(source: &str) -> (String, bool) {
+    let bare = !is_declaration(source);
+    let definition = if bare {
+        format!("{BARE_OPEN}{source}\n}}")
+    } else {
+        source.to_owned()
+    };
+    (definition, bare)
+}
+
+/// Parse a written view and verify its structure (`E116`/`E117`) and UI syntax (`E096`/`E098`)
+/// without resolving external app schemas.
+pub fn check_view_ui(source: &str) -> Result<(), Vec<Diagnostic>> {
+    let (definition, bare) = wrap_definition(source);
+    let package = PackageSource::new([(DEFINITION.to_owned(), definition.clone())]);
+    let files =
+        crate::package::parse_package_files(&package).map_err(|diags| relocate(diags, bare))?;
+    let mut diags = Vec::new();
+    let mut views = Vec::new();
+    for file in &files {
+        if let Some(header) = &file.header {
+            diags.push(Diagnostic::new(
+                "E116",
+                header.span,
+                "a written view holds one `view` and the functions it calls; types, roots and \
+                 actions belong to apps",
+            ));
+        }
+        for item in &file.items {
+            match item {
+                crate::ast::Item::View(view) => views.push(view),
+                crate::ast::Item::Fn(_) => {}
+                crate::ast::Item::Use(decl) => diags.push(Diagnostic::new(
+                    "E116",
+                    decl.span,
+                    "a written view names no app with `use`: every installed app is in scope by \
+                     its name already (`mail`, `tasks`)",
+                )),
+                other => diags.push(Diagnostic::new(
+                    "E116",
+                    other.span(),
+                    "a written view holds one `view` and the functions it calls; types, roots and \
+                     actions belong to apps",
+                )),
+            }
+        }
+    }
+    if views.len() != 1 {
+        let span = views.get(1).map_or(Span::new(0, 0), |v| v.name.span);
+        diags.push(Diagnostic::new(
+            "E117",
+            span,
+            format!(
+                "a written view is one `view`, such as `view inbox() {{ ... }}`; this has {}",
+                views.len()
+            ),
+        ));
+    } else if diags.is_empty()
+        && let Some(view) = views.first()
+    {
+        crate::checker::Checker::check_ui_syntax(&view.body, &mut diags);
+    }
+    if !diags.is_empty() {
+        for d in &mut diags {
+            d.file = Some(DEFINITION.to_owned());
+            d.locate(&definition);
+        }
+        return Err(relocate(diags, bare));
+    }
+    Ok(())
+}
+
 /// Compile the written view `source` by `author` against the packages `visible` (every installed app). Its
 /// writer is part of its package's identity: the same text two people wrote is two packages, each bounded
 /// by its own writer.
@@ -88,12 +160,7 @@ pub fn compile_view_definition(
     author: &str,
     visible: &[PackageMeta],
 ) -> Result<CompiledView, Vec<Diagnostic>> {
-    let bare = !is_declaration(source);
-    let definition = if bare {
-        format!("{BARE_OPEN}{source}\n}}")
-    } else {
-        source.to_owned()
-    };
+    let (definition, bare) = wrap_definition(source);
     let mut fingerprint = format!("{author}\0{definition}");
     // The standard library is in every package's scope as `std` already: a runtime that loaded
     // it as a package lists it among the others.
@@ -164,7 +231,7 @@ pub fn compile_view_definition(
             crate::ast::Item::Fn(_) => {}
             other => diags.push(Diagnostic::new(
                 "E116",
-                item_span(other),
+                other.span(),
                 "a written view holds one `view` and the functions it calls; every installed \
                  app is already in scope by its name (`mail`, `tasks`), and types and actions \
                  belong to apps",
@@ -226,25 +293,6 @@ pub fn compile_view_definition(
         wasm: compiled.wasm,
         meta: compiled.meta,
     })
-}
-
-fn item_span(item: &crate::ast::Item) -> Span {
-    use crate::ast::Item;
-    match item {
-        Item::Use(u) => u.span,
-        Item::Type(t) => t.span,
-        Item::Alias(a) => a.span,
-        Item::Enum(e) => e.span,
-        Item::Root(r) => r.span,
-        Item::DefaultView(d) | Item::RowView(d) | Item::PlaceView(d) => d.span,
-        Item::Views(d) => d.span,
-        Item::Scenario(s) => s.span,
-        Item::Op(o) => o.span,
-        Item::Trigger(t) => t.span,
-        Item::Action(a) => a.span,
-        Item::View(v) => v.span,
-        Item::Fn(f) => f.span,
-    }
 }
 
 /// Diagnostics as the person reads them: in the definition they wrote (no file), and for a bare body

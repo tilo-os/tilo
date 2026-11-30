@@ -240,16 +240,45 @@ fn number_attr(view: &BlockView, key: &str) -> Option<f32> {
     }
 }
 
+struct CharByteIndex(Option<Vec<usize>>, usize);
+
+impl CharByteIndex {
+    fn new(text: &str) -> Self {
+        Self(
+            (!text.is_ascii()).then(|| text.char_indices().map(|(b, _)| b).collect()),
+            text.len(),
+        )
+    }
+
+    fn byte_of_char(&self, c: usize) -> usize {
+        self.0
+            .as_ref()
+            .map_or_else(|| c.min(self.1), |o| o.get(c).copied().unwrap_or(self.1))
+    }
+
+    fn char_of_byte(&self, b: usize) -> usize {
+        self.0
+            .as_ref()
+            .map_or_else(|| b.min(self.1), |o| o.partition_point(|&x| x < b))
+    }
+}
+
 pub fn content_of(view: &BlockView) -> BlockContent {
     let text = view.text.clone();
+    let author_ranges = tilo_doc::document::author_runs(&view.marks);
+    let ci = (view.marks.len() > 1 || author_ranges.len() > 1).then(|| CharByteIndex::new(&text));
+    let byte_at = |c: usize| {
+        ci.as_ref()
+            .map_or_else(|| byte_of_char(&text, c), |i| i.byte_of_char(c))
+    };
     let mut marks: Vec<MarkSpan> = view
         .marks
         .iter()
         .filter(|span| span.start < span.end)
         .filter_map(|span| {
             let mark = editor_mark(&span.name, &span.value)?;
-            let start = byte_of_char(&text, span.start);
-            let end = byte_of_char(&text, span.end);
+            let start = byte_at(span.start);
+            let end = byte_at(span.end);
             (start < end).then(|| MarkSpan::new(start..end, mark))
         })
         .collect();
@@ -263,9 +292,9 @@ pub fn content_of(view: &BlockView) -> BlockContent {
     let code_group = matches!(kind, BlockKind::CodeBlock { .. })
         .then(|| str_attr(view, "code_group").map(str::to_owned))
         .flatten();
-    let authors = tilo_doc::document::author_runs(&view.marks)
+    let authors = author_ranges
         .into_iter()
-        .map(|(start, end, author)| (byte_of_char(&text, start)..byte_of_char(&text, end), author))
+        .map(|(start, end, author)| (byte_at(start)..byte_at(end), author))
         .filter(|(range, _)| range.start < range.end)
         .collect();
     let paragraph = ParagraphStyle {
@@ -466,13 +495,18 @@ pub fn view_of_content(content: &BlockContent) -> BlockView {
     if let Some(style) = &content.paragraph.style {
         attrs.insert("style".to_owned(), tilo_doc::AttrVal::Str(style.clone()));
     }
+    let ci = (content.marks.len() > 1).then(|| CharByteIndex::new(&content.text));
+    let char_at = |b: usize| {
+        ci.as_ref()
+            .map_or_else(|| char_of_byte(&content.text, b), |i| i.char_of_byte(b))
+    };
     let marks = content
         .marks
         .iter()
         .filter_map(|span| {
             let (name, value) = stored_mark(&span.mark)?;
-            let start = char_of_byte(&content.text, span.range.start);
-            let end = char_of_byte(&content.text, span.range.end);
+            let start = char_at(span.range.start);
+            let end = char_at(span.range.end);
             (start < end).then(|| tilo_doc::document::MarkSpan {
                 start,
                 end,
@@ -621,6 +655,33 @@ pub fn paragraph_place(index: usize) -> String {
     format!("p{index}")
 }
 
+fn same_block_content(a: &BlockContent, b: &BlockContent) -> bool {
+    a.kind == b.kind
+        && a.text == b.text
+        && a.marks == b.marks
+        && a.paragraph == b.paragraph
+        && a.nesting == b.nesting
+        && a.code_group == b.code_group
+        && a.authors == b.authors
+}
+
+fn content_hash(c: &BlockContent) -> u64 {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (
+        std::mem::discriminant(&c.kind),
+        &c.text,
+        c.marks.len(),
+        c.paragraph.align.as_ref().map(std::mem::discriminant),
+        &c.paragraph.style,
+        c.nesting,
+        &c.code_group,
+        &c.authors,
+    )
+        .hash(&mut h);
+    h.finish()
+}
+
 /// `rich` with the paragraphs `blocks` are: everything an editor's document writes back
 /// ([`blocks_as_written`]'s inverse).
 #[must_use]
@@ -628,6 +689,7 @@ pub fn rich_of_blocks(
     blocks: &[BlockContent],
     rich: &tilo_ui_graph::rich::RichText,
 ) -> tilo_ui_graph::rich::RichText {
+    use std::collections::{HashMap, HashSet, VecDeque};
     // The kinds an editor block is written back as ([`view_of_content`]): a block of any other
     // kind — the file's own XML the editor models nothing of, kept verbatim — reads here as a
     // paragraph, so an empty paragraph reads as it and only the place it was given tells the two
@@ -639,26 +701,57 @@ pub fn rich_of_blocks(
         )
     };
     let place = |id: &str| id.strip_prefix('p').and_then(|n| n.parse::<usize>().ok());
-    // Each of `rich`'s blocks until an editor block reads as it does: an editor's block ids
-    // stand for its widget, not for a paragraph of the document, so what a block holds now is
-    // the only name the two share — and a block the editor models nothing of is its own by the
-    // place it was given, which a paragraph the person made since does not have.
+    let wanted: HashSet<&str> = blocks.iter().map(|b| b.text.as_str()).collect();
     let mut taken = vec![false; rich.blocks.len()];
-    let mut written = Vec::with_capacity(blocks.len());
+    let (mut next_orig, mut written) = (0_usize, Vec::with_capacity(blocks.len()));
+    let mut pending: HashMap<u64, VecDeque<(usize, BlockContent)>> = HashMap::new();
     for content in blocks {
-        let kept = (0..rich.blocks.len())
-            .find(|index| {
-                let block = &rich.blocks[*index];
-                !taken[*index]
-                    && block.text == content.text
-                    && (modelled(&block.kind) || place(&content.id) == Some(*index))
-                    && content_of(&view_of(block, content.id.clone())) == *content
-            })
-            .map(|index| {
-                taken[index] = true;
-                rich.blocks[index].clone()
-            });
-        written.push(kept.unwrap_or_else(|| block_of_view(&view_of_content(content))));
+        let unmodelled_match = place(&content.id).filter(|&idx| {
+            !taken.get(idx).copied().unwrap_or(true)
+                && rich.blocks.get(idx).is_some_and(|block| {
+                    !modelled(&block.kind)
+                        && block.text == content.text
+                        && same_block_content(&content_of(&view_of(block, String::new())), content)
+                })
+        });
+        let limit = unmodelled_match.unwrap_or(rich.blocks.len());
+        let mut matched = pending.get_mut(&content_hash(content)).and_then(|b| {
+            let pos = b
+                .iter()
+                .position(|(idx, c)| *idx < limit && same_block_content(c, content))?;
+            b.remove(pos).map(|(idx, _)| idx)
+        });
+        while matched.is_none() && next_orig < limit {
+            let idx = next_orig;
+            next_orig += 1;
+            let Some(orig) = rich.blocks.get(idx) else {
+                break;
+            };
+            if !modelled(&orig.kind) || !wanted.contains(orig.text.as_str()) {
+                continue;
+            }
+            let orig_c = content_of(&view_of(orig, String::new()));
+            if same_block_content(&orig_c, content) {
+                matched = Some(idx);
+            } else {
+                pending
+                    .entry(content_hash(&orig_c))
+                    .or_default()
+                    .push_back((idx, orig_c));
+            }
+        }
+        let chosen = matched.or_else(|| {
+            let idx = unmodelled_match?;
+            if let Some(slot) = taken.get_mut(idx) {
+                *slot = true;
+            }
+            Some(idx)
+        });
+        let block = chosen
+            .and_then(|i| rich.blocks.get(i))
+            .cloned()
+            .unwrap_or_else(|| block_of_view(&view_of_content(content)));
+        written.push(block);
     }
     tilo_ui_graph::rich::RichText {
         blocks: written,
@@ -848,24 +941,72 @@ pub fn changes_in(
 /// Rewrite each run of `view` that `label` reads otherwise (given the mark's name, its value
 /// and the run), shifting the marks after it.
 fn relabel(view: &mut BlockView, label: impl Fn(&str, &str, &str) -> Option<String>) {
+    if view.marks.is_empty() {
+        return;
+    }
+    let ci = CharByteIndex::new(&view.text);
+    let char_len = ci.0.as_ref().map_or(ci.1, Vec::len);
     let mut references: Vec<(usize, usize, String)> = view
         .marks
         .iter()
         .filter(|mark| mark.start < mark.end)
         .filter_map(|mark| match &mark.value {
             MarkValue::Str(value) => {
-                let run: String = view
+                let s = view
                     .text
-                    .chars()
-                    .skip(mark.start)
-                    .take(mark.end.saturating_sub(mark.start))
-                    .collect();
-                label(&mark.name, value, &run).map(|label| (mark.start, mark.end, label))
+                    .get(ci.byte_of_char(mark.start)..ci.byte_of_char(mark.end))
+                    .unwrap_or("");
+                label(&mark.name, value, s).map(|lbl| (mark.start, mark.end, lbl))
             }
             MarkValue::Bool(_) | MarkValue::Int(_) => None,
         })
         .collect();
+    if references.is_empty() {
+        return;
+    }
     references.sort_by_key(|(start, _, _)| std::cmp::Reverse(*start));
+    let mut prev_end = 0_usize;
+    let disjoint = references.iter().rev().all(|&(s, e, _)| {
+        let ok = s < e && s >= prev_end && e <= char_len;
+        prev_end = e;
+        ok
+    });
+    if disjoint {
+        let mut out_text = String::with_capacity(view.text.len());
+        let (mut edits, mut old_cur, mut new_cur) = (Vec::with_capacity(references.len()), 0, 0);
+        for &(start, end, ref lbl) in references.iter().rev() {
+            let new_len = lbl.chars().count();
+            new_cur += start - old_cur;
+            let pre = view
+                .text
+                .get(ci.byte_of_char(old_cur)..ci.byte_of_char(start))
+                .unwrap_or("");
+            out_text.push_str(pre);
+            out_text.push_str(lbl);
+            edits.push((start, end, new_cur, new_len));
+            (new_cur, old_cur) = (new_cur + new_len, end);
+        }
+        out_text.push_str(view.text.get(ci.byte_of_char(old_cur)..).unwrap_or(""));
+        let map_pos = |p: usize| {
+            let e = edits
+                .partition_point(|e| e.0 <= p)
+                .checked_sub(1)
+                .and_then(|i| edits.get(i));
+            match e {
+                None => p,
+                Some(&(s, e, ns, nl)) => ns + if p < e { nl.min(p - s) } else { nl + (p - e) },
+            }
+        };
+        view.text = out_text;
+        for m in &mut view.marks {
+            let exact = edits
+                .get(edits.partition_point(|e| e.0 < m.start))
+                .filter(|e| e.0 == m.start && e.1 == m.end);
+            (m.start, m.end) =
+                exact.map_or_else(|| (map_pos(m.start), map_pos(m.end)), |e| (e.2, e.2 + e.3));
+        }
+        return;
+    }
     for (start, end, label) in references {
         let chars: Vec<char> = view.text.chars().collect();
         if end > chars.len() {

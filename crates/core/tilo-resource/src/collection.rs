@@ -52,6 +52,12 @@ impl Id {
     }
 }
 
+impl std::borrow::Borrow<str> for Id {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
 impl fmt::Display for Id {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
@@ -165,11 +171,49 @@ pub struct Collection<T> {
     copier: Copier<T>,
     /// Stored items that did not read, and why: left out of the items,
     /// kept in the document for their repair ([`Self::quarantined`]).
-    quarantine: Vec<Quarantined>,
+    quarantine: Quarantine,
     /// A quarantined item was repaired or discarded since the collection
     /// was read: only a whole write stores that as a whole read and write
     /// would, keeping the stored order key or deleting what it never read.
     whole_write: bool,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Quarantine {
+    items: Vec<Quarantined>,
+    index: Option<HashMap<Id, usize>>,
+}
+
+impl Quarantine {
+    fn contains(&self, id: &str) -> bool {
+        self.index.as_ref().is_some_and(|i| i.contains_key(id))
+    }
+    #[inline(never)]
+    fn hold(&mut self, id: Id, reason: String) {
+        let index = self.index.get_or_insert_with(|| HashMap::with_capacity(4));
+        if let Some(held) = index.get(&id).and_then(|&p| self.items.get_mut(p)) {
+            held.reason = reason;
+            return;
+        }
+        index.insert(id.clone(), self.items.len());
+        self.items.push(Quarantined { id, reason });
+    }
+    #[inline(never)]
+    fn release(&mut self, id: &Id) -> bool {
+        let Some(pos) = self.index.as_mut().and_then(|i| i.remove(id)) else {
+            return false;
+        };
+        self.items.swap_remove(pos);
+        if let Some(moved) = self.items.get(pos)
+            && let Some(index) = self.index.as_mut()
+        {
+            index.insert(moved.id.clone(), pos);
+        }
+        if self.items.is_empty() {
+            self.index = None;
+        }
+        true
+    }
 }
 
 /// A stored item of a [`Collection`] that does not read as its type, left
@@ -273,6 +317,10 @@ impl fmt::Debug for Index {
 
 impl Index {
     fn get<T>(&self, items: &[Entry<T>], id: &Id) -> Option<usize> {
+        self.get_str(items, id.as_str())
+    }
+
+    fn get_str<T>(&self, items: &[Entry<T>], id: &str) -> Option<usize> {
         if let Some(index) = self.0.get() {
             return index.get(id).copied();
         }
@@ -289,7 +337,7 @@ impl Index {
         &self,
         count: usize,
         id_at: &dyn Fn(usize) -> Option<&'a Id>,
-        id: &Id,
+        id: &str,
     ) -> Option<usize> {
         let mut index = HashMap::with_capacity(count);
         for position in 0..count {
@@ -317,6 +365,16 @@ impl Index {
             // A clone still looks items up in it: build a new one when next
             // asked rather than copy this one now.
             None => self.reset(),
+        }
+    }
+
+    fn popped(&mut self, id: &Id) {
+        if let Some(index) = self.0.get_mut() {
+            if let Some(index) = Arc::get_mut(index) {
+                index.remove(id);
+            } else {
+                self.reset();
+            }
         }
     }
 }
@@ -376,7 +434,7 @@ impl<T> Default for Collection<T> {
             index: Index::default(),
             membership: Membership::EMPTY,
             copier: Copier::default(),
-            quarantine: Vec::new(),
+            quarantine: Quarantine::default(),
             whole_write: false,
         }
     }
@@ -468,7 +526,7 @@ impl<T> Collection<T> {
     /// id or removed ([`Quarantined`]).
     #[must_use]
     pub fn quarantined(&self) -> &[Quarantined] {
-        &self.quarantine
+        &self.quarantine.items
     }
 
     /// Forget the quarantined item `id`: the next write deletes it from the
@@ -513,17 +571,26 @@ impl<T> Collection<T> {
     /// is moved there.
     pub fn insert(&mut self, index: usize, id: Id, item: T) -> Id {
         self.repaired(&id);
-        self.remove(&id);
+        let existed = self.remove(&id).is_some();
         let index = index.min(self.items.len());
+        let at_end = index == self.items.len();
         self.items.insert(index, Entry::new(id.clone(), item));
-        self.index.reset();
+        if at_end && !existed {
+            self.index.appended(&id, index);
+        } else {
+            self.index.reset();
+        }
         self.moved();
         id
     }
 
     pub fn remove(&mut self, id: &Id) -> Option<T> {
         let index = self.position(id)?;
-        self.index.reset();
+        if index.saturating_add(1) == self.items.len() {
+            self.index.popped(id);
+        } else {
+            self.index.reset();
+        }
         self.moved();
         self.copier.take(self.items.remove(index).item)
     }
@@ -533,11 +600,17 @@ impl<T> Collection<T> {
         let Some(from) = self.position(id) else {
             return false;
         };
-        let mut entry = self.items.remove(from);
-        entry.key = None;
-        let index = index.min(self.items.len());
-        self.items.insert(index, entry);
-        self.index.reset();
+        let target = index.min(self.items.len().saturating_sub(1));
+        if from == target {
+            if let Some(entry) = self.items.get_mut(from) {
+                entry.key = None;
+            }
+        } else {
+            let mut entry = self.items.remove(from);
+            entry.key = None;
+            self.items.insert(target, entry);
+            self.index.reset();
+        }
         self.moved();
         true
     }
@@ -944,7 +1017,7 @@ pub(crate) fn edit_entries(
             let mut candidates = Vec::new();
             for stored in stored_entries(doc, &map) {
                 let Some(entry) = stored.entry else { continue };
-                if let Some((Value::Object(ObjType::Map), fields)) = doc.get(&entry, VALUE)? {
+                if let Some((Value::Object(ObjType::Map), fields)) = stored.value {
                     entries.push(entry);
                     candidates.push(crate::upsert::Candidate {
                         id: stored.id,
@@ -1016,18 +1089,66 @@ pub(crate) struct EntryWrites<'a> {
     pub(crate) order_only: bool,
 }
 
-/// [`Model::store_changed`] of a map of `{ k, v }` entries: the items `ids`
-/// over the `stored` ones (id and order key each) they replace; only new,
-/// moved and changed items are visited, and an item someone else touched
-/// (`dirty`) is written as `store` writes it.
-pub(crate) fn store_entries_changed(
+fn store_existing_entry(
     doc: &mut Doc,
-    slot: Slot<'_>,
-    ids: &[&Id],
-    stored: &[(&Id, Option<&str>)],
+    map: &ObjId,
+    (id, key, kept): (&Id, &str, bool),
+    (now, at): (usize, usize),
     dirty: &Delta,
     writes: &EntryWrites<'_>,
 ) -> Result<(), ModelError> {
+    if kept && (writes.same)(now, at) {
+        return Ok(());
+    }
+    if writes.order_only {
+        if !kept {
+            Slot::Key(map, id.as_str()).put_scalar(doc, ScalarValue::Str(key.into()))?;
+        }
+        return Ok(());
+    }
+    // The entry this item was read from is gone from the document (a
+    // change it raced deleted it): written whole, as a whole write
+    // would, never as the fields that changed in an entry made now.
+    let Some((Value::Object(ObjType::Map), entry)) = doc.get(map, id.as_str())? else {
+        (writes.created)(now, doc, map, id, key.to_owned(), false)?;
+        return Ok(());
+    };
+    if !kept {
+        Slot::Key(&entry, ORDER).put_scalar(doc, ScalarValue::Str(key.into()))?;
+    }
+    (writes.changed)(now, at, doc, &entry, dirty).located(id.as_str())
+}
+
+/// [`Model::store_changed`] of a map of `{ k, v }` entries: the items `now`
+/// over the `was_entries` they replace; only new, moved and changed items are
+/// visited, and an item someone else touched (`dirty`) is written whole.
+pub(crate) fn store_entries_changed(
+    doc: &mut Doc,
+    slot: Slot<'_>,
+    (now, was_entries): (&dyn Entries, &dyn Entries),
+    dirty: &Delta,
+    writes: &EntryWrites<'_>,
+) -> Result<(), ModelError> {
+    if now.membership() == was_entries.membership() && strictly_ordered_entries(was_entries) {
+        let map = slot.object(doc, ObjType::Map)?;
+        for at in 0..now.count() {
+            let (Some(id), Some(key)) = (now.id_at(at), was_entries.order_at(at)) else {
+                continue;
+            };
+            let touched = dirty.key(&map, id.as_str());
+            if touched == Touch::Written {
+                (writes.created)(at, doc, &map, id, key.to_owned(), writes.order_only)?;
+            } else {
+                let kept = touched == Touch::Untouched;
+                store_existing_entry(doc, &map, (id, key, kept), (at, at), dirty, writes)?;
+            }
+        }
+        return Ok(());
+    }
+    let ids: Vec<&Id> = (0..now.count()).filter_map(|at| now.id_at(at)).collect();
+    let stored: Vec<(&Id, Option<&str>)> = (0..was_entries.count())
+        .filter_map(|at| Some((was_entries.id_at(at)?, was_entries.order_at(at))))
+        .collect();
     let current: HashSet<&Id> = ids.iter().copied().collect();
     // What was read from a document knows each item's stored order key;
     // with one missing, or an id twice over, only the document can say.
@@ -1036,7 +1157,7 @@ pub(crate) fn store_entries_changed(
     }
     let map = slot.object(doc, ObjType::Map)?;
     // `stored` is in stored order, the order `store` deletes in.
-    for (id, _) in stored {
+    for (id, _) in &stored {
         if !current.contains(id) {
             doc.delete(&map, id.as_str())?;
         }
@@ -1059,32 +1180,7 @@ pub(crate) fn store_entries_changed(
             continue;
         };
         let kept = touched == Touch::Untouched && stored_key == key;
-        if kept && (writes.same)(now, at) {
-            continue;
-        }
-        // The entry this item was read from is gone from the document (a
-        // change it raced deleted it): written whole, as a whole write
-        // would, never as the fields that changed in an entry made now.
-        if !writes.order_only
-            && !matches!(
-                doc.get(&map, id.as_str())?,
-                Some((Value::Object(ObjType::Map), _))
-            )
-        {
-            (writes.created)(now, doc, &map, id, key, false)?;
-            continue;
-        }
-        if writes.order_only {
-            if !kept {
-                Slot::Key(&map, id.as_str()).put_scalar(doc, ScalarValue::Str(key.into()))?;
-            }
-            continue;
-        }
-        let entry = Slot::Key(&map, id.as_str()).object(doc, ObjType::Map)?;
-        if !kept {
-            Slot::Key(&entry, ORDER).put_scalar(doc, ScalarValue::Str(key.into()))?;
-        }
-        (writes.changed)(now, at, doc, &entry, dirty).located(id.as_str())?;
+        store_existing_entry(doc, &map, (id, &key, kept), (now, at), dirty, writes)?;
     }
     Ok(())
 }
@@ -1483,28 +1579,10 @@ fn permute(mut order: Vec<usize>, swap: &mut dyn FnMut(usize, usize)) {
 /// `whole_write` that only a whole write stores that; whether it was
 /// quarantined. Compiled once for every item type.
 #[inline(never)]
-fn forget_quarantined(quarantine: &mut Vec<Quarantined>, whole_write: &mut bool, id: &Id) -> bool {
-    let before = quarantine.len();
-    quarantine.retain(|held| &held.id != id);
-    let forgotten = quarantine.len() != before;
+fn forget_quarantined(quarantine: &mut Quarantine, whole_write: &mut bool, id: &Id) -> bool {
+    let forgotten = quarantine.release(id);
     *whole_write |= forgotten;
     forgotten
-}
-
-/// Hold the stored item `id` in `quarantine`, for `reason`. Compiled once
-/// for every item type.
-#[inline(never)]
-fn hold_quarantined(quarantine: &mut Vec<Quarantined>, id: Id, reason: String) {
-    match quarantine.iter_mut().find(|held| held.id == id) {
-        Some(held) => held.reason = reason,
-        None => quarantine.push(Quarantined { id, reason }),
-    }
-}
-
-/// Stop holding `id` in `quarantine`. Compiled once for every item type.
-#[inline(never)]
-fn release_quarantined(quarantine: &mut Vec<Quarantined>, id: &Id) {
-    quarantine.retain(|held| &held.id != id);
 }
 
 impl<T: Model> crate::items::ItemSource for Collection<T> {
@@ -1533,6 +1611,10 @@ impl<T: Model> crate::items::ItemSource for Collection<T> {
 pub trait ItemList {
     fn count(&self) -> usize;
     fn item(&self, at: usize) -> Option<(Id, &dyn Any)>;
+    /// Position of the first item whose id is `id`, if present.
+    fn position_of_str(&self, id: &str) -> Option<usize> {
+        (0..self.count()).find(|&at| self.item(at).is_some_and(|(held, _)| held.as_str() == id))
+    }
     /// Whether `id` is an item kept out of the list because it no longer
     /// reads ([`Collection::quarantined`]).
     fn quarantines(&self, id: &str) -> bool {
@@ -1555,8 +1637,12 @@ impl<T: 'static> ItemList for Collection<T> {
         Some((entry.id.clone(), &*entry.item as &dyn Any))
     }
 
+    fn position_of_str(&self, id: &str) -> Option<usize> {
+        self.index.get_str(&self.items, id)
+    }
+
     fn quarantines(&self, id: &str) -> bool {
-        self.quarantine.iter().any(|held| held.id.as_str() == id)
+        self.quarantine.contains(id)
     }
 }
 
@@ -1688,6 +1774,7 @@ fn filled_shared<T: 'static>(
 /// functions below reach into one with.
 pub(crate) trait Entries {
     fn count(&self) -> usize;
+    fn membership(&self) -> Membership;
     fn id_at(&self, at: usize) -> Option<&Id>;
     fn order_at(&self, at: usize) -> Option<&str>;
     fn item_at(&self, at: usize) -> Option<&dyn Any>;
@@ -1707,7 +1794,7 @@ pub(crate) trait Entries {
         order: Option<String>,
         fill: &mut dyn FnMut(&mut dyn Any) -> Result<(), ModelError>,
     ) -> Result<(), ModelError>;
-    fn remove_at(&mut self, at: usize);
+    fn remove_positions(&mut self, doomed: &[usize]);
     fn set_order(&mut self, at: usize, order: Option<String>);
     /// Sort the entries by their order keys; the ids may have moved.
     fn reorder(&mut self);
@@ -1740,6 +1827,10 @@ pub(crate) trait Entries {
 impl<T: 'static> Entries for Collection<T> {
     fn count(&self) -> usize {
         self.items.len()
+    }
+
+    fn membership(&self) -> Membership {
+        self.membership
     }
 
     fn id_at(&self, at: usize) -> Option<&Id> {
@@ -1775,12 +1866,14 @@ impl<T: 'static> Entries for Collection<T> {
         if replace {
             self.push_shared(id, item);
         } else {
+            let position = self.items.len();
+            self.index.appended(&id, position);
             self.items.push(Entry {
                 id,
                 key: order,
                 item,
             });
-            self.index.reset();
+            self.moved();
         }
         Ok(())
     }
@@ -1799,10 +1892,8 @@ impl<T: 'static> Entries for Collection<T> {
         Ok(())
     }
 
-    fn remove_at(&mut self, at: usize) {
-        if at < self.items.len() {
-            self.items.remove(at);
-        }
+    fn remove_positions(&mut self, doomed: &[usize]) {
+        crate::keyed::remove_positions(&mut self.items, doomed);
     }
 
     fn set_order(&mut self, at: usize, order: Option<String>) {
@@ -1823,15 +1914,15 @@ impl<T: 'static> Entries for Collection<T> {
     }
 
     fn is_quarantined(&self, id: &Id) -> bool {
-        self.quarantine.iter().any(|held| &held.id == id)
+        self.quarantine.contains(id.as_str())
     }
 
     fn quarantine(&mut self, id: Id, reason: String) {
-        hold_quarantined(&mut self.quarantine, id, reason);
+        self.quarantine.hold(id, reason);
     }
 
     fn release(&mut self, id: &Id) {
-        release_quarantined(&mut self.quarantine, id);
+        self.quarantine.release(id);
     }
 
     fn needs_whole_write(&self) -> bool {
@@ -1873,12 +1964,14 @@ impl<T: 'static> Entries for Collection<T> {
             entry.item = item;
             entry.key = Some(order);
         } else {
+            let position = self.items.len();
+            self.index.appended(&id, position);
             self.items.push(Entry {
                 id,
                 key: Some(order),
                 item,
             });
-            self.index.reset();
+            self.moved();
         }
         true
     }
@@ -2034,23 +2127,25 @@ fn quarantines(error: &ModelError) -> bool {
 /// winning entry's first, then those of the entries (and values) that
 /// replicas made concurrently and the document keeps in conflict beside it.
 fn conflicting_values(doc: &Doc, (map, key): (&ObjId, &str)) -> Vec<ObjId> {
-    fn maps(doc: &Doc, obj: &ObjId, key: &str, out: &mut Vec<ObjId>) {
+    fn maps(doc: &Doc, obj: &ObjId, key: &str, seen: &mut HashSet<ObjId>, out: &mut Vec<ObjId>) {
         if let Ok(Some((Value::Object(ObjType::Map), winner))) = doc.get(obj, key)
-            && !out.contains(&winner)
+            && seen.insert(winner.clone())
         {
             out.push(winner);
         }
         for (value, id) in doc.get_all(obj, key).unwrap_or_default() {
-            if matches!(value, Value::Object(ObjType::Map)) && !out.contains(&id) {
+            if matches!(value, Value::Object(ObjType::Map)) && seen.insert(id.clone()) {
                 out.push(id);
             }
         }
     }
+    let mut entry_seen = HashSet::new();
     let mut entries = Vec::new();
-    maps(doc, map, key, &mut entries);
+    maps(doc, map, key, &mut entry_seen, &mut entries);
+    let mut value_seen = HashSet::new();
     let mut values = Vec::new();
     for entry in &entries {
-        maps(doc, entry, VALUE, &mut values);
+        maps(doc, entry, VALUE, &mut value_seen, &mut values);
     }
     values
 }
@@ -2207,10 +2302,11 @@ pub static COLLECTION_OPS: ModelOps = ModelOps {
     store: |table, value, doc, slot| {
         let desc = listed(table)?;
         let entries = (desc.entries)(value).ok_or_else(crate::table::mismatch)?;
-        let mut held: Vec<(&Id, TableItem<'_>)> = Vec::with_capacity(entries.count());
+        let mut held: Vec<(usize, &Id, TableItem<'_>)> = Vec::with_capacity(entries.count());
         for at in 0..entries.count() {
             if let (Some(id), Some(item)) = (entries.id_at(at), entries.item_at(at)) {
                 held.push((
+                    at,
                     id,
                     TableItem {
                         table: desc.item,
@@ -2220,12 +2316,12 @@ pub static COLLECTION_OPS: ModelOps = ModelOps {
             }
         }
         let mut items: Vec<(&Id, &dyn Stores)> = Vec::with_capacity(held.len());
-        for (id, item) in &held {
+        for (_, id, item) in &held {
             items.push((*id, item as &dyn Stores));
         }
-        let shared = |at: usize, doc: &Doc, entry: &ObjId| {
-            let at = entries.find(held.get(at)?.0)?;
-            shared_item(desc.item, entries, at, (doc, entry))
+        let shared = |index: usize, doc: &Doc, entry: &ObjId| {
+            let (at, _, _) = held.get(index)?;
+            shared_item(desc.item, entries, *at, (doc, entry))
         };
         store_in_order(doc, slot, &items, (order_only(desc.item), &shared), &|id| {
             entries.is_quarantined(id)
@@ -2264,24 +2360,11 @@ pub static COLLECTION_OPS: ModelOps = ModelOps {
         if now.needs_whole_write() {
             return (COLLECTION_OPS.store)(table, value, doc, slot);
         }
-        let mut ids: Vec<&Id> = Vec::with_capacity(now.count());
-        for at in 0..now.count() {
-            if let Some(id) = now.id_at(at) {
-                ids.push(id);
-            }
-        }
-        let mut stored: Vec<(&Id, Option<&str>)> = Vec::with_capacity(was.count());
-        for at in 0..was.count() {
-            if let Some(id) = was.id_at(at) {
-                stored.push((id, was.order_at(at)));
-            }
-        }
         let item = desc.item;
         store_entries_changed(
             doc,
             slot,
-            &ids,
-            &stored,
+            (now, was),
             dirty,
             &EntryWrites {
                 same: &|at_now, at_was| match (now.item_at(at_now), was.item_at(at_was)) {
@@ -2480,23 +2563,34 @@ fn diff_entries(
     path: &[Segment],
     out: &mut Vec<crate::Edit<()>>,
 ) {
+    let mut item_path = Vec::with_capacity(path.len().saturating_add(1));
+    item_path.extend_from_slice(path);
+    let same = was.membership() == now.membership();
     for at in 0..was.count() {
         let (Some(id), Some(before)) = (was.id_at(at), was.item_at(at)) else {
             continue;
         };
-        match now.find(id).and_then(|position| now.item_at(position)) {
+        let next = if same {
+            now.item_at(at)
+        } else {
+            now.find(id).and_then(|position| now.item_at(position))
+        };
+        match next {
             // One item, which both still share: no edit.
             Some(next) if one_item(before, next) => {}
             Some(next) => {
-                let mut path = path.to_vec();
-                path.push(Segment::Item(id.clone()));
-                (item.ops.diff)(item, before, next, &path, out);
+                item_path.push(Segment::Item(id.clone()));
+                (item.ops.diff)(item, before, next, &item_path, out);
+                item_path.pop();
             }
             None => out.push(crate::Edit::new(
                 path.to_vec(),
                 EditOp::RemoveItem { id: id.clone() },
             )),
         }
+    }
+    if same {
+        return;
     }
     for index in 0..now.count() {
         let (Some(id), Some(next)) = (now.id_at(index), now.item_at(index)) else {
@@ -2553,7 +2647,7 @@ fn refresh_entries(
     }
     let item = desc.item;
     let entries = (desc.entries_mut)(target).ok_or_else(crate::table::mismatch)?;
-    let mut reorder = false;
+    let (mut doomed, mut changed, mut reorder, mut err) = (Vec::new(), false, false, None);
     for key in touched.keys() {
         let item_id = Id(key.to_owned());
         let position = entries.find(&item_id);
@@ -2562,20 +2656,23 @@ fn refresh_entries(
             Ok(touched_now) => touched_now,
             Err(error) if quarantines(&error) => {
                 if let Some(position) = position {
-                    entries.remove_at(position);
-                    entries.changed();
+                    doomed.push(position);
+                    changed = true;
                 }
                 entries.quarantine(item_id, error.to_string());
                 continue;
             }
-            Err(error) => return Err(error),
+            Err(e) => {
+                err = Some(e);
+                break;
+            }
         };
         match touched_now {
             Touched::Gone => {
                 entries.release(&item_id);
                 if let Some(position) = position {
-                    entries.remove_at(position);
-                    entries.changed();
+                    doomed.push(position);
+                    changed = true;
                 }
             }
             // Something inside an item already read: its order key, its value.
@@ -2596,11 +2693,14 @@ fn refresh_entries(
                         Ok(()) => {}
                         // It no longer reads: out of the items, held for repair.
                         Err(error) if quarantines(&error) => {
-                            entries.remove_at(position);
-                            entries.changed();
+                            doomed.push(position);
+                            changed = true;
                             entries.quarantine(item_id, error.to_string());
                         }
-                        Err(error) => return Err(error),
+                        Err(e) => {
+                            err = Some(e);
+                            break;
+                        }
                     }
                 }
             }
@@ -2609,15 +2709,18 @@ fn refresh_entries(
                 if let Some(position) = position {
                     entries.set_order(position, Some(order));
                 } else {
-                    entries.push_filled(
+                    if let Err(e) = entries.push_filled(
                         (item_id, Some(order), false),
                         &mut |into: &mut dyn Any| {
                             crate::table::load_slot(item, doc, None, into)
                                 .located(VALUE)
                                 .located(key)
                         },
-                    )?;
-                    entries.changed();
+                    ) {
+                        err = Some(e);
+                        break;
+                    }
+                    changed = true;
                 }
                 reorder = true;
             }
@@ -2629,13 +2732,17 @@ fn refresh_entries(
                 });
                 if shared {
                     entries.release(&item_id);
-                    if position.is_none() {
-                        entries.changed();
-                    }
+                    changed |= position.is_none();
                     reorder = true;
                     continue;
                 }
-                let slot = crate::model::get_slot(doc, &entry, VALUE).located(key)?;
+                let slot = match crate::model::get_slot(doc, &entry, VALUE).located(key) {
+                    Ok(slot) => slot,
+                    Err(e) => {
+                        err = Some(e);
+                        break;
+                    }
+                };
                 let mut merged = false;
                 let mut fill = |into: &mut dyn Any| -> Result<(), ModelError> {
                     let slot = slot.as_ref().map(|(v, i)| (v, i));
@@ -2654,7 +2761,7 @@ fn refresh_entries(
                         let at = if position.is_some() {
                             position
                         } else {
-                            entries.changed();
+                            changed = true;
                             entries.count().checked_sub(1)
                         };
                         if merged && let Some(at) = at {
@@ -2664,22 +2771,31 @@ fn refresh_entries(
                     // It does not read: out of the items, held for repair.
                     Err(error) if quarantines(&error) => {
                         if let Some(position) = position {
-                            entries.remove_at(position);
-                            entries.changed();
+                            doomed.push(position);
+                            changed = true;
                         }
                         entries.quarantine(item_id, error.to_string());
                     }
-                    Err(error) => return Err(error),
+                    Err(e) => {
+                        err = Some(e);
+                        break;
+                    }
                 }
                 reorder = true;
             }
         }
     }
-    // A moved order key or a new entry: sorting may move items.
-    if reorder {
-        entries.reorder();
+    if !doomed.is_empty() {
+        doomed.compact_sort();
+        doomed.dedup();
+        entries.remove_positions(&doomed);
     }
-    Ok(())
+    if reorder && err.is_none() {
+        entries.reorder();
+    } else if changed || !doomed.is_empty() {
+        entries.changed();
+    }
+    err.map_or(Ok(()), Err)
 }
 
 #[cfg(test)]

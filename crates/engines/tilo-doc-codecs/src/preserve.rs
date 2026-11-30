@@ -69,6 +69,48 @@ pub struct RunContent<'a> {
     pub text: std::borrow::Cow<'a, str>,
 }
 
+fn strip_placeholders(t: &str) -> std::borrow::Cow<'_, str> {
+    if t.contains(FIELD_PLACEHOLDER) {
+        std::borrow::Cow::Owned(t.chars().filter(|c| *c != FIELD_PLACEHOLDER).collect())
+    } else {
+        std::borrow::Cow::Borrowed(t)
+    }
+}
+
+/// Streaming companion using active marks in `O(log M)` with per-sweep cached XML visible-text
+/// derivation so repeated segments under one preserved element parse its XML at most once.
+#[must_use]
+pub fn segment_content_active<'a>(
+    text: &'a str,
+    active: &tilo_doc::export::ActiveMarks<'a>,
+    own_mark: &str,
+) -> RunContent<'a> {
+    if let Some((mark_idx, mark)) = active.first_indexed(own_mark)
+        && let Some(xml) = mark.value.as_str()
+    {
+        let covered = active.cached_str(mark_idx, own_mark == MARK_ODT_XML, || {
+            covered_text(xml, own_mark)
+        });
+        if let Some(rest) = text.strip_prefix(&*covered) {
+            return RunContent {
+                kept: Some(xml),
+                text: strip_placeholders(rest),
+            };
+        }
+    }
+    let kept_elsewhere = tilo_doc::schema::KEPT_INLINE_MARKS
+        .iter()
+        .any(|name| active.has(name));
+    RunContent {
+        kept: None,
+        text: if kept_elsewhere {
+            strip_placeholders(text)
+        } else {
+            std::borrow::Cow::Borrowed(text)
+        },
+    }
+}
+
 /// See [`RunContent`]; `own_mark` is the exporter's own format's mark.
 #[must_use]
 pub fn run_content<'a>(
@@ -76,14 +118,6 @@ pub fn run_content<'a>(
     marks: &[&'a tilo_doc::document::MarkSpan],
     own_mark: &str,
 ) -> RunContent<'a> {
-    use std::borrow::Cow;
-    let strip = |t: &'a str| -> Cow<'a, str> {
-        if t.contains(FIELD_PLACEHOLDER) {
-            Cow::Owned(t.chars().filter(|c| *c != FIELD_PLACEHOLDER).collect())
-        } else {
-            Cow::Borrowed(t)
-        }
-    };
     if let Some(xml) = marks
         .iter()
         .find(|m| m.name == own_mark)
@@ -93,7 +127,7 @@ pub fn run_content<'a>(
         if let Some(rest) = text.strip_prefix(covered.as_str()) {
             return RunContent {
                 kept: Some(xml),
-                text: strip(rest),
+                text: strip_placeholders(rest),
             };
         }
     }
@@ -103,9 +137,9 @@ pub fn run_content<'a>(
     RunContent {
         kept: None,
         text: if kept_elsewhere {
-            strip(text)
+            strip_placeholders(text)
         } else {
-            Cow::Borrowed(text)
+            std::borrow::Cow::Borrowed(text)
         },
     }
 }

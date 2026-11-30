@@ -1330,6 +1330,9 @@ fn read_fields_over(
         crate::model::fill_slots(doc, first, &keys, &mut slots);
     }
     for obj in objs {
+        if slots.iter().all(Option::is_some) {
+            break;
+        }
         let mut found = vec![None; keys.len()];
         crate::model::fill_slots(doc, obj, &keys, &mut found);
         for (slot, found) in slots.iter_mut().zip(found) {
@@ -2054,10 +2057,10 @@ pub fn resource_items(
         };
         let mut found = Vec::with_capacity(list.count());
         for at in 0..list.count() {
-            let Some((id, _)) = list.item(at) else {
+            let Some((id, item)) = list.item(at) else {
                 continue;
             };
-            let label = (items.label_of_item)(inner, &id).unwrap_or_else(|| id.as_str().to_owned());
+            let label = crate::collection::label_of(items.item_table, &id, item);
             found.push((id, label));
         }
         out.push((field.name, found));
@@ -2165,13 +2168,10 @@ pub fn item_named_as(
         return Err(crate::Refusal::new(format!("this record keeps no {many}")));
     };
     // Its id first, then the item part of any address it is published under:
-    // neither reads a label, so the common case — a caller that kept the id
-    // — costs a scan of the ids alone.
+    // neither reads a label, using the collection's indexed lookup directly.
     let by_id = |candidate: &str| {
-        (0..list.count()).find_map(|at| {
-            let (id, _) = list.item(at)?;
-            (id.as_str() == candidate).then_some(id)
-        })
+        list.position_of_str(candidate)
+            .map(|_| crate::Id::from_raw(candidate))
     };
     if let Some(id) = by_id(asked) {
         return Ok(id);
@@ -2182,24 +2182,33 @@ pub fn item_named_as(
         }
     }
     // Then the name the collection publishes it under, which is what a
-    // person types.
-    let named: Vec<(crate::Id, String)> = (0..list.count())
-        .filter_map(|at| {
-            let (id, item) = list.item(at)?;
-            let label = crate::collection::label_of(items.item_table, &id, item);
-            label.eq_ignore_ascii_case(asked).then_some((id, label))
-        })
-        .collect();
-    match named.as_slice() {
-        [(id, _)] => return Ok(id.clone()),
-        [_, ..] => {
-            let ids: Vec<&str> = named.iter().map(|(id, _)| id.as_str()).collect();
-            return Err(crate::Refusal::new(format!(
-                "more than one {one} is named {asked}; name it by its id: {}",
-                ids.join(", ")
-            )));
+    // Then the name the collection publishes it under, capping displayed ambiguous ids.
+    let (mut match_count, mut shown_ids) = (0usize, Vec::new());
+    for at in 0..list.count() {
+        if let Some((id, item)) = list.item(at)
+            && crate::collection::label_of(items.item_table, &id, item).eq_ignore_ascii_case(asked)
+        {
+            match_count = match_count.saturating_add(1);
+            if shown_ids.len() < 12 {
+                shown_ids.push(id);
+            }
         }
-        [] => {}
+    }
+    if match_count == 1 {
+        if let Some(id) = shown_ids.into_iter().next() {
+            return Ok(id);
+        }
+    } else if match_count > 1 {
+        let ids: Vec<&str> = shown_ids.iter().map(crate::Id::as_str).collect();
+        let more = match_count.saturating_sub(ids.len());
+        let listed = if more > 0 {
+            format!("{} and {more} more", ids.join(", "))
+        } else {
+            ids.join(", ")
+        };
+        return Err(crate::Refusal::new(format!(
+            "more than one {one} is named {asked}; name it by its id: {listed}"
+        )));
     }
     if let Ok(number) = asked.parse::<usize>() {
         return number
@@ -2213,14 +2222,14 @@ pub fn item_named_as(
                 ))
             });
     }
-    let listed: Vec<String> = (0..list.count())
+    let total = list.count();
+    let shown: Vec<String> = (0..total.min(12))
         .filter_map(|at| {
             let (id, item) = list.item(at)?;
             Some(crate::collection::label_of(items.item_table, &id, item))
         })
         .collect();
-    let shown: Vec<&str> = listed.iter().map(String::as_str).take(12).collect();
-    let more = listed.len().saturating_sub(shown.len());
+    let more = total.saturating_sub(shown.len());
     let holds = if shown.is_empty() {
         "none yet".to_owned()
     } else if more > 0 {
@@ -2235,8 +2244,7 @@ pub fn item_named_as(
 
 /// Whether the collection field `name` holds the item `id`, counting one it
 /// keeps out because it no longer reads: the check an action makes before it
-/// resolves a reference, so one that already names the id costs a scan of the
-/// ids alone.
+/// resolves a reference, using the collection's indexed lookup.
 #[must_use]
 pub fn item_holds(record: &ResourceDesc, value: &dyn Any, name: &str, id: &str) -> bool {
     let Some((index, field)) = record
@@ -2253,11 +2261,8 @@ pub fn item_holds(record: &ResourceDesc, value: &dyn Any, name: &str, id: &str) 
     let Some(inner) = (record.field)(value, index) else {
         return false;
     };
-    (items.list)(inner).is_some_and(|list| {
-        list.quarantines(id)
-            || (0..list.count())
-                .any(|at| list.item(at).is_some_and(|(held, _)| held.as_str() == id))
-    })
+    (items.list)(inner)
+        .is_some_and(|list| list.quarantines(id) || list.position_of_str(id).is_some())
 }
 
 /// Whether `reference` is the id of an item of any of the record's
@@ -2271,12 +2276,7 @@ pub fn item_id_any(record: &ResourceDesc, value: &dyn Any, reference: &str) -> b
         .enumerate()
         .filter_map(|(index, field)| Some((field.items?, (record.field)(value, index)?)))
         .any(|(items, inner)| {
-            (items.list)(inner).is_some_and(|list| {
-                (0..list.count()).any(|at| {
-                    list.item(at)
-                        .is_some_and(|(id, _)| id.as_str() == reference)
-                })
-            })
+            (items.list)(inner).is_some_and(|list| list.position_of_str(reference).is_some())
         })
 }
 
@@ -2919,6 +2919,9 @@ pub static UNIT_OPS: ModelOps = ModelOps {
         )
     },
     diff: |table, before, after, path, out| {
+        if (UNIT_OPS.stores_as)(table, after, before) {
+            return;
+        }
         let value = (UNIT_OPS.to_json)(table, after);
         if (UNIT_OPS.to_json)(table, before) != value {
             out.push(Edit::new(path.to_vec(), EditOp::Set { value }));
@@ -3376,11 +3379,11 @@ pub static VEC_OPS: ModelOps = ModelOps {
             return Err(ModelError::shape("a list"));
         }
         let fresh = (list.fresh)(out).ok_or_else(mismatch)?;
-        for index in 0..automerge::ReadDoc::length(doc, id) {
-            let slot = crate::model::get_item(doc, id, index)?;
+        for item in automerge::ReadDoc::list_range(doc, id, ..) {
+            let (elem_id, elem_value) = (item.id(), item.value.into_value());
             fresh.push_filled(&mut |into| {
-                load_slot(list.item, doc, slot.as_ref().map(|(v, i)| (v, i)), into)
-                    .located(&index.to_string())
+                load_slot(list.item, doc, Some((&elem_value, &elem_id)), into)
+                    .located(&item.index.to_string())
             })?;
         }
         Ok(())
@@ -3450,6 +3453,9 @@ pub static VEC_OPS: ModelOps = ModelOps {
         )
     },
     diff: |table, before, after, path, out| {
+        if (VEC_OPS.stores_as)(table, after, before) {
+            return;
+        }
         let value = (VEC_OPS.to_json)(table, after);
         if (VEC_OPS.to_json)(table, before) != value {
             out.push(Edit::new(path.to_vec(), EditOp::Set { value }));
@@ -3796,10 +3802,20 @@ pub static MAP_OPS: ModelOps = ModelOps {
         for key in touched.keys() {
             match crate::model::get_slot(doc, id, key)? {
                 None => entries.remove_key(key),
-                Some((value, slot)) => match entries.value_mut(key) {
-                    Some(existing) => refresh_slot(map.item, existing, doc, id, key, delta)?,
+                Some((value, obj_id)) => match entries.value_mut(key) {
+                    Some(existing) => match touched.key(key) {
+                        Touch::Untouched => {}
+                        Touch::Written => {
+                            (map.item.ops.reload)(map.item, existing, doc, Some((&value, &obj_id)))
+                                .located(key)?;
+                        }
+                        Touch::Below => {
+                            (map.item.ops.refresh)(map.item, existing, doc, &value, &obj_id, delta)
+                                .located(key)?;
+                        }
+                    },
                     None => entries.insert_filled(key.to_owned(), &mut |into| {
-                        (map.item.ops.load)(map.item, doc, &value, &slot, into).located(key)
+                        (map.item.ops.load)(map.item, doc, &value, &obj_id, into).located(key)
                     })?,
                 },
             }
@@ -3862,6 +3878,7 @@ pub static MAP_OPS: ModelOps = ModelOps {
         };
         // An entry `before` holds: changed, or removed.
         let kept = |key: &str, before: &dyn Any, out: &mut Vec<Edit<()>>| match now.value(key) {
+            Some(next) if (map.item.ops.stores_as)(map.item, next, before) => {}
             Some(next) => (map.item.ops.diff)(map.item, before, next, &at(key), out),
             None => out.push(Edit::new(
                 path.to_vec(),

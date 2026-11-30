@@ -1443,13 +1443,19 @@ pub fn moved_splices<'a>(
         .map(|(_, &(was, now, id))| (was, now, id))
         .collect();
     let (mut removed, mut added) = with_spliced(gone, come, &moving);
-    let slots = settling(before, both, &removed, &added);
-    let placed = slots.len() == after
-        && both
-            .iter()
-            .enumerate()
-            .filter(|&(at, _)| !moved_one(at))
-            .all(|(_, &(_, now, id))| slots.iter().position(|held| *held == Some(id)) == Some(now));
+    let placed = settling(before, both, &removed, &added).is_some_and(|(len, items)| {
+        len == after
+            && (!kept.contains(&true) || {
+                let mut first_at = std::collections::HashMap::with_capacity(items.len());
+                for (at, id) in items {
+                    first_at.entry(id).or_insert(at);
+                }
+                both.iter()
+                    .enumerate()
+                    .filter(|&(at, _)| !moved_one(at))
+                    .all(|(_, &(_, now, id))| first_at.get(id).copied() == Some(now))
+            })
+    });
     if !placed {
         // The items do not keep an order that settles them: each of the ones both hold is
         // taken out and put back, in its place.
@@ -1526,30 +1532,94 @@ fn in_order(both: &[Stayed<'_>]) -> Vec<bool> {
     kept
 }
 
-/// Where the items of `both` stand once `gone` is taken out and `come` put in, `None` for every
-/// item the steps do not name: read over the items that stayed, it says which of them only
-/// shifted with the items around them and which came to stand among others.
+struct ClaimedRanges(Vec<(usize, usize)>, usize);
+
+impl ClaimedRanges {
+    fn claim(&mut self, rank: usize) -> Option<usize> {
+        if rank >= self.1 {
+            return None;
+        }
+        self.1 = self.1.saturating_sub(1);
+        if let Some(top) = self.0.last_mut()
+            && top.0 == rank
+        {
+            let idx = top.1;
+            let next = idx.saturating_add(1);
+            top.1 = next;
+            if let Some(prev) = self.0.len().checked_sub(2)
+                && self.0.get(prev).is_some_and(|b| b.0 == next)
+            {
+                let lo = self.0.pop().map_or(rank, |(l, _)| l);
+                if let Some(below) = self.0.last_mut() {
+                    below.0 = lo;
+                }
+            }
+            return Some(idx);
+        }
+        let next = rank.saturating_add(1);
+        match self.0.last_mut() {
+            Some(top) if top.0 == next => top.0 = rank,
+            _ => self.0.push((rank, next)),
+        }
+        Some(rank)
+    }
+}
+
 fn settling<'a>(
     len: usize,
     both: &[Stayed<'a>],
     gone: &[Place<'a>],
     come: &[Place<'a>],
-) -> Vec<Option<&'a str>> {
-    let mut slots: Vec<Option<&'a str>> = vec![None; len];
-    for &(was, _, id) in both {
-        if let Some(slot) = slots.get_mut(was) {
-            *slot = Some(id);
+) -> Option<(usize, Vec<(usize, &'a str)>)> {
+    let mut initial: Vec<(usize, usize, &'a str)> = both
+        .iter()
+        .enumerate()
+        .filter_map(|(o, &(was, _, id))| (was < len).then_some((was, o, id)))
+        .collect();
+    initial.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    initial.dedup_by_key(|x| x.0);
+    let mut removed = ClaimedRanges(Vec::with_capacity(gone.len()), len);
+    for &(at, _) in gone {
+        let _ = removed.claim(at);
+    }
+    let len_after_remove = removed.1;
+    removed.0.reverse();
+    let (mut surviving, mut idx, mut shift) = (Vec::with_capacity(initial.len()), 0usize, 0usize);
+    for (was, _, id) in initial {
+        while let Some(&(lo, hi)) = removed.0.get(idx)
+            && hi <= was
+        {
+            shift = shift.saturating_add(hi.saturating_sub(lo));
+            idx = idx.saturating_add(1);
+        }
+        if removed.0.get(idx).is_none_or(|&(lo, _)| lo > was) {
+            surviving.push((was.saturating_sub(shift), id));
         }
     }
-    for (at, _) in gone {
-        if *at < slots.len() {
-            slots.remove(*at);
+    let final_len = len_after_remove.checked_add(come.len())?;
+    if come.is_empty() {
+        return Some((final_len, surviving));
+    }
+    let mut inserted = ClaimedRanges(Vec::with_capacity(come.len()), final_len);
+    let mut items = Vec::with_capacity(surviving.len().saturating_add(come.len()));
+    for (offset, &(at, id)) in come.iter().enumerate().rev() {
+        if let Some(pos) = inserted.claim(at.min(len_after_remove.saturating_add(offset))) {
+            items.push((pos, id));
         }
     }
-    for (at, id) in come {
-        slots.insert((*at).min(slots.len()), Some(*id));
+    inserted.0.reverse();
+    let (mut idx, mut shift) = (0usize, 0usize);
+    for (pos, id) in surviving {
+        while let Some(&(lo, hi)) = inserted.0.get(idx)
+            && lo <= pos.saturating_add(shift)
+        {
+            shift = shift.saturating_add(hi.saturating_sub(lo));
+            idx = idx.saturating_add(1);
+        }
+        items.push((pos.saturating_add(shift), id));
     }
-    slots
+    items.sort_unstable_by_key(|&(pos, _)| pos);
+    Some((final_len, items))
 }
 
 /// How a collection's listing changed: the steps, in order, from the listing as the store held

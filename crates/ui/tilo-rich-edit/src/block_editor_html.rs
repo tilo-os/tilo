@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use super::{BlockContent, BlockKind, CalloutKind, MAX_LIST_INDENT};
-use ui::widget::marks::{Mark, MarkSpan, add_mark_to_range};
+use ui::widget::marks::{Mark, MarkSpan};
 
 const MAX_PASTED_BLOCKS: usize = 20_000;
 
@@ -216,36 +216,50 @@ fn mark_tags(mark: &Mark) -> Option<(String, &'static str)> {
     })
 }
 
-/// `text` with its marks as nested tags. Marks may overlap however they
-/// like, so the tags open and close at every boundary between runs of one
-/// set of marks: always well nested.
+/// `text` with its marks as nested tags, well nested at every run boundary.
 fn push_inline(out: &mut String, text: &str, marks: &[MarkSpan]) {
-    let mut cuts: Vec<usize> = vec![0, text.len()];
+    let len = text.len();
+    let (mut cuts, mut tagged, mut events) = (vec![0, len], Vec::new(), Vec::new());
     for span in marks {
-        cuts.push(span.range.start.min(text.len()));
-        cuts.push(span.range.end.min(text.len()));
+        let (s, e) = (span.range.start.min(len), span.range.end.min(len));
+        cuts.extend([s, e]);
+        if s < e
+            && let Some(tags) = mark_tags(&span.mark)
+        {
+            let id = tagged.len();
+            tagged.push(tags);
+            events.extend([(s, true, id), (e, false, id)]);
+        }
     }
     cuts.sort_unstable();
     cuts.dedup();
+    events.sort_unstable();
+    let (mut active, mut ei) = (std::collections::BTreeSet::new(), 0usize);
     for pair in cuts.windows(2) {
-        let (start, end) = (pair[0], pair[1]);
-        let Some(run) = text.get(start..end) else {
+        let [start, end] = *pair else { continue };
+        while let Some(&(pos, is_start, id)) = events.get(ei)
+            && pos <= start
+        {
+            if is_start {
+                active.insert(id);
+            } else {
+                active.remove(&id);
+            }
+            ei += 1;
+        }
+        let Some(run) = text.get(start..end).filter(|r| !r.is_empty()) else {
             continue;
         };
-        if run.is_empty() {
-            continue;
-        }
-        let open: Vec<(String, &str)> = marks
-            .iter()
-            .filter(|span| span.range.start <= start && span.range.end >= end)
-            .filter_map(|span| mark_tags(&span.mark))
-            .collect();
-        for (tag, _) in &open {
-            out.push_str(tag);
+        for &id in &active {
+            if let Some((open, _)) = tagged.get(id) {
+                out.push_str(open);
+            }
         }
         out.push_str(&escape_text(run).replace('\n', "<br>"));
-        for (_, close) in open.iter().rev() {
-            out.push_str(close);
+        for &id in active.iter().rev() {
+            if let Some((_, close)) = tagged.get(id) {
+                out.push_str(close);
+            }
         }
     }
 }
@@ -270,7 +284,11 @@ fn escape_attr(text: &str) -> String {
 #[must_use]
 pub fn blocks_from_html(html: &str) -> Vec<BlockContent> {
     let mut builder = Builder::default();
-    let mut tokens = Tokens { rest: html };
+    let mut tokens = Tokens {
+        html,
+        pos: 0,
+        tag_ends: None,
+    };
     while let Some(token) = tokens.next() {
         if builder.blocks.len() >= MAX_PASTED_BLOCKS {
             break;
@@ -313,46 +331,78 @@ enum Token<'a> {
 }
 
 struct Tokens<'a> {
-    rest: &'a str,
+    html: &'a str,
+    pos: usize,
+    tag_ends: Option<(usize, Vec<usize>)>,
 }
 
 impl<'a> Tokens<'a> {
+    fn rest(&self) -> &'a str {
+        self.html.get(self.pos..).unwrap_or_default()
+    }
+
+    fn no_closing_angle(&self) -> bool {
+        self.tag_ends.as_ref().is_some_and(|(_, e)| e.is_empty())
+    }
+
+    fn find_tag_end(&mut self) -> Option<usize> {
+        if let Some((base, ends)) = &self.tag_ends {
+            let &abs = ends.get(self.pos.saturating_add(1).checked_sub(*base)?)?;
+            return (abs != usize::MAX)
+                .then(|| abs.checked_sub(self.pos))
+                .flatten();
+        }
+        if let Some(end) = tag_end(self.rest()) {
+            return Some(end);
+        }
+        let base = self.pos.saturating_add(1);
+        let tail = self.html.get(base..).unwrap_or_default();
+        let ends = if tail.as_bytes().contains(&b'>') {
+            precompute_tag_ends(tail, base)
+        } else {
+            Vec::new()
+        };
+        self.tag_ends = Some((base, ends));
+        None
+    }
+
     fn next(&mut self) -> Option<Token<'a>> {
         loop {
-            if self.rest.is_empty() {
+            let rest = self.rest();
+            if rest.is_empty() {
                 return None;
             }
-            if !self.rest.starts_with('<') {
-                let end = self.rest.find('<').unwrap_or(self.rest.len());
-                let (text, rest) = self.rest.split_at(end);
-                self.rest = rest;
-                return Some(Token::Text(text));
+            if !rest.starts_with('<') {
+                let end = rest.find('<').unwrap_or(rest.len());
+                self.pos = self.pos.saturating_add(end);
+                return Some(Token::Text(rest.get(..end).unwrap_or_default()));
             }
-            if let Some(after) = self.rest.strip_prefix("<!--") {
-                self.rest = after
+            if let Some(after) = rest.strip_prefix("<!--") {
+                self.pos = after
                     .find("-->")
-                    .and_then(|end| after.get(end + 3..))
-                    .unwrap_or_default();
+                    .map_or(self.html.len(), |end| self.pos + 7 + end);
                 continue;
             }
-            if self.rest.starts_with("<!") || self.rest.starts_with("<?") {
-                self.rest = self
-                    .rest
-                    .find('>')
-                    .and_then(|end| self.rest.get(end + 1..))
-                    .unwrap_or_default();
+            if rest.starts_with("<!") || rest.starts_with("<?") {
+                self.pos = if self.no_closing_angle() {
+                    self.html.len()
+                } else {
+                    rest.find('>')
+                        .map_or(self.html.len(), |end| self.pos + end + 1)
+                };
                 continue;
             }
-            let after = self.rest.get(1..).unwrap_or_default();
-            let name = tag_name(after.strip_prefix('/').unwrap_or(after));
-            let starts_tag = after.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '/');
-            let end = tag_end(self.rest).filter(|_| starts_tag && !name.is_empty());
-            let Some(end) = end else {
-                self.rest = after;
+            let after = rest.get(1..).unwrap_or_default();
+            let name = after
+                .starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '/')
+                .then(|| tag_name(after.strip_prefix('/').unwrap_or(after)))
+                .filter(|n| !n.is_empty());
+            let Some((name, end)) = name.and_then(|n| Some((n, self.find_tag_end()?))) else {
+                self.pos += 1;
                 return Some(Token::Text("<"));
             };
-            let inner = self.rest.get(1..end).unwrap_or_default();
-            self.rest = self.rest.get(end + 1..).unwrap_or_default();
+            let inner = rest.get(1..end).unwrap_or_default();
+            self.pos += end + 1;
             if inner.starts_with('/') {
                 return Some(Token::End(name));
             }
@@ -367,30 +417,62 @@ impl<'a> Tokens<'a> {
     }
 
     fn skip_past_end(&mut self, name: &str) {
-        let close = format!("</{name}");
-        let lower = self.rest.to_ascii_lowercase();
-        // Lowercasing ASCII keeps every byte where it was.
-        let rest = self.rest;
-        self.rest = lower
-            .find(&close)
-            .and_then(|at| rest.get(at..))
-            .and_then(|after| after.get(after.find('>')? + 1..))
-            .unwrap_or_default();
+        if self.no_closing_angle() {
+            self.pos = self.html.len();
+            return;
+        }
+        let (nb, rest, mut search) = (name.as_bytes(), self.rest(), 0usize);
+        let bytes = rest.as_bytes();
+        while let Some(rel) = rest.get(search..).and_then(|s| s.find('<')) {
+            let at = search + rel;
+            let end = at + 2 + nb.len();
+            if bytes.get(at + 1) == Some(&b'/')
+                && bytes
+                    .get(at + 2..end)
+                    .is_some_and(|s| s.eq_ignore_ascii_case(nb))
+            {
+                self.pos = rest
+                    .get(end..)
+                    .and_then(|t| t.find('>'))
+                    .map_or(self.html.len(), |o| self.pos + end + o + 1);
+                return;
+            }
+            search = at + 1;
+        }
+        self.pos = self.html.len();
     }
 }
 
 /// Where the tag `rest` starts with ends: its `>`, outside quoted values.
 fn tag_end(rest: &str) -> Option<usize> {
     let mut quote = None;
-    for (at, ch) in rest.char_indices().skip(1) {
-        match (quote, ch) {
-            (None, '"' | '\'') => quote = Some(ch),
-            (Some(open), _) if ch == open => quote = None,
-            (None, '>') => return Some(at),
+    for (at, &byte) in rest.as_bytes().iter().enumerate().skip(1) {
+        match (quote, byte) {
+            (None, b'"' | b'\'') => quote = Some(byte),
+            (Some(open), _) if byte == open => quote = None,
+            (None, b'>') => return Some(at),
             _ => {}
         }
     }
     None
+}
+
+fn precompute_tag_ends(tail: &str, base: usize) -> Vec<usize> {
+    let bytes = tail.as_bytes();
+    let mut ends = vec![usize::MAX; bytes.len()];
+    let (mut plain, mut dq, mut sq) = (usize::MAX, usize::MAX, usize::MAX);
+    for (i, &b) in bytes.iter().enumerate().rev() {
+        match b {
+            b'>' => plain = base + i,
+            b'"' => std::mem::swap(&mut plain, &mut dq),
+            b'\'' => std::mem::swap(&mut plain, &mut sq),
+            _ => {}
+        }
+        if let Some(slot) = ends.get_mut(i) {
+            *slot = plain;
+        }
+    }
+    ends
 }
 
 fn tag_name(inner: &str) -> String {
@@ -457,7 +539,10 @@ fn decode_entities(text: &str) -> String {
     while let Some(at) = rest.find('&') {
         out.push_str(rest.get(..at).unwrap_or_default());
         rest = rest.get(at..).unwrap_or_default();
-        let end = rest.find(';').filter(|end| *end <= 12);
+        let end = rest
+            .as_bytes()
+            .get(..rest.len().min(13))
+            .and_then(|window| window.iter().position(|&b| b == b';'));
         let decoded = end.and_then(|end| {
             let name = rest.get(1..end)?;
             let ch = if let Some(number) = name.strip_prefix('#') {
@@ -501,11 +586,7 @@ fn decode_entities(text: &str) -> String {
     out
 }
 
-struct OpenInline {
-    name: String,
-    marks: Vec<Mark>,
-    start: usize,
-}
+struct OpenTag(usize, usize, Vec<(usize, u64, Mark)>);
 
 #[derive(Default)]
 struct TableRows {
@@ -513,11 +594,73 @@ struct TableRows {
     cell: Option<String>,
 }
 
+const MARK_KIND_COUNT: usize = 21;
+
+fn mark_kind_key(mark: &Mark) -> usize {
+    match mark {
+        Mark::Bold => 0,
+        Mark::Italic => 1,
+        Mark::Code => 2,
+        Mark::Underline => 3,
+        Mark::Strikethrough => 4,
+        Mark::Link(_) => 5,
+        Mark::Transclusion(_) => 6,
+        Mark::Embed(_) => 7,
+        Mark::ExternalLink(_) => 8,
+        Mark::ResourceLink(_) => 9,
+        Mark::Mention(_) | Mark::Reference(_) => 10,
+        Mark::Superscript | Mark::Subscript => 11,
+        Mark::Size(_) => 12,
+        Mark::Font(_) => 13,
+        Mark::Insertion(_) => 14,
+        Mark::Deletion(_) => 15,
+        Mark::Color(_) => 16,
+        Mark::Highlight(_) => 17,
+        Mark::Comment(_) => 18,
+        Mark::Field(_) => 19,
+        Mark::Kept { .. } => 20,
+    }
+}
+
+fn materialize_block_marks(pending: &mut Vec<(usize, usize, Mark)>) -> Vec<MarkSpan> {
+    let mut keyed: Vec<_> = pending
+        .drain(..)
+        .enumerate()
+        .map(|(seq, (start, end, mark))| (mark_kind_key(&mark), start, seq, end, mark))
+        .collect();
+    keyed.sort_unstable_by_key(|&(k, s, seq, _, _)| (k, s, seq));
+    let mut merged: Vec<(usize, usize, usize, Mark)> = Vec::with_capacity(keyed.len());
+    let mut prev_kind = usize::MAX;
+    for (kind, start, seq, end, mark) in keyed {
+        if kind == prev_kind
+            && let Some((_, le, lseq, lmark)) = merged.last_mut()
+            && *le >= start
+        {
+            *le = (*le).max(end);
+            if seq > *lseq {
+                (*lseq, *lmark) = (seq, mark);
+            }
+        } else {
+            prev_kind = kind;
+            merged.push((start, end, seq, mark));
+        }
+    }
+    merged.sort_unstable_by_key(|&(s, _, seq, _)| (s, seq));
+    merged
+        .into_iter()
+        .map(|(s, e, _, m)| MarkSpan::new(s..e, m))
+        .collect()
+}
+
 #[derive(Default)]
 struct Builder {
     blocks: Vec<BlockContent>,
     current: Option<BlockContent>,
-    inline: Vec<OpenInline>,
+    pending_marks: Vec<(usize, usize, Mark)>,
+    inline_by_name: std::collections::HashMap<String, Vec<OpenTag>>,
+    open_by_kind: [std::collections::BTreeMap<u64, (usize, usize, Mark)>; MARK_KIND_COUNT],
+    next_mark_seq: u64,
+    flush_gen: usize,
     /// The lists open: whether each is numbered.
     lists: Vec<bool>,
     quotes: Vec<Option<CalloutKind>>,
@@ -578,21 +721,44 @@ impl Builder {
         }
     }
 
+    fn effective_start(&self, opened_at_flush: usize, raw_start: usize) -> usize {
+        if opened_at_flush < self.flush_gen {
+            0
+        } else {
+            raw_start
+        }
+    }
+
     fn flush(&mut self) {
         let Some(mut block) = self.current.take() else {
+            self.pending_marks.clear();
             return;
         };
         let trimmed = block.text.trim_end().len();
         block.text.truncate(trimmed);
-        for open in &mut self.inline {
-            let end = block.text.len();
-            for mark in &open.marks {
-                if open.start < end {
-                    add_mark_to_range(&mut block.marks, open.start..end, mark.clone());
+        let end = block.text.len();
+        if end > 0 {
+            let mut active = Vec::new();
+            for map in &self.open_by_kind {
+                let Some((_, &(fg, fr, _))) = map.first_key_value() else {
+                    continue;
+                };
+                let earliest = self.effective_start(fg, fr);
+                if earliest < end
+                    && let Some((&seq, (_, _, mark))) = map
+                        .iter()
+                        .rev()
+                        .find(|&(_, &(g, r, _))| self.effective_start(g, r) < end)
+                {
+                    active.push((seq, earliest, mark.clone()));
                 }
             }
-            open.start = 0;
+            active.sort_unstable_by_key(|&(seq, _, _)| seq);
+            self.pending_marks
+                .extend(active.into_iter().map(|(_, s, m)| (s, end, m)));
         }
+        self.flush_gen = self.flush_gen.saturating_add(1);
+        block.marks = materialize_block_marks(&mut self.pending_marks);
         if !block.text.is_empty() || matches!(block.kind, BlockKind::Checklist { .. }) {
             self.blocks.push(block);
         }
@@ -698,11 +864,20 @@ impl Builder {
                 let marks = inline_marks(name, attrs);
                 let start = self.current.as_ref().map_or(0, |block| block.text.len());
                 if !marks.is_empty() || matches!(name, "b" | "strong" | "span" | "font" | "a") {
-                    self.inline.push(OpenInline {
-                        name: name.to_owned(),
-                        marks,
-                        start,
-                    });
+                    let mut tracked = Vec::with_capacity(marks.len());
+                    for mark in marks {
+                        let kind = mark_kind_key(&mark);
+                        let seq = self.next_mark_seq;
+                        self.next_mark_seq = self.next_mark_seq.saturating_add(1);
+                        if let Some(map) = self.open_by_kind.get_mut(kind) {
+                            map.insert(seq, (self.flush_gen, start, mark.clone()));
+                        }
+                        tracked.push((kind, seq, mark));
+                    }
+                    self.inline_by_name
+                        .entry(name.to_owned())
+                        .or_default()
+                        .push(OpenTag(self.flush_gen, start, tracked));
                 }
             }
         }
@@ -750,15 +925,20 @@ impl Builder {
                 }
             }
             _ => {
-                let Some(at) = self.inline.iter().rposition(|open| open.name == name) else {
+                let Some(open) = self.inline_by_name.get_mut(name).and_then(Vec::pop) else {
                     return;
                 };
-                let open = self.inline.remove(at);
+                let start = self.effective_start(open.0, open.1);
+                for (kind, seq, _) in &open.2 {
+                    if let Some(map) = self.open_by_kind.get_mut(*kind) {
+                        map.remove(seq);
+                    }
+                }
                 if let Some(block) = self.current.as_mut() {
                     let end = block.text.len();
-                    if open.start < end {
-                        for mark in open.marks {
-                            add_mark_to_range(&mut block.marks, open.start..end, mark);
+                    if start < end {
+                        for (_, _, mark) in open.2 {
+                            self.pending_marks.push((start, end, mark));
                         }
                     }
                 }

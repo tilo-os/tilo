@@ -265,7 +265,7 @@ impl Resolver<'_> {
             if !sound {
                 continue;
             }
-            self.env.triggers.push(TriggerInfo {
+            self.env.to_mut().triggers.push(TriggerInfo {
                 name: t.name.name.clone(),
                 id: id_of(lock, &crate::ids::trigger_key(&t.name.name)),
                 doc: t.doc.join("\n"),

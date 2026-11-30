@@ -115,6 +115,7 @@ impl Reply {
             500 => "Internal Server Error",
             502 => "Bad Gateway",
             503 => "Service Unavailable",
+            504 => "Gateway Timeout",
             507 => "Insufficient Storage",
             _ => "Response",
         }
@@ -177,12 +178,23 @@ impl Responder {
     ///
     /// # Panics
     /// If the loopback listener cannot be created.
+    pub fn start(replies: Vec<Reply>) -> Self {
+        Self::start_on(
+            std::net::SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            replies,
+        )
+    }
+
+    /// Answer `replies` in order on `address`, one connection each.
+    ///
+    /// # Panics
+    /// If `address` cannot be bound.
     #[allow(
         clippy::expect_used,
         reason = "a test fixture that cannot bind loopback has no meaningful fallback"
     )]
-    pub fn start(replies: Vec<Reply>) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind loopback responder");
+    pub fn start_on(address: std::net::SocketAddr, replies: Vec<Reply>) -> Self {
+        let listener = TcpListener::bind(address).expect("bind loopback responder");
         let port = listener.local_addr().expect("responder address").port();
         let (sender, requests) = mpsc::channel();
         if !replies.is_empty() {
@@ -365,6 +377,15 @@ impl Peer<'_> {
     #[must_use]
     pub fn write(&mut self, bytes: &[u8]) -> bool {
         self.stream.write_all(bytes).is_ok() && self.stream.flush().is_ok()
+    }
+
+    /// Write a `200 OK` Server-Sent Events head so the handler can stream chunks with
+    /// [`Self::write`]. `false` once the client has gone away.
+    #[must_use]
+    pub fn begin_sse(&mut self) -> bool {
+        self.write(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n",
+        )
     }
 
     /// The client's next request on this connection, or `None` when it closed instead of asking
@@ -747,5 +768,17 @@ mod tests {
             let _ = stream.read_to_end(&mut scratch);
             assert_eq!(listener.count(), expected);
         }
+    }
+
+    #[test]
+    fn begin_sse_writes_an_event_stream_head() {
+        let responder = Responder::serve(|peer| {
+            let _ = peer.begin_sse() && peer.write(b"data: hi\n\n");
+        });
+        let response = roundtrip(responder.port(), "GET /events HTTP/1.1\r\n\r\n");
+        assert_eq!(
+            response,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: hi\n\n"
+        );
     }
 }

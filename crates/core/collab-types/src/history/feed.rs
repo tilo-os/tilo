@@ -28,12 +28,20 @@ const KEPT: usize = 4096;
 /// The most changes one page answers.
 const PAGE: usize = 256;
 
+/// What [`ChangeLog`] remembers per record: its revision and heads at the last
+/// look, plus an incremental `AutoCommit` copy once the record has changed.
+struct Seen {
+    revision: [u8; 32],
+    heads: Vec<ChangeHash>,
+    doc: Option<AutoCommit>,
+}
+
 /// One workspace's changes, as its records were read.
 pub struct ChangeLog {
     /// Names this log in its cursors: a cursor of another names nothing here.
     epoch: String,
-    /// Each record's revision and heads when last read.
-    seen: HashMap<DocumentKey, ([u8; 32], Vec<ChangeHash>)>,
+    /// Each record's revision, heads, and optional kept copy when last read.
+    seen: HashMap<DocumentKey, Seen>,
     /// Each record kept in a resource store, by the versions of it already taken in: each by
     /// its change and the resource it is a version of. A change reaching this host late is
     /// still news, wherever it falls in the record's order.
@@ -75,24 +83,67 @@ impl ChangeLog {
         document: impl Fn(&DocumentKey) -> Option<Vec<u8>>,
         words: &dyn HistoryWords,
     ) {
+        self.take_in_incremental(
+            records,
+            revision,
+            |route, _| document(route).map(|bytes| (false, bytes)),
+            words,
+        );
+    }
+
+    /// Like [`Self::take_in`], but `update(route, known_heads)` may return
+    /// `(true, delta_bytes)` when `known_heads` is `Some` so hot documents are
+    /// updated incrementally without re-loading from scratch, or
+    /// `(false, full_bytes)` to load a full snapshot.
+    pub fn take_in_incremental(
+        &mut self,
+        records: &[DocumentKey],
+        revision: impl Fn(&DocumentKey) -> Option<[u8; 32]>,
+        mut update: impl FnMut(&DocumentKey, Option<&[[u8; 32]]>) -> Option<(bool, Vec<u8>)>,
+        words: &dyn HistoryWords,
+    ) {
         for route in records {
             let Some(now) = revision(route) else {
                 continue;
             };
-            let before = self.seen.get(route);
-            if before.is_some_and(|(at, _)| *at == now) {
+            if self.seen.get(route).is_some_and(|seen| seen.revision == now) {
                 continue;
             }
-            let Some(doc) = document(route).and_then(|bytes| AutoCommit::load(&bytes).ok()) else {
-                continue;
-            };
-            let heads = doc.committed_document().get_heads();
-            let news = match before {
-                Some((_, heads)) => Some(heads.clone()),
+            let previous = self.seen.remove(route);
+            // Keep an AutoCommit copy only once a record actually changes after
+            // priming so idle records do not stay loaded in memory.
+            let keep_doc = previous.is_some() || self.primed;
+            let news = match &previous {
+                Some(seen) => Some(seen.heads.clone()),
                 // A record that arrived after the first look: everything in it is news.
                 None if self.primed => Some(Vec::new()),
                 None => None,
             };
+            let prev_head_bytes: Option<Vec<[u8; 32]>> = previous.as_ref().and_then(|seen| {
+                seen.doc.as_ref().map(|_| {
+                    let mut heads: Vec<[u8; 32]> = seen.heads.iter().map(|h| h.0).collect();
+                    heads.sort_unstable();
+                    heads
+                })
+            });
+            let mut kept_doc = previous.and_then(|seen| seen.doc);
+            let loaded = match (kept_doc.take(), prev_head_bytes.as_deref()) {
+                (Some(mut doc), Some(heads)) => match update(route, Some(heads)) {
+                    Some((true, changes))
+                        if tilo_automerge::ApplyIncoming::load_incoming(&mut doc, &changes)
+                            .is_ok() =>
+                    {
+                        Some(doc)
+                    }
+                    Some((false, bytes)) => AutoCommit::load(&bytes).ok(),
+                    _ => update(route, None).and_then(|(_, bytes)| AutoCommit::load(&bytes).ok()),
+                },
+                _ => update(route, None).and_then(|(_, bytes)| AutoCommit::load(&bytes).ok()),
+            };
+            let Some(doc) = loaded else {
+                continue;
+            };
+            let heads = doc.committed_document().get_heads();
             if let Some(after) = news {
                 for entry in super::verbs::entries_after((&doc, &route.1), &after, words) {
                     self.keep(ResourceChanged {
@@ -102,7 +153,14 @@ impl ChangeLog {
                     });
                 }
             }
-            self.seen.insert(route.clone(), (now, heads));
+            self.seen.insert(
+                route.clone(),
+                Seen {
+                    revision: now,
+                    heads,
+                    doc: keep_doc.then_some(doc),
+                },
+            );
         }
         self.primed = true;
     }
@@ -217,7 +275,7 @@ impl ChangeLog {
     pub fn heads_of(&self, record: &DocumentKey) -> Option<Vec<[u8; 32]>> {
         self.seen
             .get(record)
-            .map(|(_, heads)| heads.iter().map(|head| head.0).collect())
+            .map(|seen| seen.heads.iter().map(|head| head.0).collect())
     }
 
     fn keep(&mut self, change: ResourceChanged) {
@@ -446,5 +504,60 @@ mod tests {
         log.take_in_versions(&route("tasks"), vec![version("t", "task1")]);
         let page = log.page(Some(&page.cursor), None);
         assert_eq!(page.changes.len(), 1, "{page:?}");
+    }
+
+    #[test]
+    fn incremental_updates_reuse_kept_doc_and_report_only_new_changes() {
+        let key = route("notes");
+        let mut doc = AutoCommit::new();
+        write(&mut doc, "title", "First");
+        let snap1 = doc.save();
+
+        let mut log = ChangeLog::new();
+        log.take_in_incremental(
+            std::slice::from_ref(&key),
+            |_| Some([1_u8; 32]),
+            |_, heads| {
+                assert!(heads.is_none());
+                Some((false, snap1.clone()))
+            },
+            &crate::history::TestWords,
+        );
+        let cursor0 = log.page(None, None).cursor;
+
+        write(&mut doc, "title", "Second");
+        let snap2 = doc.save();
+        log.take_in_incremental(
+            std::slice::from_ref(&key),
+            |_| Some([2_u8; 32]),
+            |_, heads| {
+                assert!(heads.is_none());
+                Some((false, snap2.clone()))
+            },
+            &crate::history::TestWords,
+        );
+        let page1 = log.page(Some(&cursor0), None);
+        assert_eq!(page1.changes.len(), 1);
+
+        let before_third = doc.get_heads();
+        write(&mut doc, "title", "Third");
+        let delta: Vec<u8> = doc
+            .get_changes(&before_third)
+            .into_iter()
+            .flat_map(|change| change.raw_bytes().to_vec())
+            .collect();
+        let mut saw_heads = false;
+        log.take_in_incremental(
+            std::slice::from_ref(&key),
+            |_| Some([3_u8; 32]),
+            |_, heads| {
+                saw_heads = heads.is_some();
+                Some((true, delta.clone()))
+            },
+            &crate::history::TestWords,
+        );
+        assert!(saw_heads, "kept copy should request incremental heads");
+        let page2 = log.page(Some(&page1.cursor), None);
+        assert_eq!(page2.changes.len(), 1);
     }
 }

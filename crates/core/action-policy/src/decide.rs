@@ -89,13 +89,18 @@ pub fn decide<'g>(
             continue;
         }
         let better = best.is_none_or(|held| {
-            grant.node.cmp_specificity(&held.node).then_with(|| {
-                if workspace_root {
-                    held.answer.cmp(&grant.answer)
-                } else {
-                    compare_content_rules(grant, held)
-                }
-            }) == Ordering::Greater
+            grant
+                .node
+                .cmp_specificity(&held.node)
+                .then_with(|| {
+                    if workspace_root {
+                        held.answer.cmp(&grant.answer)
+                    } else {
+                        compare_content_rules(grant, held)
+                    }
+                })
+                .then_with(|| grant.lifetime.cmp(&held.lifetime))
+                == Ordering::Greater
         });
         if better {
             best = Some(grant);
@@ -846,16 +851,20 @@ impl<'g> Verdict<'g> {
             .filter(|grant| grant.lifetime == Lifetime::Once)
     }
 
-    /// The `Once` grants a run on this verdict spends: those it relied on,
-    /// unless it refuses. The API that runs the action hands them to
-    /// [`crate::WorkspacePolicy::spend`] (or its host's revocation of them), so a
-    /// grant given for one use is gone after it.
+    /// The `Once` grants a run on this verdict spends: those that contributed
+    /// to [`Answer::Allow`]. When the verdict is [`Answer::Deny`] or
+    /// [`Answer::Ask`], nothing is spent. The API that runs the action hands
+    /// them to [`crate::WorkspacePolicy::spend`] (or its host's revocation of
+    /// them), so a grant given for one use is gone after it.
     #[must_use]
     pub fn spent(&self) -> Vec<GrantId> {
-        if self.answer == Answer::Deny {
+        if self.answer != Answer::Allow {
             return Vec::new();
         }
-        self.once_grants().map(|grant| grant.id.clone()).collect()
+        self.once_grants()
+            .filter(|grant| grant.answer == Answer::Allow)
+            .map(|grant| grant.id.clone())
+            .collect()
     }
 
     /// What keeps the acting from an action this verdict refuses: the answers its person gave

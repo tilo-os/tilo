@@ -869,14 +869,40 @@ fn saved_shortcuts_proven(
     workspace: &str,
     now_ns: u64,
 ) -> Result<(), WorkspaceRefusal> {
+    use std::collections::{HashMap, HashSet};
     use tilo_desktop_model::projection::workspace_shortcuts_of;
     let Some(before) = before else {
         return Ok(());
     };
     let held = workspace_shortcuts_of(before);
+    let mut exact = HashSet::with_capacity(held.len());
+    let mut by_id: HashMap<&str, Vec<&str>> = HashMap::with_capacity(held.len());
+    for s in &held {
+        exact.insert((s.id(), s.json()));
+        by_id.entry(s.id()).or_default().push(s.json());
+    }
+    let parse_json = |j: &str| {
+        tilo_failure::ignored!(
+            "malformed shortcut json compares as None, matching SavedShortcut::eq",
+            serde_json::from_str::<serde_json::Value>(j).ok()
+        )
+    };
+    let mut parsed: HashMap<&str, HashSet<Option<serde_json::Value>>> = HashMap::new();
+    let mut is_held = |s: &tilo_automation::SavedShortcut| {
+        if exact.contains(&(s.id(), s.json())) {
+            return true;
+        }
+        let Some((&id, priors)) = by_id.get_key_value(s.id()) else {
+            return false;
+        };
+        let vals = parsed
+            .entry(id)
+            .or_insert_with(|| priors.iter().map(|j| parse_json(j)).collect());
+        vals.contains(&parse_json(s.json()))
+    };
     let mut written = workspace_shortcuts_of(candidate)
         .into_iter()
-        .filter(|saved| !held.contains(saved))
+        .filter(|saved| !is_held(saved))
         .filter_map(|saved| {
             tilo_failure::ignored!(
                 "a shortcut that does not decode proves no saver, so admits nothing",

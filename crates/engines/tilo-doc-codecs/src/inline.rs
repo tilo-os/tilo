@@ -167,10 +167,25 @@ fn delim(
     }
 }
 
-/// The `style="…"` value a run's styling marks write, sorted so the same run writes the same
-/// span every time; `None` when the run carries no styling Markdown has syntax for.
-fn span_style(marks: &[&MarkSpan]) -> Option<String> {
-    let mut decls: Vec<String> = marks.iter().filter_map(|mark| span_decl(mark)).collect();
+/// The `style="…"` value a segment's styling marks write, sorted so the same segment writes the
+/// same span every time; `None` when the segment carries no styling Markdown has syntax for.
+fn span_style(active: &tilo_doc::export::ActiveMarks<'_>) -> Option<String> {
+    let mut decls = Vec::new();
+    for name in ["color", "highlight", "fontSize", "fontFamily"] {
+        for v in active.unique_values(name) {
+            let d = match name {
+                "color" => v.as_str().map(|c| format!("color: {c}")),
+                "highlight" => v.as_str().map(|c| format!("background: {c}")),
+                "fontSize" => v.as_int().map(|n| format!("font-size: {n}pt")),
+                _ => match v.as_str() {
+                    Some("serif") => Some("font-family: serif".into()),
+                    Some("sans") => Some("font-family: sans-serif".into()),
+                    _ => None,
+                },
+            };
+            decls.extend(d);
+        }
+    }
     if decls.is_empty() {
         return None;
     }
@@ -179,30 +194,23 @@ fn span_style(marks: &[&MarkSpan]) -> Option<String> {
     Some(decls.join("; "))
 }
 
-fn span_decl(mark: &MarkSpan) -> Option<String> {
-    match mark.name.as_str() {
-        "color" => mark.value.as_str().map(|c| format!("color: {c}")),
-        "highlight" => mark.value.as_str().map(|c| format!("background: {c}")),
-        "fontSize" => mark.value.as_int().map(|n| format!("font-size: {n}pt")),
-        "fontFamily" => match mark.value.as_str() {
-            Some("serif") => Some("font-family: serif".into()),
-            Some("sans") => Some("font-family: sans-serif".into()),
-            _ => None,
-        },
-        _ => None,
+fn vert_wrap(active: &tilo_doc::export::ActiveMarks<'_>) -> Option<&'static str> {
+    if active.has("super") {
+        Some("sup")
+    } else if active.has("sub") {
+        Some("sub")
+    } else {
+        None
     }
 }
 
-fn vert_wrap(marks: &[&MarkSpan]) -> Option<&'static str> {
-    let mut sub = false;
-    for mark in marks {
-        match mark.name.as_str() {
-            "super" => return Some("sup"),
-            "sub" => sub = true,
-            _ => {}
-        }
-    }
-    sub.then_some("sub")
+fn active_mono(active: &tilo_doc::export::ActiveMarks<'_>) -> bool {
+    active
+        .unique_values("font")
+        .any(|v| v.as_str() == Some("mono"))
+        || active
+            .unique_values("fontFamily")
+            .any(|v| v.as_str() == Some("mono"))
 }
 
 /// `text` with `marks` as inline Markdown.
@@ -246,32 +254,51 @@ pub fn render_with(
     let mut cur_link: Option<&str> = None;
     let mut cur_span: Option<String> = None;
     let mut cur_wrap: Option<&'static str> = None;
-    for point in plan.points() {
+    let (mut cur_span_gen, mut last_gen, mut cached_span) = (None, None, None);
+    plan.for_each_point(|point| {
         for d in close_at.get(point.offset).into_iter().flatten() {
             out.push_str(d);
         }
-        let span = point
-            .run
+        let (span, span_gen) = point
+            .segment
             .as_ref()
             .filter(|_| style.extras)
-            .and_then(|run| span_style(&run.marks));
+            .map_or((None, None), |seg| {
+                let g = (
+                    seg.marks.generation("color"),
+                    seg.marks.generation("highlight"),
+                    seg.marks.generation("fontSize"),
+                    seg.marks.generation("fontFamily"),
+                );
+                if last_gen != Some(g) {
+                    cached_span = span_style(seg.marks);
+                    last_gen = Some(g);
+                }
+                (cached_span.as_deref(), Some(g))
+            });
         let wrap = point
-            .run
+            .segment
             .as_ref()
             .filter(|_| style.extras)
-            .and_then(|run| vert_wrap(&run.marks));
-        let link = point.run.as_ref().and_then(|run| run.link);
+            .and_then(|seg| vert_wrap(seg.marks));
+        let link = point.segment.as_ref().and_then(|seg| seg.link);
         let link_changing = link != cur_link;
-        if (link_changing || span != cur_span || wrap != cur_wrap)
+        let span_changing =
+            !(cur_span.is_some() && span_gen == cur_span_gen) && span != cur_span.as_deref();
+        if !span_changing && cur_span.is_some() {
+            cur_span_gen = span_gen;
+        }
+        if (link_changing || span_changing || wrap != cur_wrap)
             && let Some(w) = cur_wrap.take()
         {
             out.push_str("</");
             out.push_str(w);
             out.push('>');
         }
-        if (link_changing || span != cur_span) && cur_span.is_some() {
+        if (link_changing || span_changing) && cur_span.is_some() {
             out.push_str("</span>");
             cur_span = None;
+            cur_span_gen = None;
         }
         if link_changing {
             if let Some(href) = cur_link {
@@ -285,12 +312,13 @@ pub fn render_with(
             }
         }
         if cur_span.is_none()
-            && let Some(style) = &span
+            && let Some(style) = span
         {
             out.push_str("<span style=\"");
             out.push_str(style);
             out.push_str("\">");
-            cur_span = Some(style.clone());
+            cur_span = Some(style.to_owned());
+            cur_span_gen = span_gen;
         }
         if cur_wrap.is_none()
             && let Some(w) = wrap
@@ -303,17 +331,17 @@ pub fn render_with(
         for d in open_at.get(point.offset).into_iter().flatten() {
             out.push_str(d);
         }
-        if let Some(run) = &point.run {
-            let noted = run.note_reference.and_then(&mut note);
+        if let Some(seg) = &point.segment {
+            let noted = seg.note_reference.and_then(&mut note);
             if let Some(written) = noted {
                 out.push_str(&written);
-            } else if run.marks.iter().any(|mark| mono(mark)) {
-                out.push_str(run.text);
+            } else if active_mono(seg.marks) {
+                out.push_str(seg.text);
             } else {
-                escape_into(&mut out, run.text, style);
+                escape_into(&mut out, seg.text, style);
             }
         }
-    }
+    });
     out
 }
 

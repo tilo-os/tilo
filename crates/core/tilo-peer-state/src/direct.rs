@@ -905,8 +905,9 @@ pub struct Reader {
     heard: broadcast::Receiver<Heard>,
     /// The content frames the links bring, none dropped ([`Inner::content_readers`]).
     content: tokio::sync::mpsc::Receiver<Heard>,
-    /// Where this reader stands in the workspace's retained history.
-    cursors: Vec<Cursor>,
+    /// Where this reader stands in the workspace's retained history, indexed
+    /// by lineage for O(1) live cursor updates.
+    cursors: std::collections::HashMap<crate::retained::Lineage, u64>,
     /// The frames the last catch-up handed, whose copy still in the channel
     /// is skipped.
     caught: std::collections::BTreeSet<(crate::retained::Lineage, u64)>,
@@ -916,6 +917,11 @@ pub struct Reader {
 }
 
 impl Reader {
+    fn advance_cursor(&mut self, lineage: crate::retained::Lineage, seq: u64) {
+        let after = self.cursors.entry(lineage).or_insert(0);
+        *after = (*after).max(seq);
+    }
+
     /// The content frames this reader would bring, taken out of it: they come
     /// through the receiver answered, at their own pace, and [`Self::recv`]
     /// brings the workspace's writes alone from here on. A write never waits
@@ -946,7 +952,7 @@ impl Reader {
                         if self.caught.remove(&(frame.lineage, frame.seq)) {
                             continue;
                         }
-                        advance(&mut self.cursors, std::slice::from_ref(&heard.message));
+                        self.advance_cursor(frame.lineage, frame.seq);
                     }
                     return Some(heard);
                 }
@@ -965,7 +971,12 @@ impl Reader {
     /// Take the retained frames after this reader's cursors in, judged by the
     /// workspace as the link judged them when they came.
     async fn catch_up(&mut self) {
-        let missed = match self.link.missed(&self.cursors).await {
+        let cursors: Vec<Cursor> = self
+            .cursors
+            .iter()
+            .map(|(&lineage, &after_seq)| Cursor { lineage, after_seq })
+            .collect();
+        let missed = match self.link.missed(&cursors).await {
             Ok(missed) => missed,
             Err(error) => {
                 tracing::warn!(%error, "a reader that fell behind its link could not catch up");
@@ -980,9 +991,9 @@ impl Reader {
                 continue;
             };
             let identity = Frame::of(&message).map(|frame| (frame.lineage, frame.seq));
-            advance(&mut self.cursors, std::slice::from_ref(&message));
-            if let Ok(identity) = identity {
-                self.caught.insert(identity);
+            if let Ok((lineage, seq)) = identity {
+                self.advance_cursor(lineage, seq);
+                self.caught.insert((lineage, seq));
             }
             self.pending
                 .push_back(self.link.judge(author, message, true, false).await);
@@ -1938,10 +1949,16 @@ impl DirectSync {
     pub fn reader(&self) -> Reader {
         let (content, taken) = tokio::sync::mpsc::channel(READER_CONTENT);
         self.0.content_readers.lock_recover().push(content);
+        let heard = self.heard();
+        let mut cursors = std::collections::HashMap::new();
+        for cursor in self.cursors() {
+            let after = cursors.entry(cursor.lineage).or_insert(0);
+            *after = (*after).max(cursor.after_seq);
+        }
         Reader {
-            heard: self.heard(),
+            heard,
             content: taken,
-            cursors: self.cursors(),
+            cursors,
             link: self.clone(),
             caught: std::collections::BTreeSet::new(),
             pending: std::collections::VecDeque::new(),

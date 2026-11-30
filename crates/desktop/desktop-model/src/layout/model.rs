@@ -869,70 +869,114 @@ impl WorkspaceLayout {
         except: Option<GroupId>,
         within: Option<CanvasPlace>,
     ) -> Option<CanvasPlace> {
-        let others: Vec<CanvasPlace> = self
-            .places
-            .iter()
-            .filter(|(id, _)| Some(**id) != except)
-            .map(|(_, place)| place.occupied())
-            .collect();
-        let inside = |place: &CanvasPlace| {
-            within.is_none_or(|within| {
-                place.x >= within.x
-                    && place.y >= within.y
-                    && place.right() <= within.right()
-                    && place.bottom() <= within.bottom()
-            })
-        };
-        let free = |place: &CanvasPlace| {
-            inside(place) && !others.iter().any(|o| place.crowds_on_canvas(o))
+        let clamp = |v: i64| i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX });
+        let (w, h) = (i64::from(width), i64::from(height));
+        let (min_x, max_x, min_y, max_y) = if let Some(b) = within {
+            if width > b.width || height > b.height {
+                return None;
+            }
+            (
+                b.x,
+                clamp(b.right().saturating_sub(w)),
+                b.y,
+                clamp(b.bottom().saturating_sub(h)),
+            )
+        } else {
+            (i32::MIN, i32::MAX, i32::MIN, i32::MAX)
         };
         let wanted = CanvasPlace::new(anchor.0, anchor.1, width, height);
-        if free(&wanted) {
+        if (min_x..=max_x).contains(&anchor.0)
+            && (min_y..=max_y).contains(&anchor.1)
+            && !self
+                .places
+                .iter()
+                .any(|(id, p)| Some(*id) != except && wanted.crowds_on_canvas(p))
+        {
             return Some(wanted);
         }
-        // Every free place nearest the anchor touches an obstacle's edge, the edge of `within`,
-        // or the anchor's own line: try each obstacle's four sides, on the anchor's line and
-        // flush with the obstacle's edges.
-        let gap = i64::from(CANVAS_GAP);
-        let row_gap = i64::from(CANVAS_ROW_GAP);
-        let (w, h) = (i64::from(width), i64::from(height));
-        let mut xs = vec![i64::from(anchor.0)];
-        let mut ys = vec![i64::from(anchor.1)];
-        if let Some(within) = within {
-            xs.extend([i64::from(within.x), within.right().saturating_sub(w)]);
-            ys.extend([i64::from(within.y), within.bottom().saturating_sub(h)]);
+        let (gap, row_gap) = (i64::from(CANVAS_GAP), i64::from(CANVAS_ROW_GAP));
+        let mut obstacles = Vec::with_capacity(self.places.len());
+        let mut xs = Vec::with_capacity(self.places.len().saturating_mul(2).saturating_add(3));
+        let mut push_x = |x: i64| {
+            let cx = clamp(x);
+            if (min_x..=max_x).contains(&cx) {
+                xs.push(cx);
+            }
+        };
+        push_x(i64::from(anchor.0));
+        if within.is_some() {
+            push_x(i64::from(min_x));
+            push_x(i64::from(max_x));
         }
-        for o in &others {
-            xs.extend([
+        for (id, place) in &self.places {
+            if Some(*id) == except {
+                continue;
+            }
+            let o = place.occupied();
+            let (x0, x1) = (
+                i64::from(o.x).saturating_sub(w).saturating_sub(gap),
                 o.right().saturating_add(gap),
-                i64::from(o.x).saturating_sub(gap).saturating_sub(w),
-                i64::from(o.x),
-                o.right().saturating_sub(w),
-            ]);
-            ys.extend([
+            );
+            let (y0, y1) = (
+                i64::from(o.y).saturating_sub(h).saturating_sub(row_gap),
                 o.bottom().saturating_add(row_gap),
-                i64::from(o.y).saturating_sub(row_gap).saturating_sub(h),
-                i64::from(o.y),
-                o.bottom().saturating_sub(h),
-            ]);
+            );
+            obstacles.push((x0, x1, y0, y1));
+            push_x(x0);
+            push_x(x1);
         }
-        let clamp = |v: i64| i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX });
+        xs.sort_unstable_by_key(|x| (x.abs_diff(anchor.0), std::cmp::Reverse(*x)));
+        xs.dedup();
+        obstacles.sort_unstable_by_key(|o| o.2);
+        let target_y = i64::from(anchor.1.clamp(min_y, max_y));
         let mut best: Option<(i64, CanvasPlace)> = None;
         for &x in &xs {
-            for &y in &ys {
-                let place = CanvasPlace::new(clamp(x), clamp(y), width, height);
-                if !free(&place) {
-                    continue;
-                }
-                let dx = x.saturating_sub(i64::from(anchor.0));
-                let dy = y.saturating_sub(i64::from(anchor.1));
-                let distance = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
+            let dx = i64::from(x).saturating_sub(i64::from(anchor.0));
+            let dx2 = dx.saturating_mul(dx);
+            if best.is_some_and(|(d, _)| dx2 > d) {
+                break;
+            }
+            let cands = match Self::covered_y(&obstacles, i64::from(x), target_y) {
+                None => [Some(target_y), None],
+                Some((lo, hi)) => [
+                    (lo >= i64::from(min_y)).then_some(lo),
+                    (hi <= i64::from(max_y)).then_some(hi),
+                ],
+            };
+            for y in cands.into_iter().flatten() {
+                let cy = clamp(y);
+                let dy = i64::from(cy).saturating_sub(i64::from(anchor.1));
+                let distance = dx2.saturating_add(dy.saturating_mul(dy));
+                let place = CanvasPlace::new(x, cy, width, height);
                 if best.is_none_or(|(d, b)| (distance, b.y, b.x) < (d, place.y, place.x)) {
                     best = Some((distance, place));
                 }
             }
         }
         best.map(|(_, place)| place)
+    }
+
+    fn covered_y(obs: &[(i64, i64, i64, i64)], xi: i64, ty: i64) -> Option<(i64, i64)> {
+        let mut cur: Option<(i64, i64)> = None;
+        for &(x0, x1, y0, y1) in obs {
+            if xi <= x0 || xi >= x1 || y0 >= y1 {
+                continue;
+            }
+            if let Some((lo, hi)) = cur {
+                if y0 < hi {
+                    cur = Some((lo, hi.max(y1)));
+                    continue;
+                }
+                if lo < ty && ty < hi {
+                    return Some((lo, hi));
+                }
+            }
+            if y0 >= ty {
+                return None;
+            }
+            cur = Some((y0, y1));
+        }
+        cur.filter(|&(lo, hi)| lo < ty && ty < hi)
     }
 
     /// How wide a window `height` tall stands with its top-left at `at` (a click) in the free

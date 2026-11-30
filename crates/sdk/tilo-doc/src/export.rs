@@ -5,7 +5,8 @@
 
 use crate::document::MarkSpan;
 use crate::snapshot::{AttrVal, BlockView, ChangeKind};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, OnceLock};
 use tilo_sort::CompactSort as _;
 
 /// Canonical block semantics shared by format exporters. Aliases are normalized here, and unknown
@@ -318,139 +319,322 @@ pub struct InlinePoint<'a> {
     pub run: Option<InlineRun<'a>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct InlinePlan<'a> {
-    points: Vec<InlinePoint<'a>>,
+pub struct InlineSegmentRef<'b, 'a> {
+    pub char_range: std::ops::Range<usize>,
+    pub text: &'a str,
+    pub marks: &'b ActiveMarks<'a>,
+    pub link: Option<&'a str>,
+    pub change: Option<ActiveChange<'a>>,
+    pub note_reference: Option<&'a str>,
 }
+
+impl<'a> InlineSegmentRef<'_, 'a> {
+    pub fn cross_reference(&self) -> Option<&'a str> {
+        self.link
+            .and_then(|h| h.strip_prefix(crate::schema::CROSS_REF_PREFIX))
+    }
+}
+
+pub struct InlinePointRef<'b, 'a> {
+    pub offset: usize,
+    pub boundary: InlineBoundary<'a>,
+    pub segment: Option<InlineSegmentRef<'b, 'a>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct InlinePlan<'a> {
+    text: &'a str,
+    byte_offsets: Vec<usize>,
+    sweep: SweepEvents<'a>,
+    points_cache: OnceLock<Vec<InlinePoint<'a>>>,
+}
+
+impl PartialEq for InlinePlan<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+            && self.byte_offsets == other.byte_offsets
+            && (self.sweep == other.sweep || self.points() == other.points())
+    }
+}
+
+impl Eq for InlinePlan<'_> {}
 
 impl<'a> InlinePlan<'a> {
     pub fn new(text: &'a str, marks: &'a [MarkSpan]) -> Self {
         let mut byte_offsets: Vec<usize> = text.char_indices().map(|(i, _)| i).collect();
         byte_offsets.push(text.len());
         let len = byte_offsets.len().saturating_sub(1);
-
-        let mut offsets = BTreeSet::from([0, len]);
-        for mark in marks {
-            if mark.start <= len {
-                offsets.insert(mark.start);
-            }
-            if mark.end <= len {
-                offsets.insert(mark.end);
-            }
+        Self {
+            text,
+            byte_offsets,
+            sweep: collect_sweep_events(len, marks),
+            points_cache: OnceLock::new(),
         }
-        let offsets: Vec<usize> = offsets.into_iter().collect();
-        let mut points = Vec::with_capacity(offsets.len());
+    }
 
-        for (index, &offset) in offsets.iter().enumerate() {
-            let boundary = InlineBoundary {
-                comments: range_boundary(marks, crate::schema::MARK_COMMENT, offset),
-                bookmarks: range_boundary(marks, crate::schema::MARK_BOOKMARK, offset),
-                changes: change_boundary(marks, offset),
-            };
-            let run = offsets.get(index.saturating_add(1)).map(|&end| {
-                let mut active: Vec<&MarkSpan> = marks
-                    .iter()
-                    .filter(|mark| offset >= mark.start && offset < mark.end)
-                    .collect();
-                active.compact_sort_by(|a, b| a.name.cmp(&b.name));
+    pub fn for_each_point(&self, mut visit: impl FnMut(InlinePointRef<'_, 'a>)) {
+        let mut active = ActiveMarks::default();
+        let (mut b_cur, mut a_cur) = (0usize, 0usize);
+        for (index, &offset) in self.sweep.offsets.iter().enumerate() {
+            let mut boundary = InlineBoundary::default();
+            while let Some(&(ev_off, kind, is_start, value)) = self.sweep.boundary_events.get(b_cur)
+                && ev_off == offset
+            {
+                let target = match kind {
+                    0 => &mut boundary.comments,
+                    1 => &mut boundary.bookmarks,
+                    _ => &mut boundary.changes,
+                };
+                (if is_start {
+                    &mut target.starts
+                } else {
+                    &mut target.ends
+                })
+                .push(value);
+                b_cur = b_cur.saturating_add(1);
+            }
+            while let Some(&(ev_off, is_start, mark_idx, mark)) =
+                self.sweep.active_events.get(a_cur)
+                && ev_off == offset
+            {
+                if is_start {
+                    active.insert(mark_idx, mark);
+                } else {
+                    active.remove(mark_idx, mark);
+                }
+                a_cur = a_cur.saturating_add(1);
+            }
+            let segment = self.sweep.offsets.get(index.saturating_add(1)).map(|&end| {
                 let link = active
-                    .iter()
-                    .find(|mark| mark.name == crate::schema::MARK_LINK)
-                    .and_then(|mark| mark.value.as_str());
+                    .first(crate::schema::MARK_LINK)
+                    .and_then(|m| m.value.as_str());
                 let find_change = |name: &str, kind| {
                     active
-                        .iter()
-                        .find(|mark| mark.name == name)
-                        .and_then(|mark| mark.value.as_str())
+                        .first(name)
+                        .and_then(|m| m.value.as_str())
                         .map(|id| ActiveChange { kind, id })
                 };
                 let change = find_change(crate::schema::MARK_INS, ChangeKind::Ins)
                     .or_else(|| find_change(crate::schema::MARK_DEL, ChangeKind::Del));
-                let run_text = byte_offsets
+                let segment_text = self
+                    .byte_offsets
                     .get(offset)
-                    .zip(byte_offsets.get(end))
-                    .and_then(|(&start_b, &end_b)| text.get(start_b..end_b))
+                    .zip(self.byte_offsets.get(end))
+                    .and_then(|(&s, &e)| self.text.get(s..e))
                     .unwrap_or_default();
-                let note_reference = if end == offset.saturating_add(1)
-                    && run_text.starts_with(crate::schema::FIELD_PLACEHOLDER)
-                {
-                    marks
-                        .iter()
-                        .find(|mark| {
-                            mark.name == crate::schema::MARK_NOTE_REF
-                                && mark.start == offset
-                                && mark.end == end
-                        })
-                        .and_then(|mark| mark.value.as_str())
-                } else {
-                    None
-                };
-                InlineRun {
+                let note_reference = (end == offset.saturating_add(1)
+                    && segment_text.starts_with(crate::schema::FIELD_PLACEHOLDER))
+                .then(|| self.sweep.note_refs.get(&offset).copied().flatten())
+                .flatten();
+                InlineSegmentRef {
                     char_range: offset..end,
-                    text: run_text,
-                    marks: active,
+                    text: segment_text,
+                    marks: &active,
                     link,
                     change,
                     note_reference,
                 }
             });
-            points.push(InlinePoint {
+            visit(InlinePointRef {
                 offset,
                 boundary,
-                run,
+                segment,
             });
         }
-        Self { points }
     }
 
     pub fn points(&self) -> &[InlinePoint<'a>] {
-        &self.points
+        self.points_cache.get_or_init(|| {
+            let mut points = Vec::with_capacity(self.sweep.offsets.len());
+            self.for_each_point(|point| {
+                points.push(InlinePoint {
+                    offset: point.offset,
+                    boundary: point.boundary,
+                    run: point.segment.map(|seg| InlineRun {
+                        char_range: seg.char_range,
+                        text: seg.text,
+                        marks: seg.marks.iter().collect(),
+                        link: seg.link,
+                        change: seg.change,
+                        note_reference: seg.note_reference,
+                    }),
+                });
+            });
+            points
+        })
     }
 }
 
-fn range_boundary<'a>(marks: &'a [MarkSpan], name: &str, offset: usize) -> RangeBoundary<'a> {
-    let values = |at_start: bool| {
-        let mut values: Vec<&str> = marks
-            .iter()
-            .filter(|mark| {
-                mark.name == name
-                    && if at_start {
-                        mark.start == offset
-                    } else {
-                        mark.end == offset
-                    }
-            })
-            .filter_map(|mark| mark.value.as_str())
-            .collect();
-        values.compact_sort();
-        values
-    };
-    RangeBoundary {
-        ends: values(false),
-        starts: values(true),
+#[derive(Default)]
+pub struct ActiveMarks<'a> {
+    spans: BTreeMap<&'a str, BTreeMap<usize, &'a MarkSpan>>,
+    texts: BTreeMap<&'a str, BTreeMap<usize, &'a str>>,
+    values: BTreeMap<&'a str, BTreeMap<&'a crate::document::MarkValue, usize>>,
+    generations: BTreeMap<&'a str, u64>,
+    derived_cache: std::cell::RefCell<HashMap<(usize, bool), Arc<str>>>,
+}
+
+fn remove_nested<K: Ord, V>(map: &mut BTreeMap<&str, BTreeMap<K, V>>, name: &str, key: &K) {
+    if map.get_mut(name).is_some_and(|m| {
+        m.remove(key);
+        m.is_empty()
+    }) {
+        map.remove(name);
     }
 }
 
-fn change_boundary(marks: &[MarkSpan], offset: usize) -> RangeBoundary<'_> {
-    let values = |at_start: bool| {
-        let mut values: Vec<&str> = marks
-            .iter()
-            .filter(|mark| {
-                (mark.name == crate::schema::MARK_INS || mark.name == crate::schema::MARK_DEL)
-                    && if at_start {
-                        mark.start == offset
-                    } else {
-                        mark.end == offset
-                    }
-            })
-            .filter_map(|mark| mark.value.as_str())
-            .collect();
-        values.compact_sort();
-        values
-    };
-    RangeBoundary {
-        ends: values(false),
-        starts: values(true),
+impl<'a> ActiveMarks<'a> {
+    fn bump(&mut self, name: &'a str) {
+        let g = self.generations.entry(name).or_insert(0);
+        *g = g.saturating_add(1);
+    }
+    fn insert(&mut self, idx: usize, mark: &'a MarkSpan) {
+        let name = mark.name.as_str();
+        self.spans.entry(name).or_default().insert(idx, mark);
+        if let Some(val) = mark.value.as_str() {
+            self.texts.entry(name).or_default().insert(idx, val);
+        }
+        let c = self
+            .values
+            .entry(name)
+            .or_default()
+            .entry(&mark.value)
+            .or_insert(0);
+        *c = c.saturating_add(1);
+        self.bump(name);
+    }
+    fn remove(&mut self, idx: usize, mark: &'a MarkSpan) {
+        let name = mark.name.as_str();
+        remove_nested(&mut self.spans, name, &idx);
+        remove_nested(&mut self.texts, name, &idx);
+        if self.values.get_mut(name).is_some_and(|m| {
+            if let Some(c) = m.get_mut(&mark.value) {
+                *c = c.saturating_sub(1);
+                if *c == 0 {
+                    m.remove(&mark.value);
+                }
+            }
+            m.is_empty()
+        }) {
+            self.values.remove(name);
+        }
+        self.bump(name);
+    }
+    pub fn generation(&self, name: &str) -> u64 {
+        self.generations.get(name).copied().unwrap_or(0)
+    }
+    pub fn has(&self, name: &str) -> bool {
+        self.spans.contains_key(name)
+    }
+    pub fn has_str(&self, name: &str, val: &str) -> bool {
+        self.values
+            .get(name)
+            .is_some_and(|m| m.contains_key(&crate::document::MarkValue::Str(val.to_owned())))
+    }
+    pub fn first(&self, name: &str) -> Option<&'a MarkSpan> {
+        self.spans.get(name)?.values().next().copied()
+    }
+    pub fn first_indexed(&self, name: &str) -> Option<(usize, &'a MarkSpan)> {
+        self.spans.get(name)?.iter().next().map(|(&i, &m)| (i, m))
+    }
+    pub fn cached_str(
+        &self,
+        mark_idx: usize,
+        tag: bool,
+        compute: impl FnOnce() -> String,
+    ) -> Arc<str> {
+        Arc::clone(
+            self.derived_cache
+                .borrow_mut()
+                .entry((mark_idx, tag))
+                .or_insert_with(|| Arc::from(compute())),
+        )
+    }
+    pub fn last(&self, name: &str) -> Option<&'a MarkSpan> {
+        self.spans.get(name)?.values().next_back().copied()
+    }
+    pub fn first_str(&self, name: &str) -> Option<&'a str> {
+        self.texts.get(name)?.values().next().copied()
+    }
+    pub fn unique_values(
+        &self,
+        name: &str,
+    ) -> impl Iterator<Item = &'a crate::document::MarkValue> + '_ {
+        self.values
+            .get(name)
+            .into_iter()
+            .flat_map(|e| e.keys().copied())
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &'a MarkSpan> + '_ {
+        self.spans.values().flat_map(|e| e.values().copied())
+    }
+}
+
+pub fn for_each_inline_run<'a>(
+    text: &'a str,
+    marks: &'a [MarkSpan],
+    mut visit: impl FnMut(&'a str, &ActiveMarks<'a>),
+) {
+    InlinePlan::new(text, marks).for_each_point(|p| {
+        if let Some(seg) = p.segment {
+            visit(seg.text, seg.marks);
+        }
+    });
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SweepEvents<'a> {
+    offsets: Vec<usize>,
+    boundary_events: Vec<(usize, u8, bool, &'a str)>,
+    active_events: Vec<(usize, bool, usize, &'a MarkSpan)>,
+    note_refs: HashMap<usize, Option<&'a str>>,
+}
+
+fn collect_sweep_events(len: usize, marks: &[MarkSpan]) -> SweepEvents<'_> {
+    let mut offsets = Vec::with_capacity(marks.len().saturating_mul(2).saturating_add(2));
+    offsets.extend([0, len]);
+    let (mut boundary_events, mut active_events, mut note_refs) =
+        (Vec::new(), Vec::new(), HashMap::new());
+    for (idx, mark) in marks.iter().enumerate() {
+        offsets.extend([mark.start, mark.end].into_iter().filter(|&p| p <= len));
+        if mark.start < mark.end && mark.start < len {
+            active_events.push((mark.start, true, idx, mark));
+            if mark.end < len {
+                active_events.push((mark.end, false, idx, mark));
+            }
+        }
+        let bkind = match mark.name.as_str() {
+            crate::schema::MARK_COMMENT => Some(0u8),
+            crate::schema::MARK_BOOKMARK => Some(1u8),
+            crate::schema::MARK_INS | crate::schema::MARK_DEL => Some(2u8),
+            _ => None,
+        };
+        if let (Some(kind), Some(value)) = (bkind, mark.value.as_str()) {
+            if mark.end <= len {
+                boundary_events.push((mark.end, kind, false, value));
+            }
+            if mark.start <= len {
+                boundary_events.push((mark.start, kind, true, value));
+            }
+        }
+        if mark.name == crate::schema::MARK_NOTE_REF
+            && mark.start < len
+            && mark.end == mark.start.saturating_add(1)
+        {
+            note_refs
+                .entry(mark.start)
+                .or_insert_with(|| mark.value.as_str());
+        }
+    }
+    offsets.compact_sort();
+    offsets.dedup();
+    boundary_events.compact_sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.3.cmp(b.3)));
+    active_events.compact_sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    SweepEvents {
+        offsets,
+        boundary_events,
+        active_events,
+        note_refs,
     }
 }
 
@@ -509,19 +693,29 @@ fn kept_placeholders(b: &BlockView) -> Vec<usize> {
     if !b.text.contains(crate::schema::FIELD_PLACEHOLDER) {
         return Vec::new();
     }
-    let kept: Vec<&MarkSpan> = b
+    let mut intervals: Vec<(usize, usize)> = b
         .marks
         .iter()
-        .filter(|m| crate::schema::KEPT_INLINE_MARKS.contains(&m.name.as_str()))
+        .filter(|m| m.start < m.end && crate::schema::KEPT_INLINE_MARKS.contains(&m.name.as_str()))
+        .map(|m| (m.start, m.end))
         .collect();
-    b.text
-        .chars()
-        .enumerate()
-        .filter(|&(i, c)| {
-            c == crate::schema::FIELD_PLACEHOLDER && kept.iter().any(|m| m.start <= i && i < m.end)
-        })
-        .map(|(i, _)| i)
-        .collect()
+    intervals.sort_unstable();
+    let (mut out, mut cursor, mut max_end) = (Vec::new(), 0_usize, 0_usize);
+    for (i, c) in b.text.chars().enumerate() {
+        if c != crate::schema::FIELD_PLACEHOLDER {
+            continue;
+        }
+        while let Some(&(start, end)) = intervals.get(cursor)
+            && start <= i
+        {
+            max_end = max_end.max(end);
+            cursor = cursor.saturating_add(1);
+        }
+        if i < max_end {
+            out.push(i);
+        }
+    }
+    out
 }
 
 #[cfg(test)]

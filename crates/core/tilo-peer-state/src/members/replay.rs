@@ -23,7 +23,7 @@
 //! membership. A device that holds fewer catches up as operations arrive; one
 //! that holds an operation it cannot apply keeps it and is unaffected by it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use automerge::{AutoCommit, ROOT, ReadDoc, ScalarValue, Value, transaction::Transactable};
 use tilo_action_policy::{Change, Context, GrantId, Grantee, Role, WorkspacePolicy, roles};
@@ -444,23 +444,29 @@ struct Reached {
 
 fn replay_held(doc: &AutoCommit, workspace: &str, held: &HeldOps) -> Reached {
     let mut policy = start(doc, workspace);
-    order(&mut policy);
     let mut log = Log::new(doc, workspace);
     let mut unadmitted = false;
     let mut owner_moved = false;
     let mut applied = BTreeMap::new();
     let mut take_backs = TakeBacks::default();
-    // Each operation waits for the parents it was written on top of; one
-    // whose parents are all applied is ready. Of the ready ones the next is
-    // the one the order reaches first. An operation written on top of one
-    // this device does not hold waits for good.
-    let mut waiting: BTreeMap<OpId, usize> = BTreeMap::new();
-    let mut children: BTreeMap<OpId, Vec<OpId>> = BTreeMap::new();
-    let mut ready: BTreeSet<OpId> = BTreeSet::new();
+    let mut waiting: HashMap<OpId, usize> = HashMap::with_capacity(held.len());
+    let mut children: HashMap<OpId, Vec<OpId>> = HashMap::new();
+    let mut ready_by_tier: [BTreeSet<OpId>; 3] = Default::default();
+    let mut ready_by_person: HashMap<String, Vec<OpId>> = HashMap::new();
+    let mut admins: HashSet<String> = policy
+        .grants
+        .iter()
+        .map(|g| g.id.as_str().to_owned())
+        .collect();
     for (id, op) in held {
         let parents: BTreeSet<OpId> = op.parents.iter().copied().collect();
         if parents.is_empty() {
-            ready.insert(*id);
+            enqueue_ready(
+                *id,
+                op,
+                (&policy, &admins),
+                (&mut ready_by_tier, &mut ready_by_person),
+            );
             continue;
         }
         for parent in &parents {
@@ -468,15 +474,10 @@ fn replay_held(doc: &AutoCommit, workspace: &str, held: &HeldOps) -> Reached {
         }
         waiting.insert(*id, parents.len());
     }
-    while let Some(next) = ready
-        .iter()
-        .filter_map(|id| held.get(id).map(|op| (*id, op)))
-        .min_by_key(|(id, op)| (tier(&policy, &op.person()), *id))
-        .map(|(id, _)| id)
-    {
-        ready.remove(&next);
+    while let Some(next) = ready_by_tier.iter_mut().find_map(BTreeSet::pop_first) {
         if let Some(op) = held.get(&next) {
             let owner = policy.owner.clone();
+            let prev = (policy.grants.len(), policy.members.len());
             let inherited = take_backs.inherited(&op.parents);
             let superseded = take_backs.superseding(op, &inherited);
             let before = grant_ids(&policy);
@@ -488,13 +489,37 @@ fn replay_held(doc: &AutoCommit, workspace: &str, held: &HeldOps) -> Reached {
             take_backs.note(next, op, inherited, &before, &grant_ids(&policy), took);
             log.record_entry(op);
             owner_moved |= policy.owner != owner;
+            let is_proj = matches!(op.command, MembershipOpCommand::Project { .. });
+            if is_proj
+                || (matches!(
+                    op.command,
+                    MembershipOpCommand::Admit { .. } | MembershipOpCommand::Enter { .. }
+                ) && (policy.grants.len(), policy.members.len()) != prev)
+            {
+                let next_admins: HashSet<String> = policy
+                    .grants
+                    .iter()
+                    .map(|g| g.id.as_str().to_owned())
+                    .collect();
+                if next_admins != admins || is_proj {
+                    admins = next_admins;
+                    rebalance_tiers(&policy, &admins, &mut ready_by_tier, &ready_by_person);
+                }
+            }
         }
         for child in children.remove(&next).unwrap_or_default() {
             if let Some(count) = waiting.get_mut(&child) {
                 *count = count.saturating_sub(1);
                 if *count == 0 {
                     waiting.remove(&child);
-                    ready.insert(child);
+                    if let Some(op) = held.get(&child) {
+                        enqueue_ready(
+                            child,
+                            op,
+                            (&policy, &admins),
+                            (&mut ready_by_tier, &mut ready_by_person),
+                        );
+                    }
                 }
             }
         }
@@ -506,6 +531,48 @@ fn replay_held(doc: &AutoCommit, workspace: &str, held: &HeldOps) -> Reached {
         owner_moved,
         applied,
         take_backs,
+    }
+}
+
+fn enqueue_ready(
+    id: OpId,
+    op: &SignedMembershipOp,
+    (policy, admins): (&WorkspacePolicy, &HashSet<String>),
+    (tiers, by_person): (&mut [BTreeSet<OpId>; 3], &mut HashMap<String, Vec<OpId>>),
+) {
+    let person = op.person();
+    if let Some(b) = tiers.get_mut(usize::from(tier_with_admins(policy, admins, &person))) {
+        b.insert(id);
+    }
+    by_person.entry(person).or_default().push(id);
+}
+
+fn tier_with_admins(policy: &WorkspacePolicy, grants: &HashSet<String>, person: &str) -> u8 {
+    if policy.role_of(person) == Some(Role::Owner) {
+        0
+    } else if grants.contains(roles::administrator_grant_id(person).as_str()) {
+        1
+    } else {
+        2
+    }
+}
+
+fn rebalance_tiers(
+    policy: &WorkspacePolicy,
+    grants: &HashSet<String>,
+    ready_by_tier: &mut [BTreeSet<OpId>; 3],
+    ready_by_person: &HashMap<String, Vec<OpId>>,
+) {
+    let active: HashSet<OpId> = ready_by_tier.iter_mut().flat_map(std::mem::take).collect();
+    if active.is_empty() {
+        return;
+    }
+    for (person, ids) in ready_by_person {
+        if let Some(b) =
+            ready_by_tier.get_mut(usize::from(tier_with_admins(policy, grants, person)))
+        {
+            b.extend(ids.iter().copied().filter(|id| active.contains(id)));
+        }
     }
 }
 
@@ -881,24 +948,6 @@ impl<'a> Log<'a> {
         }
         true
     }
-}
-
-/// An author's access in the workspace as the order reaches them: an owner
-/// first, then an administrator, then everyone else. Operations written
-/// concurrently are applied in this order, so two devices that wrote without
-/// seeing each other resolve the same way on every device.
-///
-/// Ownership is a role: the person the workspace was made for holds it, and so
-/// does anyone else its rows name as an owner.
-fn tier(policy: &WorkspacePolicy, person: &str) -> u8 {
-    if policy.role_of(person) == Some(Role::Owner) {
-        return 0;
-    }
-    let administrator = roles::administrator_grant_id(person);
-    if policy.grants.iter().any(|grant| grant.id == administrator) {
-        return 1;
-    }
-    2
 }
 
 /// Fold one operation into the membership: the changes it carries, in order,

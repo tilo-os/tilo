@@ -96,9 +96,102 @@ impl Pattern {
         matches_at(&self.toks, &chars)
     }
 
-    pub fn matches_chars(&self, chars: &[char]) -> bool {
-        matches_at(&self.toks, chars)
+    pub fn match_prefix_len(&self, chars: &[char], largest: bool) -> Option<usize> {
+        let m = self.toks.len();
+        let mut cur = vec![usize::MAX; m.saturating_add(1)];
+        let mut next = cur.clone();
+        if let Some(first) = cur.first_mut() {
+            *first = 0;
+        }
+        propagate_stars(&self.toks, &mut cur);
+        let mut best = (cur.get(m) == Some(&0)).then_some(0_usize);
+        if best.is_some() && !largest {
+            return best;
+        }
+        for (i, &ch) in chars.iter().enumerate() {
+            if step_nfa(&self.toks, ch, &cur, &mut next, 0) == usize::MAX {
+                break;
+            }
+            std::mem::swap(&mut cur, &mut next);
+            if cur.get(m) == Some(&0) {
+                best = Some(i.saturating_add(1));
+                if !largest {
+                    return best;
+                }
+            }
+        }
+        best
     }
+    pub fn match_suffix_start(&self, chars: &[char], largest: bool) -> Option<usize> {
+        let rev = Self {
+            toks: self.toks.iter().rev().cloned().collect(),
+        };
+        let rc: Vec<char> = chars.iter().rev().copied().collect();
+        rev.match_prefix_len(&rc, largest)
+            .map(|len| chars.len().saturating_sub(len))
+    }
+    pub fn find_non_empty(&self, chars: &[char], from: usize) -> Option<(usize, usize)> {
+        let m = self.toks.len();
+        let (mut cur, mut best) = (vec![usize::MAX; m.saturating_add(1)], None);
+        let mut next = cur.clone();
+        for (i, &ch) in chars.iter().enumerate().skip(from) {
+            if best.is_none()
+                && let Some(first) = cur.first_mut()
+                && *first == usize::MAX
+            {
+                *first = i;
+                propagate_stars(&self.toks, &mut cur);
+            }
+            let max_s = best.map_or(usize::MAX - 1, |(bs, _)| bs);
+            let min_active = step_nfa(&self.toks, ch, &cur, &mut next, max_s);
+            std::mem::swap(&mut cur, &mut next);
+            if let Some(&start) = cur.get(m)
+                && start <= max_s
+            {
+                best = Some((start, i.saturating_add(1)));
+            }
+            if best.is_some_and(|(bs, _)| min_active > bs) {
+                break;
+            }
+        }
+        best
+    }
+}
+fn propagate_stars(toks: &[Tok], states: &mut [usize]) {
+    for (ti, tok) in toks.iter().enumerate() {
+        if matches!(tok, Tok::Star)
+            && let Some(&start) = states.get(ti)
+            && start != usize::MAX
+            && let Some(cell) = states.get_mut(ti.saturating_add(1))
+        {
+            *cell = (*cell).min(start);
+        }
+    }
+}
+fn step_nfa(toks: &[Tok], ch: char, cur: &[usize], next: &mut [usize], max_start: usize) -> usize {
+    next.fill(usize::MAX);
+    let mut min_active = usize::MAX;
+    for (ti, tok) in toks.iter().enumerate() {
+        let Some(&start) = cur.get(ti) else { continue };
+        if start > max_start {
+            continue;
+        }
+        let target = match tok {
+            Tok::Star => ti,
+            Tok::Lit(c) if *c == ch => ti.saturating_add(1),
+            Tok::Any => ti.saturating_add(1),
+            Tok::Class { negated, items } if class_has(items, ch) != *negated => {
+                ti.saturating_add(1)
+            }
+            _ => continue,
+        };
+        if let Some(cell) = next.get_mut(target) {
+            *cell = (*cell).min(start);
+        }
+        min_active = min_active.min(start);
+    }
+    propagate_stars(toks, next);
+    min_active
 }
 
 fn parse_class(text: &[PatChar], start: usize) -> Option<(Tok, usize)> {
@@ -119,12 +212,19 @@ fn parse_class(text: &[PatChar], start: usize) -> Option<(Tok, usize)> {
         }
         first = false;
         if c == '[' && !quoted && text.get(i.saturating_add(1)).map(|p| p.0) == Some(':') {
-            let rest: String = text.iter().skip(i.saturating_add(2)).map(|p| p.0).collect();
-            if let Some(end) = rest.find(":]") {
-                let name = rest.chars().take(end).collect::<String>();
-                let len = name.chars().count();
+            let name_start = i.saturating_add(2);
+            if let Some(rel) = text
+                .get(name_start..)
+                .and_then(|r| r.windows(2).position(|w| matches!(w, [(':', _), (']', _)])))
+            {
+                let name: String = text
+                    .get(name_start..name_start.saturating_add(rel))
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|p| p.0)
+                    .collect();
                 items.push(ClassItem::Named(name));
-                i = i.saturating_add(len).saturating_add(4);
+                i = name_start.saturating_add(rel).saturating_add(2);
                 continue;
             }
         }

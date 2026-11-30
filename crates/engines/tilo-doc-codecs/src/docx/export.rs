@@ -877,30 +877,23 @@ fn font_name(generic: &str) -> &'static str {
     }
 }
 
-fn run_props(marks: &[&tilo_doc::document::MarkSpan]) -> String {
-    let (mut bold, mut italic, mut underline, mut strike) = (false, false, false, false);
-    let mut sz: Option<i64> = None;
-    let mut font: Option<&str> = None;
-    let mut color: Option<&str> = None;
-    let mut highlight: Option<&str> = None;
-    let mut lang: Option<&str> = None;
-    let mut vert_align: Option<&'static str> = None;
-    for mark in marks {
-        match mark.name.as_str() {
-            "strong" => bold = true,
-            "em" => italic = true,
-            "underline" => underline = true,
-            "strike" => strike = true,
-            "fontSize" => sz = mark.value.as_int(),
-            "fontFamily" => font = mark.value.as_str(),
-            "color" => color = mark.value.as_str(),
-            "highlight" => highlight = mark.value.as_str(),
-            "lang" => lang = mark.value.as_str(),
-            "super" => vert_align = Some("superscript"),
-            "sub" if vert_align.is_none() => vert_align = Some("subscript"),
-            _ => {}
-        }
-    }
+fn run_props(active: &tilo_doc::export::ActiveMarks<'_>) -> String {
+    let bold = active.has("strong");
+    let italic = active.has("em");
+    let underline = active.has("underline");
+    let strike = active.has("strike");
+    let sz = active.last("fontSize").and_then(|m| m.value.as_int());
+    let font = active.last("fontFamily").and_then(|m| m.value.as_str());
+    let color = active.last("color").and_then(|m| m.value.as_str());
+    let highlight = active.last("highlight").and_then(|m| m.value.as_str());
+    let lang = active.last("lang").and_then(|m| m.value.as_str());
+    let vert_align = if active.has("super") {
+        Some("superscript")
+    } else if active.has("sub") {
+        Some("subscript")
+    } else {
+        None
+    };
     let mut s = String::new();
     if let Some(f) = font {
         let n = font_name(f);
@@ -1055,19 +1048,19 @@ fn render_runs(text: &str, marks: &[tilo_doc::document::MarkSpan], ids: &RunIds)
             }
         };
 
-    for point in plan.points() {
+    plan.for_each_point(|point| {
         emit_comment_boundaries(&mut out, &point.boundary.comments);
         emit_bookmark_boundaries(&mut out, &point.boundary.bookmarks);
-        let Some(run) = &point.run else {
-            continue;
+        let Some(seg) = &point.segment else {
+            return;
         };
-        if let Some(note_id) = run.note_reference {
+        if let Some(note_id) = seg.note_reference {
             if let Some(reference) = note_reference_run(note_id, ids.note_ids, ids.note_kinds) {
                 out.push_str(&reference);
             }
-            continue;
+            return;
         }
-        let (wrap_open, wrap_close, is_del) = match run.change {
+        let (wrap_open, wrap_close, is_del) = match seg.change {
             Some(active_change) => match (
                 ids.changes.get(active_change.id),
                 ids.change_ids.get(active_change.id),
@@ -1087,8 +1080,8 @@ fn render_runs(text: &str, marks: &[tilo_doc::document::MarkSpan], ids: &RunIds)
             },
             None => (String::new(), "", false),
         };
-        let external = run.link.and_then(|href| ids.links.get(href));
-        let (xref_open, xref_close) = match (run.cross_reference(), external) {
+        let external = seg.link.and_then(|href| ids.links.get(href));
+        let (xref_open, xref_close) = match (seg.cross_reference(), external) {
             (Some(target), _) => (
                 format!(r#"<w:hyperlink w:anchor="{}">"#, escape_attr(target)),
                 "</w:hyperlink>",
@@ -1098,10 +1091,10 @@ fn render_runs(text: &str, marks: &[tilo_doc::document::MarkSpan], ids: &RunIds)
         };
         out.push_str(&xref_open);
         out.push_str(&wrap_open);
-        push_run_group(&mut out, run, is_del);
+        push_run_group(&mut out, seg, is_del);
         out.push_str(wrap_close);
         out.push_str(xref_close);
-    }
+    });
     out
 }
 
@@ -1119,16 +1112,17 @@ fn block_ppr(b: &BlockView, modeled: &[(&[u8], String)], ids: &RunIds) -> String
 /// The runs of one run group: its text with the modeled and the kept run properties, after
 /// the unmodeled inline element kept verbatim that the text shows, while the text still shows
 /// it unedited (see `preserve::run_content`).
-fn push_run_group(out: &mut String, run: &tilo_doc::export::InlineRun<'_>, is_del: bool) {
-    let mark = |name: &str| {
-        run.marks
-            .iter()
-            .find(|m| m.name == name)
-            .and_then(|m| m.value.as_str())
-    };
-    let rpr =
-        super::paragraph::run_props_xml(&run_props(&run.marks), mark(super::paragraph::MARK_RPR));
-    let content = crate::preserve::run_content(run.text, &run.marks, MARK_DOCX_XML);
+fn push_run_group(
+    out: &mut String,
+    seg: &tilo_doc::export::InlineSegmentRef<'_, '_>,
+    is_del: bool,
+) {
+    let kept_rpr = seg
+        .marks
+        .first(super::paragraph::MARK_RPR)
+        .and_then(|m| m.value.as_str());
+    let rpr = super::paragraph::run_props_xml(&run_props(seg.marks), kept_rpr);
+    let content = crate::preserve::segment_content_active(seg.text, seg.marks, MARK_DOCX_XML);
     if let Some(xml) = content.kept {
         out.push_str(xml);
     }
@@ -1197,6 +1191,7 @@ struct Numbering {
     base: i64,
     /// `(ordered, format, start)` → added numId.
     ids: Vec<((bool, String, i64), i64)>,
+    id_map: std::collections::HashMap<(bool, String, i64), i64>,
     list_paragraph_style: bool,
 }
 
@@ -1253,6 +1248,7 @@ impl Numbering {
             known,
             base,
             ids: Vec::new(),
+            id_map: std::collections::HashMap::new(),
             list_paragraph_style,
         }
     }
@@ -1286,8 +1282,8 @@ impl Numbering {
                 return 2;
             }
         }
-        if let Some((_, id)) = self.ids.iter().find(|(k, _)| *k == key) {
-            return *id;
+        if let Some(&id) = self.id_map.get(&key) {
+            return id;
         }
         let first = if self.original.is_some() {
             self.base
@@ -1297,6 +1293,7 @@ impl Numbering {
         let id = i64::try_from(self.ids.len())
             .unwrap_or(i64::MAX)
             .saturating_add(first);
+        self.id_map.insert(key.clone(), id);
         self.ids.push((key, id));
         id
     }

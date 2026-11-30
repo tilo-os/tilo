@@ -13,7 +13,7 @@ use crate::schema::{ATTR_BLOB_BYTES, ATTR_BLOB_H, ATTR_BLOB_MIME, ATTR_BLOB_W, M
 use crate::snapshot::{AttrVal, BlockView, DocSnapshot};
 use automerge::transaction::Transactable;
 use automerge::{AutoCommit, ScalarValue};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use tilo_resource::diff::{RunOp, text_runs};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -206,40 +206,97 @@ fn same_blocks(written: &[BlockView], source: &[BlockView]) -> bool {
 fn same_block(have: &BlockView, wanted: &BlockView) -> bool {
     have.kind == wanted.kind
         && have.text == wanted.text
-        && visible_attrs(&have.attrs) == visible_attrs(&wanted.attrs)
+        && have
+            .attrs
+            .iter()
+            .filter(|(k, _)| !HIDDEN_ATTRS.contains(&k.as_str()))
+            .eq(wanted
+                .attrs
+                .iter()
+                .filter(|(k, _)| !HIDDEN_ATTRS.contains(&k.as_str())))
         && same_marks(&have.marks, &wanted.marks)
         && same_blocks(&have.children, &wanted.children)
+}
+
+const HIDDEN_ATTRS: [&str; 4] = [ATTR_BLOB_BYTES, ATTR_BLOB_W, ATTR_BLOB_H, ATTR_BLOB_MIME];
+#[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum ValKey<'a> {
+    Bool(bool),
+    Int(i64),
+    Str(&'a str),
+    Float(u64),
+}
+type MarkKey<'a> = (usize, usize, &'a str, ValKey<'a>);
+fn shown_marks(spans: &[MarkSpan]) -> Vec<MarkKey<'_>> {
+    let mut out: Vec<_> = spans
+        .iter()
+        .filter(|s| s.name != MARK_AUTHOR && s.start < s.end)
+        .map(|s| {
+            let v = match &s.value {
+                MarkValue::Bool(b) => ValKey::Bool(*b),
+                MarkValue::Int(n) => ValKey::Int(*n),
+                MarkValue::Str(t) => ValKey::Str(t.as_str()),
+            };
+            (s.start, s.end, s.name.as_str(), v)
+        })
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 /// The spans a document shows, in a comparable form. Authorship is left out: who typed a run is a
 /// fact about this document's people, and no file carries one.
 fn same_marks(written: &[MarkSpan], source: &[MarkSpan]) -> bool {
-    let shown = |spans: &[MarkSpan]| -> BTreeSet<_> {
-        spans
-            .iter()
-            .filter(|span| span.name != MARK_AUTHOR && span.start < span.end)
-            .map(|span| {
-                (
-                    span.start,
-                    span.end,
-                    span.name.clone(),
-                    span_value(&span.value),
-                )
-            })
-            .collect()
-    };
-    shown(written) == shown(source)
+    (written.is_empty() && source.is_empty()) || shown_marks(written) == shown_marks(source)
 }
 
 /// The attributes a state carries, without the content descriptors the document projects onto image
 /// blocks: the blobs map owns those.
 fn visible_attrs(attrs: &BTreeMap<String, AttrVal>) -> BTreeMap<String, AttrVal> {
-    let hidden = [ATTR_BLOB_BYTES, ATTR_BLOB_W, ATTR_BLOB_H, ATTR_BLOB_MIME];
     attrs
         .iter()
-        .filter(|(key, _)| !hidden.contains(&key.as_str()))
+        .filter(|(key, _)| !HIDDEN_ATTRS.contains(&key.as_str()))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect()
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct BlockKey<'a>(
+    &'a str,
+    &'a str,
+    Vec<(&'a str, ValKey<'a>)>,
+    Vec<MarkKey<'a>>,
+    Vec<Self>,
+);
+fn block_key(block: &BlockView) -> Option<BlockKey<'_>> {
+    let attrs = block
+        .attrs
+        .iter()
+        .filter(|(k, _)| !HIDDEN_ATTRS.contains(&k.as_str()))
+        .map(|(k, v)| {
+            let vk = match v {
+                AttrVal::Int(n) => ValKey::Int(*n),
+                AttrVal::Bool(b) => ValKey::Bool(*b),
+                AttrVal::Str(s) => ValKey::Str(s.as_str()),
+                AttrVal::Float(f) if f.is_nan() => return None,
+                AttrVal::Float(f) => ValKey::Float(if *f == 0.0 { 0 } else { f.to_bits() }),
+            };
+            Some((k.as_str(), vk))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let children = block
+        .children
+        .iter()
+        .map(block_key)
+        .collect::<Option<Vec<_>>>()?;
+    Some(BlockKey(
+        &block.kind,
+        &block.text,
+        attrs,
+        shown_marks(&block.marks),
+        children,
+    ))
 }
 
 fn span_value(value: &MarkValue) -> (u8, i64, String) {
@@ -274,7 +331,7 @@ fn attr_value(value: &AttrVal) -> ScalarValue {
 /// start and end with pair first, by position, so the paragraph an edit typed into pairs with the
 /// one it was and is spliced in place; searched for alone, an empty paragraph would pair with a
 /// later empty one and every block between them would be rewritten.
-fn anchors(live: &[BlockView], want: &[&BlockView]) -> Vec<(usize, usize)> {
+fn anchors<'a>(live: &'a [BlockView], want: &[&'a BlockView]) -> Vec<(usize, usize)> {
     let start = live
         .iter()
         .zip(want)
@@ -293,20 +350,37 @@ fn anchors(live: &[BlockView], want: &[&BlockView]) -> Vec<(usize, usize)> {
         want.len().saturating_sub(end),
     );
     let mut pairs: Vec<(usize, usize)> = (0..start).map(|at| (at, at)).collect();
+    let mut want_pos: HashMap<BlockKey<'a>, VecDeque<usize>> =
+        HashMap::with_capacity(want_end.saturating_sub(start));
+    for (offset, &view) in want
+        .get(start..want_end)
+        .unwrap_or_default()
+        .iter()
+        .enumerate()
+    {
+        if let Some(key) = block_key(view) {
+            want_pos
+                .entry(key)
+                .or_default()
+                .push_back(start.saturating_add(offset));
+        }
+    }
     let mut from = start;
     for live_index in start..live_end {
-        let Some(block) = live.get(live_index) else {
-            continue;
-        };
-        let Some(offset) = want
-            .get(from..want_end)
-            .and_then(|rest| rest.iter().position(|view| same_block(block, view)))
+        let Some(positions) = live
+            .get(live_index)
+            .and_then(block_key)
+            .and_then(|k| want_pos.get_mut(&k))
         else {
             continue;
         };
-        let want_index = from.saturating_add(offset);
-        pairs.push((live_index, want_index));
-        from = want_index.saturating_add(1);
+        while positions.front().is_some_and(|&pos| pos < from) {
+            positions.pop_front();
+        }
+        if let Some(want_index) = positions.pop_front() {
+            pairs.push((live_index, want_index));
+            from = want_index.saturating_add(1);
+        }
     }
     pairs.extend((0..end).map(|at| (live_end.saturating_add(at), want_end.saturating_add(at))));
     pairs
