@@ -899,3 +899,42 @@ async fn a_pages_shell_reads_the_sessions_catalogue_and_no_other_connection_does
         })
         .await;
 }
+
+/// The app a page's link opened acts as the device that link verified, as the daemon opens a
+/// page's view: a browser the workspace never admitted reaches no record through the app, where
+/// the computer's own certificate would have reached it.
+#[tokio::test(flavor = "current_thread")]
+async fn an_app_opened_for_a_page_acts_as_the_device_the_page_verified() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            const APP_PEER: u64 = 910;
+            let env = Environment::new(true);
+            let mut services = env.membership.services();
+            services.workspace_grants = Some(Arc::new(LocalReportGrants(env.membership.clone())));
+            let root = ed25519_dalek::SigningKey::from_bytes(&[0x93; 32]);
+            let device = ed25519_dalek::SigningKey::from_bytes(&[0x94; 32]);
+            let browser = tilo_peer_state::fixture::member_cert(&root, &device, "Bo's browser");
+            services.launcher = Some(Arc::new(LaunchedHere {
+                app: env.route.app_id.clone(),
+                workspace: env.route.cluster_id.clone(),
+                opened_for: Mutex::new(None),
+                opened_with: Mutex::new(Some(browser)),
+            }));
+            let rig = Rig::with_services(&env, services).await;
+            let (app, _server, _client) = launched_app_connection(
+                &rig.state,
+                &rig.directories,
+                APP_PEER,
+                &env.route.app_id,
+                &env.route.cluster_id,
+            );
+            let refused = opened(&app, &env.route.channel_key()).await;
+            assert!(
+                refused.is_err(),
+                "the page's device is judged, not the computer's: {:?}",
+                refused.map(|_| ())
+            );
+            rig.stop().await;
+        })
+        .await;
+}

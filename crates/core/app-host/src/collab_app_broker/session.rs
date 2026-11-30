@@ -1024,9 +1024,10 @@ pub(super) async fn drive_connection(
     served.map_err(|error| BrokerError::failed(error.to_string()))
 }
 
-/// What a connection opened with `local_media` hands over, and the identity it acts as: a
-/// launched app as the device's own person, and as the agent its launch named; a host-mounted
-/// worker as the certificate the host admitted it under; anything else as nobody.
+/// What a connection opened with `local_media` hands over, and the identity it acts as: a view
+/// opened for a page as the device its link verified, and as the agent its launch named; a
+/// window the device launched as the device's own person, and as the agent its launch named; a
+/// host-mounted worker as the certificate the host admitted it under; anything else as nobody.
 fn connection_parts(
     state: &Arc<AppBrokerState>,
     worker: Option<&WorkerBinding>,
@@ -1043,7 +1044,16 @@ fn connection_parts(
             worker.certificate.clone(),
             None,
         )),
-        (None, Some(app)) => Some(ConnectionIdentity::device(state, app.member.clone())),
+        // A view opened for a page acts as the device that page's link verified, which is the
+        // person reading it: what its joins and its records reach is theirs, in every workspace
+        // they hold. An instance the device launched for its own window acts as the device's
+        // own person.
+        (None, Some(app)) => Some(match app.opened_with.as_ref() {
+            Some(certificate) => {
+                ConnectionIdentity::certified(certificate.clone(), app.member.clone())
+            }
+            None => ConnectionIdentity::device(state, app.member.clone()),
+        }),
         (None, None) => None,
     };
     (handed_descriptors, app_worker, identity)
