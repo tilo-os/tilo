@@ -490,6 +490,12 @@ struct ColumnFit {
     /// The action that is the strip of the window's views, when the row has one: it keeps its
     /// whole width, on the line under the row where the two do not fit beside each other.
     tabs: Option<usize>,
+    /// Whether the app's primary action stands on the line under the row: the row had no room
+    /// for its whole words beside the window's controls, the title giving way first.
+    primary_line: bool,
+    /// Whether the row's menu stands on the view switch's line: the switch then paints no
+    /// overflow of its own, and the choices it could not hold are named at the menu's top.
+    tabs_merged: bool,
     header: Option<HeaderRowFacts>,
 }
 
@@ -745,6 +751,10 @@ static INERT_PART: InertPart = InertPart;
 /// The action target of a command behind a column's "…": the column and the action's index in
 /// its header, while the menu is shut.
 const MORE_TARGET: &str = "nav-more:";
+
+/// The pick a menu row that chooses a view carries, above every action's index: the row's
+/// number says the segment after the base, and the row's pick never names an action.
+const VIEW_PICK_BASE: usize = 1 << 20;
 
 impl Widget for InertPart {
     fn build_layout(
@@ -2237,6 +2247,20 @@ impl NavShell {
         for column in Column::ALL {
             let count = at(&self.headers, column).actions.len();
             let (shown, control_only) = self.row_actions(column);
+            let hidden: Vec<(usize, String)> = {
+                let inputs = self.inputs.borrow();
+                let fit = inputs.fit.borrow();
+                if at(&fit, column).tabs_merged {
+                    at(&self.headers, column)
+                        .actions
+                        .iter()
+                        .find_map(|action| view_switch(&**action))
+                        .map(tilo_ui::widget::ToggleGroup::hidden_tabs)
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                }
+            };
             let controls = {
                 let inputs = self.inputs.borrow();
                 let fit = inputs.fit.borrow();
@@ -2246,46 +2270,62 @@ impl NavShell {
             if !header.more.take_open_request() {
                 continue;
             }
-            let items = header
-                .actions
+            // A row whose menu shares the switch's line names the choices it could not hold at
+            // the menu's top: one overflow, and every choice whole.
+            let mut rows: Vec<(usize, tilo_ui_controls::widget::context_menu::MenuItem)> = hidden
                 .iter()
-                .enumerate()
-                .filter(|(index, _)| action_in_menu(shown, control_only, &controls, count, *index))
-                .map(|(index, action)| {
-                    let node = action_node(&**action);
-                    let name = node
-                        .as_ref()
-                        .and_then(|node| node.name.clone())
-                        .unwrap_or_default();
-                    let mut item =
-                        tilo_ui_controls::widget::context_menu::MenuItem::selection(name)
-                            .with_enabled(node.as_ref().is_none_or(|node| !node.state.disabled));
-                    if let Some(checked) = node.as_ref().and_then(|node| node.state.checked) {
-                        item = item.with_checked(checked);
-                    }
-                    let Some(button) = button_of(&**action) else {
-                        return (index, item);
-                    };
-                    if let Some(icon) = button.glyph() {
-                        item = item.with_icon(icon);
-                    }
-                    if let Some(key) = button.declared_key() {
-                        item = item.with_shortcut(key);
-                    }
-                    if let Some(why) = button.why_disabled() {
-                        item = item.with_description(why);
-                    }
-                    let item = item.with_destructive(
-                        button.kind() == tilo_ui_controls::widget::ButtonRole::Destructive,
-                    );
-                    let item = match button.menu_group() {
-                        Some(group) => item.with_group(group),
-                        None => item,
-                    };
-                    (index, item)
+                .map(|(segment, label)| {
+                    (
+                        VIEW_PICK_BASE + segment,
+                        tilo_ui_controls::widget::context_menu::MenuItem::selection(label.clone()),
+                    )
                 })
                 .collect();
-            header.more.open_with(app.clone(), items, viewport);
+            rows.extend(
+                header
+                    .actions
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| {
+                        action_in_menu(shown, control_only, &controls, count, *index)
+                    })
+                    .map(|(index, action)| {
+                        let node = action_node(&**action);
+                        let name = node
+                            .as_ref()
+                            .and_then(|node| node.name.clone())
+                            .unwrap_or_default();
+                        let mut item =
+                            tilo_ui_controls::widget::context_menu::MenuItem::selection(name)
+                                .with_enabled(
+                                    node.as_ref().is_none_or(|node| !node.state.disabled),
+                                );
+                        if let Some(checked) = node.as_ref().and_then(|node| node.state.checked) {
+                            item = item.with_checked(checked);
+                        }
+                        let Some(button) = button_of(&**action) else {
+                            return (index, item);
+                        };
+                        if let Some(icon) = button.glyph() {
+                            item = item.with_icon(icon);
+                        }
+                        if let Some(key) = button.declared_key() {
+                            item = item.with_shortcut(key);
+                        }
+                        if let Some(why) = button.why_disabled() {
+                            item = item.with_description(why);
+                        }
+                        let item = item.with_destructive(
+                            button.kind() == tilo_ui_controls::widget::ButtonRole::Destructive,
+                        );
+                        let item = match button.menu_group() {
+                            Some(group) => item.with_group(group),
+                            None => item,
+                        };
+                        (index, item)
+                    }),
+            );
+            header.more.open_with(app.clone(), rows, viewport);
             self.paint_dirty = true;
         }
     }
@@ -2303,11 +2343,23 @@ impl NavShell {
             if header.more.take_app_choice() {
                 acted = true;
             }
-            if let Some(row) = header.more.take_choice()
-                && let Some(action) = header.actions.get_mut(row)
-            {
-                action.perform_action(&tilo_ui_base::a11y::Action::Activate, &[], state, path);
-                acted = true;
+            if let Some(row) = header.more.take_choice() {
+                // A row above every action's index names a view the switch could not hold
+                // whole: choosing it is pressing its segment. The rest run their actions.
+                if row >= VIEW_PICK_BASE {
+                    let segment = row - VIEW_PICK_BASE;
+                    if let Some(strip) = header
+                        .actions
+                        .iter_mut()
+                        .find_map(|action| view_switch_mut(&mut **action))
+                    {
+                        strip.choose_segment(segment);
+                    }
+                    acted = true;
+                } else if let Some(action) = header.actions.get_mut(row) {
+                    action.perform_action(&tilo_ui_base::a11y::Action::Activate, &[], state, path);
+                    acted = true;
+                }
             }
         }
         acted
@@ -3055,6 +3107,27 @@ impl Frame<'_> {
     }
 }
 
+impl NavShell {
+    /// Tell each row's view switch whether the row's menu shares its line, as the last layout
+    /// left them: the menu then names the choices the switch could not hold, and the switch
+    /// paints no second overflow beside it.
+    fn merge_view_overflow(&mut self) {
+        let merged: [bool; 4] = {
+            let inputs = self.inputs.borrow();
+            let fit = inputs.fit.borrow();
+            [0, 1, 2, 3].map(|index| fit[index].tabs_merged)
+        };
+        for column in Column::ALL {
+            let merged = at(&merged, column);
+            for action in &mut at_mut(&mut self.headers, column).actions {
+                if let Some(strip) = view_switch_mut(&mut **action) {
+                    strip.set_overflow_shown(!merged);
+                }
+            }
+        }
+    }
+}
+
 impl Widget for NavShell {
     fn on_nav_gesture(
         &mut self,
@@ -3287,6 +3360,7 @@ impl Widget for NavShell {
     }
 
     fn draw(&mut self, ctx: &mut tilo_ui_base::draw::DrawCtx<'_>) {
+        self.merge_view_overflow();
         #[allow(
             unused_variables,
             unused_mut,
@@ -3925,6 +3999,70 @@ pub fn view_tabs(action: &dyn Widget) -> bool {
     match (children.next(), children.next()) {
         (Some(only), None) => view_tabs(only),
         _ => false,
+    }
+}
+
+/// The view switch under `action`, when the action is the strip of the window's views: its
+/// choices go into the row's own menu where that menu stands on the switch's line.
+fn view_switch(action: &dyn Widget) -> Option<&tilo_ui::widget::ToggleGroup> {
+    if let Some(strip) = action
+        .as_any()
+        .and_then(|any| any.downcast_ref::<tilo_ui::widget::ToggleGroup>())
+    {
+        return Some(strip);
+    }
+    if let Some(tabs) = action
+        .as_any()
+        .and_then(|any| any.downcast_ref::<tilo_ui::widget::ViewTabs>())
+    {
+        return Some(tilo_ui_base::widget::Decorator::inner(tabs));
+    }
+    if let Some(inner) =
+        tilo_ui_base::widget::capability::capability::<dyn tilo_ui_base::widget::Decorated>(action)
+        && let Some(strip) = view_switch(inner.decorated())
+    {
+        return Some(strip);
+    }
+    let mut children = action.children().into_iter();
+    match (children.next(), children.next()) {
+        (Some(only), None) => view_switch(only),
+        _ => None,
+    }
+}
+
+/// [`view_switch`] mutably: the strip to tell whether its own overflow shows, and to choose in.
+fn view_switch_mut(action: &mut dyn Widget) -> Option<&mut tilo_ui::widget::ToggleGroup> {
+    if action
+        .as_any()
+        .is_some_and(|any| any.is::<tilo_ui::widget::ToggleGroup>())
+    {
+        return action
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<tilo_ui::widget::ToggleGroup>());
+    }
+    if action
+        .as_any()
+        .is_some_and(|any| any.is::<tilo_ui::widget::ViewTabs>())
+    {
+        let tabs = action
+            .as_any_mut()
+            .and_then(|any| any.downcast_mut::<tilo_ui::widget::ViewTabs>())?;
+        return Some(tilo_ui_base::widget::Decorator::inner_mut(tabs));
+    }
+    if tilo_ui_base::widget::capability::capability::<dyn tilo_ui_base::widget::DecoratedMut>(
+        action,
+    )
+    .is_some()
+    {
+        let inner = tilo_ui_base::widget::capability::capability_mut::<
+            dyn tilo_ui_base::widget::DecoratedMut,
+        >(action)?;
+        return view_switch_mut(inner.decorated_mut());
+    }
+    let mut children = action.children_mut().into_iter();
+    match (children.next(), children.next()) {
+        (Some(only), None) => view_switch_mut(only),
+        _ => None,
     }
 }
 

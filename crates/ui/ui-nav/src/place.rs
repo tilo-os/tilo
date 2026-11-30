@@ -239,6 +239,14 @@ fn place_header(
             compact.push(if capable { m.chip } else { *w });
         }
     }
+    let more = index_of(Part::More(column));
+    let more_control = more.filter(|_| !inputs.actions_listed);
+    // The row's menu is one of the header's chips, as wide as the controls beside it: a wider
+    // button would take room the row's actions read in.
+    let more_w = match more_control {
+        Some(index) => measure(ctx, index, None)?.0.min(m.chip),
+        None => 0.0,
+    };
     // The primary action keeps its words whatever room the row has: where they and the view
     // switch's whole width do not fit together, the switch stands on the line under the row.
     let worded = fit.words;
@@ -250,9 +258,50 @@ fn place_header(
     } else {
         false
     };
-    // The view switch stands in the row while it and the primary's words fit there together; it
-    // takes no room of the row's once it stands on the line under it.
-    let in_row = |index: usize| Some(index) != tabs || !tabs_line;
+    // The app's primary action keeps its whole words: where the row cannot hold them and the
+    // controls it cannot fold beside the window's controls — its title gone first — it stands on
+    // the line under the row, with the view switch where that line holds both.
+    let main_action = worded.or(fit.primary);
+    let beside_primary =
+        |index: usize| Some(index) != main_action && (Some(index) != tabs || !tabs_line);
+    let line_controls: Vec<usize> = fit
+        .controls
+        .iter()
+        .copied()
+        .filter(|index| beside_primary(*index) && Some(*index) != more)
+        .collect();
+    let controls_width: f64 = line_controls
+        .iter()
+        .map(|index| full.get(*index).copied().unwrap_or(0.0))
+        .sum::<f64>()
+        + gap * f64_of_usize(line_controls.len());
+    let more_room = if more_control.is_some() || inputs.app_menu {
+        gap + more_w
+    } else {
+        0.0
+    };
+    let primary_line = !inputs.actions_listed
+        && main_action.is_some_and(|main| {
+            full.get(main).copied().unwrap_or(0.0) + controls_width > avail + 0.5
+        });
+    fit.primary_line = primary_line;
+    // The row's menu stands beside the primary where the two fit the row together; else it
+    // stands at the end of the line under the row, beside the view switch, which leaves it room.
+    let menu_below = !inputs.actions_listed
+        && tabs_line
+        && !primary_line
+        && main_action.is_some_and(|main| {
+            full.get(main).copied().unwrap_or(0.0) + controls_width + more_room > avail + 0.5
+        });
+    // The row's menu and the switch's overflow are one control wherever both would show: the
+    // menu names the views the switch could not hold whole at its top. A row with no menu of
+    // its own leaves the switch its overflow, and a switch that holds every view shows none.
+    fit.tabs_merged = false;
+    // The view switch and the primary stand in the row while they fit there; either takes no
+    // room of the row's once it stands on the line under it.
+    let in_row = |index: usize| {
+        (Some(index) != tabs || !tabs_line) && (Some(index) != main_action || !primary_line)
+    };
     // A run of `widths` as the row stands it: the view switch's line is not in it.
     let run = |widths: &[f64], shown: usize| -> f64 {
         (0..shown.min(items.len()))
@@ -264,16 +313,10 @@ fn place_header(
             })
             .sum()
     };
-    let more = index_of(Part::More(column));
-    let more_control = more.filter(|_| !inputs.actions_listed);
-    let more_w = match more_control {
-        Some(index) => measure(ctx, index, None)?.0,
-        None => 0.0,
-    };
     let trailing = |widths: &[f64], shown: usize| -> f64 {
         let mut width = run(widths, shown);
         let rest = (0..items.len()).any(|index| in_row(index) && index >= shown);
-        if more_control.is_some() && !tabs_line && (rest || inputs.app_menu) {
+        if more_control.is_some() && !menu_below && (rest || inputs.app_menu) {
             width += if width > 0.0 { gap + more_w } else { more_w };
         }
         width
@@ -374,13 +417,25 @@ fn place_header(
             .map_or(0.0, super::header_parts::HeaderTitle::least_width)
     });
     if let Some((index, tw, th)) = measured_title {
-        let floor = match &forced {
-            Some(forced) => forced_row_floor(forced, primary_keep, &strips, gap, more_w),
-            // The primary's words are room the title must leave, though no decision above
-            // counted them: a row that sized the title against the icon the primary could show
-            // lays the title over the words the row stands.
-            None => {
-                trailing(&compact, must)
+        let floor = if let Some(forced) = &forced {
+            forced_row_floor(forced, primary_keep, &strips, gap, more_w)
+        } else {
+            // The primary's words are room the title must leave, though no decision above counted
+            // them: a row that sized the title against the icon the primary could show lays the
+            // title over the words the row stands. One that stands under the row leaves the title
+            // the row's room.
+            let floor = trailing(&compact, must)
+                // The row's menu stands in the row, and the title leaves it its room even where
+                // the actions above were counted without it.
+                + if more_control.is_some() && !menu_below {
+                    gap + more_w
+                } else {
+                    0.0
+                };
+            if primary_line {
+                floor
+            } else {
+                floor
                     + worded.map_or(0.0, |worded| {
                         (full.get(worded).copied().unwrap_or(0.0)
                             - compact.get(worded).copied().unwrap_or(0.0))
@@ -393,7 +448,9 @@ fn place_header(
         } else {
             avail
         };
-        let width = if spare + 0.5 >= least {
+        // A title says its whole words or goes away: a word cut to a letter and an ellipsis
+        // carries less than the window's name in the window's menu.
+        let width = if spare + 0.5 >= tw {
             tw.min(spare).clamp(0.0, avail)
         } else {
             0.0
@@ -501,13 +558,16 @@ fn place_header(
         (true, Some(index)) => Some((index, measure(ctx, index, None)?)),
         _ => None,
     };
+    // One overflow wherever both would show: a row that shows its menu and a switch that cannot
+    // hold every view name the rest in that menu, at any line the two stand on.
+    fit.tabs_merged = tabs_line && more_size.is_some() && tabs.is_some();
     let mut total: f64 = standing
         .iter()
         .map(|index| widths.get(*index).copied().unwrap_or(0.0))
         .sum::<f64>()
         + gap * f64_of_usize(standing.len().saturating_sub(1));
     if let Some((_, (mw, _))) = more_size
-        && !tabs_line
+        && !menu_below
     {
         total += if standing.is_empty() { mw } else { gap + mw };
     }
@@ -605,7 +665,7 @@ fn place_header(
     {
         let end = if total > 0.0 { actions_x0 - gap } else { trail };
         let spare = (end - lead).clamp(0.0, avail);
-        let opens = width > 0.0 || spare + 0.5 >= least;
+        let opens = width > 0.0 || spare + 0.5 >= tw;
         if opens && spare > width + 0.5 {
             if let Some(slot) = placed.get_mut(index) {
                 *slot = Some(centred(lead, spare, th));
@@ -615,7 +675,7 @@ fn place_header(
         }
     }
     for (k, (index, _, h)) in items.iter().enumerate() {
-        if Some(k) == tabs && tabs_line {
+        if (Some(k) == tabs && tabs_line) || (Some(k) == main_action && primary_line) {
             continue;
         }
         let rect = if standing.contains(&k) {
@@ -630,28 +690,55 @@ fn place_header(
             *slot = Some(rect);
         }
     }
-    // The view switch keeps its whole width on the line under the row. The first pass runs before
-    // the plan reserves that line, so it also steps the column's body down past it.
-    if let Some(tabs) = tabs
-        && tabs_line
-    {
-        let (part, _, _) = items[tabs];
+    // The line under the row holds the primary action's words and the view switch's width where
+    // the row could not: the switch from the line's leading end, the primary at its trailing end,
+    // and the row's menu in the row above. The first pass runs before the plan reserves that
+    // line, so it also steps the column's body down past it.
+    if primary_line || tabs_line {
         let y0 = if two_lines { row.y1 } else { header.y1 };
-        // The row's menu stands at the line's trailing end beside the switch: the switch takes
-        // the room the menu leaves, measured there, rather than standing under the menu.
-        let kept = match more_size {
-            Some((_, (mw, _))) => gap + mw,
-            None => 0.0,
-        };
-        let (w, h) = measure(ctx, part, Some((avail - kept).max(0.0)))?;
-        let h = h.min(line);
-        if let Some(slot) = placed.get_mut(part) {
-            *slot = Some(Rect::new(
-                lead,
-                y0 + (line - h) / 2.0,
-                lead + w,
-                y0 + (line + h) / 2.0,
-            ));
+        // The room the primary's words take at the line's trailing end, which the switch leaves.
+        let main = main_action.filter(|_| primary_line);
+        let main_w = main.map_or(0.0, |main| full.get(main).copied().unwrap_or(0.0));
+        let line_end = g.line_trail(column, m).max(lead);
+        if let Some(main) = main {
+            let (_, _, h) = items[main];
+            let h = h.min(line);
+            if let Some(slot) = placed.get_mut(items[main].0) {
+                *slot = Some(Rect::new(
+                    line_end - main_w,
+                    y0 + (line - h) / 2.0,
+                    line_end,
+                    y0 + (line + h) / 2.0,
+                ));
+            }
+        }
+        if let Some(tabs) = tabs.filter(|_| tabs_line) {
+            let (part, _, _) = items[tabs];
+            // The line under the row runs to the window's edge: the window's own buttons stand
+            // on the row alone. The switch takes that room, less the primary's words where they
+            // stand at its trailing end and the row's menu where it stands there too.
+            let line_avail = (g.line_trail(column, m) - lead).max(0.0);
+            let kept = if main.is_some() {
+                main_w + gap
+            } else if menu_below {
+                gap + more_w
+            } else {
+                0.0
+            };
+            // The switch takes the line's whole width: each choice stands whole in it, and the
+            // row's menu names the ones the line truly cannot hold.
+            let room = (line_avail - kept).max(0.0);
+            let (_, h) = measure(ctx, part, Some(room))?;
+            let w = room;
+            let h = h.min(line);
+            if let Some(slot) = placed.get_mut(part) {
+                *slot = Some(Rect::new(
+                    lead,
+                    y0 + (line - h) / 2.0,
+                    lead + w,
+                    y0 + (line + h) / 2.0,
+                ));
+            }
         }
         if !two_lines {
             for moved in [Part::Body(column), Part::Filter, Part::Controls] {
@@ -675,17 +762,17 @@ fn place_header(
         let rect = match more_size {
             // The switch's line keeps the room the primary's words take: the row's menu stands
             // at its trailing end, under the row, rather than over the action that fills it.
-            Some((_, (mw, mh))) if tabs_line => {
+            Some((_, (mw, mh))) if menu_below => {
                 let y0 = if two_lines { row.y1 } else { header.y1 };
                 let h = mh.min(line);
-                Rect::new(
-                    trail - mw,
-                    y0 + (line - h) / 2.0,
-                    trail,
-                    y0 + (line + h) / 2.0,
-                )
+                let end = g.line_trail(column, m).max(lead);
+                Rect::new(end - mw, y0 + (line - h) / 2.0, end, y0 + (line + h) / 2.0)
             }
-            Some((_, (mw, mh))) => centred(x.min(trail - mw).max(lead), mw, mh),
+            Some((_, (mw, mh))) => {
+                let mw = mw.min(m.chip);
+                let mh = mh.min(m.chip);
+                centred(x.min(trail - mw).max(lead), mw, mh)
+            }
             None => Rect::ZERO,
         };
         if let Some(slot) = placed.get_mut(index) {
@@ -737,9 +824,11 @@ fn place_header(
                         && widths.get(index).copied().unwrap_or(0.0)
                             > compact.get(index).copied().unwrap_or(0.0) + 0.5
                 }),
-                primary_shown: words
-                    .or(primary)
-                    .is_none_or(|names| standing.contains(&names)),
+                // The primary stands in the row, or on the line under it where the row could
+                // not hold its words: either way the row did not drop it into its menu.
+                primary_shown: words.or(primary).is_none_or(|names| {
+                    standing.contains(&names) || (primary_line && Some(names) == main_action)
+                }),
             }),
         );
     }

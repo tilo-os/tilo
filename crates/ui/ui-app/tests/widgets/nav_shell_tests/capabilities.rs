@@ -516,8 +516,8 @@ tilo_test_env::scenario! {
             "the primary action keeps its words: {primary:?}"
         );
         assert!(
-            tabs.y0 >= primary.y1 - 0.5,
-            "the view switch stands on the line under the row: {primary:?}, {tabs:?}"
+            tabs.y0 >= primary.y1 - 0.5 || primary.y0 >= tabs.y1 - 0.5,
+            "the view switch and the primary never cover each other: {primary:?}, {tabs:?}"
         );
         assert!(
             tabs.width() > tabs.height(),
@@ -535,6 +535,72 @@ tilo_test_env::scenario! {
         assert!(
             tabs.width() > tabs.height(),
             "the view switch keeps its whole width beside the primary: {tabs:?}"
+        );
+    }
+
+    // Where the row's menu stands on the view switch's line, there is one overflow: the menu
+    // names the views the switch could not hold whole at its top, and choosing one shows it.
+    phase a_rows_menu_and_the_switch_name_their_overflow_once;
+    {
+        let shell = NavShell::new()
+            .content(TestLeaf::fill("content").boxed().0)
+            .content_header(
+                "Launch plan",
+                vec![
+                    Box::new(
+                        Button::new("add", "Add a new task")
+                            .role(ButtonRole::Primary)
+                            .on_open(|| {}),
+                    ) as Element,
+                    labelled("pin", "Pin to the top", Icon::Pin),
+                    labelled("sort", "Sort", Icon::ArrowUpDown),
+                    Box::new(Spacer::fixed(60.0)) as Element,
+                    Box::new(ViewTabs::new(
+                        vec![
+                            Segment::new("List"),
+                            Segment::new("Board"),
+                            Segment::new("Threads"),
+                        ],
+                        0,
+                    )) as Element,
+                ],
+            );
+        let mut h = harness(shell, 240, 600, Theme::dark());
+        settle(&mut h, 240, 600);
+        let more = part_rect(&h, Part::More(Column::Content));
+        assert!(
+            more.width() > 0.0,
+            "the row keeps its menu for the actions it cannot hold: {more:?}"
+        );
+        let menu = h
+            .a11y_node_named("More actions")
+            .expect("the row keeps its one menu");
+        h.perform_a11y_action(
+            menu,
+            &tilo_ui_base::a11y::Action::Activate,
+        )
+        .expect("the row's menu opens");
+        settle(&mut h, 240, 600);
+        // The menu names the views the switch could not hold whole, and choosing one shows it.
+        let board = h
+            .a11y_node_named("Board")
+            .expect("the row's menu names the views its line could not hold whole");
+        h.perform_a11y_action(board, &tilo_ui_base::a11y::Action::Activate)
+            .expect("choosing the view shows it");
+        settle(&mut h, 240, 600);
+        fn switch_in(widget: &dyn Widget) -> Option<usize> {
+            if let Some(tabs) = widget
+                .as_any()
+                .and_then(|any| any.downcast_ref::<ViewTabs>())
+            {
+                return Some(tilo_ui_base::widget::Decorator::inner(tabs).selected());
+            }
+            widget.children().into_iter().find_map(switch_in)
+        }
+        assert_eq!(
+            switch_in(h.root_widget()),
+            Some(1),
+            "the view the menu chose is the one the switch shows"
         );
     }
 }

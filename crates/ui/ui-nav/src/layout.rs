@@ -279,6 +279,17 @@ impl NavGeometry {
         band.x1 - edge
     }
 
+    /// The trailing end of the line under `column`'s row: the window's own buttons stand on the
+    /// row alone, so the line under it runs to the column's own trailing edge instead.
+    pub(super) fn line_trail(&self, column: Column, m: &Metrics) -> f64 {
+        let edge = if column == Column::Sidebar {
+            m.inset
+        } else {
+            m.row.gutter
+        };
+        (self.column(column).x1 - edge).max(self.header(column).x1 - edge)
+    }
+
     /// The run of a header the app's actions may take: from the header's
     /// start to before the trailing shell buttons.
     pub(super) fn actions_band(&self, column: Column) -> Rect {
@@ -872,11 +883,12 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
         let x = g.sidebar_column.x1;
         g.resize_handle = Rect::new(x, row_of(Column::Sidebar), x + 2.0 * m.resize_grip, h);
     }
-    // 11. A strip of the window's views keeps its whole width. Where it and the primary action's
-    // words do not fit the row together, it stands on the line under the row, and the column's
-    // body starts below both.
+    // 11. A strip of the window's views keeps its whole width, and the primary action its whole
+    // words. Where they do not fit the row — together, or beside the window's controls with the
+    // title at its least — the strip or the primary stands on the line under the row, and the
+    // column's body starts below both.
     for column in [Column::Overview, Column::Content] {
-        if !tabs_line(inputs, &g, column, &m) {
+        if !second_line(inputs, &g, column, &m) {
             continue;
         }
         let line = g.header(column).height();
@@ -909,9 +921,10 @@ pub(super) fn plan_columns(inputs: &Inputs, w: f64, h: f64) -> NavGeometry {
     g
 }
 
-/// Whether `column`'s header needs the line under it: the app's primary action says its words, the
-/// strip of the window's views keeps its whole width, and the two do not fit the row together.
-fn tabs_line(inputs: &Inputs, g: &NavGeometry, column: Column, m: &Metrics) -> bool {
+/// Whether `column`'s header needs the line under it: the primary action stands there because the
+/// row cannot hold its whole words beside the window's controls, or the strip of the window's views
+/// does because it and the primary's words do not fit the row together.
+fn second_line(inputs: &Inputs, g: &NavGeometry, column: Column, m: &Metrics) -> bool {
     if inputs.actions_listed {
         return false;
     }
@@ -921,6 +934,9 @@ fn tabs_line(inputs: &Inputs, g: &NavGeometry, column: Column, m: &Metrics) -> b
     }
     let fit = inputs.fit.borrow();
     let fit = &fit[column.index()];
+    if fit.primary_line {
+        return true;
+    }
     let (Some(tabs), Some(worded)) = (fit.tabs, fit.words) else {
         return false;
     };

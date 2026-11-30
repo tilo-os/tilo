@@ -384,6 +384,15 @@ pub struct ToggleGroup {
     measured_width: Option<f32>,
     rows: usize,
     scroll_x: f64,
+    /// The trailing control a strip of page tabs whose choices do not fit stand whole opens the
+    /// rest from: the choices it cannot hold whole wait in its menu, never cut to fit.
+    more_rect: Option<Rect>,
+    /// The first choice the strip could not hold whole (`segments.len()` where it holds them
+    /// all): the row that shares its line may name them in its one menu instead.
+    hidden_from: usize,
+    /// Whether the strip paints its own trailing control: a row whose menu stands on the same
+    /// line names the choices the strip could not hold there, so there is one overflow only.
+    overflow_shown: bool,
     touch: SegmentedTouch,
     layout_dirty: bool,
     pressed_into_focus: bool,
@@ -455,6 +464,9 @@ impl ToggleGroup {
             measured_width: None,
             rows: 1,
             scroll_x: 0.0,
+            more_rect: None,
+            hidden_from: 0,
+            overflow_shown: true,
             touch: SegmentedTouch::default(),
             layout_dirty: true,
             pressed_into_focus: false,
@@ -829,6 +841,38 @@ impl ToggleGroup {
         self.chosen.as_deref()
     }
 
+    /// The choices the strip could not hold whole, as the index they stand at and their words:
+    /// a row whose menu stands on the strip's line names them there, so one overflow serves both.
+    #[must_use]
+    pub fn hidden_tabs(&self) -> Vec<(usize, String)> {
+        self.segments
+            .iter()
+            .enumerate()
+            .skip(self.hidden_from)
+            .map(|(index, segment)| (index, segment.label.clone()))
+            .collect()
+    }
+
+    /// Whether the strip paints its own overflow control: the row whose menu shares its line
+    /// names the choices it could not hold, so the strip paints none beside that one.
+    pub fn set_overflow_shown(&mut self, shown: bool) {
+        if self.overflow_shown != shown {
+            self.overflow_shown = shown;
+            self.cache_dirty = true;
+            // The strip reserves no room for a control it does not paint: its choices take
+            // that width, and the row names the ones it cannot hold.
+            self.layout_dirty = true;
+        }
+    }
+
+    /// Choose `index` as a person pressing its segment does: the choice's own change runs, never
+    /// a silent state set, so the window shows the view the person picked in the strip's menu.
+    pub fn choose_segment(&mut self, index: usize) {
+        if index < self.segments.len() {
+            self.request_selection(index);
+        }
+    }
+
     /// Does **not** run the `on_choose` callback, which is for user-driven changes. [`NONE_CHOSEN`] clears
     /// the choice.
     pub fn set_selected(&mut self, selected: usize) {
@@ -881,10 +925,7 @@ impl ToggleGroup {
             self.rows = rows;
             (rects, vec![false; self.segments.len()])
         } else if self.style == SegmentedStyle::Tabs && measured {
-            let (widths, use_short) = tab_fit(rect.width(), &self.naturals);
-            let content: f64 = widths.iter().map(|(width, _)| width).sum();
-            self.scroll_x = self.scroll_x.clamp(0.0, (content - rect.width()).max(0.0));
-            (packed(rect, &widths, self.scroll_x), use_short)
+            self.place_tabs(rect)
         } else if measured {
             // A strip given the whole row shares it equally: one segment per choice, each the
             // same width, whichever of its words fit that share.
@@ -906,6 +947,60 @@ impl ToggleGroup {
         if self.painted.resized(self.rect) {
             self.cache_dirty = true;
         }
+    }
+
+    /// Where a page-tab strip's choices stand: each at its whole words, and, where they do not
+    /// all fit, a trailing control that opens the rest from its menu. A choice the strip cannot
+    /// hold whole waits there, never cut short to fit.
+    fn place_tabs(&mut self, rect: Rect) -> (Vec<Rect>, Vec<bool>) {
+        let (widths, use_short) = tab_fit(rect.width(), &self.naturals);
+        let content: f64 = widths.iter().map(|(width, _)| width).sum();
+        self.scroll_x = 0.0;
+        if content <= rect.width() + 0.5 {
+            self.more_rect = None;
+            self.hidden_from = self.segments.len();
+            return (packed(rect, &widths, 0.0), use_short);
+        }
+        // Every choice says its whole words or waits in the strip's menu: a tab is never cut to
+        // fit, nor shortened to a form of its own.
+        let full: Vec<f64> = self.naturals.iter().map(|(full, _)| *full).collect();
+        // The strip's overflow is a narrow control at the line's end, never a tab of its own:
+        // the choices keep the width, and the ellipsis says there are more. A row whose own menu
+        // names them leaves the strip that width too.
+        let more_w = if self.overflow_shown {
+            (self.metrics.pad_x + self.metrics.icon)
+                .min(rect.width())
+                .max(0.0)
+        } else {
+            0.0
+        };
+        let room = (rect.width() - more_w).max(0.0);
+        let mut x = rect.x0;
+        let mut shown = 0usize;
+        for width in &full {
+            if x + width > rect.x0 + room + 0.5 {
+                break;
+            }
+            x += width;
+            shown += 1;
+        }
+        self.more_rect = Some(Rect::new(rect.x1 - more_w, rect.y0, rect.x1, rect.y1));
+        self.hidden_from = shown;
+        let mut x = rect.x0;
+        let rects = full
+            .iter()
+            .enumerate()
+            .map(|(index, width)| {
+                if index >= shown {
+                    return Rect::ZERO;
+                }
+                let at = Rect::new(x, rect.y0, x + width, rect.y1);
+                x += width;
+                at
+            })
+            .collect();
+        let use_short = vec![false; self.segments.len()];
+        (rects, use_short)
     }
 
     /// Where each choice stands: as wide as its words where the strip holds its own choices, or
@@ -1536,14 +1631,18 @@ impl ToggleGroup {
             return;
         }
         let segs = face.segments;
-        let (Some(first), Some(last)) = (segs.first(), segs.last()) else {
+        let metrics = StripMetrics::of(face.control_size, theme);
+        // The strip's face spans the choices it holds whole: one it could not paints nothing,
+        // and names itself in the strip's menu.
+        let Some(outer) = segs
+            .iter()
+            .filter(|seg| seg.width() > 0.0)
+            .fold(None, |acc: Option<Rect>, seg| {
+                Some(acc.map_or(*seg, |outer| outer.union(*seg)))
+            })
+        else {
             return;
         };
-        let metrics = StripMetrics::of(face.control_size, theme);
-        let outer = segs.iter().fold(
-            Rect::new(first.x0, first.y0, last.x1, first.y1),
-            |acc, seg| acc.union(*seg),
-        );
         if face.disabled {
             tilo_ui_controls::widget::paint_disabled(scene, transform, &outer);
         }
@@ -1558,6 +1657,10 @@ impl ToggleGroup {
 
         let lifts_hover = face.chosen.is_some();
         for (i, seg) in segs.iter().enumerate() {
+            // A choice the strip could not hold whole waits in its menu, and paints nothing.
+            if seg.width() <= 0.0 {
+                continue;
+            }
             let selected = is_on(i);
             let hovered = lifts_hover && hovered == Some(i) && !selected;
             if !(selected || hovered) {
@@ -1848,6 +1951,20 @@ impl ToggleGroup {
             *handled = true;
             if refused {
                 self.press_refused(self.selected);
+                return;
+            }
+            self.pressed_into_focus |= !self.is_focused;
+            *focus_target = Some(node_id);
+            self.open_fold_menu();
+            return;
+        }
+        // The choices the strip could not hold whole open from its trailing control, each whole
+        // in that menu (a row whose own menu shares the line names them instead).
+        if let Some(more) = self.more_rect.filter(|_| self.overflow_shown)
+            && more.contains(pos)
+        {
+            *handled = true;
+            if refused {
                 return;
             }
             self.pressed_into_focus |= !self.is_focused;
@@ -2313,6 +2430,19 @@ impl Widget for ToggleGroup {
             face = face.folded(self.hovered.is_some(), self.menu.is_open());
         }
         Self::paint(cached, Affine::IDENTITY, text_renderer, theme, &face);
+        if let Some(more) = self.more_rect.filter(|_| self.overflow_shown) {
+            // The strip's own overflow is the toolkit's one overflow control: the choice it
+            // could not hold whole opens from here, as every other overflow does.
+            let edge = self.metrics.icon.min(more.height());
+            tilo_ui_base::icons::draw_icon(
+                cached,
+                Affine::IDENTITY,
+                Rect::from_center_size(more.center(), (edge, edge)),
+                tilo_ui_base::icons::Icon::MoreHorizontal,
+                theme.text_dim,
+                tilo_ui_base::icons::LUCIDE_DEFAULT_STROKE_PX,
+            );
+        }
         if clip {
             cached.pop_layer();
         }

@@ -163,7 +163,9 @@ impl Widget for HeaderTitle {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, text, theme, mut env) = ctx.parts();
-        if self.covered || self.rect.width() <= 0.0 {
+        // A title the row cannot give its least reading goes away whole: a lone ellipsis names
+        // nothing, and the window's menu still names the window.
+        if self.covered || self.rect.width() <= 0.0 || self.rect.width() + 0.5 < self.least_width {
             return;
         }
         if let Some(title) = self.title.as_deref() {
