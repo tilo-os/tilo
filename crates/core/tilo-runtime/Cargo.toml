@@ -150,6 +150,8 @@ tilo-system-journal = { version = "0.1.0", path = "../system-journal" }
 tilo-reference = { version = "0.1.0", path = "../reference" }
 tilo-automerge-isolate.workspace = true
 tilo-desktop-model = { path = "../../desktop/desktop-model" }
+# The layout's one action and the function that applies it to the layout document.
+tilo-layout = { path = "../../desktop/layout" }
 # The document-media capability over the content store, and the workspace
 # files mirrored into a folder where nothing mounts them.
 tilo-fs = { package = "tilo-fs", path = "../fs", features = ["tree-sync"] }

@@ -578,21 +578,27 @@ impl Computer {
                 tilo_desktop_model::shared_resource::housekeeping_message(person, &layout),
             ),
         );
-        let change = tilo_desktop_model::place::place_view(
+        let none = |_: &str, _: &str| None;
+        // The computer's own layout: what it shows in front is its own, never the daemon's.
+        let change = tilo_layout::apply_to_document(
             &layout,
-            &tilo_desktop_model::place::Opener {
-                person,
+            &automerge::AutoCommit::new(),
+            &tilo_layout::LayoutAction::OpenWindow {
+                app: app.to_owned(),
+                title: title.to_owned(),
+                record: String::new(),
                 opened_by: None,
             },
-            &tilo_desktop_model::place::View {
-                app_id: app,
-                title,
-                document: "",
-                beside: None,
+            &tilo_layout::Applying {
+                by_the_person: true,
+                author: person,
+                shows: &none,
+                records: &[],
             },
             1_763_000_000,
         )
         .unwrap()
+        .layout
         .expect("the window is added");
         tilo_automerge::ApplyIncoming::load_incoming(&mut layout, &change).unwrap();
         tilo_test_env::within("the daemon takes the computer's layout", async {

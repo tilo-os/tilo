@@ -1254,3 +1254,202 @@ fn every_arranging_press_reaches_the_record_on_a_salted_device() {
         "the other place stayed in its own strip"
     );
 }
+
+/// The layout record of the workspace in front, as this computer's store keeps it: `None` until a
+/// write of it is whole there.
+fn stored_layout(session: &Session) -> Option<automerge::AutoCommit> {
+    let workspace = session.handle().read(|tree| tree.active).to_string();
+    let stored = session
+        .stored_record(
+            tilo_desktop_model::ownership::DESKTOP_APP,
+            &workspace,
+            tilo_desktop_model::ownership::DESKTOP_DOCUMENT,
+        )
+        .ok()??;
+    automerge::AutoCommit::load(&stored).ok()
+}
+
+/// The person's own view of the layout of the workspace in front, as this computer's store keeps
+/// it: an empty one until a write of it is whole there.
+fn stored_view(session: &Session) -> automerge::AutoCommit {
+    let workspace = session.handle().read(|tree| tree.active).to_string();
+    session
+        .stored_record(
+            tilo_desktop_model::ownership::DESKTOP_APP,
+            &workspace,
+            &tilo_desktop_model::person_view::resource_of(&person()),
+        )
+        .ok()
+        .flatten()
+        .and_then(|stored| automerge::AutoCommit::load(&stored).ok())
+        .unwrap_or_default()
+}
+
+/// The window in front in a person's view: the strip in front, the group in front of it and the
+/// tab in front of that group.
+fn in_front(view: &automerge::AutoCommit) -> Option<(u64, u64, u64)> {
+    let view = tilo_desktop_model::person_view::PersonView::read(view);
+    let strip = view.front_strip?;
+    let group = *view.front_group.get(&strip)?;
+    Some((strip.0, group, *view.front_tab.get(&group)?))
+}
+
+/// The window the shell shows in front of `workspace`: the person's view as it stands on the
+/// shell, which the session writes to their record once it rests.
+fn shown_in_front(
+    session: &Session,
+    workspace: tilo_desktop_model::WorkspaceId,
+) -> Option<(u64, u64, u64)> {
+    let view = session
+        .handle()
+        .read(|tree| tilo_desktop_model::person_view::PersonView::of(tree, workspace));
+    let strip = view.front_strip?;
+    let group = *view.front_group.get(&strip)?;
+    Some((strip.0, group, *view.front_tab.get(&group)?))
+}
+
+/// What the person sees of `doc`'s layout of the workspace in front: each row by its id, each
+/// window in it by its id with its places in order (each with whether it is pinned) and the one in
+/// front, and where each window stands on the canvas.
+type Arrangement = (
+    Vec<(u64, Vec<(u64, Vec<(u64, bool)>, u64)>)>,
+    Vec<(u64, (i32, i32, u32, u32))>,
+);
+
+fn arrangement(
+    doc: &automerge::AutoCommit,
+    workspace: tilo_desktop_model::WorkspaceId,
+) -> Arrangement {
+    let desktop =
+        tilo_desktop_model::shared_resource::read(doc, None).expect("the record holds a layout");
+    let held = desktop
+        .tree
+        .workspaces
+        .iter()
+        .find(|held| held.id() == workspace)
+        .expect("the workspace is in the record");
+    let rows = held
+        .strips
+        .iter()
+        .map(|strip| {
+            let windows = strip
+                .window_groups
+                .iter()
+                .map(|group| {
+                    let tabs = group.tabs.iter().map(|tab| (tab.id, tab.pinned)).collect();
+                    (group.id, tabs, group.active_tab)
+                })
+                .collect();
+            (strip.id.0, windows)
+        })
+        .collect();
+    let places = held
+        .layout
+        .places
+        .iter()
+        .map(|(group, place)| (*group, (place.x, place.y, place.width, place.height)))
+        .collect();
+    (rows, places)
+}
+
+// (9) An action the shell applies at once and the same action the daemon applies to the record
+// leave the record the same: both go through the one function that applies a layout action, so
+// what the person saw under their hand is what the daemon's write settles on.
+#[test]
+fn the_shells_apply_and_the_daemons_leave_the_same_record() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let mut session = session();
+    step(&mut session);
+    let first = open_window(&mut session, "org.example.Notes");
+    let second = open_window(&mut session, "org.example.Files");
+    let row = add_strip(&session, "Second");
+    step(&mut session);
+    let workspace = session.handle().read(|tree| tree.active);
+    let actions = [
+        move_to(first, row),
+        layout::LayoutAction::Position {
+            place: second,
+            x: 1_400,
+            y: 300,
+        },
+        layout::LayoutAction::Size {
+            place: second,
+            width: 800,
+            height: 560,
+        },
+        layout::LayoutAction::Activate { place: second },
+        layout::LayoutAction::Pin {
+            place: first,
+            pinned: true,
+        },
+        layout::LayoutAction::Close { place: second },
+    ];
+    let none = |_: &str, _: &str| None;
+    let person = person();
+    for action in actions {
+        // The record as it stands before the action, once the shell's last change is written.
+        let before =
+            crate::common::wait_for(&mut session, "the record to hold the layout", |session| {
+                let doc = stored_layout(session)?;
+                let shown = session.handle().read(Clone::clone);
+                let laid = arrangement(&doc, workspace);
+                let held = shown
+                    .workspaces
+                    .iter()
+                    .find(|held| held.id() == workspace)?
+                    .strips
+                    .iter()
+                    .map(|strip| strip.id.0)
+                    .collect::<Vec<_>>();
+                (laid.0.iter().map(|(id, _)| *id).collect::<Vec<_>>() == held).then_some(doc)
+            });
+        let mut daemons = before.clone();
+        let view = stored_view(&session);
+        let written = tilo_layout::apply_to_document(
+            &before,
+            &view,
+            &action,
+            &tilo_layout::Applying {
+                by_the_person: true,
+                author: &person,
+                shows: &none,
+                records: &[],
+            },
+            1_763_000_000,
+        )
+        .expect("the daemon applies it");
+        assert!(
+            !written.is_nothing(),
+            "{action:?} changes the layout or what is in front"
+        );
+        if let Some(change) = &written.layout {
+            tilo_automerge::ApplyIncoming::load_incoming(&mut daemons, change).unwrap();
+        }
+        let wanted = arrangement(&daemons, workspace);
+        // What the daemon brings in front, where the action brings a window forward.
+        let front = written.view.as_ref().map(|change| {
+            let mut kept = view.clone();
+            tilo_automerge::ApplyIncoming::load_incoming(&mut kept, change).unwrap();
+            in_front(&kept)
+        });
+
+        // The shell applies it at once, as the person's, and writes what it shows.
+        session.layout().borrow_mut().ask_person(&action).unwrap();
+        let settled = crate::common::reached(&mut session, |session| {
+            let laid =
+                stored_layout(session).is_some_and(|doc| arrangement(&doc, workspace) == wanted);
+            let fronted = front
+                .as_ref()
+                .is_none_or(|front| shown_in_front(session, workspace) == *front);
+            laid && fronted
+        });
+        assert!(
+            settled,
+            "after {action:?} the shell's record is not the daemon's.\n\
+             daemon's layout: {wanted:?}\nshell's layout: {:?}\n\
+             daemon's front: {front:?}\nshell's front: {:?}",
+            stored_layout(&session).map(|doc| arrangement(&doc, workspace)),
+            shown_in_front(&session, workspace),
+        );
+    }
+}

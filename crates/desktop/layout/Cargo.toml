@@ -10,6 +10,8 @@ license.workspace = true
 automerge.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# A change is taken in as a peer's is (clippy.toml).
+tilo-automerge.workspace = true
 tilo-desktop-model = { path = "../desktop-model" }
 tilo-failure = { version = "0.1.0", path = "../../platform/tilo-failure" }
 
@@ -19,8 +21,6 @@ tilo-failure = { version = "0.1.0", path = "../../platform/tilo-failure" }
 workspace-hack = { version = "0.1" }
 
 [dev-dependencies]
-# A change is taken in as a peer's is (clippy.toml).
-tilo-automerge.workspace = true
 tilo-member-types.workspace = true
 
 [lints]

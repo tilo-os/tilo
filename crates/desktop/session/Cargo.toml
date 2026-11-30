@@ -535,6 +535,8 @@ tilo-ui-window-widgets = { version = "0.1.0", path = "../../ui/ui-window-widgets
 [dev-dependencies]
 # CPU instructions of the session's work during an open, deterministic across machines.
 iai-callgrind = "=0.16.1"
+# The daemon's apply of a layout action, which the shell's must match.
+tilo-layout = { path = "../layout" }
 # The notification service's socket, as an app connects it in tests.
 tilo-socket = { version = "0.1.0", path = "../../platform/tilo-socket" }
 # The canonical compiled form of the surface this crate publishes.
