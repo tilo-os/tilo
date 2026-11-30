@@ -35,6 +35,8 @@ use crate::language::host;
 
 const TASKS: &str = "so.tilo.tasks";
 const NOTES: &str = "so.tilo.notes";
+/// The Files app, installed here and openable by the person like any other.
+const FILES: &str = "so.tilo.file-explorer";
 const SHELL: &str = "so.tilo.shell";
 /// The layout's provider and resource, whose actions place, read and close the windows of a
 /// workspace on this computer.
@@ -515,21 +517,17 @@ impl Computer {
         })
     }
 
-    /// The tab in front on the computer's layout, which the layout's own activate writes.
-    async fn front(&self) -> Option<u64> {
-        let layout = self.layout().await?;
-        let desktop = tilo_desktop_model::shared_resource::read(&layout, None)?;
-        let tree = &desktop.tree;
-        let strip = tree.active_strip.get(&tree.active)?;
-        let group = tree.active_group.get(strip)?;
-        tree.workspaces
-            .iter()
-            .flat_map(|workspace| &workspace.strips)
-            .find(|workspace_strip| workspace_strip.id.raw() == strip.raw())?
-            .window_groups
-            .iter()
-            .find(|window_group| window_group.id == *group)
-            .map(|window_group| window_group.active_tab)
+    /// The tab in front in `person`'s view of the computer's layout, which the layout's own
+    /// activate writes: what is in front is theirs, so the workspace's shared layout never holds
+    /// it.
+    async fn front(&self, person: &str) -> Option<u64> {
+        let record = tilo_desktop_model::person_view::resource_of(person);
+        let bytes = self.document(&self.workspace, DESKTOP_APP, &record).await?;
+        let doc = automerge::AutoCommit::load(&bytes).ok()?;
+        let view = tilo_desktop_model::person_view::PersonView::read(&doc);
+        let strip = view.front_strip?;
+        let group = *view.front_group.get(&strip)?;
+        view.front_tab.get(&group).copied()
     }
 
     /// Where the window `tab` stands on the canvas, as the computer reads the layout: what a
@@ -1618,7 +1616,7 @@ async fn shell_document(
 /// the owner reads the apps installed here, a second person denied one reads exactly the other.
 #[test]
 fn a_pages_launcher_lists_exactly_the_apps_its_person_may_open() {
-    host::run_with(&["shell", "tasks", "notes"], |host| async move {
+    host::run_with(&["shell", "files", "tasks", "notes"], |host| async move {
         let (daemon, workspace) = (host.daemon(), host.workspace().to_owned());
         let computer = Computer::of(&daemon, &workspace);
         computer.open_first(host.person(), (TASKS, "Tasks")).await;
@@ -1628,9 +1626,9 @@ fn a_pages_launcher_lists_exactly_the_apps_its_person_may_open() {
         let apps = launcher_apps(&listed);
         assert_eq!(
             apps,
-            [NOTES, TASKS],
+            [FILES, NOTES, TASKS],
             "the owner's launcher lists {apps:?}; the apps they may open are {:?}",
-            [NOTES, TASKS]
+            [FILES, NOTES, TASKS]
         );
 
         let notes_row = listed_app(&listed, NOTES)
@@ -1638,8 +1636,9 @@ fn a_pages_launcher_lists_exactly_the_apps_its_person_may_open() {
         page.act(Some((notes_row, PageAction::Activate))).await;
         computer.shows(&[TASKS, NOTES]).await;
 
-        // A second person, who may open Notes but not Tasks: their page lists exactly theirs.
-        let (_, bo, root) = host
+        // A second person, who may open Notes but not Tasks: their page lists exactly theirs,
+        // read from their laptop, the device the workspace knows them by.
+        let (_, bo, _) = host
             .other_member(
                 "Bo's laptop",
                 &workspace,
@@ -1662,27 +1661,21 @@ fn a_pages_launcher_lists_exactly_the_apps_its_person_may_open() {
             )
             .await
             .expect("the workspace takes the owner's answer");
-        let (_, bo_browser) = host::certified(
-            &root,
-            root.verifying_key().to_bytes(),
-            "Bo's browser",
-            tilo_user_identity::DeviceCapabilities::member(),
-        );
-        let theirs = Page::of(&daemon, &workspace, &host::linked(&bo_browser, &workspace)).await;
+        let theirs = Page::of(&daemon, &workspace, &host::linked(&bo, &workspace)).await;
         let their_apps = launcher_apps(&theirs.open_launcher().await);
         assert_eq!(
             their_apps,
-            [NOTES],
+            [FILES, NOTES],
             "the second person's launcher lists {their_apps:?}; the apps they may open are {:?}, \
              not the Tasks they were denied",
-            [NOTES]
+            [FILES, NOTES]
         );
         let apps = launcher_apps(&page.open_launcher().await);
         assert_eq!(
             apps,
-            [NOTES, TASKS],
+            [FILES, NOTES, TASKS],
             "the owner's launcher lists {apps:?}; the apps they may open are {:?}",
-            [NOTES, TASKS]
+            [FILES, NOTES, TASKS]
         );
         theirs.close();
         page.close();
@@ -1723,7 +1716,7 @@ fn a_pages_dock_focuses_a_window_and_a_stale_press_draws_the_page_again() {
                 .expect("Notes stands on the layout"),
         );
         assert_eq!(
-            computer.front().await,
+            computer.front(host.person()).await,
             Some(notes),
             "the window the launcher opened stands in front"
         );
@@ -1739,7 +1732,7 @@ fn a_pages_dock_focuses_a_window_and_a_stale_press_draws_the_page_again() {
         page.act(Some((tile, PageAction::Activate))).await;
         tilo_test_env::within("the computer follows the focus", async {
             loop {
-                if computer.front().await == Some(tasks) {
+                if computer.front(host.person()).await == Some(tasks) {
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(50)).await;

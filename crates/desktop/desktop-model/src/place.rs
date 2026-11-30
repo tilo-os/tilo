@@ -546,6 +546,66 @@ mod tests {
         assert_eq!(close_window(&merged(&changes), PERSON, 21, AT), Ok(None));
     }
 
+    /// A window just placed comes forward in the person's view of the layout: what is in front
+    /// is theirs, so the view keeps the strip and group holding the window and the window in
+    /// front of that group, and laid over the shared layout it puts the window in front.
+    #[test]
+    fn a_window_just_placed_comes_forward_in_the_persons_view() {
+        use crate::person_view::PersonView;
+        let layout = merged(&[layout()]);
+        let view = View {
+            app_id: "so.tilo.tasks",
+            title: "Tasks",
+            document: "",
+            beside: None,
+        };
+        let placed_change = place_view(&layout, &opener(), &view, AT)
+            .expect("the view is placed")
+            .expect("a tab is added");
+        let mut placed = layout;
+        placed.load_incoming(&placed_change).unwrap();
+        let desktop = shared_resource::read(&placed, None).expect("a desktop");
+        let tab = shown_at(&desktop, "so.tilo.tasks", "").expect("the window is on it");
+        let (strip, group) = desktop
+            .tree
+            .workspaces
+            .iter()
+            .flat_map(|workspace| &workspace.strips)
+            .find_map(|strip| {
+                strip
+                    .window_groups
+                    .iter()
+                    .find(|group| group.tabs.iter().any(|shown| shown.id == tab))
+                    .map(|group| (strip.id, group.id))
+            })
+            .expect("the window stands in a group");
+        let mut person = PersonView {
+            front_strip: Some(strip),
+            ..PersonView::default()
+        };
+        person.front_group.insert(strip, group);
+        person.front_tab.insert(group, tab);
+        let mut doc = AutoCommit::new();
+        assert!(person.write(&mut doc).expect("the view is kept"));
+        let kept = PersonView::read(&doc);
+        assert_eq!(
+            kept.front_strip,
+            Some(strip),
+            "the strip holding it is in front"
+        );
+        assert_eq!(kept.front_group.get(&strip), Some(&group));
+        assert_eq!(
+            kept.front_tab.get(&group).copied(),
+            Some(tab),
+            "the window is in front of its group"
+        );
+        let workspace = WorkspaceId::from_u128(1);
+        let mut tree = desktop.tree;
+        assert!(kept.applied(&mut tree, workspace));
+        assert_eq!(tree.active_strip.get(&workspace), Some(&strip));
+        assert_eq!(tree.active_group.get(&strip), Some(&group));
+    }
+
     /// Notes keeps its notes in its primary record, which a person's own Notes window shows and
     /// notes on the layout in the wire spelling (empty). A note the agent makes there is in that
     /// window already: no second window opens on the same record. The empty spelling is every

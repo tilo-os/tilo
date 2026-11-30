@@ -24,6 +24,7 @@ use tilo_actions::remote::{
 use tilo_actions::{ActionOutput, InvocationId, InvocationUpdate, ResourceSpec};
 use tilo_desktop_model::WorkspaceId;
 use tilo_desktop_model::ownership::{DESKTOP_APP, DESKTOP_DOCUMENT, DESKTOP_KIND};
+use tilo_desktop_model::person_view::{self, PersonView};
 use tilo_desktop_model::reading::{LayoutPlaceReading, LayoutReading, Naming, SHELL};
 use tilo_lock::MutexRecover as _;
 use tilo_peer_state::workspace_documents::{
@@ -197,13 +198,15 @@ impl DeviceLayouts {
     }
 
     /// Put a window of `app` (`(id, title)`) showing `document` (empty: the app's primary record)
-    /// on `workspace`'s layout, as `person`'s, opened by the agent session `opened_by` names. A
-    /// record a window shows already is left where the people put it. A workspace this device
-    /// keeps with no layout yet gets one; where another device keeps the layout, the view is asked
-    /// for in its document ([`tilo_desktop_model::asked`]) and that device places it.
+    /// on `workspace`'s layout, as `person`'s, opened by the agent session `opened_by` names, and
+    /// bring the window in front of its strip: what is in front is the person's, so the window it
+    /// opened is written to their view of the layout. A record a window shows already is left where
+    /// the people put it, and [`Self::show`] is what brings that window forward. A workspace this
+    /// device keeps with no layout yet gets one; where another device keeps the layout, the view is
+    /// asked for in its document ([`tilo_desktop_model::asked`]) and that device places it.
     ///
     /// # Errors
-    /// The layout has no place for the window, or the write was refused.
+    /// The layout has no place for the window, or a write was refused.
     pub(crate) fn place(
         &self,
         workspace: &str,
@@ -258,10 +261,25 @@ impl DeviceLayouts {
         let opener = tilo_desktop_model::place::Opener { person, opened_by };
         let change = tilo_desktop_model::place::place_view(&layout, &opener, &view, now())
             .map_err(|why| format!("{title}'s window is not on the person's layout: {why}"))?;
-        match change {
-            Some(change) => self.write(workspace, &change),
-            None => Ok(()),
+        let Some(change) = change else {
+            return Ok(());
+        };
+        // The window the change opened, and where it stands, both read from the layout this
+        // device now holds in hand: a read of the store between them may not have the window yet,
+        // and a front written from a layout without it stands nowhere.
+        let mut placed = layout;
+        tilo_automerge::ApplyIncoming::load_incoming(&mut placed, &change)
+            .map_err(|why| format!("{title}'s window did not load: {why}"))?;
+        let tab = showing_of(&placed, app, document);
+        self.write(workspace, &change)?;
+        if let Some(tab) = tab
+            && let Some(position) = Self::position_of(&placed, tab)
+        {
+            let mut view = self.view(workspace, person);
+            position.front(&mut view, tab);
+            self.keep_view(workspace, person, &view)?;
         }
+        Ok(())
     }
 
     /// Show the window of `app` that shows `document` on `workspace`'s layout as this device's
@@ -285,11 +303,12 @@ impl DeviceLayouts {
     ) -> Result<bool, String> {
         let person = self.device_person();
         let showing = self.showing(workspace, app, document);
-        if showing.is_none() {
-            self.place(workspace, &person, (app, title, document), None)?;
-        }
-        if let Some(tab) = self.showing(workspace, app, document) {
-            self.activate(workspace, &person, tab)?;
+        match showing {
+            // The window the layout shows comes forward as one just placed does.
+            Some(tab) => self.activate(workspace, &person, tab)?,
+            None => {
+                self.place(workspace, &person, (app, title, document), None)?;
+            }
         }
         Ok(showing.is_some())
     }
@@ -307,18 +326,7 @@ impl DeviceLayouts {
         let LayoutHere::Here(layout) = self.layout(workspace) else {
             return None;
         };
-        let desktop = tilo_desktop_model::shared_resource::read(&layout, None)?;
-        desktop
-            .records
-            .iter()
-            .find(|(tab, shown)| {
-                shown == document
-                    && desktop.tree.tab(*tab).is_some_and(|tab| {
-                        tilo_desktop_model::apps::canonical_app_id(&tab.tile)
-                            .is_some_and(|shown| shown == app)
-                    })
-            })
-            .map(|(tab, _)| *tab)
+        showing_of(&layout, app, document)
     }
 
     /// Close the window `tab` on `workspace`'s layout as `person` closes it, everywhere the layout
@@ -399,21 +407,80 @@ impl DeviceLayouts {
     }
 
     /// Bring the window `tab` in front of its strip and its workspace forward, as `person`
-    /// presses its bar. A window in front already, or a layout this device does not have, is
-    /// left as it is.
+    /// presses its bar. A window this device's layout does not hold is left alone.
+    ///
+    /// What is in front is the person's view of the layout, not the layout: the workspace shares
+    /// the windows, and which of them a person looks at is theirs, kept in their own view of it
+    /// ([`tilo_desktop_model::person_view`]) so all their devices show it.
     ///
     /// # Errors
-    /// The layout with the window in front did not write.
+    /// The person's view of the layout did not write.
     pub(crate) fn activate(&self, workspace: &str, person: &str, tab: u64) -> Result<(), String> {
         let LayoutHere::Here(layout) = self.layout(workspace) else {
             return Ok(());
         };
-        match tilo_desktop_model::place::activate_window(&layout, person, tab, now())
-            .map_err(|why| why.to_string())?
-        {
-            Some(change) => self.write(workspace, &change),
-            None => Ok(()),
+        let Some(position) = Self::position_of(&layout, tab) else {
+            return Ok(());
+        };
+        let mut view = self.view(workspace, person);
+        position.front(&mut view, tab);
+        self.keep_view(workspace, person, &view)
+    }
+
+    /// The people's view of `workspace`'s layout as `person` keeps it: the strip and group in
+    /// front, the tab in front of each group.
+    fn view(&self, workspace: &str, person: &str) -> PersonView {
+        let copies = self.workspaces.copies().clone();
+        let record = person_view::resource_of(person);
+        let read = ServiceDocuments::of(copies).read(workspace, DESKTOP_APP, &record, None);
+        match read {
+            Ok(DocumentRead::Whole { bytes, .. }) => automerge::AutoCommit::load(&bytes)
+                .map_or_else(|_| PersonView::default(), |doc| PersonView::read(&doc)),
+            _ => PersonView::default(),
         }
+    }
+
+    /// Keep `person`'s view of `workspace`'s layout as `view` says, as this device, under the
+    /// record's own kind: the workspace refuses a view written as the shared layout.
+    fn keep_view(&self, workspace: &str, person: &str, view: &PersonView) -> Result<(), String> {
+        let copies = self.workspaces.copies().clone();
+        let record = person_view::resource_of(person);
+        let read = ServiceDocuments::of(copies.clone()).read(workspace, DESKTOP_APP, &record, None);
+        let mut doc = match read {
+            Ok(DocumentRead::Whole { bytes, .. }) => {
+                automerge::AutoCommit::load(&bytes).map_err(|error| error.to_string())?
+            }
+            _ => automerge::AutoCommit::new(),
+        };
+        let before = doc.get_heads();
+        if !view.write(&mut doc).map_err(|error| error.to_string())? {
+            return Ok(());
+        }
+        let message = person_view::change_message(person, &doc);
+        doc.commit_with(
+            automerge::transaction::CommitOptions::default()
+                .with_message(message)
+                .with_time(now()),
+        );
+        let change = doc.save_after(&before);
+        let written = ServiceWrites::of(copies).write(
+            workspace,
+            &change,
+            DocumentWriting {
+                app: DESKTOP_APP,
+                kind: Some(person_view::PERSON_VIEW_KIND),
+                record: &record,
+            },
+        );
+        block_on_owned(written).map_err(|refusal| format!("the view was not written: {refusal}"))
+    }
+
+    /// Where the window `tab` stands on `workspace`'s shared layout: the strip and group it is
+    /// in.
+    fn position_of(layout: &automerge::AutoCommit, tab: u64) -> Option<Position> {
+        let desktop = tilo_desktop_model::shared_resource::read(layout, None)?;
+        let (strip, group) = where_stands(&desktop.tree, tab)?;
+        Some(Position { strip, group })
     }
 
     /// `workspace`'s layout as `caller` reads it: the layout, each window by the app and record it
@@ -434,9 +501,26 @@ impl DeviceLayouts {
         let reading = desktop
             .as_ref()
             .map_or_else(LayoutReading::default, |desktop| {
+                // What is in front is the person's view of the layout, laid over the windows the
+                // workspace shares: the shell frames the window they are looking at. The view is
+                // laid on whatever it changes, and the group in front read off the result, so
+                // the reading says where they are whether or not the layout already stood there.
+                let mut tree = desktop.tree.clone();
+                let view = self.view(workspace, &self.person_of(caller));
+                let layout = WorkspaceId::parse(workspace);
+                if let Some(id) = layout {
+                    view.applied(&mut tree, id);
+                }
+                let front = layout
+                    .and_then(|id| {
+                        let held = tree.workspaces.iter().find(|held| held.id() == id)?;
+                        tree.active_strip_for(held)
+                    })
+                    .and_then(|strip| tree.active_group.get(&strip).copied())
+                    .map_or_else(String::new, |group| group.to_string());
                 tilo_desktop_model::reading::of(
-                    &desktop.tree,
-                    String::new(),
+                    &tree,
+                    front,
                     &Naming {
                         workspace: &|name: &str| name.trim().to_owned(),
                         row: &|name: &str, at: usize| {
@@ -525,6 +609,55 @@ fn now() -> i64 {
 /// The layout a workspace's first window is placed on: the workspace by its own id and one strip,
 /// in the shape a shared layout is kept in ([`tilo_desktop_model::desktop_doc`]), on the founding
 /// every copy of the record derives.
+/// The strip and group the window `tab` stands in on `tree`.
+fn where_stands(
+    tree: &tilo_desktop_model::Layout,
+    tab: u64,
+) -> Option<(tilo_desktop_model::StripId, tilo_desktop_model::GroupId)> {
+    tree.workspaces.iter().find_map(|workspace| {
+        workspace.strips.iter().find_map(|strip| {
+            strip
+                .window_groups
+                .iter()
+                .find(|group| group.tabs.iter().any(|shown| shown.id == tab))
+                .map(|group| (strip.id, group.id))
+        })
+    })
+}
+
+/// Where a window stands on a workspace's layout: its strip and group, and the workspace they
+/// are the workspace's.
+struct Position {
+    strip: tilo_desktop_model::StripId,
+    group: tilo_desktop_model::GroupId,
+}
+
+impl Position {
+    /// Bring `tab` forward in `view`, the person's: its strip on top with the group holding it,
+    /// and it in front of that group.
+    fn front(&self, view: &mut PersonView, tab: u64) {
+        view.front_strip = Some(self.strip);
+        view.front_group.insert(self.strip, self.group);
+        view.front_tab.insert(self.group, tab);
+    }
+}
+
+/// The window `layout` shows `app`'s `document` in: the record's, by the app its window runs.
+fn showing_of(layout: &automerge::AutoCommit, app: &str, document: &str) -> Option<u64> {
+    let desktop = tilo_desktop_model::shared_resource::read(layout, None)?;
+    desktop
+        .records
+        .iter()
+        .find(|(tab, shown)| {
+            shown == document
+                && desktop.tree.tab(*tab).is_some_and(|tab| {
+                    tilo_desktop_model::apps::canonical_app_id(&tab.tile)
+                        .is_some_and(|shown| shown == app)
+                })
+        })
+        .map(|(tab, _)| *tab)
+}
+
 fn founded_layout(
     workspace: &str,
     name: &str,
