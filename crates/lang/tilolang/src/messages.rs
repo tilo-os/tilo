@@ -349,12 +349,15 @@ fn one_letter(word: &str) -> bool {
 
 /// The views of `meta` whose name reads as code, each with the words it is called by. A part the
 /// compiler makes of a loop body is named after the view it stands in, never after its binding.
+///
+/// The name as declared is what reads, not its label: a label is lower case, so a capital standing
+/// on its own (`intuosProM`, `X`) would reach [`reads_as_code`] as a lowercase letter, a binding's.
 #[must_use]
 pub fn views_named_as_code(meta: &PackageMeta) -> Vec<(String, String)> {
     meta.views
         .iter()
         .map(|view| (view.name.clone(), label(&view.name)))
-        .filter(|(_, words)| reads_as_code(words).is_some())
+        .filter(|(name, _)| reads_as_code(name).is_some())
         .collect()
 }
 
