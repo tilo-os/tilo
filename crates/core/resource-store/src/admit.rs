@@ -73,8 +73,13 @@ pub enum Refusal {
     OnRefused,
     /// It writes where the store writes nothing, or into an object it cannot place.
     Unplaced,
-    /// The declared types do not allow it.
+    /// The declared types do not allow it: the app's package declares no verb, kind or write
+    /// for it.
     Undeclared(String),
+    /// It is not the change its record's kind and id derive, the one every holder makes alike: a
+    /// founding, a step to a storage version or a reader set other than that, or a record of a
+    /// sealed kind written as another. Nothing an app's version declares changes it.
+    Underived(String),
     /// Its author may not make it, and the check that said so.
     NotPermitted(String),
     /// It writes records of other kinds than the op that carried it claims.
@@ -88,9 +93,10 @@ impl std::fmt::Display for Refusal {
         match self {
             Self::OnRefused => f.write_str("it is built on a change that was refused"),
             Self::Unplaced => f.write_str("it writes where the store writes nothing"),
-            Self::Undeclared(why) | Self::NotPermitted(why) | Self::Misclaimed(why) => {
-                f.write_str(why)
-            }
+            Self::Undeclared(why)
+            | Self::Underived(why)
+            | Self::NotPermitted(why)
+            | Self::Misclaimed(why) => f.write_str(why),
             Self::Uncalled(why) => write!(f, "{why}"),
         }
     }

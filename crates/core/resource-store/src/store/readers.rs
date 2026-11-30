@@ -397,9 +397,9 @@ impl Store {
                 id,
                 self.reader.as_deref(),
             )
-            .map_err(|reason| Refusal::Undeclared(format!("a {kind}: {reason}")))?;
+            .map_err(|reason| Refusal::Underived(format!("a {kind}: {reason}")))?;
             if expected != readers {
-                return Err(Refusal::Undeclared(format!(
+                return Err(Refusal::Underived(format!(
                     "a {kind} is read by whom its type names ({rule}), not by `{readers}`"
                 )));
             }

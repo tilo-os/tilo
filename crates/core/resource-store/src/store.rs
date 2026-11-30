@@ -2505,7 +2505,7 @@ impl Store {
                 took = true;
                 if let Err(refusal) = self.judge(doc_id, readers, &received, None, admit) {
                     // Not final: a surface can arrive, and a replay decide the change again.
-                    if !matches!(refusal, Refusal::Undeclared(_)) {
+                    if !matches!(refusal, Refusal::Undeclared(_) | Refusal::Underived(_)) {
                         self.refused
                             .entry(doc_id.to_owned())
                             .or_default()
@@ -3550,16 +3550,18 @@ impl Store {
             })
             .transpose()
             .map_err(|error| {
-                Refusal::Undeclared(format!(
+                Refusal::Underived(format!(
                     "the founding `{kind}` derives cannot be made: {error}"
                 ))
             })?;
-        if derived.is_some_and(|derived| derived.hash() == received.change.hash()) {
-            Ok(())
-        } else {
-            Err(Refusal::Undeclared(format!(
+        match derived {
+            None => Err(Refusal::Undeclared(format!(
+                "a founding of `{id}`, whose kind `{kind}` no type here declares"
+            ))),
+            Some(derived) if derived.hash() == received.change.hash() => Ok(()),
+            Some(_) => Err(Refusal::Underived(format!(
                 "a founding of `{id}` that is not the one its kind derives"
-            )))
+            ))),
         }
     }
 
@@ -3607,14 +3609,14 @@ impl Store {
             &containers,
         )
         .map_err(|error| {
-            Refusal::Undeclared(format!(
+            Refusal::Underived(format!(
                 "the step `{kind}` derives to version {to} cannot be made: {error}"
             ))
         })?;
         if derived.hash() == received.change.hash() {
             Ok(true)
         } else {
-            Err(Refusal::Undeclared(format!(
+            Err(Refusal::Underived(format!(
                 "a step of `{id}` to version {to} that is not the one its kind derives"
             )))
         }
@@ -3651,7 +3653,7 @@ impl Store {
                 && collab_types::is_sealed_kind(bound))
             .then_some((id, bound))
         }) {
-            return Err(Refusal::Undeclared(format!(
+            return Err(Refusal::Underived(format!(
                 "`{id}` is a record of the sealed `{bound}` and is kept as no other kind"
             )));
         }

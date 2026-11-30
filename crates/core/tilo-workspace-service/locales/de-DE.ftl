@@ -328,6 +328,5 @@ tilo-backups-plans-verified = Ein Stand wurde geprüft
 # nicht behält: was geschah, und was sie tun kann.
 store-refused-undeclared = Diese Version der App kann diese Änderung nicht speichern. Aktualisiere die App oder installiere sie neu und versuche es dann erneut.
 store-refused-not-permitted = Du darfst diese Änderung hier nicht vornehmen. Bitte eine Person, die den Arbeitsbereich verwaltet, um Zugriff.
-store-refused-misclaimed = Diese Änderung passte nicht zu dem, was sie zu ändern angab, und wurde nicht behalten. Versuche es erneut.
 store-refused-uncalled = Diese Änderung nennt eine Aktion, die ihr Eintrag nicht kennt, und wurde nicht behalten. Versuche es erneut.
 store-refused-unplaced = Diese Änderung passte nicht zu ihrem Eintrag und wurde nicht behalten. Versuche es erneut.

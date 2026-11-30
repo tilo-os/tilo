@@ -4378,7 +4378,7 @@ mod store {
         };
         assert!(matches!(
             deliver(&founded_in("another-workspace"), &mut there, &anyone).as_slice(),
-            [Refusal::Undeclared(why)] if why.contains("not the one its kind derives")
+            [Refusal::Underived(why)] if why.contains("not the one its kind derives")
         ));
         assert_eq!(
             deliver(&founded_in(crate::WORKSPACE), &mut there, &anyone),
@@ -4452,7 +4452,7 @@ mod store {
         );
         assert!(matches!(
             deliver(&[content(forged)], &mut there, &anyone).as_slice(),
-            [Refusal::Undeclared(why)] if why.contains("not the one its kind derives")
+            [Refusal::Underived(why)] if why.contains("not the one its kind derives")
         ));
         // A step to a version the type does not stand at is refused.
         let beyond = collab_types::document::founding::migrate(comment, 2, &containers).unwrap();

@@ -1510,15 +1510,23 @@ const REFUSED_UNPLACED: &str = "store-refused-unplaced";
 /// What a person reads when the store refuses a write of theirs: what happened and what they can
 /// do about it, in their language. The store's own account names kinds, fields and verbs, which
 /// are the app's plumbing and no one's to read in a window's bar: it goes to the log.
+///
+/// Only a refusal a person's own app can cause is put in their words. A founding, a storage step
+/// or a reader set that is not the one every holder derives, and a change whose sealed op claims
+/// other kinds than it writes, come from a writer that does not follow the store's rules, never
+/// from an app being out of date: telling the person to reinstall would mislead them, so these
+/// keep the store's own reason.
 pub(crate) fn refused_words(refusal: &tilo_resource_store::Refusal) -> String {
     use tilo_resource_store::Refusal;
     tracing::warn!(?refusal, "the store refused a write");
     let key = match refusal {
         Refusal::Undeclared(_) => "store-refused-undeclared",
         Refusal::NotPermitted(_) => "store-refused-not-permitted",
-        Refusal::Misclaimed(_) => "store-refused-misclaimed",
         Refusal::Uncalled(_) => "store-refused-uncalled",
         Refusal::Unplaced | Refusal::OnRefused => REFUSED_UNPLACED,
+        Refusal::Underived(_) | Refusal::Misclaimed(_) => {
+            return format!("the change was refused: {refusal}");
+        }
     };
     crate::i18n::message(None, key, &tilo_history::FluentArgs::new())
 }
