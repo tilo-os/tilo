@@ -138,10 +138,11 @@ view bar(c: session.Captures) {
             )
         }
         if c.open and c.asking == "" {
-            stack(at: .center) {
-                spacer()
+            // The bar stands along the display's foot: as wide as the display has room for and no
+            // wider than a bar needs, its rows wrapping on a phone rather than running past it.
+            stack(at: .bottom, fill, padding: .group, align: .center) {
                 if let recording = c.recording {
-                    ui.Card {
+                    ui.Card(fill: true, max: 760dp) {
                         row(gap: .related, align: .center) {
                             ui.Icon(.circle_dot, tone: .danger, description: "Recording")
                             ui.Text(clock(recording.seconds), role: .label, numeric: true)
@@ -177,7 +178,7 @@ view bar(c: session.Captures) {
                         }
                     }
                 } else if target == 1 and c.windows.len() > 0 {
-                    ui.Card {
+                    ui.Card(fill: true, max: 760dp) {
                         stack(gap: .tight) {
                             ui.Text("Take a window", role: .heading)
                             scroll {
@@ -226,7 +227,7 @@ view bar(c: session.Captures) {
                         }
                     }
                 } else {
-                    ui.Card {
+                    ui.Card(fill: true, max: 760dp) {
                         stack(gap: .related) {
                             row(gap: .related, align: .center, wrap: true) {
                                 ui.ToggleGroup(selected: .some(output), label: "What to capture") {
@@ -348,9 +349,8 @@ view bar(c: session.Captures) {
             }
         }
         if let kept = c.kept {
-            stack(at: .center) {
-                spacer()
-                ui.Card(title: "Screenshot") {
+            stack(at: .center, fill, padding: .group, align: .center) {
+                ui.Card(title: "Screenshot", fill: true, max: 760dp) {
                     stack(gap: .related) {
                         ui.Text(
                             if kept.saved and kept.copied {
@@ -424,9 +424,8 @@ view bar(c: session.Captures) {
             }
         }
         if let finished = c.finished {
-            stack(at: .center) {
-                spacer()
-                ui.Card(title: "Recording") {
+            stack(at: .center, fill, padding: .group, align: .center) {
+                ui.Card(title: "Recording", fill: true, max: 760dp) {
                     stack(gap: .related) {
                         if finished.failure == "" {
                             ui.Text("Recording saved", role: .label)
@@ -458,7 +457,6 @@ view bar(c: session.Captures) {
                         }
                     }
                 }
-                spacer()
             }
         }
         if let failed = c.failed {

@@ -232,11 +232,18 @@ fn live_on_bar() -> Bool {
     not device.live.rows.filter(r -> not r.collapsed).is_empty()
 }
 
+/// The one card a phone-width display has room for: the one the person pulled out of the pill,
+/// else the one whose app asks to stand over the windows (a call, the shot just taken), so what
+/// comes to a phone says so without the person opening the pill first.
+fn phone_card(rows: List<device.LiveItem>) -> Option<device.LiveItem> {
+    if let pulled = rows.find(r -> r.expanded) { .some(pulled) } else { rows.find(r -> r.floats) }
+}
+
 /// The cards over the windows: what is live and stands as a card (`r.card`, which its app asks for
 /// or the person pulls out of the pill), docked in a column in the corner of the display this
 /// device's person chose (`shell.cards_corner`, the person's own), the one touched last nearest the
 /// corner. A phone-width display (`compact`, which the band says, since this view's own room is only
-/// what it holds) has room for one card only, the one the person pulled out of the pill, dropped
+/// what it holds) has room for one card only ([`phone_card`]), dropped
 /// full width from under the bar. The column changes at the shared pace, so a card that comes
 /// slides in and one that goes slides out. A card stands on the display in use only.
 view live_cards(compact: Bool) {
@@ -245,7 +252,7 @@ view live_cards(compact: Bool) {
     // display's compact bar keeps to a glance.
     if not cards.is_empty() and on_primary() {
         if compact {
-            if let r = cards.find(r -> r.expanded) {
+            if let r = phone_card(cards) {
                 // Across the phone under the bar, as tall as what it holds.
                 stack(fill, align: .stretch, padding: .group, motion: .standard) {
                     live_card(r, compact)
@@ -419,7 +426,9 @@ view card_body(r: device.LiveItem) {
         }
         let offered = r.controls.filter(c -> not c.ends)
         if not offered.is_empty() {
-            row(gap: .related, align: .center, distribute: .center) {
+            // Every control stays a control, on the narrowest card too: a shot's mark-up, open
+            // and reveal wrap onto the lines they need rather than standing past the card's edge.
+            row(gap: .related, align: .center, distribute: .center, wrap: true) {
                 for c in offered {
                     live_control(r, c, on_bar: false)
                 }

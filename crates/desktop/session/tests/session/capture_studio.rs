@@ -236,6 +236,82 @@ fn the_print_key_brings_the_studio_up_to_choose_what_it_takes() {
     );
 }
 
+/// A control's place as a column or row of the frame: its logical pixels, never below zero.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a control's place, a few hundred pixels inside a display"
+)]
+fn pixels(value: f64) -> usize {
+    value.max(0.0) as usize
+}
+
+/// The key's bar is drawn, not only its dimming of the desktop: the pixels under its own controls
+/// are the bar's, and Enter on it takes the shot the bar offers — the whole way through with the
+/// keyboard alone.
+#[test]
+fn the_bar_a_key_puts_up_is_drawn_and_enter_takes_the_shot() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    // The shell is the frame the bar's arrival must change, and its own minute cannot pass for it.
+    let _clock = held_clock();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+    let print = print_key(&mut session);
+    let shell = quiet_shell(&mut session, "HEADLESS-1");
+
+    tap(&mut session, print);
+    bar_up(&mut session, "HEADLESS-1", &shell);
+    // The bar draws where it says its controls stand: the takeover's own pixels are not the dimmed
+    // shell under them, so the bar is a thing on the screen and not only a reading.
+    let take = published_control(&session, "Take screenshot").expect("the bar's takeover");
+    let frame = session
+        .compositor()
+        .screenshot("HEADLESS-1")
+        .expect("a picture of the display");
+    let width = usize::try_from(frame.width).unwrap();
+    let (x, y, w, h) = (
+        pixels(take.rect.0),
+        pixels(take.rect.1),
+        pixels(take.rect.2),
+        pixels(take.rect.3),
+    );
+    let mut drawn = 0;
+    let mut seen = 0;
+    for row in y..(y + h).min(usize::try_from(frame.height).unwrap()) {
+        for column in x..(x + w).min(width) {
+            let at = (row * width + column) * 4;
+            seen += 1;
+            if frame.rgba[at..at + 3] != shell[at..at + 3] {
+                drawn += 1;
+            }
+        }
+    }
+    capture(&mut session, "capture-bar-keyboard");
+    assert!(seen > 100, "the takeover has pixels to show: {seen}");
+    assert!(
+        drawn * 2 > seen,
+        "the bar draws where its takeover stands: {drawn} of {seen} pixels"
+    );
+
+    // Enter takes what the bar shows, with no pointer anywhere: the display, as the bar opens on it.
+    tap(&mut session, super::keys::ENTER);
+    until(&mut session, "Enter keeps the shot the bar shows", |_| {
+        !kept(pictures.path(), "png").is_empty()
+    });
+    let shot = image::open(&kept(pictures.path(), "png")[0])
+        .expect("a picture")
+        .to_rgba8();
+    assert_eq!(
+        shot.dimensions(),
+        (
+            u32::try_from(WIDTH).unwrap(),
+            u32::try_from(HEIGHT).unwrap()
+        ),
+        "the whole display, with nothing of the bar in it"
+    );
+}
+
 #[test]
 fn shift_and_the_print_key_take_the_whole_display_at_once() {
     let _settled = tilo_ui_base::motion::testing::settled();
@@ -1278,17 +1354,30 @@ fn the_editors_toolbar_stands_inside_a_phones_display() {
         },
     );
     settle(&mut session, 4);
-    // A phone's floating receipt card is the shell's, and it stands nowhere this display shows:
-    // the editor opens on the kept shot all the same.
+    // A shot taken on a phone says so on the one card the display has room for, as it does on a
+    // wider one: the card's Mark up is what takes the person to the editor.
     ask_studio(
         &mut session,
         "screenshot",
         &serde_json::json!({ "source": "display" }),
     );
-    until(&mut session, "the shot is kept so the editor opens", |s| {
-        s.invoke(STUDIO, "annotate", &serde_json::Map::new())
-            .is_ok()
-    });
+    until(
+        &mut session,
+        "the receipt offers to mark the shot up",
+        |s| published_control(s, "Mark up").is_some(),
+    );
+    let card = published_control(&session, "Mark up").expect("the receipt's Mark up");
+    assert!(
+        card.rect.0 >= 0.0
+            && card.rect.1 >= 0.0
+            && card.rect.0 + card.rect.2 <= 390.0
+            && card.rect.1 + card.rect.3 <= 844.0,
+        "the receipt's Mark up stands inside the phone's display, not at {:?}",
+        card.rect
+    );
+    session
+        .press_action("Mark up", ui::window_targets::TargetAction::Activate)
+        .expect("a phone's receipt opens the editor");
     until(&mut session, "the editor shows its toolbar", |s| {
         published_control(s, "Save copy").is_some()
     });
