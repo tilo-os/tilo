@@ -287,6 +287,7 @@ pub fn top_level(actions: Vec<ActionDescriptor>) -> Vec<PlacedAction> {
         .map(|action| PlacedAction {
             parent: String::new(),
             has_children: false,
+            presentation: None,
             action,
         })
         .collect()

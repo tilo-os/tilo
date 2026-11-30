@@ -265,7 +265,8 @@ fn download(device: &Device, name: &str, bytes: &[u8]) {
 }
 
 /// Choose the row of the system's search on `device` that `pick` picks, once one shows for
-/// `query`: what the person does typing it and pressing the row.
+/// `query`: what the person does typing it and pressing the row. The search's rows are the open
+/// search resource's children, as every view of a resource lists them.
 fn choose_from_search(
     device: &Device,
     query: &str,
@@ -284,7 +285,7 @@ fn choose_from_search(
         format!("{}'s search for {query} to show {what}", device.label),
         || {
             row = device
-                .actions()
+                .children(SEARCH_RESOURCE)
                 .into_iter()
                 .find(|row| {
                     row.parent_resource == SEARCH_RESOURCE

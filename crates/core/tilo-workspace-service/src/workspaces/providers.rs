@@ -1383,8 +1383,11 @@ impl Providers {
     }
 
     /// What `registered` lists for `caller`, as it answers at once: a registered provider lists
-    /// what it already keeps, never what it must first go and ask. With `unavailable_only`, only
-    /// the actions it publishes as unable to run now, at every level
+    /// what it already keeps, never what it must first go and ask. `filters` narrows it the way
+    /// the caller's own query does — one place of its tree, a word, an app — so the catalogue
+    /// this page is embedded in finds a row the caller asks for under a parent, and a listing
+    /// that names nothing costs nothing of the levels below. With `unavailable_only`, only the
+    /// actions it publishes as unable to run now, at every level
     /// ([`CatalogueQuery::unavailable_only`]): what a window asks again and again to draw its
     /// controls, which must not cost every row the provider keeps.
     #[must_use]
@@ -1392,6 +1395,7 @@ impl Providers {
         registered: &Registered,
         caller: &Caller,
         unavailable_only: bool,
+        filters: Option<&CatalogueQuery>,
     ) -> Vec<tilo_actions::remote::CatalogueRow> {
         let mut rows = Vec::new();
         let mut query = CatalogueQuery {
@@ -1400,6 +1404,15 @@ impl Providers {
             unavailable_only,
             ..CatalogueQuery::default()
         };
+        if let Some(filters) = filters {
+            query.app_id.clone_from(&filters.app_id);
+            query.view_resource.clone_from(&filters.view_resource);
+            query.parent_resource.clone_from(&filters.parent_resource);
+            query.needle.clone_from(&filters.needle);
+            query.resource_name.clone_from(&filters.resource_name);
+            query.target.clone_from(&filters.target);
+            query.action.clone_from(&filters.action);
+        }
         loop {
             let mut listed = asked(&*registered.answers, caller, query.clone());
             let tilo_actions::remote::PendingPoll::Ready(Ok(page)) = listed.poll_ready() else {

@@ -1284,7 +1284,7 @@ impl AppBrokerState {
         caller: &Caller,
         scope: RowScope<'_>,
     ) -> (Vec<CatalogueRow>, Vec<CatalogueProvider>) {
-        self.eager_catalogue_with_origin(caller, None, (scope, false), false)
+        self.eager_catalogue_with_origin(caller, None, (scope, false), false, None)
     }
 
     /// [`Self::eager_catalogue`] for a caller that acts on this device whatever path brought the
@@ -1297,7 +1297,7 @@ impl AppBrokerState {
         caller: &Caller,
         scope: RowScope<'_>,
     ) -> (Vec<CatalogueRow>, Vec<CatalogueProvider>) {
-        self.eager_catalogue_with_origin(caller, None, (scope, false), true)
+        self.eager_catalogue_with_origin(caller, None, (scope, false), true, None)
     }
 
     #[expect(
@@ -1313,6 +1313,7 @@ impl AppBrokerState {
         origin: Option<&super::InvocationCaller>,
         (scope, unavailable_only): (RowScope<'_>, bool),
         on_this_device: bool,
+        filters: Option<&CatalogueQuery>,
     ) -> (Vec<CatalogueRow>, Vec<CatalogueProvider>) {
         // Retained surfaces of closed apps are the launchable catalogue's,
         // and only the providers whose rows are built need their actions.
@@ -1455,6 +1456,7 @@ impl AppBrokerState {
                             (&workspace, &policy, now),
                             (registered, unavailable_only),
                             caller,
+                            filters,
                             &mut rows,
                         );
                     }
@@ -1661,7 +1663,9 @@ impl AppBrokerState {
     /// `rows`, each marked where it asks first. One of the person's device settings is decided
     /// in their own workspace, where it is kept; every other row where the caller stands.
     /// With `unavailable_only`, only the rows whose action cannot run now: the checks leave a
-    /// row's availability as it is, so no other row could be one the query admits.
+    /// row's availability as it is, so no other row could be one the query admits. `filters` is
+    /// the caller's query, narrowed the way the provider is asked, so a row the caller asks for
+    /// under a parent is among those built.
     fn registered_rows(
         &self,
         decided: (&Workspace, &BrokerActor, u64),
@@ -1670,12 +1674,14 @@ impl AppBrokerState {
             bool,
         ),
         caller: &Caller,
+        filters: Option<&CatalogueQuery>,
         rows: &mut Vec<CatalogueRow>,
     ) {
         let listed = tilo_workspace_service::workspaces::providers::Providers::rows(
             registered,
             caller,
             unavailable_only,
+            filters,
         );
         self.offer_registered(
             decided,
@@ -2125,6 +2131,7 @@ impl AppBrokerState {
                 origin,
                 (scope, query.unavailable_only),
                 on_this_device,
+                Some(query),
             )
         });
         // Nothing at all may mean the workspace holds nothing, or that this

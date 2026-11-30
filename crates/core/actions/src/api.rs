@@ -24,7 +24,8 @@ use crate::entry::Described;
 use crate::executor::{ActionTransport, Dispatched, dispatch_by_with_context};
 use crate::registry::ActionRegistry;
 use crate::resource::{
-    ActionInput, ActionSpec, Collects, ResourceSpec, ResourceViewMountSpec, ResourceViewRangeSpec,
+    ActionInput, ActionSpec, Collects, ResourcePresentation, ResourceSpec, ResourceViewMountSpec,
+    ResourceViewRangeSpec,
 };
 use serde::{Deserialize, Serialize};
 
@@ -517,6 +518,9 @@ pub struct PlacedAction {
     pub parent: String,
     /// Whether a query with this row's resource as parent answers more rows.
     pub has_children: bool,
+    /// What the row's resource says of itself under its name: the second line a listing shows,
+    /// as the resource publishes it ([`ResourceSpec::presentation`]).
+    pub presentation: Option<ResourcePresentation>,
     pub action: ActionDescriptor,
 }
 
@@ -576,6 +580,7 @@ pub fn survey_placed_level_items(
                 PlacedAction {
                     parent: parent.to_owned(),
                     has_children,
+                    presentation: child.presentation.clone(),
                     action: describe(child, action),
                 },
             )
@@ -593,6 +598,7 @@ fn placed_each(
         let go_on = visit(PlacedAction {
             parent: parent.to_owned(),
             has_children,
+            presentation: resource.presentation.clone(),
             action: describe(resource, action),
         });
         if !go_on {

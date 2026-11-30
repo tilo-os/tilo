@@ -3154,6 +3154,7 @@ mod registered_ask_tests {
             vec![tilo_actions::api::PlacedAction {
                 parent: "network".to_owned(),
                 has_children: false,
+                presentation: None,
                 action: descriptor(),
             }]
         }

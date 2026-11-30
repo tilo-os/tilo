@@ -2852,12 +2852,27 @@ impl Device {
         assert_eq!(installed, POKER, "the tree's poker package is Poker");
     }
 
-    /// What this device publishes now, every page of it: its resources and their actions.
+    /// What this device publishes now, every page of it: its resources and their actions, at the
+    /// top level of its catalogue. A catalogue lists one level at a time ([`Self::children`]).
     pub fn actions(&self) -> Vec<CatalogueRow> {
-        let mut query = CatalogueQuery {
+        self.catalogue(CatalogueQuery {
             max_results: tilo_actions::remote::MAX_CATALOGUE_PAGE,
             ..CatalogueQuery::default()
-        };
+        })
+    }
+
+    /// The rows this device lists under `resource`: a resource's own children, one level down,
+    /// as a person opening it or a view of it asks for them.
+    pub fn children(&self, resource: &str) -> Vec<CatalogueRow> {
+        self.catalogue(CatalogueQuery {
+            parent_resource: Some(resource.to_owned()),
+            max_results: tilo_actions::remote::MAX_CATALOGUE_PAGE,
+            ..CatalogueQuery::default()
+        })
+    }
+
+    /// Every page the device answers `query` with, from its first.
+    fn catalogue(&self, mut query: CatalogueQuery) -> Vec<CatalogueRow> {
         let mut rows = Vec::new();
         loop {
             let RemoteActionMessage::CatalogueResponse { result, .. } =

@@ -519,13 +519,16 @@ impl CatalogueRow {
         let crate::api::PlacedAction {
             parent,
             has_children,
+            presentation,
             action,
         } = placed;
-        Self {
+        let mut row = Self {
             parent_resource: parent,
             has_children,
             ..Self::for_action(provider, app_id, action)
-        }
+        };
+        row.resource.presentation = presentation;
+        row
     }
 
     /// The target that invokes this row's action.

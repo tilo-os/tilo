@@ -238,6 +238,7 @@ impl SessionActions {
         rows.push(tilo_actions::api::PlacedAction {
             parent: String::new(),
             has_children: false,
+            presentation: None,
             action: line_descriptor(),
         });
         rows
