@@ -36,6 +36,8 @@ mod digest;
 mod engine;
 #[path = "guard_clock.rs"]
 mod guard_clock;
+#[path = "offered_while_undecided.rs"]
+mod offered_while_undecided;
 
 #[path = "effects.rs"]
 mod effects;

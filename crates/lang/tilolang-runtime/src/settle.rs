@@ -473,8 +473,13 @@ impl Core {
     /// disabled. Their state is theirs alone, so a view that asked runs again when it changes.
     pub(crate) fn may_decide(&self, who: &Actor, action: &str) -> bool {
         self.read_person();
-        self.info_of(action)
-            .is_none_or(|info| self.authority.decide(who, &[], &info) != Decision::Deny)
+        self.info_of(action).is_none_or(|info| {
+            // A call the person's device has not answered yet is no refusal: the action stands
+            // as it was offered until the answer says otherwise, and the call itself decides
+            // what the device says of it.
+            self.authority.decide(who, &[], &info) != Decision::Deny
+                || self.authority.undecided(who, &[], &info)
+        })
     }
 
     /// Record what became of the call `call` that asked a person, now that it was answered: each
