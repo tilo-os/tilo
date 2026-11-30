@@ -28,23 +28,16 @@ const THICKNESS: f32 = 1.5;
 
 /// A horizontal rule of a given length, ticked at each end.
 pub struct Rule {
+    props: RuleProps,
     rect: Rect,
-    /// How long it draws, in logical pixels; `None` fills the row it stands in.
-    length: Option<f64>,
-    /// A tick stands down at each end.
-    ticks: bool,
-    /// What it is, for assistive technology.
-    label: Option<String>,
     thickness: f32,
 }
 
 impl Default for Rule {
     fn default() -> Self {
         Self {
+            props: RuleProps::default(),
             rect: Rect::ZERO,
-            length: None,
-            ticks: false,
-            label: None,
             thickness: THICKNESS,
         }
     }
@@ -55,8 +48,11 @@ impl Rule {
     #[must_use]
     pub fn sized(length: f64) -> Self {
         Self {
-            length: Some(length.max(0.0)),
-            ticks: true,
+            props: RuleProps {
+                length: Some(length.max(0.0)),
+                ticks: true,
+                ..RuleProps::default()
+            },
             ..Self::default()
         }
     }
@@ -67,28 +63,14 @@ impl Rule {
         Self::default()
     }
 
-    /// Whether the ends carry a tick.
-    #[must_use]
-    pub fn with_ticks(mut self, ticks: bool) -> Self {
-        self.ticks = ticks;
-        self
-    }
-
-    /// What it is called, for assistive technology: a map's scale bar says what it measures.
-    #[must_use]
-    pub fn with_label(mut self, label: Option<String>) -> Self {
-        self.label = label.filter(|label| !label.trim().is_empty());
-        self
-    }
-
     /// Take `label`, `length` and `ticks` as another view gives them.
     pub(crate) fn take(&mut self, (length, ticks, label): (Option<f64>, bool, Option<String>)) {
-        if self.length != length {
-            self.length = length.map(|length| length.max(0.0));
+        if self.props.length != length {
+            self.props.length = length.map(|length| length.max(0.0));
             self.rect = Rect::ZERO;
         }
-        self.ticks = ticks;
-        self.label = label.filter(|label| !label.trim().is_empty());
+        self.props.ticks = ticks;
+        self.props.label = label.filter(|label| !label.trim().is_empty());
     }
 
     /// The ink it draws in: the person's own text ink, which reads on every surface and theme.
@@ -107,11 +89,12 @@ impl Widget for Rule {
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
         let width = self
+            .props
             .length
             .map_or(taffy::style_helpers::percent(1.0_f32), |length| {
                 taffy::style_helpers::length(length as f32)
             });
-        let height = if self.ticks {
+        let height = if self.props.ticks {
             self.thickness + 2.0 * TICK
         } else {
             self.thickness
@@ -149,7 +132,7 @@ impl Widget for Rule {
             theme,
             self.rect,
             self.thickness,
-            self.ticks,
+            self.props.ticks,
         );
     }
 
@@ -160,7 +143,7 @@ impl Widget for Rule {
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
         Some(
             tilo_ui_base::a11y::AccessNode::new(tilo_ui_base::a11y::Role::Separator)
-                .with_optional_name(self.label.clone()),
+                .with_optional_name(self.props.label.clone()),
         )
     }
 }

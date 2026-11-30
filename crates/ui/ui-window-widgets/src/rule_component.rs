@@ -1,13 +1,14 @@
 //! [`Rule`] as a described component.
 
-use tilo_ui_base::{component::Component, component::Described};
+use tilo_ui_base::{component::Builders, component::Component, component::Described};
 
 use super::Rule;
 
 /// A horizontal rule of a size the view gives it, its ends ticked: what a view measures (a map's
 /// scale bar) rather than a divider that fills its row.
-#[derive(Component, Default)]
+#[derive(Component, Default, Builders)]
 #[component(name = "Rule", role = "Separator", label = "label")]
+#[builders(widget = Rule, touch = "self.rect = ::vello::kurbo::Rect::ZERO")]
 pub struct RuleProps {
     /// How long it draws, in logical pixels. Without one it fills the row it stands in.
     pub length: Option<f64>,
@@ -21,11 +22,13 @@ impl Described for Rule {
     type Props = RuleProps;
 
     fn from_props(_key: &str, props: RuleProps) -> Self {
-        let rule = match props.length {
+        let mut rule = match props.length {
             Some(length) if length > 0.0 => Self::sized(length),
             _ => Self::filling(),
         };
-        rule.with_ticks(props.ticks).with_label(props.label)
+        rule.props.ticks = props.ticks;
+        rule.props.label = props.label.filter(|label| !label.trim().is_empty());
+        rule
     }
 
     /// The size, ticks and name are taken where the rule stands: a change to them keeps the

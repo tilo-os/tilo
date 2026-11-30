@@ -1,14 +1,15 @@
 //! [`Charge`] as a described component: a battery's charge as a gauge.
 
 use crate::widget::IconSize;
-use tilo_ui_base::{component::Component, component::Described};
+use tilo_ui_base::{component::Builders, component::Component, component::Described};
 
-use super::{Charge, ChargeFace};
+use super::{Charge, ChargeFace, charge_of};
 
 /// A battery's charge, drawn as a gauge at its level: the body, the fill and the bolt while it
 /// charges.
-#[derive(Component, Default)]
+#[derive(Component, Default, Builders)]
 #[component(name = "Charge", role = "Image")]
+#[builders(widget = Charge, touch = "self.dirty = true")]
 pub struct ChargeProps {
     /// How full it is, from 0 to 100.
     #[component(required, positional)]
@@ -16,13 +17,11 @@ pub struct ChargeProps {
     /// It is charging: the gauge wears a bolt.
     pub charging: bool,
     /// How large it is: `regular` unless said, `small` beside a caption.
+    #[builders(setter = "sized", into, clear)]
     pub size: Option<IconSize>,
     /// What the reading is, where it stands without words beside it.
+    #[builders(into, clear)]
     pub description: Option<String>,
-}
-
-fn charge_of(percent: i64) -> u8 {
-    u8::try_from(percent.clamp(0, 100)).unwrap_or(0)
 }
 
 impl Described for Charge {
@@ -37,7 +36,7 @@ impl Described for Charge {
         } = props;
         let widget = Self::new(charge_of(percent), charging).sized(size.unwrap_or_default());
         match description.filter(|it| !it.trim().is_empty()) {
-            Some(it) => widget.describing(it),
+            Some(it) => widget.description(it),
             None => widget,
         }
     }
@@ -52,7 +51,10 @@ impl Described for Charge {
         let face = ChargeFace::new(charge_of(percent), charging);
         self.set_charge(face.percent(), face.charging());
         self.set_size(size.unwrap_or_default());
-        self.set_description(description.filter(|it| !it.trim().is_empty()));
+        match description.filter(|it| !it.trim().is_empty()) {
+            Some(it) => self.set_description(it),
+            None => self.set_clear_description(),
+        }
         true
     }
 }

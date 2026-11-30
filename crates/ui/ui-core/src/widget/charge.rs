@@ -12,8 +12,6 @@ use tilo_ui_base::theme::Theme;
 use tilo_ui_base::tokens::colors::Colors;
 use tilo_ui_base::{icons::LUCIDE_DEFAULT_STROKE_PX, widget::TaffyTreeExt, widget::Widget};
 
-use crate::widget::IconSize;
-
 #[path = "charge_component.rs"]
 mod component;
 pub use component::ChargeProps;
@@ -176,11 +174,14 @@ pub(crate) fn paint_battery_gauge(
     }
 }
 
+/// A charge from 0 to 100, clamped to what a gauge can draw.
+pub(crate) fn charge_of(percent: i64) -> u8 {
+    u8::try_from(percent.clamp(0, 100)).unwrap_or(0)
+}
+
 /// A battery's charge as a gauge: the body, the fill at its level and a bolt while charging.
 pub struct Charge {
-    face: ChargeFace,
-    size: IconSize,
-    description: Option<String>,
+    props: ChargeProps,
     rect: Rect,
     dirty: bool,
 }
@@ -188,54 +189,30 @@ pub struct Charge {
 impl Charge {
     /// The gauge of `percent`, charging or not.
     #[must_use]
-    pub const fn new(percent: u8, charging: bool) -> Self {
+    pub fn new(percent: u8, charging: bool) -> Self {
         Self {
-            face: ChargeFace::new(percent, charging),
-            size: IconSize::Regular,
-            description: None,
+            props: ChargeProps {
+                percent: i64::from(percent),
+                charging,
+                size: None,
+                description: None,
+            },
             rect: Rect::ZERO,
             dirty: true,
         }
     }
 
-    /// Draw it at `size` (the theme's small, regular or large glyph edge).
     #[must_use]
-    pub const fn sized(mut self, size: IconSize) -> Self {
-        self.size = size;
-        self
-    }
-
-    /// What the reading is, where the gauge stands without words beside it.
-    #[must_use]
-    pub fn describing(mut self, description: impl Into<String>) -> Self {
-        self.description = Some(description.into());
-        self
-    }
-
-    #[must_use]
-    pub const fn face(&self) -> ChargeFace {
-        self.face
+    pub fn face(&self) -> ChargeFace {
+        ChargeFace::new(charge_of(self.props.percent), self.props.charging)
     }
 
     /// Show `percent` from now on, charging or not.
     pub fn set_charge(&mut self, percent: u8, charging: bool) {
-        let face = ChargeFace::new(percent, charging);
-        if self.face != face {
-            self.face = face;
-            self.dirty = true;
-        }
-    }
-
-    pub fn set_size(&mut self, size: IconSize) {
-        if self.size != size {
-            self.size = size;
-            self.dirty = true;
-        }
-    }
-
-    pub fn set_description(&mut self, description: Option<String>) {
-        if self.description != description {
-            self.description = description;
+        let (percent, charging) = (i64::from(percent), charging);
+        if self.props.percent != percent || self.props.charging != charging {
+            self.props.percent = percent;
+            self.props.charging = charging;
             self.dirty = true;
         }
     }
@@ -250,7 +227,7 @@ impl Widget for Charge {
         theme: &Theme,
         node_map: &mut HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
-        let edge = self.size.px(theme);
+        let edge = self.props.size.unwrap_or_default().px(theme);
         let style = Style {
             size: Size::from_lengths(edge, edge),
             flex_shrink: 0.0,
@@ -268,7 +245,7 @@ impl Widget for Charge {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, _text_renderer, theme, mut env) = ctx.parts();
-        self.face.paint(scene, transform, theme, self.rect);
+        self.face().paint(scene, transform, theme, self.rect);
     }
 
     tilo_ui_base::redraw_flag!();
@@ -283,8 +260,9 @@ impl Widget for Charge {
 
     fn accessibility(&self) -> Option<tilo_ui_base::a11y::AccessNode> {
         use tilo_ui_base::{a11y::AccessNode, a11y::Role};
-        let reading = format!("{}%", self.face.percent());
+        let reading = format!("{}%", self.face().percent());
         let name = self
+            .props
             .description
             .clone()
             .filter(|it| !it.trim().is_empty())

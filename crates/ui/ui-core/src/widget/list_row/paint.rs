@@ -882,12 +882,7 @@ impl ListRowFace<'_> {
             }
             RowLeading::Signal(level) => {
                 let r = Rect::from_center_size(slot.center(), (m.icon, m.icon));
-                crate::widget::SignalMeterFace::new(level).paint(
-                    ctx.scene,
-                    ctx.transform,
-                    theme,
-                    r,
-                );
+                level.paint(ctx.scene, ctx.transform, theme, r);
             }
             RowLeading::Paint(painter) => painter(ctx, slot),
         }

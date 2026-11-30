@@ -647,12 +647,7 @@ impl DisclosureRow {
                 Leading::Icon(glyph) => {
                     glyph.draw(ctx.scene, ctx.transform, slot, colors.text_dim);
                 }
-                Leading::Signal(level) => crate::widget::SignalMeterFace::new(*level).paint(
-                    ctx.scene,
-                    ctx.transform,
-                    theme,
-                    slot,
-                ),
+                Leading::Signal(level) => level.paint(ctx.scene, ctx.transform, theme, slot),
                 Leading::Avatar { name, identity } => {
                     tilo_ui_base::widget::AvatarFace::new(name, identity)
                         .ringed_on(colors.surfaces.content)

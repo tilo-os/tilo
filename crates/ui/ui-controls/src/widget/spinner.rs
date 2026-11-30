@@ -34,10 +34,7 @@ const DOT_RADIUS_FRAC: f64 = 0.10;
 const ORBIT_RADIUS_FRAC: f64 = 0.35;
 
 pub struct Spinner {
-    size: f32,
-    /// When set, the size follows one line of this role on every layout, so
-    /// a spinner beside a status line matches the text at any text scale.
-    text_role: Option<tilo_ui_base::tokens::TextRole>,
+    props: SpinnerProps,
     start: Instant,
     rect: Rect,
     /// Captured from the last draw.
@@ -47,9 +44,6 @@ pub struct Spinner {
     /// The last draw moved to a new step: its box is damage until the frame
     /// is presented (`mark_drawn`).
     stepped: bool,
-    /// What is under way ("Loading messages"), as assistive technology
-    /// names the spinner.
-    label: Option<String>,
 }
 
 impl Spinner {
@@ -68,23 +62,16 @@ impl Spinner {
 
     pub fn with_size(size: f32) -> Self {
         Self {
-            size,
-            text_role: None,
+            props: SpinnerProps {
+                size,
+                ..SpinnerProps::default()
+            },
             start: tilo_process_services::time::now(),
             rect: Rect::ZERO,
             reduce_motion: false,
             drawn_step: None,
             stepped: true,
-            label: None,
         }
-    }
-
-    /// Name what is under way ("Loading messages") for assistive
-    /// technology.
-    #[must_use]
-    pub fn with_label(mut self, label: impl Into<String>) -> Self {
-        self.label = Some(label.into());
-        self
     }
 
     /// The step this spinner shows at `now`: its pose, frozen at 0 under
@@ -102,7 +89,10 @@ impl Spinner {
     #[must_use]
     pub fn for_text(role: tilo_ui_base::tokens::TextRole) -> Self {
         Self {
-            text_role: Some(role),
+            props: SpinnerProps {
+                beside: Some(role),
+                ..SpinnerProps::default()
+            },
             ..Self::new()
         }
     }
@@ -115,7 +105,7 @@ impl Spinner {
 
     #[cfg(test)]
     pub fn size(&self) -> f32 {
-        self.size
+        self.props.size
     }
 }
 
@@ -134,11 +124,11 @@ impl Widget for Spinner {
         theme: &Theme,
         node_map: &mut std::collections::HashMap<NodeId, *mut dyn Widget>,
     ) -> NodeId {
-        if let Some(role) = self.text_role {
-            self.size = theme.tokens.typography.style(role).line_height_px();
+        if let Some(role) = self.props.beside {
+            self.props.size = theme.tokens.typography.style(role).line_height_px();
         }
         let style = Style {
-            size: Size::from_lengths(self.size, self.size),
+            size: Size::from_lengths(self.props.size, self.props.size),
             // Fixed target: never the item that gives in an overflowing row.
             flex_shrink: 0.0,
             ..Default::default()
@@ -160,7 +150,7 @@ impl Widget for Spinner {
         let step = Some(self.step_at(now));
         self.stepped |= self.drawn_step != step;
         self.drawn_step = step;
-        let size = f64::from(self.size);
+        let size = f64::from(self.props.size);
         let dot_r = size * DOT_RADIUS_FRAC;
         let orbit_r = size * ORBIT_RADIUS_FRAC;
         let centre = self.rect.center();
@@ -205,7 +195,7 @@ impl Widget for Spinner {
         use tilo_ui_base::{a11y::AccessNode, a11y::AccessState, a11y::Role};
         Some(
             AccessNode::new(Role::Spinner)
-                .with_optional_name(self.label.clone())
+                .with_optional_name(self.props.label.clone())
                 .with_state(AccessState::new().busy(true)),
         )
     }

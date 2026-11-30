@@ -1,7 +1,7 @@
 //! [`SignalMeter`] as a described component.
 
 use crate::widget::SignalLevel;
-use tilo_ui_base::{component::Component, component::Described};
+use tilo_ui_base::{component::Builders, component::Component, component::Described};
 
 use super::SignalMeter;
 
@@ -15,11 +15,13 @@ tilo_ui_base::choice!(SignalLevel, "SignalLevel", {
 
 /// How strong a radio signal is (a Wi-Fi network, a mobile network), as four bars one icon
 /// square in size, naming itself by its level: "Strong signal".
-#[derive(Component, Default)]
+#[derive(Component, Default, Builders)]
 #[component(name = "SignalMeter", role = "Image")]
+#[builders(widget = SignalMeter, touch = "self.dirty = true")]
 pub struct SignalMeterProps {
     /// How strong the signal is: `unknown` fills no bar.
     #[component(required, positional)]
+    #[builders(no_builder)]
     pub level: SignalLevel,
 }
 

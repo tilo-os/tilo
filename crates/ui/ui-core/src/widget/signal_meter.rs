@@ -67,19 +67,7 @@ impl SignalLevel {
     }
 }
 
-/// The meter painted into a rect: four bars on its bottom edge,
-/// centred in the largest square the rect holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SignalMeterFace {
-    level: SignalLevel,
-}
-
-impl SignalMeterFace {
-    #[must_use]
-    pub const fn new(level: SignalLevel) -> Self {
-        Self { level }
-    }
-
+impl SignalLevel {
     /// The four bars in `rect`, shortest first: equal widths and gaps, the
     /// tallest the square's full height, each a quarter shorter than the
     /// next.
@@ -102,13 +90,14 @@ impl SignalMeterFace {
         })
     }
 
-    pub fn paint(&self, scene: &mut Scene, transform: Affine, theme: &Theme, rect: Rect) {
+    /// Paint the meter into `rect`: its level lights that many bars.
+    pub fn paint(self, scene: &mut Scene, transform: Affine, theme: &Theme, rect: Rect) {
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return;
         }
         let colors = &theme.tokens.colors.intent;
         for (index, bar) in Self::bars(rect).into_iter().enumerate() {
-            let lit = index < usize::from(self.level.filled());
+            let lit = index < usize::from(self.filled());
             let color = if lit {
                 colors.accent_ink
             } else {
@@ -127,7 +116,7 @@ impl SignalMeterFace {
 }
 
 pub struct SignalMeter {
-    level: SignalLevel,
+    props: SignalMeterProps,
     rect: Rect,
     dirty: bool,
 }
@@ -136,7 +125,7 @@ impl SignalMeter {
     #[must_use]
     pub const fn new(level: SignalLevel) -> Self {
         Self {
-            level,
+            props: SignalMeterProps { level },
             rect: Rect::ZERO,
             dirty: true,
         }
@@ -144,16 +133,7 @@ impl SignalMeter {
 
     #[must_use]
     pub const fn level(&self) -> SignalLevel {
-        self.level
-    }
-
-    /// Show `level` from now on.
-    pub fn set_level(&mut self, level: SignalLevel) {
-        if self.level == level {
-            return;
-        }
-        self.level = level;
-        self.dirty = true;
+        self.props.level
     }
 }
 
@@ -184,7 +164,7 @@ impl Widget for SignalMeter {
             reason = "a draw binds only the parts it uses"
         )]
         let (scene, transform, _text_renderer, theme, mut env) = ctx.parts();
-        SignalMeterFace::new(self.level).paint(scene, transform, theme, self.rect);
+        self.props.level.paint(scene, transform, theme, self.rect);
     }
 
     tilo_ui_base::redraw_flag!();
@@ -201,8 +181,8 @@ impl Widget for SignalMeter {
         use tilo_ui_base::{a11y::AccessNode, a11y::Role};
         Some(
             AccessNode::new(Role::Image)
-                .with_name(self.level.name())
-                .with_value(format!("{}/{SIGNAL_BARS}", self.level.filled())),
+                .with_name(self.props.level.name())
+                .with_value(format!("{}/{SIGNAL_BARS}", self.props.level.filled())),
         )
     }
 }
@@ -243,7 +223,7 @@ mod tests {
         phase the_bars_rise_left_to_right_on_one_baseline_inside_the_square;
         {
             let rect = Rect::new(10.0, 10.0, 40.0, 30.0);
-            let bars = SignalMeterFace::bars(rect);
+            let bars = SignalLevel::bars(rect);
             let square = Rect::from_center_size(rect.center(), (20.0, 20.0));
             for pair in bars.windows(2) {
                 let [shorter, taller] = pair else { continue };
@@ -268,7 +248,7 @@ mod tests {
             let theme = Theme::dark();
             for level in [SignalLevel::Unknown, SignalLevel::Fair, SignalLevel::Strong] {
                 let mut scene = Scene::new();
-                SignalMeterFace::new(level).paint(
+                level.paint(
                     &mut scene,
                     Affine::IDENTITY,
                     &theme,

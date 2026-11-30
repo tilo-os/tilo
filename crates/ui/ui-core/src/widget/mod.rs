@@ -241,7 +241,7 @@ pub use {charge::Charge, charge::ChargeFace, charge::ChargeProps};
 pub mod signal_meter;
 pub use {
     signal_meter::SIGNAL_BARS, signal_meter::SignalLevel, signal_meter::SignalMeter,
-    signal_meter::SignalMeterFace, signal_meter::SignalMeterProps,
+    signal_meter::SignalMeterProps,
 };
 pub mod stroke_preview;
 pub use {
