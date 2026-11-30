@@ -1,0 +1,5 @@
+reason = "A tilolang tapp is one architecture-independent wasm payload carrying the shared dependency modules and the std views. The aarch64 raise covers the same bytes; the x86_64 budget moved for neither, and Calendar's own source has not changed since that raise."
+run = "r5ac715a88e"
+
+[apps."so.tilo.calendar"]
+x86_64 = 65536
