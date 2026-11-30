@@ -293,6 +293,23 @@ fn revision(apps: &[&str]) -> String {
     // The layout the build writes, so a directory an earlier one left is never read as this
     // one's: a list of `.tapp`s that names no manifest beside them is not this build.
     "apps-v1".hash(&mut hasher);
+    // The code that compiles and packs them: a test program whose size and time a cached build
+    // of it happens to repeat must not read a build an older packer made (one that left the
+    // modules of the apps a package uses out of its `.tapp`).
+    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut packer = Vec::new();
+    for dir in [
+        "crates/lang/tilolang-cli/src",
+        "crates/core/tilo-app-package/src",
+    ] {
+        files_below(&tree.join(dir), &mut packer);
+    }
+    packer.sort();
+    for file in packer {
+        std::fs::read(&file)
+            .expect("the packer's source reads")
+            .hash(&mut hasher);
+    }
     let program = std::env::current_exe().expect("this test's program");
     let compiled = std::fs::metadata(&program).expect("this test's program reads");
     program.hash(&mut hasher);
