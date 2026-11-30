@@ -274,6 +274,10 @@ impl ContentBackend for RoomChecked {
         self.inner.has(hash)
     }
 
+    fn has_many(&self, hashes: &[&str]) -> Vec<bool> {
+        self.inner.has_many(hashes)
+    }
+
     fn size(&self, hash: &str) -> Option<u64> {
         self.inner.size(hash)
     }
