@@ -944,7 +944,7 @@ struct Change {
     file: String,
 }
 
-fn change(change: &Change, update: bool) -> Result<String, String> {
+fn change(change: &Change, update: bool, local: Option<&[u8]>) -> Result<String, String> {
     require_app_id(&change.identity)?;
     match change.kind.as_str() {
         "tilo" => {
@@ -982,10 +982,16 @@ fn change(change: &Change, update: bool) -> Result<String, String> {
             if change.file.is_empty() {
                 return Err("Review this exact package before installing it.".to_owned());
             }
-            let bytes = file_bytes(&change.file)?;
+            // The bytes were read where the app asked for the change: the job's own thread has no
+            // window's content store to read them from.
+            let Some(bytes) = local else {
+                return Err(
+                    "This package could not be read on this device. Review it again.".to_owned(),
+                );
+            };
             let mut staged = tempfile::NamedTempFile::new()
                 .map_err(|error| format!("no place to stage the package: {error}"))?;
-            std::io::Write::write_all(&mut staged, &bytes)
+            std::io::Write::write_all(&mut staged, bytes)
                 .map_err(|error| format!("the package cannot be staged: {error}"))?;
             app_cli::device::install_file(staged.path(), false, false)
                 .map(|_| "Package installed. Open it from its app details.".to_owned())
@@ -1528,11 +1534,16 @@ mod jobs {
             "install" | "update" | "install-runtime" => {
                 let asked: super::Change = super::reads(&input)?;
                 let update = op == "update";
+                // A package the person reviewed is read here, on the thread whose window holds
+                // its content: the job runs on a thread of its own, which has no store.
+                let local = (asked.kind == "local" && !asked.file.is_empty())
+                    .then(|| super::file_bytes(&asked.file))
+                    .transpose()?;
                 spawn(id, moved, "change", move |cancel, _progress| {
                     if cancel.load(Ordering::Relaxed) {
                         return Ok(String::new());
                     }
-                    change(&asked, update)
+                    change(&asked, update, local.as_deref())
                 })
             }
             "uninstall" => {
