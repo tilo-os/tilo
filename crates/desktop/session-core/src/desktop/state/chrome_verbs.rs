@@ -492,8 +492,14 @@ impl DesktopHandle {
         if self.read(|tree| tree.workspaces.len()) <= 1 {
             return Err(t("desktop-only-workspace"));
         }
+        let workspace = id.or_else(|| self.read(|tree| tree.active_workspace().map(Workspace::id)));
         let left = self.take_workspace_off(id)?;
-        self.ask(DesktopAsk::LeftWorkspace(left));
+        if let Some(workspace) = workspace {
+            self.ask(DesktopAsk::LeftWorkspace {
+                workspace,
+                name: left,
+            });
+        }
         Ok(())
     }
 

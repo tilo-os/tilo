@@ -90,8 +90,12 @@ pub enum DesktopAsk {
     Intent(ChromeIntent),
     /// The person chose a host action (`id`) in the workspace menu.
     HostAction(String),
-    /// The person left the workspace `name` here; the host says so.
-    LeftWorkspace(String),
+    /// The person left the workspace `workspace`, called `name`, here; the host says so and
+    /// takes it off the person's list.
+    LeftWorkspace {
+        workspace: WorkspaceId,
+        name: String,
+    },
     /// The person asked to delete the workspace `workspace` , called `name` , and it is theirs to
     /// delete: the host asks them to confirm it, and only their answer deletes anything.
     DeleteWorkspace {

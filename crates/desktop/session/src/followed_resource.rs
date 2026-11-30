@@ -79,21 +79,6 @@ impl Sending {
         *self.0.0.lock_recover() = Some(went);
         self.0.1.notify_all();
     }
-
-    /// Wait until they went: what a test takes its next step after.
-    #[cfg(test)]
-    pub(crate) fn wait(&self) -> Went {
-        let (went, done) = &*self.0;
-        let (went, timeout) = done
-            .wait_timeout_while(
-                went.lock_recover(),
-                std::time::Duration::from_secs(120),
-                |went| went.is_none(),
-            )
-            .expect("the writes' lock holds");
-        assert!(!timeout.timed_out(), "the daemon answers the writes");
-        went.clone().expect("they went")
-    }
 }
 
 /// One followed resource of a workspace, of the type `P`. Cloning shares it; the follow stops once

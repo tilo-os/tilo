@@ -43,6 +43,21 @@ pub const DELETE: &str = "delete";
 /// workspace's admission decides it, as it decides every member's change.
 pub const MEMBERSHIP: &str = "membership";
 
+/// [`LIST`]'s action that moves a workspace to just after another in the person's order:
+/// `{workspace, after}`.
+pub const PLACE: &str = "place";
+
+/// [`LIST`]'s action that shows a workspace on one of the person's devices or keeps it off that
+/// one: `{workspace, device, shown}`, the device by key.
+pub const SHOW: &str = "show";
+
+/// [`LIST`]'s action that takes a workspace off the person's list, remembered as gone:
+/// `{workspace}`.
+pub const UNLIST: &str = "unlist";
+
+/// [`LIST`]'s action that names a workspace in the person's list: `{workspace, name}`.
+pub const RENAME: &str = "rename";
+
 /// The resource of `workspace`'s standing, a [`WorkspaceReading`].
 #[must_use]
 pub fn resource(workspace: &str) -> String {
@@ -77,16 +92,20 @@ pub enum Part {
     /// The apps the workspace runs, each its id and, where it names one it runs no version of
     /// yet, the reason: a list of pairs.
     Apps,
+    /// The person's devices, as their own workspace keeps them: what each says of itself and
+    /// what the person's root signed for it, for the workspace settings' device choices.
+    Devices,
 }
 
 impl Part {
     /// Every part, as the daemon publishes them.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Revocations,
         Self::Readable,
         Self::CallGate,
         Self::Keeping,
         Self::Apps,
+        Self::Devices,
     ];
 
     const fn name(self) -> &'static str {
@@ -96,6 +115,7 @@ impl Part {
             Self::CallGate => "call-gate",
             Self::Keeping => "keeping",
             Self::Apps => "apps",
+            Self::Devices => "devices",
         }
     }
 }
@@ -156,6 +176,9 @@ pub struct Listed {
     /// its records' actions run, and where a device of the person's that holds none of it enters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub host: Option<String>,
+    /// The person's devices that keep it off their desktop, by key: every other device shows it.
+    #[serde(default)]
+    pub kept_off: Vec<[u8; 32]>,
 }
 
 /// Why a workspace is not the person's to delete here, when it is not.
@@ -199,6 +222,16 @@ pub struct Holder {
     /// Whether the machine under it is rented from a cloud provider, whose operator can read what
     /// it holds.
     pub cloud: bool,
+}
+
+/// What [`Part::Devices`] publishes: one of the person's devices, by key, with the name the
+/// person gave it and whether their root took it back.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceChoiceReading {
+    pub key: [u8; 32],
+    pub label: String,
+    #[serde(default)]
+    pub revoked: bool,
 }
 
 /// How one workspace stands for the device's person: what the shell reads of it, decided by the

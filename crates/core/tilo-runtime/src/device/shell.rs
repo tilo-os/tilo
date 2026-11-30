@@ -31,8 +31,8 @@ use tilo_app_host::services::{PublishedResources, Reading, ResourceWatch};
 use tilo_app_host::shell::{ShellActions, ShellCaller, ShellDispatch, ShellLinks, ShellServices};
 use tilo_desktop_model::WorkspaceId;
 use tilo_peer_state::workspace_view::{
-    BRANCH, CREATE, DELETE, FIRST, JOIN, LIST, Listed, MEMBERSHIP, Part, part as part_resource,
-    resource,
+    BRANCH, CREATE, DELETE, FIRST, JOIN, LIST, Listed, MEMBERSHIP, PLACE, Part, RENAME, SHOW,
+    UNLIST, part as part_resource, resource,
 };
 use tilo_server_protocol::servers::person_workspace_id;
 use tilo_user_identity::DeviceCert;
@@ -1016,6 +1016,12 @@ async fn ask(
     }
 }
 
+/// Why a list action wrote nothing: this device keeps no copy of the person's own workspace, or
+/// is not the one that writes it.
+fn not_the_lists_writer() -> String {
+    "this device does not write the person's workspace list".to_owned()
+}
+
 /// The named arguments `argument` carries.
 fn named(argument: InvokeArgument) -> Result<Map<String, Value>, String> {
     match argument {
@@ -1030,6 +1036,10 @@ fn named(argument: InvokeArgument) -> Result<Map<String, Value>, String> {
 /// invitation is to, or one through its open entry, [`BRANCH`] copies one of the person's own into a new one, and [`DELETE`]
 /// deletes one where this device keeps it. Answers the workspace the action made, when it makes
 /// one.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one table from an action name to what it does to the person's workspaces"
+)]
 pub(super) async fn listed(
     workspaces: &ServiceWorkspaces,
     action: &str,
@@ -1111,6 +1121,54 @@ pub(super) async fn listed(
                 .await
                 .map_err(|error| error.to_string())?;
             Ok(Value::Null)
+        }
+        PLACE => {
+            let person = workspaces.device_cert().user_public_key;
+            let wrote = workspaces
+                .copies()
+                .place_for(&person, text("workspace")?, text("after")?)
+                .await;
+            wrote
+                .then_some(Value::Null)
+                .ok_or_else(not_the_lists_writer)
+        }
+        SHOW => {
+            let person = workspaces.device_cert().user_public_key;
+            let device = hex::decode(text("device")?)
+                .ok()
+                .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+                .ok_or_else(|| format!("`{action}` names its `device` by key"))?;
+            let shown = arguments
+                .get("shown")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| format!("`{action}` names whether it is `shown`"))?;
+            let wrote = workspaces
+                .copies()
+                .show_for(&person, text("workspace")?, device, shown)
+                .await;
+            wrote
+                .then_some(Value::Null)
+                .ok_or_else(not_the_lists_writer)
+        }
+        UNLIST => {
+            let person = workspaces.device_cert().user_public_key;
+            let wrote = workspaces
+                .copies()
+                .unlist_for(&person, text("workspace")?)
+                .await;
+            wrote
+                .then_some(Value::Null)
+                .ok_or_else(not_the_lists_writer)
+        }
+        RENAME => {
+            let person = workspaces.device_cert().user_public_key;
+            let wrote = workspaces
+                .copies()
+                .rename_for(&person, text("workspace")?, text("name")?)
+                .await;
+            wrote
+                .then_some(Value::Null)
+                .ok_or_else(not_the_lists_writer)
         }
         _ => Err(format!("the person's workspaces have no action `{action}`")),
     }
@@ -1407,6 +1465,7 @@ impl Standing {
         };
         let mut readings = BTreeMap::new();
         let mut listed = Vec::new();
+        let mut kept_off: BTreeMap<String, Vec<[u8; 32]>> = BTreeMap::new();
         let mut held = self.workspaces.copies_now();
         held.sort_by_key(|(_, copy)| copy.member);
         let own =
@@ -1423,6 +1482,28 @@ impl Standing {
             // The device that keeps it, which is this one unless another runs the workspace's work:
             // what a read of it and its changes are asked of.
             let (name, peer) = (copy.name, copy.peer);
+            // The person's own workspace holds their list: what each of its workspaces is kept
+            // off, for the shell's device choices.
+            if Some(workspace) == own
+                && let Some(bytes) = peer.document(
+                    tilo_server_protocol::workspaces::IDENTITY_LIST.0,
+                    tilo_server_protocol::workspaces::IDENTITY_LIST.1,
+                )
+                && let Ok(list) = tilo_user_identity::WorkspaceList::of_document(&bytes)
+            {
+                for (id, entry) in list.listed() {
+                    let devices: Vec<[u8; 32]> = entry
+                        .kept_off
+                        .iter()
+                        .filter(|(_, kept)| **kept)
+                        .filter_map(|(key, _)| {
+                            let bytes = hex::decode(key).ok()?;
+                            <[u8; 32]>::try_from(bytes).ok()
+                        })
+                        .collect();
+                    kept_off.insert(id.to_string(), devices);
+                }
+            }
             let holder = standing::keeping_device_elsewhere(&peer, &cert.device_public_key)
                 .map_or(cert.device_public_key, |(device, _)| device);
             let reading = standing::reading(workspace, &peer, &reader, Some(holder), Vec::new());
@@ -1433,6 +1514,10 @@ impl Standing {
                 own: reading.owner.as_deref() == Some(hex::encode(cert.user_public_key).as_str()),
                 host: standing::host_elsewhere(&peer, &cert.device_public_key)
                     .and_then(|host| host.written()),
+                kept_off: kept_off
+                    .get(&workspace.to_string())
+                    .cloned()
+                    .unwrap_or_default(),
             });
             match serde_json::to_vec(&reading) {
                 Ok(bytes) => {
@@ -1443,7 +1528,11 @@ impl Standing {
                 }
             }
             for part in Part::ALL {
-                match standing::part(&peer, cert.device_public_key, part) {
+                // The person's devices live in their own workspace: only that one publishes them.
+                if part == Part::Devices && Some(workspace) != own {
+                    continue;
+                }
+                match standing::part(&peer, cert.user_public_key, cert.device_public_key, part) {
                     Ok(bytes) => {
                         readings.insert(part_resource(&workspace.to_string(), part), bytes);
                     }

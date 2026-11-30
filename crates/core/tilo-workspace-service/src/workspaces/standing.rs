@@ -249,6 +249,7 @@ impl HostElsewhere {
 /// The part does not encode.
 pub fn part(
     peer: &StatePeer,
+    person: [u8; 32],
     device: [u8; 32],
     part: tilo_peer_state::workspace_view::Part,
 ) -> Result<Vec<u8>, serde_json::Error> {
@@ -275,5 +276,25 @@ pub fn part(
                 .map(|installed| (installed.release.app, installed.release.pending))
                 .collect::<Vec<_>>(),
         ),
+        Part::Devices => {
+            use crate::workspaces::person_workspace::devices::{DEVICES, Devices, KeyKind};
+            use tilo_peer_state::workspace_view::DeviceChoiceReading;
+            let devices = peer
+                .document(DEVICES.0, DEVICES.1)
+                .and_then(|bytes| tilo_resource::Replica::<Devices>::load(&bytes).ok())
+                .and_then(|replica| replica.state().ok())
+                .unwrap_or_default();
+            let devices: Vec<DeviceChoiceReading> = devices
+                .listed(&person)
+                .into_iter()
+                .filter(|listed| listed.device.kind == KeyKind::Device)
+                .map(|listed| DeviceChoiceReading {
+                    key: listed.cert.device_public_key,
+                    label: listed.device.called(&listed.cert),
+                    revoked: listed.device.revoked(&listed.cert),
+                })
+                .collect();
+            serde_json::to_vec(&devices)
+        }
     }
 }

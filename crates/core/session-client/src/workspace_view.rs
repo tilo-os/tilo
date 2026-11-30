@@ -17,9 +17,10 @@ use tilo_action_policy::WorkspacePolicy;
 use tilo_desktop_model::WorkspaceId;
 use tilo_lock::MutexRecover as _;
 use tilo_peer_state::join::Role;
-use tilo_peer_state::workspace_view::{CallGateReading, LIST, Part, part_of, workspace_of};
+use tilo_peer_state::workspace_view::{CallGateReading, part_of, workspace_of};
 pub use tilo_peer_state::workspace_view::{
-    Holder, Hosting, Listed, NotDeletable, WorkspaceReading,
+    DeviceChoiceReading, Holder, Hosting, LIST, Listed, NotDeletable, PLACE, Part, RENAME, SHOW,
+    UNLIST, WorkspaceReading,
 };
 use tilo_peer_state::{Member, MemberList};
 use tilo_server_protocol::device_tickets::{ISSUE, target as device_ticket};
@@ -198,7 +199,7 @@ impl WorkspaceView {
 
     /// `part` of `workspace` as the daemon published it last, read as `T`; `None` while it has
     /// published none.
-    fn part<T: serde::de::DeserializeOwned>(
+    pub fn part<T: serde::de::DeserializeOwned>(
         &self,
         workspace: WorkspaceId,
         part: Part,

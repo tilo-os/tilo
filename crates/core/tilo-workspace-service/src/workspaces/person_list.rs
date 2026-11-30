@@ -155,7 +155,46 @@ impl Workspaces {
     /// Take `workspace` off `person`'s own list, remembered as gone, where this device holds it:
     /// whether it wrote.
     pub async fn unlist_for(&self, person: &[u8; 32], workspace: &str) -> bool {
+        if workspace == person_workspace_id(person) {
+            return false;
+        }
         self.write_person_list(person, vec![unlisting(workspace)])
+            .await
+    }
+
+    /// Move `workspace` to just after `after` in `person`'s own list, where this device writes it:
+    /// whether it wrote.
+    pub async fn place_for(&self, person: &[u8; 32], workspace: &str, after: &str) -> bool {
+        if workspace == person_workspace_id(person) || after == person_workspace_id(person) {
+            return false;
+        }
+        self.write_person_list(person, vec![placing(workspace, after)])
+            .await
+    }
+
+    /// Show `workspace` on `device` in `person`'s own list, or keep it off that one: whether it
+    /// wrote.
+    pub async fn show_for(
+        &self,
+        person: &[u8; 32],
+        workspace: &str,
+        device: [u8; 32],
+        shown: bool,
+    ) -> bool {
+        if workspace == person_workspace_id(person) {
+            return false;
+        }
+        self.write_person_list(person, vec![showing(workspace, device, shown)])
+            .await
+    }
+
+    /// Name `workspace` in `person`'s own list: whether it wrote. The workspace's own governance
+    /// keeps the name every device reads; the list says it before one reaches it.
+    pub async fn rename_for(&self, person: &[u8; 32], workspace: &str, name: &str) -> bool {
+        if workspace == person_workspace_id(person) {
+            return false;
+        }
+        self.write_person_list(person, listing(workspace, name, None))
             .await
     }
 
@@ -370,5 +409,111 @@ impl Workspaces {
             return false;
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! The list's own actions: placing, showing, naming and unlisting a workspace, each written
+    //! by the device that writes the person's list.
+
+    use super::*;
+    use tilo_server_protocol::WorkspaceId;
+
+    use crate::workspaces::fixtures::{group_keys, hosting_device, test_host_holding};
+    use crate::workspaces::person_workspace;
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one fixture walks the four writes the list answers"
+    )]
+    #[test]
+    fn the_lists_actions_write_what_the_person_chose() {
+        let root = tempfile::tempdir().expect("a state directory for the host");
+        let (key, cert) = hosting_device();
+        let desk = tilo_rt::app()
+            .block_on(test_host_holding(root.path(), &key, &cert, group_keys()))
+            .expect("the host runs");
+        let person = cert.user_public_key;
+        let first = uuid::Uuid::new_v4().to_string();
+        let second = uuid::Uuid::new_v4().to_string();
+        tilo_rt::app()
+            .block_on(async {
+                person_workspace::found_named_by_the_fixture(desk.workspaces())
+                    .await
+                    .expect("the person's own workspace is founded");
+                assert!(
+                    desk.workspaces().list_for(&person, &first, "First").await,
+                    "the first is listed"
+                );
+                assert!(
+                    desk.workspaces().list_for(&person, &second, "Second").await,
+                    "the second is listed"
+                );
+
+                assert!(
+                    desk.workspaces().place_for(&person, &first, &second).await,
+                    "the first is placed after the second"
+                );
+                let list =
+                    person_workspace::read::<WorkspaceList>(desk.workspaces(), IDENTITY_LIST)
+                        .await
+                        .expect("the list reads");
+                assert_eq!(
+                    list.listed()
+                        .map(|(workspace, _)| workspace.to_string())
+                        .collect::<Vec<_>>(),
+                    [second.clone(), first.clone()],
+                    "the person's order"
+                );
+
+                assert!(
+                    desk.workspaces()
+                        .rename_for(&person, &first, "Renamed")
+                        .await,
+                    "the first is renamed"
+                );
+                let list =
+                    person_workspace::read::<WorkspaceList>(desk.workspaces(), IDENTITY_LIST)
+                        .await
+                        .expect("the list reads");
+                assert_eq!(
+                    list.get(WorkspaceId::parse(&first).expect("an id"))
+                        .map(|entry| entry.name.as_str()),
+                    Some("Renamed"),
+                    "the name the person chose"
+                );
+
+                assert!(
+                    desk.workspaces()
+                        .show_for(&person, &second, cert.device_public_key, false)
+                        .await,
+                    "the second is kept off this device"
+                );
+                let list =
+                    person_workspace::read::<WorkspaceList>(desk.workspaces(), IDENTITY_LIST)
+                        .await
+                        .expect("the list reads");
+                assert!(
+                    !list
+                        .get(WorkspaceId::parse(&second).expect("an id"))
+                        .is_some_and(|entry| entry.shows_on(&cert.device_public_key)),
+                    "this device does not show it"
+                );
+
+                assert!(
+                    desk.workspaces().unlist_for(&person, &first).await,
+                    "the first is taken off the list"
+                );
+                let list =
+                    person_workspace::read::<WorkspaceList>(desk.workspaces(), IDENTITY_LIST)
+                        .await
+                        .expect("the list reads");
+                assert!(
+                    list.went(WorkspaceId::parse(&first).expect("an id")),
+                    "and remembered as gone"
+                );
+            })
+            .expect("the list's writes run");
     }
 }

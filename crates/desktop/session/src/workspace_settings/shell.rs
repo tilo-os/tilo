@@ -200,7 +200,12 @@ fn toggle_workspace_device(
     fed: &Feeding<'_>,
     device: &str,
 ) {
-    if !toggle_device(fed.handle, fed.personal, device) {
+    if !toggle_device(
+        fed.handle,
+        fed.personal,
+        fed.view.map(|view| &**view),
+        device,
+    ) {
         return;
     }
     let shown = state.settings();
@@ -971,8 +976,10 @@ fn general(
         label: t_args(key, &[("count", count.into())]),
         value: count.to_string(),
     };
-    let devices = match (workspace, personal) {
-        (Some(workspace), Some(personal)) => personal.borrow().device_choices(workspace.id()),
+    let devices = match (workspace, personal, view) {
+        (Some(workspace), Some(personal), Some(view)) => {
+            personal.borrow().device_choices(workspace.id(), view)
+        }
         _ => Vec::new(),
     };
     let at = workspace.and_then(|workspace| {
@@ -1127,9 +1134,10 @@ fn device_row(choice: &DeviceChoice) -> sheet::WorkspaceDevice {
 fn toggle_device(
     handle: &DesktopHandle,
     personal: Option<&RefCell<Personal>>,
+    view: Option<&WorkspaceView>,
     device: &str,
 ) -> bool {
-    let Some(personal) = personal else {
+    let (Some(personal), Some(view)) = (personal, view) else {
         return false;
     };
     let Some(device) = device_key(device) else {
@@ -1140,18 +1148,18 @@ fn toggle_device(
         return false;
     };
     let personal = personal.borrow();
-    let Some(shown) = personal.shown_on(workspace_id, &device) else {
+    let Some(shown) = Personal::shown_on(workspace_id, &device, view) else {
         return false;
     };
     if !shown {
-        return personal.set_shown(workspace_id, device, true);
+        return personal.set_shown(workspace_id, device, true, view);
     }
     // The shell keeps the person one workspace: keeping this device's last one off it would leave
     // them with none, and the workspace would stay whatever the choice said.
     if personal.is_this_device(&device) && handle.read(|tree| tree.workspaces.len()) <= 1 {
         return false;
     }
-    personal.set_shown(workspace_id, device, false)
+    personal.set_shown(workspace_id, device, false, view)
 }
 
 /// The device `key` names, as the sheet hands it back.

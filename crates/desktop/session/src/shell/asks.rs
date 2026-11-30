@@ -118,8 +118,11 @@ impl Shared {
                 DesktopAsk::Shortcut(action) => self.shortcut(action),
                 DesktopAsk::FixedShortcut(action) => self.fixed_shortcut(action),
                 DesktopAsk::HostAction(action) => self.host_action(&action),
-                DesktopAsk::LeftWorkspace(name) => {
+                DesktopAsk::LeftWorkspace { workspace, name } => {
                     workspaces::left_workspace(&*self.telling(), &name);
+                    if let (Some(personal), Some(view)) = (&self.personal, self.view.as_deref()) {
+                        personal.borrow().unlist(workspace, view);
+                    }
                 }
                 // The shell was asked to delete a workspace, and the person is the one who answers:
                 // the question stands in its own dialog, wherever deleting was asked from.

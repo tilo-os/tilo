@@ -1086,7 +1086,7 @@ fn on_its_daemon_with_store_and_presentation(
     let shell_link = daemon
         .link_shell(within)
         .expect("the daemon makes the session's link");
-    let session = Session::headless(
+    let mut session = Session::headless(
         Options {
             presentation,
             person,
@@ -1097,7 +1097,20 @@ fn on_its_daemon_with_store_and_presentation(
         outputs,
     )
     .expect("session");
+    wait_for_a_workspace(&mut session);
     (session, store)
+}
+
+/// Step `session` until the daemon's first workspace is in front: the session starts with none of
+/// its own, and the daemon's arrives from its list a pass or two after the link is up. A test
+/// meets it where a login does.
+fn wait_for_a_workspace(session: &mut Session) {
+    wait_for(session, "the daemon's workspace is shown", |session| {
+        session
+            .handle()
+            .read(|tree| tree.active_workspace().is_some())
+            .then_some(())
+    });
 }
 
 impl Device {
@@ -1133,7 +1146,7 @@ impl Device {
             .daemon
             .link_shell(tilo_test_env::hang_bound())
             .expect("the daemon makes the session's link");
-        Session::headless(
+        let mut session = Session::headless(
             Options {
                 presentation: ui::headless::fixture_runner_inputs,
                 person: self.person.clone(),
@@ -1142,7 +1155,16 @@ impl Device {
             },
             &[OutputConfig::new("HEADLESS-1", WIDTH, HEIGHT)],
         )
-        .expect("a session")
+        .expect("a session");
+        // The session starts with no workspace of its own: the daemon's first arrives from its
+        // list a pass or two after the link is up, and a test meets it where a login does.
+        wait_for(&mut session, "the daemon's workspace is shown", |session| {
+            session
+                .handle()
+                .read(|tree| tree.active_workspace().is_some())
+                .then_some(())
+        });
+        session
     }
 }
 
