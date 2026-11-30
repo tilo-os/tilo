@@ -949,7 +949,13 @@ impl Core {
             } else {
                 self.put_in_part(shell, part, node)?;
             }
-            self.put_allow_link(shell, part, &action, index)?;
+            // The way to allow it stands beside the control in the window's own bar, never in
+            // the overview strip beside its title.
+            if part == ACTIONS
+                && let Some(link) = self.allow_link(&action, &format!("{key}~{part}~open-{index}"))
+            {
+                self.put_in_part(shell, part, link)?;
+            }
         }
         // What the view left unplaced stands in the bar's own "…", beside what does not fit in
         // its row: one bar has one overflow button, and the app's own menu beside it is a second "…" with
@@ -1018,7 +1024,6 @@ impl Core {
             let node =
                 Self::action_button(action, &format!("{key}~{part}~action-{index}"), None, false);
             self.put_in_part(shell, part, node)?;
-            self.put_allow_link(shell, part, action, index)?;
         }
         Ok(())
     }
@@ -1106,6 +1111,13 @@ impl Core {
             let child = self.push(node)?;
             self.insert(line, beside, child)?;
             beside = beside.saturating_add(1);
+            // A change the person turned off offers the page they can turn it back on, beside
+            // the control it refused.
+            if let Some(link) = self.allow_link(action, &format!("{key}~open-{index}")) {
+                let child = self.push(link)?;
+                self.insert(line, beside, child)?;
+                beside = beside.saturating_add(1);
+            }
         }
         // A view that placed every action it offers leaves nothing for the action API: it opens on
         // nothing, so it does not stand there.
@@ -1510,22 +1522,13 @@ impl Core {
     /// The link beside a control the person can allow themselves: it opens the page Settings
     /// keeps their answers on, through the `ui.Link` a window already opens settings pages with.
     /// A control refused by the workspace's rules names who can allow it instead, and gets none.
-    fn put_allow_link(
-        &self,
-        shell: usize,
-        part: &str,
-        action: &Value,
-        index: usize,
-    ) -> Result<(), RuntimeError> {
-        let Some(open) = opt_text(action, OPEN) else {
-            return Ok(());
-        };
-        let key = self.key(shell)?;
-        let mut link = empty("ui.Link", &format!("{key}~{part}~open-{index}"));
+    fn allow_link(&self, action: &Value, key: &str) -> Option<NodeBuild> {
+        let open = opt_text(action, OPEN)?;
+        let mut link = empty("ui.Link", key);
         link.props.insert("url".to_owned(), Value::text(open));
         let label = self.word_args("tilolang-open-permissions", &[], "Open Permissions");
         link.props.insert("label".to_owned(), Value::text(label));
-        self.put_in_part(shell, part, link)
+        Some(link)
     }
 
     /// What an action is called, as the offer said: the words of its declaration, in the
