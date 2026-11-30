@@ -1663,8 +1663,8 @@ action run_on_device(c: Connection, resource: Text, step: Text, label: Text) (
 }
 
 /// Opens `program`, one of the programs the device `c` names lists, on that device in a window of
-/// this workspace, shared with it: the window shows here once it does. The device decides by the
-/// grant letting Remote use it, and says why when it refuses.
+/// this workspace, shared with it: once it opens, the window joins this workspace's windows. The
+/// device decides by the grant letting Remote use it, and says why when it refuses.
 action open_on_device(c: Connection, program: Text, label: Text) (
     icon: .app_window,
     label: "Open from the device",
