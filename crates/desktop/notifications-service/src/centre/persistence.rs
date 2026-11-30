@@ -87,7 +87,7 @@ fn unix_ms(time: SystemTime) -> u64 {
 /// seen it.
 pub fn encode_history(
     history: &[Notification],
-    unread: impl Fn(u64) -> bool,
+    unread: impl Fn(u32) -> bool,
     wall_now: SystemTime,
     now: Instant,
 ) -> Result<Vec<u8>, serde_json::Error> {
@@ -166,7 +166,7 @@ mod tests {
         {
             let now = ui::time::now();
             let wall = UNIX_EPOCH + Duration::from_secs(1_000);
-            let mut notification = Notification::new("Timer finished", "Tea is ready");
+            let mut notification = Notification::numbered("Timer finished", "Tea is ready");
             notification.app_id = Some("so.tilo.clocks".into());
             notification.app_name = Some("Clocks".into());
             notification.source_workspace = Some(tilo_desktop_model::WorkspaceId::from_u128(7));
@@ -194,7 +194,7 @@ mod tests {
         phase stored_history_keeps_existing_count_and_utf8_text_bounds;
         {
             let history: Vec<_> = (0..MAX_HISTORY + 3)
-                .map(|i| Notification::new(i.to_string(), "ä".repeat(MAX_PERSISTED_TEXT)))
+                .map(|i| Notification::numbered(i.to_string(), "ä".repeat(MAX_PERSISTED_TEXT)))
                 .collect();
             let now = ui::time::now();
             let bytes = encode_history(&history, |_| false, UNIX_EPOCH, now).unwrap();

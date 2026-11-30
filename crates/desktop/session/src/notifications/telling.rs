@@ -54,7 +54,7 @@ pub(crate) struct Telling {
     /// What the log says now, as every surface that shows it reads it.
     reading: RefCell<Reader>,
     /// The notice each thing stands as, by the thing's id.
-    numbers: RefCell<BTreeMap<String, u64>>,
+    numbers: RefCell<BTreeMap<String, u32>>,
     /// What the person did, to ask the daemon on the next pass.
     asks: RefCell<Vec<Invocation>>,
     /// Where the person asked to go, with the workspace it is in.
@@ -78,7 +78,7 @@ impl Telling {
         desktop: &tilo_notifications_service::centre::DesktopNotifications,
         quiet: bool,
         workspace: &str,
-        keep: Option<u64>,
+        keep: Option<u32>,
     ) {
         if !workspace.is_empty() {
             workspace.clone_into(&mut self.place.borrow_mut());
@@ -98,7 +98,7 @@ impl Telling {
     }
 
     /// The thing the notice `number` stands for, while it stands for one.
-    pub(crate) fn of(&self, number: u64) -> Option<Told> {
+    pub(crate) fn of(&self, number: u32) -> Option<Told> {
         let numbers = self.numbers.borrow();
         let id = numbers
             .iter()
@@ -108,7 +108,7 @@ impl Telling {
     }
 
     /// The person opened the notice `number`: they saw the thing, and went where it says.
-    pub(crate) fn opened(&self, number: u64, device: &str) {
+    pub(crate) fn opened(&self, number: u32, device: &str) {
         let Some(told) = self.of(number) else {
             return;
         };
@@ -130,7 +130,7 @@ impl Telling {
 
     /// The person chose the button `key` on the notice `number`: the thing's own action runs as
     /// them, and the thing is answered by that button's id.
-    pub(crate) fn acted(&self, number: u64, key: &str, device: &str) {
+    pub(crate) fn acted(&self, number: u32, key: &str, device: &str) {
         let Some(told) = self.of(number) else {
             return;
         };
@@ -145,7 +145,7 @@ impl Telling {
     /// goes.
     pub(crate) fn dismissed(
         &self,
-        number: u64,
+        number: u32,
         device: &str,
         desktop: &tilo_notifications_service::centre::DesktopNotifications,
     ) {
@@ -220,7 +220,7 @@ impl Telling {
             .get(&told.id)
             .copied()
             .or_else(|| kept_number(desktop, &tag));
-        let number = existing.unwrap_or(notification.id);
+        let number = existing.unwrap_or_else(|| desktop.next_id());
         notification.id = number;
         // A notice that changed is written again where it stood, keeping its number so the row,
         // its hit target and any page opened from it stay the same notice.
@@ -240,7 +240,7 @@ impl Telling {
         &self,
         id: &str,
         desktop: &tilo_notifications_service::centre::DesktopNotifications,
-        keep: Option<u64>,
+        keep: Option<u32>,
     ) {
         let number = self
             .numbers
@@ -378,7 +378,7 @@ fn tag_of(id: &str) -> String {
 fn kept_number(
     desktop: &tilo_notifications_service::centre::DesktopNotifications,
     tag: &str,
-) -> Option<u64> {
+) -> Option<u32> {
     let log = desktop.log();
     log.active()
         .iter()

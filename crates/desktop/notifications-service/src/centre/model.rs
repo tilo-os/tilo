@@ -49,7 +49,7 @@ pub struct ContinuityNotificationId {
     pub token: [u8; 16],
 }
 
-/// Exact authenticated origin of a mirrored notification. Unlike [`Notification::sender_id`], this
+/// Exact authenticated origin of a mirrored notification. Unlike [`Notification::answers_sender`], this
 /// route names another certified device and can only produce a command back to that same device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteNotificationRoute {
@@ -108,13 +108,6 @@ pub const MAX_NOTIFICATIONS: usize = 6;
 /// held back by a quiet mode).
 pub const MAX_HISTORY: usize = 50;
 
-/// Monotonically-incrementing id source for [`Notification::id`].
-fn next_id() -> u64 {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static COUNTER: AtomicU64 = AtomicU64::new(1);
-    COUNTER.fetch_add(1, Ordering::Relaxed)
-}
-
 /// A person a notification is from: the name their initials come from and the stable identity (a
 /// peer id, a contact handle) that picks their presence colour, the same one they wear everywhere
 /// else.
@@ -127,16 +120,16 @@ pub struct NotificationPerson {
     pub agent: bool,
 }
 
-/// A single notification. `id` is a process-unique token for the desktop's own bookkeeping;
-/// `sender_id` is the local sending protocol's id (the freedesktop notification id on the native
-/// desktop) used to answer the originating app.
+/// A single notification. `id` is the one id it has everywhere: the daemon's when an app sent it,
+/// else the one the centre gave it when it was posted ([`super::DesktopNotifications::post`]).
 #[derive(Clone, Debug)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "each flag is an independent delivery rule a sender or the system sets on its own"
 )]
 pub struct Notification {
-    pub id: u64,
+    /// `0` until it is posted, when it was not the daemon's.
+    pub id: u32,
     pub title: String,
     pub body: String,
     pub icon_kind: NotificationIconKind,
@@ -147,8 +140,9 @@ pub struct Notification {
     /// How long it has been up for the person to read; only the banner stack advances it
     /// ([`super::NotificationLog::present`]), so a banner held back has spent none of its time.
     pub dwell: Dwell,
-    /// The sending app's id under the host's notification protocol; `None` for the desktop's own.
-    pub sender_id: Option<u32>,
+    /// It came through the daemon, so its sender hears what happens to it under [`Self::id`];
+    /// `false` for the desktop's own.
+    pub answers_sender: bool,
     /// Present only for one mirrored from another certified device.
     pub remote_route: Option<RemoteNotificationRoute>,
     /// Only the host's durable scheduler can attach this route.
@@ -197,7 +191,7 @@ impl Notification {
     /// Default severity is `Info` , default dismiss window [`DEFAULT_DISMISS_AFTER`].
     pub fn new(title: impl Into<String>, body: impl Into<String>) -> Self {
         Self {
-            id: next_id(),
+            id: 0,
             title: title.into(),
             body: body.into(),
             icon_kind: NotificationIconKind::default(),
@@ -205,7 +199,7 @@ impl Notification {
             created_at: ui::time::now(),
             dismiss_after: DEFAULT_DISMISS_AFTER,
             dwell: Dwell::new(),
-            sender_id: None,
+            answers_sender: false,
             remote_route: None,
             scheduled_target: None,
             from: None,
@@ -218,6 +212,17 @@ impl Notification {
             show_preview: true,
             rings: false,
             machine_wide: false,
+        }
+    }
+
+    /// A notification with an id of its own, as one the centre posted has: for tests that put
+    /// notifications into a log without posting them.
+    #[cfg(test)]
+    pub(crate) fn numbered(title: impl Into<String>, body: impl Into<String>) -> Self {
+        static IDS: std::sync::LazyLock<crate::Ids> = std::sync::LazyLock::new(crate::Ids::default);
+        Self {
+            id: IDS.alloc(),
+            ..Self::new(title, body)
         }
     }
 

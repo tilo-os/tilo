@@ -312,14 +312,45 @@ struct State {
     mint: Option<Mint>,
 }
 
+/// Where a notification's id comes from: every notification the daemon and the centre show over it
+/// takes its id here, so one notification has one id from the sender's `Notify` to the centre's
+/// row. The specification wants ids non-zero and unique for the server's life. Cloning shares it.
+#[derive(Clone, Debug)]
+pub struct Ids(Arc<AtomicU32>);
+
+impl Default for Ids {
+    fn default() -> Self {
+        Self(Arc::new(AtomicU32::new(1)))
+    }
+}
+
+impl Ids {
+    /// Whether `other` is this same source.
+    #[must_use]
+    pub fn is(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// A fresh, non-zero id.
+    #[must_use]
+    pub fn alloc(&self) -> u32 {
+        let id = self.0.fetch_add(1, Ordering::Relaxed);
+        if id == 0 {
+            // Wrapped around: skip 0, which the specification reserves.
+            self.0.fetch_add(1, Ordering::Relaxed)
+        } else {
+            id
+        }
+    }
+}
+
 /// The notifications apps sent, shared by the D-Bus daemon and the session.
 /// Cloning shares it.
 #[derive(Clone)]
 pub struct Notifications {
     state: Arc<Mutex<State>>,
-    /// The specification wants ids non-zero and unique for the server's
-    /// life; `0` asks `Notify` for a fresh one.
-    next_id: Arc<AtomicU32>,
+    /// Where its ids come from; `0` asks `Notify` for a fresh one.
+    ids: Ids,
     /// The generation this handle's [`tilo_service::Service::poll`] last
     /// saw; each clone polls for itself.
     seen: u64,
@@ -366,7 +397,7 @@ impl Notifications {
     pub fn with(priority: PriorityContacts, schedules: Schedules) -> Self {
         Self {
             state: Arc::default(),
-            next_id: Arc::new(AtomicU32::new(1)),
+            ids: Ids::default(),
             seen: 0,
             priority,
             schedules,
@@ -438,13 +469,14 @@ impl Notifications {
 
     /// A fresh, non-zero notification id.
     pub fn alloc_id(&self) -> u32 {
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        if id == 0 {
-            // Wrapped around: skip 0, which the specification reserves.
-            self.next_id.fetch_add(1, Ordering::Relaxed)
-        } else {
-            id
-        }
+        self.ids.alloc()
+    }
+
+    /// Where this daemon's ids come from: the centre that shows its notifications numbers its own
+    /// from the same source, so each notification keeps the daemon's id.
+    #[must_use]
+    pub fn ids(&self) -> Ids {
+        self.ids.clone()
     }
 
     /// Show `notification`, as a producer inside the session (the

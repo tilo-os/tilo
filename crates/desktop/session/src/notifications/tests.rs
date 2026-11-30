@@ -94,7 +94,7 @@ fn rig_at(history: Option<super::KeptCentre>) -> Rig {
     daemon.on_closed(move |id, reason| {
         gone.closed.lock().unwrap().push((id, reason));
     });
-    let desktop = DesktopNotifications::default();
+    let desktop = DesktopNotifications::with_ids(daemon.ids());
     desktop.show_banners_elsewhere();
     let policy = Arc::new(Mutex::new(NotificationPolicy::default()));
     let power = PowerLink::default();
@@ -230,7 +230,11 @@ tilo_test_env::scenario! {
     phase only_an_attributed_app_is_named_and_a_person_needs_a_name;
     {
         let unattributed = shown(sent(3), 0, None);
-        assert_eq!(unattributed.sender_id, Some(3));
+        assert_eq!(
+            (unattributed.id, unattributed.answers_sender),
+            (3, true),
+            "it is the daemon's notification 3, answered under that id"
+        );
         assert_eq!(unattributed.app_id, None);
         let claim = unattributed.app_name.expect("the sender's claim");
         assert!(
@@ -775,14 +779,15 @@ tilo_test_env::scenario! {
             "the centre was written"
         );
 
-        let reopened = DesktopNotifications::default();
+        let next_daemon = Notifications::new();
+        let reopened = DesktopNotifications::with_ids(next_daemon.ids());
         let options = crate::Options {
             records: Some(records.clone()),
             ..crate::Options::default()
         };
         let kept = restore_history(&reopened, &options);
         let next = SessionNotifications::new(
-            Notifications::new(),
+            next_daemon,
             reopened,
             Arc::clone(&rig.policy),
             None,
@@ -812,7 +817,7 @@ tilo_test_env::scenario! {
         acting.actions = vec![("open".into(), "Open".into())];
         rig.daemon.push(acting);
         rig.step();
-        let up: Vec<u64> = rig
+        let up: Vec<u32> = rig
             .feed()
             .banners
             .iter()
@@ -1492,7 +1497,7 @@ fn invoke_banner(served: &mut Served, action: &str, arguments: serde_json::Value
 }
 
 /// A banner on screen offering `actions`, and the service publishing it.
-fn banner_rig(actions: &[(&str, &str)]) -> (Rig, Served, u64) {
+fn banner_rig(actions: &[(&str, &str)]) -> (Rig, Served, u32) {
     let rig = rig();
     let mut note = sent(rig.daemon.alloc_id());
     note.actions = actions
@@ -1597,7 +1602,7 @@ fn a_banner_snoozes_reads_and_focuses() {
     let reading = served.read(RESOURCE).expect("the centre is published");
     assert_eq!(
         reading.get("focused").and_then(Value::as_u64),
-        Some(id),
+        Some(u64::from(id)),
         "the newest banner took the keyboard: {reading}"
     );
 
@@ -1738,7 +1743,7 @@ fn a_notice_nothing_can_open_is_read_in_full_and_back_returns_to_the_list() {
     assert!(served.poll(), "the centre moved");
     assert_eq!(
         reading_of(&served),
-        Some(shown),
+        Some(u64::from(shown)),
         "a notice that names nowhere to lead is read whole"
     );
 
@@ -1761,7 +1766,7 @@ fn a_banner_read_in_full_lands_on_its_page_in_the_centre() {
     assert!(served.poll(), "the centre moved");
     assert_eq!(
         reading_of(&served),
-        Some(id),
+        Some(u64::from(id)),
         "the banner's notice is read whole in the centre"
     );
     assert!(
@@ -1894,7 +1899,7 @@ tilo_test_env::scenario! {
         use tilo_person_services::person_telling::{Kind, ToldList, TOLD};
         let rig = rig();
         takes(&rig, ToldList { told: vec![told_waits("question:ws-1:2", Kind::Question)], newest: 1 });
-        let number = rig.bridge.borrow().centre().notices[0].number;
+        let number = u32::try_from(rig.bridge.borrow().centre().notices[0].number).unwrap();
         rig.bridge.borrow().run_action(number, "approve");
         let asks = rig.bridge.borrow().take_told_asks();
         assert_eq!(asks.len(), 2, "the action, then the answer");
@@ -1921,7 +1926,7 @@ tilo_test_env::scenario! {
         use tilo_person_services::person_telling::{Kind, ToldList};
         let rig = rig();
         takes(&rig, ToldList { told: vec![told_waits("question:ws-1:3", Kind::Question)], newest: 1 });
-        let number = rig.bridge.borrow().centre().notices[0].number;
+        let number = u32::try_from(rig.bridge.borrow().centre().notices[0].number).unwrap();
         assert_eq!(
             rig.bridge.borrow().open(number),
             tilo_notifications_service::centre::HistoryActivation::Invoked,
@@ -1943,7 +1948,7 @@ tilo_test_env::scenario! {
         use tilo_person_services::person_telling::{Kind, ToldList};
         let rig = rig();
         takes(&rig, ToldList { told: vec![told_waits("question:ws-1:4", Kind::Question)], newest: 1 });
-        let number = rig.bridge.borrow().centre().notices[0].number;
+        let number = u32::try_from(rig.bridge.borrow().centre().notices[0].number).unwrap();
         rig.bridge.borrow().dismiss(Some(number), None);
         assert!(rig.bridge.borrow().centre().notices.is_empty(), "the row goes");
         let asks = rig.bridge.borrow().take_told_asks();

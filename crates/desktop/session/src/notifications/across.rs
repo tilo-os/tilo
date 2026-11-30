@@ -29,7 +29,7 @@ struct Projected {
     /// Its id in the record, hex.
     id: String,
     /// The shell's id for it here.
-    log_id: u64,
+    log_id: u32,
     /// When its time in the record runs out, ms since the epoch.
     until_ms: i64,
 }
@@ -42,7 +42,7 @@ struct State {
     by_id: HashMap<String, u32>,
     /// What another of the person's devices keeps in the record that the shell shows here, by its
     /// id there: the shell's id, and the notification as it was shown.
-    shown: BTreeMap<String, (u64, SharedNotice)>,
+    shown: BTreeMap<String, (u32, SharedNotice)>,
     /// How far the record moved when this device last read it.
     read: Option<u64>,
 }
@@ -206,7 +206,7 @@ impl Across {
     /// Everything of this device the record keeps that is no longer shown here leaves it, so the
     /// other devices take their copies away. What ran out is left to run out there too, and the
     /// rows of theirs the shell no longer shows are forgotten.
-    pub(crate) fn prune(&self, shown_log_ids: &BTreeSet<u64>, now_ms: i64) {
+    pub(crate) fn prune(&self, shown_log_ids: &BTreeSet<u32>, now_ms: i64) {
         let mut state = self.state.borrow_mut();
         state
             .shown
@@ -344,7 +344,7 @@ impl Across {
     }
 
     /// Remember that the shell shows another device's `notice` under `route` as `log_id`.
-    pub(crate) fn shown(&self, log_id: u64, route: &RemoteNotificationRoute, notice: SharedNotice) {
+    pub(crate) fn shown(&self, log_id: u32, route: &RemoteNotificationRoute, notice: SharedNotice) {
         self.state
             .borrow_mut()
             .shown
@@ -353,7 +353,7 @@ impl Across {
 
     /// The person dismissed the shell's notification `log_id` here: when another device keeps it
     /// in the record, they answered it there.
-    pub(crate) fn dismissed(&self, log_id: u64) {
+    pub(crate) fn dismissed(&self, log_id: u32) {
         let id = self
             .state
             .borrow()

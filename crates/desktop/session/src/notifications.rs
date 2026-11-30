@@ -201,7 +201,9 @@ pub(crate) fn shown(
         ms => Some(Duration::from_millis(u64::try_from(ms).unwrap_or(0))),
     };
     let mut notification = Notification::new(sent.summary, sent.body).stated(sent.urgency, expires);
-    notification.sender_id = Some(sent.id);
+    // The daemon's id is the notification's: its sender is answered under it.
+    notification.id = sent.id;
+    notification.answers_sender = true;
     // `app_name` is the sender's own word: an attributed app is named by what the device calls that
     // app — a program with no app behind it by what it calls itself — and an unattributed sender's
     // name is shown as its claim, never as who it is.
@@ -351,7 +353,7 @@ type Opened = Rc<RefCell<Vec<(String, String)>>>;
 type Chosen = Rc<RefCell<Vec<(u32, Option<String>)>>>;
 
 /// Where each notice a role told opens, by the shell's notification showing it.
-type Noted = Rc<RefCell<BTreeMap<u64, (String, Option<Place>)>>>;
+type Noted = Rc<RefCell<BTreeMap<u32, (String, Option<Place>)>>>;
 
 /// The places the person chose from a role's notices since the last look.
 type PlacesChosen = Rc<RefCell<Vec<Place>>>;
@@ -367,10 +369,10 @@ type ClosedTags = Rc<RefCell<Vec<(String, Closed)>>>;
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Ask {
     Banner(BannerAsk),
-    Reply { id: u64, text: String },
-    Read(u64),
-    AnswerCall(u64),
-    DeclineCall(u64),
+    Reply { id: u32, text: String },
+    Read(u32),
+    AnswerCall(u32),
+    DeclineCall(u32),
 }
 
 impl SessionNotifications {
@@ -394,16 +396,15 @@ pub(crate) struct SessionNotifications {
     /// Each attributed app's latest unread count, kept while its badges are off.
     badges: BTreeMap<String, u32>,
     opened: Opened,
-    opening: RefCell<Vec<u64>>,
+    opening: RefCell<Vec<u32>>,
     /// The kept notifications the person handed to an agent, by id, until the pass sends them.
-    handed: RefCell<Vec<u64>>,
+    handed: RefCell<Vec<u32>>,
     chosen: Chosen,
-    by_sender: BTreeMap<u32, u64>,
     up: BTreeSet<u32>,
     /// The shell's banners up at the last look: a new one is news since then.
-    banners_up: BTreeSet<u64>,
+    banners_up: BTreeSet<u32>,
     /// Desktop notifications kept out of the centre once their banner left.
-    transient: BTreeSet<u64>,
+    transient: BTreeSet<u32>,
     /// Whether the tilolang shell draws the banners itself: then the session ages them here, as a
     /// banner's stack would, so a banner goes a few seconds after it arrived.
     shell_banners: Cell<bool>,
@@ -414,10 +415,10 @@ pub(crate) struct SessionNotifications {
     quiet_changed: Cell<Option<bool>>,
     /// The banner the person sent keyboard focus to ([`BannerAction::FocusNewest`]), while it
     /// stands: the shell draws it as the one the keys act on.
-    focused: Cell<Option<u64>>,
+    focused: Cell<Option<u32>>,
     /// The notice the centre is reading in full, by its id: one that names nowhere to lead, or one
     /// the person asked to read from its banner. `None` lists the centre's notices.
-    reading: Cell<Option<u64>>,
+    reading: Cell<Option<u32>>,
     /// Where the centre is written between sessions; `None` keeps it in memory.
     history: Option<KeptCentre>,
     /// What continues on the person's other devices, and what they showed here.
@@ -452,6 +453,10 @@ impl SessionNotifications {
         power: Option<PowerLink>,
         history: Option<KeptCentre>,
     ) -> Self {
+        assert!(
+            desktop.numbered_from(&daemon.ids()),
+            "the centre numbers its notifications from the daemon's ids"
+        );
         let opened: Opened = Rc::default();
         let choosing = Rc::clone(&opened);
         let chosen: Chosen = Rc::default();
@@ -505,11 +510,13 @@ impl SessionNotifications {
                 }
                 // Choosing answers the sender, with a token its app may raise its window by: the
                 // loop mints it.
-                if let Some(sender) = notification.sender_id {
-                    answering.borrow_mut().push((sender, action.clone()));
+                if notification.answers_sender {
+                    answering
+                        .borrow_mut()
+                        .push((notification.id, action.clone()));
                 }
             }
-            NotificationOutcome::Dismissed { id, sender } => {
+            NotificationOutcome::Dismissed { id, answers_sender } => {
                 if let Some((tag, _)) = showing_noted.borrow_mut().remove(id) {
                     telling_closed.borrow_mut().push((tag, Closed::Dismissed));
                 }
@@ -518,8 +525,8 @@ impl SessionNotifications {
                 answered.dismissed(*id);
                 // The sender hears the notification go, with no action to take: dismissed, not run
                 // out. Answering it here keeps it ahead of the pass that settles the banner.
-                if let Some(sender) = sender {
-                    answering.borrow_mut().push((*sender, None));
+                if *answers_sender {
+                    answering.borrow_mut().push((*id, None));
                 }
             }
         });
@@ -534,7 +541,6 @@ impl SessionNotifications {
             opening: RefCell::new(Vec::new()),
             handed: RefCell::default(),
             chosen,
-            by_sender: BTreeMap::new(),
             up: BTreeSet::new(),
             banners_up: BTreeSet::new(),
             transient: BTreeSet::new(),
@@ -618,7 +624,7 @@ impl SessionNotifications {
         let active = log.active();
         match named {
             Some(named) => {
-                let id = named.trim().parse::<u64>().ok()?;
+                let id = named.trim().parse::<u32>().ok()?;
                 active.iter().find(|banner| banner.id == id).cloned()
             }
             None => active.last().cloned(),
@@ -629,7 +635,7 @@ impl SessionNotifications {
     ///
     /// # Errors
     /// Nothing is on screen to take it.
-    pub(crate) fn focus_newest(&self) -> Result<u64, String> {
+    pub(crate) fn focus_newest(&self) -> Result<u32, String> {
         let id = self
             .live_banner(None)
             .ok_or_else(|| "no notification is on screen".to_owned())?
@@ -639,7 +645,7 @@ impl SessionNotifications {
     }
 
     /// The banner the keyboard is on, while it stands.
-    fn focused_banner(&self) -> Option<u64> {
+    fn focused_banner(&self) -> Option<u32> {
         let id = self.focused.get()?;
         let log = self.desktop.log();
         let stands = log.active().iter().any(|banner| banner.id == id);
@@ -763,16 +769,14 @@ impl SessionNotifications {
             self.daemon.action_invoked(daemon_id, key, None);
         }
         self.daemon.closed(daemon_id, CloseReason::Dismissed);
-        if let Some(id) = self.by_sender.remove(&daemon_id) {
-            self.desktop.withdraw(id);
-            self.transient.remove(&id);
-        }
+        self.desktop.withdraw(daemon_id);
+        self.transient.remove(&daemon_id);
         self.up.remove(&daemon_id);
         self.mirror.retire(daemon_id);
     }
 
     /// The notifications the shell shows now, live or kept.
-    fn shown_ids(&self) -> BTreeSet<u64> {
+    fn shown_ids(&self) -> BTreeSet<u32> {
         let log = self.desktop.log();
         log.active()
             .iter()
@@ -796,7 +800,7 @@ impl SessionNotifications {
             .chain(log.history().iter())
             .rev()
             .map(|notification| crate::hosted::Notice {
-                number: notification.id,
+                number: u64::from(notification.id),
                 title: notification.title.clone(),
                 body: notification.body.clone(),
                 from: notification.app_name.clone().unwrap_or_default(),
@@ -816,8 +820,13 @@ impl SessionNotifications {
             count: self.desktop.unread(),
             quiet: self.quiet_status(),
             notices,
-            banners: log.active().iter().rev().map(|notice| notice.id).collect(),
-            banner: log.active().last().map(|notice| notice.id),
+            banners: log
+                .active()
+                .iter()
+                .rev()
+                .map(|notice| u64::from(notice.id))
+                .collect(),
+            banner: log.active().last().map(|notice| u64::from(notice.id)),
             undo: self.desktop.can_undo_clear(),
         }
     }
@@ -842,7 +851,7 @@ impl SessionNotifications {
 
     /// Choose a retained notification in the centre, as the panel asks: one that names nowhere to
     /// lead is read whole there instead, where it stays until the way back.
-    pub(crate) fn open(&self, id: u64) -> centre::HistoryActivation {
+    pub(crate) fn open(&self, id: u32) -> centre::HistoryActivation {
         // A notice of what the person's assistant told them opens where the thing says, and the
         // thing hears it was seen.
         if self.telling.of(id).is_some() {
@@ -858,18 +867,18 @@ impl SessionNotifications {
 
     /// Open the retained notification `id` in the app that sent it: what a press on it in the
     /// centre asks, carried out by the loop that opens apps.
-    pub(crate) fn ask_open(&self, id: u64) {
+    pub(crate) fn ask_open(&self, id: u32) {
         self.opening.borrow_mut().push(id);
     }
 
     /// The notifications the person chose to open since the last look.
-    pub(crate) fn take_opening(&self) -> Vec<u64> {
+    pub(crate) fn take_opening(&self) -> Vec<u32> {
         std::mem::take(&mut *self.opening.borrow_mut())
     }
 
     /// Read the notification `id` in full in the centre: what a notice that names nowhere to lead
     /// opens as, and what a banner's Read lands on.
-    pub(crate) fn read_in_centre(&self, id: u64) {
+    pub(crate) fn read_in_centre(&self, id: u32) {
         if self.notice_of(id).is_some() {
             self.reading.set(Some(id));
         }
@@ -881,7 +890,7 @@ impl SessionNotifications {
     }
 
     /// The notice the centre is reading in full, while it is still one it keeps.
-    fn reading_notice(&self) -> Option<u64> {
+    fn reading_notice(&self) -> Option<u32> {
         let id = self.reading.get()?;
         let log = self.desktop.log();
         let kept = log
@@ -900,14 +909,14 @@ impl SessionNotifications {
     /// Hand the notification `id` the centre shows to the agent the person keeps in the
     /// workspace in front: what the row asks, carried out by the pass that sends it to the agent
     /// ([`Shared::deliver_hands`]). A notification no longer shown is not handed on.
-    pub(crate) fn hand(&self, id: u64) {
+    pub(crate) fn hand(&self, id: u32) {
         if self.notice_of(id).is_some() {
             self.handed.borrow_mut().push(id);
         }
     }
 
     /// The notification `id`, still up as a banner or kept in the centre.
-    pub(crate) fn notice_of(&self, id: u64) -> Option<centre::Notification> {
+    pub(crate) fn notice_of(&self, id: u32) -> Option<centre::Notification> {
         let log = self.desktop.log();
         log.active()
             .iter()
@@ -917,7 +926,7 @@ impl SessionNotifications {
     }
 
     /// The notifications handed to an agent since the last look.
-    pub(crate) fn take_handed(&self) -> Vec<u64> {
+    pub(crate) fn take_handed(&self) -> Vec<u32> {
         std::mem::take(&mut *self.handed.borrow_mut())
     }
 
@@ -963,7 +972,7 @@ impl SessionNotifications {
 
     /// Dismiss a retained notification, or every one an app grouped: the centre and the panel list
     /// them no more.
-    pub(crate) fn dismiss(&self, id: Option<u64>, group: Option<&str>) {
+    pub(crate) fn dismiss(&self, id: Option<u32>, group: Option<&str>) {
         match (id, group) {
             (Some(id), _) => {
                 // A notice of the log answers its thing as dismissed, and goes.
@@ -975,7 +984,7 @@ impl SessionNotifications {
                 self.desktop.dismiss_history(id);
             }
             (None, Some(group)) => {
-                let ids: Vec<u64> = self
+                let ids: Vec<u32> = self
                     .desktop
                     .log()
                     .history()
@@ -994,7 +1003,7 @@ impl SessionNotifications {
     }
 
     /// Run one of a retained notification's own actions.
-    pub(crate) fn run_action(&self, id: u64, key: &str) {
+    pub(crate) fn run_action(&self, id: u32, key: &str) {
         // A notice of the log runs the thing's own action and answers it by that button.
         if self.telling.of(id).is_some() {
             self.telling.acted(id, key, &self.device.borrow());
@@ -1005,7 +1014,7 @@ impl SessionNotifications {
 
     /// Reply in a banner that offers a reply: what the person typed reaches its sender, and the
     /// banner goes, as the banners' own reply field carries it.
-    pub(crate) fn reply(&self, id: u64, text: &str) {
+    pub(crate) fn reply(&self, id: u32, text: &str) {
         let Some(banner) = self.banner(id) else {
             return;
         };
@@ -1013,8 +1022,8 @@ impl SessionNotifications {
             .actions
             .iter()
             .any(|(key, _)| key == tilo_notifications_service::INLINE_REPLY);
-        if let (Some(sender), true) = (banner.sender_id, takes_reply) {
-            self.daemon.replied(sender, text);
+        if banner.answers_sender && takes_reply {
+            self.daemon.replied(banner.id, text);
             self.desktop.answer(crate::banners::BannerAsk::Dismiss(id));
         }
     }
@@ -1102,7 +1111,7 @@ impl SessionNotifications {
         // over it holding it.
         if self.shell_banners.get() {
             let now = ui::time::now();
-            let on_screen: Vec<u64> = self
+            let on_screen: Vec<u32> = self
                 .desktop
                 .log()
                 .active()
@@ -1145,7 +1154,7 @@ impl SessionNotifications {
         self.noted.borrow_mut().retain(|id, _| shown.contains(id));
         // Every banner the shell puts up passes through its log, whether an app sent it or the
         // session raised it: a new one there is what the person was just told.
-        let banners: BTreeSet<u64> = self
+        let banners: BTreeSet<u32> = self
             .desktop
             .log()
             .active()
@@ -1179,10 +1188,8 @@ impl SessionNotifications {
                 let sound = sound_event(&sent);
                 let effective = self.effective(app_id.as_deref(), sent.priority_contact);
                 // A notification under a shown one's id replaces it.
-                if let Some(old) = self.by_sender.remove(&sender) {
-                    self.desktop.withdraw(old);
-                    self.transient.remove(&old);
-                }
+                self.desktop.withdraw(sender);
+                self.transient.remove(&sender);
                 self.generation = self.generation.wrapping_add(1);
                 // What only the telling knows of this notification: its mark, its place, and the
                 // tag it is taken back under.
@@ -1214,7 +1221,6 @@ impl SessionNotifications {
                 } else {
                     self.desktop.post_quiet(notification)
                 };
-                self.by_sender.insert(sender, id);
                 // A notice the session told is the shell's notification `id` now: that is what
                 // choosing it names.
                 if let Some(told) = told {
@@ -1245,11 +1251,9 @@ impl SessionNotifications {
             }
             Arrival::Close(sender) => {
                 self.told.borrow_mut().remove(&sender);
-                if let Some(id) = self.by_sender.remove(&sender) {
-                    self.noted.borrow_mut().remove(&id);
-                    self.desktop.withdraw(id);
-                    self.transient.remove(&id);
-                }
+                self.noted.borrow_mut().remove(&sender);
+                self.desktop.withdraw(sender);
+                self.transient.remove(&sender);
                 self.up.remove(&sender);
             }
         }
@@ -1266,7 +1270,7 @@ impl SessionNotifications {
     }
 
     /// The live banner `id` .
-    fn banner(&self, id: u64) -> Option<Notification> {
+    fn banner(&self, id: u32) -> Option<Notification> {
         self.desktop
             .log()
             .active()
@@ -1286,8 +1290,8 @@ impl SessionNotifications {
                     .actions
                     .iter()
                     .any(|(key, _)| key == tilo_notifications_service::INLINE_REPLY);
-                if let (Some(sender), true) = (banner.sender_id, takes_reply) {
-                    self.daemon.replied(sender, &text);
+                if banner.answers_sender && takes_reply {
+                    self.daemon.replied(banner.id, &text);
                     self.desktop.answer(BannerAsk::Dismiss(id));
                 }
             }
@@ -1306,7 +1310,7 @@ impl SessionNotifications {
 
     /// Answer or decline the call banner `id` rings for: the caller's own answer or decline when it
     /// offers one, else opening the call (its default action) or closing the banner.
-    fn call(&self, id: u64, answer: bool) {
+    fn call(&self, id: u32, answer: bool) {
         let Some(banner) = self.banner(id) else {
             return;
         };
@@ -1331,29 +1335,17 @@ impl SessionNotifications {
             .log()
             .active()
             .iter()
-            .filter_map(|notification| notification.sender_id)
+            .filter(|notification| notification.answers_sender)
+            .map(|notification| notification.id)
             .collect();
         let left: Vec<u32> = self.up.difference(&up).copied().collect();
         self.up = up;
         for sender in left {
             self.daemon.closed(sender, reason);
-            if let Some(id) = self.by_sender.get(&sender).copied()
-                && self.transient.remove(&id)
-            {
-                self.desktop.withdraw(id);
-                self.by_sender.remove(&sender);
+            if self.transient.remove(&sender) {
+                self.desktop.withdraw(sender);
             }
         }
-        // Retained ones the person dismissed from the centre are gone.
-        let log = self.desktop.log();
-        let shown: BTreeSet<u64> = log
-            .active()
-            .iter()
-            .chain(log.history())
-            .map(|notification| notification.id)
-            .collect();
-        drop(log);
-        self.by_sender.retain(|_, id| shown.contains(id));
     }
 }
 
@@ -1454,7 +1446,7 @@ impl Served {
             .chain(log.history().iter())
             .map(|notification| {
                 (
-                    notification.id,
+                    u64::from(notification.id),
                     (
                         now.saturating_duration_since(notification.created_at)
                             .as_secs(),
@@ -1504,8 +1496,8 @@ impl Served {
             banners: centre.banners.clone(),
             banner: centre.banner,
             undo: centre.undo,
-            focused: self.notifications.borrow().focused_banner(),
-            reading: self.notifications.borrow().reading_notice(),
+            focused: self.notifications.borrow().focused_banner().map(u64::from),
+            reading: self.notifications.borrow().reading_notice().map(u64::from),
         }
     }
 }
@@ -1593,7 +1585,7 @@ fn live_banner(
 }
 
 /// The id of the banner `named` names, or the newest when it names none.
-fn live_id(notifications: &SessionNotifications, named: Option<&str>) -> Result<u64, ApiError> {
+fn live_id(notifications: &SessionNotifications, named: Option<&str>) -> Result<u32, ApiError> {
     live_banner(notifications, named).map(|live| live.id)
 }
 
@@ -1604,6 +1596,11 @@ fn choice_key(banner: &Notification, choice: &str) -> Option<String> {
         .iter()
         .find(|(key, label)| key == choice || label.eq_ignore_ascii_case(choice))
         .map(|(key, _)| key.clone())
+}
+
+/// The notification a caller's id names: the rows publish the centre's ids, which always fit.
+fn notice(id: u64) -> Result<u32, ApiError> {
+    u32::try_from(id).map_err(|_| refused(format!("no notification is {id}")))
 }
 
 /// Why the banners would not do it, as the caller reads it.
@@ -1680,25 +1677,27 @@ impl Service for Served {
             } => self
                 .notifications
                 .borrow()
-                .dismiss(notification, group.as_deref()),
+                .dismiss(notification.map(notice).transpose()?, group.as_deref()),
             CentreAction::Act {
                 notification,
                 action,
             } => self
                 .notifications
                 .borrow()
-                .run_action(notification, &action),
+                .run_action(notice(notification)?, &action),
             CentreAction::Clear => self.notifications.borrow().clear(),
             CentreAction::UndoClear => self.notifications.borrow().undo_clear(),
             CentreAction::CloseReading => self.notifications.borrow().close_reading(),
             CentreAction::Reply { notification, text } => {
-                self.notifications.borrow().reply(notification, &text);
+                self.notifications
+                    .borrow()
+                    .reply(notice(notification)?, &text);
             }
             CentreAction::OpenNotice { notification } => {
-                self.notifications.borrow().ask_open(notification);
+                self.notifications.borrow().ask_open(notice(notification)?);
             }
             CentreAction::HandToAgent { notification } => {
-                self.notifications.borrow().hand(notification);
+                self.notifications.borrow().hand(notice(notification)?);
             }
             CentreAction::Notify {
                 title,

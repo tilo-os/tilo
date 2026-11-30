@@ -99,7 +99,7 @@ fn an_apps_notification_is_shown_named_after_its_app_and_counted_by_the_bell() {
         Some("so.tilo.mail"),
         "named after the app whose window sent it"
     );
-    assert_eq!(banner.sender_id, Some(id));
+    assert_eq!((banner.id, banner.answers_sender), (id, true));
 
     // The bar's bell counts what is unread.
     let bell = session.accessible_labels();

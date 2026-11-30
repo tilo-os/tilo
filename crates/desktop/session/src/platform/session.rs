@@ -214,7 +214,17 @@ impl Session {
         crate::clipboard::paste::keep_receipts_in(options.records.clone());
         // What the shell and the chrome ask of the session, from their own
         // widget trees.
-        let notices = tilo_notifications_service::centre::DesktopNotifications::default();
+        // The notifications service apps send to: the centre numbers what the desktop posts from
+        // its ids, so every notification has one id.
+        let notification_daemon = options
+            .desktop
+            .as_ref()
+            .map_or_else(tilo_notifications_service::Notifications::new, |desktop| {
+                desktop.notifications().clone()
+            });
+        let notices = tilo_notifications_service::centre::DesktopNotifications::with_ids(
+            notification_daemon.ids(),
+        );
         // The centre opens with what it kept when this session last ended.
         let notice_history = crate::notifications::restore_history(&notices, &options);
         // The policy arrivals and their badges are judged by: the person may change it at any
@@ -226,12 +236,7 @@ impl Session {
         // session's roles tell them through it.
         let notifications = Rc::new(RefCell::new(
             crate::notifications::SessionNotifications::new(
-                options
-                    .desktop
-                    .as_ref()
-                    .map_or_else(tilo_notifications_service::Notifications::new, |desktop| {
-                        desktop.notifications().clone()
-                    }),
+                notification_daemon,
                 notices.clone(),
                 std::sync::Arc::clone(&notification_policy),
                 options.power.clone(),

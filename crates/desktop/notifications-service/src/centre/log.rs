@@ -39,7 +39,7 @@ fn retain_newest(history: &mut Vec<Notification>) {
 pub fn present_banners<'n>(
     banners: impl IntoIterator<Item = &'n mut Notification>,
     was_held: &mut bool,
-    (now, on_screen, held): (Instant, &[u64], bool),
+    (now, on_screen, held): (Instant, &[u32], bool),
 ) {
     let released = *was_held && !held;
     *was_held = held;
@@ -104,7 +104,7 @@ impl NotificationLog {
     }
 
     /// Take the live banner `id` off the stack.
-    pub fn take_active(&mut self, id: u64) -> Option<Notification> {
+    pub fn take_active(&mut self, id: u32) -> Option<Notification> {
         self.take_active_where(|n| n.id == id)
     }
 
@@ -123,7 +123,7 @@ impl NotificationLog {
     /// and unheld, so one that waited off screen, or that is being read,
     /// keeps all it had; letting go leaves each at least
     /// [`RELEASE_GRACE`].
-    pub fn present(&mut self, now: Instant, on_screen: &[u64], held: bool) {
+    pub fn present(&mut self, now: Instant, on_screen: &[u32], held: bool) {
         present_banners(&mut self.active, &mut self.held, (now, on_screen, held));
     }
 
@@ -152,19 +152,19 @@ impl NotificationLog {
     }
 
     /// The retained notification `id` .
-    pub fn history_entry(&self, id: u64) -> Option<&Notification> {
+    pub fn history_entry(&self, id: u32) -> Option<&Notification> {
         self.history.iter().find(|n| n.id == id)
     }
 
     /// Remove the retained notification `id` .
-    pub fn take_history(&mut self, id: u64) -> Option<Notification> {
+    pub fn take_history(&mut self, id: u32) -> Option<Notification> {
         let pos = self.history.iter().position(|n| n.id == id)?;
         self.history_dirty = true;
         Some(self.history.remove(pos))
     }
 
     /// Ids of every retained notification in the app group `key` .
-    pub fn group_ids(&self, key: &str) -> Vec<u64> {
+    pub fn group_ids(&self, key: &str) -> Vec<u32> {
         self.history
             .iter()
             .filter(|n| group_key(n).as_deref() == Some(key))
@@ -333,7 +333,7 @@ mod tests {
             let mut log = NotificationLog::default();
             let mut evicted = Vec::new();
             for i in 0..(MAX_NOTIFICATIONS + 3) {
-                evicted.extend(log.show(Notification::new(format!("n{i}"), "")));
+                evicted.extend(log.show(Notification::numbered(format!("n{i}"), "")));
             }
             assert_eq!(log.active().len(), MAX_NOTIFICATIONS);
             assert_eq!(log.active()[0].title, "n3");
@@ -344,8 +344,8 @@ mod tests {
         {
             let mut log = NotificationLog::default();
             let now = ui::time::now();
-            let quick = Notification::new("quick", "").with_dismiss_after(Duration::from_millis(50));
-            let slow = Notification::new("slow", "");
+            let quick = Notification::numbered("quick", "").with_dismiss_after(Duration::from_millis(50));
+            let slow = Notification::numbered("slow", "");
             let shown = [quick.id, slow.id];
             let _ = log.show(quick);
             let _ = log.show(slow);
@@ -362,8 +362,8 @@ mod tests {
             let mut log = NotificationLog::default();
             let t0 = ui::time::now();
             let at = |ms| t0 + Duration::from_millis(ms);
-            let seen = Notification::new("seen", "");
-            let unseen = Notification::new("unseen", "");
+            let seen = Notification::numbered("seen", "");
+            let unseen = Notification::numbered("unseen", "");
             let seen_id = seen.id;
             let _ = log.show(unseen);
             let _ = log.show(seen);
@@ -397,10 +397,10 @@ mod tests {
         {
             let mut log = NotificationLog::default();
             let now = ui::time::now();
-            log.retain(Notification::new("first", "one"));
-            log.retain(Notification::new("second", "two"));
+            log.retain(Notification::numbered("first", "one"));
+            log.retain(Notification::numbered("second", "two"));
             assert!(log.clear_history(now));
-            log.retain(Notification::new("new", "three"));
+            log.retain(Notification::numbered("new", "three"));
             assert!(log.undo_clear());
             assert_eq!(titles(log.history()), ["first", "second", "new"]);
             assert!(!log.undo_clear());
@@ -410,7 +410,7 @@ mod tests {
         {
             let mut log = NotificationLog::default();
             let now = ui::time::now();
-            log.retain(Notification::new("one", "body"));
+            log.retain(Notification::numbered("one", "body"));
             assert!(log.clear_history(now));
             assert!(!log.expire_clear(now + Duration::from_secs(7)));
             assert!(log.can_undo_clear());
@@ -423,9 +423,9 @@ mod tests {
         {
             let mut log = NotificationLog::default();
             let now = ui::time::now();
-            log.retain(Notification::new("before", "body"));
+            log.retain(Notification::numbered("before", "body"));
             assert!(log.clear_history(now));
-            log.retain(Notification::new("during", "body"));
+            log.retain(Notification::numbered("during", "body"));
             assert!(log.clear_history(now + Duration::from_secs(4)));
             assert!(!log.expire_clear(now + Duration::from_secs(8)));
             assert!(log.undo_clear());
@@ -436,12 +436,12 @@ mod tests {
         {
             let mut log = NotificationLog::default();
             for i in 0..(MAX_HISTORY + 5) {
-                log.retain(Notification::new(format!("h{i}"), ""));
+                log.retain(Notification::numbered(format!("h{i}"), ""));
             }
             assert_eq!(log.history().len(), MAX_HISTORY);
             assert_eq!(log.history()[0].title, "h5");
             assert!(log.take_history_dirty());
-            log.restore_history(vec![Notification::new("old", "")]);
+            log.restore_history(vec![Notification::numbered("old", "")]);
             assert_eq!(log.history().len(), MAX_HISTORY);
             assert_eq!(
                 log.history().last().unwrap().title,

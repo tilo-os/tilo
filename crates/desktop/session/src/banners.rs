@@ -54,7 +54,7 @@ impl BannerFeed {
     }
 
     /// Live banner `id` .
-    pub fn banner(&self, id: u64) -> Option<&Banner> {
+    pub fn banner(&self, id: u32) -> Option<&Banner> {
         self.banners
             .iter()
             .find(|banner| banner.notification.id == id)
@@ -64,7 +64,7 @@ impl BannerFeed {
     /// Whether that changed them.
     ///
     /// [`NotificationLog::present`]: tilo_notifications_service::centre::NotificationLog::present
-    pub fn present(&mut self, now: Instant, on_screen: &[u64], held: bool) -> bool {
+    pub fn present(&mut self, now: Instant, on_screen: &[u32], held: bool) -> bool {
         let before: Vec<Dwell> = self.dwells().collect();
         let was_held = self.held;
         present_banners(
@@ -90,19 +90,19 @@ pub enum BannerAsk {
     /// [`NotificationLog::present`](tilo_notifications_service::centre::NotificationLog::present).
     Present {
         now: Instant,
-        on_screen: Vec<u64>,
+        on_screen: Vec<u32>,
         held: bool,
     },
     /// The card shown in for the banners that did not fit was chosen.
     OpenCenter,
     /// The person selected banner `id` (not its close button).
-    Activate(u64),
+    Activate(u32),
     /// The person closed banner `id` .
-    Dismiss(u64),
+    Dismiss(u32),
     /// The person chose one of banner `id` 's host-owned choices.
-    Invoke(u64, String),
+    Invoke(u32, String),
     /// The person answered banner `id` 's inline reply with `text` .
-    Reply { id: u64, text: String },
+    Reply { id: u32, text: String },
 }
 
 impl BannerAsk {

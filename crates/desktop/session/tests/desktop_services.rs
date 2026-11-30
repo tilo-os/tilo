@@ -252,8 +252,8 @@ fn an_apps_notification_is_a_banner_whose_action_reaches_the_app() {
         "the notification is one banner"
     );
     assert_eq!(
-        banner.sender_id,
-        Some(id),
+        (banner.id, banner.answers_sender),
+        (id, true),
         "the banner is the app's own notification"
     );
     let banner_id = banner.id;
@@ -320,7 +320,7 @@ fn an_apps_notification_is_a_banner_whose_action_reaches_the_app() {
         session
             .notifications()
             .log()
-            .history_entry(u64::from(second))
+            .history_entry(second)
             .is_some()
             .then_some(())
     });
@@ -439,7 +439,7 @@ fn a_banner_leaves_the_stack_once_its_lifetime_runs_out() {
             .await
             .unwrap();
         let id: u32 = reply.body().deserialize().unwrap();
-        (u64::from(id), app)
+        (id, app)
     });
 
     let up = until(&mut session, |session| {

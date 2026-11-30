@@ -34,7 +34,7 @@ pub trait NotificationHost {
     /// (the pointer on the stack, keyboard focus in a banner). Forward
     /// to [`NotificationLog::present`]: a banner ages only while it is on screen and unheld.
     /// Viewer-local, no repaint.
-    fn present(&self, now: ui::time::Instant, on_screen: &[u64], held: bool);
+    fn present(&self, now: ui::time::Instant, on_screen: &[u32], held: bool);
 
     /// The person asked for the notification centre (the card in place of banners that did not
     /// fit).
@@ -50,24 +50,24 @@ pub trait NotificationHost {
     /// Invoke one choice returned by `actions_for` , through the same host operation exposed to
     /// automation. The host preserves the card until durable completion and reports a refusal
     /// instead of silently removing it.
-    fn invoke_action(&self, _id: u64, _key: &str) {}
+    fn invoke_action(&self, _id: u32, _key: &str) {}
 
     /// The person closed live banner `id` .
-    fn dismiss(&self, id: u64);
+    fn dismiss(&self, id: u32);
 
     /// The person selected live banner `id` (not its close button).
-    fn activate(&self, id: u64);
+    fn activate(&self, id: u32);
 
     /// The person answered live banner `id` 's inline reply with `text` . The banners app carries
     /// this to its link; a host that paints banners itself takes no reply, and its stack offers
     /// none.
-    fn reply(&self, _id: u64, _text: &str) {}
+    fn reply(&self, _id: u32, _text: &str) {}
 
     /// The person opened retained notification `id` from the centre.
-    fn activate_history(&self, id: u64) -> HistoryActivation;
+    fn activate_history(&self, id: u32) -> HistoryActivation;
 
     /// The person dismissed retained notification `id` from the centre.
-    fn dismiss_history(&self, id: u64);
+    fn dismiss_history(&self, id: u32);
 
     /// The person dismissed every retained notification of app group `key` .
     fn dismiss_history_group(&self, key: &str) {
@@ -98,16 +98,18 @@ pub enum NotificationOutcome {
     },
     /// The person closed a banner or removed a retained notification from the centre.
     Dismissed {
-        id: u64,
-        /// The daemon's notification the row stood for, when the log still knows it: the sender
-        /// hears its notification is gone rather than having run out.
-        sender: Option<u32>,
+        id: u32,
+        /// It was the daemon's, and the log still knew it: the sender hears its notification is
+        /// gone rather than having run out.
+        answers_sender: bool,
     },
 }
 
 #[derive(Default)]
 pub struct NoticeState {
     pub log: RefCell<NotificationLog>,
+    /// Where a notification posted without the daemon's id takes its own.
+    ids: crate::Ids,
     /// Bumped by every change, so the layer repaints only when one happened.
     pub revision: Cell<u64>,
     pub outcomes: RefCell<Vec<NotificationOutcome>>,
@@ -118,7 +120,7 @@ pub struct NoticeState {
     pub open_app: RefCell<Option<String>>,
     /// Notifications posted since the person last looked at the centre, by id: what the bell
     /// counts.
-    pub unread: RefCell<std::collections::BTreeSet<u64>>,
+    pub unread: RefCell<std::collections::BTreeSet<u32>>,
     /// The host shows the banners elsewhere (an app of their own); the surface shows only the
     /// centre.
     pub banners_elsewhere: Cell<bool>,
@@ -145,7 +147,7 @@ impl NoticeState {
         self.revision.set(self.revision.get().wrapping_add(1));
     }
 
-    fn retire_active(&self, id: u64) -> Option<Notification> {
+    fn retire_active(&self, id: u32) -> Option<Notification> {
         let taken = self.log.borrow_mut().take_active(id)?;
         self.log.borrow_mut().retain(taken.clone());
         self.touch();
@@ -174,7 +176,7 @@ impl NotificationHost for NoticeState {
     fn log(&self) -> Ref<'_, NotificationLog> {
         self.log.borrow()
     }
-    fn present(&self, now: Instant, on_screen: &[u64], held: bool) {
+    fn present(&self, now: Instant, on_screen: &[u32], held: bool) {
         self.log.borrow_mut().present(now, on_screen, held);
     }
     fn open_center(&self) {
@@ -184,21 +186,21 @@ impl NotificationHost for NoticeState {
     fn quiet_status(&self) -> Option<String> {
         self.quiet.borrow().clone()
     }
-    fn dismiss(&self, id: u64) {
+    fn dismiss(&self, id: u32) {
         // The person closed the banner: its sender hears it was dismissed, not that it ran out.
         if let Some(notification) = self.retire_active(id) {
             self.outcome(NotificationOutcome::Dismissed {
                 id,
-                sender: notification.sender_id,
+                answers_sender: notification.answers_sender,
             });
         }
     }
-    fn activate(&self, id: u64) {
+    fn activate(&self, id: u32) {
         if let Some(notification) = self.retire_active(id) {
             self.activated(notification);
         }
     }
-    fn activate_history(&self, id: u64) -> HistoryActivation {
+    fn activate_history(&self, id: u32) -> HistoryActivation {
         let Some(notification) = self.log.borrow().history_entry(id).cloned() else {
             return HistoryActivation::Missing;
         };
@@ -214,7 +216,7 @@ impl NotificationHost for NoticeState {
             (None, _) => HistoryActivation::Unavailable,
         }
     }
-    fn dismiss_history(&self, id: u64) {
+    fn dismiss_history(&self, id: u32) {
         // A notice still up as a banner goes off the stack with it; one retired into the centre
         // goes from the centre. Either way it is dismissed.
         let taken = {
@@ -224,7 +226,7 @@ impl NotificationHost for NoticeState {
         if let Some(notification) = taken {
             self.outcome(NotificationOutcome::Dismissed {
                 id,
-                sender: notification.sender_id,
+                answers_sender: notification.answers_sender,
             });
             self.touch();
         }
@@ -253,7 +255,7 @@ impl NotificationHost for NoticeState {
             notification.actions.clone()
         }
     }
-    fn invoke_action(&self, id: u64, key: &str) {
+    fn invoke_action(&self, id: u32, key: &str) {
         if key == super::NOT_NOW_ACTION {
             // Put off, not refused: the ask waits in the centre.
             self.retire_active(id);
@@ -287,10 +289,44 @@ pub struct DesktopNotifications {
 }
 
 impl DesktopNotifications {
+    /// Notifications numbered from `ids`, the daemon's: a notification an app sent keeps the
+    /// daemon's id, and one the desktop posts takes the next.
+    #[must_use]
+    pub fn with_ids(ids: crate::Ids) -> Self {
+        Self {
+            log: Rc::new(NoticeState {
+                ids,
+                ..NoticeState::default()
+            }),
+        }
+    }
+
+    /// The id the next notification posted without one takes, for a poster that names it
+    /// before it shows it.
+    #[must_use]
+    pub fn next_id(&self) -> u32 {
+        self.log.ids.alloc()
+    }
+
+    /// Whether its notifications are numbered from `ids`.
+    #[must_use]
+    pub fn numbered_from(&self, ids: &crate::Ids) -> bool {
+        self.log.ids.is(ids)
+    }
+
+    /// `notification` with its id: the one it came with, or the next.
+    fn numbered(&self, mut notification: Notification) -> Notification {
+        if notification.id == 0 {
+            notification.id = self.next_id();
+        }
+        notification
+    }
+
     /// Show `notification` as a banner; any it pushes off the stack retire to the centre. Returns
     /// its id. One that arrives while the centre is open goes straight into the centre: the person
     /// is reading it, so a banner there would cover a row and take the press meant for it.
-    pub fn post(&self, notification: Notification) -> u64 {
+    pub fn post(&self, notification: Notification) -> u32 {
+        let notification = self.numbered(notification);
         let id = notification.id;
         self.log.unread.borrow_mut().insert(id);
         if self.log.centre_open.get() {
@@ -306,7 +342,7 @@ impl DesktopNotifications {
     }
 
     /// Withdraw notification `id` , live or retained: its sender took it back.
-    pub fn withdraw(&self, id: u64) -> bool {
+    pub fn withdraw(&self, id: u32) -> bool {
         let mut log = self.log.log.borrow_mut();
         let taken = log.take_active(id).is_some() | log.take_history(id).is_some();
         drop(log);
@@ -320,7 +356,7 @@ impl DesktopNotifications {
     /// was done, perhaps from search).
     pub fn withdraw_host_action(&self, id: &str) -> bool {
         let mut log = self.log.log.borrow_mut();
-        let asks: Vec<u64> = log
+        let asks: Vec<u32> = log
             .active()
             .iter()
             .chain(log.history())
@@ -339,7 +375,8 @@ impl DesktopNotifications {
 
     /// Show `notification` in the centre without a banner: a quiet mode (Do Not Disturb, a focus
     /// schedule) holds it back, and the person reads it there. Returns its id.
-    pub fn post_quiet(&self, notification: Notification) -> u64 {
+    pub fn post_quiet(&self, notification: Notification) -> u32 {
+        let notification = self.numbered(notification);
         let id = notification.id;
         self.log.unread.borrow_mut().insert(id);
         self.log.log.borrow_mut().retain(notification);
@@ -351,7 +388,7 @@ impl DesktopNotifications {
     /// its local id so hit targets and centre selection survive: what another device's notification
     /// update is. Returns the id it shows under; `None` when the shell showed none from that origin
     /// yet.
-    pub fn replace_remote(&self, notification: &Notification) -> Option<u64> {
+    pub fn replace_remote(&self, notification: &Notification) -> Option<u32> {
         let route = notification.remote_route.as_ref()?;
         let existing = {
             let log = self.log.log.borrow();
@@ -371,7 +408,7 @@ impl DesktopNotifications {
     /// live or retained: its origin is done with it. Returns whether the shell
     /// showed any.
     pub fn retire_remote(&self, source_device: &str, id: ContinuityNotificationId) -> bool {
-        let gone: Vec<u64> = {
+        let gone: Vec<u32> = {
             let log = self.log.log.borrow();
             log.active()
                 .iter()
@@ -446,7 +483,7 @@ impl DesktopNotifications {
     /// Retire every banner still up into the centre: what a surface opening over them does, so none
     /// covers it.
     pub fn retire_banners(&self) {
-        let banners: Vec<u64> = self.log().active().iter().map(|n| n.id).collect();
+        let banners: Vec<u32> = self.log().active().iter().map(|n| n.id).collect();
         for id in banners {
             self.log.retire_active(id);
         }
@@ -501,7 +538,7 @@ impl DesktopNotifications {
 
     /// The banner stack laid out `on_screen` at `now` , `held` or not; see
     /// [`NotificationLog::present`].
-    pub fn present(&self, now: Instant, on_screen: &[u64], held: bool) {
+    pub fn present(&self, now: Instant, on_screen: &[u32], held: bool) {
         self.log.present(now, on_screen, held);
     }
 
@@ -536,6 +573,7 @@ impl DesktopNotifications {
                 unread.remove(&notification.id);
             }
             for (notification, was_unread) in kept {
+                let notification = self.numbered(notification);
                 if was_unread {
                     unread.insert(notification.id);
                 }
@@ -562,6 +600,7 @@ impl DesktopNotifications {
         {
             let mut unread = self.log.unread.borrow_mut();
             for (notification, was_unread) in kept {
+                let notification = self.numbered(notification);
                 if was_unread {
                     unread.insert(notification.id);
                 }
@@ -637,7 +676,7 @@ impl DesktopNotifications {
 
     /// Whether the notification `id` is one the person has not seen: what the centre's unread mark
     /// on its row says, and the same set the bell counts.
-    pub fn is_unread(&self, id: u64) -> bool {
+    pub fn is_unread(&self, id: u32) -> bool {
         self.log.unread.borrow().contains(&id)
     }
 
@@ -653,17 +692,17 @@ impl DesktopNotifications {
 
     /// Choose the retained notification `id` in the centre: its action runs,
     /// its app opens, or nothing can act on it any more.
-    pub fn activate_history(&self, id: u64) -> HistoryActivation {
+    pub fn activate_history(&self, id: u32) -> HistoryActivation {
         self.host().activate_history(id)
     }
 
     /// Dismiss the retained notification `id` from the centre.
-    pub fn dismiss_history(&self, id: u64) {
+    pub fn dismiss_history(&self, id: u32) {
         self.host().dismiss_history(id);
     }
 
     /// Run the action `key` of the retained notification `id` .
-    pub fn invoke_action(&self, id: u64, key: &str) {
+    pub fn invoke_action(&self, id: u32, key: &str) {
         self.host().invoke_action(id, key);
     }
 
@@ -753,7 +792,7 @@ mod centre_tests {
             assert_eq!(notifications.unread(), 2);
             // Each row says whether it is news, by the same set the bell counts: the centre's rows and
             // its header never disagree.
-            let ids: Vec<u64> = notifications
+            let ids: Vec<u32> = notifications
                 .log()
                 .history()
                 .iter()
@@ -896,7 +935,7 @@ mod centre_tests {
             assert!(
                 matches!(
                     notifications.take_outcomes().as_slice(),
-                    [NotificationOutcome::Dismissed { sender: None, .. }]
+                    [NotificationOutcome::Dismissed { answers_sender: false, .. }]
                 ),
                 "closing a banner with no sender answers nobody, and still says it was dismissed"
             );

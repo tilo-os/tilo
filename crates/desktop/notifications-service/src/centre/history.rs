@@ -55,7 +55,7 @@ impl HistoryRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RowIdentity {
     Group(String),
-    Item(u64),
+    Item(u32),
 }
 
 /// Derive the centre's rows from the oldest-first history. Groups sort by their newest member, so a
@@ -161,7 +161,7 @@ mod tests {
     use super::*;
 
     fn from_app(app: &str, title: &str) -> Notification {
-        let mut notification = Notification::new(title, "");
+        let mut notification = Notification::numbered(title, "");
         notification.app_id = Some(app.to_string());
         notification.app_name = Some(app.to_uppercase());
         notification
@@ -174,7 +174,7 @@ mod tests {
         {
             let history = vec![
                 from_app("mail", "m1"),
-                Notification::new("system", ""),
+                Notification::numbered("system", ""),
                 from_app("chat", "c1"),
                 from_app("mail", "m2"),
                 from_app("calendar", "only"),
