@@ -9,6 +9,62 @@ pub use app_fleet::{
     derived_record as workspace_document_id,
 };
 
+/// The person whose own view of the workspace's layout `record` of `app`, of `kind`, is, when the
+/// call `target` is a press on the shell's window: its `act`, as a page's reader signs it, or as
+/// a device signs one of its person's presses. The shell is the system's own tilolang, laid out by
+/// the system's interpreter, so a press its signer made there is trusted to change their own view
+/// of the layout (the window in front, a group's tab) and nothing else of theirs. Whether the
+/// signer is that person is the caller's to check.
+#[must_use]
+pub fn shell_press_view<'a>(
+    target: &tilo_actions::remote::RemoteActionTarget,
+    (app, kind, record): (&str, &str, &'a str),
+) -> Option<&'a str> {
+    if !shell_act(target) || own_view_kind(app) != Some(kind) {
+        return None;
+    }
+    app_fleet::person_record(app, record).map(|(_, person)| person)
+}
+
+/// Whether `document`, a document of `app`'s records that a workspace's store placed (or the
+/// content of one of them), holds people's own views of the layout, and `target` is an act on the shell's window: a sealed
+/// change there is one such a press makes, of the view of the document's one reader, which the
+/// caller checks is the signer ([`read_by_alone`]). A device without the document's keys reads
+/// no more of the change than this.
+#[must_use]
+pub fn shell_press_view_document(
+    target: &tilo_actions::remote::RemoteActionTarget,
+    (app, document): (&str, &str),
+) -> bool {
+    let kind = crate::readers::placed_owner(document)
+        .or_else(|| crate::readers::store_content_resource(document).map(|(kind, _)| kind));
+    shell_act(target) && kind.is_some_and(|kind| own_view_kind(app) == Some(kind))
+}
+
+/// Whether the store document `document` is read by `person` (their root key, hex) alone, as a
+/// record only its author reads is placed for them.
+#[must_use]
+pub fn read_by_alone(document: &str, person: &str) -> bool {
+    crate::readers::store_document_readers(document)
+        == Some(crate::readers::reader_set_name(person).as_str())
+}
+
+/// Whether `target` is an act on the shell's window.
+fn shell_act(target: &tilo_actions::remote::RemoteActionTarget) -> bool {
+    target.address.resource == tilo_app_id::apps::SHELL && target.address.action == "act"
+}
+
+/// The kind of each person's own view of the layout, when `app` keeps them.
+fn own_view_kind(app: &str) -> Option<&'static str> {
+    let app = tilo_app_id::fleet_id(app);
+    WORKSPACE_DOCUMENTS
+        .iter()
+        .find(|kept| {
+            kept.app == app.as_ref() && kept.each_person == Some(app_fleet::PERSON_VIEW_PREFIX)
+        })
+        .map(|kept| kept.kind)
+}
+
 /// The workspace document of `kind`, whichever app keeps it.
 #[must_use]
 pub fn workspace_document_of_kind(kind: &str) -> Option<&'static WorkspaceDocument> {
@@ -180,5 +236,49 @@ mod tests {
             workspace_document("so.tilo.lang.tasks", &personal).is_none(),
             "one document for every package of the language, not one per package"
         );
+    }
+
+    /// An act on the shell's window reaches its signer's own view of the layout, and the store
+    /// document their views are placed in, which they alone read: no other record of theirs, and
+    /// nothing through another app's act.
+    #[test]
+    fn a_shell_act_reaches_its_signers_own_view_and_nothing_else() {
+        let act = |resource: &str| tilo_actions::remote::RemoteActionTarget {
+            provider: resource.to_owned(),
+            address: tilo_actions::ActionAddress::new(resource, "act"),
+        };
+        let (shell, notes) = (act("so.tilo.shell"), act("so.tilo.notes"));
+        let desktop = "so.tilo.browser-desktop";
+        let view = "view-of-ada";
+        assert_eq!(
+            shell_press_view(&shell, (desktop, "desktop.person-view", view)),
+            Some("ada")
+        );
+        assert_eq!(
+            shell_press_view(&notes, (desktop, "desktop.person-view", view)),
+            None
+        );
+        assert_eq!(
+            shell_press_view(&shell, (desktop, "tilo.desktop", view)),
+            None
+        );
+        let placed = format!(
+            "{}/desktop.person-view#0",
+            crate::readers::reader_set_name("ada")
+        );
+        assert!(shell_press_view_document(&shell, (desktop, &placed)));
+        assert!(!shell_press_view_document(&notes, (desktop, &placed)));
+        assert!(!shell_press_view_document(
+            &shell,
+            (desktop, &placed.replace("person-view", "window-view"))
+        ));
+        let content = format!(
+            "{}/desktop.person-view/{view}~0",
+            crate::readers::reader_set_name("ada")
+        );
+        assert!(shell_press_view_document(&shell, (desktop, &content)));
+        assert!(read_by_alone(&content, "ada"));
+        assert!(read_by_alone(&placed, "ada"));
+        assert!(!read_by_alone(&placed, "bea"));
     }
 }

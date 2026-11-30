@@ -51,6 +51,25 @@ pub fn change_message(person: &str, doc: &impl automerge::ReadDoc) -> String {
         })
 }
 
+/// [`change_message`] for a change `person` made with a press they signed on the shell's window
+/// (`call`, as their browser signed it on a desktop page): the entry keeps the call, so every
+/// holder checks that they pressed, wherever the device that wrote the change is.
+#[must_use]
+pub fn pressed_change_message(
+    person: &str,
+    call: &tilo_actions::remote::SignedCall,
+    doc: &impl automerge::ReadDoc,
+) -> String {
+    let mut context =
+        tilo_actions::ActionContext::for_resource(resource_of(person), PERSON_VIEW_KIND, "View")
+            .with_invoker(tilo_actions::ActionInvoker::person(person));
+    context.source_invocation = Some(call.signed.statement().invocation);
+    context.signed = Some(Box::new(call.clone()));
+    // An entry naming its resource always encodes: an empty message would name no maker, and
+    // the workspace would refuse the change rather than take it as anyone's.
+    context.entry_in(doc).unwrap_or_default()
+}
+
 /// The keys a view is kept under.
 const FRONT_STRIP: &str = "front_strip";
 const FRONT_GROUP: &str = "front_group";
@@ -204,6 +223,30 @@ impl PersonView {
             }
         }
         view
+    }
+
+    /// Bring the window `tab` of `tree` in front, as the person sees it: its strip in front, its
+    /// group in front of that strip and it in front of its group. Whether the view changed; a
+    /// window `tree` does not hold changes nothing.
+    pub fn bring_forward(&mut self, tree: &Layout, tab: TabId) -> bool {
+        let Some((strip, group)) = tree.workspaces.iter().find_map(|workspace| {
+            workspace.strips.iter().find_map(|strip| {
+                strip
+                    .window_groups
+                    .iter()
+                    .find(|group| group.tabs.iter().any(|shown| shown.id == tab))
+                    .map(|group| (strip.id, group.id))
+            })
+        }) else {
+            return false;
+        };
+        let changed = self.front_strip != Some(strip)
+            || self.front_group.get(&strip) != Some(&group)
+            || self.front_tab.get(&group) != Some(&tab);
+        self.front_strip = Some(strip);
+        self.front_group.insert(strip, group);
+        self.front_tab.insert(group, tab);
+        changed
     }
 
     /// Put the person's own windows this view keeps back on `workspace` where they stood. One

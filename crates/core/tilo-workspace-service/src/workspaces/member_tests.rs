@@ -1042,6 +1042,7 @@ async fn served_answers_once_the_serving_device_holds_the_write() {
                 ("value", "written"),
             )
             .await,
+            None,
         )
         .await
         .expect("the write is taken here");
@@ -1262,6 +1263,7 @@ async fn a_write_made_while_the_serving_device_is_away_is_kept_and_reaches_it_la
             &workspace,
             ("test.app", Some(kind.as_str()), "record"),
             &change,
+            None,
         ),
     )
     .await
@@ -1458,6 +1460,7 @@ async fn a_record_write_saved_before_a_restart_reaches_the_serving_device() {
             &workspace,
             ("test.app", Some(kind.as_str()), "record"),
             &change,
+            None,
         )
         .await
         .expect("the write is kept while no link is made");
@@ -1567,6 +1570,7 @@ async fn a_write_before_the_workspace_is_held_here_waits_and_lands_once_it_is() 
             &workspace,
             ("test.app", Some(kind.as_str()), "record"),
             &snapshot("value", "written-while-joining"),
+            None,
         )
         .await;
     assert_eq!(
@@ -1594,6 +1598,7 @@ async fn a_write_before_the_workspace_is_held_here_waits_and_lands_once_it_is() 
             &workspace,
             ("test.app", Some(kind.as_str()), "record"),
             &change,
+            None,
         )
         .await
         .expect("the write is kept once the workspace is held here");
@@ -1921,6 +1926,7 @@ async fn a_store_write_reaches_the_serving_devices_followers_once() {
             &workspace,
             ("test.app", Some(kind.as_str()), "record"),
             &change,
+            None,
         )
         .await
         .expect("the copy writes the record");
@@ -2421,7 +2427,7 @@ async fn write_as_the_devices_roles(owners: &super::super::Workspaces, workspace
             ),
         ));
         owners
-            .own_record_write(workspace, (app, kind, &record), &tree.save_after(&[]))
+            .own_record_write(workspace, (app, kind, &record), &tree.save_after(&[]), None)
             .await
             .expect("the workspace takes the tree's write");
     }
@@ -2444,6 +2450,7 @@ async fn write_as_the_devices_roles(owners: &super::super::Workspaces, workspace
                 workspace,
                 (DESKTOP_APP, kind, DESKTOP_DOCUMENT),
                 &layout.save(),
+                None,
             )
             .await
             .expect("the workspace takes the layout's write");

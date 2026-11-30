@@ -150,6 +150,10 @@ fn stored_action(
     Ok(stored)
 }
 
+/// The person who writes a record with a press they signed on the shell's window, and that press
+/// ([`Workspaces::own_record_write`]).
+type PressedWrite<'a> = (&'a str, &'a tilo_actions::remote::SignedCall);
+
 impl Workspaces {
     /// The page from byte `from` of the changes of `app`'s `record` (of `kind`, when the route
     /// named it) in `workspace` past the heads `after` (hex), in the clear, and the heads they
@@ -350,7 +354,7 @@ impl Workspaces {
             (workspace, self.member_identity()?),
             (app, kind, record),
             (parsed, action),
-            founding_refusal,
+            (founding_refusal, None),
         )
         .await
     }
@@ -370,25 +374,33 @@ impl Workspaces {
         (workspace, device): (&str, std::sync::Arc<super::super::MemberDevice>),
         (app, kind, record): (&str, Option<&str>, &str),
         (parsed, action): (Vec<AmChange>, Option<&collab_types::WorkspaceCommit>),
-        founding_refusal: Option<&str>,
+        (founding_refusal, pressed): (Option<&str>, Option<PressedWrite<'_>>),
     ) -> Result<(), String> {
         let copies = self.clone();
         let (workspace, app, record) = (workspace.to_owned(), app.to_owned(), record.to_owned());
         let kind = kind.map(str::to_owned);
         let action = action.cloned();
         let founding_refusal = founding_refusal.map(str::to_owned);
+        let pressed = pressed.map(|(person, call)| (person.to_owned(), call.clone()));
         // The write keeps what it reads of its caller's task (the writing it notes its items as):
         // carried on another thread, a task's values are carried with it.
-        let kept = tilo_peer_state::reach::carrying(async move {
+        // Boxed: the write is the deepest future every record write awaits, and kept inline it
+        // would make each of theirs as large.
+        let kept = Box::pin(tilo_peer_state::reach::carrying(async move {
             copies
                 .keep_record_change_here(
                     (&workspace, device),
                     (&app, kind.as_deref(), &record),
                     (parsed, action.as_ref()),
-                    founding_refusal.as_deref(),
+                    (
+                        founding_refusal.as_deref(),
+                        pressed
+                            .as_ref()
+                            .map(|(person, call)| (person.as_str(), call)),
+                    ),
                 )
                 .await
-        });
+        }));
         match self.record_writes_runtime() {
             Some(runtime) => match runtime.spawn(kept).await {
                 Ok(kept) => kept,
@@ -408,7 +420,7 @@ impl Workspaces {
         (workspace, device): (&str, std::sync::Arc<super::super::MemberDevice>),
         (app, kind, record): (&str, Option<&str>, &str),
         (parsed, action): (Vec<AmChange>, Option<&collab_types::WorkspaceCommit>),
-        founding_refusal: Option<&str>,
+        founding: (Option<&str>, Option<PressedWrite<'_>>),
     ) -> Result<(), String> {
         let state = self
             .workspace(workspace)
@@ -421,7 +433,7 @@ impl Workspaces {
                 (workspace, std::sync::Arc::clone(device)),
                 (app, kind, record),
                 (parsed.clone(), action),
-                founding_refusal,
+                founding,
             )
         })
         .await
@@ -436,7 +448,7 @@ impl Workspaces {
         (workspace, device): (&str, std::sync::Arc<super::super::MemberDevice>),
         (app, kind, record): (&str, Option<&str>, &str),
         (parsed, action): (Vec<AmChange>, Option<&collab_types::WorkspaceCommit>),
-        founding_refusal: Option<&str>,
+        (founding_refusal, pressed): (Option<&str>, Option<PressedWrite<'_>>),
     ) -> Result<(), Unkept> {
         let held = kind_of(
             &self.inner.host.surfaces,
@@ -483,7 +495,19 @@ impl Workspaces {
                 // The placement is this device's own write of the record, and names the person
                 // it is for: a store's change that names no invoker is refused wherever it is
                 // read.
-                if stamp.invoker.is_empty() {
+                // A record a person founds with a press they signed is theirs, whichever device
+                // writes it: its founding keeps the press, which every holder checks.
+                if let Some((person, call)) = pressed {
+                    stamp.invoker = Stamp::by(&tilo_member_types::Acting::person(person).by);
+                    stamp.invocation = call.signed.statement().invocation.0.to_string();
+                    stamp.signed = Some(Box::new(call.clone()));
+                    stamp.context = parsed
+                        .iter()
+                        .find_map(|change| {
+                            tilo_actions::ActionContext::from_change_message(change.message()?)
+                        })
+                        .map(Box::new);
+                } else if stamp.invoker.is_empty() {
                     stamp.invoker = Stamp::by(
                         &tilo_member_types::Acting::person(hex::encode(
                             device.cert.user_public_key,
@@ -1208,7 +1232,7 @@ impl Workspaces {
                 (workspace, std::sync::Arc::clone(device)),
                 (app, Some(kind), record),
                 (changes.clone(), None),
-                None,
+                (None, None),
             )
             .await
         {
@@ -1232,15 +1256,21 @@ impl Workspaces {
     /// them when the store holds none of it. On a copy of a workspace another device serves, the
     /// write is kept here and carried to that device once it is reached.
     ///
+    /// The changes are this device's own unless `pressed` accompanies them: a press a person
+    /// signed on the shell's window, for their own view of the layout. The person whose key it
+    /// is writes them then, on whichever device this is, and every change keeps the press
+    /// ([`tilo_desktop_model`]'s `pressed_change_message`) for each holder to check.
+    ///
     /// # Errors
     /// [`WriteRefusal::Waiting`] while this device does not hold the workspace yet: the write is
-    /// made again once it does. [`WriteRefusal::Refused`] when the changes do not read or the
-    /// store refuses them.
-    pub(crate) async fn own_record_write(
+    /// made again once it does. [`WriteRefusal::Refused`] when the changes do not read, the store
+    /// refuses them, or `pressed` is no press of the record's person on it.
+    pub async fn own_record_write(
         &self,
         workspace: &str,
         (app, kind, record): (&str, Option<&str>, &str),
         changes: &[u8],
+        pressed: Option<&tilo_actions::remote::SignedCall>,
     ) -> Result<(), tilo_peer_state::owner::WriteRefusal> {
         use tilo_peer_state::owner::WriteRefusal;
         if self.workspace(workspace).await.is_err() {
@@ -1248,6 +1278,20 @@ impl Workspaces {
                 tilo_peer_state::MissingPrerequisite::Workspace,
             ));
         }
+        let writer = pressed
+            .map(|call| {
+                tilo_server_protocol::invocation::pressed_view_writer(
+                    call,
+                    workspace,
+                    (app, kind.unwrap_or_default(), record),
+                    tilo_clock::unix_now_ns(),
+                )
+                .map(|person| (person, call))
+                .map_err(|error| {
+                    WriteRefusal::Refused(format!("the press does not write {record}: {error}"))
+                })
+            })
+            .transpose()?;
         let parsed: Vec<AmChange> =
             tilo_automerge_isolate::parse_changes(changes).map_err(|error| {
                 WriteRefusal::Refused(format!("the record's changes do not read: {error}"))
@@ -1259,7 +1303,12 @@ impl Workspaces {
             (workspace, self.signing_device()),
             (app, kind, record),
             (parsed, None),
-            None,
+            (
+                None,
+                writer
+                    .as_ref()
+                    .map(|(person, call)| (person.as_str(), *call)),
+            ),
         )
         .await
         .map_err(WriteRefusal::Refused)?;
@@ -1550,7 +1599,7 @@ mod tests {
             let _asking = asking.enter();
             let written = futures::executor::block_on(async move {
                 workspaces
-                    .own_record_write(&written_in, (NOTES, None, "plan"), &changes)
+                    .own_record_write(&written_in, (NOTES, None, "plan"), &changes, None)
                     .await
             });
             let _ = answered.send(written);
@@ -3937,6 +3986,7 @@ mod tests {
                         id,
                     ),
                     &doc.save(),
+                    None,
                 )
                 .await
                 .expect("the workspace keeps its tree");
@@ -3952,6 +4002,236 @@ mod tests {
         assert_eq!(
             plan.arguments.get("path").and_then(|path| path.as_str()),
             Some("plan.md")
+        );
+    }
+
+    /// A person let into `workspace` as an editor by this device's person, and a browser of
+    /// theirs: its key and certificate, certified by their root `[seed; 32]`.
+    async fn member_browser(
+        workspaces: &Workspaces,
+        workspace: &str,
+        seed: u8,
+    ) -> (ed25519_dalek::SigningKey, tilo_user_identity::DeviceCert) {
+        let root = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
+        let owner = workspaces.member_identity().unwrap().cert.clone();
+        workspaces
+            .add_member(
+                workspace,
+                &owner,
+                crate::workspaces::AddMemberRequest {
+                    request_id: [seed; 32],
+                    user_public_key: root.verifying_key().to_bytes(),
+                    place: crate::workspaces::MemberPlace::Role(
+                        tilo_peer_state::join::Role::Editor,
+                    ),
+                    name: None,
+                },
+            )
+            .await
+            .unwrap();
+        crate::workspaces::fixtures::device_cert(
+            &root,
+            "browser",
+            tilo_user_identity::DeviceCapabilities::member(),
+        )
+    }
+
+    /// A press the person `browser` certifies signs on the shell's window of `workspace`, as a
+    /// desktop page signs one: the act, and the call the control it pressed runs.
+    fn shell_press(
+        workspace: &str,
+        (key, cert): &(ed25519_dalek::SigningKey, tilo_user_identity::DeviceCert),
+    ) -> tilo_actions::remote::SignedCall {
+        let act =
+            serde_json::json!({"id": 4, "target": null, "action": "activate", "call": "c0ffee"});
+        tilo_server_protocol::invocation::sign_act_now(
+            (workspace, "so.tilo.shell"),
+            act.as_object().unwrap().clone(),
+            cert,
+            key,
+            tilo_clock::unix_now_ns(),
+        )
+        .unwrap()
+    }
+
+    /// `person`'s view with strip `strip` in front, written on `doc` as their change: kept with
+    /// `press` where they pressed for it.
+    fn front_strip(
+        doc: &mut automerge::AutoCommit,
+        person: &str,
+        strip: u64,
+        press: Option<&tilo_actions::remote::SignedCall>,
+    ) -> Vec<u8> {
+        let heads = doc.get_heads();
+        let view = tilo_desktop_model::person_view::PersonView {
+            front_strip: Some(tilo_desktop_model::ids::StripId(strip)),
+            ..tilo_desktop_model::person_view::PersonView::read(doc)
+        };
+        view.write(doc).unwrap();
+        let message = match press {
+            Some(press) => {
+                tilo_desktop_model::person_view::pressed_change_message(person, press, &*doc)
+            }
+            None => tilo_desktop_model::person_view::change_message(person, &*doc),
+        };
+        doc.commit_with(CommitOptions::default().with_message(message));
+        doc.save_after(&heads)
+    }
+
+    /// The person's view as `workspaces` keeps it, and the history entry of each change of it.
+    async fn kept_view(
+        workspaces: &Workspaces,
+        workspace: &str,
+        person: &str,
+    ) -> (
+        tilo_desktop_model::person_view::PersonView,
+        Vec<tilo_actions::ActionContext>,
+    ) {
+        let record = tilo_desktop_model::person_view::resource_of(person);
+        let kind = tilo_desktop_model::person_view::PERSON_VIEW_KIND;
+        let app = tilo_desktop_model::ownership::DESKTOP_APP;
+        let Reply::RecordChanges { changes, .. } = workspaces
+            .opened_record_changes(workspace, (app, Some(kind), &record), &[], 0)
+            .await
+            .unwrap()
+        else {
+            panic!("a read answers the record's changes");
+        };
+        let mut doc = automerge::AutoCommit::load(&changes.0).unwrap_or_default();
+        let entries = doc
+            .get_changes(&[])
+            .iter()
+            .filter_map(|change| {
+                let message = change.message()?;
+                tilo_actions::ActionContext::from_change_message(message).or_else(|| {
+                    collab_types::Stamp::of_message(message).map(|stamp| stamp.action_context())
+                })
+            })
+            .collect();
+        (
+            tilo_desktop_model::person_view::PersonView::read(&doc),
+            entries,
+        )
+    }
+
+    /// A member presses on the desktop page another person's device serves them: their own view
+    /// of the layout changes there as theirs, its founding and every change after it naming them
+    /// and keeping the press they signed, which every holder checks.
+    #[tokio::test]
+    async fn a_press_signed_on_the_shell_writes_the_signers_own_view_as_theirs() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, workspace) = kitchen(dir.path()).await;
+        let workspaces = host.workspaces();
+        let browser = member_browser(workspaces, &workspace, 7).await;
+        let person = hex::encode(browser.1.user_public_key);
+        assert_ne!(
+            person,
+            hex::encode(workspaces.signing_device().cert.user_public_key),
+            "the device writing is not the person's own"
+        );
+        let record = tilo_desktop_model::person_view::resource_of(&person);
+        let at = (
+            tilo_desktop_model::ownership::DESKTOP_APP,
+            Some(tilo_desktop_model::person_view::PERSON_VIEW_KIND),
+            record.as_str(),
+        );
+        let mut view = automerge::AutoCommit::new();
+        for strip in [3, 4] {
+            let press = shell_press(&workspace, &browser);
+            let changes = front_strip(&mut view, &person, strip, Some(&press));
+            workspaces
+                .own_record_write(&workspace, at, &changes, Some(&press))
+                .await
+                .expect("the press writes its signer's view");
+        }
+        let (kept, entries) = kept_view(workspaces, &workspace, &person).await;
+        assert_eq!(
+            kept.front_strip,
+            Some(tilo_desktop_model::ids::StripId(4)),
+            "the view holds the last press"
+        );
+        assert!(!entries.is_empty(), "the view's changes keep their entries");
+        for entry in &entries {
+            let invoker = entry
+                .invoker
+                .as_ref()
+                .expect("each entry names who made it");
+            assert_eq!(
+                invoker.acting.person_id(),
+                Some(person.as_str()),
+                "the person made it: {entry:?}"
+            );
+            let signed = entry.signed.as_deref().expect("each entry keeps the press");
+            assert_eq!(
+                signed.signed.statement().signer,
+                browser.1.device_public_key,
+                "signed on their browser"
+            );
+        }
+    }
+
+    /// A write of a person's view that no press of theirs accompanies, or that another member's
+    /// press does, is refused, and the view stays as it was.
+    #[tokio::test]
+    async fn a_view_write_with_no_press_or_another_members_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, workspace) = kitchen(dir.path()).await;
+        let workspaces = host.workspaces();
+        let ada = member_browser(workspaces, &workspace, 7).await;
+        let bea = member_browser(workspaces, &workspace, 8).await;
+        let person = hex::encode(ada.1.user_public_key);
+        let record = tilo_desktop_model::person_view::resource_of(&person);
+        let at = (
+            tilo_desktop_model::ownership::DESKTOP_APP,
+            Some(tilo_desktop_model::person_view::PERSON_VIEW_KIND),
+            record.as_str(),
+        );
+        let mut view = automerge::AutoCommit::new();
+        let press = shell_press(&workspace, &ada);
+        let changes = front_strip(&mut view, &person, 3, Some(&press));
+        workspaces
+            .own_record_write(&workspace, at, &changes, Some(&press))
+            .await
+            .expect("her own press writes her view");
+
+        // Her change, sent as this device's own: no press of hers, so not hers.
+        let mut unsigned = view.clone();
+        let changes = front_strip(&mut unsigned, &person, 5, None);
+        assert!(
+            workspaces
+                .own_record_write(&workspace, at, &changes, None)
+                .await
+                .is_err(),
+            "a change naming her with no press of hers is refused"
+        );
+        // Another member's press, put on a change of her view.
+        let theirs = shell_press(&workspace, &bea);
+        let mut reordered = view.clone();
+        let changes = front_strip(&mut reordered, &person, 6, Some(&theirs));
+        assert!(
+            workspaces
+                .own_record_write(&workspace, at, &changes, Some(&theirs))
+                .await
+                .is_err(),
+            "another member's page reorders nothing of hers"
+        );
+        // Her press, put on a change that names her but keeps another call.
+        let mut mismatched = view.clone();
+        let changes = front_strip(&mut mismatched, &person, 7, Some(&theirs));
+        assert!(
+            workspaces
+                .own_record_write(&workspace, at, &changes, Some(&press))
+                .await
+                .is_err(),
+            "a change keeping another press than the one that came with it is refused"
+        );
+        assert_eq!(
+            kept_view(workspaces, &workspace, &person)
+                .await
+                .0
+                .front_strip,
+            Some(tilo_desktop_model::ids::StripId(3)),
+            "her view is as her own press left it"
         );
     }
 }

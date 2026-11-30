@@ -252,7 +252,7 @@ impl DeviceWrites for ServiceWrites {
                 )
             })?;
             workspaces
-                .own_record_write(&workspace, (&app, kind.as_deref(), &record), &changes)
+                .own_record_write(&workspace, (&app, kind.as_deref(), &record), &changes, None)
                 .await
         })
     }

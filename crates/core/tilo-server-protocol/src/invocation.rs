@@ -427,7 +427,11 @@ pub fn verify_recorded(
     // Or it is a step the called action declares it takes in another record, written by the
     // device that keeps that record. A host that ran another resource's action for the call, or
     // another action on it, is refused here.
-    let declared = outside_call(context, &statement.target, app, published_name);
+    // A press on the shell's window changes its signer's own view of the layout: the record
+    // that view is kept in is inside the press, for its person alone, checked below.
+    let own_view = pressed_own_view(call, context, app);
+    let declared =
+        own_view.is_none() && outside_call(context, &statement.target, app, published_name);
     if declared && !declared_step(context, &statement.target, keeper.map(|keeper| keeper.app)) {
         return Err(StatementMismatch::Target.into());
     }
@@ -440,6 +444,9 @@ pub fn verify_recorded(
             Some(statement.issued_at_ns.min(at_ns)),
         ),
     )?;
+    if own_view.is_some_and(|person| person != hex::encode(cert.user_public_key)) {
+        return Err(InvocationError::NotInvoker);
+    }
     // The device that keeps the record carried the call out itself, for an agent acting for a
     // person (a turn it runs, or a call it admitted again on its person's yes), and signed it
     // as the device that did: the step is one the called action declares, and the change names
@@ -466,6 +473,65 @@ pub fn verify_recorded(
     }
     agent_signed(invoker, &cert)?;
     Ok(Some(cert))
+}
+
+/// The person whose own view of the layout the change `context` records in a record of `app` is,
+/// when `call` is an act on the shell's window ([`collab_types::shell_press_view`]). A change
+/// keeps its call without the act's argument, so a holder reads only that it was the shell's
+/// act; the device that wrote it checked it was a press ([`pressed_view_writer`]). `None` for
+/// any other change or call.
+fn pressed_own_view<'a>(
+    call: &tilo_actions::remote::SignedCall,
+    context: &'a tilo_actions::ActionContext,
+    app: &str,
+) -> Option<&'a str> {
+    let resource = context.resource.as_ref()?;
+    collab_types::shell_press_view(
+        &call.signed.statement().target,
+        (app, &resource.kind, &resource.id),
+    )
+}
+
+/// Whether `call` is an act that signs the one call a control runs: a press.
+fn signs_a_press(call: &tilo_actions::remote::SignedCall) -> bool {
+    call.argument_signed() == Some(true)
+        && matches!(
+            &call.argument,
+            Some(tilo_actions::remote::InvokeArgument::Json(act))
+                if act.get("call").is_some_and(serde_json::Value::is_string)
+        )
+}
+
+/// The person who writes `app`'s record `record` of `kind` in `workspace` with `call`, a press
+/// they signed on the shell's window, at `now_ns`: the record is their own view of the layout
+/// ([`collab_types::shell_press_view`]), and the key that signed is one they certified, valid
+/// then. The device that writes the change for them names them its maker; whether that key is
+/// revoked, and whether the workspace admits them, every holder decides with the change
+/// ([`verify_recorded`]).
+///
+/// # Errors
+/// The call is not such a press, names another workspace, or another person signed it.
+pub fn pressed_view_writer(
+    call: &tilo_actions::remote::SignedCall,
+    workspace: &str,
+    (app, kind, record): (&str, &str, &str),
+    now_ns: u64,
+) -> Result<String, InvocationError> {
+    check_signature(&call.signed, None)?;
+    let statement = call.signed.statement();
+    if statement.workspace != workspace {
+        return Err(StatementMismatch::Workspace.into());
+    }
+    if !signs_a_press(call) {
+        return Err(StatementMismatch::Arguments.into());
+    }
+    let person = collab_types::shell_press_view(&statement.target, (app, kind, record))
+        .ok_or(StatementMismatch::Target)?;
+    let cert = proven_signer(&call.signed, &RevocationList::new(), (now_ns, None))?;
+    if hex::encode(cert.user_public_key) != person {
+        return Err(InvocationError::NotInvoker);
+    }
+    Ok(person.to_owned())
 }
 
 /// The device that keeps a record for the workspace (its host), as a
@@ -714,6 +780,11 @@ pub fn verify_carried(
         revocations,
         (statement.issued_at_ns, None),
     )?;
+    if collab_types::shell_press_view_document(&statement.target, (record.app, record.document))
+        && !collab_types::read_by_alone(record.document, &hex::encode(cert.user_public_key))
+    {
+        return Err(InvocationError::NotInvoker);
+    }
     let invoker = claim.invoker.as_deref();
     // The keeper carried out a call for an agent acting for a person, and signed it as the
     // device that did: as [`verify_recorded`] reads it.
@@ -757,6 +828,11 @@ pub fn carried_effect(
     published_name: Option<PublishedName<'_>>,
 ) -> bool {
     let target = &signed.statement().target;
+    // An act on the shell's window changes its signer's own view of the layout
+    // ([`verify_carried`] holds it to that person).
+    if collab_types::shell_press_view_document(target, (record.app, record.document)) {
+        return false;
+    }
     let named = &target.address.resource;
     // The call names the record the change is of, the app, the kind of it, or a resource the
     // app publishes in it (`tl:<app>:<id>`, a tilolang app's own address for what it holds).
