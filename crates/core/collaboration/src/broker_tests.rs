@@ -34,6 +34,21 @@ pub(super) fn broker_state(manager: &CollaborationManager) -> BridgeState {
 
 /// Wait until `manager`'s primary route's first read has been answered: the route carries
 /// documents, or the read waits for the owner being built to take it in.
+/// Where `manager`'s commands go to its shovel, for a test that sends the shovel a command no
+/// public call makes the way it needs.
+#[cfg(unix)]
+fn shovel_commands(manager: &CollaborationManager) -> tokio_mpsc::Sender<QueuedSdkCommand> {
+    match &manager.backend {
+        Backend::Transport(transport) => transport
+            .as_any()
+            .and_then(|any| any.downcast_ref::<BrokerTransport>())
+            .expect("a broker transport")
+            .outbound_tx
+            .clone(),
+        Backend::Disabled(_) => panic!("a broker transport"),
+    }
+}
+
 pub(super) fn wait_primary_read(manager: &CollaborationManager) {
     let key = manager
         .primary_route()
@@ -208,6 +223,9 @@ pub struct Captures {
     /// with a write is: its answer waits, and nothing else need.
     pub surface_holds: std::collections::VecDeque<tokio::sync::oneshot::Receiver<()>>,
     pub surfaces_held: usize,
+    /// Calls the workspace is slow over: each next call of a kind is answered once the test lets
+    /// it go, and says when it arrives.
+    pub slow_calls: Vec<SlowCall>,
     /// Whether the workspace seals its records: the route then asks for its channel's keys.
     pub record_sealed: bool,
     /// The action each record write named, in the order they came.
@@ -292,6 +310,79 @@ impl Captures {
             release: receiver,
         });
         (observed, release)
+    }
+}
+
+/// A kind of call a test makes the workspace slow over.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SlowKind {
+    Directory,
+    /// The session's published resources, opened before any read or action of them.
+    Services,
+    /// A live activity shown, not one ended.
+    ActivityShown,
+    Display,
+    ServiceSession,
+    RemoteAction,
+}
+
+impl SlowKind {
+    /// The kind `request` is, when it is one a test can make slow.
+    fn of(request: &Operation) -> Option<Self> {
+        match request {
+            Operation::Publish {
+                publication: Publication::Directory,
+                ..
+            } => Some(Self::Directory),
+            Operation::Services => Some(Self::Services),
+            Operation::LiveActivity {
+                call: LiveActivityCall::Show(shown),
+                ..
+            } if !shown.is_empty() => Some(Self::ActivityShown),
+            Operation::Settings {
+                call: SettingsCall::Display { .. },
+                ..
+            } => Some(Self::Display),
+            Operation::Command {
+                service: Service::BrowserServiceSession,
+                ..
+            } => Some(Self::ServiceSession),
+            Operation::Command {
+                service: Service::RemoteAction,
+                ..
+            } => Some(Self::RemoteAction),
+            _ => None,
+        }
+    }
+}
+
+/// One call the workspace is slow over: [`Captures::slow_calls`].
+pub struct SlowCall {
+    kind: SlowKind,
+    arrived: mpsc::Sender<()>,
+    release: tokio::sync::oneshot::Receiver<()>,
+}
+
+impl Captures {
+    /// Make the workspace slow over the next call of `kind`: it says when it arrives, and is
+    /// answered once the test sends on the returned sender.
+    pub fn slow_call(
+        &mut self,
+        kind: SlowKind,
+    ) -> (mpsc::Receiver<()>, tokio::sync::oneshot::Sender<()>) {
+        let (arrived, observed) = mpsc::channel();
+        let (release, receiver) = tokio::sync::oneshot::channel();
+        self.slow_calls.push(SlowCall {
+            kind,
+            arrived,
+            release: receiver,
+        });
+        (observed, release)
+    }
+
+    fn take_slow_call(&mut self, kind: SlowKind) -> Option<SlowCall> {
+        let at = self.slow_calls.iter().position(|slow| slow.kind == kind)?;
+        Some(self.slow_calls.remove(at))
     }
 }
 
@@ -579,9 +670,20 @@ impl FakeHost {
             // Nothing here asks the endpoint anything.
             Operation::Answer { .. } => {}
             request => {
+                let slow =
+                    SlowKind::of(&request).and_then(|kind| self.captures().take_slow_call(kind));
                 let answer = self.answer(request);
                 let frames = self.frames.clone();
                 tokio::task::spawn_local(async move {
+                    if let Some(slow) = slow {
+                        slow.arrived
+                            .send(())
+                            .expect("the test waits for the call it made slow");
+                        // A test that ended without letting the call go hears no answer.
+                        if slow.release.await.is_err() {
+                            return;
+                        }
+                    }
                     let result = answer.await;
                     let _ = frames.send(HostFrame::Reply { id, result });
                 });
@@ -3374,6 +3476,215 @@ fn a_store_command_goes_out_while_a_joins_channel_keys_are_fetched() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let _ = release.send(());
+    drop(manager);
+    thread.join().unwrap();
+}
+
+/// A request of the app that waits for the workspace, one for each kind the shovel's loop takes.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug)]
+enum SlowRequest {
+    Directory,
+    Published,
+    Activity,
+    Display,
+    ServiceSession,
+    RemoteAction,
+    /// A barrier behind a document the store is slow to write.
+    Barrier,
+    /// A key group for a record whose route is slow to join.
+    KeyGroup,
+    /// A `Hello` announcing a record whose route is slow to join.
+    Announcement,
+}
+
+/// However long the workspace takes over any other request, a store command the app asks
+/// meanwhile is answered: the shovel's loop awaits none of them, so the command behind one goes
+/// out as it comes.
+#[cfg(unix)]
+#[test]
+fn a_store_command_is_answered_while_the_workspace_is_slow_over_any_other_request() {
+    const NAME: &str =
+        "a_store_command_is_answered_while_the_workspace_is_slow_over_any_other_request";
+    tilo_test_env::in_own_process(module_path!(), NAME, || {
+        // The app's settings and live activity are the process's own, as an app's are.
+        super::super::channel_settings::install(SLOW_APP);
+        for request in [
+            SlowRequest::Directory,
+            SlowRequest::Published,
+            SlowRequest::Activity,
+            SlowRequest::Display,
+            SlowRequest::ServiceSession,
+            SlowRequest::RemoteAction,
+            SlowRequest::Barrier,
+            SlowRequest::KeyGroup,
+            SlowRequest::Announcement,
+        ] {
+            store_command_answered_while_slow_over(request);
+        }
+    });
+}
+
+#[cfg(unix)]
+const SLOW_APP: &str = "so.tilo.slow";
+
+/// Make the workspace slow over `request`, then ask the store and expect its answer before the
+/// workspace answers `request`.
+#[cfg(unix)]
+fn store_command_answered_while_slow_over(request: SlowRequest) {
+    let captures = Arc::new(std::sync::Mutex::new(Captures {
+        live_activities: Some((SLOW_APP.to_owned(), Arc::default())),
+        ..Captures::default()
+    }));
+    let broker = FakeBroker {
+        captures: Arc::clone(&captures),
+        ..FakeBroker::default()
+    };
+    let (fd, _captures, thread) = stand_up_fake_broker(broker);
+    let workspace = Uuid::new_v4();
+    let mut manager = CollaborationManager::from_sdk_fd_for_test(fd, SLOW_APP, workspace);
+    let state = broker_state(&manager);
+    let outbound = shovel_commands(&manager);
+    let primary = manager
+        .primary_route()
+        .expect("the primary route joined")
+        .route
+        .clone();
+    let send = |command: SdkCommand| {
+        assert!(
+            enqueue_sdk_command(&outbound, command, &state),
+            "{request:?}: the connection takes the request"
+        );
+    };
+    // Make the workspace slow over the next call of `kind`, ask with `ask`, and wait for the
+    // call to reach the workspace: what lets it go is returned.
+    let slow = |kind: SlowKind, ask: &dyn Fn()| -> Box<dyn FnOnce()> {
+        let (arrived, release) = captures.lock().unwrap().slow_call(kind);
+        ask();
+        tilo_test_env::recv("the slow request to reach the workspace", &arrived);
+        Box::new(move || {
+            release
+                .send(())
+                .expect("the workspace waits for the test's word")
+        })
+    };
+    let release = match request {
+        SlowRequest::Directory => slow(SlowKind::Directory, &|| {
+            send(SdkCommand::PublishActionDirectory {
+                app_id: SLOW_APP.to_owned(),
+                requests: mpsc::sync_channel(1).0,
+            });
+        }),
+        SlowRequest::Published => slow(SlowKind::Services, &|| {
+            send(SdkCommand::Published(PublishedCommand::Invoke {
+                resource: Arc::from("tilo.clock"),
+                action: "start".to_owned(),
+                arguments: serde_json::Map::new(),
+                reply: mpsc::sync_channel(1).0,
+            }));
+        }),
+        SlowRequest::Activity => slow(SlowKind::ActivityShown, &|| {
+            super::super::channel_live_activity::show(Some(serde_json::json!({"label": "Tea"})));
+        }),
+        SlowRequest::Display => slow(SlowKind::Display, &|| {
+            send(SdkCommand::DisplayControl {
+                origin: runtime_collab::settings::DisplayOrigin::LocalHost,
+                command: Vec::new(),
+                reply: mpsc::sync_channel(1).0,
+            });
+        }),
+        SlowRequest::ServiceSession => slow(SlowKind::ServiceSession, &|| {
+            send(SdkCommand::BrowserServiceSession {
+                route: primary.clone(),
+                command: runtime_collab::BrowserServiceSessionCommand::List {},
+                wake: None,
+                reply: mpsc::sync_channel(1).0,
+            });
+        }),
+        SlowRequest::RemoteAction => slow(SlowKind::RemoteAction, &|| {
+            send(SdkCommand::Primary(CollabRequest::RemoteAction {
+                message: tilo_actions::remote::RemoteActionMessage::Update {
+                    invocation: tilo_actions::InvocationId(Uuid::new_v4()),
+                    state: None,
+                    correlation: None,
+                },
+                press: None,
+            }));
+        }),
+        SlowRequest::Barrier => {
+            let (entered, written) = captures.lock().unwrap().hold_document();
+            send(SdkCommand::Primary(CollabRequest::document_incremental(
+                change("slow"),
+            )));
+            send(SdkCommand::PublicationBarrier(Arc::new(
+                BarrierReplies::new(mpsc::sync_channel(1).0),
+            )));
+            tilo_test_env::recv("the slow document's write", &entered);
+            Box::new(move || {
+                written
+                    .send(Ok(()))
+                    .expect("the store waits for the test's word");
+            })
+        }
+        SlowRequest::KeyGroup | SlowRequest::Announcement => {
+            let (release, open) = tokio::sync::oneshot::channel();
+            captures.lock().unwrap().join_holds.push_back(open);
+            let record = RouteSpec::document(SLOW_APP, workspace, "record-1");
+            if matches!(request, SlowRequest::KeyGroup) {
+                let group = key_group::KeyGroup::create(
+                    collab_types::WorkspaceId::new(),
+                    key_group::MemberKey::generate("device").unwrap(),
+                )
+                .unwrap();
+                send(SdkCommand::InstallEncryption {
+                    spec: record.clone(),
+                    group: Box::new(group),
+                    reply: mpsc::sync_channel(1).0,
+                });
+            } else {
+                send(SdkCommand::Hello(PrimaryHello {
+                    route: record.clone(),
+                    resource_type: None,
+                    handle: None,
+                }));
+            }
+            let key = record.channel_id();
+            eventually("the slow route's join to reach the workspace", || {
+                captures.lock().unwrap().joined.contains(&key)
+            });
+            Box::new(move || {
+                release
+                    .send(())
+                    .expect("the join waits for the test's word")
+            })
+        }
+    };
+    let command = serde_json::to_vec(&collab_types::store::wire::Command::RecordChanges {
+        record: None,
+        after: Vec::new(),
+        from: 0,
+    })
+    .unwrap();
+    assert!(manager.send(CollabRequest::ResourceCommand {
+        request_id: 1,
+        command,
+    }));
+    let deadline = crate::time::now() + Duration::from_millis(1500);
+    while !manager.poll().iter().any(|event| {
+        matches!(
+            event,
+            CollabEvent::ResourceCommandResult { request_id: 1, .. }
+        )
+    }) {
+        assert!(
+            crate::time::now() < deadline,
+            "{request:?}: the store answers while the workspace is slow over the request"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    release();
+    // The shovel ends once nothing can send it another command.
+    drop(outbound);
     drop(manager);
     thread.join().unwrap();
 }

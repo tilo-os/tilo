@@ -50,7 +50,7 @@ use key_schedule::{KeyRound, KeySchedule, KeySignal};
 #[cfg(test)]
 use route_join::ROUTE_JOIN_WAIT;
 use route_join::{
-    JoinInputs, JoinedRoute, join_route, refuse_unjoined, start_route_join, waits_on_route,
+    JoinEnds, JoinInputs, JoinedRoute, refuse_unjoined, start_route_join, waits_on_route,
 };
 #[path = "native_initial.rs"]
 pub mod native_initial;
@@ -3085,30 +3085,34 @@ async fn drive_shovel(
     let mut unrouted_directory: Option<mpsc::SyncSender<ActionDirectoryRequest>> = None;
     // The routes joining beside this loop ([`start_route_join`]), each with
     // the commands that wait for it, in the order they came: one route's
-    // join never holds up the rest of the app's connection.
+    // join never keeps the rest of the app's connection waiting.
     let mut joining = std::collections::HashMap::<String, Vec<(u64, QueuedSdkCommand)>>::new();
-    // A `Hello` naming a route that is already joining, with the owner's
-    // wait for the primary route that follows it: the route joins once, so
-    // the announcement waits for that join instead of starting another.
-    let mut held_primary: Vec<(u64, PrimaryHello)> = Vec::new();
-    let mut held_primary_ready: Vec<(u64, QueuedSdkCommand)> = Vec::new();
-    // The surface changes and invocation updates being sent, in the order each came: a store
-    // answer waits on neither, so a workspace slow over one costs it and never the commands
-    // queued behind it ([`Chains`]). The last of each is waited for when the loop ends, as it
-    // was made there before.
+    // When each of those joins began, as the arrival of the last command
+    // before it: an announcement that came later asked for a join of its own.
+    let mut join_began = std::collections::HashMap::<String, u64>::new();
+    // Each `Hello` whose route is joining, and the commands for the app's own
+    // route that came after one ([`for_own_route`]): they are the announced
+    // route's, so they wait for its join and go out, in the order they came,
+    // once it ends. Every other command goes on meanwhile.
+    let mut announcing: Vec<(u64, PrimaryHello)> = Vec::new();
+    let mut after_announcing: Vec<(u64, QueuedSdkCommand)> = Vec::new();
+    // What waits for the workspace runs on lanes beside this loop, each in the
+    // order it came ([`Chains`]): the loop itself awaits no round trip, so it
+    // always takes the next command and the connection's events. The last of
+    // each lane is waited for when the loop ends.
     let mut chains = Chains::default();
     let (joined_tx, mut joined_rx) = tokio_mpsc::unbounded_channel::<JoinedRoute>();
     // Commands whose route answered, and barriers whose joins ended, taken
     // before anything newer, in the order they first came: each already had
-    // its place decided, and is not held again.
+    // its place decided, and is not made to wait again.
     let mut replay = std::collections::VecDeque::<(u64, QueuedSdkCommand)>::new();
-    // The order commands came in, so what a join held back goes out in it.
+    // The order commands came in, so what a join kept back goes out in it.
     let mut arrivals: u64 = 0;
-    // Publication barriers behind joins that were running when they came,
-    // with the routes each still waits for: a barrier answers for everything
-    // queued before it, a route's join and the writes waiting for it
-    // included, and for nothing queued after it.
-    let mut held_barriers = std::collections::VecDeque::<(
+    // Barriers behind joins that were running when they came, with the routes
+    // each still waits for: a barrier answers for everything queued before it,
+    // a route's join and the writes waiting for it included, and for nothing
+    // queued after it.
+    let mut waiting_barriers = std::collections::VecDeque::<(
         std::collections::HashSet<String>,
         u64,
         QueuedSdkCommand,
@@ -3121,21 +3125,6 @@ async fn drive_shovel(
                 client: client.clone(),
                 member_kind,
                 inbound_tx: inbound_tx.clone(),
-            }
-        };
-    }
-
-    // How a route of this connection joins: the identity it joins as, as of
-    // the last `Hello`.
-    macro_rules! join_context {
-        ($first_read:expr) => {
-            SdkJoinContext {
-                asks_channel_keys,
-                key_signals: &key_signals,
-                client: &client,
-                member_kind,
-                inbound_tx: &inbound_tx,
-                first_read: $first_read,
             }
         };
     }
@@ -3153,14 +3142,18 @@ async fn drive_shovel(
             }),
             Some((spec, joined)) = joined_rx.recv() => {
                 let key = spec.channel_id();
-                let joined_ok = joined.is_ok();
                 let mut waiting = joining.remove(&key).unwrap_or_default();
+                let began = join_began.remove(&key).unwrap_or(u64::MAX);
+                let mut released = Vec::new();
+                // The first announcement that came after this join began,
+                // when the join failed: that route joins again for it.
+                let mut rejoined = None;
                 match joined {
                     Ok(route) => {
                         routes.entry(key.clone()).or_insert(route);
                         note_route_join(&inbound_tx.state, &spec, Ok(()));
-                        // The owner holding changes for the route hears it
-                        // opened.
+                        // The owner waiting for changes for the route hears
+                        // it opened.
                         inbound_tx.state.notify_events();
                         if asks_channel_keys
                             && routes.get(&key).is_some_and(|route| {
@@ -3176,7 +3169,18 @@ async fn drive_shovel(
                             // own arm, and this round follows it. What waited for
                             // the join, and every other route's command — a store
                             // command's answer among them — goes on meanwhile.
-                            let _ = key_signals.send(KeySignal::Changed(key.clone()));
+                            if key_signals.send(KeySignal::Changed(key.clone())).is_err() {
+                                tracing::error!("collab: the shovel's own key signals closed");
+                            }
+                        }
+                        released.append(&mut waiting);
+                        // The route the announcement asked for is joined: it
+                        // becomes the primary route, and what came after the
+                        // announcement follows it, in the order they came.
+                        let owed = take_announcements(&mut announcing, &key, &inbound_tx.state);
+                        if !owed.is_empty() {
+                            released.extend(owed);
+                            released.append(&mut after_announcing);
                         }
                     }
                     Err(reason) => {
@@ -3193,55 +3197,69 @@ async fn drive_shovel(
                             route: spec,
                             state: crate::KeyAccessState::Unavailable,
                         });
-                        for (_, waited) in std::mem::take(&mut waiting) {
+                        for (_, waited) in waiting {
                             refuse_unjoined(waited.command, &reason, &inbound_tx.state, &key);
                         }
-                        // A switch to this route hears why it is not the
-                        // primary route, as it would from a join of its own.
-                        let before = held_primary.len();
-                        held_primary.retain(|(_, hello)| hello.route.channel_id() != key);
-                        if held_primary.len() != before {
+                        // An announcement of this route made before the join
+                        // began hears why it is not the primary route, and
+                        // what came after it goes out against no route, as it
+                        // would after the join's own failure. One made after
+                        // it began asked for a join of its own, which starts
+                        // now: the route may be ready by then.
+                        let before = announcing.len();
+                        announcing.retain(|(arrival, hello)| {
+                            hello.route.channel_id() != key || *arrival > began
+                        });
+                        let again = announcing
+                            .iter()
+                            .filter(|(_, hello)| hello.route.channel_id() == key)
+                            .min_by_key(|(arrival, _)| *arrival);
+                        rejoined = again.map(|(arrival, _)| *arrival);
+                        if let Some((_, hello)) = again {
+                            joining.insert(key.clone(), Vec::new());
+                            join_began.insert(key.clone(), arrivals);
+                            start_route_join(
+                                join_inputs!(),
+                                hello.route.clone(),
+                                hello.resource_type.clone().unwrap_or_default(),
+                                JoinEnds::Announced,
+                                joined_tx.clone(),
+                            );
+                        }
+                        if announcing.len() != before {
                             primary = None;
                             primary_result = Err(reason);
                             inbound_tx.state.notify_events();
-                            for (_, owed) in std::mem::take(&mut held_primary_ready) {
-                                if let SdkCommand::PrimaryReady(reply) = owed.command {
-                                    let _ = reply.send(primary_result.clone());
-                                }
-                            }
+                            let after = std::mem::take(&mut after_announcing);
+                            let (now, later): (Vec<_>, Vec<_>) = after
+                                .into_iter()
+                                .partition(|(arrival, _)| rejoined.is_none_or(|first| *arrival < first));
+                            released.extend(now);
+                            after_announcing = later;
                         }
                     }
                 }
-                for (waits_for, _, _) in &mut held_barriers {
-                    waits_for.remove(&key);
+                // A barrier after an announcement that joins the route again
+                // waits for that join too.
+                for (waits_for, arrival, _) in &mut waiting_barriers {
+                    if rejoined.is_none_or(|first| *arrival < first) {
+                        waits_for.remove(&key);
+                    }
                 }
                 // The writes that waited for the route and the barriers whose
                 // joins all ended go out in the order they came: a barrier
                 // answers for what came before it, and not for a write that
                 // came after it and waited for the same join.
-                let mut released = waiting;
-                while held_barriers
+                while waiting_barriers
                     .front()
                     .is_some_and(|(waits_for, _, _)| waits_for.is_empty())
                 {
-                    if let Some((_, arrival, barrier)) = held_barriers.pop_front() {
+                    if let Some((_, arrival, barrier)) = waiting_barriers.pop_front() {
                         released.push((arrival, barrier));
                     }
                 }
                 released.sort_by_key(|(arrival, _)| *arrival);
                 replay.extend(released);
-                if joined_ok {
-                    // The route the switch asked for is joined: it becomes
-                    // the primary route, and the owner's wait is answered
-                    // with it, in the order they came.
-                    let mut owed =
-                        take_held_announcements(&mut held_primary, &key, &inbound_tx.state);
-                    if !owed.is_empty() {
-                        owed.append(&mut std::mem::take(&mut held_primary_ready));
-                        owed.sort_by_key(|(arrival, _)| *arrival);
-                        replay.extend(owed);
-                    }
-                }
                 continue;
             }
             // The broker hung up: every call on this connection now fails,
@@ -3311,15 +3329,22 @@ async fn drive_shovel(
             stranded_break(&inbound_tx.state);
             break;
         }
-        // A command for a route that has not joined waits for its join,
-        // which a write starts; the rest of the connection goes on.
-        if let Some((spec, starts)) = waits_on_route(&command).filter(|_| !decided) {
+        // A command for a route that has not joined waits for its join, which
+        // it starts; the rest of the connection goes on.
+        if let Some(spec) = waits_on_route(&command).filter(|_| !decided) {
             let key = spec.channel_id();
-            if !routes.contains_key(&key) && (starts || joining.contains_key(&key)) {
+            if !routes.contains_key(&key) {
                 joining
-                    .entry(key)
+                    .entry(key.clone())
                     .or_insert_with(|| {
-                        start_route_join(join_inputs!(), spec, String::new(), joined_tx.clone());
+                        join_began.insert(key, arrival);
+                        start_route_join(
+                            join_inputs!(),
+                            spec,
+                            String::new(),
+                            JoinEnds::WithFirstRead,
+                            joined_tx.clone(),
+                        );
                         Vec::new()
                     })
                     .push((
@@ -3332,11 +3357,42 @@ async fn drive_shovel(
                 continue;
             }
         }
+        // A command for the app's own route that came after an announcement
+        // still joining is the announced route's: it waits for that join. A
+        // store command is the workspace's store's, which any of the
+        // workspace's routes answers: it goes on the current route when the
+        // announcement keeps to that workspace.
+        let announced = |hello: &(u64, PrimaryHello)| hello.0 < arrival;
+        if for_own_route(&command) && announcing.iter().any(announced) {
+            let current = primary
+                .as_ref()
+                .and_then(|key| routes.get(key))
+                .map(|route| route.spec.cluster_id);
+            let store_goes_on = matches!(
+                command,
+                SdkCommand::Primary(CollabRequest::ResourceCommand { .. })
+            ) && current.is_some_and(|workspace| {
+                announcing
+                    .iter()
+                    .filter(|hello| announced(hello))
+                    .all(|(_, hello)| hello.route.cluster_id == workspace)
+            });
+            if !store_goes_on {
+                after_announcing.push((
+                    arrival,
+                    QueuedSdkCommand {
+                        command,
+                        _reservation,
+                    },
+                ));
+                continue;
+            }
+        }
         if !decided
             && matches!(command, SdkCommand::PublicationBarrier(_))
-            && (!joining.is_empty() || !held_barriers.is_empty())
+            && (!joining.is_empty() || !waiting_barriers.is_empty())
         {
-            held_barriers.push_back((
+            waiting_barriers.push_back((
                 joining.keys().cloned().collect(),
                 arrival,
                 QueuedSdkCommand {
@@ -3346,67 +3402,42 @@ async fn drive_shovel(
             ));
             continue;
         }
-        if orders_after_documents(&command) {
-            queue.drained().await;
-            // A document that did not reach the broker ended the bridge:
-            // nothing queued after it goes out, an invocation's outcome
-            // least of all.
-            if !inbound_tx.state.is_healthy() {
-                break;
-            }
-        }
-        let routes_before = routes.len();
         let document = command.document_len().is_some();
         let mut published = true;
         match command {
             SdkCommand::Hello(hello) => {
-                // A route already joining beside this loop (the record this
-                // window prepared) joins once: a second join of the same
-                // route replaces the first read the last one staged,
-                // and leaves the owner with a route it cannot publish on.
-                // So this announcement joins nothing and takes the route as
-                // the primary one when that join ends.
-                if !routes.contains_key(&hello.route.channel_id())
-                    && joining.contains_key(&hello.route.channel_id())
-                {
-                    held_primary.push((arrival, hello));
+                let key = hello.route.channel_id();
+                if !decided {
+                    tilo_startup_metrics::startup_mark("collab-hello");
+                }
+                if !routes.contains_key(&key) {
+                    // The route joins beside this loop, once however many
+                    // announce it (a second join of the same route would
+                    // replace the first read the last one staged, and leave
+                    // the owner with a route it cannot publish on). This
+                    // announcement takes it as the primary route when that
+                    // join ends.
+                    if let std::collections::hash_map::Entry::Vacant(entry) =
+                        joining.entry(key.clone())
+                    {
+                        entry.insert(Vec::new());
+                        join_began.insert(key, arrival);
+                        start_route_join(
+                            join_inputs!(),
+                            hello.route.clone(),
+                            hello.resource_type.clone().unwrap_or_default(),
+                            JoinEnds::Announced,
+                            joined_tx.clone(),
+                        );
+                    }
+                    announcing.push((arrival, hello));
                     continue;
                 }
-                let PrimaryHello {
-                    route: spec,
-                    resource_type,
-                    handle: _,
-                } = hello;
-                let key = spec.channel_id();
-                tilo_startup_metrics::startup_mark("collab-hello");
-                // The join ends when the broker answers it or it fails, with
-                // the broker's reason; a broker that goes away fails it. No
-                // clock guesses that an answer is not coming: under load
-                // the broker's join, and the workspace's host behind it, take
-                // what they take. While it is pending the broker says what
-                // holds it up, which the owner shows.
-                let joined = {
-                    let context = join_context!(record_sync::FirstRead::Followed);
-                    let join = ensure_sdk_route(
-                        &context,
-                        &mut routes,
-                        &spec,
-                        resource_type.as_deref().unwrap_or(""),
-                    );
-                    tokio::pin!(join);
-                    tokio::select! {
-                        biased;
-                        joined = &mut join => joined,
-                        () = report_join_hold(&client, &key, &inbound_tx.state) => join.await,
-                    }
-                };
-                inbound_tx.state.set_join_hold(None);
-                primary_result = joined.map(|()| spec);
-                primary = primary_result.is_ok().then_some(key);
+                primary_result = Ok(hello.route);
                 hello_joined = Some(crate::time::now());
                 // The startup file splits the owner's wait for `PrimaryReady`.
                 tilo_startup_metrics::startup_mark("collab-route-joined");
-                if let Some(route) = primary.as_ref().and_then(|key| routes.get(key)) {
+                if let Some(route) = routes.get(&key) {
                     settings_link = link_settings(&route.channel, &inbound_tx);
                     // Writes made before the route joined go out on the
                     // link's own task: the route is ready without waiting
@@ -3416,17 +3447,31 @@ async fn drive_shovel(
                     }
                     tilo_startup_metrics::startup_mark("collab-settings-linked");
                     live_activity_link = link_live_activity(&route.channel, &inbound_tx);
-                    if let Some(link) = live_activity_link.as_ref() {
-                        // What the app is doing is the shell's to show, not the route's to wait
-                        // for: its write goes now, and the route is ready without the store's
-                        // answer.
-                        link.flush_in_background(true);
+                    // What the app is doing is the shell's to show, not the
+                    // route's to wait for: its write goes now, and the route
+                    // is ready without the store's answer.
+                    if let Some(show) = live_activity_link
+                        .as_ref()
+                        .and_then(|link| link.show_unsent(true))
+                    {
+                        chains.carry(
+                            Lane::Activity,
+                            std::future::ready(()),
+                            &inbound_tx.state,
+                            show,
+                        );
                     }
                     tilo_startup_metrics::startup_mark("collab-activity-linked");
                     if let Some(requests) = unrouted_directory.take() {
-                        publish_directory(route, requests, &inbound_tx).await;
+                        chains.carry(
+                            Lane::Directory,
+                            queue.documents_before(),
+                            &inbound_tx.state,
+                            publish_directory(route.channel.clone(), requests, inbound_tx.clone()),
+                        );
                     }
                 }
+                primary = Some(key);
             }
             SdkCommand::Primary(request) => {
                 if let Some(route) = primary.as_ref().and_then(|key| routes.get_mut(key)) {
@@ -3461,23 +3506,25 @@ async fn drive_shovel(
                 if routes.contains_key(&key) {
                     note_route_join(&inbound_tx.state, &spec, Ok(()));
                     inbound_tx.state.notify_events();
-                } else if let std::collections::hash_map::Entry::Vacant(entry) = joining.entry(key)
+                } else if let std::collections::hash_map::Entry::Vacant(entry) =
+                    joining.entry(key.clone())
                 {
                     entry.insert(Vec::new());
+                    join_began.insert(key, arrival);
                     start_route_join(
                         join_inputs!(),
                         spec,
                         resource_type.unwrap_or_default(),
+                        JoinEnds::WithFirstRead,
                         joined_tx.clone(),
                     );
                 }
             }
             SdkCommand::ToRoute(spec, request) => {
+                // A command for a route not joined waited for its join above,
+                // and one whose join failed was answered there.
                 let key = spec.channel_id();
-                let context = join_context!(record_sync::FirstRead::Awaited);
-                let joined = ensure_sdk_route(&context, &mut routes, &spec, "").await;
-                let joined = note_route_join(&inbound_tx.state, &spec, joined);
-                if joined && let Some(route) = routes.get_mut(&key) {
+                if let Some(route) = routes.get_mut(&key) {
                     published = dispatch_sdk_request(
                         route,
                         request,
@@ -3500,49 +3547,74 @@ async fn drive_shovel(
                 }
             }
             SdkCommand::PrimaryReady(reply) => {
-                if !held_primary.is_empty() {
-                    // The route the owner switched to is still joining: its
-                    // answer is owed once that join ends and the announcement
-                    // replayed here has made it the primary route.
-                    held_primary_ready.push((
-                        arrival,
-                        QueuedSdkCommand {
-                            command: SdkCommand::PrimaryReady(reply),
-                            _reservation: inbound_tx.state.command_bytes.empty_reservation(),
-                        },
-                    ));
-                    continue;
-                }
-                let _ = reply.send(primary_result.clone());
-                tilo_startup_metrics::startup_mark("collab-primary-answered");
-                join_stage(spawned, connected, hello_joined);
-                // A manager still connecting settles on this answer.
-                inbound_tx.state.notify_events();
+                // Answered once the documents asked before it are made.
+                let result = primary_result.clone();
+                let state = inbound_tx.state.clone();
+                queue.then(move || {
+                    if reply.send(result).is_err() {
+                        tracing::debug!("collab: the owner stopped waiting for its route");
+                    }
+                    tilo_startup_metrics::startup_mark("collab-primary-answered");
+                    join_stage(spawned, connected, hello_joined);
+                    // A manager still connecting settles on this answer.
+                    state.notify_events();
+                });
             }
             SdkCommand::PublicationBarrier(replies) => {
-                // A superseded receipt may have no receiver. Its prefix still ran.
-                // A latched, specific publication failure (a refused signature
-                // or commit) outranks the generic "did not reach" marker.
-                let unpublished = queue.unpublished.take();
-                replies.answer(&inbound_tx.state.publication_result().and_then(|()| {
-                    unpublished.map_or(Ok(()), |reason| {
-                        Err(DocumentPublicationError::Failed(reason))
-                    })
-                }));
-                // An owner waiting on the receipt hears it now, not at its next input.
-                inbound_tx.state.notify_events();
+                // Answered once the documents asked before it are made, with
+                // the first of them that did not reach the broker, and once
+                // the work carried on every lane before it is done: an owner
+                // that waited on a barrier finds all it asked before it
+                // carried out. A superseded receipt may have no receiver; its
+                // prefix still ran. A latched, specific failure (a refused
+                // signature or commit) outranks the generic "did not reach"
+                // marker.
+                let (taken, unpublished) = tokio::sync::oneshot::channel();
+                let failed = queue.unpublished.clone();
+                queue.then(move || {
+                    if taken.send(failed.take()).is_err() {
+                        tracing::debug!("collab: a barrier ended before its documents");
+                    }
+                });
+                let lanes = chains.reached(&inbound_tx.state);
+                let state = inbound_tx.state.clone();
+                chains.carry(
+                    Lane::Barriers,
+                    std::future::ready(()),
+                    &inbound_tx.state,
+                    async move {
+                        // A queue that stopped before the barrier's place made
+                        // none of the documents still in it.
+                        let unpublished = unpublished.await.unwrap_or_else(|_| {
+                            Some("the documents before this barrier were never made".to_owned())
+                        });
+                        lanes.await;
+                        replies.answer(&state.publication_result().and_then(|()| {
+                            unpublished.map_or(Ok(()), |reason| {
+                                Err(DocumentPublicationError::Failed(reason))
+                            })
+                        }));
+                        // An owner waiting on the receipt hears it now, not at its next input.
+                        state.notify_events();
+                    },
+                );
             }
             SdkCommand::InstallEncryption { spec, group, reply } => {
-                // Boxed: joining is a large future, which would otherwise grow the whole
-                // command loop's.
-                let result = Box::pin(install_sdk_encryption(
-                    join_context!(record_sync::FirstRead::Awaited),
-                    &mut routes,
-                    spec,
-                    *group,
-                ))
-                .await;
-                let _ = reply.send(result);
+                // A command for a route not joined waited for its join above.
+                // The group is installed in its place among the documents:
+                // those asked before it are sealed as they were asked, and
+                // those asked after it under the new group.
+                let keys = routes
+                    .get(&spec.channel_id())
+                    .map(|route| (route.spec.clone(), route.encryption.clone()));
+                queue.then(move || {
+                    let result = keys
+                        .ok_or_else(|| "joined MLS route disappeared".to_owned())
+                        .and_then(|(spec, keys)| install_route_encryption(&spec, &keys, *group));
+                    if reply.send(result).is_err() {
+                        tracing::debug!("collab: the owner stopped waiting for a key group");
+                    }
+                });
             }
             SdkCommand::PublishActionDirectory { requests, .. } => {
                 // The directory rides the primary route. One published before
@@ -3551,7 +3623,12 @@ async fn drive_shovel(
                 // counts it as published and never sends it again.
                 match primary.as_ref().and_then(|key| routes.get(key)) {
                     Some(route) => {
-                        publish_directory(route, requests, &inbound_tx).await;
+                        chains.carry(
+                            Lane::Directory,
+                            queue.documents_before(),
+                            &inbound_tx.state,
+                            publish_directory(route.channel.clone(), requests, inbound_tx.clone()),
+                        );
                     }
                     None => {
                         unrouted_directory = Some(requests);
@@ -3565,12 +3642,12 @@ async fn drive_shovel(
                 reply,
             } => {
                 // The app announced its route in a `Hello` queued before it
-                // asked, so the loop has joined it by now however long the
-                // join took. The route the connection serves is the app's
-                // current primary route (its record's), which a bound
-                // component may have moved since the request was made. A
-                // route that did not join answers as unavailable rather than
-                // leaving the window's receipt open.
+                // asked, so this waited for that join however long it took.
+                // The route the connection serves is the app's current
+                // primary route (its record's), which a bound component may
+                // have moved since the request was made. A route that did not
+                // join answers as unavailable rather than leaving the
+                // window's receipt open.
                 let fallback = primary
                     .as_ref()
                     .and_then(|key| routes.get(key))
@@ -3579,56 +3656,78 @@ async fn drive_shovel(
                     })
                     .map(|route| route.spec.channel_id());
                 let key = fallback.unwrap_or_else(|| spec.channel_id());
-                let joined = routes.get_mut(&key).filter(|route| {
-                    route.spec == spec
-                        || (route.spec.app_id == spec.app_id
-                            && route.spec.cluster_id == spec.cluster_id)
-                });
-                let result = if let Some(route) = joined {
-                    tokio::time::timeout(
-                        Duration::from_secs(10),
-                        route.channel.browser_service_session_command(&command),
-                    )
-                    .await
-                    .map_err(|_| {
-                        tracing::warn!(
-                            app = %spec.app_id,
-                            "the session did not answer a service-session request in time"
-                        );
-                        if command.account_secret() {
-                            ACCOUNT_SECRET_UNANSWERED.to_owned()
+                let channel = routes
+                    .get(&key)
+                    .filter(|route| {
+                        route.spec == spec
+                            || (route.spec.app_id == spec.app_id
+                                && route.spec.cluster_id == spec.cluster_id)
+                    })
+                    .map(|route| route.channel.clone());
+                chains.carry(
+                    Lane::ServiceSession,
+                    queue.documents_before(),
+                    &inbound_tx.state,
+                    async move {
+                        let result = if let Some(channel) = channel {
+                            tokio::time::timeout(
+                                Duration::from_secs(10),
+                                channel.browser_service_session_command(&command),
+                            )
+                            .await
+                            .map_err(|_| {
+                                tracing::warn!(
+                                    app = %spec.app_id,
+                                    "the session did not answer a service-session request in time"
+                                );
+                                if command.account_secret() {
+                                    ACCOUNT_SECRET_UNANSWERED.to_owned()
+                                } else {
+                                    "This account could not be opened".to_owned()
+                                }
+                            })
+                            .and_then(|result| {
+                                result.map_err(|error| service_session_refusal(&command, error))
+                            })
                         } else {
-                            "This account could not be opened".to_owned()
+                            Err("This account could not be opened".to_owned())
+                        };
+                        if reply.try_send(result).is_err() {
+                            tracing::debug!("collab: a window stopped waiting for its session");
                         }
-                    })
-                    .and_then(|result| {
-                        result.map_err(|error| service_session_refusal(&command, error))
-                    })
-                } else {
-                    Err("This account could not be opened".to_owned())
-                };
-                let _ = reply.try_send(result);
-                if let Some(wake) = wake {
-                    wake.wake();
-                }
+                        if let Some(wake) = wake {
+                            wake.wake();
+                        }
+                    },
+                );
             }
             SdkCommand::DisplayControl {
                 command,
                 origin,
                 reply,
             } => {
-                let result = if let Some(link) = settings_link.as_ref() {
-                    tokio::time::timeout(
-                        Duration::from_secs(3),
-                        link.handle.display_control(&command, origin),
-                    )
-                    .await
-                    .map_err(|_| "The display service timed out.".to_string())
-                    .and_then(|result| result.map_err(|error| error.to_string()))
-                } else {
-                    Err("The admitted settings channel is unavailable.".into())
-                };
-                let _ = reply.send(result);
+                let handle = settings_link.as_ref().map(|link| link.handle.clone());
+                chains.carry(
+                    Lane::Display,
+                    queue.documents_before(),
+                    &inbound_tx.state,
+                    async move {
+                        let result = if let Some(handle) = handle {
+                            tokio::time::timeout(
+                                Duration::from_secs(3),
+                                handle.display_control(&command, origin),
+                            )
+                            .await
+                            .map_err(|_| "The display service timed out.".to_string())
+                            .and_then(|result| result.map_err(|error| error.to_string()))
+                        } else {
+                            Err("The admitted settings channel is unavailable.".into())
+                        };
+                        if reply.send(result).is_err() {
+                            tracing::debug!("collab: a display request stopped waiting");
+                        }
+                    },
+                );
             }
             SdkCommand::Resources {
                 route,
@@ -3662,7 +3761,13 @@ async fn drive_shovel(
                 }
             }
             SdkCommand::Published(command) => {
-                published_command(&client, command).await;
+                let client = client.clone();
+                chains.carry(
+                    Lane::Published,
+                    queue.documents_before(),
+                    &inbound_tx.state,
+                    async move { published_command(&client, command).await },
+                );
             }
             SdkCommand::FlushSettings => {
                 if let Some(link) = settings_link.as_ref() {
@@ -3670,8 +3775,16 @@ async fn drive_shovel(
                 }
             }
             SdkCommand::FlushLiveActivity => {
-                if let Some(link) = live_activity_link.as_ref() {
-                    link.flush(false).await;
+                if let Some(show) = live_activity_link
+                    .as_ref()
+                    .and_then(|link| link.show_unsent(false))
+                {
+                    chains.carry(
+                        Lane::Activity,
+                        queue.documents_before(),
+                        &inbound_tx.state,
+                        show,
+                    );
                 }
             }
             SdkCommand::ResumeInvocations => {
@@ -3695,69 +3808,56 @@ async fn drive_shovel(
             }
         }
         if document && !published {
-            queue
-                .unpublished
-                .borrow_mut()
-                .get_or_insert_with(|| "a document mutation did not reach the broker".into());
-        }
-        if asks_channel_keys && routes.len() > routes_before {
-            // A route joined just now learns its keys (or that it waits)
-            // rather than at the next round, so the content it stores is
-            // sealed under them. The routes keep receiving meanwhile.
-            if let Some(fetch) = key_fetch.take() {
-                apply_fetched_keys(&routes, fetch.await, &inbound_tx);
-            }
-            let round = key_schedule.join_round();
-            let mut signing = signer.lock().await;
-            if let Some(fetch) =
-                Box::pin(refresh_keys(&routes, &mut signing, &inbound_tx, &round)).await
-            {
-                apply_fetched_keys(&routes, fetch.await, &inbound_tx);
-            }
+            queue.unpublished();
         }
     }
-    // The last surface change and invocation update are sent before the connection ends, as
-    // they were made here before: what the workspace runs the app with is the surface it
-    // offered last.
+    // The last work of each lane goes out before the connection ends, as it
+    // was made here before: what the workspace runs the app with is the last
+    // it was offered.
     chains.settle().await;
     queue.close().await;
 }
 
-#[allow(
-    clippy::future_not_send,
-    reason = "driven only on the shovel thread's LocalSet, whose route state is not Send"
-)]
-async fn install_sdk_encryption(
-    context: SdkJoinContext<'_>,
-    routes: &mut std::collections::HashMap<String, SdkRoute>,
-    spec: RouteSpec,
+/// Whether `command` is for the app's own route, which a `Hello` changes:
+/// one that came after an announcement still joining waits for that join.
+fn for_own_route(command: &SdkCommand) -> bool {
+    matches!(
+        command,
+        SdkCommand::Primary(_)
+            | SdkCommand::PrimaryReady(_)
+            | SdkCommand::PublishActionDirectory { .. }
+            | SdkCommand::BrowserServiceSession { .. }
+            | SdkCommand::DisplayControl { .. }
+            | SdkCommand::FlushSettings
+            | SdkCommand::FlushLiveActivity
+    )
+}
+
+/// Install `group` as the keys of `spec`'s route, whose content is then sealed under it.
+fn install_route_encryption(
+    spec: &RouteSpec,
+    keys: &SharedRouteKeys,
     group: key_group::KeyGroup,
 ) -> Result<(), String> {
-    let key = spec.channel_id();
-    ensure_sdk_route(&context, routes, &spec, "").await?;
-    let route = routes
-        .get_mut(&key)
-        .ok_or_else(|| "joined MLS route disappeared".to_string())?;
-    let mut keys = route
-        .encryption
+    let mut keys = keys
         .lock()
         .map_err(|_| "MLS endpoint state is unavailable after a poisoned lock".to_string())?;
     keys.install_group(group);
-    key_fetch::hold_content_secret(&route.spec, &keys);
+    key_fetch::hold_content_secret(spec, &keys);
     Ok(())
 }
 
-/// The announcements of `key`'s route held while it was joining, as commands
-/// to replay once it has joined (or to refuse, when it did not), in the order
-/// they came. Announcements of other routes stay held.
-fn take_held_announcements(
-    held: &mut Vec<(u64, PrimaryHello)>,
+/// The announcements of `key`'s route made while it was joining, as commands
+/// to replay once it has joined, in the order they came. Announcements of
+/// other routes go on waiting.
+fn take_announcements(
+    announcing: &mut Vec<(u64, PrimaryHello)>,
     key: &str,
     state: &BridgeState,
 ) -> Vec<(u64, QueuedSdkCommand)> {
     let mut released = Vec::new();
-    let mut still_held = Vec::new();
-    for (arrival, hello) in std::mem::take(held) {
+    let mut still_joining = Vec::new();
+    for (arrival, hello) in std::mem::take(announcing) {
         if hello.route.channel_id() == key {
             released.push((
                 arrival,
@@ -3767,10 +3867,10 @@ fn take_held_announcements(
                 },
             ));
         } else {
-            still_held.push((arrival, hello));
+            still_joining.push((arrival, hello));
         }
     }
-    *held = still_held;
+    *announcing = still_joining;
     released
 }
 
@@ -3847,22 +3947,23 @@ impl SdkRoute {
     }
 }
 
-/// The connection's document publications, made one after another in the
-/// order they were asked, beside its other traffic: a document's round trip
-/// holds up the next document, never a report, a presence word or a search
-/// index delta. Everything else still goes out after the documents asked
-/// before it ([`orders_after_documents`]): an invocation's outcome never
-/// reaches the host ahead of its change. A store command is the store's,
-/// decided against the workspace's records and not a document: it goes out at
-/// once, so a document held for the app to take in its route's read never
-/// holds the command the app waits on.
+/// The connection's documents, made one after another in the order they were asked, beside its
+/// other traffic. Everything else goes out after the documents asked before it, so an
+/// invocation's outcome never reaches the host ahead of its change: what takes no round trip runs
+/// on the queue itself, in its place ([`Self::then`]), and what does waits for its place on a
+/// lane beside the loop ([`Chains`], [`Self::documents_before`]). Only what no document's outcome
+/// bears on passes them: a local action report (admission is no document), a search index delta
+/// and a store command. The store decides a command against the workspace's records, never
+/// against a document beside it, and a document may wait for the app to take in its route's
+/// first read: the app's own thread is the one a store command keeps waiting, so a command
+/// waiting for that document would be answered with nothing for as long as the app waits for it.
 struct DocumentQueue {
     jobs: tokio_mpsc::UnboundedSender<QueuedJob>,
     task: tokio::task::JoinHandle<()>,
-    /// Publications asked and not yet made.
+    /// Documents asked and not yet made.
     queued: std::rc::Rc<std::cell::Cell<usize>>,
-    /// The first document publication since the last barrier that did not
-    /// reach the broker, reported to (and cleared by) that barrier.
+    /// The first document since the last barrier that did not reach the broker, reported to (and
+    /// cleared by) that barrier.
     unpublished: std::rc::Rc<std::cell::RefCell<Option<String>>>,
 }
 
@@ -3874,11 +3975,13 @@ enum QueuedJob {
         route: DocumentRoute,
         request: CollabRequest,
         role: RouteRole,
-        /// The queue budget the publication holds until it is made.
+        /// The queue budget the document keeps until it is made.
         _reservation: ByteReservation,
     },
-    /// Answered once every publication asked before it is made.
+    /// Answered once every document asked before it is made.
     Drained(tokio::sync::oneshot::Sender<()>),
+    /// Run once every document asked before it is made, and before any asked after it.
+    Then(Box<dyn FnOnce()>),
 }
 
 #[allow(
@@ -3908,8 +4011,12 @@ impl DocumentQueue {
                         count.set(count.get().saturating_sub(1));
                     }
                     QueuedJob::Drained(done) => {
-                        let _ = done.send(());
+                        // Whoever waited may have ended first: nothing then waits on this.
+                        if done.send(()).is_err() {
+                            tracing::trace!("collab: a wait for the documents ended before them");
+                        }
                     }
+                    QueuedJob::Then(work) => work(),
                 }
             }
         });
@@ -3930,7 +4037,7 @@ impl DocumentQueue {
         reservation: ByteReservation,
     ) {
         self.queued.set(self.queued.get().saturating_add(1));
-        let _ = self.jobs.send(QueuedJob::Publish {
+        self.send(QueuedJob::Publish {
             route: route.clone(),
             request,
             role,
@@ -3938,45 +4045,59 @@ impl DocumentQueue {
         });
     }
 
-    /// Wait until every publication asked so far is made.
-    async fn drained(&self) {
-        let (done, wait) = tokio::sync::oneshot::channel();
-        if self.queued.get() != 0 && self.jobs.send(QueuedJob::Drained(done)).is_ok() {
-            let _ = wait.await;
+    /// Run `work` in its place: after the documents asked before it, and before those asked
+    /// after it.
+    fn then(&self, work: impl FnOnce() + 'static) {
+        self.send(QueuedJob::Then(Box::new(work)));
+    }
+
+    /// Note, in its place, that a document asked now did not reach the broker: the next barrier
+    /// says so, and no barrier before it.
+    fn unpublished(&self) {
+        let unpublished = self.unpublished.clone();
+        self.then(move || {
+            unpublished
+                .borrow_mut()
+                .get_or_insert_with(|| "a document mutation did not reach the broker".into());
+        });
+    }
+
+    /// Ends once every document asked so far is made: what waits for it waits for nothing asked
+    /// later.
+    fn documents_before(&self) -> impl std::future::Future<Output = ()> + 'static {
+        let wait = (self.queued.get() != 0).then(|| {
+            let (done, wait) = tokio::sync::oneshot::channel();
+            self.send(QueuedJob::Drained(done));
+            wait
+        });
+        async move {
+            if let Some(wait) = wait
+                && wait.await.is_err()
+            {
+                // The queue ended with its connection, and nothing left in it is made now.
+                tracing::debug!("collab: the documents ended before they were made");
+            }
+        }
+    }
+
+    /// The queue's task lives as long as the queue unless a document's write panicked: what is
+    /// asked after that is never made, which the next barrier reports.
+    fn send(&self, job: QueuedJob) {
+        if self.jobs.send(job).is_err() {
+            tracing::error!("collab: the document queue stopped");
+            self.unpublished
+                .borrow_mut()
+                .get_or_insert_with(|| "the document queue stopped".into());
         }
     }
 
     /// Make what is queued, then end.
     async fn close(self) {
         drop(self.jobs);
-        let _ = self.task.await;
+        if let Err(error) = self.task.await {
+            tracing::error!(%error, "collab: the document queue stopped before its end");
+        }
     }
-}
-
-/// Whether `command` goes out only after the documents asked before it. Only
-/// what no document's outcome bears on passes them: a local action report
-/// (admission is no publication), a presence word, a search index delta and a
-/// store command. The store decides a command against the workspace's records,
-/// never against a document published beside it, and a document may wait for
-/// the app to take in its route's first read: the app's own thread is the one
-/// a store command holds, so a command waiting for that document would be
-/// answered with nothing for as long as the app waits for it.
-fn orders_after_documents(command: &SdkCommand) -> bool {
-    !matches!(
-        command,
-        SdkCommand::Resources { .. }
-            | SdkCommand::Primary(CollabRequest::ResourceCommand { .. })
-            | SdkCommand::ToRoute(_, CollabRequest::ResourceCommand { .. })
-    ) && !matches!(
-        command,
-        SdkCommand::Primary(request) | SdkCommand::ToRoute(_, request)
-            if matches!(
-                request,
-                CollabRequest::Document { .. }
-                    | CollabRequest::ReportLocalDocumentAction { .. }
-                    | CollabRequest::PublishSearchIndex { .. }
-            )
-    )
 }
 
 /// Make one document publication on `route`, once the route may publish.
@@ -4022,27 +4143,6 @@ async fn publish_document(
     )
     .await
     .is_ok()
-}
-
-// Not `Send`: the route state it holds stays on the shovel thread's
-// `LocalSet` (see `run_shovel`).
-#[allow(
-    clippy::future_not_send,
-    reason = "driven only on the shovel thread's LocalSet, whose route state is not Send"
-)]
-async fn ensure_sdk_route(
-    context: &SdkJoinContext<'_>,
-    routes: &mut std::collections::HashMap<String, SdkRoute>,
-    spec: &RouteSpec,
-    resource_type: &str,
-) -> Result<(), String> {
-    let channel_id = spec.channel_id();
-    if routes.contains_key(&channel_id) {
-        return Ok(());
-    }
-    let route = join_route(context, spec, resource_type).await?;
-    routes.insert(channel_id, route);
-    Ok(())
 }
 
 /// Bridge content arriving for `channel`'s record into
@@ -4557,32 +4657,16 @@ impl Drop for LiveActivityLink {
 }
 
 impl LiveActivityLink {
-    /// Send the app's activity if it changed, or again after a join.
-    #[allow(
-        clippy::future_not_send,
-        reason = "driven only on the shovel thread's LocalSet, whose route state is not Send"
-    )]
-    async fn flush(&self, resend: bool) {
-        let Some(unsent) = super::channel_live_activity::take_unsent(resend) else {
-            return;
-        };
-        if let Err(error) = self.handle.show(unsent.activity.as_ref()).await {
-            tracing::warn!(%error, "live activity: the shell did not take it");
-        }
-    }
-
-    /// Send the app's activity without the route waiting for the shell to take it: what the app
-    /// shows is written now, and the route it joined is ready before the shell's answer.
-    fn flush_in_background(&self, resend: bool) {
-        let Some(unsent) = super::channel_live_activity::take_unsent(resend) else {
-            return;
-        };
+    /// The show of the app's activity, if it changed since it was last sent or `resend` asks
+    /// for it again after a join: taken now, sent on the lane that runs it.
+    fn show_unsent(&self, resend: bool) -> Option<impl std::future::Future<Output = ()> + 'static> {
+        let unsent = super::channel_live_activity::take_unsent(resend)?;
         let handle = self.handle.clone();
-        tokio::task::spawn_local(async move {
+        Some(async move {
             if let Err(error) = handle.show(unsent.activity.as_ref()).await {
                 tracing::warn!(%error, "live activity: the shell did not take it");
             }
-        });
+        })
     }
 }
 
@@ -4701,12 +4785,12 @@ async fn send_settings(
     reason = "driven only on the shovel thread's LocalSet, whose route state is not Send"
 )]
 async fn publish_directory(
-    route: &SdkRoute,
+    channel: runtime_collab::RecordHandle,
     requests: mpsc::SyncSender<ActionDirectoryRequest>,
-    inbound_tx: &InboundBridge,
+    inbound_tx: InboundBridge,
 ) {
     let directory = directory_answerer(requests, inbound_tx.state.owner_wake.clone());
-    if let Err(error) = route.channel.publish_action_directory(directory).await {
+    if let Err(error) = channel.publish_action_directory(directory).await {
         inbound_tx
             .state
             .directory_rpc_failures
@@ -5118,46 +5202,105 @@ fn directory_unavailable() -> runtime_collab::ActionDirectoryResolution {
     runtime_collab::ActionDirectoryResolution::Unavailable
 }
 
-// Not `Send`: the route state it holds stays on the shovel thread's `LocalSet`.
-/// Start `round_trip` in the order it was asked, and answer it beside the
-/// connection's other traffic: polled once here, so its call goes out now,
-/// then left to finish on the shovel's `LocalSet` if it waits.
-#[allow(
-    clippy::future_not_send,
-    reason = "driven only on the shovel thread's LocalSet, whose route state is not Send"
-)]
-/// The requests carried on tasks beside the loop, each kind keeping its own order: none of
-/// them owes the app's store reads an answer, so none may hold the commands queued behind it.
+/// The lanes requests that wait for the workspace run on beside the shovel's loop. Each keeps
+/// the order its requests came in, which is all the order they owe: none owes an answer to the
+/// app's store commands, so none keeps the commands queued behind it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Lane {
+    /// Changes to the actions the app offers: each delta builds on the one before it.
+    Offered,
+    /// Invocation updates and the effect receipts they follow, in the order the app made them.
+    Updates,
+    /// The app's action directory, sent again on each join of its route.
+    Directory,
+    /// Reads, watches and actions of the session's published resources.
+    Published,
+    /// The app's live activity: a newer one never lands before an older one.
+    Activity,
+    /// The app's private service requests to its session.
+    ServiceSession,
+    /// Display requests through the app's settings.
+    Display,
+    /// Remote actions: each goes out after the one before it, so a cancel follows its invoke.
+    RemoteActions,
+    /// External moderation commands.
+    Moderation,
+    /// Record content offered or asked for.
+    Content,
+    /// Continuation and handoff reports: a clear follows the report it clears.
+    Continuation,
+    /// Barriers, each answered once the documents and the lanes' work before it are done.
+    Barriers,
+}
+
+/// The tail of each [`Lane`]: the last work carried on it.
 #[derive(Default)]
 struct Chains {
-    surface: Option<tokio::task::JoinHandle<()>>,
-    updates: Option<tokio::task::JoinHandle<()>>,
+    tails: std::collections::HashMap<Lane, tokio::task::JoinHandle<()>>,
 }
 
 impl Chains {
-    /// Carry `work` beside the loop, after the last work of `slot`: a surface change or an
-    /// invocation update that waits for the workspace never holds the reads queued behind it,
-    /// and each kind keeps the order it came in.
+    /// Carry `work` beside the loop on `lane`, once the lane's work before it is done and
+    /// `documents` (the documents asked before it) are made. A connection a document ended
+    /// sends nothing queued after that document, an invocation's outcome least of all.
     fn carry(
-        slot: &mut Option<tokio::task::JoinHandle<()>>,
+        &mut self,
+        lane: Lane,
+        documents: impl std::future::Future<Output = ()> + 'static,
+        state: &BridgeState,
         work: impl std::future::Future<Output = ()> + 'static,
     ) {
-        let previous = slot.take();
-        *slot = Some(tokio::task::spawn_local(async move {
-            if let Some(previous) = previous {
-                let _ = previous.await;
-            }
-            work.await;
-        }));
+        let previous = self.tails.remove(&lane);
+        let state = state.clone();
+        self.tails.insert(
+            lane,
+            tokio::task::spawn_local(async move {
+                // Work that panicked ends there; the lane goes on with what came after it.
+                if let Some(previous) = previous
+                    && let Err(error) = previous.await
+                {
+                    tracing::error!(?lane, %error, "collab: a lane's work stopped");
+                }
+                documents.await;
+                if state.is_healthy() {
+                    work.await;
+                }
+            }),
+        );
     }
 
-    /// Wait for the last work of each kind before the connection ends.
-    async fn settle(&mut self) {
-        for task in [self.surface.take(), self.updates.take()]
+    /// Ends once the work carried on every lane so far is done.
+    fn reached(&mut self, state: &BridgeState) -> impl std::future::Future<Output = ()> + 'static {
+        let lanes: Vec<Lane> = self.tails.keys().copied().collect();
+        let marks: Vec<_> = lanes
             .into_iter()
-            .flatten()
-        {
-            let _ = task.await;
+            .map(|lane| {
+                let (reached, mark) = tokio::sync::oneshot::channel();
+                self.carry(lane, std::future::ready(()), state, async move {
+                    if reached.send(()).is_err() {
+                        tracing::trace!("collab: nothing waits for the lane any more");
+                    }
+                });
+                mark
+            })
+            .collect();
+        async move {
+            for mark in marks {
+                // A lane on a connection a document ended carries nothing more: there is
+                // nothing left on it to wait for.
+                if mark.await.is_err() {
+                    tracing::trace!("collab: a lane stopped before its work was done");
+                }
+            }
+        }
+    }
+
+    /// Wait for the last work of each lane before the connection ends.
+    async fn settle(&mut self) {
+        for (lane, task) in self.tails.drain() {
+            if let Err(error) = task.await {
+                tracing::error!(?lane, %error, "collab: a lane's work stopped");
+            }
         }
     }
 }
@@ -5174,6 +5317,9 @@ async fn carry_beside(work: impl std::future::Future<Output = ()> + 'static) {
     }
 }
 
+/// Start `round_trip` in the order it was asked, and answer it beside the connection's other
+/// traffic: polled once here, so its call goes out now, then left to finish on the shovel's
+/// `LocalSet` if it waits.
 async fn answer_beside<T: 'static>(
     round_trip: impl std::future::Future<Output = T> + 'static,
     inbound_tx: &InboundBridge,
@@ -5213,14 +5359,23 @@ async fn dispatch_sdk_request(
     reservation: ByteReservation,
     chains: &mut Chains,
 ) -> bool {
+    let state = &inbound_tx.state;
+    let channel = route.channel.clone();
     match request {
         CollabRequest::ExternalModeration {
             command,
             on_behalf_of,
             reply,
         } => {
-            super::external_moderation::execute(&route.channel, &command, on_behalf_of, &reply)
-                .await;
+            chains.carry(
+                Lane::Moderation,
+                queue.documents_before(),
+                state,
+                async move {
+                    super::external_moderation::execute(&channel, &command, on_behalf_of, &reply)
+                        .await;
+                },
+            );
         }
         // Nothing to act on: a hello carries none, and Nearby Send is the device daemon's own
         // resource, so a request from an earlier build names nothing here and is left unanswered.
@@ -5229,66 +5384,85 @@ async fn dispatch_sdk_request(
             queue.publish(route, request, role, reservation);
         }
         CollabRequest::OfferContent { hash, bytes } => {
-            let channel = route.channel.clone();
-            carry_beside(async move {
-                if let Err(error) = channel.offer_blob(&hash, &bytes).await {
-                    tracing::warn!(%error, %hash, "collab: offering record content failed");
-                }
-            })
-            .await;
+            chains.carry(
+                Lane::Content,
+                queue.documents_before(),
+                state,
+                carry_beside(async move {
+                    if let Err(error) = channel.offer_blob(&hash, &bytes).await {
+                        tracing::warn!(%error, %hash, "collab: offering record content failed");
+                    }
+                }),
+            );
         }
         CollabRequest::WantContent { hash } => {
-            let channel = route.channel.clone();
-            carry_beside(async move {
-                if let Err(error) = channel.want_blob(&hash).await {
-                    tracing::warn!(%error, %hash, "collab: asking for record content failed");
-                }
-            })
-            .await;
+            chains.carry(
+                Lane::Content,
+                queue.documents_before(),
+                state,
+                carry_beside(async move {
+                    if let Err(error) = channel.want_blob(&hash).await {
+                        tracing::warn!(%error, %hash, "collab: asking for record content failed");
+                    }
+                }),
+            );
         }
         CollabRequest::PublishActionSurface { delta } => {
-            let channel = route.channel.clone();
-            let state = inbound_tx.state.clone();
-            Chains::carry(&mut chains.surface, async move {
-                if let Err(error) = channel.publish_action_surface(&delta).await {
-                    tracing::warn!(%error, "collab: publishing resource/action surface failed; republishing");
-                    state.action_surface_failed.store(true, Ordering::Release);
-                    state.notify_events();
-                }
-            });
+            let failed = state.clone();
+            chains.carry(
+                Lane::Offered,
+                queue.documents_before(),
+                state,
+                async move {
+                    if let Err(error) = channel.publish_action_surface(&delta).await {
+                        tracing::warn!(%error, "collab: publishing resource/action surface failed; republishing");
+                        failed.action_surface_failed.store(true, Ordering::Release);
+                        failed.notify_events();
+                    }
+                },
+            );
         }
         CollabRequest::ReportContinuation {
             schema_version,
             metadata,
         } => {
-            let channel = route.channel.clone();
-            carry_beside(async move {
-                if let Err(error) = channel.report_continuation(schema_version, &metadata).await {
-                    tracing::warn!(%error, "collab: reporting continuation metadata failed");
-                }
-            })
-            .await;
+            chains.carry(
+                Lane::Continuation,
+                queue.documents_before(),
+                state,
+                carry_beside(async move {
+                    if let Err(error) = channel.report_continuation(schema_version, &metadata).await
+                    {
+                        tracing::warn!(%error, "collab: reporting continuation metadata failed");
+                    }
+                }),
+            );
         }
         CollabRequest::ClearContinuation => {
-            let channel = route.channel.clone();
-            carry_beside(async move {
-                if let Err(error) = channel.clear_continuation().await {
-                    tracing::warn!(%error, "collab: clearing continuation metadata failed");
-                }
-            })
-            .await;
+            chains.carry(
+                Lane::Continuation,
+                queue.documents_before(),
+                state,
+                carry_beside(async move {
+                    if let Err(error) = channel.clear_continuation().await {
+                        tracing::warn!(%error, "collab: clearing continuation metadata failed");
+                    }
+                }),
+            );
         }
         CollabRequest::ReportHandoff { message } => {
-            let channel = route.channel.clone();
-            carry_beside(async move {
-                if let Err(error) = channel.handoff(&message).await {
-                    tracing::warn!(%error, "collab: reporting a handoff step failed");
-                }
-            })
-            .await;
+            chains.carry(
+                Lane::Continuation,
+                queue.documents_before(),
+                state,
+                carry_beside(async move {
+                    if let Err(error) = channel.handoff(&message).await {
+                        tracing::warn!(%error, "collab: reporting a handoff step failed");
+                    }
+                }),
+            );
         }
         CollabRequest::PublishSearchIndex { delta_json } => {
-            let channel = route.channel.clone();
             carry_beside(async move {
                 if let Err(error) = channel.publish_search_index(&delta_json).await {
                     tracing::warn!(%error, "collab: publishing search index entries failed");
@@ -5302,7 +5476,6 @@ async fn dispatch_sdk_request(
         } => {
             // One command never waits for the one before it: each is sent as it comes and its
             // answer goes back when it arrives, so a frame's reads all ask in one pass.
-            let channel = route.channel.clone();
             answer_beside(
                 async move {
                     let began = crate::time::now();
@@ -5326,11 +5499,9 @@ async fn dispatch_sdk_request(
             .await;
         }
         CollabRequest::UpdateInvocation { id, update } => {
-            // An update goes out after the one before it, beside the loop: the app's store
-            // reads wait on none of them.
-            let channel = route.channel.clone();
-            let state = inbound_tx.state.clone();
-            Chains::carry(&mut chains.updates, async move {
+            let failed = state.clone();
+            chains.carry(Lane::Updates, queue.documents_before(), state, async move {
+                let state = failed;
                 let Ok(json) = serde_json::to_string(&update) else {
                     tracing::warn!(id, "collab: encoding action update failed");
                     state.fail_closed("invocation update encoding");
@@ -5362,37 +5533,46 @@ async fn dispatch_sdk_request(
         CollabRequest::ResourceLocalEffect { address, update } => {
             match serde_json::to_string(&update) {
                 Ok(json) => {
-                    if let Err(error) = route
-                        .channel
-                        .record_local_effect(&address.resource, &address.action, &json)
-                        .await
-                    {
-                        tracing::warn!(%error, "collab: recording local effect receipt failed");
-                        inbound_tx
-                            .state
-                            .fail_closed("effect receipt outcome unknown");
-                    }
+                    let failed = state.clone();
+                    chains.carry(Lane::Updates, queue.documents_before(), state, async move {
+                        if let Err(error) = channel
+                            .record_local_effect(&address.resource, &address.action, &json)
+                            .await
+                        {
+                            tracing::warn!(%error, "collab: recording local effect receipt failed");
+                            failed.fail_closed("effect receipt outcome unknown");
+                        }
+                    });
                 }
                 Err(error) => {
                     tracing::warn!(%error, "collab: encoding local effect receipt failed");
-                    inbound_tx.state.fail_closed("effect receipt encoding");
+                    state.fail_closed("effect receipt encoding");
                 }
             }
         }
-        CollabRequest::RemoteAction { message, press } if message.waits() => {
-            // The host holds this answer until the invocation moves (a cancel
-            // right after its invoke still goes out after it).
-            let channel = route.channel.clone();
-            answer_beside(
-                async move { remote_action_round_trip(&channel, message, press).await },
-                inbound_tx,
-                |message| CollabEvent::RemoteAction { message },
-            )
-            .await;
-        }
         CollabRequest::RemoteAction { message, press } => {
-            let answer = remote_action_round_trip(&route.channel, message, press).await;
-            let _ = inbound_tx.send_reply(CollabEvent::RemoteAction { message: answer });
+            let inbound = inbound_tx.clone();
+            chains.carry(
+                Lane::RemoteActions,
+                queue.documents_before(),
+                state,
+                async move {
+                    if message.waits() {
+                        // The host keeps this answer until the invocation moves: the lane goes
+                        // on once it is sent, so a cancel right after its invoke still goes
+                        // out after it.
+                        answer_beside(
+                            async move { remote_action_round_trip(&channel, message, press).await },
+                            &inbound,
+                            |message| CollabEvent::RemoteAction { message },
+                        )
+                        .await;
+                    } else {
+                        let answer = remote_action_round_trip(&channel, message, press).await;
+                        let _ = inbound.send_reply(CollabEvent::RemoteAction { message: answer });
+                    }
+                },
+            );
         }
         CollabRequest::ReportLocalDocumentAction { request_id, report } => {
             // Only the already authenticated route owns this call. In particular,
@@ -5400,7 +5580,6 @@ async fn dispatch_sdk_request(
             // The host resolves the report against this app's own directory,
             // answered on the app's next turn: awaited here, every report
             // and document change behind it would wait a turn each.
-            let channel = route.channel.clone();
             answer_beside(
                 async move {
                     tokio::time::timeout(

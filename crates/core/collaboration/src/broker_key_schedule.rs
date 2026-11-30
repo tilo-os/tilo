@@ -149,17 +149,6 @@ impl KeySchedule {
         })
     }
 
-    /// The round a route that just joined starts: it learns its keys, or
-    /// that it waits, before the content it stores first.
-    pub(super) fn join_round(&mut self) -> KeyRound {
-        self.restart();
-        KeyRound {
-            all: !self.pushed,
-            waiting: true,
-            routes: std::mem::take(&mut self.marked),
-        }
-    }
-
     /// Something changed (a route joined, keys or access moved): a route
     /// still waiting is asked again soon.
     pub(super) fn restart(&mut self) {

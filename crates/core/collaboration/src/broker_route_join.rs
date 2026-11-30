@@ -32,14 +32,27 @@ pub(super) struct JoinInputs {
 /// A route's join that ended: the route, or why it did not join.
 pub(super) type JoinedRoute = (RouteSpec, Result<SdkRoute, String>);
 
-/// Join `spec`'s route on its own task, and answer on `joined` with the route
-/// or why it did not join, within [`ROUTE_JOIN_WAIT`]: a route whose broker,
-/// or whose first read, never answers ends as unjoined rather than holding
-/// the app's connection.
+/// How a route's join ends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum JoinEnds {
+    /// With its first read, within [`ROUTE_JOIN_WAIT`]: a route beside the app's own, whose
+    /// broker or first read never answers, ends unjoined rather than waiting forever.
+    WithFirstRead,
+    /// When the broker answers it, or it fails with the broker's reason: the app's own route,
+    /// announced by a `Hello`. Its first read gates the actions it carries instead, and no clock
+    /// guesses that an answer is not coming: under load the broker's join, and the workspace's
+    /// host behind it, take what they take. While it is pending the broker says what keeps it
+    /// waiting, which the owner shows ([`super::report_join_hold`]).
+    Announced,
+}
+
+/// Join `spec`'s route on its own task, and answer on `joined` with the route or why it did not
+/// join, as `ends` says: the app's connection goes on while it joins.
 pub(super) fn start_route_join(
     inputs: JoinInputs,
     spec: RouteSpec,
     resource_type: String,
+    ends: JoinEnds,
     joined: tokio_mpsc::UnboundedSender<JoinedRoute>,
 ) {
     tokio::task::spawn_local(async move {
@@ -49,34 +62,52 @@ pub(super) fn start_route_join(
             client: &inputs.client,
             member_kind: inputs.member_kind,
             inbound_tx: &inputs.inbound_tx,
-            // A route beside the app's own joins within its bound, its first read included: a
-            // route whose record never answers ends unjoined rather than holding the app.
-            first_read: record_sync::FirstRead::Awaited,
+            first_read: match ends {
+                JoinEnds::WithFirstRead => record_sync::FirstRead::Awaited,
+                JoinEnds::Announced => record_sync::FirstRead::Followed,
+            },
         };
-        let result = match tokio::time::timeout(
-            ROUTE_JOIN_WAIT,
-            join_route(&context, &spec, &resource_type),
-        )
-        .await
-        {
-            Ok(result) => result,
-            Err(_) => Err(format!(
-                "{}: the record did not load within {} s",
-                crate::ROUTE_JOIN_FAILED,
-                ROUTE_JOIN_WAIT.as_secs()
-            )),
+        let join = join_route(&context, &spec, &resource_type);
+        let result = match ends {
+            JoinEnds::WithFirstRead => match tokio::time::timeout(ROUTE_JOIN_WAIT, join).await {
+                Ok(result) => result,
+                Err(_) => Err(format!(
+                    "{}: the record did not load within {} s",
+                    crate::ROUTE_JOIN_FAILED,
+                    ROUTE_JOIN_WAIT.as_secs()
+                )),
+            },
+            JoinEnds::Announced => {
+                tokio::pin!(join);
+                let state = &inputs.inbound_tx.state;
+                let key = spec.channel_id();
+                let result = tokio::select! {
+                    biased;
+                    joined = &mut join => joined,
+                    () = super::report_join_hold(&inputs.client, &key, state) => {
+                        join.await
+                    }
+                };
+                state.set_join_hold(None);
+                result
+            }
         };
-        let _ = joined.send((spec, result));
+        // The loop that started the join ends only after the last command it took, and the
+        // join's answer is no longer wanted then.
+        if joined.send((spec, result)).is_err() {
+            tracing::debug!("collab: a route joined after its connection ended");
+        }
     });
 }
 
-/// The route `command` is for, when it waits for that route to join, and
-/// whether it starts the join itself (a write to a route not joined yet).
-pub(super) fn waits_on_route(command: &SdkCommand) -> Option<(RouteSpec, bool)> {
+/// The route `command` is for, when it waits for that route to join: a command for a route not
+/// joined yet starts its join.
+pub(super) fn waits_on_route(command: &SdkCommand) -> Option<RouteSpec> {
     match command {
-        SdkCommand::ToRoute(spec, _) => Some((spec.clone(), true)),
-        SdkCommand::InstallEncryption { spec, .. } => Some((spec.clone(), false)),
-        SdkCommand::Resources { route, .. } => Some((route.clone(), true)),
+        SdkCommand::ToRoute(spec, _) | SdkCommand::InstallEncryption { spec, .. } => {
+            Some(spec.clone())
+        }
+        SdkCommand::Resources { route, .. } => Some(route.clone()),
         _ => None,
     }
 }
