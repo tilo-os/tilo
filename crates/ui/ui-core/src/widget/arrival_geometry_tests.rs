@@ -8,7 +8,7 @@ use crate::time::{Duration, testing::with_monotonic_time};
 use crate::{widget::ListRow, widget::MediaCard, widget::MediaGrid, widget::MediaSource};
 use tilo_ui_base::arriving::GRACE;
 use tilo_ui_base::widget::RowShape;
-use tilo_ui_controls::{widget::Column, widget::Text};
+use tilo_ui_controls::widget::{ButtonRole, Column, Interaction, Text, face_colors};
 
 /// A wait long past the skeleton's first frame.
 const LATE: Duration = Duration::from_secs(2);
@@ -321,6 +321,18 @@ fn a_failed_rows_try_again_shows_nothing_under_its_rounded_corners() {
             .expect("the failure offers Try again")
             .get_rect();
         let ground = theme.tokens.colors.surfaces.content;
+        // The Try again face is a secondary button: its boundary is drawn on the ground it stands
+        // on, so the corners hold that rule beside the face and the ground and nothing else. The
+        // rule is translucent, so it reads one way over the ground and another over the face it
+        // borders.
+        let (face, edge, _) = face_colors(&theme, ButtonRole::Secondary, Interaction::default());
+        let composite = |color: vello::peniko::Color, over: vello::peniko::Color| {
+            tilo_ui_base::tokens::colors::composite(color, over)
+                .to_rgba8()
+                .to_u8_array()
+        };
+        let edge_ground = edge.map(|edge| composite(edge, ground));
+        let edge_face = edge.map(|edge| composite(edge, face));
         let mut pixels = vec![0u8; (width * height * 4) as usize];
         let mut target =
             tilo_cpu_raster::Target::new(&mut pixels, width, height, width as usize * 4)
@@ -338,8 +350,8 @@ fn a_failed_rows_try_again_shows_nothing_under_its_rounded_corners() {
         };
         let fill = pixel(button.center().x as u32, button.y0.ceil() as u32 + 1);
         let radius = f64::from(theme.tokens.radii.control);
-        // In each corner square only the face and the ground paint: the
-        // face's antialiased edge blends the two and nothing else.
+        // In each corner square only the face, its boundary and the ground paint: their
+        // antialiased edges blend them and nothing else.
         let mut checked = 0;
         let mut stray = Vec::new();
         for y in button.y0.floor() as u32..button.y1.ceil() as u32 {
@@ -352,7 +364,10 @@ fn a_failed_rows_try_again_shows_nothing_under_its_rounded_corners() {
                 }
                 checked += 1;
                 let seen = pixel(x, y);
-                if off_blend(seen, ground, fill) > 3.0 {
+                let on_face = off_blend(seen, ground, fill) <= 3.0
+                    || edge_ground.is_some_and(|edge| off_blend(seen, ground, edge) <= 3.0)
+                    || edge_face.is_some_and(|edge| off_blend(seen, fill, edge) <= 3.0);
+                if !on_face {
                     stray.push((x, y, seen));
                 }
             }
@@ -360,7 +375,8 @@ fn a_failed_rows_try_again_shows_nothing_under_its_rounded_corners() {
         assert!(checked > 0, "the button {button:?} has corners to check");
         assert!(
             stray.is_empty(),
-            "{name}: paint other than the Try again face and the ground in its corners {button:?} (fill {fill:?}): {stray:?}"
+            "{name}: paint other than the Try again face, its boundary and the ground in its \
+             corners {button:?} (fill {fill:?}, edge {edge:?}): {stray:?}"
         );
     }
 }

@@ -221,10 +221,11 @@ tilo_test_env::scenario! {
                     false,
                 );
                 let edge = quiet.edge.expect("quiet chip has an edge");
+                let ground = theme.tokens.colors.surfaces.content;
                 assert_eq!(
                     edge,
-                    edge_on(quiet.fill),
-                    "{}: edge derives from the fill",
+                    tilo_ui_base::surface::edge_on_ground(quiet.fill, ground),
+                    "{}: edge derives from the fill on the ground it stands on",
                     theme.name
                 );
                 assert!(
