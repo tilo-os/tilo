@@ -2445,59 +2445,6 @@ impl DirectSync {
         }
     }
 
-    /// Drop every change to the workspace's own state this device's store
-    /// kept that the workspace refuses now, and answer how many it dropped.
-    ///
-    /// A host kept each change a device sent it before the workspace decided
-    /// it, and served it to every device that linked later, where it was
-    /// refused again, though it could leave the device waiting for history it
-    /// was never sent. Each frame kept is judged as a retained frame is
-    /// ([`Self::judge`]), by the workspace's governance and the frame's own
-    /// author: the ones it refuses for good are dropped from the store, and
-    /// one that only waits for history this device lacks stays as it is.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub async fn drop_refused_workspace_changes(&self) -> usize {
-        let (Some(store), Ok(workspace)) = (&self.0.store, self.workspace()) else {
-            return 0;
-        };
-        let mut dropped = 0_usize;
-        for (claimed, message) in store.kept_workspace_changes(workspace) {
-            // A change the replica's workspace document holds is the workspace's state, which
-            // every device it serves is sent: judging it again at every start drops nothing, and
-            // read every governance row of a workspace of thousands of records each time.
-            if self.read(|replica| holds_every_change(replica, &message)) {
-                continue;
-            }
-            let author = author_of(&message).unwrap_or(claimed);
-            let heard = self.judge(author, message.clone(), true, true).await;
-            let refused = match &heard.report {
-                Ok(_) => false,
-                Err(error) => {
-                    !error.is_device_failure() && !arrived_late(error) && error.reason().permanent()
-                }
-            };
-            if !refused {
-                continue;
-            }
-            match store.forget_workspace_change(workspace, &message) {
-                Ok(true) => dropped = dropped.saturating_add(1),
-                Ok(false) => {}
-                Err(error) => tracing::warn!(
-                    %error,
-                    "a change the workspace refuses was not dropped from its store"
-                ),
-            }
-        }
-        if dropped > 0 {
-            tracing::info!(
-                %workspace,
-                dropped,
-                "changes to the workspace's own state it refuses were dropped from its store"
-            );
-        }
-        dropped
-    }
-
     /// Note `authored` when it is a group's genesis this host carries.
     fn note_genesis(&self, authored: &Authored) {
         let NeighbourMsg::MlsGovernance { frame, .. } = &authored.message else {
@@ -6345,20 +6292,6 @@ async fn read_authored(recv: &mut StreamRecv) -> Result<Option<Authored>, String
 }
 
 /// A device key, short, as the logs name it.
-/// Whether `replica`'s workspace document holds every change `message`, a kept change to the
-/// workspace's own state, carries.
-#[cfg(not(target_arch = "wasm32"))]
-fn holds_every_change(replica: &StatePeer, message: &NeighbourMsg) -> bool {
-    let NeighbourMsg::SyncResp { changes, .. } = message else {
-        return false;
-    };
-    !changes.is_empty()
-        && changes.iter().all(|bytes| {
-            automerge::Change::try_from(bytes.as_slice())
-                .is_ok_and(|change| replica.workspace_holds_change(&change.hash()))
-        })
-}
-
 fn short(key: &[u8; 32]) -> String {
     hex::encode(&key[..4])
 }
@@ -6373,10 +6306,6 @@ fn joined(joined: Result<Result<(), String>, tokio::task::JoinError>) -> Result<
 #[cfg(test)]
 #[path = "direct_history_tests.rs"]
 mod history_tests;
-
-#[cfg(test)]
-#[path = "direct_sweep_tests.rs"]
-mod sweep_tests;
 
 #[cfg(test)]
 mod tests {

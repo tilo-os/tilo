@@ -1679,69 +1679,6 @@ impl Store {
         self.keep_at(workspace, route, author, bytes)
     }
 
-    /// Every change to `workspace`'s own state the store kept
-    /// ([`Self::keep_workspace_change`]), each with the author it kept it
-    /// for, in the order it kept them.
-    #[must_use]
-    pub fn kept_workspace_changes(&self, workspace: WorkspaceId) -> Vec<([u8; 32], NeighbourMsg)> {
-        let mut kept: Vec<Channel> = self
-            .held
-            .lock_recover()
-            .workspaces
-            .get(&workspace)
-            .map(|stored| stored.channels.values().cloned().collect())
-            .unwrap_or_default();
-        kept.sort_by_key(|channel| channel.order);
-        kept.into_iter()
-            .filter_map(|channel| match NeighbourMsg::decode(&channel.bytes) {
-                Ok(message) => match workspace_change_route(workspace, &message) {
-                    Ok(Some(_)) => Some((channel.author, message)),
-                    Ok(None) => None,
-                    Err(error) => {
-                        tracing::warn!(%error, "a kept channel frame is no change to the workspace's own state; it is not served");
-                        None
-                    }
-                },
-                Err(error) => {
-                    tracing::warn!(%error, "a kept channel frame does not decode; it is not served");
-                    None
-                }
-            })
-            .collect()
-    }
-
-    /// Drop the change to `workspace`'s own state the store kept of
-    /// `message`, whoever it was kept for: false when it kept none.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the frame's file cannot be removed.
-    pub fn forget_workspace_change(
-        &self,
-        workspace: WorkspaceId,
-        message: &NeighbourMsg,
-    ) -> Result<bool, StoreError> {
-        let Some(route) = workspace_change_route(workspace, message)? else {
-            return Ok(false);
-        };
-        let removed = self
-            .held
-            .lock_recover()
-            .workspaces
-            .get_mut(&workspace)
-            .and_then(|stored| stored.channels.remove(&route))
-            .is_some();
-        if !removed {
-            return Ok(false);
-        }
-        let path = channels_dir(&self.disk.root, workspace).join(hex::encode(route));
-        match self.disk.remove(&path) {
-            Ok(()) => Ok(true),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
-            Err(error) => Err(error.into()),
-        }
-    }
-
     /// Keep `bytes`, `author`'s channel frame of `route`, replacing a frame
     /// of the same route that says the same: false when one does already.
     fn keep_at(

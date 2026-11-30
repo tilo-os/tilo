@@ -2359,7 +2359,7 @@ impl Workspaces {
                 }
                 Box::pin(self.kept_member(workspace)).await?
             } else {
-                self.serve_direct(&workspace).await?;
+                self.serve_direct(&workspace)?;
                 Arc::new(tokio::sync::Mutex::new(workspace))
             };
             self.inner.readings.hold(&name, &state, reading);

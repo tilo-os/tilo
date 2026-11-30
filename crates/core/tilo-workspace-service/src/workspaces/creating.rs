@@ -457,7 +457,7 @@ impl super::Workspaces {
         if let Some((person, _)) = person {
             self.give_ownership(&mut hosted, person, None).await?;
         }
-        self.serve_direct(&hosted).await?;
+        self.serve_direct(&hosted)?;
         // Everything this create made is written through before it answers as done: the next
         // part opens the store as this one leaves it, whatever moment this one ends at.
         hosted.keep_followed()?;

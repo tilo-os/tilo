@@ -373,7 +373,7 @@ async fn keep_again(workspaces: &Workspaces, workspace: &str) -> Result<bool, St
         return Ok(false);
     }
     std::fs::remove_file(&released).map_err(|error| error.to_string())?;
-    workspaces.serve_direct(&hosted).await?;
+    workspaces.serve_direct(&hosted)?;
     let state = workspaces.read_held(workspace, hosted);
     workspaces.keep_held(workspace, &state).await;
     workspaces.serve_kept(std::slice::from_ref(&state)).await?;

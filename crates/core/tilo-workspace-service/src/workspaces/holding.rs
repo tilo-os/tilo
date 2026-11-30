@@ -537,7 +537,7 @@ impl Workspaces {
         let state = self.read_held(workspace, hosted);
         self.keep_held(workspace, &state).await;
         let hosted = state.lock().await;
-        self.serve_direct(&hosted).await?;
+        self.serve_direct(&hosted)?;
         drop(hosted);
         Ok(state)
     }
@@ -577,7 +577,7 @@ impl Workspaces {
         .map_err(|error| error.to_string())?;
         hosted.handed_by = Some(holder.clone());
         self.inner.readings.hold(workspace, state, hosted.reading());
-        self.serve_direct(&hosted).await?;
+        self.serve_direct(&hosted)?;
         drop(hosted);
         tracing::info!(%workspace, "a member copy held here holds the workspace from now on");
         Ok(())

@@ -723,11 +723,7 @@ impl Workspaces {
     /// Serve `workspace`'s replica over the direct link, keeping its history
     /// and its channels' governance at the host's store, and take in what its
     /// members send there.
-    ///
-    /// What the store kept of the workspace's own state is judged first, as
-    /// the link judges it: a change the workspace refuses is dropped before
-    /// any device is sent it.
-    pub(super) async fn serve_direct(&self, workspace: &HostedWorkspace) -> Result<(), String> {
+    pub(super) fn serve_direct(&self, workspace: &HostedWorkspace) -> Result<(), String> {
         let hooks = std::sync::Arc::clone(&self.inner.versions);
         let announcing: std::sync::Arc<tilo_peer_state::direct::Versions> =
             std::sync::Arc::new(move |device, theirs| {
@@ -741,7 +737,6 @@ impl Workspaces {
         )
         .with_store(Arc::clone(&self.inner.store))
         .announcing(announcing);
-        link.drop_refused_workspace_changes().await;
         // The frames the store keeps of the workspace from now on are kept in its change log,
         // flushed with whatever else a write changed.
         if workspace.member.is_none() {
