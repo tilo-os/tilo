@@ -1,6 +1,25 @@
 //! The proleptic Gregorian calendar of the language's ISO dates and times: the days since 1970-01-01 of a
 //! day, the seconds of an instant, and back (Howard Hinnant's algorithms).
 
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::many_single_char_names,
+    clippy::too_many_lines,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::similar_names,
+    clippy::doc_markdown,
+    clippy::single_match_else,
+    clippy::missing_panics_doc,
+    clippy::missing_errors_doc,
+    clippy::cast_precision_loss,
+    clippy::format_push_string,
+    reason = "calendar arithmetic over days and seconds a person types: the years, days and words \
+              read are bounded by what was typed, and a text that reads as none is `None`"
+)]
+
 pub const DAY: i64 = 86_400;
 
 #[must_use]
@@ -23,7 +42,7 @@ pub fn calendar_span(text: &str) -> Option<(i64, i64)> {
             Some((days_from_civil(y, m, 1), days_from_civil(ny, nm, 1)))
         }
         [_, _, _] => {
-            crate::types::check_date(text).ok()?;
+            tilolang_lex::calendar::check_date(text).ok()?;
             let (y, m, d) = (num(parts[0])?, num(parts[1])?, num(parts[2])?);
             let start = days_from_civil(y, m, d);
             Some((start, start + 1))
@@ -34,7 +53,7 @@ pub fn calendar_span(text: &str) -> Option<(i64, i64)> {
 
 #[must_use]
 pub fn instant(text: &str) -> Option<i64> {
-    crate::types::check_time(text).ok()?;
+    tilolang_lex::calendar::check_time(text).ok()?;
     let num = |r: std::ops::Range<usize>| -> Option<i64> { text.get(r)?.parse().ok() };
     let days = days_from_civil(num(0..4)?, num(5..7)?, num(8..10)?);
     Some(days * 86_400 + num(11..13)? * 3600 + num(14..16)? * 60 + num(17..19)?)

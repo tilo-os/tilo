@@ -7,9 +7,12 @@
 //! widget and a host writing a sentence say the same thing.
 
 mod bytes;
+pub mod calendar;
 mod clock;
 mod currency;
 mod dates;
+pub mod duration;
+pub mod natural;
 mod region;
 mod relative;
 mod shown;

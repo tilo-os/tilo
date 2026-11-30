@@ -9,8 +9,26 @@
 //! 2`, `the 1st`), the next one that has not passed; an ISO day (`2026-11-02`); a time (`9am`,
 //! `17:00`, `noon`, `midnight`). A time alone is today's when it is still to come, else tomorrow's.
 //!
-//! [`scan`] gives the phrases of a text and where they are, which an entry reads it for
-//! ([`crate::entry`]).
+//! [`scan`] gives the phrases of a text and where they are, which a quick add reads it for.
+
+#![allow(
+    clippy::arithmetic_side_effects,
+    clippy::indexing_slicing,
+    clippy::many_single_char_names,
+    clippy::too_many_lines,
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    clippy::similar_names,
+    clippy::doc_markdown,
+    clippy::single_match_else,
+    clippy::missing_panics_doc,
+    clippy::missing_errors_doc,
+    clippy::cast_precision_loss,
+    clippy::format_push_string,
+    reason = "calendar arithmetic over days and seconds a person types: the years, days and words \
+              read are bounded by what was typed, and a text that reads as none is `None`"
+)]
 
 use crate::calendar::{DAY, civil_from_days, day_text, days_from_civil, time_text};
 
@@ -414,7 +432,7 @@ fn phrase_at(texts: &[&str], i: usize, today: i64, led: bool, lang: Language) ->
         };
         return day(today + n * per, 3);
     }
-    if first.len() == 10 && crate::types::check_date(first).is_ok() {
+    if first.len() == 10 && tilolang_lex::calendar::check_date(first).is_ok() {
         let mut parts = first.split('-').map(str::parse::<i64>);
         let (Some(Ok(y)), Some(Ok(m)), Some(Ok(d))) = (parts.next(), parts.next(), parts.next())
         else {

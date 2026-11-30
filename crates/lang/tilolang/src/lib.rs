@@ -35,7 +35,6 @@ pub mod abi;
 pub mod actions;
 pub mod agent;
 pub mod ast;
-pub mod calendar;
 pub mod carried_native;
 pub mod carried_rust;
 mod checker;
@@ -43,7 +42,6 @@ pub mod cli;
 mod codegen;
 pub mod describe;
 pub mod diag;
-pub mod duration;
 mod effects;
 pub mod entry;
 mod hash;
@@ -53,10 +51,12 @@ pub mod ids;
 pub mod ir;
 // The lexer lives in `tilolang-lex`, where the toolkit's editor reads it too.
 pub use tilolang_lex::lexer;
+// Days, moments and lengths of time as people type them are read once, in `tilo-formats`, where a
+// window's own fields read them too.
+pub use tilo_formats::{calendar, duration, natural};
 pub mod connections;
 pub mod messages;
 pub mod meta;
-pub mod natural;
 pub mod origin;
 mod package;
 pub mod parser;

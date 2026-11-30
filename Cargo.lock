@@ -17801,7 +17801,10 @@ dependencies = [
  "serde",
  "serde_json",
  "tilo-failure",
+ "tilo-paths",
  "tilo-resource",
+ "tilo-test-env",
+ "tilolang-lex",
  "workspace-hack",
 ]
 
@@ -23484,6 +23487,7 @@ dependencies = [
  "tilo-action-types",
  "tilo-clock",
  "tilo-component-scan",
+ "tilo-formats",
  "tilo-member-types",
  "tilo-paths",
  "tilo-test-env",
