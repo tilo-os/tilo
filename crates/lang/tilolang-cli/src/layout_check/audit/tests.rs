@@ -32,10 +32,13 @@ tilo_test_env::scenario! {
     // one that fills its row, or has nothing to spare, is
     // not.
     {
-        assert!(title_cut_with_room(180.0, 99.0, 77.0));
+        assert!(title_cut_with_room(180.0, 99.0, 90.0));
         assert!(!title_cut_with_room(180.0, 180.0, 77.0));
         assert!(!title_cut_with_room(180.0, 99.0, 8.0));
         assert!(!title_cut_with_room(180.0, 99.0, 24.0));
+        // A title left unnamed where even the room beside it is less than its words gives way
+        // as the row's design says: a title says its whole words or goes away.
+        assert!(!title_cut_with_room(180.0, 0.0, 77.0));
     }
 
     phase a_header_row_gives_up_its_labels_before_its_title;
@@ -58,7 +61,7 @@ tilo_test_env::scenario! {
             header_row_problem(&header_row(180.0, 99.0, 8.0, false, true)).is_none(),
             "a title cut beside actions with nothing left to give is the row's last resort"
         );
-        let room = header_row_problem(&header_row(180.0, 99.0, 77.0, false, true))
+        let room = header_row_problem(&header_row(180.0, 99.0, 90.0, false, true))
             .expect("a title cut with room left empty beside it");
         assert!(room.contains("free beside it"), "{room}");
         let too_little = tilo_ui_base::widget::HeaderRowLayout {
