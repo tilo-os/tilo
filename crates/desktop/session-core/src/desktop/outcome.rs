@@ -372,10 +372,10 @@ mod tests {
         let mut frame =
             ui::headless::Driver::new(ui::state::State::new(), Box::new(card), (640, 420));
         frame.relayout();
-        let texts = tilo_ui_base::a11y::texts(frame.root_widget());
+        let shown = shown_under(frame.root_widget());
         assert!(
-            texts.iter().any(|text| text == "Notes could not open"),
-            "{texts:?}"
+            shown.iter().any(|text| text == "Notes could not open"),
+            "{shown:?}"
         );
         // What to do is what the card is described by. What the launch answered is none of the
         // words the window shows: its Details control keeps it.
@@ -385,10 +385,10 @@ mod tests {
             "{described:?}"
         );
         assert!(
-            !texts.iter().any(|shown| shown.contains("binding")),
-            "{texts:?}"
+            !shown.iter().any(|line| line.contains("binding")),
+            "{shown:?}"
         );
-        assert!(texts.iter().any(|shown| shown == "Details"), "{texts:?}");
+        assert!(shown.iter().any(|line| line == "Details"), "{shown:?}");
         assert!(described.iter().any(|kept| kept == reason), "{described:?}");
         frame
             .perform_named(RETRY_ID, &tilo_ui_base::a11y::Action::Activate)
@@ -411,22 +411,19 @@ mod tests {
         let mut frame =
             ui::headless::Driver::new(ui::state::State::new(), Box::new(card), (640, 420));
         frame.relayout();
-        let texts = tilo_ui_base::a11y::texts(frame.root_widget());
+        let shown = shown_under(frame.root_widget());
         let described = descriptions_under(frame.root_widget());
         // The card is described by its cause: the generic words are for a window whose cause is
         // unknown, and what the link answered stays behind Details.
         assert!(described.iter().any(|said| said == cause), "{described:?}");
         assert!(
-            !texts
+            !shown
                 .iter()
                 .chain(described.iter())
                 .any(|said| said.contains("ran into a problem while opening")),
-            "the generic words are for a window whose cause is unknown: {texts:?} {described:?}"
+            "the generic words are for a window whose cause is unknown: {shown:?} {described:?}"
         );
-        assert!(
-            !texts.iter().any(|shown| shown.contains("dial")),
-            "{texts:?}"
-        );
+        assert!(!shown.iter().any(|line| line.contains("dial")), "{shown:?}");
         assert!(described.iter().any(|kept| kept == reason), "{described:?}");
     }
 
@@ -454,11 +451,11 @@ mod tests {
         let mut frame =
             ui::headless::Driver::new(ui::state::State::new(), Box::new(card), (640, 420));
         frame.relayout();
-        let texts = tilo_ui_base::a11y::texts(frame.root_widget());
+        let shown = shown_under(frame.root_widget());
         let described = descriptions_under(frame.root_widget());
         assert!(
-            texts.iter().any(|text| text == "Notes could not open"),
-            "{texts:?}"
+            shown.iter().any(|text| text == "Notes could not open"),
+            "{shown:?}"
         );
         assert!(
             described
@@ -475,10 +472,10 @@ mod tests {
         // The address a person cannot use and the note for whoever debugs it wait behind Details:
         // the quote is the panic's message, and neither names a control.
         assert!(
-            !texts
+            !shown
                 .iter()
-                .any(|shown| shown.contains("panicked at") || shown.contains("RUST_BACKTRACE")),
-            "the address and the backtrace note are not in view: {texts:?}"
+                .any(|line| line.contains("panicked at") || line.contains("RUST_BACKTRACE")),
+            "the address and the backtrace note are not in view: {shown:?}"
         );
         assert!(
             !described
@@ -490,7 +487,7 @@ mod tests {
             described.iter().any(|kept| kept == output),
             "the whole of what the launch printed is behind Details: {described:?}"
         );
-        assert!(texts.iter().any(|text| text == "Details"), "{texts:?}");
+        assert!(shown.iter().any(|text| text == "Details"), "{shown:?}");
     }
 
     /// An app that failed inside the session's host leads with the shell's sentence too, quotes
@@ -509,11 +506,11 @@ mod tests {
         let mut frame =
             ui::headless::Driver::new(ui::state::State::new(), Box::new(card), (640, 420));
         frame.relayout();
-        let texts = tilo_ui_base::a11y::texts(frame.root_widget());
+        let shown = shown_under(frame.root_widget());
         let described = descriptions_under(frame.root_widget());
         assert!(
-            texts.iter().any(|text| text == "Photos could not open"),
-            "{texts:?}"
+            shown.iter().any(|text| text == "Photos could not open"),
+            "{shown:?}"
         );
         assert!(
             described.iter().any(|word| word
@@ -525,8 +522,8 @@ mod tests {
             "the whole output waits behind Details: {described:?}"
         );
         assert!(
-            !texts.iter().any(|shown| shown.contains("os error 88")),
-            "the raw error is not a title or control name: {texts:?}"
+            !shown.iter().any(|line| line.contains("os error 88")),
+            "the raw error is not a title or control name: {shown:?}"
         );
     }
 
@@ -557,6 +554,29 @@ mod tests {
         let mut found = None;
         centre_under(root, name, &mut found);
         found
+    }
+
+    /// Every name and value `root` and its descendants show on the face, depth first: what a
+    /// control is titled and reads as, without what it says as its description. A failure's
+    /// technical side is spoken from the Details disclosure's description, which is where it
+    /// waits: none of it is a title or a control's value.
+    fn shown_under(root: &dyn Widget) -> Vec<String> {
+        fn shown_in(access: &tilo_ui_base::a11y::AccessNode, out: &mut Vec<String>) {
+            out.extend(access.name.clone());
+            out.extend(access.value.clone());
+            for child in &access.children {
+                shown_in(child, out);
+            }
+        }
+        fn shown_under(widget: &dyn Widget, out: &mut Vec<String>) {
+            if let Some(access) = widget.accessibility() {
+                shown_in(&access, out);
+            }
+            widget.for_each_child(&mut |child| shown_under(child, out));
+        }
+        let mut out = Vec::new();
+        shown_under(root, &mut out);
+        out
     }
 
     /// Every description `root` and its descendants give assistive technology, depth first.

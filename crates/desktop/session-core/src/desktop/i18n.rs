@@ -412,7 +412,7 @@ mod tests {
         let german = t("workspace-menu-new-strip");
         tilo_ui_base::i18n::I18nManager::set_locale("en-US");
         assert_eq!(english, "New strip");
-        assert_eq!(german, "Neue Leiste");
+        assert_eq!(german, "Neuer Streifen");
     }
 }
 
