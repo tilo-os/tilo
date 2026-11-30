@@ -66,14 +66,32 @@ use turn_provider::TurnProvider;
 
 pub mod agent_keys;
 pub mod agent_on_device;
+pub mod asks;
 pub mod assistant;
+pub mod coding;
+pub mod device_context;
+pub mod discovery;
 pub mod events;
+pub mod initiative;
+pub mod inline_coder;
+pub mod intro;
+pub mod offered;
+pub mod reply;
+pub mod shortcuts;
+pub mod skills;
+pub mod step_words;
+pub mod supervision;
 pub mod task_work;
 pub mod telling;
 pub mod ticketed_keys;
 pub mod triggered;
+pub mod turn_context;
+pub mod turn_loop;
+pub mod worked;
+pub mod written;
 
 mod across;
+mod action_provider;
 mod asking;
 #[cfg(test)]
 mod device_turn_tests;
@@ -147,6 +165,27 @@ pub use web_search::{PROVIDER as WEB_SEARCH_PROVIDER, WebSearch};
 /// What a turn's reply says when the turn goes on with what its person wrote next.
 const WENT_ON: &str = "I am going on with what you wrote next, and answer below.";
 
+/// Prefix of a pinned record provider token (`record:<app id>:<record id>`).
+pub(super) const RESOURCE_PROVIDER: &str = "record";
+
+/// Whether `provider` names a pinned workspace record (`record:<app>:<record>`).
+#[must_use]
+pub(super) fn is_resource_provider(provider: &str) -> bool {
+    provider
+        .strip_prefix(RESOURCE_PROVIDER)
+        .is_some_and(|rest| rest.starts_with(':'))
+}
+
+/// Split `record:<app id>:<record id>` into `(app_id, record_id)`.
+#[must_use]
+pub(super) fn resource_parts(provider: &str) -> Option<(&str, &str)> {
+    provider
+        .strip_prefix(RESOURCE_PROVIDER)?
+        .strip_prefix(':')?
+        .split_once(':')
+        .filter(|(app, _)| !app.is_empty())
+}
+
 /// The app that keeps the conversations.
 const CHAT: &str = tilo_workspace_service::agent_shortcuts::CHAT;
 /// The app that keeps the workspace's list of its agents.
@@ -190,6 +229,8 @@ pub struct WorkspaceActionProvider {
     /// What the person asked of the turn this serves, in their words: the purpose History
     /// keeps with each change the turn makes, so its agent session reads as what it was asked.
     purpose: Option<String>,
+    /// Optional per-turn action trace for `so.tilo.shortcuts#save-replay`.
+    trace: Option<shortcuts::TurnTrace>,
 }
 
 impl WorkspaceActionProvider {
@@ -201,7 +242,14 @@ impl WorkspaceActionProvider {
             own: Vec::new(),
             ended: None,
             purpose: None,
+            trace: None,
         }
+    }
+
+    #[must_use]
+    pub(super) fn with_trace(mut self, trace: shortcuts::TurnTrace) -> Self {
+        self.trace = Some(trace);
+        self
     }
 
     /// What `caller` is offered of the workspace's records and the providers the device's
@@ -338,14 +386,28 @@ impl ActionProvider for WorkspaceActionProvider {
                 },
             }));
         }
+        if let Some(trace) = &self.trace {
+            trace.record_start(&request);
+        }
+        let trace = self.trace.clone();
         if let Some(own) = self.own.iter().find(|own| own.takes(&request.target))
             && let Some(ended) = &self.ended
         {
-            return ended.carry_out(Arc::clone(own), caller, request);
+            return ended.carry_out(Arc::clone(own), caller, request).map(move |res| {
+                if let (Some(trace), Ok(receipt)) = (&trace, &res) {
+                    trace.on_receipt(receipt);
+                }
+                res
+            });
         }
         self.serve(caller, RemoteActionMessage::Invoke(request))
-            .map(|answer| match answer {
-                RemoteActionMessage::Receipt(receipt) => Ok(receipt),
+            .map(move |answer| match answer {
+                RemoteActionMessage::Receipt(receipt) => {
+                    if let Some(trace) = &trace {
+                        trace.on_receipt(&receipt);
+                    }
+                    Ok(receipt)
+                }
                 _ => Err(unavailable()),
             })
     }
@@ -360,6 +422,9 @@ impl ActionProvider for WorkspaceActionProvider {
     }
 
     fn observed(&self, _caller: &Caller, id: &InvocationId, state: Option<&InvocationState>) {
+        if let Some(trace) = &self.trace {
+            trace.on_observed(*id, state);
+        }
         steps::looked(id, state);
     }
 
@@ -842,6 +907,16 @@ pub struct ServerAgents {
         Arc<ticketed_keys::DeviceAgentKeys>,
         Arc<dyn ticketed_keys::AgentKeyTickets>,
     )>,
+    /// Optional sub-agent supervision coordinator (bounce budgets, acceptance briefs, workspace skills).
+    supervision: Option<Arc<supervision::Supervision>>,
+    /// Optional proactive background initiative / look-round engine.
+    initiative: Option<Arc<initiative::Initiative>>,
+    /// Optional external coding-harness registry.
+    coders: Option<Arc<coding::Coders>>,
+    /// Registered ask carriers (e.g. coding egress approvals, vault/connect flows).
+    carriers: asks::Carriers,
+    /// Shared TTL caches for intro, device-context distillation, and model checks.
+    caches: Arc<turn_context::AgentCaches>,
 }
 
 impl ServerAgents {
@@ -927,7 +1002,95 @@ impl ServerAgents {
             #[cfg(any(test, feature = "fixture-servers"))]
             web_routes: None,
             asking: None,
+            supervision: None,
+            initiative: None,
+            coders: None,
+            carriers: asks::Carriers::default(),
+            caches: Arc::default(),
         }
+    }
+
+    /// Attach a sub-agent [`supervision::Supervision`] coordinator (durable bounce budgets,
+    /// acceptance criteria, drift records, and workspace-shared skills).
+    #[must_use]
+    pub fn with_supervision(mut self, supervision: Arc<supervision::Supervision>) -> Self {
+        self.supervision = Some(supervision);
+        self
+    }
+
+    /// The attached supervision coordinator, if configured.
+    #[must_use]
+    pub fn supervision(&self) -> Option<&Arc<supervision::Supervision>> {
+        self.supervision.as_ref()
+    }
+
+    /// Attach a proactive [`initiative::Initiative`] engine for look-rounds and proposals.
+    #[must_use]
+    pub fn with_initiative(mut self, initiative: Arc<initiative::Initiative>) -> Self {
+        self.initiative = Some(initiative);
+        self
+    }
+
+    /// The attached proactive initiative engine, if configured.
+    #[must_use]
+    pub fn initiative(&self) -> Option<&Arc<initiative::Initiative>> {
+        self.initiative.as_ref()
+    }
+
+    /// Attach an external [`coding::CodingHost`] for coding sub-agents and register the coding
+    /// egress ask carrier (`coding-egress`) on [`Self::carriers`].
+    #[must_use]
+    pub fn with_coding(mut self, host: Arc<dyn coding::CodingHost>) -> Self {
+        self.coders = Some(Arc::new(coding::Coders::new(host)));
+        self.carriers.register(
+            coding::EGRESS_WAY,
+            Arc::new(coding::EgressAnswers::new(self.workspaces.clone())),
+        );
+        self
+    }
+
+    /// The attached external coding-harness registry, if configured.
+    #[must_use]
+    pub fn coders(&self) -> Option<&Arc<coding::Coders>> {
+        self.coders.as_ref()
+    }
+
+    /// Register a carrier handler for server-initiated interactive asks.
+    pub fn carries(&self, carrier: impl Into<String>, handler: Arc<dyn asks::Carries>) {
+        self.carriers.register(carrier, handler);
+    }
+
+    /// Registry of ask carriers installed on this host.
+    #[must_use]
+    pub fn carriers(&self) -> &asks::Carriers {
+        &self.carriers
+    }
+
+    /// Shared bounded TTL caches (intro, device-context distillation, model checks).
+    #[must_use]
+    pub fn caches(&self) -> &Arc<turn_context::AgentCaches> {
+        &self.caches
+    }
+
+    /// Trigger background device-context distillation for eligible synced contexts in `workspace`.
+    pub async fn maybe_distill_device_contexts(&self, workspace: &str) {
+        let record = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
+        let agents: BTreeMap<String, Agent> = match self
+            .read::<WorkspaceAgents>(workspace, AGENTS_OWNER, &record)
+            .await
+        {
+            Ok(Some(roster)) => roster
+                .agents
+                .into_iter()
+                .map(|a| (a.id.0.clone(), a))
+                .collect(),
+            Ok(None) => BTreeMap::new(),
+            Err(error) => {
+                tracing::warn!(%workspace, %error, "could not read workspace roster for device context distillation");
+                return;
+            }
+        };
+        self.maybe_distill_device_contexts_in(workspace, &agents).await;
     }
 
     /// Ask with a ticket `tickets` serves to run each agent of another person's this device may
@@ -1419,7 +1582,12 @@ impl ServerAgents {
         clippy::significant_drop_tightening,
         reason = "the turn's own providers are handed to its service, which keeps them for the turn"
     )]
-    async fn scope(&self, workspace: &str, turn: &Turn) -> Result<TurnScope, String> {
+    async fn scope(
+        &self,
+        workspace: &str,
+        turn: &Turn,
+        stop: Arc<AtomicBool>,
+    ) -> Result<TurnScope, String> {
         let workspace_id = WorkspaceId::parse(workspace).ok_or("not a workspace id")?;
         let person: [u8; 32] = hex::decode(&turn.person)
             .ok()
@@ -1441,9 +1609,11 @@ impl ServerAgents {
             Some(saver) => agent.agent_of(saver.clone()),
             None => agent,
         };
+        let trace = shortcuts::TurnTrace::default();
         let mut scope = TurnScope {
             provider: WorkspaceActionProvider::new(self.actions.clone(), workspace_id)
-                .serving_ask(&turn.request),
+                .serving_ask(&turn.request)
+                .with_trace(trace.clone()),
             agent,
             workspace: workspace.to_owned(),
             workspace_id,
@@ -1452,7 +1622,7 @@ impl ServerAgents {
                 .tilolang()
                 .map(|tilolang| tilolang.rich_text),
         };
-        team::join(&self.workspaces, turn, &mut scope).await;
+        team::join_with(self, turn, stop, &mut scope).await;
         across::join(&self.workspaces, self.placed.as_ref(), turn, &mut scope).await;
         // What the turn's tools reach beside the workspace's resources, each a provider of the
         // turn's own ([`TurnProvider`]): what its workspace keeps for the person who asked it
@@ -1483,6 +1653,16 @@ impl ServerAgents {
                     workspace,
                     turn,
                 )));
+        // Hosted assistant, workspace activity, personal/workspace skills, replayable shortcuts,
+        // and proactive initiative providers.
+        action_provider::attach_turn_providers(
+            &self.workspaces,
+            self.supervision.clone(),
+            self.initiative.clone(),
+            turn,
+            trace,
+            &mut scope,
+        );
         Ok(scope)
     }
 
@@ -1498,7 +1678,7 @@ impl ServerAgents {
         claim: Arc<tilo_workspace_service::work::Claim>,
         progress: &TurnProgress,
     ) -> (Result<(), String>, Value, Option<String>) {
-        let scope = match self.scope(workspace, turn).await {
+        let scope = match self.scope(workspace, turn, going.stop_flag()).await {
             Ok(scope) => scope,
             // A turn whose scope could not be made failed: the same cause may run again.
             Err(error) => return (Err(error.clone()), Value::Null, Some(error)),
@@ -1573,10 +1753,37 @@ impl ServerAgents {
                 progress.began();
                 let web = self.web(workspace);
                 // What this server keeps of what was learned about the person, where the turn
-                // is their own keeper's conversation with the agent: the newest facts, as data.
-                let told = learned::learned_for(&self.workspaces, workspace, &turn)
-                    .await
-                    .map(|known| learned::told(&known));
+                // is their own keeper's conversation with the agent, plus personal/workspace
+                // skills and any sub-agent supervision brief.
+                let mut told_parts = Vec::new();
+                if let Some(known) = learned::learned_for(&self.workspaces, workspace, &turn).await {
+                    let s = learned::told(&known);
+                    if !s.is_empty() {
+                        told_parts.push(s);
+                    }
+                }
+                let skill_text = skills::told_turn_additions(
+                    &self.workspaces,
+                    self.supervision.as_deref(),
+                    workspace,
+                    &turn,
+                )
+                .await;
+                if !skill_text.is_empty() {
+                    told_parts.push(skill_text);
+                }
+                let sup_text = sub_agents::supervision_prompt(
+                    &turn,
+                    self.supervision.as_deref(),
+                    workspace,
+                );
+                if !sup_text.is_empty() {
+                    told_parts.push(sup_text);
+                }
+                let told = (!told_parts.is_empty()).then(|| told_parts.concat());
+                let loop_config = turn_loop::TurnLoopConfig::standard(
+                    tilo_agent_session::model::CallCause::turn(),
+                );
                 Box::pin(work(
                     model,
                     &scope,
@@ -1589,6 +1796,8 @@ impl ServerAgents {
                         web,
                         keeping,
                         progress,
+                        supervision: self.supervision.as_deref(),
+                        loop_config,
                     },
                 ))
                 .await
@@ -2776,12 +2985,15 @@ async fn invoke_at(
 }
 
 /// What a turn has beside its agent's own tools: what it was told of its person, the public
-/// web it may look up, what it keeps of what it learns, and how far it tells its follower it got.
+/// web it may look up, what it keeps of what it learns, supervision, loop configuration, and
+/// how far it tells its follower it got.
 struct Beside<'a> {
     told: Option<String>,
     web: web_search::Web,
     keeping: Option<&'a learned::Keeping>,
     progress: &'a TurnProgress,
+    supervision: Option<&'a supervision::Supervision>,
+    loop_config: turn_loop::TurnLoopConfig,
 }
 
 /// How far a turn got, as whoever follows its invocation is told: the phase it is in and the
@@ -2834,6 +3046,8 @@ async fn work(
         web,
         keeping,
         progress,
+        supervision,
+        loop_config,
     } = beside;
     let Some(turns) = tokio::task::spawn_blocking(move || model())
         .await
@@ -2855,6 +3069,10 @@ async fn work(
         Ok(server) => server,
         Err(error) => return (Outcome::Failed(error.to_string()), 0, TurnUsage::default()),
     };
+    let reads = steps::reads(&server).await;
+    let loop_state = turn_loop::TurnLoopState::new(reads);
+    let offered = offered::Offered::for_agent(Arc::new(server))
+        .with_round_finish(loop_state.round_finish_handle());
     // How the turn answers, what it keeps about its person and the public web it may look up are
     // actions beside the agent tools, each told to the model as it publishes it.
     let mut own_tools = turn_tools::definitions(turn, keeping.is_some());
@@ -2872,19 +3090,22 @@ async fn work(
         own_tools,
         sees: turns.sees(),
         budget,
-        most_rounds: None,
+        most_rounds: loop_config.most_rounds,
         output_tokens: ANSWER_TOKENS,
         context_chars: turns.context_chars().unwrap_or(ASKED_CONTEXT_CHARS),
         result_bytes: MOST_RESULT_BYTES,
         round_time: TURN_TIME,
+        allow_silent: loop_config.allow_silent(),
         key: format!("{}:{}", turn.agent.id.0, turn.cause),
         ..tilo_agent_turn::Asked::new(instructions, turn.request.clone())
     };
     let agent = turn.agent.id.0.clone();
+    let is_sub = turn.agent.is_sub();
     let usage = Arc::new(Mutex::new(TurnUsage::default()));
     let model = Arc::new(Mutex::new(Asking {
         usage: Arc::clone(&usage),
         turns: asking::again(turns, going.stop_flag()),
+        cause: loop_config.call_cause.clone(),
     }));
     let written = reply.written.clone();
     let answering = Answering {
@@ -2892,15 +3113,19 @@ async fn work(
         going,
         keeping,
         progress,
+        supervision,
+        agent: agent.clone(),
+        is_sub,
+        loop_state: &loop_state,
         at: tokio::sync::Mutex::new((turn, reply)),
         written,
-        server: &server,
+        offered: &offered,
         web: &web,
     };
     // Every line the turn writes names its workspace and its agent: a server runs the turns of
     // many workspaces at once, and its log says whose step each line is.
     let span = tracing::info_span!("turn", workspace = %scope.workspace, %agent);
-    let (outcome, cost) = tilo_agent_turn::work(&server, model, &asked, &answering)
+    let (outcome, cost) = tilo_agent_turn::work(&offered, model, &asked, &answering)
         .instrument(span)
         .await;
     if let Outcome::Answered(words) = &outcome {
@@ -2916,6 +3141,7 @@ async fn work(
 struct Asking {
     usage: Arc<Mutex<TurnUsage>>,
     turns: Box<dyn PlanTurns>,
+    cause: tilo_agent_session::model::CallCause,
 }
 
 impl tilo_agent_turn::Model for Asking {
@@ -2935,10 +3161,11 @@ impl tilo_agent_turn::Model for Asking {
         deadline: Instant,
         heard: &mut (dyn FnMut(StreamEvent) + Send),
     ) -> Result<ModelResponse, String> {
-        let answer = self
-            .turns
-            .turn_streaming(request, key, deadline, false, heard)
-            .map_err(|error| format!("My model did not answer: {}", error.message))?;
+        let answer = tilo_agent_session::model::with_call_cause(self.cause.clone(), || {
+            self.turns
+                .turn_streaming(request, key, deadline, false, heard)
+        })
+        .map_err(|error| format!("My model did not answer: {}", error.message))?;
         let mut usage = self.usage.lock_recover();
         if let Some(answered) = self.turns.answered_by() {
             usage.answered = Some(answered);
@@ -2961,20 +3188,41 @@ struct Answering<'a> {
     progress: &'a TurnProgress,
     /// What a turn that knows and keeps facts keeps of what it learns ([`learned`]).
     keeping: Option<&'a learned::Keeping>,
+    /// Optional supervision coordinator for recording sub-agent drift.
+    supervision: Option<&'a supervision::Supervision>,
+    /// Id of the agent running this turn.
+    agent: String,
+    /// Whether the running agent is a sub-agent.
+    is_sub: bool,
+    /// Shared per-turn parallel-read, 1-round finish, and drift-loop state.
+    loop_state: &'a turn_loop::TurnLoopState,
     /// The ask the turn answers now, and where its answer is written.
     at: tokio::sync::Mutex<(&'a mut Turn, &'a mut Reply)>,
     /// What the model wrote into the reply, kept as the reply's own: a round that calls tools
     /// leaves what it wrote in the reply, and the answer stands below it.
     written: Written,
-    /// The turn's agent tools, which a document it answers with is read through.
-    server: &'a McpServer<WorkspaceActionProvider>,
+    /// The turn's filtered agent tools, which a document it answers with is read through.
+    offered: &'a offered::Offered<WorkspaceActionProvider>,
     /// The public web the turn may look up in ([`web_search`]).
     web: &'a web_search::Web,
 }
 
-impl tilo_agent_turn::Doing<McpServer<WorkspaceActionProvider>> for Answering<'_> {
+impl tilo_agent_turn::Doing<offered::Offered<WorkspaceActionProvider>> for Answering<'_> {
     fn stopped(&self) -> bool {
-        self.going.stopped()
+        self.going.stopped() || self.loop_state.drift_stopped()
+    }
+
+    fn on_round_calls_start(&self) {
+        self.loop_state.on_round_calls_start();
+    }
+
+    fn can_run_in_parallel(&self, call: &ToolCall) -> bool {
+        self.loop_state.can_run_in_parallel(call)
+    }
+
+    fn finished_by_tools(&self) -> Option<String> {
+        self.loop_state
+            .take_finished_by_tools(!self.written.wrote().trim().is_empty())
     }
 
     /// Each step is the turn invocation's own, which Chat shows beside the reply; what it
@@ -2998,6 +3246,20 @@ impl tilo_agent_turn::Doing<McpServer<WorkspaceActionProvider>> for Answering<'_
         }
         let timed = steps::Step::begin(&call.name, (step.nth, step.of));
         let answer = Box::pin(timed.carried_out(work)).await;
+        if let Some((signal, alert_count)) = self.loop_state.note_tool_outcome(call, &answer) {
+            tracing::warn!(
+                workspace = %self.scope.workspace,
+                agent = %self.agent,
+                alert_count,
+                signal = %signal.summary(),
+                "turn drift detected"
+            );
+            if self.is_sub
+                && let Some(sup) = self.supervision
+            {
+                sup.note_drift(&self.scope.workspace, &self.agent, &signal);
+            }
+        }
         self.progress
             .at("working", (step.nth.saturating_add(1), step.of));
         timed.say(answer.text.len(), answer.is_error);
@@ -3031,7 +3293,7 @@ impl tilo_agent_turn::Doing<McpServer<WorkspaceActionProvider>> for Answering<'_
                 }
                 Ok(turn_tools::Call::Document { path, title }) => {
                     let at = self.at.lock().await;
-                    Box::pin(at.1.document(self.server, &path, title.as_deref())).await
+                    Box::pin(at.1.document(self.offered.server(), &path, title.as_deref())).await
                 }
                 Ok(turn_tools::Call::Learned(action)) => {
                     learned::invoke(self.keeping, action, &call.input).await
@@ -3073,7 +3335,7 @@ impl tilo_agent_turn::Doing<McpServer<WorkspaceActionProvider>> for Answering<'_
     /// say the answer follows below, and the turn goes on as the newest of it, inside that ask.
     async fn went_on(
         &self,
-    ) -> Result<Option<tilo_agent_turn::WentOn<McpServer<WorkspaceActionProvider>>>, String> {
+    ) -> Result<Option<tilo_agent_turn::WentOn<offered::Offered<WorkspaceActionProvider>>>, String> {
         let came = self.going.take();
         let Some((newest, passed)) = came.split_last() else {
             return Ok(None);
@@ -3092,6 +3354,10 @@ impl tilo_agent_turn::Doing<McpServer<WorkspaceActionProvider>> for Answering<'_
             .map_err(|error| error.to_string());
         drop(at);
         let server = server?;
+        let reads = steps::reads(&server).await;
+        self.loop_state.set_reads(reads);
+        let offered = offered::Offered::for_agent(Arc::new(server))
+            .with_round_finish(self.loop_state.round_finish_handle());
         let told = came
             .iter()
             .map(|next| next.request.as_str())
@@ -3099,7 +3365,7 @@ impl tilo_agent_turn::Doing<McpServer<WorkspaceActionProvider>> for Answering<'_
             .join("\n\n");
         Ok(Some(tilo_agent_turn::WentOn {
             told,
-            tools: Some(server),
+            tools: Some(offered),
         }))
     }
 

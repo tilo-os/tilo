@@ -441,18 +441,7 @@ impl fmt::Debug for Mail {
 }
 
 fn escaped(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        match c {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            c => out.push(c),
-        }
-    }
-    out
+    tilo_actions::text::xml_escape::escape_html_attr(text)
 }
 
 /// `template` with each placeholder filled once, left to right: a value that itself spells a

@@ -15,6 +15,7 @@ mod envelopes;
 mod fetch;
 pub mod install;
 mod link;
+pub mod oauth;
 mod page;
 mod page_errors;
 #[cfg(test)]
@@ -111,6 +112,9 @@ impl Web {
         ) {
             outside.push(Arc::new(apple));
         }
+        if let Some(linq) = &self.linq {
+            outside.push(Arc::new(linq.clone()));
+        }
         let Some(first) = outside.pop() else {
             return;
         };
@@ -118,6 +122,20 @@ impl Web {
         for more in outside {
             teller = teller.also(more);
         }
+        runtime.spawn(teller.run());
+    }
+
+    #[cfg(not(feature = "agents"))]
+    fn serve_linq_teller(&self) {
+        let (Some(workspaces), Some(linq), Ok(runtime)) = (
+            &self.workspaces,
+            &self.linq,
+            tokio::runtime::Handle::try_current(),
+        ) else {
+            return;
+        };
+        let teller =
+            tilo_app_host::agents::telling::Teller::new(workspaces.clone(), Arc::new(linq.clone()));
         runtime.spawn(teller.run());
     }
 }
@@ -216,6 +234,8 @@ struct Web {
     /// The wait lists this host serves, built from each workspace's entry when
     /// a page asks for one.
     served_lists: ServedLists,
+    /// The Linq iMessage bridge, when configured at server start.
+    linq: Option<crate::device::keep::linq::LinqBridge>,
 }
 
 /// What a workspace's entry says of its wait list: how many addresses it
@@ -653,6 +673,37 @@ async fn serve_parts(parts: WebParts) -> Result<WebHandle, ServerError> {
         0o644,
     )
     .map_err(|error| failed(format!("keep this host's name: {error}")))?;
+    if let Some(workspaces) = &workspaces {
+        // Prefer an https:// site origin over a plain loopback origin so browser OAuth
+        // callbacks and MCP Client ID Metadata Documents work across devices.
+        let oauth_origin = if public_origin
+            .as_deref()
+            .is_some_and(|origin| origin.starts_with("http://"))
+        {
+            config
+                .site
+                .as_deref()
+                .and_then(Site::new)
+                .filter(|site| site.origin.starts_with("https://"))
+                .map(|site| site.origin)
+                .or_else(|| public_origin.clone())
+        } else {
+            public_origin.clone()
+        };
+        if let Some(origin) = oauth_origin {
+            workspaces.set_public_origin(origin);
+        }
+    }
+    let linq = workspaces.as_ref().and_then(|workspaces| {
+        let bridge = crate::device::keep::linq::LinqBridge::open(
+            context.linq.get(),
+            &state_root,
+            workspaces.clone(),
+            config.site.as_deref(),
+        )?;
+        bridge.register_provider();
+        Some(bridge)
+    });
     let web = Arc::new(Web {
         context: context.clone(),
         server_info,
@@ -671,6 +722,7 @@ async fn serve_parts(parts: WebParts) -> Result<WebHandle, ServerError> {
         site: config.site.as_deref().and_then(Site::new),
         state_root: state_root.clone(),
         served_lists: ServedLists::default(),
+        linq: linq.clone(),
     });
     // Each listed workspace's wait list opens now: its entry mails the addresses
     // people leave, and the invitations members ask for, from the start.
@@ -707,7 +759,12 @@ async fn serve_parts(parts: WebParts) -> Result<WebHandle, ServerError> {
         public_origin.as_deref(),
         addr,
     );
+    #[cfg(not(feature = "agents"))]
+    web.serve_linq_teller();
     let mut tasks = Vec::new();
+    if let Some(linq) = linq {
+        tasks.push(tokio::spawn(linq.run()));
+    }
     tasks.extend(fetch.metrics);
     let mut plain_origin = None;
     if let Some(plain) = config.plain_listen {
@@ -1236,6 +1293,36 @@ async fn handle(web: &Web, request: Request<hyper::body::Incoming>) -> Response<
         .is_some_and(|route| route == protocol::FETCH_PATH)
     {
         return fetch::handle(web, request).await;
+    }
+    // Server-hosted OAuth start, callback, and CIMD routes (RFC 9700 browser-bound):
+    // dispatched ahead of POST-only and without permissive CORS headers.
+    if let Some(oauth_route) = request
+        .uri()
+        .path()
+        .strip_prefix(API_PREFIX)
+        .and_then(oauth::parse_route)
+    {
+        return oauth::handle(web, &request, oauth_route).await;
+    }
+    // Inbound Linq Partner API v3 webhook endpoint (Standard Webhooks HMAC-SHA256).
+    if request
+        .uri()
+        .path()
+        .strip_prefix(API_PREFIX)
+        .is_some_and(|route| route == crate::device::keep::linq::WEBHOOK_ROUTE)
+    {
+        if request.method() != Method::POST {
+            return status(StatusCode::METHOD_NOT_ALLOWED, "POST only");
+        }
+        let Some(linq) = web.linq.as_ref() else {
+            return status(StatusCode::NOT_FOUND, "linq bridge not configured");
+        };
+        let (parts, bytes) = match body(request, MAX_REQUEST_BYTES).await {
+            Ok(parsed) => parsed,
+            Err(response) => return response,
+        };
+        let outcome = linq.handle_webhook(&parts.headers, &bytes).await;
+        return status(outcome.status, outcome.message);
     }
     // The page's face, which the page's stylesheet names on this origin.
     if request.method() == Method::GET

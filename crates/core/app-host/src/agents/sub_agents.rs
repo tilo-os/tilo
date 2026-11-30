@@ -37,6 +37,8 @@ pub struct Line {
     pub root: Agent,
     /// The agent that started it, while the list still holds that one.
     pub starter: Option<Agent>,
+    /// All ancestors along the starter chain (cycle-safe, immediate starter first).
+    pub ancestors: Vec<Agent>,
     /// Whether what the turn answers came from its line of starters (its job, a note) rather
     /// than from its person: when such work ends, its starter is told.
     pub from_starter: bool,
@@ -55,6 +57,7 @@ pub(super) fn line_of(
         .iter()
         .find(|its| its.id.0 == sub.started_by)
         .cloned();
+    let ancestors = roster.ancestors_of(agent).into_iter().cloned().collect();
     let from_starter = event
         .actor
         .agent_id()
@@ -62,6 +65,7 @@ pub(super) fn line_of(
     Some(Line {
         root: roster.root_of(agent).clone(),
         starter,
+        ancestors,
         from_starter,
     })
 }
@@ -168,6 +172,35 @@ pub(super) fn told(turn: &Turn) -> String {
         job = sub.job,
         team = super::team::told(turn),
     )
+}
+
+/// Additional supervision acceptance brief for a sub-agent turn, when supervision is attached.
+pub(super) fn supervision_prompt(
+    turn: &Turn,
+    supervision: Option<&super::supervision::Supervision>,
+    workspace: &str,
+) -> String {
+    let (Some(sub), Some(sup)) = (&turn.agent.sub, supervision) else {
+        return String::new();
+    };
+    let mut out = String::new();
+    let brief = sup.brief_for(workspace, &sub.job, &sub.role);
+    let section = brief.format_prompt();
+    if !section.is_empty() {
+        out.push_str("\n\n");
+        out.push_str(&section);
+    }
+    let rec = sup.store().record_of(workspace, &turn.agent.id.0);
+    if let Some(criteria) = rec
+        .acceptance
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        out.push_str("\n\nAcceptance criteria from your starter:\n");
+        out.push_str(criteria);
+    }
+    out
 }
 
 impl ServerAgents {

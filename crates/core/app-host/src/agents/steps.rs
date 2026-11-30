@@ -11,15 +11,37 @@
 //! have, or `other`; nothing a tool was called with, nothing it answered and no word of a
 //! person's is in it.
 
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use tilo_actions::remote::{InvocationState, Pending, ReceiptStatus, RemoteActionMessage};
+use tilo_actions::remote::{
+    ActionProvider, InvocationState, Pending, ReceiptStatus, RemoteActionMessage,
+};
 use tilo_actions::{ActionFailure, InvocationId, InvocationUpdate};
 use tilo_agent_turn::logged::offered_name;
 use tilo_lock::MutexRecover as _;
+use tilo_mcp::McpServer;
 use tokio::task::futures::TaskLocalFuture;
+
+/// Query the set of read-only MCP tool names currently exposed by `server` (parallel-safe calls).
+pub(super) async fn reads<H: ActionProvider + Send + Sync + 'static>(
+    server: &McpServer<H>,
+) -> HashSet<String> {
+    tilo_agent_turn::Tools::list(server)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|tool| {
+            matches!(
+                tool.name.as_str(),
+                "tilo_ls" | "tilo_read" | "tilo_find" | "tilo_link" | "tilo_help"
+            )
+        })
+        .map(|tool| tool.name)
+        .collect()
+}
 
 tokio::task_local! {
     /// What the tool call being carried out has asked of the workspace's action service.

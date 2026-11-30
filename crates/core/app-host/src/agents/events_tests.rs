@@ -431,3 +431,26 @@ fn an_event_on_mail_waits_on_its_persons_own_accounts() {
     .unwrap_or_default();
     assert!(refused.contains("`folder`"), "{refused}");
 }
+
+#[test]
+fn resolve_relative_when_handles_durations_passthrough_and_bounds() {
+    let base_ms: i64 = "2026-11-20T20:00:00Z"
+        .parse::<jiff::Timestamp>()
+        .expect("ts")
+        .as_millisecond();
+    assert_eq!(
+        resolve_relative_when("in 1 hour and 30 minutes", base_ms).unwrap(),
+        Some("once at 2026-11-20T21:30:00Z".to_owned())
+    );
+    assert_eq!(
+        resolve_relative_when("IN 2h 15m 10s", base_ms).unwrap(),
+        Some("once at 2026-11-20T22:15:10Z".to_owned())
+    );
+    for pass in ["once at 2026-11-20T20:05:00Z", "every day at 09:00"] {
+        assert_eq!(resolve_relative_when(pass, base_ms).unwrap(), None);
+    }
+    for bad in ["in 0 minutes", "in ", "in a moment", "in 9999999999 days"] {
+        assert!(resolve_relative_when(bad, base_ms).is_err(), "{bad}");
+    }
+    assert!(resolve_relative_when("in 1 second", i64::MAX).is_err());
+}

@@ -105,6 +105,8 @@ use tilo_workspace_service::workspaces::providers::{Providers, Reach};
 
 // A page action handed to a window for a turn this server carries out itself.
 mod turn_pages;
+// Shared turn-RPC waiting, settlement, and cancel-safe registration.
+mod turn_rpc;
 
 /// The app a hosted workspace opens Browser through.
 pub use tilo_app_id::apps::BROWSER as APP;

@@ -23,13 +23,12 @@
 //!
 //! Nothing here keeps a text: it is held for the one sealing and wiped.
 
-use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
-
-use serde_json::{Map, json};
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+use serde_json::{Map, json};
 use tilo_action_services::environment_device::{ItemUse, ItemUsed};
 use tilo_actions::remote::asked::AskedFacts;
 use tilo_actions::remote::{
@@ -43,19 +42,14 @@ use tilo_user_identity::{AgentScope, DeviceCert};
 use tilo_workspace_records::vault::FillField;
 
 use super::HostedBrowsers;
+use super::turn_rpc::{
+    ANSWER_HOLD_MS, FILL_RPC, MAX_WAITING, STARTING, Said, WaitingGuard, ended,
+};
 use tilo_server_protocol::WorkspaceId;
 
 /// The Browser's page action that fills a field from a vault item by reference, with the
 /// parameters it declares: `element` and `item`.
 pub const FILL_PAGE_SECRET: &str = "fill_page_secret";
-/// How long a window has to say how a fill it was handed ended.
-const FILL_WAIT: Duration = Duration::from_secs(60);
-/// How long a window is asked to hold an answer back for the fill to end, in milliseconds.
-const ANSWER_HOLD_MS: u32 = 20_000;
-/// How long this server waits before it asks a window again how a fill ended.
-const ASK_AGAIN: Duration = Duration::from_millis(250);
-/// The most fills that wait on windows at a time.
-const MAX_FILLS: usize = 256;
 
 /// A fill handed to a window that has not said how it ended.
 struct Waiting {
@@ -68,36 +62,10 @@ struct Waiting {
     releasing: Option<Releasing>,
 }
 
-/// What a window said of one fill, in the order it said it, for whoever waits for its end.
-#[derive(Default)]
-struct Said {
-    statuses: Mutex<VecDeque<ReceiptStatus>>,
-    told: tokio::sync::Notify,
-}
-
-impl Said {
-    /// The window said `status`.
-    fn say(&self, status: ReceiptStatus) {
-        self.statuses.lock_recover().push_back(status);
-        self.told.notify_one();
-    }
-
-    /// Have what the window answers (`answer`) said here once it comes.
-    fn follow(self: &Arc<Self>, answer: Pending<Option<RemoteActionMessage>>) {
-        let said = Arc::clone(self);
-        answer.then(move |reply| said.say(status_of(reply.flatten())));
-    }
-
-    /// The next thing the window said, once it has said one.
-    async fn next(&self) -> ReceiptStatus {
-        loop {
-            let next = self.statuses.lock_recover().pop_front();
-            if let Some(status) = next {
-                return status;
-            }
-            self.told.notified().await;
-        }
-    }
+/// Have what the window answers (`answer`) said into `said` once it comes.
+fn follow(said: &Arc<Said>, answer: Pending<Option<RemoteActionMessage>>) {
+    let said = Arc::clone(said);
+    answer.then(move |reply| said.say(status_of(reply.flatten())));
 }
 
 /// The fills this server handed to windows for its turns, by the page action's id.
@@ -127,13 +95,12 @@ impl HostedBrowsers {
     ) -> Result<InvocationUpdate, ActionCallError> {
         let Some((window, page)) = self.window_and_page(workspace_id) else {
             return Err(ActionCallError::Refused {
-                reason: "No Browser window is open in this workspace, so there is no page to fill"
-                    .to_owned(),
+                reason: FILL_RPC.no_window.to_owned(),
             });
         };
         let (Some(hand), Some(own)) = (self.hand(), self.own_device()) else {
             return Err(ActionCallError::Unavailable {
-                reason: "Browser is still starting. Try again in a minute.".to_owned(),
+                reason: STARTING.to_owned(),
             });
         };
         self.meter
@@ -143,71 +110,47 @@ impl HostedBrowsers {
             })?;
         let invocation = fill.invocation;
         let said = Arc::new(Said::default());
-        {
-            let mut fills = self.turn_fills.0.lock_recover();
-            if fills.len() >= MAX_FILLS {
-                return Err(ActionCallError::Unavailable {
-                    reason: "too many page fills are waiting for their window; ask again shortly"
-                        .into(),
-                });
-            }
-            fills.insert(
-                invocation,
-                Waiting {
-                    workspace_id,
-                    window: window.device,
-                    item: fill.item.clone(),
-                    releasing: Some(releasing),
-                },
-            );
-        }
-        said.follow(hand.frame(
-            workspace_id,
-            own,
-            window.device,
-            RemoteActionMessage::Invoke(fill_request(&page, &fill)),
-        ));
-        let ask_again = || {
-            said.follow(hand.frame(
+        let guard = WaitingGuard::register(
+            &self.turn_fills.0,
+            invocation,
+            Waiting {
+                workspace_id,
+                window: window.device,
+                item: fill.item.clone(),
+                releasing: Some(releasing),
+            },
+            FILL_RPC.too_many,
+        )?;
+        follow(
+            &said,
+            hand.frame(
                 workspace_id,
                 own,
                 window.device,
-                RemoteActionMessage::Observe {
-                    correlation: 0,
-                    invocation,
-                    wait_ms: Some(ANSWER_HOLD_MS),
-                    seen: None,
-                },
-            ));
+                RemoteActionMessage::Invoke(fill_request(&page, &fill)),
+            ),
+        );
+        let ask_again = || {
+            follow(
+                &said,
+                hand.frame(
+                    workspace_id,
+                    own,
+                    window.device,
+                    RemoteActionMessage::Observe {
+                        correlation: 0,
+                        invocation,
+                        wait_ms: Some(ANSWER_HOLD_MS),
+                        seen: None,
+                    },
+                ),
+            );
         };
-        let ended = tokio::time::timeout(FILL_WAIT, ended(&said, ask_again)).await;
-        self.turn_fills.0.lock_recover().remove(&invocation);
-        match ended {
-            Ok(ReceiptStatus::Completed { output }) => {
-                let workspace = self
-                    .open
-                    .lock_recover()
-                    .get(&workspace_id)
-                    .map(|up| up.workspace.clone());
-                if let Some(workspace) = workspace {
-                    self.counted(&workspace);
-                }
-                Ok(InvocationUpdate::Succeeded { invocation, output })
-            }
-            Ok(ReceiptStatus::Failed { error }) => {
-                Ok(InvocationUpdate::Failed { invocation, error })
-            }
-            Ok(ReceiptStatus::Cancelled { message }) => Ok(InvocationUpdate::Cancelled {
-                invocation,
-                message,
-            }),
-            Ok(ReceiptStatus::Rejected { error }) => Err(error),
-            Ok(ReceiptStatus::Accepted) | Err(_) => Err(ActionCallError::Unavailable {
-                reason: "The Browser window did not say how the fill ended: take the field \
-                             as not filled."
-                    .to_owned(),
-            }),
-        }
+        let outcome = tokio::time::timeout(FILL_RPC.wait, ended(&said, ask_again))
+            .await
+            .ok();
+        drop(guard);
+        self.settle_turn_rpc(workspace_id, invocation, outcome, &FILL_RPC)
     }
 
     /// This server's own device and its person, as the transport names them: whom a window
@@ -283,10 +226,9 @@ impl HostedBrowsers {
             decided
         });
         let mut fills = self.turn_fills.0.lock_recover();
-        if fills.len() >= MAX_FILLS {
+        if fills.len() >= MAX_WAITING {
             return Err(ActionCallError::Unavailable {
-                reason: "too many page fills are waiting for their window; ask again shortly"
-                    .into(),
+                reason: FILL_RPC.too_many.into(),
             });
         }
         fills.insert(
@@ -387,7 +329,7 @@ impl HostedBrowsers {
 
 /// The page action `page`'s window is handed for `fill`, answered at once where the fill ends
 /// quickly.
-fn fill_request(page: &PageWindow, fill: &TurnFill) -> InvokeRequest {
+pub(super) fn fill_request(page: &PageWindow, fill: &TurnFill) -> InvokeRequest {
     let mut arguments = Map::new();
     arguments.insert("element".into(), json!(fill.element));
     arguments.insert("item".into(), json!(fill.item));
@@ -426,22 +368,8 @@ fn status_of(reply: Option<RemoteActionMessage>) -> ReceiptStatus {
     }
 }
 
-/// How the fill ended whose window says what it says into `said`: the first thing it says
-/// that is an end. While the window says the fill goes on, it is asked again (`ask_again`).
-async fn ended(said: &Said, ask_again: impl Fn()) -> ReceiptStatus {
-    loop {
-        match said.next().await {
-            ReceiptStatus::Accepted => {
-                tokio::time::sleep(ASK_AGAIN).await;
-                ask_again();
-            }
-            status => return status,
-        }
-    }
-}
-
 /// `text` sealed to `device` for the fill `asked` names in `workspace`, as the ask answers it.
-fn sealed(
+pub(super) fn sealed(
     workspace: &str,
     device: [u8; 32],
     asked: &ItemUse,
@@ -509,4 +437,54 @@ pub(super) fn agent_key(
         )
         .in_workspace(workspace)
     })
+}
+
+/// Adapter exposing [`HostedBrowsers`] through [`tilo_person_services::hosted_browser_port::HostedBrowserPort`].
+struct PersonHostedBrowserPort(Arc<HostedBrowsers>);
+
+impl tilo_person_services::hosted_browser_port::HostedBrowserPort for PersonHostedBrowserPort {
+    fn has_browser_for(&self, workspace: WorkspaceId) -> bool {
+        self.0.window_and_page(workspace).is_some()
+    }
+
+    fn fill_page_for_turn(
+        &self,
+        workspace: WorkspaceId,
+        request: tilo_person_services::hosted_browser_port::PageFillRequest,
+        release: tilo_person_services::hosted_browser_port::PageFillCallback,
+    ) -> Pin<Box<dyn Future<Output = Result<InvocationUpdate, ActionCallError>> + Send>> {
+        let browsers = Arc::clone(&self.0);
+        Box::pin(async move {
+            let fill = TurnFill {
+                invocation: request.invocation,
+                element: request.element,
+                item: request.item,
+            };
+            let releasing: Releasing = Box::new(move |origin| {
+                Box::pin(async move {
+                    match release(origin).await {
+                        tilo_person_services::hosted_browser_port::PageFillRelease::Text {
+                            text,
+                            into,
+                        } => Release::Text { text, into },
+                        tilo_person_services::hosted_browser_port::PageFillRelease::Asked(ask) => {
+                            Release::Asked(ask)
+                        }
+                        tilo_person_services::hosted_browser_port::PageFillRelease::Refused(r) => {
+                            Release::Refused(r)
+                        }
+                    }
+                })
+            });
+            browsers.fill_for_turn(workspace, fill, releasing).await
+        })
+    }
+}
+
+impl HostedBrowsers {
+    pub(crate) fn person_port(
+        self: &Arc<Self>,
+    ) -> Arc<dyn tilo_person_services::hosted_browser_port::HostedBrowserPort> {
+        Arc::new(PersonHostedBrowserPort(Arc::clone(self)))
+    }
 }

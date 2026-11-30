@@ -62,6 +62,86 @@ pub const MAX_INSTRUCTION_BYTES: usize = 4 * 1024;
 pub const MAX_EVERY: u64 = 1_000_000;
 /// The shortest period a repeating event may have, in seconds.
 pub const MIN_PERIOD_SECS: u64 = 60;
+/// Maximum relative duration allowed for `in <N> <unit>` event expressions (10 years).
+const MAX_RELATIVE_SECS: i64 = 10 * 365 * 24 * 60 * 60;
+
+/// Resolve a natural relative duration such as `in 1 minute`, `in 90 seconds`, `in 2 hours`, or
+/// `in 1 hour and 30 minutes` into an absolute `once at <ISO-8601 UTC>` trigger line relative to
+/// `now_ms`. Returns `Ok(None)` when `when` does not begin with `in `.
+///
+/// # Errors
+/// Returns a user-readable usage error when `when` starts with `in` but is not a valid positive
+/// duration within 10 years.
+pub fn resolve_relative_when(when: &str, now_ms: i64) -> Result<Option<String>, String> {
+    let trimmed = when.trim();
+    let usage = || {
+        "write a relative duration like `in 1 minute`, `in 30 seconds`, `in 2 hours`, or \
+         `in 1 hour 30 minutes`"
+            .to_owned()
+    };
+    if trimmed.eq_ignore_ascii_case("in") {
+        return Err(usage());
+    }
+    let Some(rest) = trimmed
+        .get(..3)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("in "))
+        .and_then(|_| trimmed.get(3..))
+    else {
+        return Ok(None);
+    };
+    let rest = rest.trim();
+    if rest.is_empty() {
+        return Err(usage());
+    }
+    let mut tokens = rest
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|token| !token.is_empty() && !token.eq_ignore_ascii_case("and"))
+        .peekable();
+    if tokens.peek().is_none() {
+        return Err(usage());
+    }
+    let mut total_secs: i64 = 0;
+    while let Some(token) = tokens.next() {
+        let digits_end = token
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(token.len());
+        if digits_end == 0 {
+            return Err(usage());
+        }
+        let amount: i64 = token
+            .get(..digits_end)
+            .ok_or_else(usage)?
+            .parse()
+            .map_err(|_| usage())?;
+        let unit = if digits_end < token.len() {
+            token.get(digits_end..).ok_or_else(usage)?
+        } else {
+            tokens.next().ok_or_else(usage)?
+        };
+        let scale = match unit.to_ascii_lowercase().as_str() {
+            "s" | "sec" | "secs" | "second" | "seconds" => 1,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600,
+            "d" | "day" | "days" => 86_400,
+            "w" | "wk" | "wks" | "week" | "weeks" => 7 * 86_400,
+            _ => return Err(usage()),
+        };
+        let part = amount.checked_mul(scale).ok_or_else(usage)?;
+        total_secs = total_secs.checked_add(part).ok_or_else(usage)?;
+    }
+    if total_secs <= 0 || total_secs > MAX_RELATIVE_SECS {
+        return Err(
+            "a relative duration must be at least 1 second and at most 10 years".to_owned(),
+        );
+    }
+    let at_ms = total_secs
+        .checked_mul(1000)
+        .and_then(|delta| now_ms.checked_add(delta))
+        .ok_or_else(usage)?;
+    Ok(Some(tilo_automation::trigger_line::trigger_line(
+        &TriggerSpec::Once { at_ms },
+    )))
+}
 /// The input the event's description is kept in: what makes a shortcut an event, and what the
 /// events read back.
 pub const DEFINITION_INPUT: &str = "definition";
@@ -856,16 +936,20 @@ impl WorkspaceEvents {
                         "a workspace keeps at most {MAX_EVENTS} events"
                     ))));
                 }
+                let now_ms = tilo_clock::unix_now_ms_i64();
+                let when = resolve_relative_when(&setup.when, now_ms)
+                    .map_err(refused)?
+                    .unwrap_or(setup.when);
                 let definition = Definition {
                     id: uuid::Uuid::new_v4().to_string(),
                     name: setup.name,
-                    when: setup.when,
+                    when,
                     only_if: setup.only_if,
                     every: setup.every,
                     instruction: setup.instruction,
                     told_as: told_as_of(setup.told_as.as_deref().unwrap_or_default())
                         .map_err(refused)?,
-                    set_up_at_ms: tilo_clock::unix_now_ms_i64(),
+                    set_up_at_ms: now_ms,
                 };
                 let note = Note {
                     purpose: setup.purpose.unwrap_or_default().trim().to_owned(),
@@ -884,7 +968,10 @@ impl WorkspaceEvents {
                     definition.name.clone_from(name);
                 }
                 if let Some(when) = &change.when {
-                    definition.when.clone_from(when);
+                    let now_ms = tilo_clock::unix_now_ms_i64();
+                    definition.when = resolve_relative_when(when, now_ms)
+                        .map_err(refused)?
+                        .unwrap_or_else(|| when.clone());
                 }
                 if let Some(only_if) = &change.only_if {
                     definition.only_if = Some(only_if.clone());
@@ -1160,8 +1247,9 @@ fn described(setting_up: bool) -> Vec<ActionParam> {
         needed("name", "What it is read by, in a few words."),
         needed(
             "when",
-            "What starts it, as one line: `once at 2026-11-17T11:32:00Z` (a moment, with its \
-             offset from UTC), `every day at 09:00`, `every Monday, Thursday at 17:30` (on \
+            "What starts it, as one line: `in 1 minute`, `in 90 seconds`, `in 2 hours` (relative \
+             from now, resolved into a one-time moment), `once at 2026-11-17T11:32:00Z` (a moment, \
+             with its offset from UTC), `every day at 09:00`, `every Monday, Thursday at 17:30` (on \
              the clock of the person it is for; `every day at 09:00 in Europe/Berlin` names \
              another zone), `every 3600 seconds`, `15 minutes before \"start\" in a \
              \"tl.so.tilo.calendar.Event\" where categories is \"Travel\"` (a moment before, `at` \

@@ -113,6 +113,7 @@ fn web_of_at(server: &Server, host: &Host, site: Option<&str>) -> Web {
         site: site.and_then(Site::new),
         state_root: server.state_root().to_path_buf(),
         served_lists: ServedLists::default(),
+        linq: None,
     }
 }
 

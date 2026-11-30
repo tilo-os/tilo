@@ -1,0 +1,213 @@
+//! Catalogue rows for look-round and proposal actions.
+
+use serde_json::json;
+use tilo_actions::api::{ActionAddress, ActionDescriptor, InputSpec};
+use tilo_actions::contract::{
+    ActionContract, ActionKind, ConfirmationPolicy, ExecutionMode, ResultSpec, RetryPolicy,
+    RiskLevel,
+};
+use tilo_actions::params::{ActionParam, ParamType};
+use tilo_actions::remote::person_initiative::{self as pi};
+use tilo_actions::remote::CatalogueRow;
+use tilo_actions::{ExecutionLocus, OperationKind};
+
+use super::{Asker, NAME};
+
+#[derive(Clone, Copy)]
+enum On {
+    LookRound,
+    Proposals,
+}
+
+impl On {
+    const fn meta(self) -> (&'static str, &'static str, &'static str) {
+        match self {
+            Self::LookRound => (pi::LOOK_ROUND, pi::LOOK_ROUND_KIND, NAME),
+            Self::Proposals => (pi::PROPOSALS, pi::PROPOSALS_KIND, "Proposals"),
+        }
+    }
+}
+
+fn settings() -> Vec<ActionParam> {
+    vec![
+        ActionParam::optional(
+            "when",
+            ParamType::Text,
+            "Its rhythm: `every 1800 seconds` (>=300), `every day at 09:00`, `every Monday, Thursday at 17:30`.",
+        ),
+        ActionParam::optional(
+            "dayLimitMicros",
+            ParamType::Integer,
+            "Daily spend cap in millionths of the currency; only the person may raise it.",
+        ),
+    ]
+}
+
+fn proposal_param() -> ActionParam {
+    ActionParam::required(
+        "proposal",
+        ParamType::Text,
+        "The proposal's id, as `list` answers it.",
+    )
+}
+
+fn kind_param() -> ActionParam {
+    ActionParam::required("kind", ParamType::Text, "The kind's word, as `list` answers it.")
+}
+
+fn row(
+    on: On,
+    action: &str,
+    label: &str,
+    description: &str,
+    params: Vec<ActionParam>,
+    kind: ActionKind,
+) -> CatalogueRow {
+    let (res_id, res_kind, res_label) = on.meta();
+    let desc = ActionDescriptor {
+        did: None,
+        state: tilo_actions::ActionState::default(),
+        semantic_identity: None,
+        address: ActionAddress::new(res_id, action),
+        resource_kind: res_kind.to_owned(),
+        resource_label: res_label.to_owned(),
+        action_label: label.to_owned(),
+        keywords: Vec::new(),
+        icon: None,
+        description: Some(description.to_owned()),
+        locus: ExecutionLocus::ServerPreferred,
+        kind: OperationKind::Effect,
+        contract: ActionContract {
+            kind,
+            risk: RiskLevel::Low,
+            confirmation: ConfirmationPolicy::None,
+            retry: RetryPolicy::Idempotent,
+            execution: ExecutionMode::Immediate,
+            result: ResultSpec::Json {
+                schema: json!({"type": "object"}),
+            },
+            ..ActionContract::default()
+        },
+        input: InputSpec::None,
+        params,
+        view: None,
+    };
+    CatalogueRow::for_action(pi::PROVIDER, pi::PROVIDER, desc)
+}
+
+pub(super) fn rows(asker: Asker) -> Vec<CatalogueRow> {
+    let mut out = vec![
+        row(
+            On::LookRound,
+            pi::READ,
+            "Read the look-round",
+            "Status, rhythm, daily spend and limit, and recent looks.",
+            Vec::new(),
+            ActionKind::Read,
+        ),
+        row(
+            On::LookRound,
+            pi::TURN_ON,
+            "Look round on your own",
+            "Wake on a rhythm to look for new work; quiet looks cost nothing.",
+            settings(),
+            ActionKind::Undoable,
+        ),
+        row(
+            On::LookRound,
+            pi::TURN_OFF,
+            "Stop looking round",
+            "Pause looking round until turned on again.",
+            Vec::new(),
+            ActionKind::Undoable,
+        ),
+        row(
+            On::LookRound,
+            pi::CHANGE,
+            "Change the look-round",
+            "Change rhythm or lower daily spend limit; omitted fields stay.",
+            settings(),
+            ActionKind::Undoable,
+        ),
+        row(
+            On::Proposals,
+            pi::LIST,
+            "List proposals",
+            "Proposed work, current state, and per-kind decisions.",
+            Vec::new(),
+            ActionKind::Read,
+        ),
+        row(
+            On::Proposals,
+            pi::DECLINE,
+            "Turn a proposal down",
+            "Decline a proposal and cancel its task; two declines silence the kind.",
+            vec![
+                proposal_param(),
+                ActionParam::optional("why", ParamType::Text, "Why, in your person's words."),
+            ],
+            ActionKind::Undoable,
+        ),
+    ];
+    match asker {
+        Asker::Assistant => out.push(row(
+            On::Proposals,
+            pi::PROPOSE,
+            "Propose work",
+            "Propose work (filed as an unstarted task, or started immediately if the kind is always-on) or an event card.",
+            vec![
+                ActionParam::required("kind", ParamType::Text, "Short consistent word for this kind of work."),
+                ActionParam::required("title", ParamType::Text, "Task title."),
+                ActionParam::required("why", ParamType::Text, "One line of why."),
+                ActionParam::optional(
+                    "event",
+                    ParamType::Object,
+                    "Event to set up (name, when, instruction, optional onlyIf/every/toldAs/purpose/style/guidance).",
+                ),
+            ],
+            ActionKind::Undoable,
+        )),
+        Asker::Person => out.extend([
+            row(
+                On::LookRound,
+                pi::LOOK_NOW,
+                "Propose tasks for today",
+                "Ask the assistant to look round right now and propose tasks for today.",
+                Vec::new(),
+                ActionKind::Undoable,
+            ),
+            row(
+                On::Proposals,
+                pi::ACCEPT,
+                "Accept a proposal",
+                "Give the task to your assistant or set up the proposed event.",
+                vec![
+                    proposal_param(),
+                    ActionParam::optional(
+                        "always",
+                        ParamType::Boolean,
+                        "Let this kind start without asking from now on.",
+                    ),
+                ],
+                ActionKind::Undoable,
+            ),
+            row(
+                On::Proposals,
+                pi::ASK_FIRST,
+                "Have a kind of work ask first",
+                "Require approval again for a kind of work.",
+                vec![kind_param()],
+                ActionKind::Undoable,
+            ),
+            row(
+                On::Proposals,
+                pi::PROPOSE_AGAIN,
+                "Let a kind of work be proposed again",
+                "Clear declines for a kind of work.",
+                vec![kind_param()],
+                ActionKind::Undoable,
+            ),
+        ]),
+    }
+    out
+}

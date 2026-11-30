@@ -32,6 +32,7 @@
 //! for them.
 
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use tilo_action_policy::ActingPolicy as _;
 use tilo_person_services::PersonServices;
 
@@ -45,14 +46,16 @@ use tilo_actions::remote::{
 };
 use tilo_actions::{
     ActionContract, ActionDescriptor, ActionFailure, ActionKind, ActionOutput, ActionParam,
-    InvocationUpdate, ParamType,
+    InvocationId, InvocationUpdate, ParamType,
 };
 use tilo_resource::{Id, Invoke, NonBlank};
 use tilo_workspace_agent::workspace_agents::{NoteSubAgent, StartSubAgent, StopSubAgent};
 use tilo_workspace_agent::{Agent, KIND, NewSubAgent, OWNER, WorkspaceAgents, sub};
 
+use super::inline_coder::{self, InlineContext};
+use super::supervision::Supervision;
 use super::turn_provider::{Ending, Rows};
-use super::{Turn, TurnProvider, TurnScope, WorkspaceId};
+use super::{ServerAgents, Turn, TurnProvider, TurnScope, WorkspaceId, skills};
 use tilo_workspace_service::workspaces::Workspaces;
 
 /// The provider a turn's tools find its team under.
@@ -100,7 +103,36 @@ pub(super) fn told(turn: &Turn) -> String {
 
 /// Make `scope`'s service answer as well for the team of `turn`'s agent.
 pub(super) async fn join(workspaces: &Workspaces, turn: &Turn, scope: &mut TurnScope) {
-    let team = TurnTeam::for_turn(workspaces, turn, scope).await;
+    let team = TurnTeam::for_turn(workspaces, turn, scope, None, None).await;
+    let service = &mut scope.provider;
+    *service = service.clone().answering(team);
+}
+
+/// [`join`], also enabling fast native inline sub-agents (`inline: true`), skill handoff, and
+/// supervision acceptance-brief tracking.
+pub(super) async fn join_with(
+    agents: &ServerAgents,
+    turn: &Turn,
+    stop: Arc<AtomicBool>,
+    scope: &mut TurnScope,
+) {
+    let inline = InlineContext::new(
+        agents.clone(),
+        scope.workspace.clone(),
+        scope.workspace_id,
+        turn.clone(),
+        scope.agent.clone(),
+        stop,
+        false,
+    );
+    let team = TurnTeam::for_turn(
+        &agents.workspaces,
+        turn,
+        scope,
+        Some(inline),
+        agents.supervision().cloned(),
+    )
+    .await;
     let service = &mut scope.provider;
     *service = service.clone().answering(team);
 }
@@ -112,6 +144,12 @@ struct TurnTeam {
     workspace_id: WorkspaceId,
     /// The turn's agent, as the list held it when the turn began.
     agent: Agent,
+    /// Snapshot of the starting turn, for skill handoff and inline coding checks.
+    turn: Turn,
+    /// Optional context enabling in-process inline coding sub-agents (`inline: true`).
+    inline: Option<InlineContext>,
+    /// Optional supervision store for recording sub-agent acceptance criteria.
+    supervision: Option<Arc<Supervision>>,
     /// Where the turn tells its team, for a turn asked in a conversation: what it answers there,
     /// and as whom. A sub-agent it starts is told its job there, and each note.
     telling: Option<(
@@ -137,12 +175,21 @@ struct Noted {
 
 impl TurnTeam {
     /// What `turn` does with its agent's team, where `scope` holds whom its tools act for.
-    async fn for_turn(workspaces: &Workspaces, turn: &Turn, scope: &TurnScope) -> Arc<Self> {
+    async fn for_turn(
+        workspaces: &Workspaces,
+        turn: &Turn,
+        scope: &TurnScope,
+        inline: Option<InlineContext>,
+        supervision: Option<Arc<Supervision>>,
+    ) -> Arc<Self> {
         let mut team = Self {
             workspaces: workspaces.clone(),
             workspace: scope.workspace.clone(),
             workspace_id: scope.workspace_id,
             agent: turn.agent.clone(),
+            turn: turn.clone(),
+            inline,
+            supervision,
             telling: None,
             offered: Vec::new(),
         };
@@ -342,7 +389,8 @@ impl TurnTeam {
         Ok(json!({"team": team}))
     }
 
-    /// Start the sub-agent `given` asks for.
+    /// Start the sub-agent `given` asks for (supporting optional `skill` handoff, supervision
+    /// acceptance criteria, and fast `inline: true` execution).
     async fn start(
         &self,
         given: &Map<String, Value>,
@@ -357,6 +405,39 @@ impl TurnTeam {
                 Err(why) => return Ok(Err(why)),
             },
         };
+        let requested_skill = given
+            .get("skill")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let mut handed_skill = None;
+        if let Some(skill_name) = requested_skill {
+            let resolved = if self.turn.agent.is_sub() {
+                match super::learned::owner_asking(&self.turn.agent, &self.turn.person) {
+                    Some(keeper) => {
+                        skills::handed_on(
+                            &self.workspaces,
+                            &self.workspace,
+                            (&self.turn.agent, &keeper),
+                            skill_name,
+                        )
+                        .await
+                    }
+                    None => Err(skills::NOT_HANDED.to_owned()),
+                }
+            } else if let Some(keeper) = skills::keeps(&self.turn) {
+                skills::for_sub_agent(&self.workspaces, &self.workspace, &keeper, skill_name).await
+            } else {
+                Err(skills::NOT_HANDED.to_owned())
+            };
+            match resolved {
+                Ok(handed) => {
+                    handed.apply_model(&mut new.model);
+                    handed_skill = Some(handed);
+                }
+                Err(why) => return Ok(Err(why)),
+            }
+        }
         new.id = Some(id.clone());
         let started = self
             .on_list(
@@ -366,6 +447,30 @@ impl TurnTeam {
             .await;
         if let Err(why) = started {
             return Ok(Err(why));
+        }
+        if let Some(handed) = handed_skill {
+            if let Err(error) = handed
+                .kept_for(&self.workspaces, &self.workspace, (&id, None))
+                .await
+            {
+                tracing::warn!(workspace = %self.workspace, agent = %id, %error, "could not hand skill to sub-agent");
+            }
+        }
+        if let Some(supervision) = &self.supervision
+            && let Some(criteria) = given
+                .get("acceptance")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+        {
+            if let Err(error) = supervision.store().set_acceptance(
+                &self.workspace,
+                &id,
+                criteria,
+                self.agent.id.0.as_str(),
+            ) {
+                tracing::warn!(workspace = %self.workspace, agent = %id, %error, "could not persist sub-agent acceptance criteria");
+            }
         }
         // Its job is told at once, in a message that mentions it: its trigger starts its turn.
         let name = given
@@ -382,6 +487,68 @@ impl TurnTeam {
             tracing::warn!(workspace = %self.workspace, agent = %id, %error, "a sub-agent was not told its job");
         }
         Ok(self.one(&id).await)
+    }
+
+    async fn run_inline(
+        &self,
+        given: &Map<String, Value>,
+        invocation: InvocationId,
+    ) -> Result<Option<InvocationUpdate>, NotTaken> {
+        let Some(req) = inline_coder::parse_inline_request(given)? else {
+            return Ok(None);
+        };
+        let Some(ctx) = &self.inline else {
+            return Ok(Some(InvocationUpdate::Failed {
+                invocation,
+                error: ActionFailure {
+                    code: REFUSED.to_owned(),
+                    message: "Inline coding sub-agents are not enabled in this turn context."
+                        .to_owned(),
+                    details: None,
+                    retryable: false,
+                },
+            }));
+        };
+        let skill_text = if let Some(skill_name) = req.skill.as_deref() {
+            let resolved = if let Some(keeper) = skills::keeps(&self.turn) {
+                match skills::for_sub_agent(&self.workspaces, &self.workspace, &keeper, skill_name)
+                    .await
+                {
+                    Ok(handed) => {
+                        let kept = PersonServices::of(&self.workspaces)
+                            .skills_of(&keeper, &self.workspace)
+                            .await
+                            .unwrap_or_default();
+                        Ok(kept
+                            .get(&handed.skill)
+                            .map(|s| skills::format_skill_full(s, skills::FULL_BYTES)))
+                    }
+                    Err(why) => Err(why),
+                }
+            } else {
+                Err(skills::NOT_HANDED.to_owned())
+            };
+            match resolved {
+                Ok(text) => text,
+                Err(why) => {
+                    return Ok(Some(InvocationUpdate::Failed {
+                        invocation,
+                        error: ActionFailure {
+                            code: REFUSED.to_owned(),
+                            message: why,
+                            details: None,
+                            retryable: false,
+                        },
+                    }));
+                }
+            }
+        } else {
+            None
+        };
+        let roster = self.list().await.unwrap_or_default();
+        Ok(Some(
+            inline_coder::run(ctx, req, invocation, &roster, skill_text.as_deref()).await,
+        ))
     }
 
     /// Tell the sub-agent `id` (called `name`) `text` beside the turn's reply, in a message that
@@ -449,7 +616,14 @@ impl TurnTeam {
                 return Err(NotTaken::NotPermitted);
             }
             match (verb, named) {
-                (START, _) => self.start(given, caller).await?,
+                (START, _) => {
+                    if inline_coder::is_inline_args(given)
+                        && let Some(update) = self.run_inline(given, invocation).await?
+                    {
+                        return Ok(update);
+                    }
+                    self.start(given, caller).await?
+                }
                 (NOTE, Some(agent)) => match NonBlank::parse(&read_as::<Noted>(given)?.text) {
                     Some(text) => {
                         let said = text.to_string();
@@ -607,6 +781,23 @@ fn rows() -> Vec<CatalogueRow> {
                 words(
                     "id",
                     "Its id: letters, digits and dashes. Leave it out and its name makes one.",
+                ),
+                words(
+                    "skill",
+                    "Optional skill name to hand to the sub-agent for this job.",
+                ),
+                words(
+                    "folder",
+                    "Optional workspace folder to focus on when running inline coding (`inline: true`).",
+                ),
+                words(
+                    "acceptance",
+                    "Optional acceptance criteria for supervising this sub-agent's output.",
+                ),
+                ActionParam::optional(
+                    "inline",
+                    ParamType::Boolean,
+                    "When true, run a fast in-process native inline coding sub-agent and return its report directly.",
                 ),
             ],
         ),

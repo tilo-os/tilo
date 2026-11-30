@@ -181,11 +181,30 @@ pub(crate) struct WebContext {
     /// The stand-in for Apple's push service a test has the server push to.
     #[cfg(all(test, feature = "agents"))]
     pub(crate) apple_through: Arc<std::sync::OnceLock<crate::device::keep::apple_push::Service>>,
+    /// Optional Linq iMessage bridge configuration supplied at startup or in tests.
+    pub(crate) linq: Arc<std::sync::OnceLock<crate::device::keep::linq::LinqSetup>>,
+    /// Optional RFC 9700 browser-bound OAuth session backend supplied by `PersonServices`
+    /// or an embedder.
+    pub(crate) oauth:
+        Arc<std::sync::OnceLock<Arc<dyn crate::device::keep::web::oauth::HostedOAuthBackend>>>,
 }
 
 impl Server {
     pub(crate) fn web_context(&self) -> &WebContext {
         &self.web
+    }
+
+    /// Configure the Linq iMessage bridge before serving the web listener.
+    pub fn set_linq(&self, setup: crate::device::keep::linq::LinqSetup) {
+        let _ = self.web.linq.set(setup);
+    }
+
+    /// Wire the server-hosted browser-bound OAuth backend before serving the web listener.
+    pub fn set_hosted_oauth(
+        &self,
+        backend: Arc<dyn crate::device::keep::web::oauth::HostedOAuthBackend>,
+    ) {
+        let _ = self.web.oauth.set(backend);
     }
 
     /// Where pages reach this host over WebTransport, once it serves browsers
@@ -588,6 +607,8 @@ impl Server {
             closed_apps: cfg.apple_push.clone(),
             #[cfg(all(test, feature = "agents"))]
             apple_through: Arc::default(),
+            linq: Arc::default(),
+            oauth: Arc::default(),
         });
         let protocols: Protocols = vec![live_session.protocol()];
         let background_tasks: Arc<std::sync::Mutex<Vec<AbortOnDrop>>> = Arc::default();
@@ -744,6 +765,7 @@ impl Server {
         // The host's one dispatch answers the workspace's open of Browser and the page actions
         // of the window it places, as it answers every other action.
         browsers.provide_in(&governed.providers());
+        tilo_person_services::PersonServices::of(governed).set_hosted_browser(browsers.person_port());
         self.browsers = Some(browsers);
         Ok(())
     }

@@ -50,11 +50,28 @@ pub(super) fn for_turn(turn: &Turn) -> String {
          accepts or rejects what you did. Add or correct a workspace skill only when the person \
          asks you to share that guidance with the workspace."
     };
+    let efficiency = " Efficiency & tool batching: batch independent read-only calls (`tilo_ls`, \
+         `tilo_read`, `tilo_find`, read-only `tilo_do`) in the same round so they execute in \
+         parallel. Chain sequential dependent mutations in one `tilo_do` `calls` batch using \
+         `$1.<field>` references. For simple single-round confirmations or writes where no \
+         follow-up inspection is needed, pass `reply_if_ok` (and `reply_if_asked` when an action \
+         may pause for confirmation) on `tilo_do` so the turn completes without an extra model round.";
     format!(
-        "{every}{summary}{skills}{clock}{sub}{told}",
+        "{every}{summary}{skills}{efficiency}{clock}{sub}{told}",
         clock = clock(),
         sub = sub_agents::told(turn),
     )
+}
+
+/// [`for_turn`], appending extra cache-stable prompt additions (such as skills, shortcuts, live
+/// connections, and onboarding guidance) when present.
+pub(super) fn for_turn_with_additions(turn: &Turn, additions: &str) -> String {
+    let base = for_turn(turn);
+    if additions.is_empty() {
+        base
+    } else {
+        format!("{base}{additions}")
+    }
 }
 
 /// The day and the moment the person asks at, as the model reads them: a request about "today"

@@ -22,11 +22,13 @@ pub mod apple_push;
 #[cfg(feature = "agents")]
 pub mod browser_actions;
 pub mod browser_sessions;
+pub mod coding_agents;
 pub mod content;
 pub mod entry;
 #[cfg(feature = "agents")]
 pub mod hosted_browser;
 pub mod kept_content;
+pub mod linq;
 pub mod operations;
 mod page_tickets;
 pub mod rollout;

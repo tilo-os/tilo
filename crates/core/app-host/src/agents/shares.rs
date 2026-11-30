@@ -18,10 +18,16 @@
 //!   with what they hold: one the workspace lets read the document sees it, anyone else reads
 //!   only that something is there, never what it is called.
 
+use std::sync::{Arc, Mutex};
+
 use serde_json::json;
+use tilo_actions::remote::{InvocationReceipt, InvocationState, ReceiptStatus};
+use tilo_actions::{InvocationId, InvocationUpdate};
+use tilo_lock::MutexRecover as _;
 use tilo_mcp::McpServer;
 use tilo_reference::Embed as Reference;
 
+use super::worked;
 use super::{Reply, Turn, WorkspaceActionProvider};
 
 /// The longest a view's source the model gives is taken, in bytes.
@@ -156,6 +162,274 @@ async fn read_as_the_turn(
         .ok_or_else(|| format!("`{path}` names no document of an app the workspace keeps"))
 }
 
+/// Queue capturing confirmed live window shares posted during a turn.
+#[derive(Clone, Default)]
+pub struct DirectShares(Arc<Mutex<DirectSharesState>>);
+
+#[derive(Default)]
+struct DirectSharesState {
+    pending: Vec<(InvocationId, worked::SharedDocument)>,
+    confirmed: Vec<worked::SharedDocument>,
+}
+
+impl DirectShares {
+    pub fn on_receipt(
+        &self,
+        invocation: InvocationId,
+        entry: Option<worked::SharedDocument>,
+        receipt: &InvocationReceipt,
+    ) {
+        let Some(entry) = entry else { return };
+        match &receipt.status {
+            ReceiptStatus::Completed { .. } => self.0.lock_recover().confirmed.push(entry),
+            ReceiptStatus::Accepted => self.0.lock_recover().pending.push((invocation, entry)),
+            _ => {}
+        }
+    }
+
+    pub fn observed(&self, invocation: &InvocationId, update: &InvocationUpdate) {
+        let mut state = self.0.lock_recover();
+        let Some(pos) = state.pending.iter().position(|(id, _)| id == invocation) else {
+            return;
+        };
+        match update {
+            InvocationUpdate::Succeeded { .. } => {
+                let (_, entry) = state.pending.remove(pos);
+                state.confirmed.push(entry);
+            }
+            InvocationUpdate::Failed { .. } | InvocationUpdate::Cancelled { .. } => {
+                state.pending.remove(pos);
+            }
+            _ => {}
+        }
+    }
+
+    pub fn observed_state(&self, invocation: &InvocationId, state: Option<&InvocationState>) {
+        if let Some(s) = state {
+            self.observed(invocation, &s.update);
+        }
+    }
+
+    #[must_use]
+    pub fn take(&self) -> Vec<worked::SharedDocument> {
+        std::mem::take(&mut self.0.lock_recover().confirmed)
+    }
+}
+
+/// Strip markdown syntax, block-kind tags, and trailing anchors from a single heading/content line.
+#[must_use]
+pub fn strip_markdown_line(mut line: &str) -> String {
+    const KINDS: &[&str] = &[
+        "",
+        "x",
+        "heading",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "paragraph",
+        "quote",
+        "blockquote",
+        "callout",
+        "bullet",
+        "numbered",
+        "todo",
+        "check",
+        "checkbox",
+        "checklist",
+        "list",
+        "code",
+        "title",
+        "subtitle",
+        "section",
+    ];
+    let is_anchor = |t: &str| {
+        t.strip_prefix('^').is_some_and(|r| {
+            r.len() >= 2
+                && r.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+                && r.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-'))
+        })
+    };
+    loop {
+        line = line.trim_end();
+        if let Some((h, inner)) = line.strip_suffix('}').and_then(|s| s.rsplit_once("{#"))
+            && !inner.is_empty()
+            && !inner.contains(['{', '}'])
+        {
+            line = h;
+            continue;
+        }
+        if let Some((h, tail)) = line.rsplit_once(char::is_whitespace)
+            && is_anchor(tail)
+        {
+            line = h;
+            continue;
+        }
+        if is_anchor(line) {
+            return String::new();
+        }
+        break;
+    }
+    loop {
+        let s = line.trim_start();
+        if let Some((tag, after)) = s.strip_prefix('[').and_then(|r| r.split_once(']'))
+            && (after.is_empty() || after.starts_with(char::is_whitespace))
+            && KINDS.contains(&tag.trim().to_ascii_lowercase().as_str())
+        {
+            line = after;
+            continue;
+        }
+        if let Some(rest) = s
+            .strip_prefix('>')
+            .or_else(|| ["- ", "* ", "+ ", "• "].iter().find_map(|p| s.strip_prefix(p)))
+        {
+            line = rest;
+            continue;
+        }
+        if s.starts_with('#') {
+            let after = s.trim_start_matches('#');
+            if after.is_empty() || after.starts_with(char::is_whitespace) {
+                line = after;
+                continue;
+            }
+        }
+        let digits = s.trim_start_matches(|c: char| c.is_ascii_digit());
+        if digits.len() < s.len()
+            && let Some(rest) = digits
+                .strip_prefix(". ")
+                .or_else(|| digits.strip_prefix(") "))
+        {
+            line = rest;
+            continue;
+        }
+        line = s.trim_end_matches('#').trim();
+        break;
+    }
+    let (mut out, mut rest) = (String::with_capacity(line.len()), line);
+    while let Some((before, after_open)) = rest.split_once('[') {
+        out.push_str(before);
+        if let Some((label, after_close)) = after_open
+            .split_once("](")
+            .and_then(|(l, m)| m.split_once(')').map(|(_, r)| (l, r)))
+        {
+            out.push_str(label);
+            rest = after_close;
+        } else {
+            out.push('[');
+            rest = after_open;
+        }
+    }
+    out.push_str(rest);
+    out.replace("**", "")
+        .replace("__", "")
+        .replace("~~", "")
+        .replace(['`', '*'], "")
+}
+
+/// Derive a clean human display title from `read_text`, falling back to humanized `app`.
+#[must_use]
+pub fn fallback_title(app: &str, read_text: &str) -> String {
+    const META: &[&str] = &[
+        "name",
+        "rows",
+        "kind",
+        "path",
+        "id",
+        "cursor",
+        "fields",
+        "columns",
+        "total",
+        "count",
+        "page",
+        "next_cursor",
+    ];
+    let pinned_marker = format!("@{}:", super::RESOURCE_PROVIDER);
+    let mut in_fence = false;
+    for raw in read_text.lines() {
+        let sanitized = worked::sanitize_line(raw);
+        let t = sanitized.trim();
+        if t.starts_with("```") || t.starts_with("~~~") {
+            in_fence = !in_fence;
+            continue;
+        }
+        let is_rule = t
+            .chars()
+            .all(|c| matches!(c, '-' | '*' | '_') || c.is_whitespace())
+            && t.chars()
+                .filter(|c| matches!(c, '-' | '*' | '_'))
+                .count()
+                >= 3;
+        let is_meta = t
+            .split_once(':')
+            .is_some_and(|(k, _)| META.contains(&k.trim().to_ascii_lowercase().as_str()));
+        if in_fence
+            || t.is_empty()
+            || t == "(empty)"
+            || t.starts_with("[untrusted:")
+            || t.starts_with("… ")
+            || t.starts_with(['{', '}', '|'])
+            || (t.starts_with('[') && t.ends_with(']'))
+            || is_rule
+            || is_meta
+        {
+            continue;
+        }
+        let cleaned = worked::sanitize_title(&strip_markdown_line(t));
+        if !cleaned.is_empty()
+            && !cleaned.contains(&pinned_marker)
+            && !cleaned.contains(":uuid:")
+            && cleaned.chars().any(char::is_alphanumeric)
+        {
+            return cleaned;
+        }
+    }
+    let words: Vec<String> = app
+        .rsplit('.')
+        .next()
+        .unwrap_or(app)
+        .trim()
+        .split(['-', '_'])
+        .filter(|p| !p.is_empty())
+        .map(|p| {
+            let mut ch = p.chars();
+            ch.next().map_or_else(String::new, |f| {
+                format!("{}{}", f.to_uppercase(), ch.as_str().to_lowercase())
+            })
+        })
+        .collect();
+    if words.is_empty() {
+        "Document".to_owned()
+    } else {
+        words.join(" ")
+    }
+}
+
+fn path_instance(path: &str) -> Option<&str> {
+    path.split('/')
+        .next()
+        .unwrap_or(path)
+        .rsplit_once('@')
+        .map(|(_, i)| i.trim())
+}
+
+/// Whether `path` matches `(app, document)` — verifying pinned record ids when `@record:...` is
+/// present.
+#[must_use]
+pub fn matches_path(path: &str, app: &str, document: &str) -> bool {
+    if !names_app(path, app) {
+        return false;
+    }
+    let Some(instance) = path_instance(path) else {
+        return true;
+    };
+    super::is_resource_provider(instance)
+        && super::resource_parts(instance)
+            .is_some_and(|(a, d)| a == app && d == document)
+}
+
 /// Whether `path` begins with the app whose id is `app`, as a model writes one: the last part
 /// of its id, in any case, with whatever it puts between the words (`word-processor`,
 /// `word_processor`, `Word Processor`).
@@ -234,5 +508,22 @@ mod tests {
         ] {
             assert!(!names_app(path, app), "{path:?}");
         }
+    }
+
+    #[test]
+    fn fallback_title_strips_markdown_and_matches_pinned_paths() {
+        let app = "so.tilo.word-processor";
+        for (a, raw, want) in [
+            (app, "[untrusted: x]\n# Quarterly Plan {#blk_1}\nBody", "Quarterly Plan"),
+            ("so.tilo.notes", "- [ ] milk ^b1", "milk"),
+            (app, "**Q4** `Plan` [docs](https://tilo.so)", "Q4 Plan docs"),
+            (app, "rows: 3\n```\n# No\n```\n---\n## Real", "Real"),
+            (app, "(empty)", "Word Processor"),
+        ] {
+            assert_eq!(super::fallback_title(a, raw), want, "{raw:?}");
+        }
+        let pinned = super::worked::document_path(app, "uuid:aaa");
+        assert!(super::matches_path(&pinned, app, "uuid:aaa"));
+        assert!(!super::matches_path(&pinned, app, "uuid:bbb"));
     }
 }

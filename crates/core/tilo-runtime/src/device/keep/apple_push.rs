@@ -225,14 +225,7 @@ fn read_key(path: &Path) -> Result<ring::signature::EcdsaKeyPair, String> {
 
 /// `text`, cut at a character to at most `most` bytes.
 fn clip(text: &str, most: usize) -> &str {
-    if text.len() <= most {
-        return text;
-    }
-    let mut end = most;
-    while end > 0 && !text.is_char_boundary(end) {
-        end = end.saturating_sub(1);
-    }
-    text.get(..end).unwrap_or_default()
+    tilo_actions::text::clip_bytes(text, most)
 }
 
 /// What the thing `id` is called in a push to the device at `address`: a
