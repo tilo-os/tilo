@@ -3409,8 +3409,11 @@ impl AppWindow {
 
     /// Send what the person typed into a field before the press now being taken, before the press
     /// itself, so the action it runs reads the field as they left it: the words go through the same
-    /// splice the app acks as any other. Typing meant for the field a press opens still waits for
-    /// it, and typing whose field the window does not know yet is left to the press that places it.
+    /// splice the app acks as any other. Typing into a field the window draws goes too, even while
+    /// the app has not answered the window's request for the keyboard to go there: the person typed
+    /// into the field in front of them, and the press reads what it shows. Typing meant for a field
+    /// no view of the app has shown yet still waits for the press that opens it, and typing whose
+    /// field the window does not know yet is left to the press that places it.
     fn send_typed_before_press(&mut self) {
         if self.typed.is_empty() {
             return;
@@ -3418,7 +3421,11 @@ impl AppWindow {
         let mut typed = std::mem::take(&mut self.typed);
         let mut kept = std::collections::VecDeque::new();
         while let Some(entry) = typed.pop_front() {
-            if entry.key.is_some() && !entry.waits_focus {
+            let send = entry
+                .key
+                .as_deref()
+                .is_some_and(|key| !entry.waits_focus || self.field_drawn(key));
+            if send {
                 self.send_typed_now(entry);
             } else {
                 kept.push_back(entry);
@@ -3426,6 +3433,14 @@ impl AppWindow {
         }
         self.typed = kept;
         self.refresh_bound();
+    }
+
+    /// Whether the window draws the field `field` (its key in the composed tree): the app has
+    /// shown it, so an edit of it is one the app can apply now.
+    fn field_drawn(&self, field: &str) -> bool {
+        self.built
+            .as_ref()
+            .is_some_and(|built| node_of_key(built, level_of(field).1.as_str()).is_some())
     }
 
     /// Send what the person typed while a press was running into the field it went into, against

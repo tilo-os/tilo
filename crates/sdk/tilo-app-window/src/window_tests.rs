@@ -843,6 +843,66 @@ fn typing_held_for_one_press_reaches_the_app_before_the_next_press_runs() {
     assert_eq!(text, "Q3 plan", "the press reads the whole typing");
 }
 
+/// Typing into a field the window shows while the app has not answered the window's request for
+/// the keyboard to go there, then the press that reads the field: the words go to the app before
+/// that press. A person clicks a field and types at once, and the Save they press next reads what
+/// the field shows, never what it held before they typed.
+#[test]
+fn typing_a_shown_field_reaches_the_press_taken_before_the_keyboard_was_answered() {
+    let (mut app, mut window) = window();
+    send(&mut app, &titled_page());
+    window.receive();
+    sent(&mut app);
+    // The keyboard is on its way to the field, and the person types into it: the app has the
+    // field's value, so the window knows the field and what it shows.
+    window.landing = Some("title".to_owned());
+    window.hold_for_landing("title", " plan");
+    window.act(UiEvent::Fire(
+        "save".to_owned(),
+        "press".to_owned(),
+        None,
+        None,
+    ));
+    window.flush();
+    let messages = sent(&mut app);
+    let fire = messages
+        .iter()
+        .position(|message| matches!(message, ToApp::Fire { key, .. } if key == "save"))
+        .expect("the save fires");
+    assert!(
+        messages[..fire].iter().any(|message| matches!(
+            message,
+            ToApp::Splice { key, insert, .. } if key == "title" && insert == " plan"
+        )),
+        "the press reads the field the person typed into: {messages:?}"
+    );
+}
+
+/// Typing meant for a field a press opens, whose value the window has not been sent, still waits
+/// for that field: the press that opens it places the words.
+#[test]
+fn typing_for_a_field_the_window_does_not_show_waits_for_its_press() {
+    let (mut app, mut window) = window();
+    send(&mut app, &titled_page());
+    window.receive();
+    sent(&mut app);
+    window.landing = Some("title".to_owned());
+    window.hold_for_landing("opened-later", "words");
+    window.act(UiEvent::Fire(
+        "save".to_owned(),
+        "press".to_owned(),
+        None,
+        None,
+    ));
+    window.flush();
+    assert!(
+        !sent(&mut app)
+            .iter()
+            .any(|message| matches!(message, ToApp::Splice { key, .. } if key == "opened-later")),
+        "typing for a field no one has shown yet waits for the press that opens it"
+    );
+}
+
 fn note(id: &str) -> ResourceRef {
     ResourceRef {
         id: id.to_owned(),

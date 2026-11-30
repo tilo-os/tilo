@@ -201,9 +201,6 @@
             "type": "Studio"
           },
           {
-            "says": "Studio"
-          },
-          {
             "click_any": [
               {
                 "prefix": "Device"
@@ -212,9 +209,6 @@
           },
           {
             "type": "studio.local"
-          },
-          {
-            "says": "studio.local"
           },
           {
             "press_any": [
