@@ -26,33 +26,6 @@ use ui::winit::keyboard::{Key, NamedKey};
 use super::DesktopHandle;
 use crate::desktop::navigation;
 
-/// The search the windows of strip `strip` asked for: a new-tab control asks which application to
-/// show there, a window's search control (or an app's own search button) asks what that window
-/// shows, narrowed to the app that window has in front.
-pub fn search_asked(
-    tree: &mut Layout,
-    strip: StripId,
-    new_tab: Option<GroupId>,
-    search_in: Option<(GroupId, ui::widget::search_request::SearchRequest)>,
-) -> Option<SearchRequest> {
-    let mut asked = new_tab.map(|group| SearchRequest::Open {
-        scope: Scope::WindowGroup(Some(group)),
-        query: None,
-    });
-    if let Some((group, request)) = search_in {
-        let part = request.part().cloned();
-        let app = super::find_group(tree, strip, group)
-            .and_then(|window| window.tabs.iter().find(|tab| tab.id == window.active_tab))
-            .and_then(|tab| tilo_desktop_model::apps::canonical_app_id(&tab.tile))
-            .map(String::from);
-        asked = Some(SearchRequest::Open {
-            scope: Scope::InApp(AppScope { app, part }),
-            query: request.query,
-        });
-    }
-    asked
-}
-
 /// What a search reaches, as the shell publishes it: `workspace`,
 /// `everywhere`, `app:<package id>` for one app's own search, or `new-tab`
 /// for the apps a window group can show.
@@ -413,14 +386,6 @@ impl DesktopHandle {
 
 /// The search chords: Super+K and Super+Space as in the native shell, and Ctrl+K where Ctrl is the
 /// platform's command key.
-/// Escape as a person presses it; a held key counts as each press it repeats,
-/// as the old launcher did: the first clears, the next closes.
-pub fn is_escape(event: &WindowEvent) -> bool {
-    let WindowEvent::KeyboardInput { event: key, .. } = event else {
-        return false;
-    };
-    key.state == ElementState::Pressed && matches!(&key.logical_key, Key::Named(NamedKey::Escape))
-}
 /// What a host asked of search, taken on the next update pass.
 #[derive(Clone, Debug, PartialEq)]
 pub enum SearchRequest {

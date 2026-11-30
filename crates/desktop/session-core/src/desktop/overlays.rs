@@ -366,9 +366,6 @@ pub struct Size {
 /// The width of a popover hanging under the bar, logical pixels.
 pub const POPOVER_WIDTH: f64 = 380.0;
 
-/// The height a popover's window starts at, before it asks for the height of the page it shows.
-pub const POPOVER_HEIGHT: f64 = 640.0;
-
 /// The gap between a popover and the edges of its display: the corner margin every surface the
 /// shell hangs at a corner keeps (the banners, the notification centre, quick settings), so they
 /// line up on one trailing edge.
@@ -558,9 +555,6 @@ struct PartState {
     /// Where the widget drawing it says it stands, while it is up: a menu is as big as its rows,
     /// which the part's anchor cannot say.
     stands: Option<Rect>,
-    /// Whether a press outside last closed it: it does not open again for that press, which is
-    /// still being delivered.
-    dismissed: bool,
     /// Whether the stack took it down and the widget drawing it has yet to follow: while it has
     /// not, the widget's own open state is the one being left behind, not a new opening to put back
     /// up. The widget's [`Overlays::close`] is how it follows.
@@ -1011,7 +1005,6 @@ impl Overlays {
             let state = stack.parts.entry(part).or_default();
             state.open = true;
             state.anchor = Some(anchor.unwrap_or_else(|| part.anchor()));
-            state.dismissed = false;
             state.awaiting_close = false;
             if over {
                 stack.over = Some(part);
@@ -1054,46 +1047,15 @@ impl Overlays {
         }
     }
 
-    /// A press outside `part` closed it: it stays down for that press, which is still being
-    /// delivered.
+    /// A press outside `part` closed it.
     pub fn dismiss(&self, part: Part) {
         {
             let mut stack = self.0.borrow_mut();
             let state = stack.parts.entry(part).or_default();
             state.open = false;
-            state.dismissed = true;
             state.awaiting_close = true;
         }
         self.woke();
-    }
-
-    /// The button that press came from is up: the press is over. What it closed stays down until
-    /// the asks it raised have been carried out ([`Self::settle_press`]), because a quick click
-    /// delivers its release before them.
-    pub fn press_ended(&self) {
-        self.0.borrow_mut().press_over = true;
-    }
-
-    /// What the press asked has been carried out: what it closed may be raised again.
-    pub fn settle_press(&self) {
-        let mut stack = self.0.borrow_mut();
-        if !std::mem::take(&mut stack.press_over) {
-            return;
-        }
-        for state in stack.parts.values_mut() {
-            state.dismissed = false;
-        }
-    }
-
-    /// Whether `part` was dismissed by a press outside that is still being delivered, so nothing
-    /// that press raised may put it back up.
-    #[must_use]
-    pub fn dismissed_recently(&self, part: Part) -> bool {
-        self.0
-            .borrow()
-            .parts
-            .get(&part)
-            .is_some_and(|state| state.dismissed)
     }
 
     /// Whether `part` was taken down by the stack and the widget drawing it has yet to follow: its
@@ -1211,9 +1173,6 @@ struct Stack {
     /// The surface last opened over the one the person types in ([`Overlays::open_over`]): while
     /// it is up it holds the keyboard over that surface, which stays up under it.
     over: Option<Part>,
-    /// Whether the button of the press that dismissed something has come up,
-    /// and what it asked is yet to be carried out.
-    press_over: bool,
     /// What draws the surfaces the stack holds, asked for its next pass whenever the stack changes
     /// under it ([`Overlays::wake_with`]).
     wake: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>,
@@ -1494,36 +1453,6 @@ mod tests {
             assert!(asked.swap(false, std::sync::atomic::Ordering::Relaxed), "another surface came up");
             overlays.close(Part::QuickSettings);
             assert!(asked.swap(false, std::sync::atomic::Ordering::Relaxed), "and went down");
-        }
-
-        phase a_dismissed_surface_stays_down_for_the_press_that_dismissed_it;
-        {
-            let overlays = overlays();
-            overlays.open(Part::QuickSettings, None);
-            overlays.dismiss(Part::QuickSettings);
-            assert!(!overlays.is_open(Part::QuickSettings));
-            assert!(
-                overlays.dismissed_recently(Part::QuickSettings),
-                "the press is still being delivered"
-            );
-            overlays.press_ended();
-            assert!(
-                overlays.dismissed_recently(Part::QuickSettings),
-                "a quick click comes up before what it asked is carried out: \
-             the toggle it raised must not raise it again"
-            );
-            overlays.settle_press();
-            assert!(
-                !overlays.dismissed_recently(Part::QuickSettings),
-                "the asks are carried out: the press is over, and it opens again"
-            );
-
-            overlays.dismiss(Part::QuickSettings);
-            overlays.open(Part::QuickSettings, None);
-            assert!(
-                !overlays.dismissed_recently(Part::QuickSettings),
-                "opened again, it is nobody's dismissed surface"
-            );
         }
 
         phase a_surface_that_says_where_it_stands_is_closed_by_a_press_that_misses_it;

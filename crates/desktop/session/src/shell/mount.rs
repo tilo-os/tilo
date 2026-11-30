@@ -148,11 +148,7 @@ impl ShellSurface for PressesOutside {
         }
     }
 
-    /// The button came up: the press is over. What it closed stays down until what the press asked
-    /// is carried out, which a quick click delivers after its release.
-    fn press_ended(&mut self, _x: f64, _y: f64) {
-        self.overlays.press_ended();
-    }
+    fn press_ended(&mut self, _x: f64, _y: f64) {}
 
     fn phase(&self) -> &'static str {
         "a shell mount"

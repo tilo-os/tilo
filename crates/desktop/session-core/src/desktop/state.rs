@@ -509,26 +509,6 @@ impl DesktopHandle {
         read(&self.shared.borrow().tree)
     }
 
-    /// The windows other devices host that this shell shows, with the device hosting each: the
-    /// windows whose page a host asks the live session for.
-    #[must_use]
-    pub fn hosted_windows(&self) -> Vec<(TabId, String)> {
-        self.read(|tree| {
-            tree.workspaces
-                .iter()
-                .flat_map(|workspace| workspace.strips.iter())
-                .flat_map(|strip| strip.window_groups.iter())
-                .flat_map(|group| group.tabs.iter())
-                .filter_map(|tab| match &tab.tile {
-                    tilo_desktop_model::TileContent::HostedWindow { host, .. } => {
-                        Some((tab.id, host.clone()))
-                    }
-                    _ => None,
-                })
-                .collect()
-        })
-    }
-
     /// Call `wake` whenever what this handle commands or changes, or an answer to work the shell
     /// started, waits for the shell's next pass: `wake` asks for the frame that takes it up, however
     /// little of the shell shows.

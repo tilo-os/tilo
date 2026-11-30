@@ -70,9 +70,6 @@ use tilo_session_core::shell::OVERLAYS;
 #[row(kind = "desktop.overlays", label = "Surfaces", effects = OverlayEffect)]
 pub struct Overlays;
 
-/// What kind of resource [`OVERLAYS`] is.
-pub const OVERLAYS_KIND: &str = <Overlays as tilo_resource::words::RowType>::KIND;
-
 /// What holds the keyboard, in the session's catalogue: the window in front,
 /// or the surface over it.
 pub const FOCUS: &str = "desktop:focus";
@@ -81,9 +78,6 @@ pub const FOCUS: &str = "desktop:focus";
 #[derive(tilo_resource::Row)]
 #[row(kind = "desktop.focus", label = "Keyboard focus")]
 pub struct KeyboardFocus;
-
-/// What kind of resource [`FOCUS`] is.
-pub const FOCUS_KIND: &str = <KeyboardFocus as tilo_resource::words::RowType>::KIND;
 
 /// The window menu's state, as the session holds it: the rest of the shell's presentation — focus,
 /// the surface stack, which strip each display shows — is in the stack beside it.
@@ -160,9 +154,6 @@ pub const POWER_MENU: &str = "desktop:power-menu";
 #[derive(tilo_resource::Row)]
 #[row(kind = "desktop.power-menu", label = "Power menu", effects = PowerMenuEffect)]
 pub struct PowerMenuReading;
-
-/// What kind of resource [`POWER_MENU`] is.
-pub const POWER_MENU_KIND: &str = <PowerMenuReading as tilo_resource::words::RowType>::KIND;
 
 pub(crate) use tilo_device_surfaces::overlays::{
     AboutLink, AboutSheet, Area, Peek, PeekGroup, PeekHint,

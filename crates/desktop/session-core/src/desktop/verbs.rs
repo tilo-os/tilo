@@ -27,8 +27,7 @@ pub const LAUNCHPAD_RESOURCE: &str = "desktop:launchpad";
 
 /// The resource of the open search, a child of the shell's.
 pub const SEARCH_RESOURCE: &str = "desktop:search";
-/// The kind of the open search's resource, and of each of its rows.
-pub const SEARCH_KIND: &str = <Search as RowType>::KIND;
+/// The kind of the open search's rows.
 pub const SEARCH_ROW_KIND: &str = <SearchRow as RowType>::KIND;
 
 /// The kind of a window's resource.
@@ -54,9 +53,6 @@ pub fn tab_resource_id(tab: u64) -> String {
 pub fn display_resource_id(display: u32) -> String {
     format!("desktop:display:{display}")
 }
-
-/// The kind of a card of the empty shell's launchpad.
-pub const LAUNCHPAD_CARD_KIND: &str = <LaunchpadCard as RowType>::KIND;
 
 /// The address of the launchpad's card `slug` .
 #[must_use]
