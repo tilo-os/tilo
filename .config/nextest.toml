@@ -353,6 +353,22 @@ test-group = "imager-durable-disk"
 filter = 'package(tilo-session-client) and binary(it) and test(compaction::)'
 threads-required = "num-cpus"
 
+# The session's integration tests each start real devices: a daemon, the session it starts as the
+# person's shell, and the apps beside it (crates/desktop/session/tests/common/people.rs). That is
+# what the `it` binary is: the package's unit tests live in its library, which starts no process,
+# so a test that starts a device is one in this binary and the filter follows the fixture without
+# a list of modules. A rig uses more than the one thread nextest gives a test by default: on a node
+# running the family, the job's tests together used 195 cores against the 146 it books (1.34 for
+# every core booked), while one rig's job run alone measured 0.67 cores on average over its
+# minutes — the excess is the moments many rigs boot at once. Two threads a test makes nextest run
+# about half as many at once, so the job's peak stays within what it books; the slow boots under
+# over-subscription were what made a 60 s step on a shell that was already up run out before the
+# shell had named its controls. It is a `threads-required` and not a fixed count so it narrows on a
+# small node as it widens on a large one.
+[[profile.default.overrides]]
+filter = 'package(tilo-session) and binary(it)'
+threads-required = 2
+
 [[profile.default.overrides]]
 filter = '(package(tilo-fs) and (test(/^fs::checked_restore::tests::/) or (binary(it) and test(collab_release_matrix::)))) or (package(tilo-media) and test(/::real::/)) or (package(imager) and test(/^setup::staging::fake::tests::/)) or (package(tilo-rollback) and binary(mechanism)) or (package(tilo-automerge) and binary(it) and test(patch_log_memory::)) or (package(tilo-runtime) and test(/^device::keep::server::tests::/)) or (package(tilo-ui-app) and test(/^incremental_render_regressions::/)) or (package(tilo-ui) and (binary(held-memory) or test(/^app::large_document_tests::/) or test(/^app::semantic_tree_app_tests::/) or test(/^presence::render::tests::/)))'
 priority = 50
