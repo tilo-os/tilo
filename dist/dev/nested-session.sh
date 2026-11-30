@@ -76,6 +76,9 @@
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)
+# A runtime directory a device's daemon answers in is the machine's, and this session leaves it.
+# shellcheck source=dist/dev/session-runtime.sh
+. "$repo_root/dist/dev/session-runtime.sh"
 built_apps=$("$repo_root/dist/dev/nested-session-build.sh" --apps)
 apps=$built_apps
 state=${XDG_STATE_HOME:-$HOME/.local/state}/tilo-nested
@@ -210,11 +213,21 @@ else
 fi
 # A session's own runtime directory is made afresh; a seat's is emptied, never
 # removed: its parent (/run/user) is not this user's to write, and a login's
-# directory outlives each session in it.
+# directory outlives each session in it. A directory a device's daemon answers in
+# is neither: the daemon serves the session from it, and clearing it would take
+# away the socket the session reaches it at.
 empty_runtime() {
-    if ((exact_runtime)); then
-        find "$runtime" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null || true
-    fi
+    ((exact_runtime)) || return 0
+    local entry
+    for entry in "$runtime"/* "$runtime"/.[!.]*; do
+        [[ -e $entry || -L $entry ]] || continue
+        # A further device's runtime beside this one belongs to that device: its daemon answers
+        # in it, and it stays for the session that device runs next.
+        if [[ -d $entry ]] && machine_daemon_answers_in "$entry"; then
+            continue
+        fi
+        rm -rf -- "$entry" 2>/dev/null || true
+    done
 }
 # Where the session's sockets go is a pure answer, so asking it takes no
 # tools, no build, no display and no state: a tool that reaches into a session
@@ -779,7 +792,12 @@ if ((own_runtime_base)); then
     mkdir -p -m 700 "$runtime_base"
 fi
 if ((exact_runtime)); then
-    empty_runtime
+    # A directory a device's daemon answers in is the machine's, and the session starts beside
+    # it as its shell: the socket the daemon answers on stays where it is.
+    machine_daemon_answers_in "$runtime" || empty_runtime
+    mkdir -p -m 700 "$runtime"
+elif machine_daemon_answers_in "$runtime"; then
+    # The same, for a runtime beside the seat: the daemon that serves this session made it.
     mkdir -p -m 700 "$runtime"
 else
     rm -rf "$runtime"
@@ -814,7 +832,14 @@ cleanup() {
     rm -f "$pidfile"
     # A session ends by unmounting the files it served for apps, and one that
     # was killed outright leaves a process of its own that does it for it.
-    rm -rf "$runtime" 2>/dev/null || true
+    # A directory a device's daemon answers in is the machine's: the daemon that
+    # serves the next session keeps it, and the socket in it. A seat is emptied
+    # rather than removed, and a further device's runtime beside it stays.
+    if ((exact_runtime)); then
+        empty_runtime
+    elif ! machine_daemon_answers_in "$runtime"; then
+        rm -rf "$runtime" 2>/dev/null || true
+    fi
     # A runtime base this script made in /tmp goes with it.
     if ((own_runtime_base)); then rmdir "$runtime_base" 2>/dev/null || true; fi
 }

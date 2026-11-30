@@ -1698,6 +1698,14 @@ def profile_socket(runtime: str, profile: Path) -> Path:
     return Path(runtime) / "tilo" / f"profile-{held:016x}" / "native.sock"
 
 
+def device_runtime(seat: str, name: str) -> Path:
+    """The runtime directory a further device's daemon and its session share: one per device, as
+    each device is a computer with a `/run/user/<uid>` of its own. The walk's first device runs
+    on the seat itself; a second session on that seat would bind the same control, bus and sound
+    sockets, and a session clearing it would take the other device's daemon socket with it."""
+    return Path(seat) / f"tilo-device-{name}"
+
+
 def devices_of(spec: dict) -> list[dict]:
     """The devices a walk names, in order, each `{"name", "session_args"?}`: `"devices":
     ["laptop", "phone"]`, or an entry as an object where one device starts differently (the
@@ -1834,6 +1842,9 @@ class Devices:
         #: Each further device's daemon by the device's name, so one device can be switched off
         #: on its own ([`hang_up`]) and its model read offline from the ones that stay.
         self.device_daemons: dict[str, subprocess.Popen] = {}
+        #: Each further device's runtime directory, which its daemon and its session share: its
+        #: own, never the seat the first device runs on.
+        self.device_runtimes: dict[str, Path] = {}
         # What fell short of making the devices one person's in one workspace: every step after
         # it says what that leaves out, so the walk goes on and this is kept in its report.
         self.trouble: list[str] = []
@@ -1893,7 +1904,8 @@ class Devices:
         ticket_file.write_text(str(ticket))
         began = self.lap(name, "pair", began)
         # The device's own daemon, as a device's service is: it serves the profile named in its
-        # environment, under this login's runtime directory, and spends the ticket at its start.
+        # environment, under this device's own runtime directory, and spends the ticket at its
+        # start.
         account = real_apps.session_account()
         session_env = {**(env or {}),
                        "TILO_SESSION_MACHINE_DAEMON": "1",
@@ -1905,9 +1917,21 @@ class Devices:
             session_env.pop("TILO_RUNTIME_PROFILE")
         else:
             real_apps.hand_over(state, account)
-        if account is not None:
+            # This device is a computer of its own, so its daemon and its session share a runtime
+            # directory of their own, never the seat the first device runs on: two sessions on
+            # one seat bind the same control, bus and sound sockets, and a session that cleared
+            # it would take the other device's daemon socket with it. The directory is the
+            # account's and private from the daemon's first moment.
+            seat = os.environ.get("TILO_SESSION_RUNTIME") or f"/run/user/{account.pw_uid}"
+            runtime = device_runtime(seat, name)
+            shutil.rmtree(runtime, ignore_errors=True)
+            runtime.mkdir(mode=0o700, parents=True)
+            os.chown(runtime, account.pw_uid, account.pw_gid)
+            self.device_runtimes[name] = runtime
+            session_env["TILO_SESSION_RUNTIME"] = str(runtime)
             daemon_env = {**OFFLINE, **os.environ, **(env or {}),
                           **real_apps.account_env(account, state),
+                          "XDG_RUNTIME_DIR": str(runtime),
                           "TILO_RUNTIME_PROFILE": str(state / "profile"),
                           "CREDENTIALS_DIRECTORY": str(credentials),
                           "TILO_APPS_DATA_DIR": str(state / "apps"),
@@ -1923,7 +1947,7 @@ class Devices:
                 start_new_session=True)
             self.daemons.append(daemon)
             self.device_daemons[name] = daemon
-            endpoint = profile_socket(daemon_env["XDG_RUNTIME_DIR"], state / "profile")
+            endpoint = profile_socket(str(runtime), state / "profile")
 
             def daemon_died():
                 said = ""
@@ -2020,6 +2044,9 @@ class Devices:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 daemon.wait(30)
             self.daemons = [kept for kept in self.daemons if kept is not daemon]
+        runtime = self.device_runtimes.pop(name, None)
+        if runtime is not None:
+            shutil.rmtree(runtime, ignore_errors=True)
         self.order = [kept for kept in self.order if kept != name]
 
     def stop(self) -> None:
@@ -2033,6 +2060,9 @@ class Devices:
                 daemon.wait(30)
         self.daemons.clear()
         self.device_daemons.clear()
+        for runtime in self.device_runtimes.values():
+            shutil.rmtree(runtime, ignore_errors=True)
+        self.device_runtimes.clear()
 
 
 def start_devices(spec: dict, variant: str, session: Session, state: Path, out: Path,
