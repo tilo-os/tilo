@@ -1248,13 +1248,7 @@ impl RecordReads {
             &runtime,
             writes,
             // A record the store keeps is written as its content document.
-            move |write| {
-                write.workspace == workspace
-                    && write.app == app
-                    && (write.record == record
-                        || tilo_resource_store::content_resource(&write.record)
-                            .is_some_and(|(_, id)| id == record))
-            },
+            move |write| write.is(&workspace, &app, &record),
             wake,
         );
         Ok(())

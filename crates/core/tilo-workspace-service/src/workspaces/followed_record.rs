@@ -88,7 +88,7 @@ impl Workspaces {
                 let again = loop {
                     tokio::select! {
                         write = writes.recv() => match write {
-                            Ok(write) if write.workspace == id && write.app == app && write.record == record => break true,
+                            Ok(write) if write.is(&id, &app, &record) => break true,
                             Ok(_) => {}
                             Err(RecvError::Lagged(_)) => break true,
                             Err(RecvError::Closed) => break false,

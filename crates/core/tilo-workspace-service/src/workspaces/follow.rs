@@ -30,6 +30,20 @@ pub struct ResourceWrite {
     pub together: std::sync::Arc<Vec<String>>,
 }
 
+impl ResourceWrite {
+    /// Whether this write changed `record` of `app` in `workspace`: the record itself, or the
+    /// document its content is kept in. The one test every reader of a record wakes by, so a
+    /// follower of the record and the record's own watch hear the same changes.
+    #[must_use]
+    pub fn is(&self, workspace: &str, app: &str, record: &str) -> bool {
+        self.workspace == workspace
+            && self.app == app
+            && (self.record == record
+                || tilo_resource_store::content_resource(&self.record)
+                    .is_some_and(|(_, id)| id == record))
+    }
+}
+
 /// What taking a member's write into the host's copy did.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Followed {
