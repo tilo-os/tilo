@@ -405,7 +405,13 @@ impl ControlDomain {
                         for (_, invocation, physical_text) in
                             producer.borrow_mut().pending.drain(..)
                         {
-                            #[cfg_attr(not(feature = "model"), allow(unused_mut))]
+                            #[cfg_attr(
+                                not(feature = "model"),
+                                allow(
+                                    unused_mut,
+                                    reason = "only the model feature writes the origin"
+                                )
+                            )]
                             let mut origin = owner.origin(
                                 #[cfg(feature = "model")]
                                 &invocation,
