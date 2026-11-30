@@ -53,14 +53,13 @@ impl Second {
         apps: &[&str],
         rust: &[(&str, &str)],
     ) -> Self {
-        let mut second = Self::start(name, apps, rust);
+        // A computer's session keeps the workspace it shows as one of the device's records, and
+        // the mount serves that workspace's tree. This computer runs no session, so the test
+        // keeps it as a session would, before its daemon starts reading it.
+        let mut second = Self::start(name, apps, rust, Some(host.workspace()));
         // The owner invites them into the workspace, and the link carries the invitation their
         // daemon redeems.
         let link = invitation_for(host, role, &second.person).await;
-        // A computer's session keeps the workspace it shows as one of the device's records, and
-        // the mount serves that workspace's tree. This computer runs no session, so the test
-        // keeps it as a session would, before the login that starts the part reading it.
-        second.show(host.workspace());
         second.tilo_until(&["login", &link], 90);
         second.workspace = host.workspace().to_owned();
         second
@@ -74,7 +73,7 @@ impl Second {
     ///
     /// The computer does not start, its person is not founded, or an app does not install.
     pub fn founded(name: &str, apps: &[&str], rust: &[(&str, &str)]) -> Self {
-        let mut founded = Self::start(name, apps, rust);
+        let mut founded = Self::start(name, apps, rust, None);
         // Its own workspace, as `tilo device key` names the one its daemon founded.
         let key = founded.tilo_until(&["device", "key"], 90);
         founded.workspace = serde_json::from_str::<serde_json::Value>(key.trim())
@@ -85,8 +84,9 @@ impl Second {
     }
 
     /// A computer of a new person, `name`, its daemon started with the apps `apps` and `rust`
-    /// installed and its person founded there, in no workspace yet.
-    fn start(name: &str, apps: &[&str], rust: &[(&str, &str)]) -> Self {
+    /// installed and its person founded there, in no workspace yet; `shown`, the workspace its
+    /// session would show, is kept as one of the device's records before the daemon reads them.
+    fn start(name: &str, apps: &[&str], rust: &[(&str, &str)], shown: Option<&str>) -> Self {
         let root = tempfile::Builder::new()
             .prefix("tilo-2-")
             .tempdir_in("/tmp")
@@ -130,6 +130,9 @@ impl Second {
         for (package, bin) in rust {
             super::apps::install_rust(&place("a"), package, bin);
         }
+        if let Some(workspace) = shown {
+            show(&env, workspace);
+        }
         let log = root.path().join("daemon.log");
         let daemon = Command::new(tilo_test_env::sibling_binary("tilo-daemon", "tilo-runtime"))
             .envs(
@@ -166,31 +169,6 @@ impl Second {
             .to_owned();
         second.person = person;
         second
-    }
-
-    /// Keep `workspace` as the one this computer's session shows, in the device record a mount
-    /// reads ([`tilo_session_client::device_records::SHOWN`]): the session of a computer that runs
-    /// one keeps it there, and this computer runs none.
-    fn show(&self, workspace: &str) {
-        let state = self
-            .env
-            .iter()
-            .find(|(name, _)| name == "XDG_STATE_HOME")
-            .map(|(_, value)| PathBuf::from(value))
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("XDG_STATE_HOME").unwrap_or_default())
-            });
-        let records = state.join("tilo").join("device").join("records");
-        std::fs::create_dir_all(&records).expect("the device's records");
-        std::fs::write(
-            records.join(format!(
-                "{}.json",
-                tilo_session_client::device_records::SHOWN
-            )),
-            serde_json::to_vec(&serde_json::json!({ "active": workspace }))
-                .expect("the shown workspace encodes"),
-        )
-        .expect("the device keeps what its session shows");
     }
 
     /// [`Self::run`], asked again until it answers successfully or `within` seconds pass: a
@@ -308,6 +286,34 @@ impl Second {
         argv.extend_from_slice(args);
         self.tilo_until(&argv, 60).trim().to_owned()
     }
+}
+
+/// Keep `workspace` as the one this computer's session shows, in the device record a mount
+/// reads ([`tilo_session_client::device_records::SHOWN`]) below the state `env` names: the
+/// session of a computer that runs one keeps it there, and this computer runs none.
+fn show(env: &[(String, OsString)], workspace: &str) {
+    let named = |name: &str| {
+        env.iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| PathBuf::from(value))
+    };
+    // The device directory the daemon keeps its records in: its account's state, under
+    // `tilo/device`. A profile named apart moves the daemon's sockets and lock, not the place
+    // its login and records live.
+    let state = named("XDG_STATE_HOME")
+        .or_else(|| named(tilo_machine::DAEMON_PROFILE_VAR).map(|profile| profile.join("state")))
+        .expect("this computer names where it keeps its device state");
+    let records = state.join("tilo").join("device").join("records");
+    std::fs::create_dir_all(&records).expect("the device's records");
+    std::fs::write(
+        records.join(format!(
+            "{}.json",
+            tilo_session_client::device_records::SHOWN
+        )),
+        serde_json::to_vec(&serde_json::json!({ "active": workspace }))
+            .expect("the shown workspace encodes"),
+    )
+    .expect("the device keeps what its session shows");
 }
 
 /// The invitation link a person's `tilo login` takes, for `person` (hex) to join the host's

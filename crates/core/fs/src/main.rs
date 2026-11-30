@@ -910,14 +910,22 @@ const TREE_STOPS_WITHIN: Duration = Duration::from_secs(10);
 
 /// Where this device's daemon serves the trees of the workspaces it belongs to: among the sockets
 /// of the daemon the mount's person reaches, the `--native-owner` (`UID:GID`) a machine's daemon
-/// mounts for, else this account. A machine's daemon is root's, so its own account names no
-/// person's daemon.
+/// mounts for, else this account's daemon. A machine's daemon is root's, so its own account names
+/// no person's daemon. The daemon a profile names apart (a test's, a stack's, a VM host's) keeps
+/// its sockets beside the account's own under that profile's name, as every client of it
+/// computes them.
 fn tree_socket(owner: Option<&str>) -> Result<PathBuf> {
-    let account = match owner {
-        Some(spec) => parse_owner(spec)?.0,
-        None => rustix::process::geteuid().as_raw(),
+    let sockets = if let Some(spec) = owner {
+        return tilo_device_identity::login::files_tree_socket(parse_owner(spec)?.0)
+            .map_err(anyhow::Error::msg);
+    } else {
+        let login = tilo_device_identity::login::Place::here(identity_paths())
+            .map_err(|error| anyhow::anyhow!("{error:#}"))?;
+        tilo_device_identity::login::daemon::sockets(login.dir())
+            .map_err(anyhow::Error::msg)?
+            .0
     };
-    tilo_device_identity::login::files_tree_socket(account).map_err(anyhow::Error::msg)
+    Ok(sockets.join(tilo_device_identity::login::FILES_TREE_SOCKET))
 }
 
 /// Where the mount keeps each workspace's tree, one directory per workspace: its documents, each
