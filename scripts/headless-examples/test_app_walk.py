@@ -600,20 +600,30 @@ class HoldingAWalkToItsBaseline(unittest.TestCase):
         self.assertEqual([r["step"] for r in walk.compare(slow, before)["regressions"]],
                          ["open"])
 
-    def test_a_theme_redraw_the_baseline_never_waited_for_is_said_and_no_regression(self):
+    def test_the_walks_theme_redraws_are_out_of_both_sides_and_out_only_once(self):
+        # A step slower only by the redraw the walk waited for is not slower for a person; one
+        # slower beyond it is.
         before = found(("signed-in", True, 900), ("open", True, 800))
         now = found(("signed-in", True, 2400), ("open", True, 4000))
         now["versions"]["rust"]["steps"]["signed-in"]["theme_wait_ms"] = 1200
         now["versions"]["rust"]["steps"]["open"]["theme_wait_ms"] = 300
         comparison = walk.compare(now, before)
         self.assertEqual([r["step"] for r in comparison["regressions"]], ["open"])
-        self.assertEqual([r["step"] for r in comparison["theme_redraws"]], ["signed-in"])
-        self.assertIn("1200 ms", comparison["theme_redraws"][0]["why"])
-        # A baseline that waited too holds the wait: the step is held to all of its time.
+        self.assertIn("slower: 3700 ms, was 800 ms", comparison["regressions"][0]["why"])
+        # A baseline's own wait comes out of it too: the step is held to the rest of its time.
         waited = found(("signed-in", True, 900))
         waited["versions"]["rust"]["steps"]["signed-in"]["theme_wait_ms"] = 300
-        self.assertEqual([r["step"] for r in walk.compare(now, waited)["regressions"]],
+        self.assertEqual(walk.compare(now, waited)["regressions"], [])
+        unwaited = found(("signed-in", True, 2400))
+        self.assertEqual([r["step"] for r in walk.compare(unwaited, waited)["regressions"]],
                          ["signed-in"])
+        # A step measured to its content never held the redraw, so nothing is taken from it.
+        measured = found(("open", True, 2600))
+        measured["versions"]["rust"]["steps"]["open"].update(measured_ms=2000, theme_wait_ms=1200)
+        held = found(("open", True, 800))
+        held["versions"]["rust"]["steps"]["open"]["measured_ms"] = 800
+        self.assertEqual([r["step"] for r in walk.compare(measured, held)["regressions"]],
+                         ["open"])
 
     def test_the_replacement_is_held_to_what_a_person_got_on_main(self):
         """The tilolang shell, after the Rust one is deleted, is held to the

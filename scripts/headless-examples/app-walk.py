@@ -5251,7 +5251,6 @@ def compare(now: dict, before: dict) -> dict:
     them, for the person reading the shots; across two versions they are named
     differently, so they are listed only between runs of the same version."""
     regressions: list[dict] = []
-    redrawn: list[dict] = []
     gone: list[dict] = []
     elsewhere = moved()
     held: dict = {}
@@ -5294,16 +5293,10 @@ def compare(now: dict, before: dict) -> dict:
                            or (was.get("took_ms") or 0) - (was.get("shots_ms") or 0)
                            - (was.get("theme_wait_ms") or 0))
             slower = max(took_before * SLOWER_FACTOR, took_before + SLOWER_MARGIN_MS)
-            # A baseline from before the walk waited for the shell to draw each theme it
-            # switched to holds no such wait: that part of the step is a redraw it never
-            # measured, not the step getting slower.
-            unmeasured = (step.get("theme_wait_ms") or 0) if "theme_wait_ms" not in was else 0
-            if took - unmeasured > slower:
+            # Neither side holds the theme redraws the walk waits for: they are out of both
+            # numbers already, so they are never taken out a second time here.
+            if took > slower:
                 regressions.append({**where, "why": f"slower: {took} ms, was {took_before} ms"})
-            elif took > slower:
-                redrawn.append({**where, "why": f"{took} ms, was {took_before} ms: {unmeasured} ms "
-                                "of it waits for the shell to draw each theme of the light and "
-                                "dark shots, which the baseline did not wait for"})
             if "catalogue" in was:
                 have = set(step.get("catalogue") or {})
                 for key in sorted(set(was["catalogue"]) - have):
@@ -5322,7 +5315,7 @@ def compare(now: dict, before: dict) -> dict:
              if step.get("walked")
              and not before["versions"][against]["steps"].get(sid, {}).get("walked", False)]
     return {"walk": now["walk"], "held_to": held, "baseline_commit": before.get("commit"),
-            "regressions": regressions, "theme_redraws": redrawn, "controls_gone": gone,
+            "regressions": regressions, "controls_gone": gone,
             "now_walked": fixed}
 
 
@@ -5334,11 +5327,6 @@ def write_comparison(comparison: dict, out: Path) -> Path:
     lines += ["", f"## Regressions ({len(comparison['regressions'])})", ""]
     lines += [f"- {r['version']} `{r['step']}`: {r['why']}" for r in comparison["regressions"]] \
         or ["None."]
-    if comparison.get("theme_redraws"):
-        lines += ["", "## Slower only by the theme redraw the walk now waits for (no regression)",
-                  ""]
-        lines += [f"- {r['version']} `{r['step']}`: {r['why']}"
-                  for r in comparison["theme_redraws"]]
     lines += ["", "## Controls drawn before and not now (same version; read the shots)", ""]
     lines += [f"- {g['version']} `{g['step']}`: {', '.join(g['controls'])}"
               for g in comparison["controls_gone"]] or ["None."]
