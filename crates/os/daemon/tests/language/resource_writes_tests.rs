@@ -73,6 +73,15 @@ impl tilo_actions::remote::ResourceReads for Allowing {
     }
 }
 
+/// Why a decision refused a command, in words.
+fn refused_because(refusal: tilo_actions::remote::ActionCallError) -> String {
+    match refusal {
+        tilo_actions::remote::ActionCallError::Refused { reason }
+        | tilo_actions::remote::ActionCallError::Unavailable { reason } => reason,
+        other => other.to_string(),
+    }
+}
+
 /// `context`'s route as the transport decides it for `command`: what the store answers, or why
 /// the route may not carry the command.
 async fn decided(
@@ -2819,6 +2828,170 @@ async fn an_app_writes_no_kind_of_another() {
         by_itself.is_err(),
         "an app no grant names writes nothing by itself: {by_itself:?}"
     );
+    drop(workspaces);
+    server.shutdown().await;
+}
+
+// USER REQUIREMENT: a kind an app imports only narrows what it may write; it is never a grant on
+// its own. An app that imports a kind still needs a grant over the declarer's records before it
+// writes one, and the write is refused by the device's change decision, not by the kinds it
+// writes — for the app acting by itself and for a person acting through it alike.
+#[tokio::test]
+async fn importing_a_kind_is_no_grant_over_the_declarer_records() {
+    use tilo_actions::remote::Caller;
+    use tilo_resource_store::Stamp;
+
+    let dir = tempfile::tempdir().unwrap();
+    let keys = Arc::new(TestGroupKeys::default());
+    let (key, cert) = hosting_device_with(tilo_user_identity::DeviceCapabilities::member());
+    let server = test_host_holding(dir.path(), &key, &cert, Arc::clone(&keys)).await;
+    let workspaces = server.workspaces().clone();
+    workspaces.set_member_device(Arc::new(MemberDevice {
+        cert: cert.clone(),
+        signer: Arc::new(key.clone()),
+    }));
+    let workspace = workspaces.create("Imports").await.unwrap().workspace;
+    let (pdf, reader) = ("so.tilo.pdf-viewer", "so.tilo.lang.today");
+    let page = "tl.so.tilo.pdf-viewer.Page";
+    // The declarer's kind is the workspace's to read; the importing app declares its own state
+    // and imports the page.
+    let surface = |kinds: &[&str], reads: &[&str]| {
+        let resources: Vec<_> = kinds
+            .iter()
+            .map(|kind| {
+                let mut resource = serde_json::json!({
+                    "kind": kind,
+                    "label": kind,
+                    "version": 1,
+                    "verbs": [{
+                        "id": "view-state",
+                        "kind": "undoable",
+                        "label": "Keep a view's state",
+                        "writes": ["record"],
+                    }],
+                });
+                if *kind != page {
+                    resource["readers"] = serde_json::json!({"author": {}});
+                }
+                resource
+            })
+            .collect();
+        let surface = serde_json::json!({"format": 2, "resources": resources, "reads": reads});
+        collab_types::surface::canonical_json(&surface.to_string()).expect("a surface")
+    };
+    let pdf_surface = surface(&[page], &[]);
+    let reader_surface = surface(&[PERSONAL], &[page]);
+    declare_app(&server, pdf, pdf_surface.as_bytes());
+    declare_app(&server, reader, reader_surface.as_bytes());
+    // What each app declares and imports, as this device knows it: the reach a write is decided
+    // by before the kinds are looked at.
+    collab_types::app_surface::register_package(pdf, pdf_surface.as_bytes());
+    collab_types::app_surface::register_package(reader, reader_surface.as_bytes());
+    for app in [pdf, reader] {
+        install_app_rooted(&workspaces, &workspace, app)
+            .await
+            .unwrap_or_else(|error| panic!("{app} is installed: {error}"));
+    }
+    // A viewer of the workspace: a person with no grant over the declarer's records.
+    let (viewer_key, viewer) = guest_device();
+    tilo_workspace_service::workspaces::fixtures::entry_join_as(
+        &workspaces,
+        &cert,
+        &workspace,
+        (&viewer_key, &viewer),
+        71,
+        tilo_server_protocol::workspaces::Role::Viewer,
+    )
+    .await;
+    let reads: Arc<dyn tilo_actions::remote::ResourceReads> = workspaces.resource_reads();
+    // The device's one reader decides each route's caller, whatever the app imports: at the
+    // record the write names, as the transports decide one.
+    let process = |app: &str, caller: Caller, record: &str| {
+        let address = tilo_actions::remote::ResourceAddress {
+            workspace: workspace.clone(),
+            app: app.to_owned(),
+            record: record.to_owned(),
+        };
+        ResourceRequestContext::authenticated(app, workspace.clone(), caller.clone())
+            .of_app_process()
+            .decided_at(address)
+            .writing_kinds(collab_types::app_surface::Surfaces::process().writes_kinds_of(app))
+            .deciding_with(reads.clone(), caller.through_app(app))
+    };
+    let owned = Caller::authenticated(cert.user_public_key, cert.device_public_key)
+        .in_workspace(workspace.clone());
+    let page_record = |app: &str, id: &str| {
+        let acting = tilo_actions::Acting::by_app(app);
+        Command::Put {
+            kind: page.to_owned(),
+            id: id.to_owned(),
+            resource: Resource {
+                readers: "*".to_owned(),
+                ..Resource::default()
+            },
+            stamp: Stamp {
+                verb: "view-state".to_owned(),
+                invoker: Stamp::by(&acting.by),
+                invocation: format!("page-{id}"),
+                ..Stamp::default()
+            },
+        }
+    };
+    // The importing app by itself, with no grant over the declarer's records: refused for the
+    // change, not for the kind it imports.
+    let refused = refused_because(
+        process(reader, owned.clone(), "p-2")
+            .decide(page_record(reader, "p-2"))
+            .await
+            .expect_err("an import is no grant"),
+    );
+    assert!(
+        refused.contains("may not change this record"),
+        "the refusal is the change decision's: {refused}"
+    );
+    assert!(
+        !refused.contains("declares or imports"),
+        "the kinds it imports are not what refused it: {refused}"
+    );
+    // A person acting through the importing app, without a grant over those records: refused the
+    // same way, though the app imports the kind.
+    let by_the_viewer = Caller::authenticated(viewer.user_public_key, viewer.device_public_key)
+        .in_workspace(workspace.clone());
+    let refused = refused_because(
+        process(reader, by_the_viewer, "p-3")
+            .decide(page_record(reader, "p-3"))
+            .await
+            .expect_err("an import and no grant"),
+    );
+    assert!(
+        refused.contains("may not change this record"),
+        "the person's missing grant is what refused it: {refused}"
+    );
+    assert!(
+        !refused.contains("declares or imports"),
+        "the kinds it imports are not what refused it: {refused}"
+    );
+    // Neither refused write is kept.
+    for id in ["p-2", "p-3"] {
+        let held = workspaces
+            .resource_command(
+                decided(
+                    &process(pdf, owned.clone(), id),
+                    Command::Content {
+                        kind: page.to_owned(),
+                        id: id.to_owned(),
+                    },
+                )
+                .await
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert!(
+            matches!(held, Reply::Content(None)),
+            "{id} was not kept: {held:?}"
+        );
+    }
     drop(workspaces);
     server.shutdown().await;
 }
