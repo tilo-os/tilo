@@ -1646,6 +1646,7 @@ tilo_test_env::scenario! {
             (900, 600),
             &[title.clone(), location.clone()],
             44.0,
+            &std::collections::BTreeMap::new(),
         );
         assert_eq!(found.len(), 1, "the two words are one finding: {found:?}");
         assert_eq!(found[0].kind, Kind::TextOnText);
@@ -1660,7 +1661,14 @@ tilo_test_env::scenario! {
         );
         // A window whose only tab shows its icon alone says the name once.
         assert!(
-            text_on_text(&window, (900, 600), &[location], 44.0).is_empty(),
+            text_on_text(
+                &window,
+                (900, 600),
+                &[location],
+                44.0,
+                &std::collections::BTreeMap::new()
+            )
+            .is_empty(),
             "one word in one place is read"
         );
         // Two words beside each other, each in its own place, are no finding.
@@ -1670,7 +1678,14 @@ tilo_test_env::scenario! {
             Rect::new(140.0, 14.0, 196.0, 30.0),
         );
         assert!(
-            text_on_text(&window, (900, 600), &[beside, title], 44.0).is_empty(),
+            text_on_text(
+                &window,
+                (900, 600),
+                &[beside, title],
+                44.0,
+                &std::collections::BTreeMap::new()
+            )
+            .is_empty(),
             "a word drawn where another word ends covers nothing"
         );
     }
@@ -1688,7 +1703,7 @@ tilo_test_env::scenario! {
             [0.0, 6.0, 120.0, 26.0],
             Some(Role::StaticText),
         ));
-        let found = text_on_text(&row, (300, 40), &[], 0.0);
+        let found = text_on_text(&row, (300, 40), &[], 0.0, &std::collections::BTreeMap::new());
         assert_eq!(found.len(), 1, "the label covers the glyph: {found:?}");
         assert_eq!(found[0].kind, Kind::Overlap);
         assert_eq!(found[0].widget, "Text");
@@ -1708,8 +1723,45 @@ tilo_test_env::scenario! {
             Some(Role::StaticText),
         ));
         assert!(
-            text_on_text(&beside, (300, 40), &[], 0.0).is_empty(),
+            text_on_text(
+                &beside,
+                (300, 40),
+                &[],
+                0.0,
+                &std::collections::BTreeMap::new()
+            )
+            .is_empty(),
             "a label that ends where the glyph starts covers nothing"
+        );
+    }
+
+    phase a_glyph_at_a_wide_texts_empty_end_is_no_overlap;
+    // A text laid out wider than its words keeps empty room at its end: a glyph standing in that
+    // room covers nothing of what the text says, while one it meets where the words are drawn
+    // covers them.
+    {
+        let mut row = node("Stack", "row", [0.0, 0.0, 300.0, 40.0], None);
+        row.children
+            .push(node("Text", "name", [0.0, 6.0, 272.0, 26.0], Some(Role::StaticText)));
+        row.children
+            .push(node("IconWidget", "grid", [263.0, 10.0, 17.0, 18.0], None));
+        let inks = std::collections::BTreeMap::from([(
+            "name".to_owned(),
+            Rect::new(0.0, 6.0, 120.0, 32.0),
+        )]);
+        assert!(
+            text_on_text(&row, (300, 40), &[], 0.0, &inks).is_empty(),
+            "the glyph stands in the empty room past the words"
+        );
+        let mut met = node("Stack", "row", [0.0, 0.0, 300.0, 40.0], None);
+        met.children
+            .push(node("Text", "name", [0.0, 6.0, 272.0, 26.0], Some(Role::StaticText)));
+        met.children
+            .push(node("IconWidget", "grid", [110.0, 10.0, 24.0, 24.0], None));
+        assert_eq!(
+            text_on_text(&met, (300, 40), &[], 0.0, &inks).len(),
+            1,
+            "the glyph meets the words where they are drawn"
         );
     }
 
@@ -1726,7 +1778,7 @@ tilo_test_env::scenario! {
             "A workspace whose name runs long",
             Rect::new(302.0, 12.0, 520.0, 30.0),
         );
-        let found = text_on_text(&root, (900, 600), &[name], 0.0);
+        let found = text_on_text(&root, (900, 600), &[name], 0.0, &std::collections::BTreeMap::new());
         assert_eq!(found.len(), 1, "the name covers the glyph: {found:?}");
         assert_eq!(found[0].kind, Kind::Overlap);
         assert_eq!(found[0].widget, "TabTitle");
@@ -1746,11 +1798,25 @@ tilo_test_env::scenario! {
         let location =
             ui::window_toolbar::BarLabel::new("BarLocation", "Today", Rect::new(8.0, 4.0, 100.0, 20.0));
         assert!(
-            text_on_text(&root, (900, 600), std::slice::from_ref(&location), 44.0).is_empty(),
+            text_on_text(
+                &root,
+                (900, 600),
+                std::slice::from_ref(&location),
+                44.0,
+                &std::collections::BTreeMap::new()
+            )
+            .is_empty(),
             "the frame's first line stands at y 44 in the window, below the bar"
         );
         assert!(
-            !text_on_text(&root, (900, 600), &[location], 0.0).is_empty(),
+            !text_on_text(
+                &root,
+                (900, 600),
+                &[location],
+                0.0,
+                &std::collections::BTreeMap::new()
+            )
+            .is_empty(),
             "read at the window's top edge, the two words meet"
         );
     }
@@ -1775,7 +1841,7 @@ tilo_test_env::scenario! {
         ));
         root.children.push(card);
         assert!(
-            text_on_text(&root, (900, 600), &[], 0.0).is_empty(),
+            text_on_text(&root, (900, 600), &[], 0.0, &std::collections::BTreeMap::new()).is_empty(),
             "the card's ground holds its words away from the page's"
         );
     }

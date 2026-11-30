@@ -861,6 +861,67 @@ impl App {
     }
 }
 
+/// The box each text widget draws its words in, by the widget's inspection path: the width its
+/// own measure gives the words at the width they were laid out for, so the empty room a text
+/// stretched wider than its words keeps covers nothing.
+fn text_ink(
+    root: &mut dyn tilo_ui_base::widget::Widget,
+    text: &mut tilo_ui_base::TextRenderer,
+    out: &mut BTreeMap<String, ui::kurbo::Rect>,
+) {
+    use std::collections::HashMap;
+    use ui::taffy::{AvailableSpace, Size};
+    fn walk(
+        widget: &mut dyn tilo_ui_base::widget::Widget,
+        parent: &str,
+        called: Option<String>,
+        counts: &mut HashMap<String, usize>,
+        text: &mut tilo_ui_base::TextRenderer,
+        out: &mut BTreeMap<String, ui::kurbo::Rect>,
+    ) {
+        let (name, path, _) = tilo_ui_base::widget::widget_path(widget, parent, called, counts);
+        let own = widget.get_rect();
+        if name == "Text" && own.width() > 0.5 && own.height() > 0.5 {
+            #[allow(
+                clippy::cast_possible_truncation,
+                reason = "a widget's box is a small non-negative pixel count"
+            )]
+            let width = own.width() as f32;
+            let measured = widget.measure(
+                Size {
+                    width: Some(width),
+                    height: None,
+                },
+                Size {
+                    width: AvailableSpace::Definite(width),
+                    height: AvailableSpace::MaxContent,
+                },
+                text,
+            );
+            let drawn = f64::from(measured.width).min(own.width()).max(1.0);
+            out.insert(
+                path.clone(),
+                ui::kurbo::Rect::new(own.x0, own.y0, own.x0 + drawn, own.y1),
+            );
+        }
+        let mut child_counts = HashMap::new();
+        let named: Vec<Option<String>> = (0..widget.children().len())
+            .map(|index| widget.child_path_name(index))
+            .collect();
+        for (index, child) in widget.children_mut().into_iter().enumerate() {
+            walk(
+                child,
+                &path,
+                named.get(index).cloned().flatten(),
+                &mut child_counts,
+                text,
+                out,
+            );
+        }
+    }
+    walk(root, "", None, &mut HashMap::new(), text, out);
+}
+
 /// The identity of a finding while it is gathered: kind, app, view, node, widget.
 type Identity = (Kind, String, String, Option<String>, String);
 
@@ -2864,11 +2925,14 @@ impl AppCheck<'_> {
         let (bar_height, _) = staged.harness().frame_extent(viewport);
         // The words the bar paints itself stand over the frame's own, which is laid out under the
         // bar: both are read where the window shows them.
+        let mut ink = BTreeMap::new();
+        text_ink(staged.harness_mut().root_widget_mut(), self.text, &mut ink);
         problems.extend(audit::text_on_text(
             &inspection.root,
             viewport,
             &bar.labels,
             bar_height,
+            &ink,
         ));
         // A window shows one bar: a header row under it is a second one.
         problems.extend(audit::stacked_header_rows(

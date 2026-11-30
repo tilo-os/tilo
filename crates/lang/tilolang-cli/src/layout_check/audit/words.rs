@@ -17,6 +17,11 @@ const QUOTE: usize = 24;
 struct Word {
     text: String,
     at: Rect,
+    /// The box the words themselves are drawn in: a text laid out wider than its words keeps
+    /// empty room at its end, which nothing it says covers.
+    ink: Rect,
+    /// The inspection path of the node that drew it, to find that ink.
+    path: String,
     keys: Vec<String>,
     widget: String,
     id: Option<String>,
@@ -39,12 +44,14 @@ pub fn text_on_text(
     viewport: (u32, u32),
     bar: &[BarLabel],
     top: f64,
+    ink: &std::collections::BTreeMap<String, Rect>,
 ) -> Vec<Problem> {
     let window = Rect::new(0.0, 0.0, f64::from(viewport.0), f64::from(viewport.1));
     let mut found = Vec::new();
     let mut walk = Collecting {
         window,
         top,
+        ink,
         grounds: Vec::new(),
         keys: Vec::new(),
         next: 0,
@@ -56,6 +63,8 @@ pub fn text_on_text(
         found.push(Word {
             text: words(&label.text),
             at: rect(label.rect),
+            ink: rect(label.rect),
+            path: String::new(),
             keys: Vec::new(),
             widget: label.widget.to_owned(),
             id: None,
@@ -91,7 +100,13 @@ pub fn text_on_text(
             if under.glyph && over.glyph {
                 continue;
             }
-            let both = under.at.intersect(over.at);
+            // A glyph is met by the words drawn where it stands, never by the empty room a text
+            // laid out wider than them keeps at its end.
+            let both = if under.glyph || over.glyph {
+                under.ink.intersect(over.ink)
+            } else {
+                under.at.intersect(over.at)
+            };
             if !has_area(both) || parted(under, over, both) {
                 continue;
             }
@@ -144,6 +159,16 @@ fn parted(a: &Word, b: &Word, meet: Rect) -> bool {
     carries(a, b) || carries(b, a)
 }
 
+/// The box the words of the text at `path` are drawn in, where the caller measured them: cut
+/// from the node's own box so its trailing empty room covers nothing.
+fn ink_of(path: &str, shown: Rect, ink: &std::collections::BTreeMap<String, Rect>) -> Rect {
+    let Some(measured) = ink.get(path) else {
+        return shown;
+    };
+    let drawn = shown.intersect(*measured);
+    if has_area(drawn) { drawn } else { shown }
+}
+
 /// Whether `ground` holds all of `meet`: an edge on a fraction of a pixel still holds it.
 fn covers(ground: Rect, meet: Rect) -> bool {
     ground.x0 <= meet.x0 + EPSILON
@@ -161,6 +186,8 @@ fn ground(widget: &str) -> bool {
 struct Collecting<'a> {
     window: Rect,
     top: f64,
+    /// The box each text node's words are drawn in, by its path, where the caller measured them.
+    ink: &'a std::collections::BTreeMap<String, Rect>,
     grounds: Vec<(usize, Rect)>,
     keys: Vec<String>,
     next: usize,
@@ -210,6 +237,8 @@ impl Collecting<'_> {
                 self.out.push(Word {
                     text: words_of(node),
                     at: shown,
+                    ink: ink_of(&node.path, shown, self.ink),
+                    path: node.path.clone(),
                     keys: self.keys.iter().rev().cloned().collect(),
                     widget: node.widget.clone(),
                     id: node.test_id.clone(),
@@ -237,6 +266,8 @@ impl Collecting<'_> {
                 self.out.push(Word {
                     text: String::new(),
                     at: shown,
+                    ink: shown,
+                    path: node.path.clone(),
                     keys: self.keys.iter().rev().cloned().collect(),
                     widget: node.widget.clone(),
                     id: node.test_id.clone(),
