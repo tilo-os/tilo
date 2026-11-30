@@ -1387,14 +1387,18 @@ tilo_test_env::scenario! {
         environment
             .remove("TILO_APPS_SYSTEM_DIR")
             .set("TILO_APPS_DATA_DIR", &store.root);
-        // The runtimes its manifest names are installed, so the launch it stands in for is
-        // not refused for them.
+        // The runtimes its manifest names are installed and signed as a real install signs
+        // them, by a publisher this device lists, so the launch it stands in for is not refused
+        // for them.
+        let publisher = runtime_bundle::Identity::generate();
         let bundles = root.join("runtimes");
         for version in ["2026.07", "1.0.0", "1.4.5+bun"] {
-            std::fs::create_dir_all(bundles.join(version)).unwrap();
-            std::fs::write(bundles.join(version).join("bundle.toml"), "").unwrap();
+            super::test_support::bundle(&root, version, Some(&publisher));
         }
-        environment.set("TILO_RUNTIME_BUNDLE_DIR", &bundles);
+        let listed = super::test_support::publishers_listing(&root, &publisher);
+        environment
+            .set("TILO_RUNTIME_BUNDLE_DIR", &bundles)
+            .set(launcher::dev_env::TRUSTED_PUBLISHERS_FILE_ENV, &listed);
         assert!(
             package_runs::runs_in_process(BRIDGE),
             "its payload carries the module its actions are"
@@ -1416,6 +1420,7 @@ tilo_test_env::scenario! {
         )
         .unwrap();
         let apps = apps(&store, &root, vec![launcher.path().to_owned()]);
+        apps.sign_launches_with(super::attested::test_signer());
         assert_eq!(
             apps.connections()
                 .into_iter()

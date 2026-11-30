@@ -2995,6 +2995,54 @@ fn launcher_candidates() -> Vec<PathBuf> {
     out
 }
 
+/// What a test stands a device's interpreters with: bundles a runtime publisher signed, as a
+/// development session bakes its own (`tilo-runtime-bundle build --identity`), and the publisher
+/// file a device reads to know which keys it trusts.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use std::path::{Path, PathBuf};
+
+    /// A bundle of `version` under `root/runtimes`, signed by `identity` where one is given.
+    pub(crate) fn bundle(
+        root: &Path,
+        version: &str,
+        identity: Option<&runtime_bundle::Identity>,
+    ) -> PathBuf {
+        let work = root.join(format!("work-{version}"));
+        let host = work.join("host");
+        let loader = runtime_bundle::host_minimal_paths_for(std::env::consts::ARCH).unwrap()[0]
+            .trim_start_matches('/');
+        std::fs::create_dir_all(host.join(loader).parent().unwrap()).unwrap();
+        std::fs::write(host.join(loader), [1; 64]).unwrap();
+        let key = identity.map(|identity| {
+            let path = work.join("identity.json");
+            std::fs::write(&path, identity.to_json_bytes()).unwrap();
+            path
+        });
+        let out = root.join("runtimes").join(version);
+        runtime_bundle::build_bundle_with(
+            &out,
+            version,
+            &runtime_bundle::BuildOptions {
+                from: Some(&host),
+                arch: Some(std::env::consts::ARCH),
+                identity: key.as_deref(),
+                extra_libs: &[],
+                extra_bins: &[],
+            },
+        )
+        .unwrap();
+        out
+    }
+
+    /// The publisher file listing `identity`, as a session names the key that signs its own.
+    pub(crate) fn publishers_listing(root: &Path, identity: &runtime_bundle::Identity) -> PathBuf {
+        let path = root.join("runtime-publishers.txt");
+        std::fs::write(&path, format!("{}\n", identity.public_key_hex())).unwrap();
+        path
+    }
+}
+
 #[cfg(test)]
 #[path = "apps_tests.rs"]
 mod tests;

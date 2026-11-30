@@ -347,40 +347,7 @@ impl Apps {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A bundle of `version` under `root`, signed by `identity` where one is given, built as a
-    /// development session bakes its interpreters (`tilo-runtime-bundle build --identity`).
-    fn bundle(
-        root: &Path,
-        version: &str,
-        identity: Option<&runtime_bundle::Identity>,
-    ) -> std::path::PathBuf {
-        let work = root.join(format!("work-{version}"));
-        let host = work.join("host");
-        let loader = runtime_bundle::host_minimal_paths_for(std::env::consts::ARCH).unwrap()[0]
-            .trim_start_matches('/');
-        std::fs::create_dir_all(host.join(loader).parent().unwrap()).unwrap();
-        std::fs::write(host.join(loader), [1; 64]).unwrap();
-        let key = identity.map(|identity| {
-            let path = work.join("identity.json");
-            std::fs::write(&path, identity.to_json_bytes()).unwrap();
-            path
-        });
-        let out = root.join("runtimes").join(version);
-        runtime_bundle::build_bundle_with(
-            &out,
-            version,
-            &runtime_bundle::BuildOptions {
-                from: Some(&host),
-                arch: Some(std::env::consts::ARCH),
-                identity: key.as_deref(),
-                extra_libs: &[],
-                extra_bins: &[],
-            },
-        )
-        .unwrap();
-        out
-    }
+    use crate::apps::test_support::bundle;
 
     /// A development session's interpreters are the ones it baked into its own store
     /// (`TILO_RUNTIME_BUNDLE_DIR`) and signed with its own publisher key, which it lists in the
