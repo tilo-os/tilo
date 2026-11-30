@@ -276,6 +276,11 @@ impl Workspaces {
         let hint = self
             .transport_hint(hosted)
             .map_err(|error| error.to_string())?;
+        // A start that answers where it answered before changes nothing: the copy is cloned for
+        // a change only when the workspace names another address for this host.
+        if hosted.peer().governance().keeping_devices().contains(&hint) {
+            return Ok(());
+        }
         let now = tilo_clock::wall();
         let named = hosted.change(
             &host.key,
