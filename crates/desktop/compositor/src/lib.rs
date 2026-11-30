@@ -3329,6 +3329,8 @@ mod display_publication_tests {
 
 #[cfg(test)]
 mod privileged_display_tests {
+    use std::time::{Duration, Instant};
+
     use super::{Compositor, StackPolicy};
 
     /// The privileged display is a socket in the login's runtime directory, named for the
@@ -3351,6 +3353,35 @@ mod privileged_display_tests {
         assert!(
             home.runtime().join(&name).exists(),
             "the socket is in the login's runtime directory"
+        );
+    }
+
+    /// A bound display nobody has connected to must not make the loop spin: a
+    /// listener that reports itself readable without a client (an edge/level
+    /// mismatch, an accept that leaves the socket readable) would burn a core
+    /// and starve the rest of the session. The wait below is how the loop
+    /// spends an idle turn; a spin returns at once.
+    #[test]
+    fn an_idle_loop_with_a_bound_display_waits_rather_than_spins() {
+        let _home = tilo_test_env::TestHome::new().expect("a runtime directory");
+        let mut compositor =
+            Compositor::headless(Box::new(StackPolicy)).expect("a headless compositor");
+        compositor.listen().expect("the public display binds");
+        compositor
+            .listen_privileged()
+            .expect("the privileged display binds");
+        // Whatever the loop was left woken by at start, spend it before measuring.
+        compositor
+            .dispatch(Duration::from_millis(1))
+            .expect("a first dispatch");
+        let started = Instant::now();
+        compositor
+            .dispatch(Duration::from_millis(200))
+            .expect("dispatch");
+        let waited = started.elapsed();
+        assert!(
+            waited >= Duration::from_millis(100),
+            "an idle loop with two bound displays waited rather than spun: {waited:?}"
         );
     }
 }
