@@ -20,7 +20,7 @@ use tilo_actions::remote::{ActionCallError, Caller, ChangePage};
 use tilo_lock::MutexRecover as _;
 use tilo_peer_state::workspace_documents::{DeviceDocuments, DocumentRead, MemberChange};
 
-use crate::device_documents::ServiceDocuments;
+use crate::workspaces::Workspaces;
 
 /// One record as a round of the feed read it: where it stands, and the record whole when it
 /// moved; `None` for a record that cannot be read now.
@@ -72,29 +72,32 @@ impl DocumentsFeed {
         Ok(self.take_in(workspace, (read, members), caller, after))
     }
 
-    /// [`Self::page_of`] of the documents the device's own workspace service holds, each read
-    /// awaited on the service's runtime.
+    /// [`Self::page_of`] of the workspaces the device's own service holds: each record is read
+    /// whole through the one resource read ([`Workspaces::resource_document`]), and its bytes'
+    /// hash says where it stands, so a record that did not move is not read again into the log.
     ///
     /// # Errors
     /// As [`Self::page_of`].
     pub async fn page_of_service(
         &self,
-        reads: &ServiceDocuments,
+        workspaces: &Workspaces,
         caller: &Caller,
         after: Option<&str>,
     ) -> Result<ChangePage, ActionCallError> {
         let workspace = working_in(caller)?;
-        let records = listed(reads.listing(workspace))?;
-        let members = members(reads.member_changes(workspace))?;
+        let records = listed(workspaces.own_documents(workspace))?;
+        let members = members(workspaces.member_changes(workspace))?;
         let mut read = Vec::with_capacity(records.len());
         for record in records {
-            let since = self.heads_of(workspace, &record).unwrap_or_default();
-            let key = (record.0.as_str(), record.1.as_str());
-            let mut now = reads.read_awaited(workspace, key, &since).await;
-            if matches!(now, Ok(DocumentRead::Changes { .. })) {
-                now = reads.read_awaited(workspace, key, &[]).await;
-            }
-            read.push((record, stood(now)));
+            // A record this device does not hold yet, or whose keys are on their way, is not
+            // read now: it is news once it reads.
+            let stood = workspaces
+                .resource_document(workspace, &record.0, &record.1)
+                .await
+                .ok()
+                .flatten()
+                .map(|bytes| (*blake3::hash(&bytes).as_bytes(), Some(bytes)));
+            read.push((record, stood));
         }
         Ok(self.take_in(workspace, (read, members), caller, after))
     }

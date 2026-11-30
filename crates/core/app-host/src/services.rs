@@ -364,23 +364,6 @@ pub enum ConnectionActions {
     Unplaced(String),
 }
 
-/// The store's answer to one resource command, once it has it.
-pub type ResourceAnswer = std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<collab_types::store::wire::Reply, String>> + Send>,
->;
-
-/// The device's one store, as apps write and read their resources in it: an app holds no store
-/// of its own.
-pub trait ResourceServices: Send + Sync {
-    /// Answers `command` of the app `context` names, in its workspace: a write as the person the
-    /// app acts for, a read of only what they may read.
-    fn command(
-        &self,
-        context: &ResourceRequestContext,
-        command: collab_types::store::wire::Command,
-    ) -> ResourceAnswer;
-}
-
 /// The native host's separately authorized display transaction service.
 pub trait DisplayControlServices: Send + Sync {
     fn command(&self, context: &DisplayControlContext, command: &[u8]) -> Result<Vec<u8>, String>;

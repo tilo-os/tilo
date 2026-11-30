@@ -4858,10 +4858,9 @@ fn record_services(
     parts: &BrokerParts<'_>,
     policy_time: tilo_app_host::policy_clock::PolicyTime,
 ) {
-    // The device's one store, which the apps it serves write and read their resources in.
-    services.resources = Some(Arc::new(
-        tilo_app_host::service_resources::ServiceResources::of(parts.workspaces.service()),
-    ));
+    // The device's one store, which the apps it serves write and read their resources in: the
+    // workspaces' own store, answering a channel's command as it answers an app process's.
+    services.resources = Some(Arc::new(parts.workspaces.copies().clone()));
     services.native_certificates = Some(Arc::new(Certificates {
         policy_time,
         workspaces: Arc::downgrade(parts.workspaces),
@@ -6995,12 +6994,12 @@ impl tilo_actions::remote::ChangeFeed for DeviceChanges {
         }
         // Read on the service's runtime, awaited there: the frame that asked never waits on a
         // thread for the documents it reads.
-        let (feed, reads) = provider.workspaces.change_feed();
+        let (feed, workspaces) = provider.workspaces.change_feed();
         let (caller, after) = (caller.clone(), after.map(str::to_owned));
         let (paged, page) = tilo_actions::remote::pending();
         drop(tilo_rt::part().handle().spawn(async move {
             let answer = feed
-                .page_of_service(&reads, &caller, after.as_deref())
+                .page_of_service(&workspaces, &caller, after.as_deref())
                 .await;
             paged.complete(answer);
         }));

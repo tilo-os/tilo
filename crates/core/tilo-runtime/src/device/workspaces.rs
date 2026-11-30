@@ -931,22 +931,19 @@ impl ServiceWorkspaces {
     }
 
     /// What changed in the records of these workspaces: the feed a watch of a whole workspace
-    /// reads, and the documents the service holds that it reads them from.
+    /// reads, and the workspaces it reads each record from through the one resource read.
     pub(crate) fn change_feed(
         &self,
     ) -> (
         Arc<tilo_workspace_service::change_feed::DocumentsFeed>,
-        tilo_workspace_service::device_documents::ServiceDocuments,
+        tilo_workspace_service::workspaces::Workspaces,
     ) {
         let feed = Arc::clone(self.changes.get_or_init(|| {
             Arc::new(tilo_workspace_service::change_feed::DocumentsFeed::new(
                 Arc::new(tilo_ui_model::history_source::ThreadWords),
             ))
         }));
-        (
-            feed,
-            tilo_workspace_service::device_documents::ServiceDocuments::of(self.copies().clone()),
-        )
+        (feed, self.copies().clone())
     }
 
     /// The search of the device's index, once the daemon keeps one and its broker serves.

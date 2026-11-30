@@ -3202,6 +3202,55 @@ fn read_held(
     Ok(answer)
 }
 
+/// The device's one store, as a host's broker answers the channels of the apps it serves: the
+/// same command an app process sends over its own connection, answered by the store that decides
+/// it, so no transport keeps a store of its own.
+#[cfg(feature = "apps")]
+impl tilo_broker_core::services::ResourceServices for Workspaces {
+    fn command(
+        &self,
+        context: &tilo_broker_core::services::ResourceRequestContext,
+        command: collab_types::store::wire::Command,
+    ) -> tilo_broker_core::services::ResourceAnswer {
+        let context = context.clone();
+        let workspaces = self.clone();
+        // A write holds the workspace's lock while it waits, so it runs on the service's own
+        // writes thread; a read that takes the store's lock waits on its reads threads, never on
+        // the broker's, which answers every app's commands.
+        let runtime = if command.writes() {
+            self.record_writes_runtime()
+        } else {
+            self.reads_runtime()
+        };
+        Box::pin(async move {
+            // A read of what the store's index holds is answered here, where the app asked: it
+            // takes no lock, and needs no turn on a runtime to wait for one.
+            if !command.writes()
+                && let Some(answer) = workspaces.read_index_now(&context, &command)
+            {
+                return answer;
+            }
+            // A drop of retired fields that must wait is answered here, where the app asks, and
+            // not behind the writes it would otherwise queue for.
+            if command.writes() && workspaces.retire_waits(&context, &command) {
+                return Ok(collab_types::store::wire::Reply::Retire {
+                    dropped: 0,
+                    waiting: true,
+                });
+            }
+            let work =
+                async move { Box::pin(workspaces.resource_command(&context, command)).await };
+            match runtime {
+                Some(runtime) => runtime
+                    .spawn(work)
+                    .await
+                    .map_err(|_| "the workspace service stopped before it answered".to_owned())?,
+                None => work.await,
+            }
+        })
+    }
+}
+
 /// Refuse a change [`Workspaces::resource_command`] is given where the device's one reader does
 /// not let the app's caller make it: the record cannot be changed from here now, or the grants
 /// there do not allow this app what it asks.
@@ -3532,6 +3581,13 @@ impl Workspaces {
             ) {
                 decide_read(reads, caller, &address).await?;
             }
+        }
+        // Any other read of what the store's index holds is answered from the copy its last write
+        // published, at once and without the store's lock, whichever transport asked.
+        if !command.writes()
+            && let Some(answer) = self.read_index_now(context, &command)
+        {
+            return answer;
         }
         // What a write moves is told the app's windows as its records are noted, with the
         // connection it came on, which holds it already. A write that may move anything names

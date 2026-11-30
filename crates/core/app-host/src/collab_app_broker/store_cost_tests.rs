@@ -3,7 +3,6 @@
 // back. An app holds no store of its own, so an action that names many resources makes as many
 // trips; a trip that costs milliseconds makes an import of a few hundred rows take seconds.
 
-use crate::service_resources::ServiceResources;
 use tilo_workspace_service::workspaces::fixtures;
 
 /// How many commands the trip is measured over.
@@ -53,7 +52,7 @@ async fn a_store_command_round_trip_to_the_workspace_store_is_a_local_trip() {
             let (owner, _mailbox) = crate::test_owner::writes::OwnerCommitMailbox::bounded(8);
             let publisher = PeerPublisher::with_commits(Arc::new(owner));
             let services = crate::services::ProcessServices {
-                resources: Some(Arc::new(ServiceResources::of(server.host()))),
+                resources: Some(Arc::new(server.workspaces().clone())),
                 ..Default::default()
             };
             let (state, bridge_rx) = AppBrokerState::new_configured(

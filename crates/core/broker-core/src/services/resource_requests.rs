@@ -5,6 +5,23 @@ use std::sync::{Arc, Mutex};
 
 use tilo_actions::remote::{Caller, ResourceReads};
 
+/// The store's answer to one resource command, once it has it.
+pub type ResourceAnswer = std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<collab_types::store::wire::Reply, String>> + Send>,
+>;
+
+/// The device's one store, as apps write and read their resources in it: an app holds no store
+/// of its own. A window's channel and an app process's own connection both answer through it.
+pub trait ResourceServices: Send + Sync {
+    /// Answers `command` of the app `context` names, in its workspace: a write as the person the
+    /// app acts for, a read of only what they may read.
+    fn command(
+        &self,
+        context: &ResourceRequestContext,
+        command: collab_types::store::wire::Command,
+    ) -> ResourceAnswer;
+}
+
 /// The invocations a route's writes named in the changes they made land: what the broker stops
 /// admitting changes for once the write that carried them was taken.
 #[derive(Debug, Default)]

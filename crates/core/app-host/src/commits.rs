@@ -5,6 +5,21 @@
 use tilo_broker_core::workspace_commits::{EffectFuture, WorkspaceCommits};
 use tilo_desktop_model::WorkspaceId;
 
+/// `work` done on `runtime`, one of the service's own threads, when it has one: a write holds the
+/// workspace's lock while it waits, so it must not need the thread that asked to finish.
+async fn on_the_service<T: Send + 'static>(
+    runtime: Option<tokio::runtime::Handle>,
+    work: impl std::future::Future<Output = Result<T, String>> + Send + 'static,
+) -> Result<T, String> {
+    match runtime {
+        Some(runtime) => runtime
+            .spawn(work)
+            .await
+            .map_err(|_| "the workspace service stopped before it answered".to_owned())?,
+        None => work.await,
+    }
+}
+
 /// The broker's effect receipts, kept in the workspace's own document.
 #[derive(Clone)]
 pub struct ServiceCommits {
@@ -40,7 +55,7 @@ impl WorkspaceCommits for ServiceCommits {
         });
         Box::pin(async move {
             let copies = copies.ok_or("this device's workspace service is not open")?;
-            super::service_resources::on_the_service(
+            on_the_service(
                 runtime,
                 Box::pin(async move {
                     copies
