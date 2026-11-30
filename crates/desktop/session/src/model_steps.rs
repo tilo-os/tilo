@@ -25,7 +25,6 @@ use tilo_actions::{
     ActionAddress, ActionContract, ActionDescriptor, ActionFailure, ActionOutput, ActionState,
     ExecutionLocus, InputSpec, OperationKind,
 };
-use tilo_broker_core::BrokerActor;
 use tilo_desktop_model::WorkspaceId;
 use tilo_resource::Effect as _;
 use tilo_workspace_records::models::{self as model_providers, ModelsAction};
@@ -128,12 +127,15 @@ impl tilo_actions::remote::Admits for ModelSteps {
                     && request.target.address.action == *action
             })
             .ok_or("unknown model step")?;
-        // The holder answers this device as its person: an agent or an app acting for them
-        // chooses no model here.
-        let actor = BrokerActor::for_caller(caller);
-        actor
-            .direct_person()
-            .ok_or("only you choose the models your workspace runs on")?;
+        // Who chooses here is the person at this device: their press in a window, or the call
+        // they typed through the control socket, which the daemon lands on this seat. The reach
+        // a call is narrowed to (its action's own kind, kept by the dispatch that admitted it)
+        // bounds what it may do, never who it is, so the person's call is theirs whatever reach
+        // it carries. An app's own call, an agent's, or a program's acts for no person here, and
+        // is refused.
+        if !caller.acting().is_person() || caller.handed_program().is_some() {
+            return Err("only you choose the models your workspace runs on".to_owned());
+        }
         let workspace = caller
             .workspace()
             .ok_or("the models were asked in no workspace of this device")?;
@@ -227,6 +229,40 @@ mod tests {
             refusal(&app),
             "only you choose the models your workspace runs on",
             "the app on its own is refused"
+        );
+    }
+
+    /// The call a person types through the control socket reaches the seat as theirs, carried
+    /// with the reach its action has: that reach bounds what the call may do, never who makes
+    /// it. A program's call is not the person's own and is refused, as an agent's is.
+    #[test]
+    fn a_person_through_the_control_socket_chooses_the_model_and_a_program_does_not() {
+        use tilo_action_policy::Reach;
+        use tilo_actions::ActionKind;
+
+        // The caller the walk's `tilo-control` invocation arrives as: the person at this device,
+        // carried over the shell's link, narrowed to the reach its action has.
+        let typed = Caller::authenticated([1; 32], [2; 32])
+            .in_workspace(WORKSPACE)
+            .in_new_execution()
+            .within(Reach {
+                kind: ActionKind::Undoable,
+                privileged: false,
+            })
+            .kept()
+            .carried();
+        let why = refusal(&typed);
+        assert!(
+            why.contains("reaches no device daemon"),
+            "the person's typed call passes the seat's check: {why}"
+        );
+        let program = Caller::authenticated([1; 32], [2; 32])
+            .in_workspace(WORKSPACE)
+            .from_program("tilo-control");
+        assert_eq!(
+            refusal(&program),
+            "only you choose the models your workspace runs on",
+            "a program's call is refused"
         );
     }
 }
