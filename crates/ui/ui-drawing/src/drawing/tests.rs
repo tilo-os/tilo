@@ -504,14 +504,13 @@ fn a_drawing_shows_the_cursor_it_is_given() {
     );
 
     // The cursor follows the reading: a hand while the picture is dragged.
-    let grabbed = Drawing::from_props(
+    let mut grabbed = Drawing::from_props(
         "canvas",
         DrawingProps {
             cursor: Some(Cursor::Grabbing),
             ..DrawingProps::default()
         },
     );
-    let mut grabbed = grabbed;
     grabbed.rect = drawing.rect;
     assert_eq!(
         grabbed.cursor_shape(Point::new(50.0, 60.0)),
@@ -519,7 +518,7 @@ fn a_drawing_shows_the_cursor_it_is_given() {
     );
 
     // One that names none leaves the window's own.
-    let mut plain = Drawing::default();
+    let mut plain = Drawing::from_props("plain", DrawingProps::default());
     plain.rect = drawing.rect;
     assert_eq!(plain.cursor_shape(Point::new(50.0, 60.0)), None);
 }

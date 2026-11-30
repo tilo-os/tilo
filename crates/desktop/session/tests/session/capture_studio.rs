@@ -9,6 +9,7 @@ use super::*;
 
 use tilo_portal::{Capture as _, CaptureError, CaptureTarget};
 use tilo_session::capture::ScreenCapture;
+use tilo_session_core::surface::Scroll;
 
 /// The capture studio's published resource: its actions are the bar's keys.
 const STUDIO: &str = tilo_session::captures::resource::RESOURCE;
@@ -1542,5 +1543,92 @@ fn an_agent_marks_and_undoes_through_the_studios_own_actions() {
         picture_at(&shot, 500, 300),
         picture_at(&marked, 500, 300),
         "the agent's undo took its stroke back, as a person's does"
+    );
+}
+
+/// The wheel grows the picture about the pointer: the pixel a person points at stays under it,
+/// while the rest of the picture moves. A zoom about the middle would carry the line away.
+#[test]
+fn the_wheel_zooms_about_the_pointer() {
+    let _settled = tilo_ui_base::motion::testing::settled();
+    let _clock = held_clock();
+    let pictures = tempfile::tempdir().unwrap();
+    let mut session = studio_session(pictures.path());
+    settle(&mut session, 4);
+    editing(&mut session, pictures.path());
+
+    // A bright outline on the picture gives the pointer a line to stand on.
+    ask_studio(
+        &mut session,
+        "annotate",
+        &serde_json::json!({
+            "shape": "rectangle",
+            "color": "#f4545c",
+            "width": 6,
+            "points": ["160,160", "520,420"],
+        }),
+    );
+    settle(&mut session, 2);
+    let before = session
+        .compositor()
+        .screenshot("HEADLESS-1")
+        .expect("a picture of the editor");
+    let width = usize::try_from(before.width).unwrap();
+    let height = usize::try_from(before.height).unwrap();
+    let red = |frame: &tilo_compositor::Screenshot, x: usize, y: usize| {
+        let at = (y * width + x) * 4;
+        frame.rgba[at] > 190 && frame.rgba[at + 1] < 130 && frame.rgba[at + 2] < 130
+    };
+    // The outline's top edge: the first row it draws a long run of, and the middle of it — a
+    // little way in, where the line is solid rather than the blur of its edge.
+    let mut anchor = None;
+    for y in 0..height.saturating_sub(4) {
+        let run: Vec<usize> = (0..width).filter(|&x| red(&before, x, y)).collect();
+        if run.len() >= 20 {
+            anchor = Some((run[run.len() / 2], y + 3));
+            break;
+        }
+    }
+    let (ax, ay) = anchor.expect("the outline draws on the picture");
+
+    // Point at it and turn the wheel four notches up: the axis counts down as positive, and up
+    // grows the picture.
+    input(
+        &mut session,
+        InputEvent::PointerMotion {
+            x: f64::from(u32::try_from(ax).unwrap()),
+            y: f64::from(u32::try_from(ay).unwrap()),
+        },
+    );
+    input(
+        &mut session,
+        InputEvent::PointerAxis(Scroll::Notches(0.0, -4.0)),
+    );
+    until(&mut session, "the wheel grows the picture", |s| {
+        s.compositor()
+            .screenshot("HEADLESS-1")
+            .is_ok_and(|frame| frame.rgba != before.rgba)
+    });
+    let after = session
+        .compositor()
+        .screenshot("HEADLESS-1")
+        .expect("a picture of the editor");
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for y in 0..height {
+        for x in 0..width {
+            if red(&after, x, y) {
+                left = left.min(x);
+                right = right.max(x);
+                top = top.min(y);
+                bottom = bottom.max(y);
+            }
+        }
+    }
+    let at = (ay * width + ax) * 4;
+    assert!(
+        red(&after, ax, ay),
+        "the line stays under the pointer at {ax},{ay} while the picture grows: the red \
+         between ({left},{top}) and ({right},{bottom}), and {:?} at the pointer",
+        &after.rgba[at..at + 4]
     );
 }

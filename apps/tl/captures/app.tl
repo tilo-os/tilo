@@ -474,16 +474,18 @@ view bar(c: session.Captures) {
 view editor(m: Markup, c: session.Captures) {
     state tool: Text = "pen"
     state ink: Text = "#f4545c"
-    // The zoom over the fitted picture, and how far it is dragged from the middle.
-    state zoom: Float = 1.0
-    state pan_x: Float = 0.0
-    state pan_y: Float = 0.0
+    // The picture's view: its zoom over the fitted picture, then how far it is dragged from the
+    // middle, across and down. One state, because a wheel or the fingers turn them together: the
+    // zoom and the pan that holds a point still are one reading.
+    state viewport: List<Float> = [1.0, 0.0, 0.0]
     // The points of the stroke the hand is drawing, x and y in turn.
     state drawing: List<Float> = []
     // How hard the pen is down, and where the pointer was last: what a pan is measured from.
     state pressure: Float = 1.0
     state pointer_x: Float = 0.5
     state pointer_y: Float = 0.5
+    // The middle button is down: the hand shows closed while the picture follows it.
+    state panning: Bool = false
     layers(fill) {
         ui.Drawing(
             [ui.Shape.area(x: 0.0, y: 0.0, w: 1.0, h: 1.0, round: 0.0, colour: "#000000b3")],
@@ -503,12 +505,13 @@ view editor(m: Markup, c: session.Captures) {
                 height: height * 1dp,
             ) {
                 ui.Drawing(
-                    canvas_of(m, c, tool, ink, drawing, zoom, pan_x, pan_y),
+                    canvas_of(m, c, tool, ink, drawing, viewport),
                     meaning: .picture,
                     label: "Screenshot being marked up",
                     width: .some(width),
                     height: .some(height),
                     clip: .some(8.0),
+                    cursor: if panning { .grabbing } else { .crosshair },
                 ) {
                     on pointer(x, y): set(pointer_x, x).then(set(pointer_y, y))
                     on pen(p): set(pressure, p)
@@ -526,26 +529,33 @@ view editor(m: Markup, c: session.Captures) {
                                 .then(set(drawing, []))
                         } else { set(drawing, []) }
                     }
+                    // The wheel and the fingers grow the picture about the point under the
+                    // pointer: a pixel a person aims at stays where they point.
                     on wheel(across, down): set(
-                            zoom,
-                            (zoom * 1.18.pow((down / 40.0).clamp(-4.0, 4.0))).clamp(1.0, 8.0),
-                        )
-                        .then(
-                            set(pan_x, panned(pan_x, across / 400.0, width, zoom)),
-                        )
-                    on pinch(scale): set(zoom, (zoom * scale).clamp(1.0, 8.0))
-                    on pan_start(at: List<Float>): set(pointer_x, at.at(0) ?? 0.5)
+                        viewport,
+                        wheeled(viewport, pointer_x, pointer_y, across, down, width, height),
+                    )
+                    on pinch(scale): set(
+                        viewport,
+                        pinched(viewport, pointer_x, pointer_y, scale, width, height),
+                    )
+                    on pan_start(at: List<Float>): set(panning, true)
+                        .then(set(pointer_x, at.at(0) ?? 0.5))
                         .then(set(pointer_y, at.at(1) ?? 0.5))
                     on pan_at(at: List<Float>): set(
-                            pan_x,
-                            panned(pan_x, (at.at(0) ?? 0.0) - pointer_x, width, zoom),
-                        )
-                        .then(
-                            set(pan_y, panned(pan_y, (at.at(1) ?? 0.0) - pointer_y, height, zoom)),
+                            viewport,
+                            dragged_view(
+                                viewport,
+                                (at.at(0) ?? 0.0) - pointer_x,
+                                (at.at(1) ?? 0.0) - pointer_y,
+                                width,
+                                height,
+                            ),
                         )
                         .then(set(pointer_x, at.at(0) ?? 0.5))
                         .then(set(pointer_y, at.at(1) ?? 0.5))
-                    on pan_end(at: List<Float>): set(pointer_x, at.at(0) ?? 0.5)
+                    on pan_end(at: List<Float>): set(panning, false)
+                        .then(set(pointer_x, at.at(0) ?? 0.5))
                         .then(set(pointer_y, at.at(1) ?? 0.5))
                 }
             }
@@ -558,7 +568,7 @@ view editor(m: Markup, c: session.Captures) {
                         ui.Text(picture_words(c), role: .caption, secondary: true)
                     }
                     spacer()
-                    ui.Text(zoom_words(c, zoom), role: .caption, secondary: true)
+                    ui.Text(zoom_words(c, view_zoom(viewport)), role: .caption, secondary: true)
                 }
             }
         }
@@ -600,7 +610,7 @@ view editor(m: Markup, c: session.Captures) {
                         on change(index): set(ink, swatch_at(index))
                     }
                     ui.Button("Fit", icon: .maximize_2, icon_only: true) {
-                        on press: set(zoom, 1.0).then(set(pan_x, 0.0)).then(set(pan_y, 0.0))
+                        on press: set(viewport, [1.0, 0.0, 0.0])
                     }
                     if tool == "redact" {
                         ui.Badge("Opaque", tone: .neutral)
@@ -745,6 +755,16 @@ fn zoomed_percent(c: session.Captures, zoom: Float) -> Int {
     (mark_fit(c) * zoom * 100.0).round()
 }
 
+/// The zoom in a picture's view.
+fn view_zoom(viewport: List<Float>) -> Float {
+    (viewport.at(0) ?? 1.0).clamp(1.0, 8.0)
+}
+
+/// How far a picture's view is dragged from the middle: `1` across, `2` down.
+fn view_pan(viewport: List<Float>, at: Int) -> Float {
+    viewport.at(at) ?? 0.0
+}
+
 /// How far the picture may be dragged from the middle at `zoom`, so its edge never leaves the
 /// frame.
 fn clamped_pan(pan: Float, side: Float, zoom: Float) -> Float {
@@ -762,6 +782,78 @@ fn panned(pan: Float, fraction: Float, side: Float, zoom: Float) -> Float {
     clamped_pan(pan + fraction * side, side, zoom)
 }
 
+/// Where the pan must stand to keep the picture point under `at` — a fraction of the frame —
+/// where it is while the zoom goes from `before` to `after`: the wheel turns about the pointer,
+/// and the pixel a person points at stays under it.
+fn anchored(pan: Float, at: Float, side: Float, before: Float, after: Float) -> Float {
+    let clear = side.max(1.0)
+    let resting = (1.0 - before) / 2.0
+    let point = (at - resting - pan / clear) / before.max(0.0001)
+    let grown = (1.0 - after) / 2.0
+    clamped_pan(clear * (at - grown - point * after), clear, after)
+}
+
+/// The zoom the wheel turned to, a notch or a fraction of one at a time.
+fn zoomed(zoom: Float, down: Float) -> Float {
+    (zoom * 1.18.pow((down / 40.0).clamp(-4.0, 4.0))).clamp(1.0, 8.0)
+}
+
+/// The view after the wheel turned `down` over the point at (`at_x`, `at_y`) and across `across`:
+/// it grows about the pointer, and the pan it gathers holds the point under it where it is.
+fn wheeled(
+    viewport: List<Float>,
+    at_x: Float,
+    at_y: Float,
+    across: Float,
+    down: Float,
+    width: Float,
+    height: Float,
+) -> List<Float> {
+    let before = view_zoom(viewport)
+    let after = zoomed(before, down)
+    let held = anchored(view_pan(viewport, 1), at_x, width, before, after)
+    [
+        after,
+        panned(held, across / 400.0, width, after),
+        anchored(view_pan(viewport, 2), at_y, height, before, after),
+    ]
+}
+
+/// The view after the fingers pinched it `scale` about the point at (`at_x`, `at_y`).
+fn pinched(
+    viewport: List<Float>,
+    at_x: Float,
+    at_y: Float,
+    scale: Float,
+    width: Float,
+    height: Float,
+) -> List<Float> {
+    let before = view_zoom(viewport)
+    let after = (before * scale).clamp(1.0, 8.0)
+    [
+        after,
+        anchored(view_pan(viewport, 1), at_x, width, before, after),
+        anchored(view_pan(viewport, 2), at_y, height, before, after),
+    ]
+}
+
+/// The view after the middle button dragged the picture `across` and `down`, a fraction of the
+/// frame: the zoom stays as it is.
+fn dragged_view(
+    viewport: List<Float>,
+    across: Float,
+    down: Float,
+    width: Float,
+    height: Float,
+) -> List<Float> {
+    let zoom = view_zoom(viewport)
+    [
+        zoom,
+        panned(view_pan(viewport, 1), across, width, zoom),
+        panned(view_pan(viewport, 2), down, height, zoom),
+    ]
+}
+
 /// The picture and its marks, as the frame draws them.
 fn canvas_of(
     m: Markup,
@@ -769,12 +861,13 @@ fn canvas_of(
     tool: Text,
     ink: Text,
     drawing: List<Float>,
-    zoom: Float,
-    pan_x: Float,
-    pan_y: Float,
+    viewport: List<Float>,
 ) -> List<ui.Shape> {
     let width = marked_width(c)
     let height = marked_height(c)
+    let zoom = view_zoom(viewport)
+    let pan_x = view_pan(viewport, 1)
+    let pan_y = view_pan(viewport, 2)
     let address = picture_address(c)
     let picture: List<ui.Shape> = if address == "" {
         []
