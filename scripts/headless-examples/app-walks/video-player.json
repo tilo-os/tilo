@@ -294,6 +294,9 @@
           ]
         },
         {
+          "answer": "approve"
+        },
+        {
           "must": [
             "No recent videos"
           ]
