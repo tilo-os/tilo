@@ -12,7 +12,8 @@ TimeoutStartSec=infinity
 LimitCORE=0
 LockPersonality=yes
 ProtectClock=yes
-ProtectHostname=yes
-ProtectKernelLogs=yes
+# No ProtectHostname= or ProtectKernelLogs=: each gives the step a mount namespace of its own,
+# and the step mounts the accounts' session views, which only the service manager's own
+# mount namespace hands to the sessions it starts.
 RestrictRealtime=yes
 SystemCallArchitectures=native
