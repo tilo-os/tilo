@@ -270,6 +270,10 @@ pub struct ResourceRequestContext {
     /// ([`ResourceRequestContext::for_the_device_itself`]): the only route
     /// [`Decided::by_the_device_itself`] decides. No route an app opens is one.
     device_itself: bool,
+    /// The kinds the route's app writes as its own, as its signed surface declares or imports
+    /// them: what an app's process may write, whatever store answers it. `None` for an app whose
+    /// surface this device does not know.
+    writing_kinds: Option<Vec<String>>,
 }
 
 impl std::fmt::Debug for ResourceRequestContext {
@@ -285,6 +289,7 @@ impl std::fmt::Debug for ResourceRequestContext {
             .field("deciding", &self.deciding.is_some())
             .field("decided_at", &self.decided_at)
             .field("device_itself", &self.device_itself)
+            .field("writing_kinds", &self.writing_kinds.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -330,6 +335,7 @@ impl ResourceRequestContext {
             deciding: None,
             decided_at: None,
             device_itself: false,
+            writing_kinds: None,
         }
     }
 
@@ -396,6 +402,28 @@ impl ResourceRequestContext {
         if !command.writes() && !reads_changes {
             return Ok(());
         }
+        // An app's process writes only the kinds its signed surface declares or imports, before
+        // any store is asked: a kind it does neither for is a developer error, refused loudly
+        // with the kind and the app named and logged with the actor that made it.
+        if self.app_process
+            && let Some(kinds) = self.writing_kinds.as_deref()
+            && let Some(kind) = command
+                .written_kinds()
+                .into_iter()
+                .find(|kind| !kinds.iter().any(|mine| mine == kind))
+        {
+            tracing::warn!(
+                app = %self.app_id,
+                %kind,
+                actor = ?self.caller.acting(),
+                "an app wrote a kind it neither declares nor imports; the write is refused"
+            );
+            return Err(ActionCallError::refused(format!(
+                "`{kind}` is not a kind {} declares or imports, and an app writes only the \
+                 records of the kinds it has",
+                self.app_id
+            )));
+        }
         let address = self.decided_at.clone().unwrap_or_else(|| ResourceAddress {
             workspace: self.workspace_id.clone(),
             app: self.app_id.clone(),
@@ -434,6 +462,14 @@ impl ResourceRequestContext {
             "{} may not read its record `{}`: {why}",
             address.app, address.record
         )))
+    }
+
+    /// The kinds the route's app writes as its own, as its signed surface declares or imports
+    /// them ([`Self::writing_kinds`]).
+    #[must_use]
+    pub fn writing_kinds(mut self, kinds: impl IntoIterator<Item = String>) -> Self {
+        self.writing_kinds = Some(kinds.into_iter().collect());
+        self
     }
 
     #[must_use]

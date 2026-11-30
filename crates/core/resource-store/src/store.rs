@@ -3569,6 +3569,20 @@ impl Store {
     ///
     /// # Errors
     /// What a newer version of a type drops, moves, renames or retypes.
+    /// Let `app` write `kind` as its own although another app declares it: the join its signed
+    /// surface imports (`reads`). A kind keeps the apps that declare it and the apps that import
+    /// it as its owners, and an app writes only its own.
+    pub fn declare_import(&mut self, app: &str, kind: &str) {
+        if kind.is_empty() || app.is_empty() {
+            return;
+        }
+        Arc::make_mut(&mut self.schema)
+            .owners
+            .entry(kind.to_owned())
+            .or_default()
+            .insert(app.to_owned());
+    }
+
     pub fn declare(&mut self, schema: Schema) -> Result<(), String> {
         self.refuses_evolution(&schema)?;
         // What the store holds of a kind whose rule it takes now is read as that rule says.

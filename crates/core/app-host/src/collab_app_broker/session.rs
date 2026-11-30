@@ -356,6 +356,13 @@ impl JoinedChannel {
             .landed_with(std::sync::Arc::clone(&landed))
             .opened_for(opened_for)
             .decided_at(decided_at);
+            // What the app's signed surface lets it write, whichever store answers: the kinds
+            // it declares and the kinds it imports. A surface this device does not know leaves
+            // the check out, as it cannot name the app's records.
+            let surfaces = collab_types::app_surface::Surfaces::process();
+            if surfaces.bytes_of(&route.app_id).is_some() {
+                context = context.writing_kinds(surfaces.writes_kinds_of(&route.app_id));
+            }
             if let Some((reads, caller)) = deciding {
                 context = context.deciding_with(reads, caller);
             }

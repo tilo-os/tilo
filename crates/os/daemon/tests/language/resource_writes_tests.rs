@@ -31,6 +31,65 @@ use tilo_workspace_service::workspaces::fixtures::{
 };
 use tilo_workspace_service::workspaces::{MemberDevice, Workspaces};
 
+/// The reader a route in these tests is decided with: it lets what the request's own decision
+/// admits through so the store is asked, which is the store path these tests prove. Whether the
+/// caller may read or change a record is the record reader's own decision, tested where it lives.
+struct Allowing;
+
+impl tilo_actions::remote::ResourceReads for Allowing {
+    fn may_write<'a>(
+        &'a self,
+        _caller: &'a tilo_actions::remote::Caller,
+        _address: &'a tilo_actions::remote::ResourceAddress,
+    ) -> tilo_actions::remote::ReadsAnswer<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn may_read<'a>(
+        &'a self,
+        _caller: &'a tilo_actions::remote::Caller,
+        _address: &'a tilo_actions::remote::ResourceAddress,
+    ) -> tilo_actions::remote::ReadsAnswer<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn answer_read(
+        self: std::sync::Arc<Self>,
+        _caller: &tilo_actions::remote::Caller,
+        correlation: u64,
+        _read: tilo_actions::remote::ResourceReadRequest,
+    ) -> tilo_actions::remote::ReadingAnswer
+    where
+        Self: 'static,
+    {
+        Box::pin(std::future::ready(
+            tilo_actions::remote::RemoteActionMessage::ResourceReading {
+                correlation,
+                result: Err(tilo_actions::remote::ActionCallError::Unavailable {
+                    reason: "these routes answer no read asked over the API".into(),
+                }),
+            },
+        ))
+    }
+}
+
+/// `context`'s route as the transport decides it for `command`: what the store answers, or why
+/// the route may not carry the command.
+async fn decided(
+    context: &ResourceRequestContext,
+    command: Command,
+) -> Result<tilo_app_host::services::Decided, String> {
+    context
+        .clone()
+        .decide(command)
+        .await
+        .map_err(|refusal| match refusal {
+            tilo_actions::remote::ActionCallError::Refused { reason }
+            | tilo_actions::remote::ActionCallError::Unavailable { reason } => reason,
+            other => other.to_string(),
+        })
+}
+
 /// A host whose service opened with the language runtime mounted, as the daemon's opens: the
 /// types and verbs of the apps the build carries are declared on it.
 ///
@@ -2277,18 +2336,15 @@ async fn two_processes_of_one_app_keep_every_change_of_one_resource() {
         .unwrap_or_else(|error| panic!("{app} is installed: {error}"));
     // The app's own process on the device, each on its connection.
     let process = |connection: u64| {
-        ResourceRequestContext::authenticated(
-            app,
-            workspace.clone(),
-            tilo_actions::remote::Caller::authenticated(
-                cert.user_public_key,
-                cert.device_public_key,
-            )
-            .in_workspace(workspace.clone())
-            .through_app(app),
+        let caller = tilo_actions::remote::Caller::authenticated(
+            cert.user_public_key,
+            cert.device_public_key,
         )
-        .of_app_process()
-        .on_connection(connection)
+        .in_workspace(workspace.clone());
+        ResourceRequestContext::authenticated(app, workspace.clone(), caller.clone())
+            .of_app_process()
+            .on_connection(connection)
+            .deciding_with(std::sync::Arc::new(Allowing), caller.through_app(app))
     };
     let (window, actions) = (process(1), process(2));
     // A write of the person's own state names the app that made it and the person it acted for,
@@ -2328,18 +2384,30 @@ async fn two_processes_of_one_app_keep_every_change_of_one_resource() {
         ])
     };
     let (first, second) = tokio::join!(
-        workspaces.resource_command(&window, keep("window")),
-        workspaces.resource_command(&actions, keep("actions")),
+        decided(&window, keep("window")),
+        decided(&actions, keep("actions")),
     );
-    first.unwrap_or_else(|error| panic!("the window's state is kept: {error}"));
-    second.unwrap_or_else(|error| panic!("the actions' state is kept: {error}"));
+    let first = first.unwrap_or_else(|error| panic!("the window's state is decided: {error}"));
+    let second = second.unwrap_or_else(|error| panic!("the actions' state is decided: {error}"));
+    workspaces
+        .resource_command(first)
+        .await
+        .unwrap_or_else(|error| panic!("the window's state is kept: {error}"));
+    workspaces
+        .resource_command(second)
+        .await
+        .unwrap_or_else(|error| panic!("the actions' state is kept: {error}"));
     let held = workspaces
         .resource_command(
-            &window,
-            Command::Content {
-                kind: PERSONAL.to_owned(),
-                id: "so.tilo.pdf-viewer@ada".to_owned(),
-            },
+            decided(
+                &window,
+                Command::Content {
+                    kind: PERSONAL.to_owned(),
+                    id: "so.tilo.pdf-viewer@ada".to_owned(),
+                },
+            )
+            .await
+            .unwrap(),
         )
         .await
         .unwrap();
@@ -2402,17 +2470,14 @@ async fn two_apps_keep_each_its_state_in_one_shared_document() {
             .unwrap_or_else(|error| panic!("{app} is installed: {error}"));
     }
     let process = |app: &str| {
-        ResourceRequestContext::authenticated(
-            app,
-            workspace.clone(),
-            tilo_actions::remote::Caller::authenticated(
-                cert.user_public_key,
-                cert.device_public_key,
-            )
-            .in_workspace(workspace.clone())
-            .through_app(app),
+        let caller = tilo_actions::remote::Caller::authenticated(
+            cert.user_public_key,
+            cert.device_public_key,
         )
-        .of_app_process()
+        .in_workspace(workspace.clone());
+        ResourceRequestContext::authenticated(app, workspace.clone(), caller.clone())
+            .of_app_process()
+            .deciding_with(std::sync::Arc::new(Allowing), caller.through_app(app))
     };
     let (theirs, ours) = (process(pdf), process(word));
     let person = tilo_member_types::PersonId::from_root(cert.user_public_key).to_string();
@@ -2450,22 +2515,32 @@ async fn two_apps_keep_each_its_state_in_one_shared_document() {
     };
     // The app that writes first makes the document's route; the other writes it after, and both
     // keep what each wrote.
+    let theirs_write = decided(&theirs, keep(pdf))
+        .await
+        .unwrap_or_else(|error| panic!("{pdf}'s state is decided: {error}"));
     workspaces
-        .resource_command(&theirs, keep(pdf))
+        .resource_command(theirs_write)
         .await
         .unwrap_or_else(|error| panic!("{pdf} keeps its state: {error}"));
+    let ours_write = decided(&ours, keep(word))
+        .await
+        .unwrap_or_else(|error| panic!("{word}'s state is decided: {error}"));
     workspaces
-        .resource_command(&ours, keep(word))
+        .resource_command(ours_write)
         .await
         .unwrap_or_else(|error| panic!("{word} keeps its state: {error}"));
     for (app, view) in [(pdf, &&theirs), (word, &&ours)] {
         let held = workspaces
             .resource_command(
-                view,
-                Command::Content {
-                    kind: PERSONAL.to_owned(),
-                    id: record(app),
-                },
+                decided(
+                    view,
+                    Command::Content {
+                        kind: PERSONAL.to_owned(),
+                        id: record(app),
+                    },
+                )
+                .await
+                .unwrap(),
             )
             .await
             .unwrap();
@@ -2482,9 +2557,11 @@ async fn two_apps_keep_each_its_state_in_one_shared_document() {
     server.shutdown().await;
 }
 
-// USER REQUIREMENT: an app's own process writes the records of the kinds its surface declares,
-// and no other app's: a store document holds the placements of many apps' kinds, so a write
-// aimed at another app's kind there is refused.
+// USER REQUIREMENT: an app's own process writes the records of the kinds its surface declares or
+// imports, and no other app's: a store document holds the placements of many apps' kinds, so a
+// write aimed at another app's kind there is refused. A person acting through an app writes the
+// kinds it declares as their own write, under the app's attribution; the app acting by itself
+// with no grant naming it writes nothing.
 #[tokio::test]
 async fn an_app_writes_no_kind_of_another() {
     use serde_json::json;
@@ -2502,49 +2579,65 @@ async fn an_app_writes_no_kind_of_another() {
     let workspace = workspaces.create("Two apps").await.unwrap().workspace;
     let (pdf, word) = ("so.tilo.pdf-viewer", "so.tilo.word-processor");
     let page = "tl.so.tilo.pdf-viewer.Page";
-    // Each app's package declares its own kinds, and the host's own state every app keeps.
-    let surface = |kinds: &[&str]| {
+    // Each app's package declares its own kinds, the host's own state every app keeps, and the
+    // kinds of other apps it imports. The page is one the whole workspace reads (no readers
+    // rule), so the app that imports it writes it as itself.
+    let surface = |kinds: &[&str], reads: &[&str]| {
         let resources: Vec<_> = kinds
             .iter()
             .map(|kind| {
-                json!({
+                let mut resource = json!({
                     "kind": kind,
                     "label": kind,
                     "version": 1,
-                    "readers": {"author": {}},
                     "verbs": [{
                         "id": "view-state",
                         "kind": "undoable",
                         "label": "Keep a view's state",
                         "writes": ["record"],
                     }],
-                })
+                });
+                if *kind != page {
+                    resource["readers"] = json!({"author": {}});
+                }
+                resource
             })
             .collect();
-        let surface = json!({"format": 2, "resources": resources});
+        let surface = json!({"format": 2, "resources": resources, "reads": reads});
         collab_types::surface::canonical_json(&surface.to_string()).expect("a surface")
     };
-    declare_app(&server, pdf, surface(&[PERSONAL, page]).as_bytes());
-    declare_app(&server, word, surface(&[PERSONAL]).as_bytes());
-    for app in [pdf, word] {
+    let reader = "so.tilo.lang.today";
+    declare_app(&server, pdf, surface(&[PERSONAL, page], &[]).as_bytes());
+    declare_app(&server, word, surface(&[PERSONAL], &[]).as_bytes());
+    declare_app(&server, reader, surface(&[PERSONAL], &[page]).as_bytes());
+    for app in [pdf, word, reader] {
         install_app_rooted(&workspaces, &workspace, app)
             .await
             .unwrap_or_else(|error| panic!("{app} is installed: {error}"));
     }
-    let process = |app: &str| {
-        ResourceRequestContext::authenticated(
-            app,
-            workspace.clone(),
-            tilo_actions::remote::Caller::authenticated(
-                cert.user_public_key,
-                cert.device_public_key,
-            )
-            .in_workspace(workspace.clone())
-            .through_app(app),
+    // A route of the app's process on this device, as both transports build it: its caller, and
+    // the kinds its signed surface lets it write. The reader that decides the caller's grants is
+    // the device's record reader, whose own decision this test does not exercise.
+    let process = |app: &str, kinds: &[&str]| {
+        let caller = tilo_actions::remote::Caller::authenticated(
+            cert.user_public_key,
+            cert.device_public_key,
         )
-        .of_app_process()
+        .in_workspace(workspace.clone());
+        ResourceRequestContext::authenticated(app, workspace.clone(), caller.clone())
+            .of_app_process()
+            .writing_kinds(kinds.iter().map(|kind| (*kind).to_owned()))
+            .deciding_with(std::sync::Arc::new(Allowing), caller.through_app(app))
     };
-    let (theirs, ours) = (process(pdf), process(word));
+    let (theirs, ours) = (process(pdf, &[PERSONAL, page]), process(word, &[PERSONAL]));
+    let reading = process(reader, &[PERSONAL, page]);
+    // The device decides an app's kinds before any store is asked: a kind its signed surface
+    // neither declares nor imports is refused there, naming the kind and the app.
+    let refused_because = |refusal: tilo_actions::remote::ActionCallError| match refusal {
+        tilo_actions::remote::ActionCallError::Refused { reason }
+        | tilo_actions::remote::ActionCallError::Unavailable { reason } => reason,
+        other => other.to_string(),
+    };
     let person = tilo_member_types::PersonId::from_root(cert.user_public_key).to_string();
     let stamp = |app: &str, invocation: &str| {
         let acting = tilo_actions::Acting::by_app(app)
@@ -2557,46 +2650,175 @@ async fn an_app_writes_no_kind_of_another() {
             ..Stamp::default()
         }
     };
-    let page_record = |app: &str, id: &str| Command::Put {
-        kind: page.to_owned(),
-        id: id.to_owned(),
-        resource: Resource::default(),
-        stamp: stamp(app, &format!("page-{id}")),
+    // A page is the workspace's to read, so an app's own process writes it as itself: only a
+    // kind its author alone reads is written for a person.
+    let page_record = |app: &str, id: &str| {
+        let acting = tilo_actions::Acting::by_app(app);
+        Command::Put {
+            kind: page.to_owned(),
+            id: id.to_owned(),
+            resource: Resource {
+                readers: "*".to_owned(),
+                ..Resource::default()
+            },
+            stamp: Stamp {
+                verb: "view-state".to_owned(),
+                invoker: Stamp::by(&acting.by),
+                invocation: format!("page-{id}"),
+                ..Stamp::default()
+            },
+        }
     };
     // The app that declares the kind keeps its record.
+    let own = theirs
+        .clone()
+        .decide(page_record(pdf, "p-1"))
+        .await
+        .unwrap_or_else(|refusal| {
+            panic!("{pdf} writes its own kind: {}", refused_because(refusal))
+        });
     workspaces
-        .resource_command(&theirs, page_record(pdf, "p-1"))
+        .resource_command(own)
         .await
         .unwrap_or_else(|error| panic!("{pdf} keeps its own page: {error}"));
     // Another app's process may not write that kind: neither its record nor a new one of it.
-    let kept = workspaces
-        .resource_command(&ours, page_record(word, "p-1"))
-        .await
-        .expect_err("another app overwrites no record of it");
+    let kept = refused_because(
+        ours.clone()
+            .decide(page_record(word, "p-1"))
+            .await
+            .expect_err("another app overwrites no record of it"),
+    );
     assert!(
         kept.contains(page) && kept.contains(word),
         "the refusal names the kind and the app: {kept}"
     );
-    let made = workspaces
-        .resource_command(&ours, page_record(word, "p-2"))
-        .await;
+    let made = ours.clone().decide(page_record(word, "p-2")).await;
     assert!(
         made.is_err(),
         "another app founds no record of it either: {made:?}"
     );
-    // The host's own state is every app's to keep.
+    // A kind an app imports is its own to write: it declares the join, and the workspace runs it.
+    let imported = reading
+        .clone()
+        .decide(page_record(reader, "p-3"))
+        .await
+        .unwrap_or_else(|refusal| panic!("{reader} imports {page}: {}", refused_because(refusal)));
     workspaces
-        .resource_command(
-            &ours,
-            Command::Put {
-                kind: PERSONAL.to_owned(),
-                id: "so.tilo.word-processor@ada".to_owned(),
-                resource: Resource::default(),
-                stamp: stamp(word, "personal"),
-            },
-        )
+        .resource_command(imported)
+        .await
+        .unwrap_or_else(|error| panic!("{reader} imports {page} and writes it: {error}"));
+    // The host's own state is every app's to keep.
+    let personal = Command::Put {
+        kind: PERSONAL.to_owned(),
+        id: "so.tilo.word-processor@ada".to_owned(),
+        resource: Resource::default(),
+        stamp: stamp(word, "personal"),
+    };
+    let personal = ours.clone().decide(personal).await.unwrap_or_else(|refusal| {
+        panic!("{word} keeps its own kind: {}", refused_because(refusal))
+    });
+    workspaces
+        .resource_command(personal)
         .await
         .unwrap_or_else(|error| panic!("{word} keeps its own state: {error}"));
+    // A person acting through the app writes the kinds the app declares as their own write: the
+    // person's grants decide it, in the app's tree, and the row names the person, not the app.
+    let invocation = uuid::Uuid::new_v4().to_string();
+    let mut request = tilo_actions::remote::InvokeRequest {
+        asks: false,
+        invocation: tilo_actions::InvocationId(uuid::Uuid::parse_str(&invocation).unwrap()),
+        target: tilo_actions::remote::RemoteActionTarget {
+            provider: word.to_owned(),
+            address: tilo_actions::ActionAddress::new(word, "view-state"),
+        },
+        argument: tilo_actions::remote::InvokeArgument::Json(serde_json::Map::new()),
+        context: None,
+        confirmation: None,
+        revision: None,
+        on_behalf_of: None,
+        wait_ms: None,
+        appearance: None,
+        signed: None,
+    };
+    request.signed = Some(Box::new(
+        tilo_server_protocol::invocation::sign_invocation_now(
+            &workspace,
+            &request,
+            &cert,
+            &key,
+            tilo_clock::unix_now_ns(),
+        )
+        .expect("the person's invocation is signed"),
+    ));
+    let signed = Box::new(
+        tilo_actions::remote::SignedCall::of(&request).expect("a signed request is the call"),
+    );
+    let as_the_person = |id: &str| Command::Put {
+        kind: PERSONAL.to_owned(),
+        id: id.to_owned(),
+        resource: Resource::default(),
+        stamp: Stamp {
+            verb: "view-state".to_owned(),
+            invoker: Stamp::by(&tilo_actions::Actor::Member(
+                tilo_actions::MemberId::person(person.clone()),
+            )),
+            acted_for: Some(person.clone()),
+            invocation: invocation.clone(),
+            signed: Some(signed.clone()),
+            ..Stamp::default()
+        },
+    };
+    let of_the_person = ours
+        .clone()
+        .decide(as_the_person("so.tilo.word-processor@grace"))
+        .await
+        .unwrap_or_else(|refusal| {
+            panic!(
+                "{word}: the person's write is its kind: {}",
+                refused_because(refusal)
+            )
+        });
+    workspaces
+        .resource_command(of_the_person)
+        .await
+        .unwrap_or_else(|error| panic!("{word}: the person's write through it is kept: {error}"));
+    let made = made_by(
+        &workspaces,
+        &ours,
+        (word, PERSONAL, "so.tilo.word-processor@grace"),
+    )
+    .await;
+    assert_eq!(
+        made.last().cloned().flatten(),
+        Some(tilo_actions::Actor::Member(tilo_actions::MemberId::person(
+            person.clone()
+        ))),
+        "the row names the person the write was made for, not the app: {made:?}"
+    );
+    // The same app acting by itself, with its own grant taken back, writes nothing: its writes
+    // are no person's and no grant names it.
+    tilo_workspace_service::workspaces::fixtures::revoke_grant(
+        &workspaces,
+        &workspace,
+        tilo_action_policy::roles::app_records_grant_id(word),
+    )
+    .await
+    .expect("the app's own grant is taken back");
+    let alone = Command::Put {
+        kind: PERSONAL.to_owned(),
+        id: "so.tilo.word-processor@bo".to_owned(),
+        resource: Resource::default(),
+        stamp: stamp(word, "by-itself"),
+    };
+    // Its kind is its own; what it lacks is a grant naming it.
+    let alone = ours.clone().decide(alone).await.unwrap_or_else(|refusal| {
+        panic!("{word} writes its own kind: {}", refused_because(refusal))
+    });
+    let by_itself = workspaces.resource_command(alone).await;
+    assert!(
+        by_itself.is_err(),
+        "an app no grant names writes nothing by itself: {by_itself:?}"
+    );
     drop(workspaces);
     server.shutdown().await;
 }

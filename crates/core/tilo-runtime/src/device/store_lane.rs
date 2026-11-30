@@ -187,6 +187,12 @@ async fn answered_by_store(
     let deciding_as = person.clone().through_app(app);
     let mut context =
         ResourceRequestContext::authenticated(app, workspace, person).of_app_process();
+    // What the app's signed surface lets it write, whichever store answers: the kinds it
+    // declares and the kinds it imports.
+    let surfaces = collab_types::app_surface::Surfaces::process();
+    if surfaces.bytes_of(app).is_some() {
+        context = context.writing_kinds(surfaces.writes_kinds_of(app));
+    }
     if let Some(reads) = reads {
         context = context.deciding_with(reads, deciding_as);
     }

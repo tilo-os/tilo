@@ -163,7 +163,8 @@ impl AppBrokerState {
         }
     }
     /// The resource kinds `app` declared in its signed manifest, when this
-    /// broker reads installed manifests.
+    /// broker reads installed manifests: the kinds its signed surface declares or imports, which
+    /// the manifest lists, and what its process may write through this device.
     pub(super) fn app_resource_kinds(&self, app: &str) -> Option<Vec<String>> {
         self.app_resource_kinds
             .read()

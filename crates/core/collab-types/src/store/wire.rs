@@ -564,6 +564,40 @@ impl Command {
         )
     }
 
+    /// The kinds of the records this write makes or changes, in order and each once: what an
+    /// app's process may write only where its signed surface declares or imports them.
+    #[must_use]
+    pub fn written_kinds(&self) -> Vec<&str> {
+        let mut kinds = Vec::new();
+        self.collect_written_kinds(&mut kinds);
+        kinds
+    }
+
+    fn collect_written_kinds<'a>(&'a self, kinds: &mut Vec<&'a str>) {
+        let kind = |kind: &'a str, kinds: &mut Vec<&'a str>| {
+            if !kind.is_empty() && !kinds.contains(&kind) {
+                kinds.push(kind);
+            }
+        };
+        match self {
+            Self::Put { kind: written, .. }
+            | Self::Remove { kind: written, .. }
+            | Self::Edit { kind: written, .. }
+            | Self::Checkpoint { kind: written, .. } => kind(written, kinds),
+            Self::Restore { resources, .. } => {
+                for (written, _) in resources {
+                    kind(written, kinds);
+                }
+            }
+            Self::Batch(inner) => {
+                for command in inner {
+                    command.collect_written_kinds(kinds);
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The resources whose readings this write moves: each resource it writes, what it puts one
     /// under, and what it says the resources it made were made from. A reader forgets what it
     /// read of each, of what is nested under it and of what holds it ([`super::MovedRecord`]).

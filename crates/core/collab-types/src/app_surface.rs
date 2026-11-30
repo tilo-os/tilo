@@ -310,6 +310,25 @@ impl Surfaces {
             .collect()
     }
 
+    /// The resource kinds of other apps `app_id`'s surface imports (`reads`): the joins to their
+    /// records it declares, and may write as its own where the workspace runs it.
+    #[must_use]
+    pub fn reads_of(&self, app_id: &str) -> Vec<String> {
+        self.surface_of(app_id)
+            .map_or_else(Vec::new, |surface| surface.reads.clone())
+    }
+
+    /// Every resource kind `app_id` writes as its own: those it declares
+    /// ([`Self::kinds_of`]) and those it imports ([`Self::reads_of`]).
+    #[must_use]
+    pub fn writes_kinds_of(&self, app_id: &str) -> Vec<String> {
+        let mut kinds = self.kinds_of(app_id);
+        kinds.extend(self.reads_of(app_id));
+        kinds.sort();
+        kinds.dedup();
+        kinds
+    }
+
     /// Every resource kind known here ([`Self::resources`]), by the app it is of.
     #[must_use]
     pub fn kinds(&self) -> Vec<(String, String)> {
