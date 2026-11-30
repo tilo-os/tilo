@@ -107,14 +107,15 @@
       "ops": {
         "tl": [
           {
-            "act": [
-              "tl.so.tilo.notes.Note",
-              "edit-block",
-              {
-                "block": "body.0",
+            "use": {
+              "kind": "Note",
+              "action": "edit-block",
+              "label": "Trip to Lisbon",
+              "args": {
+                "block": "{resource}#body.0",
                 "text": "## Packing list"
               }
-            ]
+            }
           },
           {
             "wait_for": "Packing list"
@@ -226,20 +227,23 @@
     {
       "id": "find-in-note",
       "said": "Find a word in the open note, as the palette and an agent can",
-      "ops": [
-        {
-          "read": {
-            "app": "so.tilo.notes",
-            "operation": "find_text",
-            "args": {
-              "text": "passport"
-            },
-            "is": {
-              "#len": 1
+      "ops": {
+        "tl": [
+          {
+            "use": {
+              "kind": "Note",
+              "action": "find_text",
+              "label": "Trip to Lisbon",
+              "args": {
+                "text": "passport"
+              },
+              "expect": {
+                "#len": 1
+              }
             }
           }
-        }
-      ]
+        ]
+      }
     },
     {
       "id": "outline",

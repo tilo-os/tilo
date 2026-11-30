@@ -16,7 +16,7 @@
         },
         {
           "do": [
-            "so.tilo.settings.sections",
+            "tilo.settings",
             "settings/accessibility",
             "set-on-screen-keyboard",
             {
@@ -190,7 +190,7 @@
         },
         {
           "do": [
-            "so.tilo.settings.sections",
+            "tilo.settings",
             "settings/accessibility",
             "set-on-screen-keyboard",
             {

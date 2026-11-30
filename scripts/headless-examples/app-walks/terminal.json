@@ -43,7 +43,7 @@
         {
           "read": {
             "app": "so.tilo.terminal",
-            "operation": "inspect-session",
+            "operation": "inspect_session",
             "contains": "open",
             "within": 10
           }
@@ -69,7 +69,7 @@
         {
           "read": {
             "app": "so.tilo.terminal",
-            "operation": "read-screen",
+            "operation": "read_screen",
             "contains": "hi",
             "within": 10
           }
@@ -84,7 +84,7 @@
         {
           "read": {
             "app": "so.tilo.terminal",
-            "operation": "inspect-session",
+            "operation": "inspect_session",
             "contains": "Default environment",
             "within": 10
           }
@@ -114,7 +114,7 @@
         {
           "read": {
             "app": "so.tilo.terminal",
-            "operation": "read-screen"
+            "operation": "read_screen"
           }
         }
       ]
