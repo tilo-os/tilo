@@ -398,15 +398,22 @@ matrix = { arch = ["x86_64", "aarch64"] }
 # the root clippy.toml cannot ban for every target (tools/ci/wasm_clippy_conf.py says why).
 # tools/ci/page-clippy.sh, this family's wrapper, writes that configuration and exports it, so
 # every build here is linted under it. The crates are this list, which
-# the page's wasm32 workspace-hack check and its build read. No `unify`: workspace-unify is a host
-# crate that builds nothing for wasm32, no native family shares a unit with these, and the page's
-# own build compiles each of them with the features cargo resolves for it.
+# the page's wasm32 workspace-hack check and its build read. It declares `unify` like `clippy`:
+# workspace-unify's wasm32 tables give every library this family builds the features its whole
+# build resolves for it (tools/ci/workspace_unify.py plans them apart from the host families'), so
+# a run that asks one package (`clippy-page/tilo-rt`, which a push lints) builds that package and
+# what it builds on, not the whole family. Without it t built the whole family for every such run,
+# and a push of a body-only change to tilo-rt waited 2.5 to 4 minutes on its page lint. Those
+# tables are planned on x86_64, whose host side (proc macros, build scripts) they name, so the
+# family runs there.
 [[cargo]]
 name = "clippy-page"
 on = ["dispatch", "idle", "stable"]
 egress = { to = ["code.tilo.so:443"], pinned = true }
 tool = "clippy"
+requires = ["arch=x86_64"]
 args = ["--locked", "--target", "wasm32-unknown-unknown"]
+unify = "workspace-unify"
 wrapper = ["bash", "tools/ci/page-clippy.sh"]
 trailing = ["-D", "warnings"]
 packages = [

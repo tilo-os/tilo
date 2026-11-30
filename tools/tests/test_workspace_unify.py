@@ -25,6 +25,8 @@ SPEC = importlib.util.spec_from_file_location("workspace_unify", MODULE_PATH)
 assert SPEC and SPEC.loader
 unify = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(unify)
+# The tests stand a fixed answer in for it; the one test of it reads the real one.
+PAGE_PACKAGES = unify.page_packages
 
 LOCK = """\
 version = 4
@@ -87,6 +89,8 @@ class WorkspaceUnifyTests(unittest.TestCase):
             mock.patch.object(unify, "ROOT", self.root),
             mock.patch.object(unify, "DIR", self.manifest.parent),
             mock.patch.object(unify, "ARCH", "x86_64"),
+            # No family builds for wasm32 unless a test says so: planning one runs cargo.
+            mock.patch.object(unify, "page_packages", return_value=set()),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -150,6 +154,45 @@ class WorkspaceUnifyTests(unittest.TestCase):
             # A family naming neither selects the whole workspace, as t builds it.
             t_toml.write_text('[[cargo]]\nname = "all"\nunify = "workspace-unify"\n')
             self.assertEqual(unify.unified(members), members)
+
+    def test_a_wasm32_family_is_planned_apart_from_the_host_families(self) -> None:
+        # Its packages resolve for wasm32 in tables of their own; in the host plan they would give
+        # host libraries the features only the page's build asks.
+        t_toml = self.root / "t.toml"
+        t_toml.write_text(
+            '[[cargo]]\nname = "host"\nunify = "workspace-unify"\npackages = ["a"]\n'
+            '[[cargo]]\nname = "page"\nunify = "workspace-unify"\n'
+            'args = ["--target", "wasm32-unknown-unknown"]\npackages = ["b"]\n')
+        with mock.patch.object(unify, "T_TOML", t_toml):
+            self.assertEqual(unify.unified({"a", "b"}), {"a"})
+            self.assertEqual(PAGE_PACKAGES(), {"b"})
+
+    def test_an_x86_64_write_plans_the_wasm32_tables(self) -> None:
+        page = line("member", 'path = "../../crates/collab/member", ', ["page"])
+        macro = line("serde-1_0_219", 'package = "serde", version = "^1.0.219", ', ["derive"])
+        with mock.patch.object(unify, "page_packages", return_value={"member"}), \
+                mock.patch.object(unify, "resolved_wasm",
+                                  return_value=({"member": page}, {"serde-1_0_219": macro})):
+            tables = unify.sections(self.write(MEMBER))
+        self.assertEqual(tables[unify.header(unify.WASM, "dependencies")], page)
+        self.assertEqual(tables[unify.header(unify.WASM, "build-dependencies")], macro)
+        self.assertEqual(tables[unify.header("x86_64", "dependencies")],
+                         "".join(self.built[key] for key in sorted(self.built)))
+
+    def test_another_architecture_keeps_the_wasm32_tables_it_does_not_plan(self) -> None:
+        # Their host side is x86_64's: aarch64 keeps their features and takes only what a package
+        # is, its path or version, from its own resolution.
+        page = line("member", 'path = "../../crates/collab/member", ', ["page"])
+        current = self.tables(MEMBER) + f"\n{unify.header(unify.WASM, 'dependencies')}\n{page}"
+        with mock.patch.object(unify, "ARCH", "aarch64"), \
+                mock.patch.object(unify, "page_packages", return_value={"member"}), \
+                mock.patch.object(unify, "resolved_wasm") as planned, \
+                mock.patch.object(unify, "resolved", return_value=(self.built, {})), \
+                mock.patch.object(unify, "seeded", return_value=unify.EMPTY):
+            tables = unify.sections(unify.manifest(self.root, current))
+        planned.assert_not_called()
+        self.assertEqual(tables[unify.header(unify.WASM, "dependencies")],
+                         unify.with_features(MEMBER_HERE, '["page"]'))
 
     def test_check_names_the_architecture_whose_table_the_lock_moved(self) -> None:
         problems = unify.stale(self.root, self.tables(MEMBER + PATCHED + HICKORY + GONE + ARM_ONLY + SERDE))

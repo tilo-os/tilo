@@ -15,7 +15,9 @@ resolved on a machine of that architecture as the cargo families run cargo there
 `--target`. Nothing depends on it. A run of one of those families that asks for a few of its
 packages names it besides them, and every member of that selection then resolves as in the union
 of those families' whole builds, which is what the others build too. Its one target needs a
-feature nothing enables, so it adds no unit: it only takes part in resolving features.
+feature nothing enables, so it adds no unit: it only takes part in resolving features. A family
+that declares it and builds for wasm32 (the page's lints) is planned apart, for that target, into
+`cfg(target_arch = "wasm32")` tables that only such a build reads.
 
   workspace_unify.py --write   regenerate this architecture's tables
   workspace_unify.py --check   fail if they are not what --write would write, or if another
@@ -51,6 +53,12 @@ T_TOML = ROOT / "t.toml"
 # What each architecture CI runs cargo families on resolves: a feature only one of them enables
 # goes under that architecture's table.
 TARGETS = {"x86_64": "x86_64-unknown-linux-gnu", "aarch64": "aarch64-unknown-linux-gnu"}
+# The page's family builds for wasm32 (`--target` in its args): its whole build is planned apart,
+# for that target, into tables of their own, which only a wasm32 build reads. Their host side (the
+# proc macros and build scripts that build) resolves on the machine that plans it, so they are
+# planned on x86_64, the architecture the page family runs on, and kept as they are elsewhere.
+WASM = "wasm32-unknown-unknown"
+WASM_PLANNED_ON = "x86_64"
 ARCH = platform.machine()
 NEVER = "never"
 LIBRARY = {"lib", "rlib", "dylib", "proc-macro"}
@@ -102,7 +110,7 @@ def unified(members: set[str]) -> set[str]:
     such family's build asks of it, and each of them builds the units the others build."""
     selected: set[str] = set()
     for family in tomllib.loads(T_TOML.read_text())["cargo"]:
-        if family.get("unify") != NAME:
+        if family.get("unify") != NAME or WASM in family.get("args", ()):
             continue
         if "packages" in family:
             selected.update(family["packages"])
@@ -159,6 +167,49 @@ def planned(root: Path) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
                 out.setdefault(u["pkg_id"], set()).update(u["features"])
         return out
     return features(built), features(host)
+
+
+def page_packages() -> set[str]:
+    """The packages of the families that declare this package and build for wasm32."""
+    selected: set[str] = set()
+    for family in tomllib.loads(T_TOML.read_text())["cargo"]:
+        if family.get("unify") == NAME and WASM in family.get("args", ()):
+            selected.update(family.get("packages", ()))
+    return selected
+
+
+def planned_wasm(root: Path, members: set[str]) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+    """The features of every library unit the wasm32 families' whole build builds, as cargo plans
+    `cargo check --target wasm32-unknown-unknown` over their packages: those built for wasm32, and
+    those built for the host. This package's manifest is the bare one while it plans, so what it
+    enabled before never counts as resolved."""
+    command = ["cargo", "check", "--offline", "--target", WASM, "--workspace"]
+    for name in sorted(members - page_packages()):
+        command += ["--exclude", name]
+    command += ["--unit-graph", "-Z", "unstable-options"]
+    out = subprocess.run(
+        command, cwd=root, check=True, capture_output=True, text=True,
+        env={**os.environ, "RUSTC_BOOTSTRAP": "1"}).stdout
+    built: dict[str, set[str]] = {}
+    host: dict[str, set[str]] = {}
+    for unit in json.loads(out)["units"]:
+        if unit["mode"] not in ("build", "check") or not LIBRARY & set(unit["target"]["kind"]):
+            continue
+        side = built if unit.get("platform") == WASM else host
+        side.setdefault(unit["pkg_id"], set()).update(unit["features"])
+    return built, host
+
+
+def resolved_wasm(root: Path) -> tuple[dict[str, str], dict[str, str]]:
+    """The dependency lines of the wasm32 families' whole build, as [`resolved`] writes the host's."""
+    meta = json.loads(subprocess.run(
+        ["cargo", "metadata", "--offline", "--format-version", "1"],
+        cwd=root, check=True, capture_output=True, text=True).stdout)
+    packages = {p["id"]: p for p in meta["packages"]}
+    members = set(meta["workspace_members"])
+    built, host = planned_wasm(root, {packages[i]["name"] for i in members})
+    return (lines(packages, members, root, lambda package_id, _: built.get(package_id)),
+            lines(packages, members, root, lambda package_id, _: host.get(package_id)))
 
 
 def resolved(root: Path, target: str) -> tuple[dict[str, str], dict[str, str]]:
@@ -235,7 +286,13 @@ def retargeted(line: str, name: str, version: str) -> str:
 
 
 def header(arch: str, kind: str) -> str:
+    if arch == WASM:
+        return f"[target.'cfg(target_arch = \"wasm32\")'.{kind}]"
     return f"[target.'cfg(all(target_os = \"linux\", target_arch = \"{arch}\"))'.{kind}]"
+
+
+# Every table the manifest holds: each architecture's, then the page's.
+TABLES = (*TARGETS, WASM)
 
 
 def sections(text: str) -> dict[str, str]:
@@ -278,11 +335,11 @@ def stale(root: Path, text: str) -> list[tuple[str, str]]:
     this machine rewrote against the one it kept. Cargo.lock is one for every architecture, so this
     is the same check everywhere and needs no cargo run."""
     have = lock_versions(root)
-    headers = {header(arch, kind): arch for arch in TARGETS for kind in ("dependencies", "build-dependencies")}
+    headers = {header(arch, kind): arch for arch in TABLES for kind in ("dependencies", "build-dependencies")}
     out = []
     for section, body in sections(text).items():
         arch = headers.get(section)
-        if arch is None or arch == ARCH:
+        if arch is None or arch == ARCH or (arch == WASM and ARCH == WASM_PLANNED_ON):
             continue
         for line in body.splitlines(keepends=True):
             name, version = named(line)
@@ -321,7 +378,11 @@ def manifest(root: Path, current: str) -> str:
     lock = (root / "Cargo.lock").read_text()
     anchor.parent.mkdir(parents=True, exist_ok=True)
     anchor.write_text(EMPTY)
+    planned_here = {ARCH, WASM} if ARCH == WASM_PLANNED_ON and page_packages() else {ARCH}
+    wasm: tuple[dict[str, str], dict[str, str]] = ({}, {})
     try:
+        if WASM in planned_here:
+            wasm = resolved_wasm(root.resolve())
         anchor.write_text(seeded(root.resolve()))
         built, host = resolved(root.resolve(), TARGETS[ARCH])
     finally:
@@ -329,7 +390,7 @@ def manifest(root: Path, current: str) -> str:
             anchor.write_text(before)
         (root / "Cargo.lock").write_text(lock)
     # Only the tables it writes: any other is from an older layout of this file.
-    known = {header(arch, kind) for arch in TARGETS for kind in ("dependencies", "build-dependencies")}
+    known = {header(arch, kind) for arch in TABLES for kind in ("dependencies", "build-dependencies")}
     tables = {h: body for h, body in sections(current).items() if h in known}
     # Cargo refuses a manifest that names a package by path for one architecture and from the
     # registry for another, or one crate and version under two names, so the other architecture's
@@ -338,8 +399,8 @@ def manifest(root: Path, current: str) -> str:
     # majors, say) resolves apart, and this architecture's version is not the other's to take.
     versions = lock_versions(root)
     by_name = {named(line)[0]: line for line in {**built, **host}.values()}
-    for arch in TARGETS:
-        if arch == ARCH:
+    for arch in TABLES:
+        if arch in planned_here:
             continue
         for kind in ("dependencies", "build-dependencies"):
             section = header(arch, kind)
@@ -361,8 +422,11 @@ def manifest(root: Path, current: str) -> str:
             tables[section] = "".join(kept)
     tables[header(ARCH, "dependencies")] = "".join(built[k] for k in sorted(built))
     tables[header(ARCH, "build-dependencies")] = "".join(host[k] for k in sorted(host))
+    if WASM in planned_here:
+        tables[header(WASM, "dependencies")] = "".join(wasm[0][k] for k in sorted(wasm[0]))
+        tables[header(WASM, "build-dependencies")] = "".join(wasm[1][k] for k in sorted(wasm[1]))
     text = HEADER + EMPTY.replace("[features]", 'build = "build.rs"\n\n[features]', 1)
-    for arch in TARGETS:
+    for arch in TABLES:
         for kind in ("dependencies", "build-dependencies"):
             if header(arch, kind) in tables:
                 text += f"\n{header(arch, kind)}\n{tables[header(arch, kind)]}"

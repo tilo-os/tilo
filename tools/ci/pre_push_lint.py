@@ -215,8 +215,8 @@ T_TOML = "t.toml"
 # resolves for it: the clippy families that name it in `unify` lint with those features, which is
 # the lint a push gets.
 UNIFY = "workspace-unify"
-# The family that lints the page's wasm32 build. It declares no `unify` - workspace-unify is a
-# host crate that builds nothing for wasm32 - so it stands apart from the unified families.
+# The family that lints the page's wasm32 build. It declares workspace-unify too, whose wasm32
+# tables are its own, so it stands apart from the host's unified families.
 PAGE_FAMILY = "clippy-page"
 # The packages that only unify features, generated from the workspace's manifests. Their
 # dependency lists name members they never use, so a change to one reaches no code and names no
@@ -741,8 +741,8 @@ def t_checks(root: Path, selected: Iterable[str], members: set[str]) -> tuple[li
     Those are the per-package checks (`<family>/<package>`) of t.toml's clippy families that name
     workspace-unify in `unify`, on this machine's architecture: a family's members are its
     `packages`, or every member its `exclude` leaves. A package the page family names is asked for
-    there as well: its wasm32 build is one the host lint cannot see, and the family declares no
-    `unify`, so it stands apart from the unified families.
+    there as well: its wasm32 build is one the host lint cannot see, so it stands apart from the
+    host's unified families.
     """
     families = tomllib.loads((root / T_TOML).read_text()).get("cargo", [])
     arch = host_architecture()
