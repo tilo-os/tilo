@@ -669,7 +669,9 @@ impl Shared {
                         _ => light.level,
                     };
                     if light.max > 0 {
-                        level.level = (next as f32 / light.max as f32).clamp(0.0, 1.0);
+                        level.level = tilo_ui_base::num::f32_of_f64(
+                            (f64::from(next) / f64::from(light.max)).clamp(0.0, 1.0),
+                        );
                     }
                     level.on = next > 0;
                 }

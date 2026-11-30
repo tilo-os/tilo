@@ -60,7 +60,7 @@ pub(crate) fn readout_of(osd: &Osd, display: Option<&str>) -> Readout {
             readout.label = level.device_name();
             readout.value = Some(level.value_text());
             readout.value_widest = Some(level.widest_text());
-            readout.spoken = Some(spoken.clone());
+            readout.spoken = Some(spoken);
             if let Some(device) = &level.device {
                 readout.name = Some(device.name.clone());
                 readout.glyph = serde_json::to_value(device.glyph)
