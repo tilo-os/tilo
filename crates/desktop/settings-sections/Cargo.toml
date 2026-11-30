@@ -12,6 +12,7 @@ path = "src/lib.rs"
 
 [dependencies]
 tilo-member-types.workspace = true
+tilo-failure = { version = "0.1.0", path = "../../platform/tilo-failure" }
 agent-provider-config = { package = "tilo-agent-provider-config", path = "../../integrations/provider-config", features = ["model"] }
 # The providers' keys, kept in this device's sealed vault: what a key is
 # written to and read from, never part of the settings document.

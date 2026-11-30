@@ -3,7 +3,7 @@
 //! of the settings document and a record published where the settings keep
 //! it (`settings/appearance`, `devices/<device>/settings/power`), with its
 //! verbs and a setter of each field, `set-<field>`. The session keeps them
-//! ([`ui::framework::SettingsResources`]), so the palette, agents and scripts
+//! ([`records::SettingsResources`]), so the palette, agents and scripts
 //! change them whether or not Settings is open; Settings' window is a view
 //! of them.
 
@@ -22,6 +22,7 @@ pub mod personal_dictionary;
 pub mod prefs;
 pub mod presence;
 pub mod providers;
+pub mod records;
 pub mod search;
 pub mod service;
 pub mod shell_views;
@@ -32,6 +33,9 @@ pub mod workspace;
 /// which a change is admitted.
 pub use ui::apps::SETTINGS as APP_ID;
 
+/// Where a section is published, and the parameter a field setter takes.
+pub use records::{SETTER_VALUE, section_address};
+
 pub const APP_TITLE: &str = "Settings";
 
 /// Where the section of kind `kind` (`settings.appearance`) is published, and changed by its
@@ -41,7 +45,7 @@ pub const APP_TITLE: &str = "Settings";
 #[must_use]
 pub fn address(kind: &str) -> Option<String> {
     let (_, section, app) = places().into_iter().find(|(held, ..)| *held == kind)?;
-    Some(ui::framework::section_address(section, app))
+    Some(section_address(section, app))
 }
 
 /// What stands for the device's key in a device section's address in [`surface`]: a reader
@@ -196,7 +200,7 @@ pub(crate) fn leaves_moved_out(
 /// [`kept`] lists.
 macro_rules! sections {
     ($($section:ty),* $(,)?) => {
-        pub fn declare(records: &mut ui::framework::Resources<'_>) {
+        pub fn declare(records: &mut crate::records::Resources) {
             records$(.settings::<$section>())*;
         }
 
@@ -231,7 +235,7 @@ macro_rules! sections {
                 let section = <$section as settings_model::SettingsSchema>::SCOPE.section();
                 let app = ui::settings_placement::per_app(section)
                     .then(|| <$section as settings_model::SettingsSchema>::APP.unwrap_or(APP_ID));
-                (section, app, ui::framework::section_surface::<$section>())
+                (section, app, crate::records::section_surface::<$section>())
             }),*]
         }
     };

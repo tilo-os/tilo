@@ -165,3 +165,7 @@ settings-osk-sources-learn = Ein Wort lernen, das auf ein anderes folgte
 settings-osk-sources-teach = Lernen, wo meine Tipps landen
 settings-osk-sources-keep = Ein Wort so behalten, wie es getippt wurde
 settings-osk-sources-forget-learned = Vergessen, was das Tippen gelehrt hat
+
+## The person's undo and redo of their settings changes
+settings-section-undo-description = Nimm deine letzte Änderung an deiner { $label } zurück.
+settings-section-redo-description = Stelle die Änderung an deiner { $label } wieder her, die du zuletzt zurückgenommen hast.

@@ -435,25 +435,21 @@ A view edits another resource than its app's own the same way. The app's
 resource of a kind beside the one shown (`cx.person::<P>()`, kept with its other
 resources in the workspace it is open in, one per member, of a kind the app's
 manifest declares each member's own (`[resources] own`), which only that
-member's devices read or change) and a settings section that is a model
-(`#[derive(Model)]` with an empty `#[resource]`, read with `cx.settings::<T>()`)
-are resources of their own: `cx.record(&resource, |cx| ..)` builds a part of the
-view over it, whose controls bind its paths and verbs, and a surface submits
-through `cx.record_dispatcher(&resource)`.
+member's devices read or change) is a resource of its own: `cx.record(&resource,
+|cx| ..)` builds a part of the view over it, whose controls bind its paths and
+verbs, and a surface submits through `cx.record_dispatcher(&resource)`.
 
 ```rust
-let display = cx.settings::<Display>();
-cx.record(&display, |cx| Box::new(cx.checkbox("High contrast", Display::paths().high_contrast)));
+let playback = cx.person::<Playback>();
+cx.record(&playback, |cx| Box::new(cx.checkbox("Autoplay", Playback::paths().autoplay)));
 ```
 
-Each is published beside the app's resource (`person:<kind>`, `settings:<kind>`)
-with its field edits and verbs, so the palette and agents edit it by path too.
-`person:<kind>` names that resource and is not a person's id: a person is their
-bare root key (`PersonId`), and no resource stores `person:<root>`.
-Only its person changes it (or software acting for them), whatever their role
-in the workspace; its `check` holds on every way in; each change is recorded in the
-resource's history (the resource's own history and undo, the settings
-document's log of what changed which setting and who).
+It is published beside the app's resource (`person:<kind>`) with its field edits
+and verbs, so the palette and agents edit it by path too. `person:<kind>` names
+that resource and is not a person's id: a person is their bare root key
+(`PersonId`), and no resource stores `person:<root>`. Only its person changes it
+(or software acting for them), whatever their role in the workspace; its `check`
+holds on every way in; each change is recorded in the resource's own history.
 
 ### 3.2 Reactivity
 

@@ -416,7 +416,7 @@ fn names(apps: Option<Arc<dyn Apps>>) -> impl Fn(&str) -> String + Send + Sync +
 
 /// The resource of the section keeping search's history.
 pub(crate) fn history() -> String {
-    tilo_app::framework::section_address(settings_store::search_history::SECTION, None)
+    settings_sections::section_address(settings_store::search_history::SECTION, None)
 }
 
 /// One field of the history, set whole: its setter, and the setter's arguments.
@@ -425,7 +425,7 @@ pub type HistorySet = (String, serde_json::Map<String, serde_json::Value>);
 /// The setter of the history's field `field`, setting it to `value`.
 fn set_field(field: &str, value: &serde_json::Value) -> HistorySet {
     let mut arguments = serde_json::Map::new();
-    arguments.insert(tilo_app::framework::SETTER_VALUE.to_owned(), value.clone());
+    arguments.insert(settings_sections::SETTER_VALUE.to_owned(), value.clone());
     (ui::setting_verb(field), arguments)
 }
 

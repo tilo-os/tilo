@@ -88,25 +88,6 @@ thread_local! {
     /// report collects them.
     pub(super) static OPENED: std::cell::RefCell<Option<Vec<OpenedSurface>>> =
         const { std::cell::RefCell::new(None) };
-    /// The settings sections another provider keeps for the app
-    /// ([`Resources::kept_by`](super::Resources::kept_by)): theirs to publish
-    /// and describe, so no report of the app's lists them.
-    static KEPT: std::cell::RefCell<Vec<&'static str>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// The settings section of kind `kind` is kept by another provider: the
-/// app's surface leaves it out, as that provider describes it.
-pub(crate) fn kept_section(kind: &'static str) {
-    KEPT.with_borrow_mut(|kept| {
-        if !kept.contains(&kind) {
-            kept.push(kind);
-        }
-    });
-    OPENED.with(|opened| {
-        if let Some(opened) = opened.borrow_mut().as_mut() {
-            opened.retain(|(_, surface)| surface.kind != kind);
-        }
-    });
 }
 
 /// A view opened a settings section of `P`, which lives in the person's own
@@ -134,9 +115,6 @@ pub(crate) fn opened_shared<P: tilo_resource::SharedResource>() {
 }
 
 fn resource_opened<P: Resource>(person: bool, owner: Option<&'static str>) {
-    if KEPT.with_borrow(|kept| kept.contains(&P::KIND)) {
-        return;
-    }
     OPENED.with(|opened| {
         if let Some(opened) = opened.borrow_mut().as_mut()
             && !opened.iter().any(|(_, surface)| surface.kind == P::KIND)
@@ -170,6 +148,9 @@ fn field_of(segments: &[tilo_resource::Segment]) -> Option<&str> {
     }
 }
 
+/// The parameter of a field's setter carrying the field's whole new value.
+const SETTER_VALUE: &str = "value";
+
 /// The setter and its arguments a field edit `edit` (`{path, op, ...}`, its
 /// path from the record's root) is on a record that sets each field by its
 /// own verb (a settings section): setting the field whole gives the
@@ -192,7 +173,7 @@ pub(crate) fn setter_call(
         path.is_empty() && edit.get("op").and_then(serde_json::Value::as_str) == Some("set");
     let arguments = match edit.remove("value") {
         Some(value) if whole && edit.len() == 1 => {
-            serde_json::Map::from_iter([(super::section::SETTER_VALUE.to_owned(), value)])
+            serde_json::Map::from_iter([(SETTER_VALUE.to_owned(), value)])
         }
         value => {
             if let Some(value) = value {
@@ -242,9 +223,6 @@ pub(crate) struct ActionTable {
     /// Another record than the app's own, published at this id, whose
     /// actions a live row may offer; `None` for the app's own resource.
     record: Option<Rc<str>>,
-    /// The provider keeping that record, which runs its actions
-    /// ([`Resources::kept_by`](super::Resources::kept_by)).
-    kept_by: Option<&'static str>,
 }
 
 /// What bound controls look up: a publication shared with the root that
@@ -290,15 +268,12 @@ impl ActionTable {
                 overlay: Rc::default(),
             })),
             record: None,
-            kept_by: None,
         }
     }
 
-    /// Route the actions to the record `record`, where it may be changed,
-    /// kept by the provider `kept_by` when another provider runs them.
-    fn route(&mut self, record: &str, editable: bool, kept_by: Option<&'static str>) {
+    /// Route the actions to the record `record`, where it may be changed.
+    fn route(&mut self, record: &str, editable: bool) {
         self.record = editable.then(|| Rc::from(record));
-        self.kept_by = kept_by;
     }
 
     /// Follow the canonical publication of this same hosted resource.
@@ -635,13 +610,8 @@ impl<R: Resource> Actions<R> {
 
     /// These actions as another record's, published at `record`: a live row
     /// may offer them ([`Self::operation`]) where it may change it.
-    pub(crate) fn routed_to(
-        mut self,
-        record: &str,
-        editable: bool,
-        kept_by: Option<&'static str>,
-    ) -> Self {
-        self.table.route(record, editable, kept_by);
+    pub(crate) fn routed_to(mut self, record: &str, editable: bool) -> Self {
+        self.table.route(record, editable);
         self
     }
 
@@ -658,24 +628,10 @@ impl<R: Resource> Actions<R> {
         decl: &tilo_resource::ActionDecl<R>,
     ) -> Option<tilo_actions::ActionSpec> {
         let record = self.table.record.as_deref()?;
-        let spec = super::resources::route_spec(tilo_resource::declaration_spec(decl), record);
-        Some(match self.table.kept_by {
-            // The provider keeping the record runs the action this one
-            // invokes of it, as the record publishes it.
-            Some(provider) => spec.run_as(tilo_actions::RunBy {
-                provider: provider.to_owned(),
-                resource: Some(record.to_owned()),
-                invokes: AsRef::<tilo_resource::Declaration>::as_ref(decl)
-                    .invokes
-                    .clone()
-                    .map(|(action, arguments)| {
-                        let (key, arguments) =
-                            self.table.as_published(self.table.key(&action), arguments);
-                        (key.action, arguments)
-                    }),
-            }),
-            None => spec,
-        })
+        Some(super::resources::route_spec(
+            tilo_resource::declaration_spec(decl),
+            record,
+        ))
     }
 
     /// The resource's own actions as published now: what a query view's

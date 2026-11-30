@@ -13476,6 +13476,7 @@ dependencies = [
  "tilo-clock",
  "tilo-collab-types",
  "tilo-default-apps",
+ "tilo-failure",
  "tilo-fleet-catalogue",
  "tilo-locale",
  "tilo-lock",

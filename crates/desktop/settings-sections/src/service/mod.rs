@@ -23,13 +23,14 @@
 //! changes it.
 
 pub mod agent_models;
-mod i18n;
+pub(crate) mod i18n;
 pub mod languages;
 pub mod shortcuts_table;
 pub mod speech;
 pub mod tablet_choices;
 pub mod theme_packages;
 
+use crate::records::SettingsResources;
 use serde_json::{Map, Value};
 use settings_store::index::{self, Change, Setting};
 use settings_store::placement;
@@ -38,7 +39,6 @@ use tilo_actions::{
     ResourceSpec,
 };
 use tilo_service::{Service, Started};
-use ui::framework::SettingsResources;
 use ui::storage::{SettingsDocument, SettingsRevision};
 
 /// Whether the resource `id` is one of the settings this service publishes: a section of the
@@ -151,7 +151,7 @@ impl SettingsService {
         }
         for (id, app, mut held) in app_preferences(&device) {
             let Some(at) = resources.iter().position(|kept| kept.id.as_str() == id) else {
-                resources.push(ui::framework::app_preferences(
+                resources.push(crate::records::app_preferences(
                     &id,
                     placement::APP_KIND,
                     &app,
@@ -169,7 +169,7 @@ impl SettingsService {
                 continue;
             };
             let preferences =
-                ui::framework::app_preferences(&id, placement::APP_KIND, &app, &held).actions;
+                crate::records::app_preferences(&id, placement::APP_KIND, &app, &held).actions;
             for spec in preferences {
                 if !section.actions.iter().any(|kept| kept.id == spec.id) {
                     section.actions.push(spec);
@@ -247,7 +247,7 @@ fn named(spec: &mut ActionSpec, setting: &Setting, now: Option<&Value>) {
         let labels = labels
             .into_iter()
             .map(|(value, label)| (value, Value::String(label)));
-        spec.narrow_param(ui::framework::SETTER_VALUE, |param| {
+        spec.narrow_param(crate::records::SETTER_VALUE, |param| {
             let mut schema = param
                 .schema
                 .as_deref()
@@ -358,7 +358,7 @@ pub fn unpublished(published: &[ResourceSpec], address: &ActionAddress) -> Optio
         return None;
     }
     let (_, app, preference) = preference_at(resource, action)?;
-    Some(ui::framework::app_preferences(
+    Some(crate::records::app_preferences(
         resource,
         placement::APP_KIND,
         &app,
@@ -504,7 +504,7 @@ impl Service for SettingsService {
             .filter(|(.., preference)| !typed && !fields.contains_key(preference))
         {
             let value = arguments
-                .get(ui::framework::SETTER_VALUE)
+                .get(crate::records::SETTER_VALUE)
                 .cloned()
                 .ok_or_else(|| {
                     ApiError::InvalidArguments(format!(
@@ -542,7 +542,7 @@ impl Service for SettingsService {
                 .setter_at(&on_this, action)
                 .ok_or_else(|| ApiError::Unknown(ActionAddress::new(resource, action)))?;
             let value = arguments
-                .get(ui::framework::SETTER_VALUE)
+                .get(crate::records::SETTER_VALUE)
                 .cloned()
                 .ok_or_else(|| {
                     ApiError::InvalidArguments(format!(

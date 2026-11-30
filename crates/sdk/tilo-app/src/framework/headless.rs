@@ -635,35 +635,6 @@ fn answer_where_kept<A: ResourceApp>(
     )
 }
 
-/// Stand in for the hosts keeping the records `A` declares kept by them
-/// ([`Resources::kept_by`](super::Resources::kept_by)), as the session does:
-/// each provider's settings sections are held over the profile's settings
-/// document `settings`, and what the window's controls invoke there is
-/// changed as `author`'s.
-fn serve_kept<A: ResourceApp>(
-    driver: &mut Driver,
-    settings: &ui_core::storage::SettingsDocument,
-    author: &str,
-) {
-    let mut declared = super::Resources::declaring();
-    A::resources(&mut declared);
-    let mut providers: Vec<(&'static str, Vec<super::Declare>)> = Vec::new();
-    for (provider, declare) in declared.into_kept() {
-        match providers.iter_mut().find(|(known, _)| *known == provider) {
-            Some((_, kept)) => kept.push(declare),
-            None => providers.push((provider, vec![declare])),
-        }
-    }
-    for (provider, kept) in providers {
-        let records = super::SettingsResources::in_document(
-            super::app::hooks::<A>().id(),
-            &kept,
-            settings.clone(),
-        );
-        driver.serve_provider(provider, records.served_for(&MemberId::person(author)));
-    }
-}
-
 pub(super) fn operation(error: impl std::fmt::Display) -> LaunchError {
     LaunchError::Operation(error.to_string())
 }
@@ -1163,7 +1134,6 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
             },
         )?;
         let mut driver = opened.driver;
-        serve_kept::<A>(&mut driver, &opened.profile.settings(), author);
         let persons_own = serve_persons_own::<A>(&mut driver, &opened.profile, author)?;
         H::opened(&mut driver, author, &opened.device);
         let mut app = Self {
@@ -1207,24 +1177,6 @@ impl<A: ResourceApp, H: Host> HeadlessApp<A, H> {
             }
             self.settle_frames();
         }
-    }
-
-    /// Hand the records the app declares kept by other providers
-    /// ([`Resources::kept_by`](super::Resources::kept_by)) to `host`, in place of
-    /// the test's own stand-in: a host under test (a page keeping the
-    /// person's settings) is told the window's frame, the profile's settings
-    /// document and the person at the window, and serves them as it does
-    /// for a live window.
-    pub fn kept_by_host(
-        &mut self,
-        host: impl FnOnce(&mut Driver, &ui_core::storage::SettingsDocument, &str),
-    ) {
-        let mut declared = super::Resources::declaring();
-        A::resources(&mut declared);
-        for (provider, _) in declared.into_kept() {
-            self.driver.stop_serving_provider(provider);
-        }
-        host(&mut self.driver, &self.profile.settings(), &self.author);
     }
 
     /// The app's file areas in this profile, which the running app writes

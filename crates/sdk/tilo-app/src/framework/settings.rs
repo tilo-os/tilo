@@ -2,17 +2,14 @@
 //! them: from their context, scoped to the app and the settings document its
 //! host gave it.
 
-use std::any::{Any, TypeId};
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use settings_model::SettingsSchema;
 use tilo_ui_base::LocalState;
 use ui_core::storage::{AppStorage, Settings, SettingsRevision};
 
-use super::resources::{Held, ResourceApi};
-use super::section::{SectionApi, SectionKind};
+use super::resources::ResourceApi;
 
 /// One typed settings value, kept current while the view lives: a write
 /// from this window, another window, the Settings app or another of the
@@ -22,13 +19,6 @@ use super::section::{SectionApi, SectionKind};
 /// Bind controls to [`Self::state`] and write with [`Self::set`]. Settings
 /// are not the document: they are not undone and never seen by
 /// members.
-///
-/// A section that is a resource model (`#[derive(Model)]` and an empty
-/// `#[resource]`) is also a record its views edit by path
-/// ([`ViewCx::record`](super::ViewCx::record)): its field edits and verbs
-/// are published as `settings:<kind>`, each change is checked by the
-/// model's invariants and recorded in the settings document with what made
-/// it and who.
 pub struct Setting<T> {
     settings: Settings<T>,
     value: LocalState<T>,
@@ -88,30 +78,6 @@ impl<T: SettingsSchema + Clone + PartialEq + Send + Sync> Setting<T> {
 
 type Refresh = Box<dyn FnMut()>;
 
-impl<T> super::resources::sealed::Hold<T> for Setting<T>
-where
-    T: tilo_resource::Resource<State = T>
-        + tilo_resource::Fields
-        + SettingsSchema
-        + Clone
-        + PartialEq
-        + Send
-        + Sync,
-{
-    fn held(&self, storage: super::resources::sealed::Storage<'_>) -> Option<Rc<Held<T>>> {
-        storage.0.section_held(&self.settings)
-    }
-
-    fn api(
-        &self,
-        storage: super::resources::sealed::Storage<'_>,
-    ) -> Option<super::resources::sealed::Api> {
-        Some(super::resources::sealed::Api(
-            storage.0.section(&self.settings) as Rc<dyn ResourceApi>,
-        ))
-    }
-}
-
 /// The app's storage and the settings its views follow. Shared by every
 /// scope of one root; the root refreshes it each sync.
 pub(crate) struct ViewStorage {
@@ -122,16 +88,6 @@ pub(crate) struct ViewStorage {
     person: Option<super::person::PersonState>,
     /// This device, in a live window.
     device: Option<String>,
-    /// The settings sections views and surfaces edit as records, by kind.
-    sections: RefCell<HashMap<&'static str, Rc<SectionApi>>>,
-    /// Those a view part edits through its type, by type.
-    held_sections: RefCell<HashMap<TypeId, Rc<dyn Any>>>,
-    /// Those sections, as the API reaches them.
-    section_apis: RefCell<Vec<Rc<dyn ResourceApi>>>,
-    /// The records another provider keeps, by id, with that provider
-    /// ([`Resources::kept_by`](super::Resources::kept_by)): views show them and
-    /// bind to them, the window neither publishes nor runs their actions.
-    kept_by: RefCell<HashMap<String, &'static str>>,
     /// The store of the app's records in the workspace, for the records it
     /// keeps beside its own: not in a view of a past version.
     records: Option<super::chain::WorkspaceResources>,
@@ -246,10 +202,6 @@ impl ViewStorage {
             followed: RefCell::default(),
             person: hosted.person,
             device: hosted.device,
-            sections: RefCell::default(),
-            held_sections: RefCell::default(),
-            section_apis: RefCell::default(),
-            kept_by: RefCell::default(),
             records: hosted.records,
             chains: super::chain::Chains::default(),
             chain_views: RefCell::default(),
@@ -358,8 +310,7 @@ impl ViewStorage {
     pub(crate) fn profile_resource<P: tilo_resource::Resource>(
         &self,
     ) -> Option<super::person::PersonResource<P>> {
-        // It is the person's own, as a settings section is: a surface report lists it as the
-        // person's.
+        // It is the person's own: a surface report lists it as theirs.
         super::controls::opened_section::<P>();
         self.person.as_ref()?.open_profile::<P>()
     }
@@ -398,7 +349,7 @@ impl ViewStorage {
     }
 
     /// The records other than the app's own the views opened — the
-    /// person's records, settings sections — as published resources.
+    /// person's records — as published resources.
     /// What [`Self::resource_resources`] publishes depends on: each record's
     /// id and revision, in publication order.
     pub(crate) fn resources_key(&self) -> Vec<(String, u64)> {
@@ -407,7 +358,6 @@ impl ViewStorage {
             .as_ref()
             .map(super::person::PersonState::apis)
             .unwrap_or_default();
-        apis.extend(self.section_apis.borrow().iter().cloned());
         apis.extend(self.chains.apis());
         apis.extend(self.workspace_apis());
         apis.iter()
@@ -492,10 +442,7 @@ impl ViewStorage {
     /// what an action addressed to it resolves, however many items the chain
     /// holds.
     pub(crate) fn chain_item(&self, id: &str) -> Option<tilo_actions::ResourceSpec> {
-        self.chains
-            .apis()
-            .into_iter()
-            .find_map(|api| Some(self.kept_where(api.id(), api.item(id)?)))
+        self.chains.apis().into_iter().find_map(|api| api.item(id))
     }
 
     /// The chains the app declared that `name` names by their id, kind or
@@ -533,9 +480,6 @@ impl ViewStorage {
     /// what it publishes. `None` for a chain the views did not open, or one another provider
     /// keeps, which is built whole for that provider to name on every action.
     pub(crate) fn chain_published(&self, id: &str) -> Option<ui_core::published::SharedResource> {
-        if self.kept_by.borrow().contains_key(id) {
-            return None;
-        }
         self.chain_api(id).map(|api| api.publish_shared())
     }
 
@@ -573,20 +517,7 @@ impl ViewStorage {
             .apis()
             .into_iter()
             .filter(|api| super::chain_of_resource_id(api.id()).is_some())
-            .map(|api| self.kept_where(api.id(), api.publish_head()))
-    }
-
-    /// `resource`, of the one `owner` names, with its actions carried out by
-    /// the provider keeping `owner` when another one does.
-    fn kept_where(
-        &self,
-        owner: &str,
-        mut resource: tilo_actions::ResourceSpec,
-    ) -> tilo_actions::ResourceSpec {
-        if let Some(provider) = self.kept_provider(owner) {
-            run_by(&mut resource, provider);
-        }
-        resource
+            .map(|api| api.publish_head())
     }
 
     /// A revision that moves whenever a chain the views opened changed.
@@ -616,12 +547,11 @@ impl ViewStorage {
             }
         }
         let mut views = std::collections::HashSet::new();
-        let mut beside = self
+        let beside = self
             .person
             .as_ref()
             .map(super::person::PersonState::resources)
             .unwrap_or_default();
-        beside.extend(self.section_apis.borrow().iter().map(|api| api.publish()));
         for resource in &beside {
             collect(resource, &mut views);
         }
@@ -648,68 +578,26 @@ impl ViewStorage {
         let mut resources = self.own_resources();
         resources.extend(self.chains.apis().iter().map(|api| api.publish()));
         resources.extend(self.workspace_apis().iter().map(|api| api.publish()));
-        let kept_by = self.kept_by.borrow();
-        if !kept_by.is_empty() {
-            for resource in &mut resources {
-                if let Some(provider) = kept_by.get(resource.id.as_str()) {
-                    run_by(resource, provider);
-                }
-            }
-        }
         resources
     }
 
-    /// The person's records and the settings sections the views opened, published: sections
-    /// of two types the settings keep in one place are one resource there.
+    /// The person's records the views opened, published.
     fn own_resources(&self) -> Vec<tilo_actions::ResourceSpec> {
-        let mut resources = self
-            .person
+        self.person
             .as_ref()
             .map(super::person::PersonState::resources)
-            .unwrap_or_default();
-        resources.extend(self.section_apis.borrow().iter().map(|api| api.publish()));
-        let sections = self.sections.borrow();
-        // The same kind whichever order the sections were opened in.
-        super::section::one_per_place(resources, |id| {
-            sections
-                .values()
-                .filter(|api| api.id() == id)
-                .map(|api| api.place_kind())
-                .min()
-        })
+            .unwrap_or_default()
     }
 
     /// [`Self::resource_resources`] as shared trees: a chain's items are the nodes its last
     /// publication carried wherever its parts are unchanged.
     pub(crate) fn resource_resources_shared(&self) -> Vec<ui_core::published::SharedResource> {
-        let kept_by = self.kept_by.borrow();
-        let owned = |resource: tilo_actions::ResourceSpec| {
-            let owner = resource.id.as_str().to_owned();
-            ui_core::published::SharedResource::from_resource(self.kept_where(&owner, resource))
-        };
+        let owned = ui_core::published::SharedResource::from_resource;
         let mut resources: Vec<ui_core::published::SharedResource> =
             self.own_resources().into_iter().map(owned).collect();
-        resources.extend(self.chains.apis().iter().map(|api| {
-            // A chain run by another provider names it on every action, so it is built whole.
-            if kept_by.contains_key(api.id()) {
-                owned(api.publish())
-            } else {
-                api.publish_shared()
-            }
-        }));
+        resources.extend(self.chains.apis().iter().map(|api| api.publish_shared()));
         resources.extend(self.workspace_apis().iter().map(|api| owned(api.publish())));
         resources
-    }
-
-    /// Mark the record `id` as kept by `provider`
-    /// ([`Resources::kept_by`](super::Resources::kept_by)).
-    pub(crate) fn keep_by(&self, id: &str, provider: &'static str) {
-        self.kept_by.borrow_mut().insert(id.to_owned(), provider);
-    }
-
-    /// The provider keeping the record `id`, when another one does.
-    pub(crate) fn kept_provider(&self, id: &str) -> Option<&'static str> {
-        self.kept_by.borrow().get(id).copied()
     }
 
     /// Answer one published action of those records, invoked by someone
@@ -745,7 +633,7 @@ impl ViewStorage {
         })
     }
 
-    /// The person's records and settings sections the window answers for. A record of theirs
+    /// The person's records the window answers for. A record of theirs
     /// kept in their own workspace is answered here too, which sends each of its changes to the
     /// app there.
     fn answering_apis(&self) -> Vec<Rc<dyn ResourceApi>> {
@@ -754,10 +642,7 @@ impl ViewStorage {
             .as_ref()
             .map(super::person::PersonState::apis)
             .unwrap_or_default();
-        apis.extend(self.section_apis.borrow().iter().cloned());
         apis.extend(self.workspace_apis());
-        let kept_by = self.kept_by.borrow();
-        apis.retain(|api| !kept_by.contains_key(api.id()));
         apis
     }
 
@@ -818,52 +703,6 @@ impl ViewStorage {
             .as_ref()
             .map(|workspace| workspace.apis())
             .unwrap_or_default()
-    }
-
-    /// The settings section `T` held as a record, opened on first use: with
-    /// the undo and redo of the person's steps on it, unless the window
-    /// keeps nothing of theirs (a private one).
-    pub(crate) fn section<T>(&self, settings: &Settings<T>) -> Rc<SectionApi>
-    where
-        T: tilo_resource::Resource<State = T> + tilo_resource::Fields + SettingsSchema,
-    {
-        super::controls::opened_section::<T>();
-        if let Some(open) = self.sections.borrow().get(T::KIND) {
-            return Rc::clone(open);
-        }
-        self.open_section(SectionKind::of(settings))
-    }
-
-    /// [`Self::section`] of the section `kind` describes.
-    fn open_section(&self, kind: Rc<SectionKind>) -> Rc<SectionApi> {
-        let name = kind.kind;
-        let api = if let Some(person) = &self.person {
-            person.open_section(kind)
-        } else {
-            let api = Rc::new(SectionApi::new(kind, None, Vec::new()));
-            self.section_apis
-                .borrow_mut()
-                .push(Rc::clone(&api) as Rc<dyn ResourceApi>);
-            api
-        };
-        self.sections.borrow_mut().insert(name, Rc::clone(&api));
-        api
-    }
-
-    /// The settings section `T` as a record a view part edits through its
-    /// type ([`ViewCx::record`](super::ViewCx::record)).
-    pub(crate) fn section_held<T>(&self, settings: &Settings<T>) -> Option<Rc<Held<T>>>
-    where
-        T: tilo_resource::Resource<State = T> + tilo_resource::Fields + SettingsSchema,
-    {
-        if let Some(held) = self.held_sections.borrow().get(&TypeId::of::<T>()) {
-            return Rc::clone(held).downcast::<Held<T>>().ok();
-        }
-        let held = Rc::new(self.section(settings).held::<T>());
-        self.held_sections
-            .borrow_mut()
-            .insert(TypeId::of::<T>(), Rc::clone(&held) as Rc<dyn Any>);
-        Some(held)
     }
 
     /// Run `refresh` with every refresh while `alive` lives.
@@ -968,16 +807,5 @@ impl ViewStorage {
         let mut list = self.followed.borrow_mut();
         current.append(&mut list);
         *list = current;
-    }
-}
-
-/// `resource`'s actions as `provider` runs them, its parts' too.
-fn run_by(resource: &mut tilo_actions::ResourceSpec, provider: &'static str) {
-    resource.actions = std::mem::take(&mut resource.actions)
-        .into_iter()
-        .map(|spec| spec.run_by(provider))
-        .collect();
-    for child in &mut resource.children {
-        run_by(child, provider);
     }
 }

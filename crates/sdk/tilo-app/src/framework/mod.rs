@@ -364,7 +364,6 @@ mod rows;
 mod save_notice;
 mod saves;
 mod scenario;
-mod section;
 mod settings;
 mod share_link;
 mod stage;
@@ -423,14 +422,11 @@ pub use provenance::{Provenance, Source};
 pub use publishing::Publishes;
 pub use query::{Query, ReadFailure};
 pub use reference::Call;
-pub use resources::{Declare, OtherResource, Resources};
+pub use resources::{OtherResource, Resources};
 pub use root::{reserved_action_ids, with_surface};
 pub use rows::{Application, ContentHandoff, LiveRow, apply_row_statuses, apply_statuses};
 pub use saves::Saves;
 pub use scenario::{Fixture, RunMode};
-pub use section::{
-    SETTER_VALUE, SettingsResources, app_preferences, section_address, section_surface,
-};
 pub use settings::Setting;
 pub use share_link::host_link;
 pub use stage::{stage, time_frames};

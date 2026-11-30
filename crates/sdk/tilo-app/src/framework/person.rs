@@ -21,7 +21,6 @@ use tilo_automerge::ApplyIncoming;
 
 use super::live::Live;
 use super::resources::{Held, ResourceApi};
-use super::section::{SectionApi, SectionKind};
 use super::workspace::{Unopened, WorkspaceResource};
 use tilo_resource::{Invoke, Resource};
 use tilo_ui_base::Arrival;
@@ -586,15 +585,11 @@ type OpenKey = (&'static str, String);
 /// The person's records a root's views opened, shared by every scope of the
 /// root: one [`PersonResource`] per resource kind.
 pub(crate) struct PersonState {
-    /// Where the person's records are, seen from this window; none for a host that keeps only
-    /// the settings sections, whose history is the settings document's.
+    /// Where the person's records are, seen from this window.
     records: Option<PersonRecords>,
     app_id: &'static str,
     app_title: &'static str,
     me: tilo_resource::MemberId,
-    /// The ids they went by before this device had an identity, under which
-    /// what they changed is still theirs.
-    earlier: Vec<String>,
     /// The window this host opens them for: woken when another replica's
     /// change to one of the records arrives in the store that holds it,
     /// which nothing else tells it of.
@@ -846,7 +841,7 @@ impl PersonState {
         app_title: &'static str,
         wake: Option<ui_core::wake::WakeHandle>,
     ) -> Self {
-        let mut state = Self::named(Some(records), me, Vec::new(), app_id, app_title, wake);
+        let mut state = Self::named(Some(records), me, app_id, app_title, wake);
         if matches!(state.records, Some(PersonRecords::There(_))) {
             // The window's own client: the root carries its requests and answers.
             state.remote = Some(RemoteActions::current());
@@ -854,24 +849,9 @@ impl PersonState {
         state
     }
 
-    /// The person `me`, whose records this host does not hold: their
-    /// undo and redo of the settings sections are published all the same,
-    /// and read the sections' history in the settings document. `earlier`
-    /// are the ids they went by before this device had an identity, whose
-    /// changes are theirs too.
-    pub(crate) fn without_resources(
-        me: tilo_resource::MemberId,
-        earlier: Vec<String>,
-        app_id: &'static str,
-        app_title: &'static str,
-    ) -> Self {
-        Self::named(None, me, earlier, app_id, app_title, None)
-    }
-
     fn named(
         records: Option<PersonRecords>,
         me: tilo_resource::MemberId,
-        earlier: Vec<String>,
         app_id: &'static str,
         app_title: &'static str,
         wake: Option<ui_core::wake::WakeHandle>,
@@ -881,7 +861,6 @@ impl PersonState {
             app_id,
             app_title,
             me,
-            earlier,
             wake,
             remote: None,
             opened: RefCell::default(),
@@ -1111,40 +1090,6 @@ impl PersonState {
         Some(opened)
     }
 
-    /// The settings section `kind` held as a record, opened on first use and
-    /// published with the undo and redo of each invoker's steps on it.
-    pub(crate) fn open_section(&self, kind: Rc<SectionKind>) -> Rc<SectionApi> {
-        let key = (self.app_id, kind.kind.to_owned());
-        if let Some(api) = self
-            .opened
-            .borrow()
-            .get(&key)
-            .and_then(|open| Rc::clone(open).downcast::<SectionApi>().ok())
-        {
-            return api;
-        }
-        let api = Rc::new(SectionApi::new(
-            kind,
-            Some(self.me.clone()),
-            self.earlier.clone(),
-        ));
-        let stepping = Rc::downgrade(&api);
-        self.publish(
-            key,
-            Rc::clone(&api) as Rc<dyn Any>,
-            Published {
-                id: api.id().to_owned(),
-                label: api.label().to_owned(),
-                run_by: None,
-                api: Rc::clone(&api) as Rc<dyn ResourceApi>,
-                step: Box::new(move |undo, by| {
-                    stepping.upgrade().is_some_and(|api| api.step(undo, by))
-                }),
-            },
-        );
-        api
-    }
-
     /// Note that the record `P` that `owner` keeps could not be opened, for
     /// `reason`: the root publishes it with its declared actions
     /// unavailable for that reason, rather than the record going quietly
@@ -1281,14 +1226,11 @@ impl PersonState {
 }
 
 impl<P: Resource> super::resources::sealed::Hold<P> for PersonResource<P> {
-    fn held(&self, _storage: super::resources::sealed::Storage<'_>) -> Option<Rc<Held<P>>> {
+    fn held(&self) -> Option<Rc<Held<P>>> {
         Some(Rc::clone(&self.held))
     }
 
-    fn api(
-        &self,
-        _storage: super::resources::sealed::Storage<'_>,
-    ) -> Option<super::resources::sealed::Api> {
+    fn api(&self) -> Option<super::resources::sealed::Api> {
         Some(super::resources::sealed::Api(
             Rc::clone(&self.held) as Rc<dyn ResourceApi>
         ))

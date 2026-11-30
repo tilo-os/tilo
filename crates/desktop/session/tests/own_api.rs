@@ -137,8 +137,8 @@ fn a_sections_setter_is_typed_by_the_sections_surface_at_the_sessions_api() {
     let kept = std::str::from_utf8(kept).expect("the compiled surface is UTF-8");
     let surface =
         tilo_api::v1::surface_version(tilo_actions::remote::settings_resources::SURFACE_APP, kept);
-    let appearance = tilo_app::framework::section_address("appearance", None);
-    let power = tilo_app::framework::section_address("power", None);
+    let appearance = settings_sections::section_address("appearance", None);
+    let power = settings_sections::section_address("power", None);
     assert!(
         power.starts_with("devices/"),
         "power is a section of this device: {power}"
@@ -225,7 +225,7 @@ fn a_change_a_confirmed_program_makes_to_the_device_still_asks_the_person() {
     // The program acts in the workspace in front: the one whose questions the shell shows.
     held_workspace(&mut session, &socket);
     let api = crate::common::Api::open(&mut session, root.path());
-    let power = tilo_app::framework::section_address("power", None);
+    let power = settings_sections::section_address("power", None);
     let before = crate::common::wait_for(&mut session, "the device's power section", |session| {
         read_at_the_api(session, &api, &power, "lock_minutes")
     });
@@ -1003,7 +1003,7 @@ fn a_program_is_refused_the_persons_model_keys() {
     });
     served(&mut session, &socket);
     let api = crate::common::Api::in_workspace(&socket, held_workspace(&mut session, &socket));
-    let appearance = tilo_app::framework::section_address("appearance", None);
+    let appearance = settings_sections::section_address("appearance", None);
     crate::common::wait_for(&mut session, "the appearance at the API", |session| {
         read_at_the_api(session, &api, &appearance, "mode")
     });

@@ -1,7 +1,7 @@
-//! A settings section held as a record ([`ResourceEnv::settings`](super::ResourceEnv::settings)):
+//! A settings section held as a record:
 //! published where the settings keep it ([`section_address`]: `settings/appearance` for the
 //! person's, `devices/<device>/settings/power` for the device's) with its verbs and a setter of each field
-//! (`set-<field>`, [`with_setters`]), and no generic edit; each change
+//! (`set-<field>`, `with_setters`), and no generic edit; each change
 //! checked by the section's model and stored in the settings document with
 //! what made it and who.
 //!
@@ -9,8 +9,8 @@
 //! the settings hold it, an action runs on that value and what it changed is
 //! written back as one change, and undo and redo of an invoker's steps take
 //! back their changes in the section's history.
-//! Every section is kept by the one [`SectionApi`]; what it needs of the
-//! section's type is a [`SectionKind`], a handful of functions built once
+//! Every section is kept by the one `SectionApi`; what it needs of the
+//! section's type is a `SectionKind`, a handful of functions built once
 //! per type; nothing else is compiled per section.
 
 use std::any::Any;
@@ -19,11 +19,8 @@ use std::rc::Rc;
 
 use settings_model::SettingsSchema;
 use tilo_actions::{Action, ActionError, ActionInvoker, EncodedAction};
-use tilo_resource::{Doc, Fields, ModelError, Reader, Resource};
-use ui_core::storage::{ChangeOrigin, Settings, SettingsDocument, SettingsRevision};
-
-use super::live::Live;
-use super::resources::{Held, ResourceApi};
+use tilo_resource::{Doc, Fields, ModelError, Resource};
+use ui::storage::{ChangeOrigin, Settings, SettingsDocument, SettingsRevision};
 
 /// One thing a section's record asks of the section's type.
 #[derive(Clone, Copy)]
@@ -149,7 +146,7 @@ pub(crate) struct SectionKind {
     /// The app whose settings the section is, and the document they live in.
     app_id: String,
     document: SettingsDocument,
-    /// The section's fields, each set by its own verb ([`with_setters`]).
+    /// The section's fields, each set by its own verb (`with_setters`).
     shape: Option<tilo_resource::Shape>,
     of_type: Box<dyn SectionType>,
 }
@@ -174,14 +171,8 @@ impl SectionKind {
     /// Where the section is published: where the settings keep it, on the device this process
     /// reads them on.
     pub(crate) fn address(&self) -> String {
-        let app =
-            ui_core::settings_placement::per_app(self.section).then_some(self.app_id.as_str());
+        let app = ui::settings_placement::per_app(self.section).then_some(self.app_id.as_str());
         section_address(self.section, app)
-    }
-
-    /// The section's settings as `T`, the type this kind was made of.
-    fn settings<T: SettingsSchema>(&self) -> Settings<T> {
-        Settings::for_app(&self.app_id).in_document(self.document.clone())
     }
 
     fn revision(&self) -> SettingsRevision {
@@ -253,8 +244,7 @@ impl SectionKind {
                     }),
             )
             .collect();
-        let app =
-            ui_core::settings_placement::per_app(self.section).then_some(self.app_id.as_str());
+        let app = ui::settings_placement::per_app(self.section).then_some(self.app_id.as_str());
         self.document
             .step(self.section, app, undo, &invokers)
             .map_err(|error| error.to_string())
@@ -346,7 +336,7 @@ impl SectionApi {
 
     /// The kind of the place the section is kept in, which publishes every type kept there.
     pub(crate) fn place_kind(&self) -> String {
-        ui_core::settings_placement::kind(self.kind.section)
+        ui::settings_placement::kind(self.kind.section)
     }
 
     fn moved(&self) {
@@ -395,63 +385,13 @@ impl SectionApi {
         }
     }
 
-    /// The section, as a record its views edit through its type: a view part
-    /// over it ([`ViewCx::record`](super::ViewCx::record)).
-    pub(crate) fn held<T>(self: &Rc<Self>) -> Held<T>
-    where
-        T: Resource<State = T> + SettingsSchema + Fields,
-    {
-        let settings = self.kind.settings::<T>();
-        let seen = Cell::new(settings.revision());
-        let live = Live::new(Reader::with_state(settings.get(), None));
-        let applying = Rc::clone(self);
-        let shape = self.kind.shape;
-        Held::new(
-            self.id.clone(),
-            self.kind.label.to_owned(),
-            true,
-            live,
-            move |live: &Live<T>| {
-                let now = settings.revision();
-                if now == seen.get() {
-                    return;
-                }
-                seen.set(now);
-                let stored = settings.get();
-                if tilo_resource::Model::to_json(&stored)
-                    != live.with(tilo_resource::Model::to_json)
-                {
-                    live.replace(stored);
-                }
-            },
-            move |action: &T::Action, invoker: &ActionInvoker| {
-                applying.apply(&tilo_resource::encode::<T>(action)?, invoker)
-            },
-        )
-        .publishing(move |published| with_setters(published, shape))
-    }
-}
-
-impl ResourceApi for SectionApi {
-    fn id(&self) -> &str {
+    pub(crate) fn id(&self) -> &str {
         &self.id
     }
 
-    fn editable(&self) -> bool {
-        true
-    }
-
-    fn revision(&self) -> u64 {
+    pub(crate) fn publish(&self) -> tilo_actions::ResourceSpec {
         self.notice();
-        self.revision.get()
-    }
-
-    fn publish(&self) -> tilo_actions::ResourceSpec {
-        self.notice();
-        let revision = (
-            self.revision.get(),
-            tilo_ui_base::i18n::I18nManager::revision(),
-        );
+        let revision = (self.revision.get(), ui::i18n::I18nManager::revision());
         if let Some((at, published)) = self.published.borrow().as_ref()
             && *at == revision
         {
@@ -467,11 +407,15 @@ impl ResourceApi for SectionApi {
         published
     }
 
-    fn takes(&self, action: &EncodedAction) -> bool {
+    pub(crate) fn takes(&self, action: &EncodedAction) -> bool {
         action.type_id == self.kind.action_type
     }
 
-    fn apply_encoded(&self, action: &EncodedAction, invoker: &ActionInvoker) -> Result<(), String> {
+    pub(crate) fn apply_encoded(
+        &self,
+        action: &EncodedAction,
+        invoker: &ActionInvoker,
+    ) -> Result<(), String> {
         if action.type_id != self.kind.action_type {
             return Err(format!(
                 "{} takes no `{}` action",
@@ -599,7 +543,7 @@ impl SettingsResources {
                 fields
                     .iter()
                     .filter(|field| !field.readonly)
-                    .find(|field| ui_core::setting_verb(field.key) == action)
+                    .find(|field| ui::setting_verb(field.key) == action)
                     .map(|field| (api.kind.section, field.key))
             })
     }
@@ -662,44 +606,6 @@ impl SettingsResources {
     }
 }
 
-impl SettingsResources {
-    /// What answers these sections' actions where the host keeps them in its
-    /// own process, as `person`'s: the controls a window binds to them
-    /// ([`Resources::kept_by`](super::Resources::kept_by)) are invoked here, as a
-    /// session's broker invokes them where it keeps them. The person's own
-    /// settings: nobody else changes them.
-    #[must_use]
-    pub fn served_for(
-        self,
-        person: &tilo_actions::MemberId,
-    ) -> ui_core::app::driver::ServedProvider {
-        let person = person.clone();
-        Box::new(move |invocation| {
-            if invocation.acting.by.member_id() != Some(&person) {
-                return Err(tilo_actions::ApiError::Unavailable {
-                    code: "permission_denied".into(),
-                    reason: "Only the person they belong to changes these settings".into(),
-                });
-            }
-            let arguments = match invocation.argument {
-                tilo_actions::remote::InvokeArgument::Json(arguments) => arguments.clone(),
-                tilo_actions::remote::InvokeArgument::None => serde_json::Map::new(),
-                tilo_actions::remote::InvokeArgument::Text(_) => {
-                    return Err(tilo_actions::ApiError::InvalidArguments(
-                        "a settings change carries typed arguments".into(),
-                    ));
-                }
-            };
-            self.invoke(
-                invocation.address,
-                &arguments,
-                invocation.approval,
-                &ActionInvoker::member(person.clone()),
-            )
-        })
-    }
-}
-
 /// `published`, each section by itself, as the places the settings keep
 /// them: where the settings keep two types' sections in one place (the
 /// continuity of this device and whether it takes displays' input on its
@@ -735,8 +641,7 @@ pub(crate) fn one_per_place(
 /// preferences (`app`).
 #[must_use]
 pub fn section_address(section: &str, app: Option<&str>) -> String {
-    ui_core::settings_placement::address(section, app, &ui_core::settings_device::settings_device())
-        .id
+    ui::settings_placement::address(section, app, &ui::settings_device::settings_device()).id
 }
 
 /// The generic actions a record publishes that would set any of a section's
@@ -787,7 +692,7 @@ fn preference_setter(
     if now.is_null() {
         value = value.nullable();
     }
-    let verb = ui_core::setting_verb(preference);
+    let verb = ui::setting_verb(preference);
     let type_id = format!("{kind}#{verb}");
     tilo_actions::ActionSpec::typed(
         verb,
@@ -806,7 +711,7 @@ fn preference_setter(
 /// it and a view of another language reads it: its fields, each that is set
 /// only whole marked so, and the verbs it declares. It is written field by
 /// field: the setter of each field that is not read only (`set-<field>`,
-/// [`with_setters`]), where a record's generic edits would be, follows from
+/// `with_setters`), where a record's generic edits would be, follows from
 /// its fields ([`tilo_resource::Surface::with_setters`]).
 #[must_use]
 pub fn section_surface<T: Resource + Fields>() -> tilo_resource::Surface {
@@ -849,7 +754,7 @@ pub(crate) fn with_setters(
     without_generic(&mut published);
     if let (Some(edit), Some(tilo_resource::Shape::Record(fields))) = (edit, shape) {
         for field in fields.iter().filter(|field| !field.readonly) {
-            let id = ui_core::setting_verb(field.key);
+            let id = ui::setting_verb(field.key);
             if !published.actions.iter().any(|spec| spec.id == id) {
                 published.actions.push(setter(&edit, field, id));
             }

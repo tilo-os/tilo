@@ -332,14 +332,14 @@ pub trait ResourceApp: 'static {
     }
 
     /// The records the app keeps besides the one it shows: additional
-    /// workspace records and settings sections that are resource models. Each is
+    /// workspace records. Each is
     /// opened with the window and published beside the app's resource, so
     /// the palette and agents change it whether or not a view has shown it,
     /// and `tilolang surface` commits its surface with the app's.
     ///
     /// ```ignore
     /// fn resources(resources: &mut Resources<'_>) {
-    ///     resources.workspace_record::<WatchHistory>("watch-history").settings::<Playback>();
+    ///     resources.workspace_record::<WatchHistory>("watch-history");
     /// }
     /// ```
     fn resources(resources: &mut super::Resources<'_>) {

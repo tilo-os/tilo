@@ -1,6 +1,5 @@
 //! Resources a view edits besides the one its app shows: the person's own
-//! record of a resource ([`PersonResource`](super::PersonResource)) and a typed
-//! settings section ([`Setting`](super::Setting)).
+//! record of a resource ([`PersonResource`](super::PersonResource)).
 //!
 //! Such a record is a resource like the app's own. A view binds its fields by
 //! path and its verbs by reference in a scope of its own
@@ -11,16 +10,14 @@
 //! so the palette, agents and scripts change it through the same API. Only
 //! the person whose record it is changes it (or software acting for them),
 //! whatever their role in the workspace the app shows, and every change is
-//! recorded in the record's own history: a person record's document history,
-//! the settings document's log of who changed which setting.
+//! recorded in the record's own history.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use serde::{Deserialize, Serialize};
-use settings_model::SettingsSchema;
 use tilo_actions::{ActionError, ActionInvoker, EncodedAction, OperationKind};
-use tilo_resource::{Fields, Resource};
+use tilo_resource::Resource;
 
 use super::controls::Actions;
 use super::dispatch::Dispatcher;
@@ -83,9 +80,6 @@ pub struct Held<P: Resource> {
     published: RefCell<Option<(Published, tilo_actions::ResourceSpec)>>,
     /// [`Self::publish_head`] as last built, as `published` is.
     published_head: RefCell<Option<(Published, tilo_actions::ResourceSpec)>>,
-    /// What the record publishes of what its type publishes, where that is
-    /// not all of it ([`Self::publishing`]).
-    publishes: Option<Box<dyn Fn(tilo_actions::ResourceSpec) -> tilo_actions::ResourceSpec>>,
 }
 
 /// The record's revision and loads ([`Live::loads`]), the locale's
@@ -113,19 +107,7 @@ impl<P: Resource> Held<P> {
             read: None,
             published: RefCell::new(None),
             published_head: RefCell::new(None),
-            publishes: None,
         }
-    }
-
-    /// The record publishing `publishes` of what its type publishes: a
-    /// settings section, set field by field by its setters and by no
-    /// generic edit.
-    pub(crate) fn publishing(
-        mut self,
-        publishes: impl Fn(tilo_actions::ResourceSpec) -> tilo_actions::ResourceSpec + 'static,
-    ) -> Self {
-        self.publishes = Some(Box::new(publishes));
-        self
     }
 
     /// The record, whose committed document `document` lends, read as every
@@ -245,11 +227,7 @@ impl<P: Resource> Held<P> {
     /// The publication as its resource type builds it, and as the record
     /// publishes it, before it is routed here.
     fn build(&self) -> tilo_actions::ResourceSpec {
-        let built = self.built();
-        match &self.publishes {
-            Some(publishes) => publishes(built),
-            None => built,
-        }
+        self.built()
     }
 
     /// The publication as its resource type builds it.
@@ -616,8 +594,7 @@ fn read_resource(
 
 /// A record other than the app's own that views and surfaces edit: the
 /// person's own record of `P` ([`PersonResource`](super::PersonResource)), or
-/// a settings section `P` that is a resource model
-/// ([`Setting`](super::Setting)).
+/// a chain's part.
 pub trait OtherResource<P: Resource>: sealed::Hold<P> {}
 
 impl<P: Resource, H: sealed::Hold<P>> OtherResource<P> for H {}
@@ -630,16 +607,13 @@ pub(crate) mod sealed {
     /// How a record is held for the window's views.
     pub trait Hold<P: Resource> {
         /// The record as a view part over it edits it through its type.
-        fn held(&self, storage: Storage<'_>) -> Option<Rc<super::Held<P>>>;
+        fn held(&self) -> Option<Rc<super::Held<P>>>;
         /// The record as the API publishes and changes it.
-        fn api(&self, storage: Storage<'_>) -> Option<Api>;
+        fn api(&self) -> Option<Api>;
     }
 
     /// A held record as the API publishes and changes it.
     pub struct Api(pub(crate) Rc<dyn super::ResourceApi>);
-
-    /// The window's storage, as a record is held in it.
-    pub struct Storage<'a>(pub(crate) &'a super::ViewStorage);
 }
 
 /// The records an app keeps besides the one it shows, declared in
@@ -665,31 +639,8 @@ pub struct Resources<'a> {
     record: Option<ui_core::resource::DocumentId>,
     /// The resource types of the chains declared, while declaring.
     chains: Vec<tilo_resource::ResourceKind>,
-    /// Where a host without a window keeps the settings sections declared,
-    /// with the app they are the settings of ([`super::SettingsResources`]).
-    sections: Option<Sections>,
-    /// The provider keeping the records being declared, inside
-    /// [`Self::kept_by`].
-    provider: Option<&'static str>,
-    /// What [`Self::kept_by`] declared, with the provider keeping it.
-    kept: Vec<(&'static str, Declare)>,
     /// Whether a record of the person's own was declared ([`Self::profile_resource`]).
     profiles: bool,
-}
-
-/// A declaration of records ([`ResourceApp::records`](super::ResourceApp::records)).
-pub type Declare = fn(&mut Resources<'_>);
-
-/// Where a host without a window holds the settings sections declared.
-pub(crate) struct Sections {
-    /// The app whose settings they are.
-    pub(crate) app_id: &'static str,
-    /// The settings document they are stored in.
-    pub(crate) document: ui_core::storage::SettingsDocument,
-    /// The person they are changed by: each invoker's steps on them are
-    /// published to undo and redo beside them.
-    pub(crate) person: Option<Rc<super::person::PersonState>>,
-    pub(crate) apis: Vec<Rc<super::section::SectionApi>>,
 }
 
 impl<'a> Resources<'a> {
@@ -700,9 +651,6 @@ impl<'a> Resources<'a> {
             dispatch: None,
             record: None,
             chains: Vec::new(),
-            sections: None,
-            provider: None,
-            kept: Vec::new(),
             profiles: false,
         }
     }
@@ -717,34 +665,8 @@ impl<'a> Resources<'a> {
             dispatch: None,
             record: None,
             chains: Vec::new(),
-            sections: None,
-            provider: None,
-            kept: Vec::new(),
             profiles: false,
         }
-    }
-
-    /// The settings sections an app declares, held where `sections` says;
-    /// nothing else it declares is opened.
-    pub(crate) const fn sections(sections: Sections) -> Self {
-        Self {
-            storage: None,
-            base: None,
-            dispatch: None,
-            record: None,
-            chains: Vec::new(),
-            sections: Some(sections),
-            provider: None,
-            kept: Vec::new(),
-            profiles: false,
-        }
-    }
-
-    /// The settings sections held, after [`Self::sections`].
-    pub(crate) fn into_sections(self) -> Vec<Rc<super::section::SectionApi>> {
-        self.sections
-            .map(|sections| sections.apis)
-            .unwrap_or_default()
     }
 
     /// The resource types of the chains declared.
@@ -756,28 +678,6 @@ impl<'a> Resources<'a> {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) const fn declares_profile(&self) -> bool {
         self.profiles
-    }
-
-    /// What was declared kept by another provider ([`Self::kept_by`]),
-    /// with the provider keeping each: what a host in place of those
-    /// providers (the native test hosts do) serves.
-    #[must_use]
-    pub fn into_kept(self) -> Vec<(&'static str, Declare)> {
-        self.kept
-    }
-
-    /// The records `declare` declares, kept by the host as `provider`
-    /// (the session keeps the person's settings sections): the window holds
-    /// and shows them and its views bind their controls to them as usual,
-    /// but each change is `provider`'s action, invoked there through the
-    /// workspace's broker and admitted, run and recorded there as any
-    /// caller's. The window publishes none of them; `provider` does.
-    pub fn kept_by(&mut self, provider: &'static str, declare: Declare) -> &mut Self {
-        self.kept.push((provider, declare));
-        let outer = self.provider.replace(provider);
-        declare(self);
-        self.provider = outer;
-        self
     }
 
     pub(crate) fn with_base<R: Resource>(mut self, live: Live<R>, dispatch: Dispatcher<R>) -> Self {
@@ -898,44 +798,11 @@ impl<'a> Resources<'a> {
         }
         self
     }
-
-    /// The settings section `T`, a resource model ([`ResourceEnv::settings`](super::ResourceEnv::settings)).
-    pub fn settings<T>(&mut self) -> &mut Self
-    where
-        T: Resource<State = T> + Fields + SettingsSchema,
-    {
-        // A setting that means nothing on this device is not published.
-        if !T::available_on(settings_model::DeviceClass::current()) {
-            return self;
-        }
-        if let Some(sections) = &mut self.sections {
-            let settings = ui_core::storage::Settings::<T>::for_app(sections.app_id)
-                .in_document(sections.document.clone());
-            let kind = super::section::SectionKind::of(&settings);
-            sections.apis.push(match &sections.person {
-                Some(person) => person.open_section(kind),
-                None => Rc::new(super::section::SectionApi::new(kind, None, Vec::new())),
-            });
-        }
-        let Some(storage) = self.storage else {
-            return self;
-        };
-        if self.provider.is_some() {
-            super::controls::kept_section(T::KIND);
-        }
-        let settings = storage.storage().settings::<T>();
-        let api = storage.section(&settings);
-        if let Some(provider) = self.provider {
-            storage.keep_by(api.id(), provider);
-        }
-        self
-    }
 }
 
 impl<R: Resource, T: 'static> ViewCx<R, T> {
     /// A part of the view over another record than the app's own — the
-    /// person's profile record ([`ResourceEnv::profile_resource`](super::ResourceEnv::profile_resource)), a settings section
-    /// ([`ResourceEnv::settings`](super::ResourceEnv::settings)) — built like a view of that record: its
+    /// person's profile record ([`ResourceEnv::profile_resource`](super::ResourceEnv::profile_resource)), a chain's part — built like a view of that record: its
     /// controls bind the record's paths
     /// (`cx.checkbox("high-contrast", Appearance::paths().high_contrast)`)
     /// and verbs, its edits go to that record as the person, recorded in its
@@ -946,7 +813,7 @@ impl<R: Resource, T: 'static> ViewCx<R, T> {
         record: &impl OtherResource<P>,
         part: impl FnOnce(&mut ViewCx<P>) -> Element,
     ) -> Option<Element> {
-        let held = record.held(sealed::Storage(&self.storage))?;
+        let held = record.held()?;
         let dispatch = record_dispatch(&self.dispatch, &held);
         let actions = resource_actions(
             self.dispatch.app_id(),
@@ -1000,11 +867,8 @@ fn resource_actions<P: Resource>(
     alive: std::rc::Weak<()>,
     api: Rc<dyn ResourceApi>,
 ) -> Actions<P> {
-    let actions = Actions::new(app, Rc::new(api.publish_head())).routed_to(
-        api.id(),
-        api.editable(),
-        storage.kept_provider(api.id()),
-    );
+    let actions =
+        Actions::new(app, Rc::new(api.publish_head())).routed_to(api.id(), api.editable());
     follow_publication(storage, alive, api, actions.table());
     actions
 }
@@ -1028,13 +892,13 @@ fn follow_publication(
 impl<R: Resource, T: 'static> ViewCx<R, T> {
     /// The published actions of another record than the app's own, for
     /// controls a view builds outside a part over that record
-    /// ([`Self::record`]): a hand widget bound to a settings section's field
-    /// edits. `None` where the record cannot be held.
+    /// ([`Self::record`]): a hand widget bound to the record's field edits.
+    /// `None` where the record cannot be held.
     pub fn resource_actions<P: Resource>(
         &self,
         record: &impl OtherResource<P>,
     ) -> Option<Actions<P>> {
-        let api = record.api(sealed::Storage(&self.storage))?.0;
+        let api = record.api()?.0;
         Some(resource_actions(
             self.dispatch.app_id(),
             &self.storage,
@@ -1046,7 +910,7 @@ impl<R: Resource, T: 'static> ViewCx<R, T> {
 
 impl<R: Resource> SurfaceCx<R> {
     /// The published actions of another record than the app's own — the
-    /// person's own record, a settings section: a hand surface binds its
+    /// person's own record, a chain's part: a hand surface binds its
     /// controls to the record's verbs and field edits with them, as to its
     /// own, submits through [`Actions`]' bindings, and offers them on its
     /// live rows ([`Actions::operation`]). `None` where the record cannot be
@@ -1055,7 +919,7 @@ impl<R: Resource> SurfaceCx<R> {
         &self,
         record: &impl OtherResource<P>,
     ) -> Option<Actions<P>> {
-        let api = record.api(sealed::Storage(&self.storage))?.0;
+        let api = record.api()?.0;
         Some(resource_actions(
             self.dispatch.app_id(),
             &self.storage,

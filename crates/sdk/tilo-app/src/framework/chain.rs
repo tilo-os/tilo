@@ -2367,17 +2367,11 @@ pub struct PartRecord<P: Chained> {
 }
 
 impl<P: Chained> super::resources::sealed::Hold<P> for PartRecord<P> {
-    fn held(
-        &self,
-        _storage: super::resources::sealed::Storage<'_>,
-    ) -> Option<Rc<super::resources::Held<P>>> {
+    fn held(&self) -> Option<Rc<super::resources::Held<P>>> {
         Some(Rc::clone(&self.held))
     }
 
-    fn api(
-        &self,
-        _storage: super::resources::sealed::Storage<'_>,
-    ) -> Option<super::resources::sealed::Api> {
+    fn api(&self) -> Option<super::resources::sealed::Api> {
         Some(super::resources::sealed::Api(
             Rc::clone(&self.chain) as Rc<dyn ResourceApi>
         ))
@@ -2389,18 +2383,12 @@ impl<P: Chained> super::resources::sealed::Hold<P> for PartRecord<P> {
 /// every held part's items, carried out on the part each names, whether or
 /// not a part is held yet (a first issue made in an empty tracker).
 impl<P: Chained> super::resources::sealed::Hold<P> for Chain<P> {
-    fn held(
-        &self,
-        storage: super::resources::sealed::Storage<'_>,
-    ) -> Option<Rc<super::resources::Held<P>>> {
+    fn held(&self) -> Option<Rc<super::resources::Held<P>>> {
         let head = self.head()?;
-        self.part_record(head)?.held(storage)
+        self.part_record(head)?.held()
     }
 
-    fn api(
-        &self,
-        _storage: super::resources::sealed::Storage<'_>,
-    ) -> Option<super::resources::sealed::Api> {
+    fn api(&self) -> Option<super::resources::sealed::Api> {
         Some(super::resources::sealed::Api(
             Rc::clone(&self.state) as Rc<dyn ResourceApi>
         ))
