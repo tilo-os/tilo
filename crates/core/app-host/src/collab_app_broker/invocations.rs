@@ -42,6 +42,20 @@ impl AppBrokerState {
         }
     }
 
+    /// Note that the calls `run` makes are the steps of invocation `id`, all but those of the
+    /// resource `leaves_out`: what an agent's turn says of its tools' calls, so its record lists
+    /// them ([`steps_of`]). A caller in no run of its own names no steps.
+    pub(crate) fn note_steps_under(
+        &self,
+        id: &tilo_actions::InvocationId,
+        run: &Caller,
+        leaves_out: &str,
+    ) {
+        if let (Some(records), Some(execution)) = (self.invocations.get(), run.execution_id()) {
+            records.note_steps_under(id, execution, leaves_out);
+        }
+    }
+
     /// Read records outside their app through `reads`, the device's one record reader: what the
     /// apps and agents this broker admits read with from now on.
     pub fn serve_records(&self, reads: Arc<dyn tilo_actions::remote::ResourceReads>) {
@@ -124,10 +138,10 @@ impl AppBrokerState {
             .ok_or_else(|| ActionCallError::Unavailable {
                 reason: "this workspace's dispatch keeps no record of its invocations".into(),
             })?;
-        let mut items: Vec<Invocation> = records
-            .listed(workspace)
+        let listed = records.listed(workspace);
+        let mut items: Vec<Invocation> = listed
             .iter()
-            .filter_map(|recorded| self.invocation_of(caller, workspace, recorded))
+            .filter_map(|recorded| self.invocation_of(caller, workspace, recorded, &listed))
             .collect();
         items.sort_by_key(|invocation| std::cmp::Reverse(key(invocation)));
         let items = of_invocation(items, query.invocation.as_deref());
@@ -184,6 +198,7 @@ impl AppBrokerState {
         caller: &Caller,
         workspace: &str,
         recorded: &Recorded,
+        listed: &[Recorded],
     ) -> Option<Invocation> {
         let target = &recorded.request.target;
         let addressed = tilo_actions::remote::names_app(&target.provider)
@@ -192,7 +207,7 @@ impl AppBrokerState {
             return None;
         }
         let action = described_action(self.services.providers.as_ref(), recorded);
-        let mut invocation = described(recorded, action);
+        let mut invocation = described(recorded, action, listed);
         invocation.executing_device = recorded
             .executing_device
             .map(|device| executing_device(self.membership.as_deref(), workspace, device));
@@ -306,8 +321,32 @@ fn described_action(
     format!("{}#{action}", target.address.resource)
 }
 
-/// One recorded invocation as the listing states it.
-fn described(recorded: &Recorded, action: String) -> Invocation {
+/// The calls `recorded` made as its steps, oldest first, of the records `listed` beside it: those
+/// made under the execution it noted ([`Recorded::steps_under`]), all but the calls of the
+/// resource it left out (an agent's writes of its own reply into its conversation). None for an
+/// invocation that noted none.
+fn steps_of(recorded: &Recorded, listed: &[Recorded]) -> Vec<String> {
+    let Some((execution, leaves_out)) = &recorded.steps_under else {
+        return Vec::new();
+    };
+    let mut steps: Vec<&Recorded> = listed
+        .iter()
+        .filter(|step| {
+            step.request.invocation != recorded.request.invocation
+                && step.caller.execution_id() == Some(*execution)
+                && step.request.target.address.resource != *leaves_out
+        })
+        .collect();
+    steps.sort_by_key(|step| step.started_ms);
+    steps
+        .into_iter()
+        .map(|step| step.request.invocation.0.to_string())
+        .collect()
+}
+
+/// One recorded invocation as the listing states it: its own call, then the steps it made
+/// ([`steps_of`]) among the records `listed` beside it.
+fn described(recorded: &Recorded, action: String, listed: &[Recorded]) -> Invocation {
     let request = &recorded.request;
     // What it answered when it ended well: its value, and what it made or revealed.
     let succeeded = recorded
@@ -319,7 +358,9 @@ fn described(recorded: &Recorded, action: String) -> Invocation {
         });
     Invocation {
         id: Some(recorded.request.invocation.0.to_string()),
-        calls: vec![recorded.request.invocation.0.to_string()],
+        calls: std::iter::once(recorded.request.invocation.0.to_string())
+            .chain(steps_of(recorded, listed))
+            .collect(),
         origin: recorded.origin.clone(),
         retries: recorded.retries.map(|original| original.0.to_string()),
         spend: recorded.spend.clone(),
@@ -446,18 +487,20 @@ fn of_member(invocations: Vec<Invocation>, by: Option<&str>) -> Vec<Invocation> 
     }
 }
 
-/// The invocation `named` names, when the query names one: the one a call of that id is, or the
-/// one its id is; every invocation when it names none.
+/// The invocation `named` names, when the query names one: the one its id is, else the one a
+/// call of that id is; every invocation when it names none. A step an invocation lists among its
+/// calls ([`steps_of`]) reads as itself, never as the invocation it is a step of.
 fn of_invocation(invocations: Vec<Invocation>, named: Option<&str>) -> Vec<Invocation> {
     let Some(named) = named else {
         return invocations;
     };
-    invocations
+    let (itself, calling): (Vec<_>, Vec<_>) = invocations
         .into_iter()
         .filter(|invocation| {
             invocation.id.as_deref() == Some(named) || invocation.calls.iter().any(|id| id == named)
         })
-        .collect()
+        .partition(|invocation| invocation.id.as_deref() == Some(named));
+    if itself.is_empty() { calling } else { itself }
 }
 
 /// The invocations in `only`, when it names a status; every invocation when it does not.
@@ -643,5 +686,95 @@ impl tilo_workspace_service::workspaces::app_invocations::AppInvocations for App
         device: [u8; 32],
     ) -> Option<tilo_peer_state::actions::RemoteDevice> {
         self.hosted_workspaces()?.reach(workspace, device)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, reason = "a fixture failing is its test failing")]
+
+    use super::*;
+    use crate::test_support::{Workspace, WorkspaceId, WorkspaceTree};
+    use tilo_actions::ActionAddress;
+    use tilo_actions::remote::RemoteActionTarget;
+
+    /// A call of `action` on `resource` of `provider`, as `caller` asks it, kept in `records`.
+    fn asked(
+        records: &Invocations,
+        caller: &Caller,
+        workspace: &str,
+        (provider, resource, action): (&str, &str, &str),
+    ) -> tilo_actions::InvocationId {
+        let request = InvokeRequest::plain(
+            RemoteActionTarget {
+                provider: provider.to_owned(),
+                address: ActionAddress::new(resource, action),
+            },
+            serde_json::Map::new(),
+        );
+        records.record_waiting(
+            caller,
+            &request,
+            Some(workspace),
+            tilo_action_services::workspace_invocations::WaitingReason::NoAllowedDevice,
+        );
+        request.invocation
+    }
+
+    /// An agent's turn lists, as its steps, the calls made under the run it noted, read through
+    /// the broker's listing as its person's window reads it: not the writes of its own reply into
+    /// the conversation it answers, and not a call of another run. A step read by its own id reads
+    /// as itself, never as the turn it is a step of.
+    #[test]
+    fn a_turn_lists_the_calls_its_run_made_as_its_steps() {
+        let mut workspace = Workspace::new(WorkspaceId::from_u128(41), "Home");
+        workspace.policy.set_owner("owner");
+        let id = workspace.id().to_string();
+        let mut tree = WorkspaceTree::default();
+        tree.workspaces.push(workspace);
+        let membership = tree.shared();
+        let state =
+            AppBrokerState::test_state_only(Some(membership.authority()), membership.services());
+        let records = Arc::new(Invocations::default());
+        state.serve_invocations(Arc::clone(&records));
+
+        let person = Caller::local_person("owner").in_workspace(id.clone());
+        let conversation = "tl:so.tilo.chat:conversations";
+        let turn = asked(&records, &person, &id, ("agents", "agent:scout", "answer"));
+        let run = Caller::local_agent("scout", "owner")
+            .in_workspace(id.clone())
+            .in_new_execution();
+        let step = asked(&records, &run, &id, ("so.tilo.tasks", "tasks", "new_task"));
+        let reply = asked(&records, &run, &id, ("so.tilo.chat", conversation, "send"));
+        let other = Caller::local_agent("scout", "owner")
+            .in_workspace(id.clone())
+            .in_new_execution();
+        let elsewhere = asked(
+            &records,
+            &other,
+            &id,
+            ("so.tilo.tasks", "tasks", "new_task"),
+        );
+        records.note_steps_under(&turn, run.execution_id().unwrap(), conversation);
+
+        let read = |named: tilo_actions::InvocationId| {
+            let query = InvocationsQuery {
+                limit: MOST,
+                invocation: Some(named.0.to_string()),
+                ..InvocationsQuery::default()
+            };
+            let page = state.invocations_of(&id, &person, &query, None).unwrap();
+            page.items.into_iter().next().unwrap()
+        };
+        assert_eq!(
+            read(turn).calls,
+            vec![turn.0.to_string(), step.0.to_string()],
+            "the turn's steps are its run's calls, not its reply {reply:?} nor {elsewhere:?}"
+        );
+        assert_eq!(
+            read(step).id,
+            Some(step.0.to_string()),
+            "a step reads as itself"
+        );
     }
 }

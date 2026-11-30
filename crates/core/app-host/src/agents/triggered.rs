@@ -446,6 +446,7 @@ impl Answers {
         let reads = broker
             .as_ref()
             .map(|broker| Arc::clone(broker) as Arc<dyn MayRead>);
+        let noter = broker.clone();
         let (done, outcome) = pending();
         let going = Arc::clone(&self.going);
         // A turn of the person's own tells whoever follows its invocation how far it got; a
@@ -467,18 +468,25 @@ impl Answers {
                 done.complete(Err(Box::new(not_started(why, false))));
                 return;
             }
-            let answering = match progress {
-                Some(progress) => engine.answer_reporting(
-                    workspace,
-                    agent,
-                    place,
-                    event,
-                    saver,
-                    (invocation, stop),
-                    progress,
-                ),
-                None => engine.answer(workspace, agent, place, event, saver, (invocation, stop)),
-            };
+            let mut reports = tilo_workspace_service::work::TurnReports::default();
+            if let Some(progress) = progress {
+                reports.progress = progress;
+            }
+            // The calls the turn's run makes are its invocation's steps, listed under it.
+            if let Some(noter) = noter {
+                reports.steps = Arc::new(move |run, leaves_out| {
+                    noter.note_steps_under(&invocation, run, leaves_out);
+                });
+            }
+            let answering = engine.answer_reporting(
+                workspace,
+                agent,
+                place,
+                event,
+                saver,
+                (invocation, stop),
+                reports,
+            );
             answering.then(move |started| {
                 going.lock_recover().remove(&invocation);
                 done.complete(match started {

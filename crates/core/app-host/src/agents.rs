@@ -690,8 +690,8 @@ struct Answer {
     /// The `#answer` invocation, and the stop its cancel sets.
     invocation: (InvocationId, Arc<AtomicBool>),
     started: tilo_actions::remote::Completer<Result<tilo_workspace_service::work::Started, String>>,
-    /// How far the turn gets, told to whoever follows its invocation.
-    progress: ReportsProgress,
+    /// What the turn tells its invocation as it goes: how far it got, and its steps.
+    reports: tilo_workspace_service::work::TurnReports,
 }
 
 impl tilo_workspace_service::work::AgentEngine for EngineKeys {
@@ -759,7 +759,7 @@ impl tilo_workspace_service::work::AgentEngine for EngineKeys {
             event,
             saver,
             invocation,
-            Arc::new(|_, _, _| {}),
+            tilo_workspace_service::work::TurnReports::default(),
         )
     }
 
@@ -771,7 +771,7 @@ impl tilo_workspace_service::work::AgentEngine for EngineKeys {
         event: tilo_automation::dispatch::DocumentEvent,
         saver: String,
         invocation: (InvocationId, Arc<AtomicBool>),
-        progress: ReportsProgress,
+        reports: tilo_workspace_service::work::TurnReports,
     ) -> Pending<Result<tilo_workspace_service::work::Started, String>> {
         tracing::debug!(%workspace, %agent, "an agent's turn is taken");
         let (started, answer) = pending();
@@ -783,7 +783,7 @@ impl tilo_workspace_service::work::AgentEngine for EngineKeys {
             saver,
             invocation,
             started,
-            progress,
+            reports,
         };
         if let Err(refused) = self.answers.send(asked) {
             refused
@@ -1058,12 +1058,12 @@ impl ServerAgents {
             tokio::select! {
                 _ = again.tick() => Box::pin(self.read_answering(&mut known)).await,
                 answer = asked.recv() => {
-                    let Some(Answer { workspace, agent, place, event, saver, invocation, started, progress }) = answer else {
+                    let Some(Answer { workspace, agent, place, event, saver, invocation, started, reports }) = answer else {
                         return;
                     };
                     let agents = self.clone();
                     tokio::spawn(async move {
-                        let taken = Box::pin(agents.triggered_reporting(&workspace, &agent, place, event, saver, invocation, progress)).await;
+                        let taken = Box::pin(agents.triggered_reporting(&workspace, &agent, place, event, saver, invocation, reports)).await;
                         started.complete(taken);
                     });
                 }
@@ -1221,13 +1221,13 @@ impl ServerAgents {
             event,
             saver,
             (invocation, stop),
-            Arc::new(|_, _, _| {}),
+            tilo_workspace_service::work::TurnReports::default(),
         )
         .await
     }
 
-    /// [`Self::triggered`], telling whoever follows the turn's invocation how far it got: the
-    /// phase it is in and the calls of its answer it has carried out.
+    /// [`Self::triggered`], telling the turn's invocation what it does as it goes (`reports`):
+    /// how far it got, for whoever follows it, and which calls are its steps.
     pub async fn triggered_reporting(
         &self,
         workspace: &str,
@@ -1236,7 +1236,7 @@ impl ServerAgents {
         event: tilo_automation::dispatch::DocumentEvent,
         saver: String,
         (invocation, stop): (InvocationId, Arc<AtomicBool>),
-        progress: ReportsProgress,
+        reports: tilo_workspace_service::work::TurnReports,
     ) -> Result<tilo_workspace_service::work::Started, String> {
         let record = collab_types::workspace_document_id(tilo_workspace_agent::KIND);
         let roster = self
@@ -1327,7 +1327,10 @@ impl ServerAgents {
                 }
             }
         };
-        let progress = TurnProgress { report: progress };
+        let progress = TurnProgress {
+            report: reports.progress,
+            steps: reports.steps,
+        };
         tracing::debug!(%workspace, agent = %turn.agent.id.0, "the agent's turn answers");
         let (ended, used, failed) =
             Box::pin(self.answer_going(workspace, &turn, &going, claim, &progress)).await;
@@ -1491,6 +1494,7 @@ impl ServerAgents {
         // [`going::Going`] holds.
         let mut reply = scope.reply(&turn);
         reply.claim = Some((claim, going.stop_flag()));
+        progress.steps_of(&reply);
         let _run = TurnRun(reply.caller.execution_lease());
         Box::pin(self.answer_by_model(workspace, (scope, turn, reply), going, progress)).await
     }
@@ -2769,9 +2773,19 @@ struct Beside<'a> {
 /// Task Center and Chat read it and a live activity shows it.
 struct TurnProgress {
     report: ReportsProgress,
+    /// Notes the calls the turn's run makes as its steps, all but those of the resource named.
+    steps: tilo_workspace_service::work::NotesSteps,
 }
 
 impl TurnProgress {
+    /// The calls `reply`'s caller makes are the turn's steps, all but its writes of the reply
+    /// into the conversation it answers: what its invocation lists, so the reply shows each.
+    fn steps_of(&self, reply: &Reply) {
+        if let Some(place) = reply.ask.message() {
+            (self.steps)(&reply.caller, &triggered::published(CHAT, &place.record));
+        }
+    }
+
     fn began(&self) {
         (self.report)("working", Some(0), None);
     }

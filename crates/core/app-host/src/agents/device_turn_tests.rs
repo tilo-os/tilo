@@ -239,6 +239,8 @@ impl PlanTurns for Breaking {
 }
 
 type Report = (String, Option<u64>, Option<u64>);
+/// The run whose calls a turn named as its steps, and the resource it left out of them.
+type Noted = (Option<uuid::Uuid>, String);
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_turn_of_a_persons_own_agent_is_answered_on_their_device() {
     let scratch = tempfile::tempdir().unwrap();
@@ -265,6 +267,7 @@ async fn a_turn_of_a_persons_own_agent_is_answered_on_their_device() {
     .scripted(model);
     let invocation = tilo_actions::InvocationId::new();
     let reported: Arc<Mutex<Vec<Report>>> = Arc::default();
+    let noted: Arc<Mutex<Vec<Noted>>> = Arc::default();
     let progress = {
         let reported = Arc::clone(&reported);
         Arc::new(move |phase: &str, done: Option<u64>, total: Option<u64>| {
@@ -284,7 +287,20 @@ async fn a_turn_of_a_persons_own_agent_is_answered_on_their_device() {
             wrote,
             person.clone(),
             (invocation, Arc::default()),
-            progress,
+            tilo_workspace_service::work::TurnReports {
+                progress,
+                steps: {
+                    let noted = Arc::clone(&noted);
+                    Arc::new(
+                        move |run: &tilo_actions::remote::Caller, leaves_out: &str| {
+                            noted
+                                .lock()
+                                .unwrap()
+                                .push((run.execution_id(), leaves_out.to_owned()));
+                        },
+                    )
+                },
+            },
         ),
     )
     .await
@@ -303,6 +319,13 @@ async fn a_turn_of_a_persons_own_agent_is_answered_on_their_device() {
                 .any(|(phase, done, total)| phase == "working"
                     && done.is_some_and(|done| done > 0)
                     && total.is_some_and(|total| total > 0))
+    );
+
+    // Its run's calls are its steps, all but its reply into the conversation it answers.
+    let noted = noted.lock().unwrap().clone();
+    assert!(
+        matches!(noted.as_slice(), [(Some(_), leaves_out)] if leaves_out.starts_with("tl:so.tilo.chat:")),
+        "the turn names its run's calls as its steps: {noted:?}"
     );
 
     // The model was told the person's day and what was asked, on this device.

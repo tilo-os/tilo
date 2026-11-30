@@ -100,6 +100,10 @@ pub struct Recorded {
     pub retries: Option<InvocationId>,
     /// What a model call it made cost, as the model endpoint wrote it.
     pub spend: Option<Spend>,
+    /// Whose calls are its steps, for one that works through calls of its own (an agent's
+    /// turn): the execution they are made under, and the resource whose calls are not steps
+    /// of it (the conversation its reply is written into) ([`Invocations::note_steps_under`]).
+    pub steps_under: Option<(uuid::Uuid, String)>,
     /// What it changed was taken back, through its record's own history.
     pub undone: bool,
     /// Its answer is a secret ([`tilo_actions::SECRET_ANSWER_TAG`]): the record keeps neither what it
@@ -527,6 +531,7 @@ impl Invocations {
             origin: origin_of(caller, request),
             retries,
             spend: None,
+            steps_under: None,
             undone: false,
             secret,
             waiting_reason: None,
@@ -704,6 +709,15 @@ impl Invocations {
     pub fn note_spend(&self, id: &InvocationId, spend: Spend) {
         if let Some(recorded) = self.kept().by_id.get_mut(id) {
             recorded.spend = Some(spend);
+        }
+    }
+
+    /// Note that the calls made under `execution` are the steps of `id`, all but those of the
+    /// resource `leaves_out`: what an agent's turn says of the calls its tools make, so its
+    /// record lists them, and not the writes of its own reply.
+    pub fn note_steps_under(&self, id: &InvocationId, execution: uuid::Uuid, leaves_out: &str) {
+        if let Some(recorded) = self.kept().by_id.get_mut(id) {
+            recorded.steps_under = Some((execution, leaves_out.to_owned()));
         }
     }
 

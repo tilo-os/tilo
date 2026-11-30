@@ -1297,10 +1297,8 @@ pub trait AgentEngine: Send + Sync {
         ))
     }
 
-    /// [`Self::answer`] for a turn of the person's own, whose progress is told to whoever
-    /// follows its invocation (`progress`): the phase it is in and the calls of its answer it
-    /// has carried out. A cause asking for them (a reminder, an event, software acting for
-    /// them) reports none and answers as [`Self::answer`] does.
+    /// [`Self::answer`], telling the invocation what the turn does as it goes (`reports`): how
+    /// far it got, for whoever follows it, and which calls are its steps.
     #[cfg(feature = "agents")]
     fn answer_reporting(
         &self,
@@ -1313,10 +1311,38 @@ pub trait AgentEngine: Send + Sync {
             tilo_actions::InvocationId,
             Arc<std::sync::atomic::AtomicBool>,
         ),
-        progress: tilo_actions::remote::ReportsProgress,
+        reports: TurnReports,
     ) -> Pending<Result<Started, String>> {
-        let _ = progress;
+        let _ = reports;
         self.answer(workspace, agent, place, event, saver, invocation)
+    }
+}
+
+/// What a turn tells the invocation that started it as it goes.
+#[cfg(feature = "agents")]
+#[derive(Clone)]
+pub struct TurnReports {
+    /// How far it got, for whoever follows it: a turn of the person's own says the phase it is
+    /// in and the calls of its answer it has carried out; a cause asking for them (a reminder,
+    /// an event, software acting for them) says nothing.
+    pub progress: tilo_actions::remote::ReportsProgress,
+    /// Which calls are its steps: those made as the caller its tools call as, all but the calls
+    /// of the resource named (its writes of its own reply into the conversation it answers).
+    pub steps: NotesSteps,
+}
+
+/// Notes that the calls made as a turn's run (the caller its tools call as) are its steps, all
+/// but those of the resource named ([`TurnReports::steps`]).
+#[cfg(feature = "agents")]
+pub type NotesSteps = Arc<dyn Fn(&tilo_actions::remote::Caller, &str) + Send + Sync>;
+
+#[cfg(feature = "agents")]
+impl Default for TurnReports {
+    fn default() -> Self {
+        Self {
+            progress: Arc::new(|_, _, _| {}),
+            steps: Arc::new(|_, _| {}),
+        }
     }
 }
 
