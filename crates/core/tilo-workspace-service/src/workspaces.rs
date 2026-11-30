@@ -1916,10 +1916,22 @@ impl Workspaces {
             Appetite::StoreAll,
         )
         .map_err(|error| error.to_string())?;
-        // What a host from before the device store kept in its own store of
-        // changes moves into this one, once, before any workspace is served.
-        if let Some(state_root) = dir.parent() {
-            crate::history_move::move_into_store(state_root, &store)?;
+        // A host from before the device store kept its changes in a store of its own, which
+        // this build does not read: it is refused, saying where, rather than started without it.
+        if let Some(earlier) = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .find(|entry| {
+                let path = entry.path();
+                path.join("retained").is_dir() && !path.join("moved-into-store").exists()
+            })
+        {
+            return Err(format!(
+                "{}: a workspace's history in the layout before the device store, which this \
+                 build does not read",
+                earlier.path().display()
+            ));
         }
         let store = Arc::new(store);
         // The host's links admit the device at their other end before they

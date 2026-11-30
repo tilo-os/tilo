@@ -66,8 +66,6 @@ pub mod files;
 #[doc(hidden)]
 pub mod handshake;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod history_move;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod i18n;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod live;
