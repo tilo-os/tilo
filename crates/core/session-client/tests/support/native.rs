@@ -207,6 +207,12 @@ impl NativeDevice {
             .unwrap_or_else(|| panic!("the link ended while waiting for {what}"));
         match heard.message {
             NeighbourMsg::MlsGovernance { frame, .. } => {
+                // Only the workspace's own group is this device's: a reader set's group, or a
+                // document's, travels on the same link and names itself in its frames, and a
+                // client routes those to the group they are for.
+                if frame.workspace != self.workspace {
+                    return;
+                }
                 match self.peer.follow(*frame, &vault()).unwrap() {
                     PeerEvent::Desynchronised
                     | PeerEvent::AdmittedWithAnotherKey
