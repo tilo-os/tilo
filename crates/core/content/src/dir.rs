@@ -526,6 +526,7 @@ impl DirBackend {
     /// while the disk is written: every read of the store waits on them. Call only under the
     /// root write lock, which keeps any other write out meanwhile.
     fn append_packed(&self, items: &[(&str, &[u8])], now: u64) -> Result<(), ContentError> {
+        let _appends = tracing::trace_span!("packs.append", items = items.len()).entered();
         let mut appending = self.lock_packs()?.begin(self.durable)?;
         let written = appending.write(items, self.durable, now);
         self.lock_packs()?
@@ -973,6 +974,7 @@ impl DirBackend {
         hashed: &[(usize, String, &[u8])],
         count: usize,
     ) -> Vec<Result<Stored, ContentError>> {
+        let _puts = tracing::trace_span!("content.put_batch", items = count).entered();
         let started = tilo_clock::now();
         let mut outcomes: Vec<Option<Result<Stored, ContentError>>> =
             (0..count).map(|_| None).collect();

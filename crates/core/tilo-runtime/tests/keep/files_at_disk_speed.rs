@@ -18,6 +18,9 @@
 //!
 //! Only the `files-at-disk-speed` check runs it, until the content path meets the bound: it runs
 //! 10k files by default, and the full size (100k pieces, 3 GB) with `TILO_FILES_SPEED=full`.
+//! `TILO_FILES_SPEED_LOG` (a tracing filter) logs while the files move, and
+//! `TILO_FILES_SPEED_SPANS` (another) reports how long the move spent in each span it enables,
+//! such as `tilo_fs=trace,tilo_content=trace` for the content path's.
 
 use std::io::{Read as _, Write as _};
 use std::path::Path;
@@ -55,20 +58,21 @@ struct Size {
 }
 
 impl Size {
-    /// What the run moves: 10k files, or the full size.
+    /// What the run moves: 10k files, the full size, or as many files as `TILO_FILES_SPEED`
+    /// names (a few thousand, to look at where a move's time goes).
     fn chosen() -> Self {
-        if std::env::var("TILO_FILES_SPEED").as_deref() == Ok("full") {
-            Self {
+        let chosen = std::env::var("TILO_FILES_SPEED").unwrap_or_default();
+        if chosen == "full" {
+            return Self {
                 files: 100_000,
                 large_every: 1_000,
                 large: 4 * 1024 * 1024,
-            }
-        } else {
-            Self {
-                files: 10_000,
-                large_every: 500,
-                large: 2 * 1024 * 1024,
-            }
+            };
+        }
+        Self {
+            files: chosen.parse().unwrap_or(10_000),
+            large_every: 500,
+            large: 2 * 1024 * 1024,
         }
     }
 
@@ -191,14 +195,114 @@ async fn host_hint(
         .expect("the server names its own address")
 }
 
-/// `TILO_FILES_SPEED_LOG` names what to log while the files move (a tracing filter).
-fn init_speed_log() {
-    if let Ok(filter) = std::env::var("TILO_FILES_SPEED_LOG") {
-        let _ = tracing_subscriber::fmt()
-            .with_ansi(false)
-            .with_env_filter(filter)
-            .with_writer(std::io::stderr)
-            .try_init();
+/// `TILO_FILES_SPEED_LOG` names what to log while the files move, and `TILO_FILES_SPEED_SPANS`
+/// the spans to time, their totals reported once the move ends ([`SpanTimes`]): each a tracing
+/// filter.
+fn init_speed_log() -> Option<Arc<SpanTimes>> {
+    use tracing_subscriber::Layer as _;
+    use tracing_subscriber::layer::SubscriberExt as _;
+    use tracing_subscriber::util::SubscriberInitExt as _;
+    let log = std::env::var("TILO_FILES_SPEED_LOG").ok();
+    let spans = std::env::var("TILO_FILES_SPEED_SPANS").ok();
+    if log.is_none() && spans.is_none() {
+        return None;
+    }
+    let times = Arc::new(SpanTimes::default());
+    let _ = tracing_subscriber::registry()
+        .with(
+            tracing_subscriber::fmt::layer()
+                .with_ansi(false)
+                .with_writer(std::io::stderr)
+                .with_filter(tracing_subscriber::EnvFilter::new(log.unwrap_or_default())),
+        )
+        .with(
+            Timing(Arc::clone(&times)).with_filter(tracing_subscriber::EnvFilter::new(
+                spans.unwrap_or_default(),
+            )),
+        )
+        .try_init();
+    Some(times)
+}
+
+/// How often each span was entered, how long it was in and how much of that its thread ran, by
+/// name, across every thread.
+#[derive(Default)]
+struct SpanTimes(std::sync::Mutex<std::collections::BTreeMap<&'static str, Spent>>);
+
+#[derive(Default)]
+struct Spent {
+    count: u32,
+    wall: Duration,
+    cpu: Duration,
+}
+
+/// What times the spans into [`SpanTimes`].
+struct Timing(Arc<SpanTimes>);
+
+/// When the span was entered, and its thread's CPU time then, kept in its extensions until it is
+/// left.
+struct Entered(Instant, Duration);
+
+/// The CPU time the calling thread has used.
+fn thread_cpu() -> Duration {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `now` is a valid timespec for the call to fill.
+    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &raw mut now) };
+    Duration::new(
+        u64::try_from(now.tv_sec).unwrap_or(0),
+        u32::try_from(now.tv_nsec).unwrap_or(0),
+    )
+}
+
+impl<S> tracing_subscriber::Layer<S> for Timing
+where
+    S: tracing::Subscriber + for<'a> tracing_subscriber::registry::LookupSpan<'a>,
+{
+    fn on_enter(&self, id: &tracing::span::Id, ctx: tracing_subscriber::layer::Context<'_, S>) {
+        if let Some(span) = ctx.span(id) {
+            span.extensions_mut()
+                .replace(Entered(Instant::now(), thread_cpu()));
+        }
+    }
+
+    fn on_exit(&self, id: &tracing::span::Id, ctx: tracing_subscriber::layer::Context<'_, S>) {
+        let Some(span) = ctx.span(id) else { return };
+        let Some(Entered(at, cpu)) = span.extensions_mut().remove::<Entered>() else {
+            return;
+        };
+        let (wall, cpu) = (at.elapsed(), thread_cpu().saturating_sub(cpu));
+        let mut times = self.0.0.lock().unwrap();
+        let spent = times.entry(span.name()).or_default();
+        spent.count = spent.count.saturating_add(1);
+        spent.wall = spent.wall.saturating_add(wall);
+        spent.cpu = spent.cpu.saturating_add(cpu);
+    }
+}
+
+impl SpanTimes {
+    /// Each span's count, and its time and CPU time per file moved and each time.
+    fn report(&self, files: usize) -> String {
+        use std::fmt::Write as _;
+        let files = u32::try_from(files.max(1)).unwrap_or(u32::MAX);
+        let mut report = String::new();
+        for (name, spent) in self.0.lock().unwrap().iter() {
+            let each = spent.count.max(1);
+            let _ = writeln!(
+                report,
+                "{name}: {} in {:.2?} ({:.2?} CPU), per file {:.3?} ({:.3?} CPU), each {:.3?} ({:.3?} CPU)",
+                spent.count,
+                spent.wall,
+                spent.cpu,
+                spent.wall / files,
+                spent.cpu / files,
+                spent.wall / each,
+                spent.cpu / each,
+            );
+        }
+        report
     }
 }
 
@@ -514,7 +618,7 @@ async fn copy_and_name(
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 #[ignore = "run by the files-at-disk-speed check"]
 async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
-    init_speed_log();
+    let span_times = init_speed_log();
     let size = Size::chosen();
     let ada = TestUser::fresh("Ada");
     let server_device = ada.enrol("home-server", DeviceCapabilities::member());
@@ -654,6 +758,9 @@ async fn a_workspaces_files_reach_its_server_within_twice_a_plain_copy() {
         live,
     });
     eprintln!("{report}");
+    if let Some(times) = &span_times {
+        eprintln!("time in each span:\n{}", times.report(size.files));
+    }
     assert_move(&lacking, took, allowed, live, &report);
 
     drop(fs);

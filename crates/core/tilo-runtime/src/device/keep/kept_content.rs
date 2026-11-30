@@ -1230,6 +1230,7 @@ impl KeptContent {
     /// Write `arrived` to `workspace`'s store in one write, each from a device
     /// that may write its record's app, then hold each for the member that
     /// pushed it and answer every device that pushed it.
+    #[tracing::instrument(level = "trace", name = "server.keep_arrived", skip_all)]
     async fn keep_arrived(&self, workspace: &str, arrived: Vec<Arrival>) {
         let allowed = self.allowed(workspace, arrived).await;
         let store = match self.store.get(workspace) {

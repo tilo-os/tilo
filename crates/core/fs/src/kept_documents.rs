@@ -342,6 +342,7 @@ impl KeptDocuments {
     /// # Errors
     /// A journal or the directory could not be synced.
     pub fn sync(&self) -> io::Result<()> {
+        let _syncs = tracing::trace_span!("journal.sync").entered();
         if !self.unsynced.swap(false, Ordering::AcqRel) {
             return Ok(());
         }
@@ -576,6 +577,7 @@ fn append_frame(dir: &Path, kept: &mut Heads, chunk: TreeChunk, changes: &[u8]) 
                 .open(file(dir, chunk, JOURNAL))?,
         )),
     };
+    let _appends = tracing::trace_span!("journal.append").entered();
     if let Err(error) = (&**journal).write_all(&frame) {
         kept.journals.remove(&chunk);
         return Err(error);

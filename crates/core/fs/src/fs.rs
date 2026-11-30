@@ -157,6 +157,7 @@ impl Drop for NamespaceGuard<'_> {
         // lock and written after it, so a read of settled content beside a fresh write waits for
         // the change, never for the write that puts it on disk.
         drop(namespace);
+        let _journals = tracing::trace_span!("namespace.journal").entered();
         if let Err(error) = (journaled.journal)(&journaled.namespace) {
             eprintln!("the namespace's change could not be kept on disk: {error}");
         }
@@ -744,6 +745,7 @@ impl QuickFS {
     }
 
     fn ns(&self) -> NamespaceGuard<'_> {
+        let _waits = tracing::trace_span!("namespace.lock").entered();
         NamespaceGuard {
             namespace: std::mem::ManuallyDrop::new(self.namespace.lock_recover()),
             journal: self.journal.as_ref(),
@@ -3188,6 +3190,7 @@ impl QuickFS {
         workspace: Option<collab_types::WorkspaceId>,
     ) -> io::Result<(Option<(Hash, u64)>, bool)> {
         let wrap = |error: anyhow::Error| io::Error::other(format!("{error:#}"));
+        let _stores = tracing::trace_span!("content.store").entered();
         match source {
             VersionSource::Bytes(data) => {
                 let len = data.len() as u64;

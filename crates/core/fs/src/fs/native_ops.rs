@@ -219,6 +219,7 @@ impl QuickFS {
         fence: Option<VersionFence>,
     ) -> std::io::Result<()> {
         let code = crate::errno::error;
+        let _writes = tracing::trace_span!("folder.version").entered();
         let components = self.tree_components(rel).map_err(code)?;
         let Some((name, parents)) = components.split_last() else {
             return Err(code(EISDIR));

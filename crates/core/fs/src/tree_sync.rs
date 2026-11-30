@@ -1194,6 +1194,7 @@ impl Sync {
     /// What a pass trades with the peer, unless the sync is paused: what the peer brought (all of
     /// it when `session_moved`) is merged, and what changed here goes out. A change waits for
     /// its write to go out, not for the rest of the pass ([`Self::say_sent`]).
+    #[tracing::instrument(level = "trace", name = "tree.exchange", skip_all)]
     async fn exchange(&mut self, session_moved: bool) {
         let paused = self.paused.load(Ordering::Relaxed);
         if !paused {
@@ -1440,6 +1441,7 @@ impl Sync {
 
     /// Merge what each opened record holds that this namespace has not merged yet, and open
     /// the chunks the tree's own record lists that this device has not opened.
+    #[tracing::instrument(level = "trace", name = "tree.pull", skip_all)]
     async fn pull_all(&mut self) {
         // Opening a sealed history takes as long as it is: named while it runs, so a folder
         // that waits for it says so in a stall report.
@@ -1609,6 +1611,7 @@ impl Sync {
 
     /// Hand the peer what the namespace changed since it last did, once the batch the first of
     /// those changes started is due: one write per record that changed.
+    #[tracing::instrument(level = "trace", name = "tree.push", skip_all)]
     async fn push(&mut self) {
         // A write of a folder's tree that takes seconds names itself, with what else holds
         // the process, for as long as it takes.
@@ -1889,6 +1892,7 @@ impl Sync {
         self.pass_ended.notify_waiters();
     }
 
+    #[tracing::instrument(level = "trace", name = "tree.stands", skip_all)]
     async fn say_where_it_stands(&mut self) {
         let heads = {
             let Some(mut namespace) = self.namespace_now() else {
@@ -1990,6 +1994,7 @@ impl Sync {
 
     /// The files, bytes and local bytes as last counted, with the local bytes counted again when
     /// some of the files' content was not here at the last count and [`LOCAL_AGAIN`] went by.
+    #[tracing::instrument(level = "trace", name = "tree.count", skip_all)]
     async fn count_local_again(&mut self) -> Option<(usize, u64, u64)> {
         let (bytes, local) = {
             let status = self.status.lock_recover();

@@ -186,6 +186,7 @@ async fn push(shared: Weak<Shared>, workspaces: Workspaces, workspace: Workspace
         // A version's manifest is read from the disk, or from the Files daemon that wrote it: on
         // a thread of its own.
         let pushed = tokio::task::spawn_blocking(move || {
+            let _pushes = tracing::trace_span!("pushes.due").entered();
             let pushed: Vec<(u64, Vec<String>)> = due
                 .into_iter()
                 .map(|(file, version)| (file, version_content(&at, &*kept, version)))
