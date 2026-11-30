@@ -1186,7 +1186,21 @@ impl RecordReads {
         if address.app == tilo_action_services::workspace_invocations::PROVIDER {
             self.may_read_invocations(caller, &address.workspace)?;
             if let Some(broker) = self.kept_invocations(&address.workspace).await {
-                return broker.watch_invocations(caller, &address.workspace, wake);
+                broker.watch_invocations(caller, &address.workspace, wake)?;
+                // A call that waits for its person is kept as its asked record, which this
+                // listing reads beside the dispatch's own records: its reader is woken as that
+                // record is written, so the question shows as the call is made.
+                if let Some(store) = self
+                    .workspaces
+                    .as_ref()
+                    .and_then(WeakWorkspaces::upgrade)
+                    .and_then(|workspaces| workspaces.asked_store())
+                {
+                    let wake = wake.clone();
+                    tilo_actions::remote::asked::AskedRecords::changed(&*store)
+                        .then(move |_| wake.wake());
+                }
+                return Ok(());
             }
             // A reader that runs no apps keeps no invocation of its own: what it lists is the
             // calls that wait here for the caller's own person, from their asked records of this

@@ -1220,3 +1220,98 @@ async fn a_persons_shell_lists_their_invocations_without_a_refusal() {
     );
     h.server.shutdown().await;
 }
+
+/// Keeps nothing: the dispatch a test's asked record is written for, which no answer reaches.
+struct NoDispatch;
+
+impl tilo_actions::remote::asked::AskedDispatch for NoDispatch {
+    fn context(&self, _: tilo_actions::InvocationId) -> serde_json::Value {
+        serde_json::Value::Null
+    }
+
+    fn readmit(
+        &self,
+        _: &Caller,
+        _: tilo_actions::remote::InvokeRequest,
+        _: &serde_json::Value,
+    ) -> Result<(), ActionCallError> {
+        Ok(())
+    }
+
+    fn declined(&self, _: &Caller, _: tilo_actions::InvocationId) -> Result<(), ActionCallError> {
+        Ok(())
+    }
+}
+
+/// A call that goes waiting for its person's yes wakes the shell's held read of the workspace's
+/// invocations as its asked record is written: the question is in the next reading, within the
+/// call's own round trip, with no listing pass of the dispatch's records in between.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_waiting_for_its_person_wakes_the_shells_read_of_the_invocations() {
+    use tilo_action_services::workspace_invocations;
+    use tilo_actions::remote::asked::{AskedBy, AskedFacts};
+    let h = host().await;
+    let (_, broker) = before_sign_in(&h);
+    // The device's dispatch keeps its record of the calls it was asked for: what the listing
+    // reads, and what its readers' waits follow.
+    broker.state().serve_invocations(std::sync::Arc::default());
+    let reads = tilo_workspace_service::workspaces::RecordReads::with_apps(
+        h.workspaces(),
+        broker.state(),
+        None,
+    );
+    let person = Caller::local_person(h.person.clone()).in_workspace(h.kitchen.clone());
+    let address = ResourceAddress {
+        workspace: h.kitchen.clone(),
+        app: workspace_invocations::PROVIDER.to_owned(),
+        record: String::new(),
+    };
+    let (wake, woken) = tilo_actions::remote::ResourceWake::new();
+    reads
+        .watch(&person, &address, &wake)
+        .await
+        .expect("the person's shell holds its read of the invocations");
+    assert!(wake.waiting(), "nothing waits for the person yet");
+
+    // Passwords' call waits for the person: it is kept as its asked record.
+    let store = h
+        .workspaces()
+        .asked_store()
+        .expect("the device keeps asked records");
+    let dispatch: std::sync::Arc<dyn tilo_actions::remote::asked::AskedDispatch> =
+        std::sync::Arc::new(NoDispatch);
+    let records = store.for_dispatch("apps", std::sync::Arc::downgrade(&dispatch));
+    let caller = Caller::local_person(h.person.clone())
+        .in_workspace(h.kitchen.clone())
+        .through_app("so.tilo.passwords");
+    let request = tilo_actions::remote::InvokeRequest::plain(
+        tilo_actions::remote::RemoteActionTarget {
+            provider: "tilo.vault".to_owned(),
+            address: tilo_actions::ActionAddress::new("vault", "add"),
+        },
+        serde_json::Map::new(),
+    );
+    let facts = AskedFacts::by(AskedBy::App {
+        app: "so.tilo.passwords".to_owned(),
+        title: "Passwords".to_owned(),
+        author: None,
+    });
+    records
+        .write_asked(&h.kitchen, &caller, &request, &facts)
+        .expect("the call is kept for its person to answer");
+    assert!(
+        !wake.waiting(),
+        "the read is woken as the call goes waiting, not on a later pass"
+    );
+    tilo_test_env::within("the woken read answers", woken).await;
+    let reading = reads
+        .read(&person, &address)
+        .await
+        .expect("the person reads the invocations");
+    let ResourceCopy::Reading { value, .. } = reading else {
+        panic!("the invocations read as a listing: {reading:?}");
+    };
+    let waiting = value["waiting"].as_u64();
+    assert_eq!(waiting, Some(1), "the question is in the reading: {value}");
+    h.server.shutdown().await;
+}
