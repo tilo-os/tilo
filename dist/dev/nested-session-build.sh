@@ -411,7 +411,7 @@ prepare_fonts() {
         fonts_dir=$(from_check nested-session-fonts nested-session-fonts) || return 1
     else
         fonts_dir=$target/nested-session-fonts
-        python3 tools/font-catalog.py prepare crates/ui/ui-core/assets/fonts "$fonts_dir" --scope product || return 1
+        python3 tools/font-catalog.py prepare crates/ui/ui-core/assets/fonts "$fonts_dir" --scope fixtures || return 1
     fi
     printf '%s\n' "$fonts_dir" > "$target/nested-session.fonts"
 }

@@ -4139,12 +4139,15 @@ default = false
 
 [[check]]
 name = "nested-session-fonts"
-# The product fonts the session's text is set in, materialized from the tree's pinned catalog and
-# the release store's artifacts. Its own fetch, so the session's build reaches no network of its
-# own: a check's failure under an egress it declares is never served to a later ask, and a build
-# that fetches nothing has no such failure.
+# The fonts the session's text is set in, materialized from the tree's pinned catalog and the
+# release store's artifacts. The session binary is a test-support build, whose text system is the
+# canonical fixture and verifies the whole `fixtures` catalog: stage that scope, or a face the
+# fixture names (New Computer Modern's display cut, `NewCM10-Regular.otf`) is absent and the
+# session aborts at its first frame. Its own fetch, so the session's build reaches no network of
+# its own: a check's failure under an egress it declares is never served to a later ask, and a
+# build that fetches nothing has no such failure.
 egress = { to = ["code.tilo.so:443"], pinned = true }
-run = "python3 tools/font-catalog.py prepare crates/ui/ui-core/assets/fonts /target/nested-session-fonts --scope product"
+run = "python3 tools/font-catalog.py prepare crates/ui/ui-core/assets/fonts /target/nested-session-fonts --scope fixtures"
 outputs = ["/target/nested-session-fonts/**"]
 requires = ["arch=any"]
 timeout_secs = 1800

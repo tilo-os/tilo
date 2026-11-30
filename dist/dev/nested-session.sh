@@ -362,7 +362,7 @@ rm -rf "$fonts"
 font_root=()
 [[ ! -d $build_out/fonts ]] || font_root=(TILO_FONT_CATALOG_ROOT="$build_out/fonts")
 env "${font_root[@]}" python3 "$repo_root/tools/font-catalog.py" prepare \
-    "$repo_root/crates/ui/ui-core/assets/fonts" "$fonts" --scope product
+    "$repo_root/crates/ui/ui-core/assets/fonts" "$fonts" --scope fixtures
 ln -sfn "$fonts" "$bin/fonts"
 
 # --- 2. Plans -------------------------------------------------------------------
