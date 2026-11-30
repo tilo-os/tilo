@@ -1226,15 +1226,14 @@ fn run(
     // scene's.
     for (at, result) in taken.into_iter().enumerate() {
         let held = result.into_inner().unwrap_or_else(PoisonError::into_inner);
-        match held {
-            Some(found) => out.push(found),
-            None => {
-                let unit = units
-                    .get(at)
-                    .map(|unit| unit.named(apps))
-                    .unwrap_or_default();
-                return Err(format!("{unit}: it did not run"));
-            }
+        if let Some(found) = held {
+            out.push(found);
+        } else {
+            let unit = units
+                .get(at)
+                .map(|unit| unit.named(apps))
+                .unwrap_or_default();
+            return Err(format!("{unit}: it did not run"));
         }
     }
     Ok(out)
@@ -1454,6 +1453,10 @@ fn read_reports(dir: &Path) -> Result<Vec<Report>, String> {
         .collect()
 }
 
+/// What a phase of a run hands back: the findings it read, the views it showed, and the scenes
+/// it could not lay out, each with the reason it gave.
+type Ran = (Vec<Found>, Vec<Shown>, Vec<(usize, String)>);
+
 /// The views the scenarios' reports did not show, opened on the scenario whose resources they
 /// take, with what every layout before them showed: the coverage a run of every scenario in one
 /// pass has, read once over the reports of the runs that checked them one by one.
@@ -1462,7 +1465,7 @@ fn run_coverage(
     scenes: &[Scene],
     seen: &Shown,
     options: &Options,
-) -> Result<(Vec<Found>, Vec<Shown>, Vec<(usize, String)>), String> {
+) -> Result<Ran, String> {
     let mut per_app: Vec<Vec<usize>> = vec![Vec::new(); apps.len()];
     for (index, scene) in scenes.iter().enumerate() {
         if let Some(held) = per_app.get_mut(scene.app) {
@@ -1556,7 +1559,7 @@ fn run_opens(
     scenes: &[Scene],
     phase: &[Found],
     options: &Options,
-) -> Result<(Vec<Found>, Vec<Shown>, Vec<(usize, String)>), String> {
+) -> Result<Ran, String> {
     let mut per_app: Vec<Vec<usize>> = vec![Vec::new(); apps.len()];
     for (index, scene) in scenes.iter().enumerate() {
         if let Some(held) = per_app.get_mut(scene.app) {
