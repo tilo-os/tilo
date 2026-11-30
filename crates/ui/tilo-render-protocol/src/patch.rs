@@ -692,6 +692,10 @@ pub enum ToUi {
     /// Whether the window shows the history of what it shows now ([`ToApp::History`]): its bar's
     /// History control stands open while it does. Back, or opening something else, closes it.
     History(bool),
+    /// Whether Undo and Redo at this window would take back or bring back a step of the person's,
+    /// as the instance's record history says: what the window's Edit actions stand as available.
+    /// Sent when it changes, so a window that was never told offers neither.
+    Undoable { undo: bool, redo: bool },
     /// Ask the window's page engine to do something, as the app's page actions do: `request` is
     /// the page's own request, encoded (`tilo_webview`'s page protocol), which the window runs
     /// on the engine it holds for this window and answers with [`ToApp::PageAnswer`].

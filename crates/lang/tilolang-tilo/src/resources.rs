@@ -1112,6 +1112,55 @@ impl ResourceStore {
         invoker: Option<&Actor>,
         redo: bool,
     ) -> Result<u32, StoreError> {
+        let invocations = self.step_invocations(steps, invoker, redo)?;
+        if invocations.is_empty() {
+            return Ok(0);
+        }
+        // As any write: the invocation served, else the run's, and only a move nobody called (a
+        // person's own undo at a window serving nothing) is an invocation of its own.
+        let served = self.inner.serving.borrow().clone().or_else(|| {
+            self.inner
+                .runs
+                .borrow()
+                .first()
+                .map(|(_, _, invocation)| invocation.clone())
+        });
+        let stamp = self.history_stamp(Stamp::UNDO_VERB, invoker);
+        let stamp = Stamp {
+            invocation: served.unwrap_or_else(|| stamp.invocation.clone()),
+            ..stamp
+        };
+        let count = u32::try_from(invocations.len()).unwrap_or(u32::MAX);
+        self.command(Command::UndoMany { invocations, stamp })?;
+        self.moved_by(invoker);
+        Ok(count)
+    }
+
+    /// Whether an undo and a redo of `invoker`'s steps would take back or bring back one now, as
+    /// `(undo, redo)`, read from the record's log as [`Self::undo_steps`] and [`Self::redo_steps`]
+    /// read it. Each read walks the documents' change graph, so a window asks this when it opens
+    /// and after an undo or redo, never as the person types: a write of the person's own makes an
+    /// undo available without asking.
+    #[must_use]
+    pub fn undoable(&self, invoker: Option<&Actor>) -> (bool, bool) {
+        let can_undo = self
+            .step_invocations(1, invoker, false)
+            .is_ok_and(|invocations| !invocations.is_empty());
+        let can_redo = self
+            .step_invocations(1, invoker, true)
+            .is_ok_and(|invocations| !invocations.is_empty());
+        (can_undo, can_redo)
+    }
+
+    /// The invocations the record's log names as `invoker`'s last `steps` steps still in effect
+    /// (with `redo`, the undos of theirs still in effect): what [`Self::undoable`] and
+    /// [`Self::step_back`] read.
+    fn step_invocations(
+        &self,
+        steps: u32,
+        invoker: Option<&Actor>,
+        redo: bool,
+    ) -> Result<Vec<String>, StoreError> {
         let read = self
             .inner
             .serving_invoker
@@ -1137,27 +1186,7 @@ impl ResourceStore {
         let Reply::Ids(invocations) = message else {
             return Err(backend("a read of the last steps answered no steps"));
         };
-        if invocations.is_empty() {
-            return Ok(0);
-        }
-        // As any write: the invocation served, else the run's, and only a move nobody called (a
-        // person's own undo at a window serving nothing) is an invocation of its own.
-        let served = self.inner.serving.borrow().clone().or_else(|| {
-            self.inner
-                .runs
-                .borrow()
-                .first()
-                .map(|(_, _, invocation)| invocation.clone())
-        });
-        let stamp = self.history_stamp(Stamp::UNDO_VERB, invoker);
-        let stamp = Stamp {
-            invocation: served.unwrap_or_else(|| stamp.invocation.clone()),
-            ..stamp
-        };
-        let count = u32::try_from(invocations.len()).unwrap_or(u32::MAX);
-        self.command(Command::UndoMany { invocations, stamp })?;
-        self.moved_by(invoker);
-        Ok(count)
+        Ok(invocations)
     }
 
     /// Takes back the last step of `invoker`'s still in effect, read from the record's log.

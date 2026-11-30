@@ -294,6 +294,7 @@ fn shows_a_view(message: &ToUi) -> bool {
         | ToUi::Actions(_)
         | ToUi::Outputs(_)
         | ToUi::Took { .. }
+        | ToUi::Undoable { .. }
         | ToUi::NotStarted(_)
         | ToUi::CloseWindow => false,
     }
@@ -553,6 +554,9 @@ pub struct AppWindow {
     search_total: Option<usize>,
     /// Whether the person's changes are saved, as the window's bar says it ([`ToUi::Save`]).
     save: ui::SaveStatusSurface,
+    /// Whether Undo and Redo at this window would take back or bring back a step of the person's,
+    /// as the app last said ([`ToUi::Undoable`]): `None` until it says.
+    undoable: Option<(bool, bool)>,
     /// Where this page's save status goes when another app's window presents it — the window
     /// this page stands in, whose bar says one save. `None` for a window that says its own.
     save_report: Option<Rc<dyn Fn(ui::SaveState)>>,
@@ -845,6 +849,7 @@ impl AppWindow {
             outputs: None,
             search_total: None,
             save: ui::SaveStatusSurface::new(),
+            undoable: None,
             save_report: None,
             heard: Vec::new(),
             history: ui::history_api::HistoryControl::Closed,
@@ -857,6 +862,13 @@ impl AppWindow {
 
     pub fn take_notices(&mut self) -> Vec<(wire::NoticeKind, String)> {
         std::mem::take(&mut self.notices)
+    }
+
+    /// Whether the app says Undo and Redo at this window would take back or bring back a step of
+    /// the person's ([`ToUi::Undoable`]), as `(undo, redo)`: `None` until the app says.
+    #[must_use]
+    pub fn undoable(&self) -> Option<(bool, bool)> {
+        self.undoable
     }
 
     /// The actions the app offers the person at this window, as its command palette lists them
@@ -1452,6 +1464,7 @@ impl AppWindow {
                 ToUi::Ask(ask) => self.rebuild_ask(ask.as_ref()),
                 ToUi::Form(form) => self.show_form(form.as_deref()),
                 ToUi::Actions(catalogue) => self.take_actions(&catalogue)?,
+                ToUi::Undoable { undo, redo } => self.undoable = Some((undo, redo)),
                 ToUi::Outputs(outputs) => self.outputs = Some(outputs),
                 ToUi::Took { fired } => {
                     self.took = self.took.max(fired);

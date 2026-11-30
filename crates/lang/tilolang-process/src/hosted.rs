@@ -3896,6 +3896,13 @@ impl Hosted {
         while let Some(asked) = self.instance.take_history() {
             took |= self.take_step(&asked);
             self.instance.asked_ran();
+            // Taking a step back, or bringing one back, changes what the window's next undo and
+            // redo would do: the record's history is read again in both directions, once per ask.
+            self.instance.recheck_undoable();
+        }
+        if took {
+            // The window hears what it does now with this turn's frame, not the next.
+            self.instance.flush();
         }
         took
     }

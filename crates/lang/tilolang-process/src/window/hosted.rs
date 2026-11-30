@@ -1271,6 +1271,21 @@ impl ui::component_lifecycle::WindowActivation for HostedWindow {
 /// holds no document, so no undo of its own could take anything back; and a field keeps no
 /// history beside the document's.
 impl ui::undo::LocalUndo for HostedWindow {
+    /// What the instance last said of the undos and redos at this window: it holds the document,
+    /// so only it knows whether taking a step back would find one of the person's. `None` before
+    /// the window connects, `Pending` while it has not said yet.
+    fn local_undo_status(&self) -> Option<ui::undo::LocalUndoStatus> {
+        let connected = self.connected.as_ref()?;
+        Some(match connected.view.undoable() {
+            Some((can_undo, can_redo)) => ui::undo::LocalUndoStatus::Ready(ui::undo::UndoStatus {
+                can_undo,
+                can_redo,
+                ..ui::undo::UndoStatus::default()
+            }),
+            None => ui::undo::LocalUndoStatus::Pending,
+        })
+    }
+
     fn handle_local_undo_request(&mut self, request: ui::undo::UndoRequest) -> bool {
         let Some(connected) = &mut self.connected else {
             // Nothing shown yet: nothing of the person's to take back.

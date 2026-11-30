@@ -76,6 +76,9 @@ mod on_page;
 #[path = "hosted/typing.rs"]
 mod typing;
 
+#[path = "hosted/undo.rs"]
+mod undo;
+
 #[path = "hosted/writing.rs"]
 mod writing;
 

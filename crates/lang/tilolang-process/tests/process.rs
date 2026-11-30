@@ -128,6 +128,8 @@ fn counter() -> Bundle {
 struct Window {
     transport: ChannelTransport,
     root: Option<patch::Node>,
+    /// The resource the root level shows: what an edit of its bound control names.
+    root_target: Option<patch::ResourceRef>,
     /// The tree of the level beside the root: the item the window shows, and the resource it is.
     detail: Option<patch::Node>,
     detail_target: Option<patch::ResourceRef>,
@@ -156,6 +158,9 @@ struct Window {
     patched: usize,
     /// What the instance told the person, in its words.
     notices: Vec<patch::Words>,
+    /// Whether the instance says the window's Undo and Redo would take back or bring back a step
+    /// of the person's, as it last said.
+    undoable: Option<(bool, bool)>,
 }
 
 impl Window {
@@ -164,6 +169,7 @@ impl Window {
         Self {
             transport,
             root: None,
+            root_target: None,
             detail: None,
             detail_target: None,
             in_place: None,
@@ -176,6 +182,7 @@ impl Window {
             took: 0,
             patched: 0,
             notices: Vec::new(),
+            undoable: None,
         }
     }
 
@@ -186,9 +193,13 @@ impl Window {
                 match message {
                     ToUi::Open {
                         level: Level::Root,
+                        target,
                         tree,
                         ..
-                    } => self.root = Some(tree),
+                    } => {
+                        self.root_target = Some(target);
+                        self.root = Some(tree);
+                    }
                     ToUi::Patch {
                         level: Level::Root,
                         patches,
@@ -279,6 +290,7 @@ impl Window {
                     }
                     ToUi::Took { fired } => self.took = fired,
                     ToUi::Notice { words, .. } => self.notices.push(words),
+                    ToUi::Undoable { undo, redo } => self.undoable = Some((undo, redo)),
                     _ => {}
                 }
             }
@@ -620,6 +632,56 @@ tilo_test_env::scenario! {
         assert!(
             writes_sent(&sent) > before,
             "the redo went out on the connection"
+        );
+    }
+
+    phase the_window_is_told_whether_its_undo_and_redo_would_take_a_step_back;
+    // The Edit actions a window offers are only as honest as what the instance tells it: a
+    // window just opened has nothing of the person's to take back, a key typed is a step, and an
+    // undo of that one step leaves nothing to undo and one redo.
+    {
+        let (app, bundle) = shipped(&shipped_dir().join("scratchpad"));
+        let (mut host, mut window, _sent, _inbox, _route) = running_app("ada", &app, bundle);
+        settle(&mut host, &mut window);
+        assert_eq!(
+            window.undoable,
+            Some((false, false)),
+            "a window just opened has nothing of ada's to take back"
+        );
+        let field = node_with(
+            window.root.as_ref().expect("the scratchpad is shown"),
+            "placeholder",
+            "Start writing",
+        )
+        .expect("the scratchpad's editor is shown")
+        .key
+        .clone();
+        // The field's own value says how it takes typing, as the window reads it.
+        let rich = match window.bound.get(&field) {
+            Some(patch::Value::Rich(_)) => true,
+            Some(_) => false,
+            None => panic!("the instance says what the field holds"),
+        };
+        let target = window
+            .root_target
+            .clone()
+            .expect("the level shows the note");
+        window.send(&[
+            key_edit(rich, Level::Root, &target, &field, 0, 0, "a", 'a'),
+        ]);
+        settle(&mut host, &mut window);
+        assert_eq!(
+            window.undoable,
+            Some((true, false)),
+            "what ada typed is a step her undo takes back"
+        );
+        // Nothing of ada's was written after the key: one undo takes back the only step.
+        window.send(&[ToApp::Undo]);
+        settle(&mut host, &mut window);
+        assert_eq!(
+            window.undoable,
+            Some((false, true)),
+            "her only step taken back, nothing is left to undo and one redo stands"
         );
     }
 

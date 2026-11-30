@@ -596,6 +596,9 @@ pub struct Instance {
     forms: u64,
     /// The save status last told the window ([`ToUi::Save`]): what is said only when it changes.
     told_save: Option<ui::SaveStatus>,
+    /// Whether Undo and Redo at the window would take back or bring back a step of the person's,
+    /// as last told it ([`ToUi::Undoable`]): what is said only when it changes.
+    told_undoable: Option<(bool, bool)>,
     /// A refusal that stands, with why: the status said until a save lands.
     save_failed: Option<String>,
     /// An act under way that may write, and the status it found: what the status goes back to
@@ -727,6 +730,7 @@ impl Instance {
             form: None,
             forms: 0,
             told_save: None,
+            told_undoable: None,
             save_failed: None,
             save_live: None,
             save_written: None,
@@ -2280,6 +2284,23 @@ impl Instance {
         self.out.push(ToUi::Save(status));
     }
 
+    /// Tell the window whether its Undo and Redo would take back or bring back a step of the
+    /// person's, as the record's history says now. It walks every document's change graph, so
+    /// this is asked when the window opens and after an undo or redo, never as the person types.
+    pub fn recheck_undoable(&mut self) {
+        let (undo, redo) = self.store.undoable(Some(&self.me_actor()));
+        self.say_undoable(undo, redo);
+    }
+
+    /// Tell the window [`ToUi::Undoable`] once it changes.
+    fn say_undoable(&mut self, undo: bool, redo: bool) {
+        if self.told_undoable == Some((undo, redo)) {
+            return;
+        }
+        self.told_undoable = Some((undo, redo));
+        self.out.push(ToUi::Undoable { undo, redo });
+    }
+
     /// The person pressed "Try again" on a save the store refused: the act that wrote it runs
     /// once more. A second refusal stands as it did.
     fn try_again(&mut self) {
@@ -2469,6 +2490,7 @@ impl Instance {
     fn carried(&mut self, message: ToApp) {
         let mut ran: Option<Ran> = None;
         self.retry_act = retryable(&message);
+        let written = self.store.last_written();
         if announces_saving(&message) {
             self.begin_save();
         }
@@ -2493,6 +2515,13 @@ impl Instance {
         {
             let _phase = tilo_resource::profiling::Phase::start("instance.event.commit");
             self.commit_planned();
+        }
+        // A write of the person's own is a step an undo takes back at once, so the window is told
+        // so without walking the record's history, which a keystroke must not. A redo that stood
+        // stands: a new step takes back no undo, so it stays offered.
+        if self.store.last_written() != written {
+            let redo = self.told_undoable.is_some_and(|(_, redo)| redo);
+            self.say_undoable(true, redo);
         }
         if let Some(ran) = ran {
             let _phase = tilo_resource::profiling::Phase::start("instance.event.after_action");
@@ -3479,6 +3508,9 @@ impl Instance {
                 self.seed_states(&host);
                 let _phase = tilo_resource::profiling::Phase::start("tl.view.open_root");
                 self.open_root(&host);
+                // The window is told what its first Undo and Redo would do: a window never told
+                // offers neither, and one opened on an empty record finds nothing to take back.
+                self.recheck_undoable();
             }
         }
         // Each trigger run is the workspace's once, on the device whose turn it is.
