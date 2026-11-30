@@ -98,12 +98,34 @@ pub fn unescape_name(escaped: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Whether this machine has a systemd user manager for a launch to join a scope of: the `busctl`
+/// that asks it over the user bus, and the manager itself listening on the private socket it makes
+/// in this account's runtime directory.
+///
+/// A server and a container have neither: no login's user manager, and no bus of a person's to
+/// reach one over. A launch there is a launch with no session to join, which runs in the cgroup it
+/// shares, and it must take that path rather than ask a bus that is not there.
+#[must_use]
+pub fn user_manager() -> bool {
+    Path::new(BUSCTL).is_file()
+        && tilo_paths::xdg::runtime_dir_or_default()
+            .join("systemd/private")
+            .exists()
+}
+
 /// Move this process into a new scope for `app_id` through the system's `busctl`, waiting until the
 /// move is visible in `/proc/self/cgroup`.
+///
+/// # Errors
+///
+/// [`user_manager`] is false, or the manager refused the scope or did not move this process in it
+/// within [`JOIN_TIMEOUT`]. A launch takes the first as the no-session path; see [`user_manager`].
 pub fn join(app_id: &str, description: &str, oom: Oom) -> Result<String, String> {
     let busctl = Path::new(BUSCTL);
-    if !busctl.is_file() {
-        return Err(format!("no {BUSCTL} to reach the systemd user manager"));
+    if !user_manager() {
+        return Err(format!(
+            "no {BUSCTL} or systemd user manager to join a scope of"
+        ));
     }
     join_with(busctl, app_id, description, oom, JOIN_TIMEOUT)
 }

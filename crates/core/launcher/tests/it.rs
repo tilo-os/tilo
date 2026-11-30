@@ -17,6 +17,9 @@ mod bus_filters;
 mod egress_proxy;
 #[path = "launcher_smoke.rs"]
 mod launcher_smoke;
+#[cfg(target_os = "linux")]
+#[path = "no_user_manager.rs"]
+mod no_user_manager;
 #[path = "sandbox_environment.rs"]
 mod sandbox_environment;
 #[cfg(target_os = "linux")]

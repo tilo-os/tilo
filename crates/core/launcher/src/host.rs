@@ -97,9 +97,10 @@ pub fn spawn(launch: &HostLaunch, keep: Option<&Keep>) -> Result<ExitStatus, Hos
     crate::chromium_frame::prepare(launch);
     // A launcher already inside an app's cgroup (an app running a program of its own) stays in it and
     // asks the manager for nothing, and neither does one whose session owns no machine: the manager
-    // it would ask is the desktop's around it, and its scopes are that desktop's to end.
+    // it would ask is the desktop's around it, and its scopes are that desktop's to end. A server or
+    // a container has no user manager at all to ask.
     let busctl = Path::new(scope::BUSCTL);
-    let ask_manager = busctl.is_file()
+    let ask_manager = scope::user_manager()
         && !crate::app_cgroup::current_is_app_cgroup()
         && tilo_machine::owns_the_machine();
     spawn_with(
@@ -208,7 +209,7 @@ pub fn start_kept(
         });
     };
     let busctl = Path::new(scope::BUSCTL);
-    if busctl.is_file()
+    if scope::user_manager()
         && !crate::app_cgroup::current_is_app_cgroup()
         && let Err(error) = scope::join_with(
             busctl,

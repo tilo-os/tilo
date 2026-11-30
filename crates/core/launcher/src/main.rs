@@ -1150,6 +1150,10 @@ fn verify_in_app_cgroup(
 /// session is not a unit of its login. The app starts unscoped rather than joining the host's
 /// session target, which would end it — and everything else in that target — when the host's
 /// desktop does.
+///
+/// A server and a container have no systemd user manager and no user bus at all
+/// ([`launcher::scope::user_manager`]): there is no scope to join, and a launch there starts
+/// unscoped like one with no session, never failing on the bus it cannot ask.
 fn enter_app_scope(app_id: &str) {
     // The device's app host starts a launch with no person's session: no login's scope to join,
     // and no bus of anyone's to ask for one.
@@ -1158,6 +1162,13 @@ fn enter_app_scope(app_id: &str) {
         return;
     }
     if !tilo_machine::owns_the_machine() {
+        tilo_startup_metrics::handoff_mark("scope-skipped");
+        return;
+    }
+    // A server or a container runs no systemd user manager to join a scope of, and no user bus to
+    // ask one over. The launch takes the no-session path here as it does under the app host: the
+    // app starts in the cgroup this process shares, and nothing is wrong with the launch.
+    if !launcher::scope::user_manager() {
         tilo_startup_metrics::handoff_mark("scope-skipped");
         return;
     }
