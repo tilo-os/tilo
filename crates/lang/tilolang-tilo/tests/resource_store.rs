@@ -982,13 +982,13 @@ fn a_list_read_while_its_store_does_not_answer_is_read_again_once_it_does() {
         .id
         .clone();
     let items = tilolang_runtime::store::FieldSpec { id: field, ..items };
-    port.down.set(true);
+    port.stalled.set(true);
     let unanswered = reader.listing(&list, &items).map(|listing| listing.len());
     assert!(
         unanswered.as_ref().map_or(true, |len| *len == 0),
         "a store that answers nothing lists nothing: {unanswered:?}"
     );
-    port.down.set(false);
+    port.stalled.set(false);
     assert_eq!(
         reader.listing(&list, &items).unwrap().len(),
         3,

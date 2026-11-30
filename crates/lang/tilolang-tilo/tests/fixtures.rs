@@ -360,11 +360,11 @@ fn take<'a>(bytes: &'a [u8], at: &mut usize) -> Option<&'a [u8]> {
     Some(part)
 }
 
-/// A store that answers nothing while it is down, as a workspace's store that has not answered
+/// A store that answers nothing while it is stalled, as a workspace's store that has not answered
 /// yet does.
 pub struct Down {
     port: Rc<LocalPort>,
-    pub down: std::cell::Cell<bool>,
+    pub stalled: std::cell::Cell<bool>,
 }
 
 impl Down {
@@ -373,7 +373,7 @@ impl Down {
     pub fn new(port: Rc<LocalPort>) -> Self {
         Self {
             port,
-            down: std::cell::Cell::new(false),
+            stalled: std::cell::Cell::new(false),
         }
     }
 }
@@ -383,7 +383,7 @@ impl tilo_resource_store::Port for Down {
         &self,
         command: collab_types::store::wire::Command,
     ) -> Result<collab_types::store::wire::Reply, String> {
-        if self.down.get() {
+        if self.stalled.get() {
             return Err("the workspace's store has not answered yet".to_owned());
         }
         tilo_resource_store::Port::command(&*self.port, command)
