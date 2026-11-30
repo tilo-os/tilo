@@ -84,12 +84,49 @@ impl App {
                 .or_else(|| says.then(|| described.value()).flatten())
                 .map(str::trim)
                 .filter(|name| !name.is_empty());
-            if name.is_none() && identity.is_none() {
-                continue;
-            }
             let Some(bounds) = described.bounds().and_then(pressed_area) else {
                 continue;
             };
+            // What a field holds, or the hint it shows while it is empty, stands inside it where
+            // a person reads it: a caller finds those words too, as it does the words a region
+            // says. A field's value is what a screen reader reads of it; its hint is the
+            // description beside that value.
+            if matches!(
+                described.role(),
+                crate::accesskit::Role::TextInput | crate::accesskit::Role::MultilineTextInput
+            ) {
+                // A single-line field's typed words are its value; a wrapping field's body is
+                // read in the field, not as a control of its own. Either shows its hint while
+                // it is empty.
+                let value = if described.role() == crate::accesskit::Role::TextInput {
+                    described
+                        .value()
+                        .map(str::trim)
+                        .filter(|shown| !shown.is_empty())
+                } else {
+                    None
+                };
+                let shown = value.or_else(|| {
+                    described
+                        .description()
+                        .map(str::trim)
+                        .filter(|hint| !hint.is_empty())
+                });
+                if let Some(shown) = shown.filter(|shown| Some(*shown) != name) {
+                    words.push(WindowTarget {
+                        role: format!("{:?}", described.role()),
+                        name: shown.to_owned(),
+                        identity: None,
+                        rect: [bounds.x0, bounds.y0, bounds.x1, bounds.y1],
+                        actions: Vec::new(),
+                        level: described.level(),
+                        selected: false,
+                    });
+                }
+            }
+            if name.is_none() && identity.is_none() {
+                continue;
+            }
             let actions: Vec<TargetAction> =
                 [TargetAction::Activate, TargetAction::ShowContextMenu]
                     .into_iter()

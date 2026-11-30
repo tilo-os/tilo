@@ -143,6 +143,62 @@ fn a_map_and_its_sentence_are_described_though_nothing_is_pressed_on_them() {
     assert_eq!(go.actions, vec![TargetAction::Activate]);
 }
 
+/// What a field holds is on the window, and so is the hint it shows while it holds nothing: a
+/// screen reader reads the value and the hint of the field's own node, and a caller finds either
+/// where the field stands.
+#[test]
+fn a_field_shows_its_value_and_its_hint_where_it_stands() {
+    let mut typed = crate::widget::TextInput::local()
+        .with_id("name")
+        .with_accessible_name("Name")
+        .with_placeholder("Your name");
+    typed.set_text("Build box");
+    let empty = crate::widget::TextInput::local()
+        .with_id("org")
+        .with_accessible_name("Organization")
+        .with_placeholder("Where they work");
+    let column = crate::widget::Column::new()
+        .push(Box::new(typed))
+        .push(Box::new(empty));
+    let mut app = app_with_root(crate::State::new(), Box::new(column));
+    layout(&mut app);
+    let (app_side, mut shell) = UnixStream::pair().unwrap();
+    app.floating.client = Some(FloatingSurfaceServiceClient::from_stream(app_side).unwrap());
+    let targets = described(&mut app, &mut shell).expect("the window describes what it shows");
+    let shown: Vec<&str> = targets.iter().map(|target| target.name.as_str()).collect();
+
+    let value = targets
+        .iter()
+        .find(|target| target.name == "Build box")
+        .unwrap_or_else(|| panic!("the value typed into the field stands there: {shown:?}"));
+    assert!(
+        value.actions.is_empty(),
+        "the value is words a person reads, not a second control: {:?}",
+        value.actions
+    );
+    assert!(
+        value.rect[2] > value.rect[0] && value.rect[3] > value.rect[1],
+        "the value stands where its field is drawn: {:?}",
+        value.rect
+    );
+
+    let hint = targets
+        .iter()
+        .find(|target| target.name == "Where they work")
+        .unwrap_or_else(|| panic!("the hint of the empty field stands there: {shown:?}"));
+    assert!(
+        hint.actions.is_empty(),
+        "the hint is words a person reads, not a control of its own: {:?}",
+        hint.actions
+    );
+
+    let name = targets
+        .iter()
+        .find(|target| target.name == "Name")
+        .expect("the field itself is still offered by its name");
+    assert_eq!(name.actions, vec![TargetAction::Activate]);
+}
+
 /// A place that holds nothing is a group named by its title and described by its message: what a
 /// person reads under the title is what a caller reads beside it, and the action stays a control.
 #[test]
