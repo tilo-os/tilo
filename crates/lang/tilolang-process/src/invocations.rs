@@ -579,14 +579,47 @@ fn invoked(workspace: &str, id: &str, item: &Invocation) -> Invoked {
             .filter(|call| call.as_str() != id)
             .cloned()
             .collect(),
-        // TODO(agent-engines): the workspace's invocation record names no model call yet; once
-        // `workspace_invocations::Invocation` carries the step's `provider`, `model` and
-        // `cost_usd`, read them here and a reply's cost line sums them over its steps.
-        provider: String::new(),
-        model: String::new(),
-        cost: 0.0,
+        provider: answered(item, "provider", |spend| spend.provider.as_deref()),
+        model: answered(item, "model", |spend| spend.model.as_deref()),
+        cost: cost_of(item),
         made: item.made.clone(),
     }
+}
+
+/// What answered the model calls of `item` under `key` (`provider`, `model`): what an agent's
+/// turn answered with keeps them (`provider`, `model`), and a model call keeps its spend.
+fn answered(
+    item: &Invocation,
+    key: &str,
+    spent: impl Fn(&workspace_invocations::Spend) -> Option<&str>,
+) -> String {
+    item.output
+        .as_ref()
+        .and_then(|output| output.get(key))
+        .and_then(Value::as_str)
+        .or_else(|| item.spend.as_ref().and_then(spent))
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// What the model calls of `item` cost, in US dollars: a turn's whole cost as it answered it
+/// (`cost_usd`), else the spend its one model call kept.
+fn cost_of(item: &Invocation) -> f64 {
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "a cost in dollars is shown, never counted again"
+    )]
+    let spent = || {
+        item.spend
+            .as_ref()
+            .map(|spend| spend.cost_micros as f64 / 1_000_000.0)
+    };
+    item.output
+        .as_ref()
+        .and_then(|output| output.get("cost_usd"))
+        .and_then(Value::as_f64)
+        .or_else(spent)
+        .unwrap_or_default()
 }
 
 /// What a line's run answered, in the person's words, and whether it failed.
@@ -634,6 +667,39 @@ mod tests {
         assert_eq!(invocation_in("not an invocation"), None);
         assert_eq!(invocation_in(""), None);
     }
+    /// An agent's turn reads with the model that answered it and what it cost, as its answer
+    /// keeps them; a model call alone, as its spend keeps them.
+    #[test]
+    fn a_turn_reads_with_the_model_that_answered_it() {
+        let turn = Invocation {
+            output: Some(json!({
+                "taken": true, "provider": "Fake", "model": "fake-model", "cost_usd": 0.25,
+            })),
+            ..Invocation::default()
+        };
+        let read = invoked("w1", "t1", &turn);
+        assert_eq!(
+            (read.provider.as_str(), read.model.as_str()),
+            ("Fake", "fake-model")
+        );
+        assert!((read.cost - 0.25).abs() < 1e-9, "{}", read.cost);
+        let call = Invocation {
+            spend: Some(workspace_invocations::Spend {
+                provider: Some("Fake".to_owned()),
+                model: Some("fake-model".to_owned()),
+                cost_micros: 500_000,
+                ..workspace_invocations::Spend::default()
+            }),
+            ..Invocation::default()
+        };
+        let read = invoked("w1", "c1", &call);
+        assert_eq!(
+            (read.provider.as_str(), read.model.as_str()),
+            ("Fake", "fake-model")
+        );
+        assert!((read.cost - 0.5).abs() < 1e-9, "{}", read.cost);
+    }
+
     #[test]
     fn a_link_ready_again_asks_every_followed_read_at_once() {
         let mut reads = Invocations::new("workspace");
