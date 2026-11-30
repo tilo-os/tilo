@@ -1,7 +1,9 @@
 //! Asking the systemd user manager for a scope.
 //!
 //! Every launch runs in a cgroup of its own, in `app.slice` and part of the graphical
-//! session target.
+//! session target, and of the service that started it: a launch the device's daemon makes ends
+//! when that daemon stops or restarts, as everything else the daemon runs does, instead of
+//! living on beside the next daemon.
 
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -116,12 +118,34 @@ pub fn join_with(
 ) -> Result<String, String> {
     let pid = std::process::id();
     let unit = unit_name(app_id, pid).ok_or_else(|| "its id cannot name a unit".to_string())?;
+    let started_by = started_by();
     join_unit(
         busctl,
         &unit,
-        &request_args(&unit, pid, description, oom),
+        &request_args(&unit, pid, description, oom, started_by.as_deref()),
         timeout,
     )
+}
+
+/// The service this process runs in before it joins a scope of its own: the unit that started it,
+/// which its scope is part of ([`request_args`]).
+#[must_use]
+pub fn started_by() -> Option<String> {
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup").ok()?;
+    service_of(&cgroup).map(str::to_owned)
+}
+
+/// The service a `/proc/<pid>/cgroup` text places a process in directly; never the user manager
+/// itself (`user@<uid>.service`), whose stop is the login's end.
+#[must_use]
+pub fn service_of(cgroup: &str) -> Option<&str> {
+    let unit = cgroup
+        .lines()
+        .find_map(|line| line.strip_prefix("0::"))?
+        .trim_end()
+        .rsplit('/')
+        .next()?;
+    (unit.ends_with(".service") && !unit.starts_with("user@")).then_some(unit)
 }
 
 /// Run one `StartTransientUnit` call of a scope that holds this process and wait until the move into
@@ -159,9 +183,20 @@ fn join_unit(
     }
 }
 
-/// `busctl` arguments for `StartTransientUnit` of a scope holding `pid`.
+/// `busctl` arguments for `StartTransientUnit` of a scope holding `pid`, part of the session target
+/// and of `started_by`, the service that started it, where a service did.
 #[must_use]
-pub fn request_args(unit: &str, pid: u32, description: &str, oom: Oom) -> Vec<String> {
+pub fn request_args(
+    unit: &str,
+    pid: u32,
+    description: &str,
+    oom: Oom,
+    started_by: Option<&str>,
+) -> Vec<String> {
+    let part_of: Vec<String> = std::iter::once(SESSION_TARGET)
+        .chain(started_by)
+        .map(str::to_owned)
+        .collect();
     let mut properties: Vec<Vec<String>> = vec![
         vec!["PIDs".into(), "au".into(), "1".into(), pid.to_string()],
         vec!["Slice".into(), "s".into(), APP_SLICE.into()],
@@ -170,12 +205,11 @@ pub fn request_args(unit: &str, pid: u32, description: &str, oom: Oom) -> Vec<St
             "s".into(),
             "inactive-or-failed".into(),
         ],
-        vec![
-            "PartOf".into(),
-            "as".into(),
-            "1".into(),
-            SESSION_TARGET.into(),
-        ],
+        [
+            vec!["PartOf".into(), "as".into(), part_of.len().to_string()],
+            part_of,
+        ]
+        .concat(),
         vec!["OOMPolicy".into(), "s".into(), oom.policy().into()],
     ];
     // The person just asked for this app: it is born in the startup tier and served before everything
@@ -241,6 +275,7 @@ mod tests {
                 42,
                 "Spo\ntify",
                 Oom::OneProcess,
+                None,
             );
             let tier = crate::priority::tier_properties(
                 crate::priority::Tier::Startup,
@@ -313,6 +348,46 @@ mod tests {
                 unit_name("a b/c", 1).as_deref(),
                 Some("app-tilo-a\\x20b\\x2fc-1.scope")
             );
+            // A launch the daemon made stops with the daemon, so a restart leaves none behind.
+            let request = request_args(
+                "app-tilo-so.tilo.mail-7.scope",
+                7,
+                "Mail",
+                Oom::WholeApp,
+                Some("tilo-peer.service"),
+            );
+            let part_of = request
+                .iter()
+                .position(|a| a == "PartOf")
+                .expect("part of");
+            assert_eq!(
+                request[part_of..part_of + 5],
+                [
+                    "PartOf",
+                    "as",
+                    "2",
+                    "tilo-graphical-session.target",
+                    "tilo-peer.service"
+                ]
+            );
+            assert_eq!(
+                service_of(
+                    "0::/user.slice/user-1000.slice/user@1000.service/app.slice/tilo-peer.service\n"
+                ),
+                Some("tilo-peer.service")
+            );
+            assert_eq!(
+                service_of("0::/user.slice/user-1000.slice/user@1000.service\n"),
+                None,
+                "the user manager is the login, not a service that started the app"
+            );
+            assert_eq!(
+                service_of(
+                    "0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-tilo-a-7.scope\n"
+                ),
+                None
+            );
+            assert_eq!(service_of("1:name=systemd:/x.service\n"), None);
             assert_eq!(unit_name("", 1), None);
             assert_eq!(unit_name(&"x".repeat(250), 1), None);
             assert!(cgroup_is_unit(
@@ -358,7 +433,8 @@ mod tests {
                         &format!("app-tilo-so.tilo.notes-{pid}.scope"),
                         pid,
                         "Notes",
-                        Oom::WholeApp
+                        Oom::WholeApp,
+                        started_by().as_deref(),
                     )
                 );
                 // A Tilo app ends whole when the kernel picks any of it.

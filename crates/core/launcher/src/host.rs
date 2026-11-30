@@ -569,6 +569,7 @@ mod tests {
                         pid,
                         "Probe",
                         scope::Oom::OneProcess,
+                        scope::started_by().as_deref(),
                     )
                 );
             }
