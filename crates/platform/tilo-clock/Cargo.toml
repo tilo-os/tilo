@@ -13,6 +13,10 @@ description = "The sanctioned monotonic and wall clocks on every target, Unix-ti
 [features]
 # Scoped monotonic and wall readings for deterministic tests only.
 test-support = []
+# The monotonic clock a synchronous capture of the layout holds, so what it reads is the frames
+# it ran and not the machine's speed. A host that holds its own clock turns this on; it carries
+# none of `test-support`'s other behaviour.
+held-clock = []
 
 [lib]
 name = "tilo_clock"

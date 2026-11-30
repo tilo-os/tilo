@@ -156,6 +156,10 @@ impl Staged {
             window: Window::open(app, packages, opening)?,
             work: Work::default(),
         };
+        // A check lays the window out in frames of its own: its captures read the frames they ran
+        // as their time, so a loaded machine settles what an idle one does.
+        #[cfg(feature = "layout-check-clock")]
+        staged.window.harness.hold_frame_clock();
         // The window a person sees: the desktop's bar over the app's frame, the app's parts in it,
         // and the app told that the bar hosts them, as the desktop tells it. A view that declares
         // `screen` fills the whole display with no frame, as the session draws the shell, so no

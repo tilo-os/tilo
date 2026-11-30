@@ -98,6 +98,11 @@ launcher = { path = "../../core/launcher" }
 [lints]
 workspace = true
 
+[features]
+# The layout check runs a window's frames on a clock of its own, so a capture settles on the
+# frames it drew and not on the machine's speed.
+layout-check-clock = ["ui/held-clock"]
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 workspace-hack = { version = "0.1" }
 tilo-ui-base = { version = "0.1.0", path = "../../ui/ui-base", default-features = false }

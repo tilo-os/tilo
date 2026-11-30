@@ -40,6 +40,8 @@ host = ["native", "model", "local-daemons", "broker-transport", "webview", "cont
 broker-transport = ["tilo-ui/broker-transport", "tilo-ui-model?/broker-transport", "local-daemons", "tokio/full"]
 # The headless driver's fixtures, for the tests above the runner.
 test-support = ["tilo-ui/test-support", "tilo-ui-model?/test-support", "tilo-ui-base/test-support", "collaboration?/test-support", "runtime-collab?/settings-host", "tilo-ui-chrome/test-support"]
+# The headless capture may run on a clock its frames move (see the toolkit's `held-clock`).
+held-clock = ["tilo-ui-base/held-clock"]
 realtime-video = ["tilo-ui/realtime-video"]
 decode = ["tilo-ui/decode"]
 presentation-feedback = ["tilo-ui/presentation-feedback"]

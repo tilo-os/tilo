@@ -245,6 +245,10 @@ pub use color_compat::ColorCompat;
 pub use platform::local_surface_id;
 pub use taffy;
 pub use text_break::discretionary_hyphen_breaks;
+#[doc(inline)]
+#[cfg(any(test, feature = "test-support", feature = "held-clock"))]
+#[doc(hidden)]
+pub use tilo_clock::testing as clock_testing;
 /// The one image codec: sniff, decode, encode and transform pixels, with the browser's own codecs on
 /// the web.
 pub use tilo_image_codec as image_codec;
@@ -300,7 +304,6 @@ pub use {
     theme::AppearanceIntent, theme::ContentSurface, theme::SurfaceShape, theme::Theme,
     theme::WindowAppearance, theme::resolve_theme_layers, theme::workspace_hue,
 };
-#[doc(inline)]
 pub use {
     tilo_clipboard as clipboard, tilo_clock::time, tilo_dialogs::portal,
     tilo_dialogs::shell as shell_choosers, tilo_notify as notify, tilo_process::env,

@@ -26,7 +26,7 @@ pub mod time {
     pub use crate::from_std as from_file_time;
 
     /// Scoped clock readings used by production-path input and deadline tests.
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "test-support", feature = "held-clock"))]
     pub use crate::testing;
 }
 
@@ -76,7 +76,7 @@ mod imp {
 #[must_use]
 #[inline]
 pub fn now() -> Instant {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "test-support", feature = "held-clock"))]
     if let Some(at) = testing::monotonic_override() {
         return at;
     }
@@ -88,14 +88,14 @@ pub fn now() -> Instant {
 /// time, so a caller waiting for one must draw what is owed instead of sleeping for it.
 #[must_use]
 pub fn is_held() -> bool {
-    #[cfg(any(test, feature = "test-support"))]
+    #[cfg(any(test, feature = "test-support", feature = "held-clock"))]
     if testing::monotonic_override().is_some() {
         return true;
     }
     false
 }
 
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(any(test, feature = "test-support", feature = "held-clock"))]
 pub mod testing {
     use super::time::{Instant, SystemTime};
     use std::cell::Cell;
@@ -119,6 +119,39 @@ pub mod testing {
     pub fn with_monotonic_time<T>(at: Instant, operation: impl FnOnce() -> T) -> T {
         let _restore = Restore(MONOTONIC.with(|clock| clock.replace(Some(at))));
         operation()
+    }
+
+    /// This thread's monotonic clock, held at `at` until the hold drops and moved on by
+    /// [`Self::advance`]: a capture that draws its frames on it reads the frames it ran, not the
+    /// time the machine took to run them.
+    pub struct MonotonicHold {
+        at: Instant,
+        _restore: Restore,
+    }
+
+    impl MonotonicHold {
+        /// Hold this thread's monotonic clock at `at`.
+        #[must_use]
+        pub fn hold(at: Instant) -> Self {
+            let held = MONOTONIC.with(|clock| clock.replace(Some(at)));
+            Self {
+                at,
+                _restore: Restore(held),
+            }
+        }
+
+        /// Move the held clock on by `by`, as a frame moves it, and answer where it now stands.
+        pub fn advance(&mut self, by: super::time::Duration) -> Instant {
+            self.at = self.at.checked_add(by).unwrap_or(self.at);
+            MONOTONIC.with(|clock| clock.set(Some(self.at)));
+            self.at
+        }
+
+        /// Where the held clock stands now.
+        #[must_use]
+        pub fn now(&self) -> Instant {
+            self.at
+        }
     }
 
     struct RestoreWall(Option<u64>);

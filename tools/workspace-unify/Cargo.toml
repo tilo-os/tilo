@@ -1081,7 +1081,7 @@ doc = false
 "tilo-chromium-blocker" = { path = "../../crates/engines/chromium-blocker", default-features = false, features = [] }
 "tilo-cli-kit" = { path = "../../crates/sdk/cli", default-features = false, features = [] }
 "tilo-clipboard" = { path = "../../crates/platform/tilo-clipboard", default-features = false, features = ["os"] }
-"tilo-clock" = { path = "../../crates/platform/tilo-clock", default-features = false, features = ["test-support"] }
+"tilo-clock" = { path = "../../crates/platform/tilo-clock", default-features = false, features = ["held-clock", "test-support"] }
 "tilo-cloud-source" = { path = "../../crates/integrations/cloud-source", default-features = false, features = ["client", "conformance"] }
 "tilo-cloud-source-dav" = { path = "../../crates/integrations/cloud-source-dav", default-features = false, features = ["fake-server"] }
 "tilo-cloud-source-dropbox" = { path = "../../crates/integrations/cloud-source-dropbox", default-features = false, features = ["fake-server"] }
@@ -1311,9 +1311,9 @@ doc = false
 "tilo-typst" = { path = "../../crates/engines/typst-engine", default-features = false, features = [] }
 "tilo-typst-fonts" = { path = "../../crates/engines/tilo-typst-fonts", default-features = false, features = [] }
 "tilo-ui" = { path = "../../crates/ui/ui-core", default-features = false, features = ["broker-transport", "content", "default", "dmabuf-import", "gpu-video", "host", "host-portals", "local-daemons", "model", "mpris", "native", "portal", "syntax-definitions", "test-support"] }
-"tilo-ui-app" = { path = "../../crates/ui/ui-app", default-features = false, features = ["broker-transport", "content", "default", "host", "host-portals", "local-daemons", "model", "mpris", "native", "portal", "test-support", "webview"] }
+"tilo-ui-app" = { path = "../../crates/ui/ui-app", default-features = false, features = ["broker-transport", "content", "default", "held-clock", "host", "host-portals", "local-daemons", "model", "mpris", "native", "portal", "test-support", "webview"] }
 "tilo-ui-assistant" = { path = "../../crates/ui/ui-assistant", default-features = false, features = ["test-support"] }
-"tilo-ui-base" = { path = "../../crates/ui/ui-base", default-features = false, features = ["broker-transport", "default", "dmabuf-import", "gpu-video", "local-daemons", "model", "native", "syntax-definitions", "test-support"] }
+"tilo-ui-base" = { path = "../../crates/ui/ui-base", default-features = false, features = ["broker-transport", "default", "dmabuf-import", "gpu-video", "held-clock", "local-daemons", "model", "native", "syntax-definitions", "test-support"] }
 "tilo-ui-charts" = { path = "../../crates/ui/ui-charts", default-features = false, features = ["test-support"] }
 "tilo-ui-choosers" = { path = "../../crates/ui/ui-choosers", default-features = false, features = ["test-support"] }
 "tilo-ui-chrome" = { path = "../../crates/ui/ui-chrome", default-features = false, features = ["default", "local-daemons", "model", "native", "test-support"] }
@@ -1373,7 +1373,7 @@ doc = false
 "tilo-x11-transfer" = { path = "../../crates/desktop/x11-transfer", default-features = false, features = [] }
 "tilolang" = { path = "../../crates/lang/tilolang", default-features = false, features = [] }
 "tilolang-calendar" = { path = "../../crates/integrations/tilolang-calendar", default-features = false, features = ["default", "engine", "test-support"] }
-"tilolang-cli" = { path = "../../crates/lang/tilolang-cli", default-features = false, features = [] }
+"tilolang-cli" = { path = "../../crates/lang/tilolang-cli", default-features = false, features = ["layout-check-clock"] }
 "tilolang-engine" = { path = "../../crates/lang/tilolang-engine", default-features = false, features = [] }
 "tilolang-grayjay" = { path = "../../crates/integrations/tilolang-grayjay", default-features = false, features = ["default", "testing"] }
 "tilolang-lex" = { path = "../../crates/lang/tilolang-lex", default-features = false, features = [] }

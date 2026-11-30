@@ -11,7 +11,9 @@ name = "tilo-layout-check"
 path = "src/main.rs"
 
 [dependencies]
-tilolang-cli = { path = "../../crates/lang/tilolang-cli" }
+# A check lays a window out in frames of its own, on a clock they move: what settles does so
+# after the same frames on an idle machine and a loaded one.
+tilolang-cli = { path = "../../crates/lang/tilolang-cli", features = ["layout-check-clock"] }
 # The sample answers of the outside services a staged scenario stands on, taken in through the
 # services' origins as a seeded workspace takes them in.
 tilolang-mail = { path = "../../crates/integrations/tilolang-mail", default-features = false }

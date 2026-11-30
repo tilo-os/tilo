@@ -233,6 +233,10 @@ impl Painted {
 /// An [`App`] run on a surface with no display. See the module documentation.
 pub struct Driver {
     app: Box<App>,
+    /// The monotonic clock the frames move, where a host holds one (the layout check's captures):
+    /// what a capture reads as its own time is the frames it ran, not the machine's speed.
+    #[cfg(feature = "held-clock")]
+    frame_clock: Option<tilo_ui_base::clock_testing::MonotonicHold>,
     surface: Surface,
     scene: Scene,
     damage: SurfaceDamage,
@@ -332,6 +336,8 @@ impl Driver {
         let scale = 1.0;
         Self {
             app,
+            #[cfg(feature = "held-clock")]
+            frame_clock: None,
             surface: Surface::new(viewport, scale),
             scene: Scene::new(),
             // A window of its own paints members' pointers and activity over the widgets.
@@ -595,6 +601,10 @@ impl Driver {
     /// at once, so what the driver shows is the app at rest. Whether the app wants another frame.
     fn run_frame(&mut self) -> bool {
         let _running = self.running();
+        #[cfg(feature = "held-clock")]
+        if let Some(clock) = &mut self.frame_clock {
+            clock.advance(crate::headless::CAPTURE_FRAME_INTERVAL);
+        }
         // What the widgets' update moves — a pan, a fade, a closure that answers what it waits for —
         // advances in the surface frame's own model pump, which a window runs before it synchronizes.
         let mut again = true;
@@ -1889,6 +1899,19 @@ impl Driver {
     #[must_use]
     pub fn interaction_environment(&self) -> tilo_ui_base::interaction::InteractionEnvironment {
         self.app.interaction_environment()
+    }
+
+    /// Run this driver's frames on a monotonic clock they move: each frame advances it by the
+    /// interval a capture presents frames at, so what a capture waits for arrives after the same
+    /// frames on an idle machine and a loaded one.
+    ///
+    /// A host that owns its process and lays windows out in frames of its own (the layout check)
+    /// takes it; a window a person sees does not.
+    #[cfg(feature = "held-clock")]
+    pub fn hold_frame_clock(&mut self) {
+        self.frame_clock = Some(tilo_ui_base::clock_testing::MonotonicHold::hold(
+            crate::time::now(),
+        ));
     }
 
     /// The platform whose conventions the app follows (its command key, its shortcuts).

@@ -73,6 +73,9 @@ broker-transport = ["local-daemons", "tokio/full"]
 # fixtures a test draws with ([`headless::Driver::mount`], the pinned font
 # catalogue) come with it.
 test-support = ["tilo-clock/test-support"]
+# A host that holds its own monotonic clock (the layout check's captures): its frames are what
+# the clock reads, so what settles does so on any machine.
+held-clock = ["tilo-clock/held-clock"]
 presentation-feedback = ["dep:wgpu-hal"]
 # Persist DXC-compiled shaders between runs on Windows. It needs the patched
 # wgpu-hal (vendor/wgpu-hal), which crates.io does not have, so it stays off
