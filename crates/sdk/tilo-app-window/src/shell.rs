@@ -665,7 +665,9 @@ pub fn header_rules(mut shell: UiNode) -> UiNode {
             Some(Value::Text(label)) => label.as_str(),
             _ => "",
         };
-        shown.iter().any(|shown| shown == label)
+        // A label names a control only where it says something: an icon-only button named for
+        // assistive technology alone is no line of the content, so the bar keeps it.
+        (!label.trim().is_empty() && shown.iter().any(|shown| shown == label))
             || node
                 .events
                 .get(event)
@@ -697,7 +699,24 @@ pub fn header_rules(mut shell: UiNode) -> UiNode {
     };
     for part in ["actions", "overview_actions"] {
         let children = part_children(&shell, part);
-        let actions: Vec<UiNode> = children.iter().filter_map(&kept).collect();
+        let mut actions: Vec<UiNode> = Vec::new();
+        for node in children.iter().filter_map(&kept) {
+            // The same call twice is one control to a person: a read run again and a bar's own
+            // addition can both name it, and the bar lists it once. A press that opens a view
+            // says no call, so two of those are two controls.
+            let call = node
+                .events
+                .get("press")
+                .filter(|event| event.invokes.is_some());
+            let already = call.is_some_and(|call| {
+                actions
+                    .iter()
+                    .any(|kept: &UiNode| kept.events.get("press") == Some(call))
+            });
+            if !already {
+                actions.push(node);
+            }
+        }
         shell = with_part(shell, part, actions);
     }
     shell
@@ -709,6 +728,7 @@ fn offered(node: &UiNode, shown: &mut Vec<String>, bound: &mut Vec<(String, Stri
     if node.kind == kind("Button")
         && node.events.contains_key("press")
         && let Some(Value::Text(label)) = node.props.get("label")
+        && !label.trim().is_empty()
     {
         shown.push(label.clone());
     }
@@ -1115,6 +1135,93 @@ mod tests {
             Some(&Value::text("Counter")),
             "the bar keeps the title: the shell hides it while the page's heading shows it"
         );
+    }
+
+    // A header action drawn as its icon alone is named for assistive technology, not by a label:
+    // the content's own icon-only buttons say nothing, so they mark nothing repeated and the bar
+    // keeps every one of its actions.
+    #[test]
+    fn a_bar_keeps_its_icon_only_actions_beside_the_content_s_empty_labels() {
+        let action = |key: &str, label: &str, name: Option<&str>, icon: Option<&str>| {
+            let mut props = vec![("label", Value::text(label))];
+            if let Some(icon) = icon {
+                props.push(("icon", Value::text(icon)));
+                props.push(("icon_only", Value::Bool(true)));
+            }
+            if let Some(name) = name {
+                props.push(("accessible_name", Value::text(name)));
+            }
+            let mut button = node("Button", key, &props);
+            // Each runs a call of its own, as a real view's controls do.
+            let press = Event {
+                toggles: Some((key.to_owned(), "on".to_owned())),
+                ..Event::default()
+            };
+            button.events.insert("press".to_owned(), press);
+            button
+        };
+        let bare = shell(
+            "calendar",
+            vec![
+                (
+                    "actions",
+                    vec![
+                        action("event", "New event", None, Some("plus")),
+                        action("help", "", Some("Keyboard shortcuts"), Some("circle-help")),
+                        action("sync", "", Some("Sync calendars"), Some("refresh")),
+                    ],
+                ),
+                (
+                    "content",
+                    vec![
+                        action("prev", "", Some("Previous week"), Some("chevron-left")),
+                        action("next", "", Some("Next week"), Some("chevron-right")),
+                    ],
+                ),
+            ],
+            &[],
+        );
+        let ruled = header_rules(bare);
+        let actions: Vec<&str> = part_children(&ruled, "actions")
+            .iter()
+            .map(|node| node.key.as_str())
+            .collect();
+        assert_eq!(
+            actions,
+            ["event", "help", "sync"],
+            "the bar keeps the actions named for a reader alone"
+        );
+    }
+
+    // One bar lists one call once: the same press that a read ran again put in the bar twice is
+    // one control to a person.
+    #[test]
+    fn a_bar_lists_the_same_call_once() {
+        let call = |key: &str| {
+            let mut button = button(key, "New task");
+            let press = Event {
+                invokes: Some(crate::Invocation {
+                    resource: "so.tilo.tasks".to_owned(),
+                    key: None,
+                    action: "new_task".to_owned(),
+                    press: None,
+                    whole: false,
+                }),
+                ..Event::default()
+            };
+            button.events.insert("press".to_owned(), press);
+            button
+        };
+        let ruled = header_rules(shell(
+            "tasks",
+            vec![("actions", vec![call("new"), call("new-again")])],
+            &[],
+        ));
+        let actions: Vec<&str> = part_children(&ruled, "actions")
+            .iter()
+            .map(|node| node.key.as_str())
+            .collect();
+        assert_eq!(actions, ["new"], "the same call stands once");
     }
 
     #[test]
