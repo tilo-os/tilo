@@ -95,8 +95,12 @@ case $command in
             if [[ -f $state/runner.pid ]] && kill -0 "$(<"$state/runner.pid")" 2>/dev/null; then
                 echo "a session is already up (tools/dev/headless.sh down stops it)" >&2; exit 1
             fi
+            bin=${CARGO_TARGET_DIR:-target}/debug/tilo-local
+            if [[ ! -x $bin ]] || [[ -n $(find tools/tilo-local crates/platform/tilo-socket crates/platform/advisory-lock -type f -newer "$bin" -print -quit 2>/dev/null) ]]; then
+                cargo build --locked --quiet --package tilo-local >&2 || exit 1
+            fi
             rm -f "$state/ready.json"
-            setsid cargo headless --state "$state" "$@" > "$state/runner.log" 2>&1 < /dev/null &
+            setsid "$bin" headless --state "$state" "$@" > "$state/runner.log" 2>&1 < /dev/null &
             echo $! > "$state/runner.pid"
             until [[ -f $state/ready.json ]]; do
                 kill -0 "$(<"$state/runner.pid")" 2>/dev/null \
@@ -107,7 +111,14 @@ case $command in
         took "the session is up"
         ;;
     swap)
-        there cargo headless swap --state "$state" "$@"
+        there bash -c '
+            state=$1; shift
+            bin=${CARGO_TARGET_DIR:-target}/debug/tilo-local
+            if [[ ! -x $bin ]] || [[ -n $(find tools/tilo-local crates/platform/tilo-socket crates/platform/advisory-lock -type f -newer "$bin" -print -quit 2>/dev/null) ]]; then
+                cargo build --locked --quiet --package tilo-local >&2 || exit 1
+            fi
+            exec "$bin" headless swap --state "$state" "$@"
+        ' _ "$state" "$@"
         took "swapped $*"
         ;;
     step)
@@ -131,14 +142,26 @@ case $command in
         exit "$status"
         ;;
     tilolang)
-        # The session build's own CLI build: unchanged crates leave nothing to compile.
+        # The session build's own CLI build: reuse the staged binary directly when no Rust crate
+        # source is newer, avoiding a cargo/t round-trip while iterating on .tl apps.
         # What it writes in the tree (`check --write-ids`' app.ids, `fmt`, `describe --write`) comes
         # back here: the files newer than the run's start, as the call's output; its words go to
         # stderr.
         set +e
-        there bash -c 'cargo build --locked --quiet $(bash dist/dev/nested-session-build.sh --builds | grep -- "--bin tilolang ") >&2 \
-            || exit 1
-            mark=$(mktemp -p target); target/lounge-local/tilolang "$@" >&2; status=$?
+        there bash -c '
+            bin=
+            for cand in target/nested-session/bin/tilolang target/lounge-local/tilolang; do
+                if [[ -x $cand ]] && [[ -z $(find crates Cargo.lock -type f -newer "$cand" -print -quit 2>/dev/null) ]]; then
+                    bin=$cand
+                    break
+                fi
+            done
+            if [[ -z $bin ]]; then
+                cargo build --locked --quiet $(bash dist/dev/nested-session-build.sh --builds | grep -- "--bin tilolang ") >&2 \
+                    || exit 1
+                bin=target/lounge-local/tilolang
+            fi
+            mark=$(mktemp -p target); "$bin" "$@" >&2; status=$?
             find . \( -path ./target -o -path ./.git \) -prune -o -type f -newer "$mark" -print0 \
                 | tar -c --null -T - | base64 -w0
             rm -f "$mark"; exit $status' _ "$@" | base64 -d -i | tar -x -v
