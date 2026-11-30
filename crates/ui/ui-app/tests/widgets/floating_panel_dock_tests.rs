@@ -144,8 +144,11 @@ fn a_press_off_a_panel_with_a_dismiss_reports_it_and_one_on_it_does_not() {
     host.relayout();
     let rect = host.root::<DeclaredPanel>().get_rect();
 
-    host.hover_at(rect.x1 + 60.0, rect.y1 + 60.0);
-    host.click_at(rect.x1 + 60.0, rect.y1 + 60.0);
+    // Off the panel's right edge, level with the card: the panel reaches the window's foot, so a
+    // press under it would land outside the window, where no press on what it dims can be.
+    let (off_x, off_y) = (rect.x1 + 60.0, f64::midpoint(rect.y0, rect.y1));
+    host.hover_at(off_x, off_y);
+    host.click_at(off_x, off_y);
     assert_eq!(queue.take(), [fired("panel", "dismiss", None)]);
 
     let (x, y) = (
