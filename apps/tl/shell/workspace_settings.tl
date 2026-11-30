@@ -490,6 +490,9 @@ view ws_agents(s: device.WorkspaceSettings) {
         ws_review(s, review)
     } else {
         stack(gap: .section) {
+            if let working = a.working {
+                ui.Spinner(label: working, beside: .caption)
+            }
             // With no agents the empty state is the tab's whole introduction.
             if not a.agents.is_empty() {
                 ui.ListRow(
@@ -608,6 +611,9 @@ view ws_review(s: device.WorkspaceSettings, r: device.AgentReview) {
             ui.Button(r.back, icon: .chevron_left) {
                 on press: device.end_review(s)
             }
+        }
+        if let working = s.agents.working {
+            ui.Spinner(label: working, beside: .caption)
         }
         ui.ListRow(r.name, secondary: r.status, badge: r.tag) {
             avatar: {

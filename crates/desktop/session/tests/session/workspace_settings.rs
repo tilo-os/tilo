@@ -844,6 +844,15 @@ fn workspace_settings_answers_for_an_agent_and_takes_it_out() {
             model: "local/sonnet".to_owned(),
         },
     );
+    crate::common::until(
+        &mut session,
+        "the review shows the model it chose",
+        |session| {
+            shown_review(session)
+                .models
+                .is_some_and(|models| models.summary == "Sonnet from Anthropic")
+        },
+    );
     let chosen = shown_review(&session)
         .models
         .expect("the review offers models");
@@ -876,20 +885,24 @@ fn workspace_settings_answers_for_an_agent_and_takes_it_out() {
             agent: "helper".to_owned(),
         },
     );
-    crate::common::until(&mut session, "the agent leaves the list", |session| {
-        agents_shown(session).agents.is_empty()
-    });
+    crate::common::until(
+        &mut session,
+        "the agent leaves the list and the workspace",
+        |session| {
+            let listed = agents_shown(session).agents.is_empty();
+            let held = session.handle().read(|tree| {
+                tree.active_workspace()
+                    .unwrap()
+                    .policy
+                    .agent_members_at(tilo_clock::unix_now())
+                    .is_empty()
+            });
+            listed && held
+        },
+    );
     let after = agents_shown(&session);
     assert!(after.review.is_none(), "retiring ends the review");
     assert!(after.agents.is_empty(), "the sheet lists no agent again");
-    let held = session.handle().read(|tree| {
-        tree.active_workspace()
-            .unwrap()
-            .policy
-            .agent_members_at(tilo_clock::unix_now())
-            .len()
-    });
-    assert_eq!(held, 0, "the workspace holds no agent again");
 }
 
 /// An app that opens `kind` here.
@@ -1390,6 +1403,15 @@ fn workspace_settings_makes_the_workspaces_agents() {
         },
     );
     ask(&mut session, &WorkspaceSettingsEffect::EndReview);
+    crate::common::until(
+        &mut session,
+        "the row shows the model it chose",
+        |session| {
+            agents_shown(session).agents.iter().any(|agent| {
+                agent.key == "analyst" && agent.model == "Model: Sonnet from Anthropic"
+            })
+        },
+    );
     let row = listed_agent(&session, "analyst");
     assert_eq!(row.model, "Model: Sonnet from Anthropic");
     let admitted = session.handle().read(|tree| {
@@ -1497,6 +1519,15 @@ fn workspace_settings_sets_what_an_agent_may_spend_a_day() {
         &WorkspaceSettingsEffect::SetAgentSpendLimit {
             agent: "analyst".to_owned(),
             dollars: "5".to_owned(),
+        },
+    );
+    crate::common::until(
+        &mut session,
+        "the review shows the day's limit",
+        |session| {
+            shown_review(session)
+                .limit
+                .is_some_and(|limit| limit.summary == "$5 a day")
         },
     );
     let limit = shown_review(&session).limit.expect("the day's limit");

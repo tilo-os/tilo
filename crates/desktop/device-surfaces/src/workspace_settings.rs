@@ -768,6 +768,9 @@ pub struct AgentsPane {
     pub empty: Empty,
     /// Why the controls do not take input, for someone who may not use them.
     pub footnote: Option<String>,
+    /// The change the workspace has not answered yet, in the person's words: the tab shows it
+    /// under way until its answer lands.
+    pub working: Option<String>,
     /// The agent being reviewed, shown in the roster's place.
     pub review: Option<AgentReview>,
 }

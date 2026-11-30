@@ -246,6 +246,7 @@ pub(crate) fn follow(
     // agents' record owes this device, before what the person asks now.
     handle.read(|tree| fed.tabs.emoji.settle(tree, person));
     handle.read(|tree| fed.tabs.agents.settle(tree, person));
+    settle_agent_ask(state, fed);
     for effect in state.take_asked() {
         ask(state, fed, intents, effect);
     }
@@ -721,21 +722,50 @@ fn agent_ask(
         return;
     };
     match answered {
-        agents::Answered::Show(review) => {
-            if let sheet::WorkspaceSettingsEffect::RemoveAgent { agent } = effect
-                && let Some(member) = fed
+        // The tab shows the change under way until its answer lands, on the pass this wakes.
+        agents::Answered::Waiting => {
+            let shown = state.settings();
+            let review = shown.agents.review.as_ref().map(|row| row.agent.clone());
+            show(state, fed, shown.tab, review.as_deref());
+        }
+        agents::Answered::Refused(reason) => refuse(state, fed, &reason),
+    }
+}
+
+/// Apply what the workspace answered the tab's own changes, each on the pass it woke: the list
+/// shows the change, and a retirement takes back what the workspace admitted the agent with.
+fn settle_agent_ask(state: &crate::workspace_settings::WorkspaceSettingsState, fed: &Feeding<'_>) {
+    for (effect, answer) in fed.tabs.agents.taken() {
+        fed.tabs.agents.refreshed();
+        if let Err(reason) = answer {
+            refuse(state, fed, &reason);
+            continue;
+        }
+        let shown = state.settings();
+        let watching = shown.agents.review.as_ref().map(|row| row.agent.clone());
+        let workspace = workspace_in_front(fed);
+        let review = match &effect {
+            sheet::WorkspaceSettingsEffect::RemoveAgent { agent } => {
+                if let Some(member) = fed
                     .tabs
                     .agents
                     .member(workspace.as_ref(), fed.person, agent)
-            {
-                edit(fed.handle, fed.person, |ws, actor| {
-                    domain::remove_agent(ws, actor, &member)
-                });
+                {
+                    edit(fed.handle, fed.person, |ws, actor| {
+                        domain::remove_agent(ws, actor, &member)
+                    });
+                }
+                // The agent retired leaves the review it was shown in; any other stays.
+                watching.filter(|current| current != agent)
             }
-            show(state, fed, state.settings().tab, review.as_deref());
-        }
-        agents::Answered::Done => {}
-        agents::Answered::Refused(reason) => refuse(state, fed, &reason),
+            sheet::WorkspaceSettingsEffect::SetAgentModel { agent, .. }
+            | sheet::WorkspaceSettingsEffect::SetAgentSpendLimit { agent, .. } => {
+                // A review the person went back from is not reopened for its answer.
+                (watching.as_deref() == Some(agent.as_str())).then(|| agent.clone())
+            }
+            _ => watching,
+        };
+        show(state, fed, shown.tab, review.as_deref());
     }
 }
 

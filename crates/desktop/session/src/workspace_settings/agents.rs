@@ -124,11 +124,10 @@ pub(crate) fn made(answer: &serde_json::Value) -> String {
 
 /// What the tab made of one of the sheet's asks.
 pub(crate) enum Answered {
-    /// The tab is shown again: the review of the agent named, or the roster.
-    Show(Option<String>),
-    /// Nothing to show anew: the list's change shows when it lands.
-    Done,
-    /// The change was refused, in the person's words.
+    /// The change is asked of the workspace on the link, and the tab says so until the answer
+    /// lands on the pass that wakes for it.
+    Waiting,
+    /// The change was refused before it was asked, in the person's words.
     Refused(String),
 }
 
@@ -149,6 +148,11 @@ pub(crate) struct Agents {
     /// The list whose admitted agents this device was last brought in step with: its workspace
     /// and revision.
     settled: RefCell<Option<(String, u64)>>,
+    /// The tab's own changes the daemon has not answered, each with the change it answers: the
+    /// pane shows them under way, and the pass that wakes for an answer applies it.
+    asking: crate::off_loop::Pending<sheet::WorkspaceSettingsEffect, Result<(), String>>,
+    /// What the pane says is under way, in the person's words, until an answer came.
+    working: RefCell<Option<String>>,
 }
 
 /// The list as the tab follows it.
@@ -203,6 +207,8 @@ impl Agents {
             open: RefCell::default(),
             shown: RefCell::default(),
             settled: RefCell::default(),
+            asking: crate::off_loop::Pending::default(),
+            working: RefCell::default(),
         }
     }
 
@@ -245,14 +251,41 @@ impl Agents {
             },
         };
         let config = self.models(workspace);
-        Self::pane_of(
+        let mut pane = Self::pane_of(
             workspace,
             &record,
             person,
             (names, apps, &config),
             may,
             review,
-        )
+        );
+        pane.working = self.working();
+        pane
+    }
+
+    /// The tab's change the workspace has not answered yet, as the pane says it: nothing while
+    /// every change was answered.
+    fn working(&self) -> Option<String> {
+        self.working.borrow().clone()
+    }
+
+    /// The answers that came since the pass last took them, each with the change it answers:
+    /// applied on the pass that woke for them.
+    #[must_use]
+    pub(crate) fn taken(&self) -> Vec<(sheet::WorkspaceSettingsEffect, Result<(), String>)> {
+        let taken = self.asking.take();
+        if !taken.is_empty() {
+            *self.working.borrow_mut() = None;
+        }
+        taken
+    }
+
+    /// Take in what the workspace answered a change this tab made: the list moves at once, not
+    /// once the follow next reads it.
+    pub(crate) fn refreshed(&self) {
+        if let Some(open) = self.open.borrow().as_ref() {
+            open.record.changed();
+        }
     }
 
     /// The tab with nothing to show here: no workspace in front, or the agents could not be opened
@@ -343,6 +376,7 @@ impl Agents {
             name: t("workspace-settings-agent-name"),
             model: t("workspace-settings-agent-model"),
             model_default: t("workspace-settings-agent-model-default-choice"),
+            working: None,
             models: agent_access::agent_models(config, "")
                 .map(|models| {
                     models
@@ -702,24 +736,34 @@ impl Agents {
         effect: &sheet::WorkspaceSettingsEffect,
     ) -> Option<Answered> {
         use sheet::WorkspaceSettingsEffect as Ask;
-        let shown = |done: Result<(), String>, review: Option<&str>| match done {
-            Ok(()) => Answered::Show(review.map(str::to_owned)),
-            Err(reason) => Answered::Refused(reason),
+        let Some(workspace) = workspace else {
+            return Some(Answered::Refused(t(
+                "workspace-settings-agents-unavailable",
+            )));
+        };
+        let asked = |change: AgentsChange| {
+            self.start_with(effect, Self::message(workspace, change));
+            Answered::Waiting
         };
         Some(match effect {
+            // The record is the admission: the agent works here because Chat's record names it.
             Ask::AddAgent { name, model } => {
-                // The record is the admission: the agent works here because Chat's record names
-                // it.
-                match self.create(workspace, person, (name.as_str(), None), model) {
-                    Ok(_) => Answered::Done,
+                match self.create_request(workspace, person, name, model) {
+                    Ok(message) => {
+                        self.start_with(effect, message);
+                        Answered::Waiting
+                    }
                     Err(reason) => Answered::Refused(reason),
                 }
             }
             // The review was of an agent the workspace no longer lists.
-            Ask::RemoveAgent { agent } => shown(self.retire(workspace, agent), None),
-            Ask::SetAgentModel { agent, model } => {
-                shown(self.set_model(workspace, agent, model), Some(agent))
-            }
+            Ask::RemoveAgent { agent } => asked(AgentsChange::Retire(agent.clone())),
+            Ask::SetAgentModel { agent, model } => asked(AgentsChange::Update(
+                Record::SET_AGENT_MODEL.with(actions::SetAgentModel {
+                    agent: Id::from_raw(agent.clone()),
+                    model: (!model.is_empty()).then(|| model.clone()),
+                }),
+            )),
             Ask::SetAgentSpendLimit { agent, dollars } => {
                 // What its field held, in dollars, or no limit at all where it held nothing.
                 let limit_micros = if dollars.is_empty() {
@@ -732,10 +776,42 @@ impl Agents {
                     };
                     Some(micros)
                 };
-                shown(self.set_limit(workspace, agent, limit_micros), Some(agent))
+                asked(AgentsChange::Update(Record::SET_AGENT_SPEND_LIMIT.with(
+                    actions::SetAgentSpendLimit {
+                        agent: Id::from_raw(agent.clone()),
+                        limit_micros,
+                    },
+                )))
             }
             _ => return None,
         })
+    }
+
+    /// The message that asks `workspace` for `change`, as the person the link answers.
+    fn message(
+        workspace: &Workspace,
+        change: AgentsChange,
+    ) -> tilo_actions::remote::RemoteActionMessage {
+        tilo_actions::remote::RemoteActionMessage::Invoke(
+            change.request(&workspace.id().to_string()),
+        )
+    }
+
+    /// Ask the daemon `message`, on the link, and keep the action pending in the pane until its
+    /// answer lands: what the pass then applies ([`Self::taken`]).
+    fn start_with(
+        &self,
+        effect: &sheet::WorkspaceSettingsEffect,
+        message: tilo_actions::remote::RemoteActionMessage,
+    ) {
+        let daemon = self.daemon.clone();
+        self.asking.ask_on(
+            self.daemon.runtime(),
+            effect.clone(),
+            async move { daemon.dispatch(None, &message).await.map(drop) },
+            std::sync::Arc::clone(&self.wake),
+        );
+        *self.working.borrow_mut() = working_on(effect);
     }
 
     /// The request that makes `name` an agent in `workspace`, as `person`, with the id the record
@@ -769,11 +845,13 @@ impl Agents {
     }
 
     /// Make an agent called `name` as the workspace lets the person, and answer its id and the
-    /// name the record keeps for it, so the caller can list it and admit it.
+    /// name the record keeps for it, so the caller can list it and admit it: a test's, asked and
+    /// waited for on the thread that asks.
     ///
     /// # Errors
     /// The workspace's agents could not be opened here, no name was typed, or Chat's grants refuse
     /// the change.
+    #[cfg(test)]
     pub(crate) fn create(
         &self,
         workspace: Option<&Workspace>,
@@ -788,7 +866,7 @@ impl Agents {
         let id = self
             .record(workspace, person)
             .map(|record| record.get().free_id(name.as_str()));
-        let id = self.ask(
+        let id = self.ask_now(
             workspace,
             AgentsChange::Create(actions::CreateAgent {
                 avatar: None,
@@ -813,7 +891,7 @@ impl Agents {
         agent: &str,
         avatar: Option<&str>,
     ) -> Result<(), String> {
-        self.ask(
+        self.ask_now(
             workspace,
             AgentsChange::Update(Record::SET_AGENT_AVATAR.with(actions::SetAgentAvatar {
                 agent: Id::from_raw(agent.to_owned()),
@@ -838,79 +916,54 @@ impl Agents {
             .map(tilo_app::tilo_workspace_agent::Agent::member)
     }
 
-    /// Retire the agent `agent`: it takes no new work, and what it did stays
-    /// readable.
+    /// Retire the agent `agent`: it takes no new work, and what it did stays readable: a test's,
+    /// asked and waited for on the thread that asks.
     ///
     /// # Errors
     /// The workspace's agents could not be opened here, or Chat's grants
     /// refuse the change.
+    #[cfg(test)]
     pub(crate) fn retire(&self, workspace: Option<&Workspace>, agent: &str) -> Result<(), String> {
-        self.ask(workspace, AgentsChange::Retire(agent.to_owned()))
+        self.ask_now(workspace, AgentsChange::Retire(agent.to_owned()))
             .map(drop)
     }
 
-    /// Choose the model the agent `agent` plans with.
-    ///
-    /// # Errors
-    /// The workspace's agents could not be opened here, or Chat's grants refuse
-    /// the change.
-    pub(crate) fn set_model(
-        &self,
-        workspace: Option<&Workspace>,
-        agent: &str,
-        model: &str,
-    ) -> Result<(), String> {
-        self.ask(
-            workspace,
-            AgentsChange::Update(Record::SET_AGENT_MODEL.with(actions::SetAgentModel {
-                agent: Id::from_raw(agent.to_owned()),
-                model: (!model.is_empty()).then(|| model.to_owned()),
-            })),
-        )
-        .map(drop)
-    }
-
-    /// Set what the agent `agent` may spend a day: `None` spends unmetered.
-    ///
-    /// # Errors
-    /// The workspace's agents could not be opened here, or Chat's grants refuse
-    /// the change.
-    pub(crate) fn set_limit(
-        &self,
-        workspace: Option<&Workspace>,
-        agent: &str,
-        limit_micros: Option<u64>,
-    ) -> Result<(), String> {
-        self.ask(
-            workspace,
-            AgentsChange::Update(
-                Record::SET_AGENT_SPEND_LIMIT.with(actions::SetAgentSpendLimit {
-                    agent: Id::from_raw(agent.to_owned()),
-                    limit_micros,
-                }),
-            ),
-        )
-        .map(drop)
-    }
-
-    /// Ask the workspace for `change` and wait for its answer, then take in what it wrote: the
-    /// agent's id for one made.
+    /// Ask the workspace for `change` and wait for its answer, then take in what it wrote: a
+    /// test's path. The sheet's own changes ask on the link and stay pending instead
+    /// ([`Self::answer`]).
     ///
     /// # Errors
     /// No workspace is in front, the workspace's grants or the record refuse the change, or the
     /// service did not answer in time.
-    fn ask(&self, workspace: Option<&Workspace>, change: AgentsChange) -> Result<String, String> {
+    #[cfg(test)]
+    fn ask_now(
+        &self,
+        workspace: Option<&Workspace>,
+        change: AgentsChange,
+    ) -> Result<String, String> {
         let workspace = workspace.ok_or_else(|| t("workspace-settings-agents-unavailable"))?;
-        let message = tilo_actions::remote::RemoteActionMessage::Invoke(
-            change.request(&workspace.id().to_string()),
-        );
-        let answer = self.daemon.dispatch_blocking(None, &message)?;
-        // What it wrote shows at once, not once the follow next reads it.
-        if let Some(open) = self.open.borrow().as_ref() {
-            open.record.changed();
-        }
+        let call = tilo_session_client::daemon_documents::action_call(
+            None,
+            &Self::message(workspace, change),
+        )?;
+        let answer =
+            tilo_session_client::daemon_documents::action_value(self.daemon.ask_blocking(call)?)?;
+        self.refreshed();
         Ok(made(&answer))
     }
+}
+
+/// What the pane says is under way for `effect`, in the person's words: none for a change of the
+/// tab's that is no agent's.
+fn working_on(effect: &sheet::WorkspaceSettingsEffect) -> Option<String> {
+    use sheet::WorkspaceSettingsEffect as Ask;
+    Some(match effect {
+        Ask::AddAgent { .. } => t("workspace-settings-agent-adding"),
+        Ask::RemoveAgent { .. } => t("workspace-settings-agent-retiring"),
+        Ask::SetAgentModel { .. } => t("workspace-settings-agent-choosing-model"),
+        Ask::SetAgentSpendLimit { .. } => t("workspace-settings-agent-setting-limit"),
+        _ => return None,
+    })
 }
 
 /// Today, as a day's counter keeps it: this device's clock.
