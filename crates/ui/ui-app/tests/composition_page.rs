@@ -338,3 +338,48 @@ fn opening_tag(html: &str, id: u32) -> Option<&str> {
     let end = at + html[at..].find('>')?;
     html.get(start..=end)
 }
+
+/// A map stands on the page as a region named for what it is: the name a screen reader says for
+/// a canvas, and what a tool reads to find it.
+#[test]
+fn a_map_stands_on_the_page_as_a_region_named_for_what_it_is() {
+    use tilo_ui_base::component::Described as _;
+    let map = tilo_ui_map::Map::from_props(
+        "canvas",
+        tilo_ui_map::MapProps {
+            name: Some("Canvas".into()),
+            ..tilo_ui_map::MapProps::default()
+        },
+    );
+    let mut frame = framed(Box::new(map), (640, 400));
+    let composition = shown(&mut frame);
+    let mut page = Page::new();
+    let html = page.render(&composition);
+    assert!(
+        html.contains("aria-label=\"Canvas\""),
+        "the page names the canvas a region: {html}"
+    );
+}
+
+/// An empty canvas — one with nothing on it yet — is named too: the page shows it as a picture
+/// where it has no element to hold a name of its own.
+#[test]
+fn an_empty_canvas_stands_on_the_page_named_too() {
+    use tilo_ui_base::component::Described as _;
+    let map = tilo_ui_map::Map::from_props(
+        "canvas",
+        tilo_ui_map::MapProps {
+            name: Some("Canvas".into()),
+            hint: Some("Click anywhere and say what you want".into()),
+            ..tilo_ui_map::MapProps::default()
+        },
+    );
+    let mut frame = framed(Box::new(map), (640, 400));
+    let composition = shown(&mut frame);
+    let mut page = Page::new();
+    let html = page.render(&composition);
+    assert!(
+        html.contains("aria-label=\"Canvas\""),
+        "the page names the empty canvas: {html}"
+    );
+}

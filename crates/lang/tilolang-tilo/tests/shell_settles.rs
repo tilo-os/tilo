@@ -119,3 +119,19 @@ fn the_same_readings_compose_the_same_window_twice() {
         "the same readings compose the same window, and this one composed two"
     );
 }
+
+/// The canvas stands on the page as a region named for what it is: a screen reader says the
+/// canvas it is on, and a tool finds it by that name.
+#[test]
+fn the_canvas_stands_on_the_page_named() {
+    let mut theme = tilo_ui_base::Theme::light();
+    theme.reduce_motion = true;
+    let shell = StagedWindow::staged("a canvas of clusters", (1280, 800), theme);
+    let composition = shell.harness.composition();
+    let mut page = ui::composition::page::Page::new();
+    let html = page.render(&composition);
+    assert!(
+        html.contains("aria-label=\"Canvas\"") || html.contains(">Canvas<"),
+        "the page names the canvas: {html}"
+    );
+}
