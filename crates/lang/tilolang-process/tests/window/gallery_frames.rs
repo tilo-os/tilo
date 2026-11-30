@@ -75,14 +75,14 @@ fn click(tile: &mut EmbeddedApp, text: &mut TextRenderer, (x, y): (f64, f64)) ->
             solved = solved.saturating_add(1);
         }
     };
-    tile.input_for_test(ui::synthetic_input::cursor_moved(x, y));
+    tile.send_input(ui::synthetic_input::cursor_moved(x, y));
     settle(tile, text);
-    tile.input_for_test(ui::synthetic_input::mouse_input(
+    tile.send_input(ui::synthetic_input::mouse_input(
         ElementState::Pressed,
         MouseButton::Left,
     ));
     settle(tile, text);
-    tile.input_for_test(ui::synthetic_input::mouse_input(
+    tile.send_input(ui::synthetic_input::mouse_input(
         ElementState::Released,
         MouseButton::Left,
     ));
@@ -247,16 +247,16 @@ fn switches(tile: &mut EmbeddedApp, text: &mut TextRenderer) {
 fn drags(tile: &mut EmbeddedApp, text: &mut TextRenderer) {
     let _ = click(tile, text, (120.0, ROWS[0]));
     let before = placed(tile);
-    tile.input_for_test(ui::synthetic_input::cursor_moved(EDGE, 400.0));
+    tile.send_input(ui::synthetic_input::cursor_moved(EDGE, 400.0));
     frame(tile, text);
-    tile.input_for_test(ui::synthetic_input::mouse_input(
+    tile.send_input(ui::synthetic_input::mouse_input(
         ElementState::Pressed,
         MouseButton::Left,
     ));
     frame(tile, text);
     for step in 1..=4 {
         let ((), scopes) = observe(|| {
-            tile.input_for_test(ui::synthetic_input::cursor_moved(
+            tile.send_input(ui::synthetic_input::cursor_moved(
                 EDGE + f64::from(step) * 7.0,
                 400.0,
             ));
@@ -281,7 +281,7 @@ fn drags(tile: &mut EmbeddedApp, text: &mut TextRenderer) {
             said(&scopes)
         );
     }
-    tile.input_for_test(ui::synthetic_input::mouse_input(
+    tile.send_input(ui::synthetic_input::mouse_input(
         ElementState::Released,
         MouseButton::Left,
     ));
@@ -297,11 +297,11 @@ fn drags(tile: &mut EmbeddedApp, text: &mut TextRenderer) {
 
 /// The wheel over the content: one layout a step, no component synced.
 fn scrolls(tile: &mut EmbeddedApp, text: &mut TextRenderer) {
-    tile.input_for_test(ui::synthetic_input::cursor_moved(800.0, 400.0));
+    tile.send_input(ui::synthetic_input::cursor_moved(800.0, 400.0));
     frame(tile, text);
     for _ in 0..3 {
         let ((), scopes) = observe(|| {
-            tile.input_for_test(ui::synthetic_input::mouse_wheel(0.0, -2.0));
+            tile.send_input(ui::synthetic_input::mouse_wheel(0.0, -2.0));
             frame(tile, text);
         });
         assert_eq!(
@@ -351,10 +351,10 @@ fn the_wheel_over_the_embedded_gallery_scrolls_its_content() {
         let mut text = TextRenderer::new();
         opened(tile, &mut text);
         let _ = click(tile, &mut text, (120.0, 132.0));
-        tile.input_for_test(ui::synthetic_input::cursor_moved(1270.0, 400.0));
+        tile.send_input(ui::synthetic_input::cursor_moved(1270.0, 400.0));
         frame(tile, &mut text);
         let before = scrollers(tile);
-        tile.input_for_test(ui::synthetic_input::mouse_wheel(0.0, -3.0));
+        tile.send_input(ui::synthetic_input::mouse_wheel(0.0, -3.0));
         frame(tile, &mut text);
         let after = scrollers(tile);
         let under_pointer = |shown: &[Scroller]| {

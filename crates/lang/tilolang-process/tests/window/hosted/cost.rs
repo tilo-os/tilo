@@ -1738,7 +1738,7 @@ impl Lay {
             built: window.layout_nodes_built(),
             rebuilt: window.rebuilt_frames(),
             nodes: u64::try_from(window.layout_node_ids().len()).unwrap_or(u64::MAX),
-            semantics: window.app().semantic_tree_builds_for_test(),
+            semantics: window.app().semantic_tree_builds(),
         }
     }
 }

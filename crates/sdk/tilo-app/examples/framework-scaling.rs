@@ -856,13 +856,13 @@ fn hosted_scrolling(tile: &mut tilo_app::app::EmbeddedApp, step: f64, copying: b
     );
     tile.apply_layout(&taffy, node, tilo_app::kurbo::Point::ZERO);
     let background = theme.tokens.colors.surfaces.content;
-    tile.input_for_test(WindowEvent::CursorMoved {
+    tile.send_input(WindowEvent::CursorMoved {
         device_id: DeviceId::dummy(),
         position: PhysicalPosition::new(640.0, 500.0),
     });
     let mut shown = host_section(tile, &mut text);
     for _ in 0..6 {
-        tile.input_for_test(WindowEvent::CursorMoved {
+        tile.send_input(WindowEvent::CursorMoved {
             device_id: DeviceId::dummy(),
             position: PhysicalPosition::new(640.0, 500.0),
         });
@@ -891,7 +891,7 @@ fn hosted_scrolling(tile: &mut tilo_app::app::EmbeddedApp, step: f64, copying: b
         (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for _ in 0..SCROLL_FRAMES {
         let start = Instant::now();
-        tile.input_for_test(WindowEvent::MouseWheel {
+        tile.send_input(WindowEvent::MouseWheel {
             device_id: DeviceId::dummy(),
             delta: MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -step)),
             phase: TouchPhase::Moved,

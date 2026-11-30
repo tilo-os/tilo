@@ -1384,17 +1384,6 @@ impl Widget for DocumentViewport {
     }
 }
 
-/// Zooms into the content as a host's zoom control would.
-#[cfg(any(test, feature = "test-support"))]
-impl DocumentViewport {
-    pub fn zoom_content_for_tests(
-        &mut self,
-        step: tilo_ui_controls::content_zoom::ZoomStep,
-    ) -> Option<f32> {
-        tilo_ui_controls::content_zoom::ContentZoom::zoom_content(self, step)
-    }
-}
-
 impl tilo_ui_controls::content_zoom::ContentZoom for DocumentViewport {
     fn zoom_content(&mut self, step: tilo_ui_controls::content_zoom::ZoomStep) -> Option<f32> {
         use tilo_ui_controls::content_zoom::ZoomStep;

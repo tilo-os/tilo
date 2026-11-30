@@ -159,7 +159,7 @@ tilo_test_env::scenario! {
             matches!(shown, ViewportZoom::Factor(level) if (level - f64::from(factor)).abs() < 1e-6),
             "and the toolbar is told what the canvas shows: {shown:?} for {factor}"
         );
-        let reset = viewport.zoom_content_for_tests(ZoomStep::Reset).expect("actual size");
+        let reset = viewport.zoom_content(ZoomStep::Reset).expect("actual size");
         assert!(
             (f64::from(reset) - fitted).abs() < 1e-6,
             "actual size is the whole canvas fitted: {reset} vs {fitted}"

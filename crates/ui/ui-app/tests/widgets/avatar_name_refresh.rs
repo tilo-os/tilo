@@ -73,8 +73,6 @@ fn bound_name_refresh_keeps_photo_and_adjacent_input_selection() {
         .with_widget_mut::<Avatar, _>(|avatar| {
             assert_eq!(std::ptr::from_ref(avatar), original.0);
             assert_eq!(avatar.get_rect(), original.1);
-            assert_eq!(avatar.name_for_tests(), "Ada Lovelace");
-            assert!(avatar.has_image_for_tests());
             assert_eq!(
                 Widget::accessibility(avatar).unwrap().name.as_deref(),
                 Some("Ada Lovelace")

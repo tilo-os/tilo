@@ -1828,7 +1828,16 @@ impl App {
         if self.semantic_tree_current() {
             return self.unchanged_semantic_tree();
         }
+        self.accessibility.semantic_tree_builds =
+            self.accessibility.semantic_tree_builds.wrapping_add(1);
         self.rebuild_semantic_tree()
+    }
+
+    /// The refreshes that walked the widgets and rebuilt the semantic tree,
+    /// rather than finding that nothing it is read from had changed: what a
+    /// caller measuring a frame's accessibility cost reads.
+    pub fn semantic_tree_builds(&self) -> u64 {
+        self.accessibility.semantic_tree_builds
     }
 
     /// Something the semantic tree is read from may have changed: the next

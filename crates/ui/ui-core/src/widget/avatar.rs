@@ -394,20 +394,6 @@ impl Widget for Avatar {
     }
 }
 
-/// What an avatar follows and shows, for a test outside this crate.
-#[cfg(any(test, feature = "test-support"))]
-impl Avatar {
-    /// The name the avatar shows, after a bound name state last changed it.
-    pub fn name_for_tests(&self) -> &str {
-        &self.name
-    }
-
-    /// Whether a picture's bytes are read and drawn instead of the initials.
-    pub fn has_image_for_tests(&self) -> bool {
-        self.image.is_some()
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -292,7 +292,7 @@ pub fn live_window_in_workspace<A: ResourceApp>(
 /// scene, as the shell shows an in-process app: the real app in a
 /// [`ui_core::app::EmbeddedApp`], which the drive lays out, draws into its
 /// own scene and feeds input through
-/// `ui_core::app::EmbeddedApp::input_for_test`.
+/// `ui_core::app::EmbeddedApp::send_input`.
 #[cfg(feature = "native")]
 pub fn drive_live_embedded<A: ResourceApp, T>(
     drive: impl FnOnce(&mut ui_core::app::EmbeddedApp) -> T,
