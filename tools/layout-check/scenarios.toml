@@ -81,6 +81,12 @@ file = "apps/tl/calendar/0005-a-week-of-two-accounts.scenario.tl"
 title = "a week of two accounts"
 
 [[scenario]]
+name = "calendar/a-new-event"
+app = "calendar"
+file = "apps/tl/calendar/0006-a-new-event.scenario.tl"
+title = "a new event"
+
+[[scenario]]
 name = "chat/a-team-s-channels"
 app = "chat"
 file = "apps/tl/chat/0001-a-team-s-channels.scenario.tl"

@@ -7,6 +7,7 @@ scenario "an event" -> Event {
             end: "2026-06-30T15:00:00",
             day: Date("2026-06-30"),
             end_day: Date("2026-06-30"),
+            timezone: "Europe/Berlin",
             location: "Room 2",
         ),
     )

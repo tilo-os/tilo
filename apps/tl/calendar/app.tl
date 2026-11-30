@@ -318,6 +318,7 @@ primary action new_event(
 action quick_add(c: Calendars, line: Text) -> Event uses time (
     icon: .text_cursor,
     label: "Quick add",
+    key: "Shift+N",
 ) {
     let anchor = quick_anchor(c, now)
     let parts = quick_parts(line, now, anchor)
@@ -337,23 +338,6 @@ action quick_add(c: Calendars, line: Text) -> Event uses time (
             calendar: c.calendars.first(),
         ),
     )
-}
-
-/// What a quick-add line says it will write, in the person's words: its title, the day and the
-/// hours, so a line that lands elsewhere says so before anything is written.
-fn quick_said(line: Text, now: Time, anchor: Date) -> Text {
-    let parts = quick_parts(line, now, anchor)
-    let title = parts.at(0) ?? ""
-    let start = Time.parse(parts.at(1) ?? "", near: now)
-    let end = Time.parse(parts.at(2) ?? "", near: now)
-    let name = if title == "" { "New event" } else { title }
-    if let s = start, e = end {
-        let day = (s.wall("floating") ?? "").slice(0, 10)
-        let when = if day == anchor.iso() {
-            "today"
-        } else if day == (anchor + 1d).iso() { "tomorrow" } else { day }
-        "{name}, {when}, {s.clock()} – {e.clock()}"
-    } else { name }
 }
 
 /// The day a quick-add line that names none lands on: the day the window stands on, or today
@@ -1268,15 +1252,12 @@ fn copied(e: Event) -> Event {
     )
 }
 
-/// Deletes an event.
-destructive action remove(c: Calendars, e: Event) (
-    icon: .trash,
-    label: "Delete event",
-    key: "Delete",
-) {
+/// Deletes an event. Its calendar is the window's, so the action is offered on the event itself:
+/// its page's "…" holds it beside everything else done to the event.
+destructive action remove(e: Event) (icon: .trash, label: "Delete event", key: "Delete") {
     require changes_for(e, invoker) "That entry is its person's: an agent changes only what it put in itself"
     require writable(e) "This calendar is connected for reading only, so nothing in it is changed"
-    c.events.remove(e)
+    calendar.events.remove(e)
 }
 
 /// Throws away an event nothing was written in yet: what a person's New event leaves when they
@@ -1788,6 +1769,19 @@ fn color_label(name: Text) -> Text {
 /// The zone an event's wall times are read in: `floating`, `UTC` or an IANA name.
 fn zone_of(e: Event) -> Text {
     e.timezone
+}
+
+/// What the zone is called where a person picks it: the local time it keeps, or the zone's own
+/// name.
+fn zone_label(e: Event) -> Text {
+    let zone = zone_of(e)
+    if zone == "" or zone == "floating" { std.say("Local time") } else { zone }
+}
+
+/// The time of day a wall time names, as the person reads a clock: the hour an event ends at,
+/// kept as the wall its calendar writes rather than moved to the reader's zone.
+fn wall_clock(wall: Text) -> Text {
+    if let at = Time.from_wall("floating", wall) { at.clock() } else { "" }
 }
 
 /// The moment an event starts: its wall time where the zone it names says, or where the reader
@@ -2600,9 +2594,6 @@ view window(c: Calendars) {
     state task_project: Option<Project> = .none
     // The day the sidebar's own calendar shows ringed, which is where the window goes.
     state picked: Option<Date> = .none
-    // The quick-add line being typed and whether its sheet is open.
-    state quick: Text = ""
-    state quick_open: Bool = false
     // Whether the keyboard reference is open.
     state help: Bool = false
     // A window asked to show an event shows the week it stands on and opens it.
@@ -2692,9 +2683,8 @@ view window(c: Calendars) {
                     on press: next_week(c)
                 }
             }
-            ui.Button("Quick add", icon: .text_cursor, key: "Shift+N") {
-                on press: set(quick, "").then(set(quick_open, true))
-            }
+            // One way into an event in the bar: the primary New event, with the line under it.
+            // Quick add stands in the menu, where a menu lists everything, and on its key.
             ui.Button(
                 "",
                 icon: .refresh,
@@ -2834,9 +2824,6 @@ view window(c: Calendars) {
             }
         }
     }
-    if quick_open {
-        quick_add_sheet(c, quick, quick_open)
-    }
     if help {
         shortcuts_sheet(help)
     }
@@ -2920,27 +2907,6 @@ view shortcuts_sheet(open: State<Bool>) {
     }
 }
 
-/// The quick-add sheet: one line read as an event, what it will write said under it, and then the
-/// event made. Reading what is typed says its day and hours before anything is written.
-view quick_add_sheet(c: Calendars, line: State<Text>, open: State<Bool>) {
-    ui.ModalDialog(title: "Quick add", open: open, primary: "Add event", secondary: "Cancel") {
-        body: {
-            stack(gap: .related) {
-                ui.Text("What and when", role: .caption, secondary: true)
-                ui.TextInput(bind: line, placeholder: "Lunch with Sam friday 1pm", autofocus: true)
-                ui.Text(
-                    quick_said(line, c.anchor_at, quick_anchor(c, c.anchor_at)),
-                    role: .caption,
-                    secondary: true,
-                )
-            }
-        }
-        on act_primary: quick_add(c, line).then(set(line, "")).then(set(open, false))
-        on act_secondary: set(open, false)
-        on dismiss: set(open, false)
-    }
-}
-
 /// What each account's server says of itself, over the window: a server that cannot be reached
 /// says so with "Sync again", calendars it would not take say why, and one being asked now says
 /// that. An account that stands well and is not being asked takes no room. What it says leads to
@@ -2971,15 +2937,8 @@ view account_notices(c: Calendars, place: State<Text>) {
         }
     }
     // A calendar kept by an account the workspace no longer configures said nothing of its
-    // server: its events stand as they were last read.
-    // A workspace with no calendar account yet says where one is added, under the other notices.
-    if c.accounts.is_empty() {
-        stack(padding: .group, gap: .tight) {
-            ui.Link("calendar://accounts", label: std.say("Add a calendar account")) {
-                on activate: set(place, "accounts")
-            }
-        }
-    }
+    // server: its events stand as they were last read. A workspace with no account adds one in
+    // the sidebar's "Calendar accounts", where accounts are kept.
     for k in c.calendars {
         if k.account != "" and not c.accounts.any(a -> a.key == k.account) {
             stack(padding: .group, gap: .tight) {
@@ -3137,20 +3096,7 @@ view timeline(
                     on press: next_week(c)
                 }
             }
-            ui.MenuButton("Jump", icon: .calendar, icon_only: true) {
-                ui.MenuItem(std.say("Previous week"), key: "ArrowUp") {
-                    on choose: previous_week(c)
-                }
-                ui.MenuItem(std.say("Next week"), key: "ArrowDown") {
-                    on choose: next_week(c)
-                }
-            }
-            ui.PopoverButton(
-                std.say("Pick a day"),
-                icon: .calendar,
-                icon_only: true,
-                side: .below,
-            ) {
+            ui.PopoverButton(std.say("Pick a day"), icon: .calendar_days, side: .below) {
                 ui.DatePicker(
                     bind: picked,
                     label: std.say("Pick a day"),
@@ -3265,7 +3211,7 @@ template view timeline_item(
                 on choose: duplicate(e)
             }
             ui.MenuItem(std.say("Delete event"), icon: .trash, destructive: true) {
-                on choose: remove(calendar, e)
+                on choose: remove(e)
             }
         }
     }
@@ -3623,9 +3569,8 @@ template view event_body(e: Event) {
     state times: Text = ""
     state category: Text = ""
     state organiser: Text = ""
-    state zone: Text = ""
-    state at_time: Option<Time> = .none
-    state to_time: Option<Time> = .none
+    state at_time: Option<Time> = .some(starts(e))
+    state to_time: Option<Time> = .some(ends(e))
     stack(gap: .group) {
         // An event still waiting for its first word says so, and the person can let it go
         // instead of leaving an untitled entry behind.
@@ -3642,7 +3587,7 @@ template view event_body(e: Event) {
         }
         stack(gap: .related) {
             ui.TextInput(bind: e.title, placeholder: std.say("Event title"), title: true)
-            stack(lead: 1) {
+            stack {
                 std.origin(e)
                 ui.BlockEditor(bind: e.body, placeholder: std.say("What is it about?"))
                 if e.notes != "" {
@@ -3650,131 +3595,223 @@ template view event_body(e: Event) {
                 }
             }
         }
-        std.body() {
-            facts(e) {
-                ui.DateField(bind: e.day, label: std.say("Day")) {
-                    on change(at): change_day(e, at)
+        stack(gap: .group) {
+            stack(gap: .related) {
+                // When it is: one start and end, the end's day shown only where it leaves the
+                // start's, and each day's time inside its own chip.
+                if e.all_day {
+                    row(gap: .tight, align: .center, wrap: true) {
+                        ui.DateField(bind: e.day, label: std.say("Starts")) {
+                            on change(at): change_day(e, at)
+                        }
+                        ui.Text("–", role: .caption, secondary: true)
+                        if e.end_day != e.day {
+                            ui.DateField(bind: e.end_day, label: std.say("Ends")) {
+                                on change(at): move_end_day(e, at)
+                            }
+                        }
+                        ui.Toggle(bind: e.all_day, label: std.say("All day")) {
+                            on check: if e.all_day { give_hours(e) } else { make_all_day(e) }
+                        }
+                        if e.end_day == e.day {
+                            ui.Button(std.say("Add an end date"), icon: .plus) {
+                                on press: end_on_day(e, e.day + 1d)
+                            }
+                        }
+                    }
+                } else {
+                    row(gap: .tight, align: .center, wrap: true) {
+                        ui.DateField(
+                            bind: e.day,
+                            label: std.say("Starts"),
+                            at: e.start.slice(11, 16),
+                        ) {
+                            on change(at): change_day(e, at)
+                            time: {
+                                ui.TimeField(bind: at_time) {
+                                    on change(at): change_start(e, at)
+                                }
+                            }
+                        }
+                        ui.Text("–", role: .caption, secondary: true)
+                        if e.end_day != e.day {
+                            ui.DateField(
+                                bind: e.end_day,
+                                label: std.say("Ends"),
+                                at: e.end.slice(11, 16),
+                            ) {
+                                on change(at): move_end_day(e, at)
+                                time: {
+                                    ui.TimeField(bind: to_time) {
+                                        on change(at): change_end(e, at)
+                                    }
+                                }
+                            }
+                        } else {
+                            ui.PopoverButton(wall_clock(e.end), icon: .clock, side: .below) {
+                                ui.TimeField(bind: to_time) {
+                                    on change(at): change_end(e, at)
+                                }
+                            }
+                        }
+                        ui.Toggle(bind: e.all_day, label: std.say("All day")) {
+                            on check: if e.all_day { give_hours(e) } else { make_all_day(e) }
+                        }
+                        if e.end_day == e.day {
+                            ui.Button(std.say("Add an end date"), icon: .plus) {
+                                on press: end_on_day(e, e.day + 1d)
+                            }
+                        }
+                    }
                 }
-                ui.DateField(bind: e.end_day, label: std.say("Last day")) {
-                    on change(at): move_end_day(e, at)
-                }
-                ui.TimePicker(bind: at_time, label: std.say("Starts"), step: 15) {
-                    on changed(at): change_start(e, at)
-                }
-                ui.TimePicker(bind: to_time, label: std.say("Ends"), step: 15) {
-                    on changed(at): change_end(e, at)
-                }
-                ui.TextInput(bind: e.location, placeholder: std.say("Add a place"))
-                ui.TextInput(bind: zone, placeholder: "{e.timezone}", lines: 1) {
-                    on submit: set_zone(e, zone).then(set(zone, ""))
-                }
-                ui.Toggle(bind: e.all_day, label: std.say("All day")) {
-                    on check: if e.all_day { give_hours(e) } else { make_all_day(e) }
+                // Where and what it is: its place, the zone its wall times are read in, the
+                // calendar and project it is filed under, and what else is done with it.
+                row(gap: .tight, align: .center, wrap: true) {
+                    ui.TextInput(bind: e.location, placeholder: std.say("Add a place"))
+                    ui.MenuButton(zone_label(e), icon: .globe) {
+                        ui.MenuItem(
+                            std.say("Local time"),
+                            icon: .globe,
+                            checked: zone_of(e) == "floating" or zone_of(e) == "",
+                        ) {
+                            on choose: set_zone(e, "floating")
+                        }
+                        ui.MenuItem(std.say("UTC"), icon: .globe, checked: zone_of(e) == "UTC") {
+                            on choose: set_zone(e, "UTC")
+                        }
+                    }
+                    ui.MenuButton(e.calendar?.name ?? std.say("My calendar"), icon: .calendar) {
+                        for k in calendar.calendars {
+                            ui.MenuItem(k.name, icon: .calendar, checked: e.calendar == .some(k)) {
+                                on choose: file_in(e, k)
+                            }
+                        }
+                    }
+                    ui.MenuButton(std.say("Colour"), icon: .palette) {
+                        for tone in [
+                            "",
+                            "indigo",
+                            "emerald",
+                            "amber",
+                            "red",
+                            "blue",
+                            "violet",
+                            "slate",
+                        ] {
+                            ui.MenuItem(
+                                if tone == "" {
+                                    std.say("Its calendar's colour")
+                                } else { color_label(tone) },
+                                icon: if tone == "" { .x } else { .palette },
+                                checked: e.color == tone,
+                            ) {
+                                on choose: if tone == "" {
+                                    clear_event_color(e)
+                                } else { set_event_color(e, color_of(tone)) }
+                            }
+                        }
+                    }
+                    ui.MenuButton(e.filed_under?.name ?? std.say("No project"), icon: .folder) {
+                        ui.MenuItem(
+                            std.say("No project"),
+                            icon: .x,
+                            checked: e.filed_under == .none,
+                        ) {
+                            on choose: file_event(e, .none)
+                        }
+                        for p in calendar.projects.sort_by(x -> x.order) {
+                            ui.MenuItem(p.name, icon: .folder, checked: e.filed_under == .some(p)) {
+                                on choose: file_event(e, .some(p))
+                            }
+                        }
+                    }
+                    // An event nothing was written in yet has nothing to move: it is made where
+                    // the person stands on it.
+                    if not pristine(e) {
+                        ui.MenuButton(std.say("Move"), icon: .arrow_right) {
+                            ui.MenuItem(std.say("Tomorrow"), icon: .arrow_right) {
+                                on choose: move_to_day(e, e.day + 1d)
+                            }
+                            ui.MenuItem(std.say("Next week"), icon: .arrow_right) {
+                                on choose: move_to_day(e, e.day + 1w)
+                            }
+                        }
+                    }
+                    ui.MenuButton(std.say("Repeat"), icon: .repeat) {
+                        ui.MenuItem(
+                            std.say("Every day"),
+                            icon: .repeat,
+                            checked: e.repeat == .daily,
+                        ) {
+                            on choose: repeat(e, .daily)
+                        }
+                        ui.MenuItem(
+                            std.say("Every week"),
+                            icon: .repeat,
+                            checked: e.repeat == .weekly,
+                        ) {
+                            on choose: repeat(e, .weekly)
+                        }
+                        ui.MenuItem(
+                            std.say("Every month"),
+                            icon: .repeat,
+                            checked: e.repeat == .monthly,
+                        ) {
+                            on choose: repeat(e, .monthly)
+                        }
+                        ui.MenuItem(
+                            std.say("Every year"),
+                            icon: .repeat,
+                            checked: e.repeat == .yearly,
+                        ) {
+                            on choose: repeat(e, .yearly)
+                        }
+                        ui.MenuItem(std.say("Does not repeat"), icon: .x) {
+                            on choose: repeat_off(e)
+                        }
+                    }
+                    ui.MenuButton(
+                        if e.remind_min < 0 {
+                            std.say("Remind")
+                        } else { std.say("Reminder set") },
+                        icon: .bell,
+                    ) {
+                        ui.MenuItem(
+                            std.say("At the start"),
+                            icon: .bell,
+                            checked: e.remind_min == 0,
+                        ) {
+                            on choose: remind_at_start(e)
+                        }
+                        ui.MenuItem(std.say("5 minutes before"), icon: .bell) {
+                            on choose: remind_before(e, 5)
+                        }
+                        ui.MenuItem(std.say("10 minutes before"), icon: .bell) {
+                            on choose: remind_before(e, 10)
+                        }
+                        ui.MenuItem(std.say("15 minutes before"), icon: .bell) {
+                            on choose: remind_before(e, 15)
+                        }
+                        ui.MenuItem(std.say("30 minutes before"), icon: .bell) {
+                            on choose: remind_before(e, 30)
+                        }
+                        ui.MenuItem(std.say("An hour before"), icon: .bell) {
+                            on choose: remind_before(e, 60)
+                        }
+                        ui.MenuItem(std.say("A day before"), icon: .bell) {
+                            on choose: remind_before(e, 1440)
+                        }
+                        ui.MenuItem(
+                            std.say("No reminder"),
+                            icon: .bell_off,
+                            checked: e.remind_min < 0,
+                        ) {
+                            on choose: remind_off(e)
+                        }
+                    }
                 }
                 if let other = clashing(calendar, e).first() {
                     ui.Text(std.say("Overlaps {other}"), role: .caption, secondary: true)
-                }
-                ui.MenuButton(e.calendar?.name ?? std.say("My calendar"), icon: .calendar) {
-                    for k in calendar.calendars {
-                        ui.MenuItem(k.name, icon: .calendar, checked: e.calendar == .some(k)) {
-                            on choose: file_in(e, k)
-                        }
-                    }
-                }
-                ui.MenuButton(std.say("Colour"), icon: .palette) {
-                    for tone in ["", "indigo", "emerald", "amber", "red", "blue", "violet", "slate"] {
-                        ui.MenuItem(
-                            if tone == "" {
-                                std.say("Its calendar's colour")
-                            } else { color_label(tone) },
-                            icon: if tone == "" { .x } else { .palette },
-                            checked: e.color == tone,
-                        ) {
-                            on choose: if tone == "" {
-                                clear_event_color(e)
-                            } else { set_event_color(e, color_of(tone)) }
-                        }
-                    }
-                }
-                ui.MenuButton(e.filed_under?.name ?? std.say("No project"), icon: .folder) {
-                    ui.MenuItem(std.say("No project"), icon: .x, checked: e.filed_under == .none) {
-                        on choose: file_event(e, .none)
-                    }
-                    for p in calendar.projects.sort_by(x -> x.order) {
-                        ui.MenuItem(p.name, icon: .folder, checked: e.filed_under == .some(p)) {
-                            on choose: file_event(e, .some(p))
-                        }
-                    }
-                }
-                ui.MenuButton(std.say("Move"), icon: .arrow_right) {
-                    ui.MenuItem(std.say("Tomorrow"), icon: .arrow_right) {
-                        on choose: move_to_day(e, e.day + 1d)
-                    }
-                    ui.MenuItem(std.say("Next week"), icon: .arrow_right) {
-                        on choose: move_to_day(e, e.day + 1w)
-                    }
-                }
-                ui.MenuButton(std.say("Repeat"), icon: .repeat) {
-                    ui.MenuItem(std.say("Every day"), icon: .repeat, checked: e.repeat == .daily) {
-                        on choose: repeat(e, .daily)
-                    }
-                    ui.MenuItem(
-                        std.say("Every week"),
-                        icon: .repeat,
-                        checked: e.repeat == .weekly,
-                    ) {
-                        on choose: repeat(e, .weekly)
-                    }
-                    ui.MenuItem(
-                        std.say("Every month"),
-                        icon: .repeat,
-                        checked: e.repeat == .monthly,
-                    ) {
-                        on choose: repeat(e, .monthly)
-                    }
-                    ui.MenuItem(
-                        std.say("Every year"),
-                        icon: .repeat,
-                        checked: e.repeat == .yearly,
-                    ) {
-                        on choose: repeat(e, .yearly)
-                    }
-                    ui.MenuItem(std.say("Does not repeat"), icon: .x) {
-                        on choose: repeat_off(e)
-                    }
-                }
-                ui.MenuButton(
-                    if e.remind_min < 0 { std.say("Remind") } else { std.say("Reminder set") },
-                    icon: .bell,
-                ) {
-                    ui.MenuItem(std.say("At the start"), icon: .bell, checked: e.remind_min == 0) {
-                        on choose: remind_at_start(e)
-                    }
-                    ui.MenuItem(std.say("5 minutes before"), icon: .bell) {
-                        on choose: remind_before(e, 5)
-                    }
-                    ui.MenuItem(std.say("10 minutes before"), icon: .bell) {
-                        on choose: remind_before(e, 10)
-                    }
-                    ui.MenuItem(std.say("15 minutes before"), icon: .bell) {
-                        on choose: remind_before(e, 15)
-                    }
-                    ui.MenuItem(std.say("30 minutes before"), icon: .bell) {
-                        on choose: remind_before(e, 30)
-                    }
-                    ui.MenuItem(std.say("An hour before"), icon: .bell) {
-                        on choose: remind_before(e, 60)
-                    }
-                    ui.MenuItem(std.say("A day before"), icon: .bell) {
-                        on choose: remind_before(e, 1440)
-                    }
-                    ui.MenuItem(
-                        std.say("No reminder"),
-                        icon: .bell_off,
-                        checked: e.remind_min < 0,
-                    ) {
-                        on choose: remind_off(e)
-                    }
                 }
             }
             if e.recurrence != "" {
@@ -3873,11 +3910,13 @@ template view event_body(e: Event) {
                 ui.TextInput(bind: category, placeholder: std.say("Add a category")) {
                     on submit: add_category(e, category).then(set(category, ""))
                 }
+            }
+            section(std.say("Guests")) {
+                // Who called the meeting stands with the people it is called to, not with what
+                // the event is filed under.
                 ui.TextInput(bind: organiser, placeholder: std.say("Organiser's email address")) {
                     on submit: organize(e, organiser).then(set(organiser, ""))
                 }
-            }
-            section(std.say("Guests")) {
                 for g in e.attendees {
                     let said = if g.status == "accepted" {
                         std.say("Accepted")

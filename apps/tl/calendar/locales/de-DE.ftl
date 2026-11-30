@@ -695,13 +695,6 @@ d-37r6seh2 = Rename calendar
 
 d-37r6seh2-name = Bis
 
-d-ael6ndgj = Wiederholen bis
-    .doc = Der letzte Tag, bis zu dem er sich wiederholt, als der Tag, den ein Zeitpunkt nennt.
-    .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
-    .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
-
-d-ael6ndgj-e = Um
-
 d-awfwvmso = Diesen Termin verwerfen
     .doc = Throws away an event nothing was written in yet: what a person's New event leaves when they decide against it.
     .w-the-event-has-something-in-it = Der Termin enthält bereits etwas
@@ -1188,7 +1181,6 @@ d-nd2mftjh = Window
     .w-next-day = Nächster Tag
     .w-previous-month = Vorheriger Monat
     .w-next-month = Nächster Monat
-    .w-jump = Springen
     .w-pick-a-day = Einen Tag wählen
     .w-new-event-such-as-lunch-with = Neuer Termin, etwa Mittagessen mit Sam Freitag um 13 Uhr
     .w-open = Öffnen
@@ -1199,9 +1191,6 @@ d-nd2mftjh = Window
     .w-repeats = { $title } wiederholt sich
     .w-only-this-date = Nur dieses Datum
     .w-this-and-all-following = Dieses und alle folgenden
-    .w-add-event = Termin hinzufügen
-    .w-what-and-when = Was und wann
-    .w-lunch-with-sam-friday-1pm = Mittagessen mit Sam Freitag um 13 Uhr
     .w-m = M
     .w-month-view = Monatsansicht
     .w-w = W
@@ -1273,12 +1262,13 @@ d-jd6ftqrt = Moment page
     .w-discard = Verwerfen
     .w-event-title = Event title
     .w-what-is-it-about = What is it about?
-    .w-day = Day
-    .w-last-day = Letzter Tag
     .w-starts = Starts
     .w-ends = Ends
     .w-add-a-place = Add a place
     .w-all-day = All day
+    .w-add-an-end-date = Enddatum hinzufügen
+    .w-local-time = Ortszeit
+    .w-utc = UTC
     .w-overlaps = Overlaps { $other }
     .w-my-calendar = My calendar
     .w-colour = Colour
@@ -1336,12 +1326,13 @@ d-qy4w4m3w = Event page
     .w-discard = Verwerfen
     .w-event-title = Event title
     .w-what-is-it-about = What is it about?
-    .w-day = Day
-    .w-last-day = Letzter Tag
     .w-starts = Starts
     .w-ends = Ends
     .w-add-a-place = Add a place
     .w-all-day = All day
+    .w-add-an-end-date = Enddatum hinzufügen
+    .w-local-time = Ortszeit
+    .w-utc = UTC
     .w-overlaps = Overlaps { $other }
     .w-my-calendar = My calendar
     .w-colour = Colour
@@ -1393,17 +1384,12 @@ d-qy4w4m3w = Event page
     .w-from-contacts = Aus den Kontakten
     .w-invite-by-email-address = Invite by email address
 
-d-rpmzv4ld = Entfernen~present
-
 d-vajspafs = Ausladen~present
 
 d-h6y3yzla = Quick add
     .doc = Makes an event of one line a person types: "Lunch with Sam friday 1pm" starts lunch with Sam at one on Friday, "Workshop tomorrow at 10 for 90 min" runs ninety minutes from ten tomorrow, "Trip on 2026-11-03 at 8:00" lands on that day, and "Dinner tonight" is at eight.
 
 d-h6y3yzla-line = Line
-
-d-rbpe5fsh = Quick said
-    .w-new-event = New event
 
 d-pwvyxryi = Erinnerung
     .doc = Wie lange vor jedem Datum die Kommenden erfahren, dass es beginnt, in Minuten: 0 für den Anfang und -1 für keine Erinnerung.
@@ -1545,3 +1531,14 @@ d-z2abbpnc = Kalenderwort
 d-7dmt6nti = Terminwort
     .w-event = { $n } Termin
     .w-events = { $n } Termine
+
+d-4jjfkxyw = Delete event
+    .doc = Deletes an event. Its calendar is the window's, so the action is offered on the event itself: its page's "…" holds it beside everything else done to the event.
+    .w-that-entry-is-its-person-s = Dieser Termin gehört seiner Person: Ein Agent ändert nur, was er selbst eingetragen hat
+    .w-this-calendar-is-connected-for-reading = Dieser Kalender ist nur zum Lesen verbunden, darin wird nichts geändert
+
+d-46lj23vu = Entfernen~present
+
+d-ihrhmwdi = What the zone is called where a person picks it: the local time it keeps, or the zone's own name.
+    .w-local-time = Ortszeit
+
