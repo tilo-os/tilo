@@ -30,7 +30,7 @@ pub struct Device {
 impl Platform for Device {
     fn load(&self, host: &Host) -> u64 {
         for (source, ids) in self.packages {
-            host.load_builtin(source, ids).expect("the package loads");
+            crate::fixtures::load_source(host, source, ids);
         }
         0
     }

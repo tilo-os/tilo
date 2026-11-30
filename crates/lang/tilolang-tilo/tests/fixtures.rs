@@ -220,6 +220,22 @@ fn load_packages(host: &Host, packages: &[(&str, &str)]) -> Vec<Package> {
         .collect()
 }
 
+/// Load `source` (`ids`) into `host` as an app's fixture loads it: compiled against
+/// [`imports_for`], the platform's packages, the fleet's packages it `use`s, and what the host
+/// already holds.
+pub fn load_source(host: &Host, source: &str, ids: &str) {
+    let ids = tilolang::IdsLock::parse(ids).expect("a package's ids parse");
+    let provided: Vec<tilolang::PackageMeta> = host
+        .packages()
+        .iter()
+        .map(|package| package.meta.clone())
+        .collect();
+    let imports = imports_for(source, &provided);
+    let compiled = tilolang::compile_package(source, &ids, &imports)
+        .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}"));
+    host.load_compiled(&compiled).expect("the package loads");
+}
+
 fn compiled_packages(packages: &[(&str, &str)]) -> Vec<tilolang::Compiled> {
     if packages.is_empty() {
         return Vec::new();
@@ -229,9 +245,36 @@ fn compiled_packages(packages: &[(&str, &str)]) -> Vec<tilolang::Compiled> {
     if let Some(compiled) = read_compiled(&file, packages.len()) {
         return compiled;
     }
+    // A package that imports another fleet app (Calendar draws Settings' accounts pane) compiles
+    // that app from its own directory as `build` does; what it compiles to reads sources outside
+    // this list, so the set is kept for this process only, never in the build's cache. A set
+    // whose app gains such an import changes the sources the key is made from, so no entry in
+    // the cache was made from what it reads now.
+    if !fleet_imports(packages).is_empty() {
+        return in_process_compiled(packages);
+    }
     let compiled = compile_packages(packages);
     std::fs::create_dir_all(&dir).expect("a directory for the compiled packages");
     write_compiled(&file, &compiled);
+    compiled
+}
+
+/// [`compile_packages`] of `packages`, compiled once a process: a set that reads the fleet's
+/// sources holds what it compiled to while the test runs, as the disk cache does across runs.
+fn in_process_compiled(packages: &[(&str, &str)]) -> Vec<tilolang::Compiled> {
+    static COMPILED: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Vec<tilolang::Compiled>>>,
+    > = std::sync::OnceLock::new();
+    let key = compiled_key(packages);
+    let cache = COMPILED.get_or_init(Default::default);
+    if let Some(compiled) = cache.lock().expect("the compiled sets").get(&key) {
+        return compiled.clone();
+    }
+    let compiled = compile_packages(packages);
+    cache
+        .lock()
+        .expect("the compiled sets")
+        .insert(key, compiled.clone());
     compiled
 }
 
@@ -252,21 +295,176 @@ fn compiled_key(packages: &[(&str, &str)]) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-/// `packages` compiled against the platform's packages and the ones before them, as
-/// [`Host::load_builtin`] compiles each: the order the host loads them in.
+/// The packages `source` compiles against: the platform's packages it names, the fleet's
+/// packages it `use`s (each built from its directory as `build` builds them), and `provided`
+/// (the packages loaded or compiled before it).
+fn imports_for(source: &str, provided: &[tilolang::PackageMeta]) -> Vec<tilolang::PackageMeta> {
+    let mut imports = tilolang_tilo::platform::named_platform_packages(source)
+        .expect("the platform's packages read");
+    let mut pushed: std::collections::BTreeSet<String> =
+        imports.iter().map(|package| package.app.clone()).collect();
+    // What a package may not import here: what is already given, and the package being compiled,
+    // which is never also given to itself.
+    let mut known = pushed.clone();
+    known.extend(provided.iter().map(|package| package.app.clone()));
+    known.extend(tilolang::PackageSource::single(source).header().0);
+    let mut fleet = false;
+    for app in used_apps(source) {
+        if known.contains(&app) {
+            continue;
+        }
+        for meta in fleet_metas(&app) {
+            if known.insert(meta.app.clone()) {
+                imports.push(meta);
+                fleet = true;
+            }
+        }
+    }
+    if fleet {
+        // A fleet package's template views expand where they are called, reading the platform's
+        // packages it uses and the native apps beside it: give this compile those too, as `build`
+        // does when it bundles the package.
+        for meta in fleet_published() {
+            if known.insert(meta.app.clone()) {
+                imports.push(meta.clone());
+            }
+        }
+    }
+    for meta in provided {
+        if pushed.insert(meta.app.clone()) {
+            imports.push(meta.clone());
+        }
+    }
+    imports
+}
+
+/// `packages` compiled against [`imports_for`] each, and the ones before them, as `build` builds
+/// a package and the packages it uses: the order the host loads them in. An app's fixture loads
+/// whatever the app imports.
 fn compile_packages(packages: &[(&str, &str)]) -> Vec<tilolang::Compiled> {
     let mut compiled: Vec<tilolang::Compiled> = Vec::with_capacity(packages.len());
     for (source, ids) in packages {
         let ids = tilolang::IdsLock::parse(ids).expect("a package's ids parse");
-        let mut imports = tilolang_tilo::platform::named_platform_packages(source)
-            .expect("the platform's packages read");
-        imports.extend(compiled.iter().map(|package| package.meta.clone()));
+        let provided: Vec<tilolang::PackageMeta> =
+            compiled.iter().map(|package| package.meta.clone()).collect();
+        let imports = imports_for(source, &provided);
         compiled.push(
             tilolang::compile_package(source, &ids, &imports)
                 .unwrap_or_else(|diagnostics| panic!("{diagnostics:#?}")),
         );
     }
     compiled
+}
+
+/// The apps `source` names with `use`.
+fn used_apps(source: &str) -> Vec<String> {
+    tilolang::parser::parse_module(source)
+        .0
+        .map(|module| {
+            module
+                .items
+                .into_iter()
+                .filter_map(|item| match item {
+                    tilolang::ast::Item::Use(used) => Some(used.app),
+                    _ => None,
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The fleet apps among `packages`' `use`s that neither the platform nor another of `packages`
+/// provides: the packages `build` would compile from their directories for them.
+fn fleet_imports(packages: &[(&str, &str)]) -> Vec<String> {
+    let listed: Vec<String> = packages
+        .iter()
+        .filter_map(|(source, _)| tilolang::PackageSource::single(source).header().0)
+        .collect();
+    let fleet = fleet_apps();
+    let mut missing: Vec<String> = Vec::new();
+    for (source, _) in packages {
+        for app in used_apps(source) {
+            if listed.contains(&app) || missing.contains(&app) || !fleet.contains_key(&app) {
+                continue;
+            }
+            missing.push(app);
+        }
+    }
+    missing
+}
+
+/// The app id each directory of the fleet (`apps/tl`) declares, and the directory it stands in.
+fn fleet_apps() -> &'static std::collections::BTreeMap<String, std::path::PathBuf> {
+    static APPS: std::sync::OnceLock<std::collections::BTreeMap<String, std::path::PathBuf>> =
+        std::sync::OnceLock::new();
+    APPS.get_or_init(|| {
+        let mut apps = std::collections::BTreeMap::new();
+        let Ok(dirs) = std::fs::read_dir(fleet_dir()) else {
+            return apps;
+        };
+        let mut dirs: Vec<std::path::PathBuf> =
+            dirs.filter_map(Result::ok).map(|dir| dir.path()).collect();
+        dirs.sort();
+        for dir in dirs.into_iter().filter(|dir| dir.is_dir()) {
+            let Ok(text) = std::fs::read_to_string(dir.join("fleet.json")) else {
+                continue;
+            };
+            let Ok(app) = serde_json::from_str::<serde_json::Value>(&text) else {
+                continue;
+            };
+            if let Some(id) = app.get("id").and_then(serde_json::Value::as_str) {
+                apps.insert(id.to_owned(), dir);
+            }
+        }
+        apps
+    })
+}
+
+fn fleet_dir() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../apps/tl")
+}
+
+/// The platform's packages and the fleet's native apps beside it: what a fleet package compiles
+/// against before the fleet's own packages it `use`s.
+fn fleet_published() -> &'static Vec<tilolang::PackageMeta> {
+    static PUBLISHED: std::sync::OnceLock<Vec<tilolang::PackageMeta>> = std::sync::OnceLock::new();
+    PUBLISHED.get_or_init(|| {
+        tilolang_tilo::platform::published_packages(std::slice::from_ref(&fleet_dir()))
+            .expect("the platform's packages read")
+    })
+}
+
+/// The packages the fleet app `app` and the packages it `use`s compile to, dependencies first:
+/// each from its directory among the fleet, as `build` compiles them. Kept for the process.
+fn fleet_metas(app: &str) -> Vec<tilolang::PackageMeta> {
+    static METAS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Vec<tilolang::PackageMeta>>>,
+    > = std::sync::OnceLock::new();
+    let cache = METAS.get_or_init(Default::default);
+    if let Some(metas) = cache.lock().expect("the fleet's packages").get(app) {
+        return metas.clone();
+    }
+    let dir = fleet_apps()
+        .get(app)
+        .unwrap_or_else(|| panic!("the fleet publishes no app {app}"))
+        .clone();
+    let dirs = tilolang::source::dependency_order_with(
+        &dir,
+        std::slice::from_ref(&fleet_dir()),
+        &tilolang::source::apps_of(fleet_published()),
+    )
+    .unwrap_or_else(|why| panic!("{app}: {why}"));
+    let metas: Vec<tilolang::PackageMeta> =
+        tilolang::source::compile_dirs(&dirs, fleet_published(), &mut tilolang::SeededEntropy(0))
+            .unwrap_or_else(|why| panic!("{app}: {why}"))
+            .into_iter()
+            .map(|package| package.compiled.meta)
+            .collect();
+    cache
+        .lock()
+        .expect("the fleet's packages")
+        .insert(app.to_owned(), metas.clone());
+    metas
 }
 
 /// A package's metadata as the cache writes it: the metadata section leaves the words a build
