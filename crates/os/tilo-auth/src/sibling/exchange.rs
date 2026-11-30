@@ -25,6 +25,8 @@ pub const TRANSCRIPT: &str = "/run/tilo-sibling-unlock/exchange.json";
 const REACH_FOR: Duration = Duration::from_secs(300);
 const DIAL_FOR: Duration = Duration::from_secs(20);
 const REDIAL_AFTER: Duration = Duration::from_secs(3);
+/// How long a boot waits for its endpoint to reach a relay before it dials anyway.
+const ONLINE_FOR: Duration = Duration::from_secs(30);
 /// How long an exchange may wait for the owner, past the sibling's own
 /// approval timeout.
 const DECIDE_FOR: Duration =
@@ -287,6 +289,16 @@ impl<P: Progress> Siblings for Peers<'_, P> {
             "this boot is {} on the peer network",
             endpoint.id().fmt_short()
         ));
+        match tokio::time::timeout(ONLINE_FOR, endpoint.online()).await {
+            Ok(()) => self
+                .progress
+                .note(&format!("reachable as {:?}", endpoint.addr())),
+            Err(_) => self.progress.note(&format!(
+                "no relay within {}s; dialling with what it has: {:?}",
+                ONLINE_FOR.as_secs(),
+                endpoint.addr()
+            )),
+        }
         let early = Ask {
             cert,
             key: boot_key,
