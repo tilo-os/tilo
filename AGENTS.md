@@ -112,16 +112,13 @@ ask whether the larger thing could be done a better way; if it could, say so bef
 
 ## Build and test
 
-- Don't set `CARGO_TARGET_DIR`. Don't regenerate `Cargo.lock`: `cargo update -p NAME
-  --precise VERSION` (lock-only changes and generated files: `docs/policies.md`).
 - Build and test through t: `t cargo check --locked -p NAME`, `t cargo test --locked -p
   NAME [FILTER]`, `t test <check>`, `t test` for every check your change reaches, and
   `t test policy[/<step>]`. Browser crates also `--target wasm32-unknown-unknown`.
 - Run images, macOS, VMs, `layout-check` and `nested-session` only when you change what
   they test, narrowed to it (`t test layout-check/NAME/SCENARIO`). A session test that
   starts another app (lock screen, keyboard) runs under `t test`, which builds that app.
-- Never ignore a failure, weaken an assertion, or lean on a tautological helper. Test
-  through production interfaces, including cancellation and denial.
+- Test through production interfaces, including cancellation and denial.
 
 ## Run and inspect
 
