@@ -281,3 +281,66 @@ fn a_folding_strip_is_placed_at_its_picker_s_width() {
         "the picker a reader meets is the one laid out"
     );
 }
+
+/// A choice the strip's own overflow could not hold stands nowhere: its node says its words, and
+/// no zero-width box reads as a target the row gave no room — a page behind it would be pressed
+/// by a press on nothing.
+#[test]
+fn a_choice_waiting_in_the_strips_menu_carries_no_bounds() {
+    let theme = Theme::dark();
+    let mut g = ToggleGroup::new(
+        vec![
+            Segment::new("Volume"),
+            Segment::new("Length"),
+            Segment::new("Weight"),
+            Segment::new("Temperature"),
+            Segment::new("Currency"),
+        ],
+        0,
+    )
+    .with_style(SegmentedStyle::Tabs);
+    let mut taffy = TaffyTree::<()>::new();
+    let mut node_map: HashMap<NodeId, *mut dyn Widget> = HashMap::new();
+    let node = g.build_layout(&mut taffy, &theme, &mut node_map);
+    let root = taffy.parent_node(
+        Style {
+            size: Size::from_lengths(200.0, 48.0),
+            ..Style::default()
+        },
+        &[node],
+    );
+    let mut tr = TextRenderer::new();
+    taffy
+        .compute_layout_with_measure(
+            root,
+            Size {
+                width: taffy::AvailableSpace::Definite(200.0),
+                height: taffy::AvailableSpace::Definite(48.0),
+            },
+            |known, available, id, _, _| {
+                node_map.get(&id).map_or(
+                    taffy::Size::ZERO,
+                    // SAFETY: the tree owns each widget once, and the map is alive for the pass.
+                    |ptr| unsafe { (**ptr).measure(known, available, &mut tr) },
+                )
+            },
+        )
+        .unwrap();
+    g.apply_layout(&taffy, node, Point::ZERO);
+    let shown = g.accessibility().expect("the strip is a control").children;
+    assert!(
+        shown.len() == g.segments.len(),
+        "every choice is named, held or not"
+    );
+    assert!(
+        shown.iter().any(|choice| choice.bounds.is_none()),
+        "a choice the strip could not hold carries no place to press"
+    );
+    for choice in shown.iter().filter(|choice| choice.bounds.is_some()) {
+        let bounds = choice.bounds.expect("a shown choice has bounds").to_rect();
+        assert!(
+            bounds.width() > 0.5 && bounds.height() > 0.5,
+            "a shown choice stands where a press reaches it: {bounds:?}"
+        );
+    }
+}

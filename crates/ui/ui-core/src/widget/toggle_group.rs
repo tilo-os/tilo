@@ -2702,9 +2702,14 @@ impl Widget for ToggleGroup {
                     Some(why) => node.with_description(why.to_owned()),
                     None => node,
                 };
+                // A choice that waits in the strip's own menu behind its overflow stands nowhere
+                // to press: it is named, and reaches the person through that menu, never a
+                // zero-width node read as a target the row gave no room.
                 match self.segment_rects.get(i) {
-                    Some(rect) => node.with_bounds(self.target_rect(*rect)),
-                    None => node,
+                    Some(rect) if rect.width() > 0.0 && rect.height() > 0.0 => {
+                        node.with_bounds(self.target_rect(*rect))
+                    }
+                    _ => node,
                 }
             })
             .collect();
